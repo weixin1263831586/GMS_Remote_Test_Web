@@ -1,7 +1,7 @@
-"""One title-action geometry template for segmented navigation headers.
+"""One title-action geometry template for segmented navigation and action headers.
 
-Desktop/Terminal layout buttons and Devices/Users/Audit/Knowledge tab capsules must
-start at exactly the same top edge and use the same 28px outer control height.
+Layout buttons, view tabs and Assistant session actions share the same 24px
+outer capsule, zero-gap geometry and page-frame border alignment.
 """
 
 import json
@@ -22,7 +22,7 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                 page.set_viewport_size({"width": width, "height": height})
                 geometry = page.evaluate(
                     """() => {
-                        const names = ['terminal', 'users', 'desktop', 'security-audit', 'notes', 'devices'];
+                        const names = ['terminal', 'users', 'desktop', 'security-audit', 'notes', 'devices', 'agent'];
                         const pages = [...document.querySelectorAll(
                             '.main-container > .page-content')];
                         const oldActive = pages.map(node => node.classList.contains('active'));
@@ -55,7 +55,20 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                                         .map(node => node.getBoundingClientRect())
                                         .filter(rect => rect.width > 0 && rect.height > 0);
                                     const buttons = boxes.map(rect => rect.height);
+                                    const visibleButtons = [...group.querySelectorAll('button')]
+                                        .filter(node => node.getBoundingClientRect().width > 0);
+                                    const danger = group.querySelector('.btn-danger-quiet');
+                                    const colorProbe = document.createElement('span');
+                                    colorProbe.style.color = 'var(--danger-color, #f06b78)';
+                                    group.append(colorProbe);
+                                    const dangerColor = getComputedStyle(colorProbe).color;
+                                    colorProbe.remove();
                                     samples[name] = {
+                                        gaps: boxes.slice(1).map((rect, i) => rect.left - boxes[i].right),
+                                        buttonRadii: visibleButtons.map(node => getComputedStyle(node).borderRadius),
+                                        role: group.getAttribute('role'),
+                                        actions: visibleButtons.map(node => node.dataset.click),
+                                        dangerColorPreserved: !danger || getComputedStyle(danger).color === dangerColor,
                                         top: groupBox.top - rootBox.top,
                                         right: rootBox.right - groupBox.right,
                                         actionTop: actionBox.top - rootBox.top,
@@ -91,7 +104,7 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                     }"""
                 )
                 evidence[str(width)] = geometry
-                self.assertEqual(len(geometry), 6)
+                self.assertEqual(len(geometry), 7)
                 tops = [item["top"] for item in geometry.values()]
                 heights = [item["height"] for item in geometry.values()]
                 for name, item in geometry.items():
@@ -102,21 +115,33 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                         self.assertTrue(item["contained"], item)
                         self.assertTrue(item["nonOverlapping"], item)
                         self.assertLessEqual(item["groupBottom"], item["headerBottom"] + .5, item)
-                        self.assertLessEqual(item["groupBottom"], item["frameTop"] + .5, item)
+                        # Segmented capsules paint a 1px inset border instead of a CSS border.
+                        self.assertEqual(item["groupBottom"] - 1, item["frameTop"], item)
                         if name in ("users", "security-audit", "notes", "devices"):
                             self.assertTrue(item["segmented"], item)
                             self.assertEqual(item["display"], "flex", item)
                         if name in ("notes", "devices"):
                             self.assertEqual(item["count"], 2, item)
+                        if name == "agent":
+                            self.assertEqual(item["count"], 3, item)
+                            self.assertEqual(item["role"], "group", item)
+                            self.assertEqual(item["actions"], [
+                                "newAgentSession", "cancelAgentSession", "exportAgentSessionTranscript",
+                            ], item)
+                            self.assertEqual(item["gaps"], [0, 0], item)
+                            self.assertEqual(item["buttonRadii"], ["0px"] * 3, item)
+                            self.assertTrue(item["dangerColorPreserved"], item)
+                            for key in ("radius", "background", "border"):
+                                self.assertEqual(item[key], geometry["users"][key], item)
                         self.assertAlmostEqual(item["top"], 8, delta=0.75, msg=str(item))
                         self.assertAlmostEqual(item["right"], 8, delta=0.75, msg=str(item))
                         self.assertAlmostEqual(item["actionTop"], 8,
                                                delta=0.75, msg=str(item))
-                        self.assertAlmostEqual(item["height"], 28,
+                        self.assertAlmostEqual(item["height"], 24,
                                                delta=0.75, msg=str(item))
                         for buttonHeight in item["buttons"]:
                             self.assertAlmostEqual(
-                                buttonHeight, 26, delta=0.75,
+                                buttonHeight, 24, delta=0.75,
                                 msg=str(item),
                             )
                 for key in ("radius", "background", "border", "activeBackground", "activeImage"):
@@ -189,7 +214,7 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                     for item in (reports, suites):
                         self.assertTrue(item["last"], item)
                         self.assertAlmostEqual(item["width"], 200, delta=1)
-                        self.assertAlmostEqual(item["height"], 28, delta=1)
+                        self.assertAlmostEqual(item["height"], 24, delta=1)
                         self.assertAlmostEqual(item["inset"], 8, delta=1)
                     for key in ("left", "right", "top", "fieldWidth", "fieldRight"):
                         self.assertAlmostEqual(reports[key], suites[key], delta=1, msg=str(result))

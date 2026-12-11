@@ -1,0 +1,19 @@
+name: Isolated on-prem Python
+description: Select and verify Python independently of the host application and cross-build libraries.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+      with:
+        python-version: "3.11"
+    - name: Verify isolated interpreter and export its library environment
+      shell: bash
+      run: |
+        set -euo pipefail
+        unset PYTHONHOME PYTHONPATH
+        export LD_LIBRARY_PATH="${pythonLocation:?}/lib"
+        python -I -c 'import sys, re, ssl, sqlite3, venv; assert sys.version_info[:2] == (3, 11); print(sys.executable, sys.version)'
+        {
+          printf 'LD_LIBRARY_PATH=%s\n' "$LD_LIBRARY_PATH"
+          printf 'PYTHONHOME=\nPYTHONPATH=\n'
+        } >> "$GITHUB_ENV"

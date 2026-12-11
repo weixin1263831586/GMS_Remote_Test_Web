@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from foundation.timestamps import utc_iso
 
+from ..device_operations.execution import release_source_for_owner
+
 
 class ClusterReconciliationRepositoryMixin:
     def reconcile_claims(self) -> dict[str, int]:
@@ -71,16 +73,21 @@ class ClusterReconciliationRepositoryMixin:
                         stats["reservation_claims_reacquired"] += 1
                 elif row["status"] != "active" and claims:
                     # Ghost claim fencing devices of a finished reservation.
-                    self.claims.release(source_id, status="reconciled")
-                    stats["reservation_claims_released"] += 1
+                    # Only this reservation's owner is released; a later claim
+                    # that reused the source stays.
+                    if release_source_for_owner(
+                        self, source_id, str(row["owner_id"] or ""), status="reconciled",
+                    ):
+                        stats["reservation_claims_released"] += 1
             terminal_jobs = conn.execute(
                 """SELECT id, owner_id FROM cluster_jobs
                    WHERE status IN ('completed','failed','cancelled')"""
             ).fetchall()
             for job in terminal_jobs:
                 source_id = f"job:{job['id']}"
-                if self.claims.list_by_source(source_id):
-                    self.claims.release(source_id, status="reconciled")
+                if release_source_for_owner(
+                    self, source_id, str(job["owner_id"] or ""), status="reconciled",
+                ):
                     stats["job_claims_released"] += 1
             # 非终态 job 丢 claim：崩溃发生在
             # "job 状态已提交、claim 尚未写"或 claim 被误释放时，运行中的

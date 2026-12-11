@@ -167,7 +167,8 @@ def test_profile_changes_do_not_change_prepared_run(tmp_path, monkeypatch):
     monkeypatch.setattr("features.devices.profile_store", lambda: profiles)
     service = AutomationService(store=AutomationStore(tmp_path / "runs.sqlite3"), profiles_path=tmp_path / "plans.json")
     run, _ = service.prepare_run({"test_plan": {"test_type": "CTS", "flash": {"mode": "skip"},
-        "aoa": {"mode": "user_build_recovery", "profile": "recovery"}}}, created_by="alice")
+        "aoa": {"mode": "user_build_recovery", "profile": "recovery"}}},
+        created_by="alice", actor_id="alice")
     profile["commands"] = ["back"]
     profile["revision"] = 2
     frozen = json.loads(run["test_plan_json"])["aoa"]

@@ -5,14 +5,16 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from bootstrap.application import create_app
 from features.auth import auth_service
+from features.system.host.terminal.output import close_terminal_session_resources
 from features.system.host.terminal.service import (
+    _device_claim_allows_input,
     close_websocket_terminal,
     handle_terminal_connect,
     handle_terminal_input,
@@ -72,7 +74,7 @@ class TerminalSecurityTests(unittest.TestCase):
                 "TRUSTED_HOSTS": "testserver",
                 # /bin/true 存在且可执行于所有 runner：ADB 解析器
                 # （foundation.adb_binary）拿到确定值，行为只取决于
-                # 各测试对 subprocess.run 的打桩。
+                # 各测试对公共进程执行器的打桩。
                 "GMS_ADB_PATH": "/bin/true",
             },
         )
@@ -152,9 +154,13 @@ class TerminalSecurityTests(unittest.TestCase):
             websocket.send_json({"type": "terminal_input", "input": "test"})
             self.assertEqual(websocket.receive_json()["type"], "accepted")
             self.assertEqual(self.client.post("/api/auth/elevation/reset", headers=origin).status_code, 200)
-            # The common lifecycle revokes the privileged connection itself.
+            # 按键路径当场复核提权。生命周期不再逐帧查库，特权连接由
+            # 看门狗在 poll 间隔内关闭。
+            websocket.send_json({"type": "terminal_input"})
+            denied = websocket.receive_json()
+            self.assertEqual(denied["type"], "terminal_error")
+            self.assertTrue(denied["elevation_required"])
             with self.assertRaises(WebSocketDisconnect) as revoked:
-                websocket.send_json({"type": "terminal_input"})
                 websocket.receive_json()
             self.assertEqual(revoked.exception.code, 4401)
             handler.assert_awaited_once()
@@ -240,7 +246,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "claims.sqlite3")
-        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry))
+        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry), claims=registry)
         with patch(
             "features.system.host.terminal.service.config_manager.load_config",
             return_value={},
@@ -281,7 +287,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "echo-claims.sqlite3")
-        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry))
+        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry), claims=registry)
         with patch(
             "features.system.host.terminal.service.config_manager.load_config",
             return_value={},
@@ -314,7 +320,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "revoked-claims.sqlite3")
-        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry))
+        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry), claims=registry)
         with patch(
             "features.system.host.terminal.service.config_manager.load_config", return_value={}
         ), patch(
@@ -342,6 +348,189 @@ class TerminalSecurityTests(unittest.TestCase):
         self.assertEqual(websocket.messages[-1]["type"], "terminal_error")
         self.assertIn("租约", websocket.messages[-1]["error"])
 
+    def test_stale_terminal_close_does_not_release_a_newer_claim(self):
+        registry = DeviceClaimRegistry(Path(self.tmp.name) / "successor-claims.sqlite3")
+        device = {
+            "device_key": "ats-worker-controller:SERIAL-1",
+            "worker_id": "ats-worker-controller",
+            "serial": "SERIAL-1",
+        }
+        acquired, old_rows = registry.acquire(
+            [device],
+            owner_id="alice",
+            username="alice",
+            source_type="terminal",
+            source_id="terminal:old",
+            ttl_seconds=120,
+            allow_existing_source=False,
+        )
+        self.assertTrue(acquired)
+        registry.force_release(device["device_key"])
+        acquired, new_rows = registry.acquire(
+            [device],
+            owner_id="bob",
+            username="bob",
+            source_type="terminal",
+            source_id="terminal:new",
+            ttl_seconds=120,
+            allow_existing_source=False,
+        )
+        self.assertTrue(acquired)
+        stale_channel = _FakeChannel()
+        close_terminal_session_resources({
+            "mode": "local_adb",
+            "channel": stale_channel,
+            "ssh": None,
+            "claim_registry": registry,
+            "claim_source_id": "terminal:old",
+            "claim_id": old_rows[0]["id"],
+            "claim_generation": old_rows[0]["generation"],
+        })
+        active = registry.active_claim(device["device_key"])
+        self.assertIsNotNone(active)
+        self.assertEqual(active["id"], new_rows[0]["id"])
+        self.assertEqual(int(active["generation"]), int(new_rows[0]["generation"]))
+        self.assertTrue(stale_channel.closed)
+        close_terminal_session_resources({
+            "mode": "local_adb",
+            "channel": _FakeChannel(),
+            "ssh": None,
+            "claim_registry": registry,
+            "claim_source_id": "terminal:new",
+            "device_key": device["device_key"],
+            "claim_id": new_rows[0]["id"],
+            "claim_generation": new_rows[0]["generation"],
+        })
+        self.assertIsNone(registry.active_claim(device["device_key"]))
+
+    def test_terminal_close_keeps_a_reused_source(self):
+        registry = DeviceClaimRegistry(Path(self.tmp.name) / "reused-source.sqlite3")
+        device = {
+            "device_key": "ats-worker-controller:SERIAL-1",
+            "worker_id": "ats-worker-controller",
+            "serial": "SERIAL-1",
+        }
+        source = "terminal:same"
+        acquired, old_rows = registry.acquire(
+            [device],
+            owner_id="alice",
+            username="alice",
+            source_type="terminal",
+            source_id=source,
+            ttl_seconds=120,
+            allow_existing_source=False,
+        )
+        self.assertTrue(acquired)
+        registry.force_release(device["device_key"])
+        acquired, new_rows = registry.acquire(
+            [device],
+            owner_id="bob",
+            username="bob",
+            source_type="terminal",
+            source_id=source,
+            ttl_seconds=120,
+            allow_existing_source=False,
+        )
+        self.assertTrue(acquired)
+        close_terminal_session_resources({
+            "mode": "local_adb",
+            "channel": _FakeChannel(),
+            "ssh": None,
+            "claim_registry": registry,
+            "claim_source_id": source,
+            "device_key": device["device_key"],
+            "claim_id": old_rows[0]["id"],
+            "claim_generation": old_rows[0]["generation"],
+        })
+        active = registry.active_claim(device["device_key"])
+        self.assertIsNotNone(active)
+        self.assertEqual(active["id"], new_rows[0]["id"])
+
+        websocket = _FakeWebSocket()
+        websocket.state.terminal_claim_registry = registry
+        websocket.state.terminal_claim_source_id = source
+        websocket.state.terminal_claim_device_key = device["device_key"]
+        websocket.state.terminal_claim_id = old_rows[0]["id"]
+        websocket.state.terminal_claim_generation = old_rows[0]["generation"]
+        close_websocket_terminal(websocket)
+        active = registry.active_claim(device["device_key"])
+        self.assertIsNotNone(active)
+        self.assertEqual(active["id"], new_rows[0]["id"])
+
+        close_terminal_session_resources({
+            "mode": "local_adb",
+            "channel": _FakeChannel(),
+            "ssh": None,
+            "claim_registry": registry,
+            "claim_source_id": source,
+            "device_key": device["device_key"],
+            "claim_id": new_rows[0]["id"],
+            "claim_generation": new_rows[0]["generation"],
+        })
+        self.assertIsNone(registry.active_claim(device["device_key"]))
+
+    def test_revoked_claim_rejects_input_inside_the_recheck_window(self):
+        websocket = _FakeWebSocket()
+        channel = _FakeChannel()
+        registry = DeviceClaimRegistry(Path(self.tmp.name) / "cached-claims.sqlite3")
+        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry), claims=registry)
+        with patch(
+            "features.system.host.terminal.service.config_manager.load_config", return_value={}
+        ), patch(
+            "features.system.host.terminal.service.resolve_authorized_terminal_target",
+            return_value=("ats-worker-controller", "localhost", "admin", "", "SERIAL-1"),
+        ), patch(
+            "features.cluster.get_cluster_service", return_value=cluster
+        ), patch(
+            "features.system.host.terminal.service.config_manager.is_config_host_local",
+            return_value=True,
+        ), patch(
+            "features.system.host.terminal.service.create_local_terminal_channel",
+            return_value=channel,
+        ), patch("features.system.host.terminal.service.start_terminal_output_pump"):
+            asyncio.run(handle_terminal_connect(
+                "admin-user-id", websocket, {"mode": "adb", "serial_no": "SERIAL-1"}
+            ))
+
+        asyncio.run(handle_terminal_input(
+            "admin-user-id", websocket, {"input": "echo one\n"}
+        ))
+        registry.force_release("ats-worker-controller:SERIAL-1")
+        asyncio.run(handle_terminal_input(
+            "admin-user-id", websocket, {"input": "echo two\n"}
+        ))
+
+        self.assertIn("echo one\n", channel.sent)
+        self.assertNotIn("echo two\n", channel.sent)
+        self.assertTrue(channel.closed)
+        self.assertEqual(websocket.messages[-1]["type"], "terminal_error")
+        self.assertIn("租约", websocket.messages[-1]["error"])
+
+    def test_device_claim_is_rechecked_on_every_input(self):
+        registry = Mock()
+        registry.active_claim.return_value = {
+            "id": "lease",
+            "generation": 3,
+            "owner_id": "owner",
+            "source_id": "src",
+        }
+        session = {
+            "claim_registry": registry,
+            "device_key": "worker:SERIAL",
+            "claim_id": "lease",
+            "claim_generation": 3,
+            "owner_id": "owner",
+            "claim_source_id": "src",
+        }
+
+        self.assertTrue(asyncio.run(_device_claim_allows_input(session)))
+        self.assertTrue(asyncio.run(_device_claim_allows_input(session)))
+        self.assertEqual(registry.active_claim.call_count, 2)
+
+        registry.active_claim.return_value = None
+        self.assertFalse(asyncio.run(_device_claim_allows_input(session)))
+        self.assertEqual(registry.active_claim.call_count, 3)
+
     def test_adb_terminal_accepts_live_device_missing_from_stale_inventory(self):
         """库存滞后时实时探测命中 → 放行并回填库存（ADB Shell 启动失败修复）。"""
         websocket = _FakeWebSocket()
@@ -349,6 +538,7 @@ class TerminalSecurityTests(unittest.TestCase):
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "stale-claims.sqlite3")
         cluster = SimpleNamespace(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
+            claims=registry,
             repository=SimpleNamespace(
                 claims=registry,
                 list_devices=lambda worker_id: [],
@@ -367,9 +557,9 @@ class TerminalSecurityTests(unittest.TestCase):
             "features.system.host.terminal.service.create_local_terminal_channel",
             return_value=channel,
         ), patch(
-            "features.system.host.terminal.service.subprocess.run",
+            "features.system.host.terminal.service.run_checked_command",
             return_value=SimpleNamespace(
-                stdout="List of devices attached\nNEW-SERIAL\tdevice\n", returncode=0
+                stdout="List of devices attached\nNEW-SERIAL\tdevice\n", code=0
             ),
         ):
             asyncio.run(handle_terminal_connect(
@@ -396,9 +586,9 @@ class TerminalSecurityTests(unittest.TestCase):
         ), patch(
             "features.cluster.get_cluster_service", return_value=cluster,
         ), patch(
-            "features.system.host.terminal.service.subprocess.run",
+            "features.system.host.terminal.service.run_checked_command",
             return_value=SimpleNamespace(
-                stdout="List of devices attached\n", returncode=0
+                stdout="List of devices attached\n", code=0
             ),
         ):
             asyncio.run(handle_terminal_connect(
@@ -435,9 +625,9 @@ class TerminalSecurityTests(unittest.TestCase):
         ), patch(
             "features.cluster.get_cluster_service", return_value=cluster,
         ), patch(
-            "features.system.host.terminal.service.subprocess.run",
+            "features.system.host.terminal.service.run_checked_command",
             return_value=SimpleNamespace(
-                stdout="List of devices attached\n", returncode=0
+                stdout="List of devices attached\n", code=0
             ),
         ):
             asyncio.run(handle_terminal_connect(
@@ -455,6 +645,7 @@ class TerminalSecurityTests(unittest.TestCase):
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "stale-offline-claims.sqlite3")
         cluster = SimpleNamespace(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
+            claims=registry,
             repository=SimpleNamespace(
                 claims=registry,
                 list_devices=lambda worker_id: [
@@ -475,9 +666,9 @@ class TerminalSecurityTests(unittest.TestCase):
             "features.system.host.terminal.service.create_local_terminal_channel",
             return_value=channel,
         ), patch(
-            "features.system.host.terminal.service.subprocess.run",
+            "features.system.host.terminal.service.run_checked_command",
             return_value=SimpleNamespace(
-                stdout="List of devices attached\nBACK-SERIAL\tdevice\n", returncode=0
+                stdout="List of devices attached\nBACK-SERIAL\tdevice\n", code=0
             ),
         ):
             asyncio.run(handle_terminal_connect(

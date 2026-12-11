@@ -19,6 +19,8 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, field_validator
 
+from foundation.error_model import ApiError
+from foundation.errors import handle_api_errors
 from foundation.private_config import atomic_write_json
 from foundation.responses import success_response
 from foundation.timestamps import utc_iso_offset
@@ -187,7 +189,10 @@ def save_workspace_context(owner_id: str, patch: WorkspaceContextPatch) -> dict:
             current["worker_id"] = _local_worker_id()
         current["updated_at"] = utc_iso_offset()
 
-        atomic_write_json(path, current)
+        try:
+            atomic_write_json(path, current)
+        except OSError as exc:
+            raise ApiError.dependency_unavailable("保存工作区上下文失败") from exc
     return current
 
 
@@ -198,6 +203,7 @@ async def get_workspace_context(request: Request):
 
 
 @router.patch("")
+@handle_api_errors
 async def patch_workspace_context(request: Request, patch: WorkspaceContextPatch):
     owner_id = owner_id_from_request(request)
     context = save_workspace_context(owner_id, patch)
@@ -205,11 +211,15 @@ async def patch_workspace_context(request: Request, patch: WorkspaceContextPatch
 
 
 @router.delete("")
+@handle_api_errors
 async def reset_workspace_context(request: Request):
     owner_id = owner_id_from_request(request)
     path = _context_path(owner_id)
     with _storage_lock:
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ApiError.dependency_unavailable("重置工作区上下文失败") from exc
     return success_response({"context": _default_context(), "owner_id": owner_id})
 
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from urllib.parse import urlsplit
 
 from starlette.requests import HTTPConnection
@@ -15,21 +14,26 @@ from .service import AUTH_COOKIE_NAME, CurrentUser, auth_service
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
 
 
-def env_flag(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
+def _configured_flag(name: str, default: bool) -> bool:
+    """Missing uses ``default``. A set value is true only for 1/true/yes/on.
+
+    A blank value is present, so it is false. ``env_flag`` treats a blank
+    value as missing and would fall back to the production default instead.
+    """
+    raw = runtime_env.env_get(name)
     if raw is None:
         return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def authentication_required() -> bool:
     """返回是否全局强制浏览器和 API 认证。"""
 
-    return env_flag("GMS_AUTH_REQUIRED", runtime_environment() == "production")
+    return _configured_flag("GMS_AUTH_REQUIRED", runtime_environment() == "production")
 
 
 def secure_cookies_enabled() -> bool:
-    return env_flag("GMS_SECURE_COOKIES", runtime_environment() == "production")
+    return _configured_flag("GMS_SECURE_COOKIES", runtime_environment() == "production")
 
 
 def bootstrap_token() -> str:

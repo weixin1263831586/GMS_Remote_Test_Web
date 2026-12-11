@@ -38,27 +38,28 @@ class ReportDependencyTests(unittest.TestCase):
 
 class ReportAiFallbackTests(unittest.TestCase):
     def test_ai_analysis_endpoint_redacts_unexpected_provider_exception(self):
-        secret_error = RuntimeError(
-            'glm_local failed Bearer provider-token api_key=provider-key'
-        )
-        with patch.object(
-            analysis_api, "require_authenticated_user", return_value=SimpleNamespace()
-        ), patch.object(analysis_api, "analyze_with_ai", side_effect=secret_error):
-            response = asyncio.run(analysis_api.analyze_reports(
-                request=SimpleNamespace(),
-                mode=AnalysisMode.AI,
-                test_name="ExampleTest#testFailure",
-                error_message=None,
-                stack_trace=None,
-                module=None,
-                class_names=None,
-            ))
+        secret_error = RuntimeError('glm_local failed Bearer provider-token api_key=provider-key')
+        with (
+            patch.object(analysis_api, 'require_authenticated_user', return_value=SimpleNamespace()),
+            patch.object(analysis_api, 'analyze_with_ai', side_effect=secret_error),
+        ):
+            response = asyncio.run(
+                analysis_api.analyze_reports(
+                    request=SimpleNamespace(),
+                    mode=AnalysisMode.AI,
+                    test_name='ExampleTest#testFailure',
+                    error_message=None,
+                    stack_trace=None,
+                    module=None,
+                    class_names=None,
+                )
+            )
 
         payload = json.loads(response.body)
-        self.assertTrue(payload["success"])
-        self.assertTrue(payload["data"]["ai_attempted"])
-        for secret in ("provider-token", "provider-key"):
-            self.assertNotIn(secret, response.body.decode("utf-8"))
+        self.assertTrue(payload['success'])
+        self.assertTrue(payload['data']['ai_attempted'])
+        for secret in ('provider-token', 'provider-key'):
+            self.assertNotIn(secret, response.body.decode('utf-8'))
 
     def test_rule_fallback_exposes_model_failure(self):
         analyzer = Mock()
@@ -71,9 +72,7 @@ class ReportAiFallbackTests(unittest.TestCase):
         previous = api_helpers.dependencies.universal_analyzer_factory
         api_helpers.dependencies.universal_analyzer_factory = lambda: analyzer
         try:
-            result = api_helpers.analyze_with_ai(
-                'ExampleTest#testFailure', 'java.lang.AssertionError'
-            )
+            result = api_helpers.analyze_with_ai('ExampleTest#testFailure', 'java.lang.AssertionError')
         finally:
             api_helpers.dependencies.universal_analyzer_factory = previous
 
@@ -82,9 +81,7 @@ class ReportAiFallbackTests(unittest.TestCase):
         self.assertEqual(result['ai_error'], 'glm_local：本地模型额度已用尽。')
         self.assertEqual(result['root_cause_status'], 'hypothesis')
         self.assertFalse(result['root_cause_verified'])
-        self.assertEqual(
-            result['ai_providers_attempted'], ['glm_local', 'remote']
-        )
+        self.assertEqual(result['ai_providers_attempted'], ['glm_local', 'remote'])
         self.assertEqual(
             analyzer.analyze_test_failure.call_args.kwargs['preferred_provider'],
             'glm_local',
@@ -112,9 +109,7 @@ class ReportAiFallbackTests(unittest.TestCase):
                 'get_ai_provider_config',
                 return_value={'name': 'Backup AI'},
             ):
-                result = api_helpers.analyze_with_ai(
-                    'ExampleTest#testFailure', 'java.lang.AssertionError'
-                )
+                result = api_helpers.analyze_with_ai('ExampleTest#testFailure', 'java.lang.AssertionError')
         finally:
             api_helpers.dependencies.universal_analyzer_factory = previous
 
@@ -145,10 +140,7 @@ class ReportAiFallbackTests(unittest.TestCase):
         self.assertNotIn('sk-secretvalue', public)
 
     def test_provider_error_redacts_embedded_credentials(self):
-        raw = (
-            'glm_local: unauthorized Bearer provider-token '
-            'api_key=provider-key https://user:url-pass@example.test'
-        )
+        raw = 'glm_local: unauthorized Bearer provider-token api_key=provider-key https://user:url-pass@example.test'
 
         public = public_provider_error(raw)
 
@@ -177,6 +169,44 @@ class ReportAiFallbackTests(unittest.TestCase):
         draft = api_helpers._build_patch_draft({'ai_result': result})
         self.assertIn('暂不生成代码补丁', draft)
         self.assertNotIn('--- a/', draft)
+
+    def test_report_failure_analyzer_forwards_stop_and_reports_unconfirmed_exit(self):
+        from features.kkagent import ModelCallStoppedError
+        from features.reports.failure_analysis import ReportFailureAnalyzer
+
+        analyzer = ReportFailureAnalyzer(
+            {
+                'enabled': True,
+                'primary_provider': 'primary',
+                'providers': {'primary': {'enabled': True, 'base_url': 'https://x.invalid', 'model': 'm', 'api_key': 'test-key'}},
+            }
+        )
+        captured = {}
+
+        def fake_post(url, headers, data, api_format, **kwargs):
+            captured['stop'] = kwargs.get('stop')
+            raise ModelCallStoppedError(exited=False)
+
+        def stop_fn():
+            return False
+
+        with patch.object(analyzer, '_post_chat', side_effect=fake_post):
+            res = analyzer._call_aimodel(
+                'primary',
+                analyzer.config['providers']['primary'],
+                'Class',
+                'method',
+                'err',
+                None,
+                None,
+                stop=stop_fn,
+            )
+        self.assertIs(captured['stop'], stop_fn)
+        self.assertFalse(res['success'])
+        self.assertTrue(res['stopped'])
+        self.assertFalse(res['exit_confirmed'])
+        self.assertTrue(res['unconfirmed_exit'])
+        self.assertEqual('stop_unconfirmed', res['status'])
 
 
 if __name__ == '__main__':

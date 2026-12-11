@@ -81,6 +81,22 @@ def test_url_validation(url):
         validate_url(url)
 
 
+def test_web_registration_keeps_git_wiki_and_partner_out_of_public_web_index(tmp_path):
+    provider = WebKnowledgeProvider(tmp_path / 'web.sqlite3')
+    for url in (
+        'https://github.com/Gracker/android-internals-wiki',
+        'https://github.com/Gracker/android-internals-wiki/blob/master/README.md',
+        'https://docs.partner.android.com/gms/policies/domains/reqs',
+    ):
+        with pytest.raises(ValueError):
+            provider.save_url(url=url, authorized_for_ai_processing=True)
+    url = 'https://source.android.com/docs/compatibility/17/android-17-cdd'
+    provider.save_url(url=url)
+    assert [(row['url'], row['kind'], row['android_version']) for row in provider.list_sources()] == [
+        (url, 'cdd', 17),
+    ]
+
+
 def test_dns_mixed_public_private_is_rejected(monkeypatch):
     monkeypatch.setattr(socket, 'getaddrinfo', lambda *args, **kwargs: [
         (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('8.8.8.8', 443)),

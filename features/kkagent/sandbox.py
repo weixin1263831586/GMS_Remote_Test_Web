@@ -7,6 +7,7 @@ deny-all 工具策略）。assistant 桥接与 redmine 分析复用同一实现�
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 from contextlib import asynccontextmanager
 
@@ -22,13 +23,22 @@ _HOME_ENV_KEYS = ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
 _sandbox_home: tempfile.TemporaryDirectory | None = None
 
 
+def _temp_root() -> str:
+    """scratch parent inside the runtime data tree, not the system temp dir."""
+    from foundation.config_paths import runtime_tmp_root
+
+    root = str(runtime_tmp_root())
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
 def _empty_workspace() -> str:
     # Keep the workspace stable across --resume calls. No user files, credentials
     # or project configuration are placed here; session IDs remain owner-bound
     # in the Controller session registry.
     global _workspace
     if _workspace is None:
-        _workspace = tempfile.TemporaryDirectory(prefix="gms-agent-workspace-")
+        _workspace = tempfile.TemporaryDirectory(prefix="gms-agent-workspace-", dir=_temp_root())
     return _workspace.name
 
 
@@ -37,7 +47,7 @@ def _private_home() -> str:
     # session from this home's store, so a per-call directory would lose it.
     global _sandbox_home
     if _sandbox_home is None:
-        _sandbox_home = tempfile.TemporaryDirectory(prefix="gms-agent-home-")
+        _sandbox_home = tempfile.TemporaryDirectory(prefix="gms-agent-home-", dir=_temp_root())
     return _sandbox_home.name
 
 

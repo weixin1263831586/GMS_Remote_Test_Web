@@ -10,11 +10,11 @@
 .page-title-icon { font-size: var(--ui-type-size-page-heading); }
 .ui-name { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 .ui-meta { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-regular); }
-.ui-mono, pre, code, .xterm, .log-output, .file-path,
+.ui-mono, pre, code,
 .suite-browser-path, .apk-file-path, #client-identity,
 #script-path, #device-host, #local-server, #test-module, #test-case, #retry-result,
 input[id$="-path"] { font-family: var(--ui-type-font-mono); }
-:is(.ui-status,.audit-source-badge,.audit-status-badge,.status-badge,.badge-mini,.suite-type-badge,.suite-header-type,.device-status,.vpn-status-label,.aoa-status-pill,.host-pane-status,.radar-pill,.agent-access-status-badge,.claim-badge,.case-status,.status-pill,.dx-status-pill,.dx-exempt-badge,.ref-badge,.identity-badge,.port-state,.socket-status,.reports-type-cell,.gerrit-badge) { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-medium); }
+:is(.ui-status,.audit-source-badge,.audit-status-badge,.badge-mini,.suite-type-badge,.suite-header-type,.device-status,.vpn-status-label,.host-pane-status,.radar-pill,.agent-access-status-badge,.claim-badge,.case-status,.status-pill,.dx-status-pill,.dx-exempt-badge,.ref-badge,.identity-badge,.port-state,.socket-status,.reports-type-cell,.gerrit-badge) { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-medium); }
 .btn-xxs, .btn-xs, .btn-small { font-weight: var(--ui-type-weight-medium); }
 .device-sort { font: inherit; }
 .device-sort + .device-sort { font-size: var(--ui-type-size-body); }
@@ -40,7 +40,7 @@ input[id$="-path"] { font-family: var(--ui-type-font-mono); }
 #tailscale-info-modal .tech-tailscale-row > label { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 #tailscale-info-modal .tech-tailscale-row > input { font-size: var(--ui-type-size-small); }
 #tailscale-info-modal .tech-row-action { font-size: var(--ui-type-size-small); }
-#tailscale-info-modal .tech-tailscale-help { font-size: var(--ui-type-size-small) !important; }
+#tailscale-info-modal .tech-tailscale-help { font-size: var(--ui-type-size-small); }
 #tailscale-info-modal .tech-dialog-footer > button { font-size: var(--ui-type-size-small); }
 
 /* web/static/css/modal-tech-cases.css */
@@ -75,10 +75,10 @@ input[id$="-path"] { font-family: var(--ui-type-font-mono); }
 #report-diagnosis-modal .tech-diagnosis-panel-title { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-bold); }
 #firmware-modal .firmware-target-list { font-size: var(--ui-type-size-body); }
 #firmware-modal #firmware-aoa-hint { font-size: var(--ui-type-size-small); }
-#route-check-dialog .modal-content.tech-dialog--route-check .modal-title { font-size: var(--ui-type-size-dialog) !important; font-weight: var(--ui-type-weight-semibold); }
-#route-check-dialog .modal-content.tech-dialog--route-check .route-check-form label { font-size: var(--ui-type-size-body) !important; }
-#route-check-dialog .modal-content.tech-dialog--route-check .route-check-form input[type="text"] { font-size: var(--ui-type-size-small) !important; }
-#route-check-dialog .modal-content.tech-dialog--route-check .route-check-actions .btn-xxs { font-size: var(--ui-type-size-small) !important; }
+#route-check-dialog .modal-content.tech-dialog--route-check .modal-title { font-size: var(--ui-type-size-dialog); font-weight: var(--ui-type-weight-semibold); }
+#route-check-dialog .modal-content.tech-dialog--route-check .route-check-form label { font-size: var(--ui-type-size-body); }
+#route-check-dialog .modal-content.tech-dialog--route-check .route-check-form input[type="text"] { font-size: var(--ui-type-size-small); }
+#route-check-dialog .modal-content.tech-dialog--route-check .route-check-actions .btn-xxs { font-size: var(--ui-type-size-small); }
 .tech-dialog--ui-control .ui-control-serial { font-size: var(--ui-type-size-small); }
 .tech-dialog--ui-control .ui-control-panel-title { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 .tech-dialog--ui-control .ui-ctrl-el { font-size: var(--ui-type-size-body); }
@@ -131,8 +131,6 @@ html[data-ui-type-root="architecture"] h2 { font-size: var(--ui-type-size-page);
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-info-panel h2 { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-info-panel table { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-info-panel td:first-child { font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-timeline li { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-timeline li::before { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-mini p { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-step { font-size: var(--ui-type-size-compact); }
 

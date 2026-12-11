@@ -24,10 +24,15 @@ ApiHelpProvider = Callable[[bool, str, str], Response | None]
 WindowsUsbipProbe = Callable[[str], Awaitable[dict[str, Any]]]
 TailscaleHostResolver = Callable[[Request, str], tuple[str | None, str | None]]
 UserStateProvider = Callable[[str], dict[str, Any]]
-ApkTaskCreator = Callable[[str, str, str, str], None]
 ApkFilenameNormalizer = Callable[[str | None], str]
 FileCleanup = Callable[[list[str]], None]
 DeviceLockRelease = Callable[[str, list[str]], Awaitable[None]]
+
+
+class ApkTaskCreator(Protocol):
+    def __call__(
+        self, task_id: str, apk_path: str, filename: str, owner_id: str, *, actor_id: str,
+    ) -> None: ...
 
 
 class UserStateContract(Protocol):
@@ -163,4 +168,4 @@ class TestStartRequest(BaseModel):
 
 
 class ClusterTestStarter(Protocol):
-    def __call__(self, request: TestStartRequest, client_id: str) -> Response: ...
+    def __call__(self, request: TestStartRequest, client_id: str, *, actor_id: str = "") -> Response: ...

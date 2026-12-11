@@ -66,6 +66,8 @@ class DeviceLockRequest(BaseModel):
     device_id: str | None = None
     devices: list[str] | None = None
     action: str = "lock"
+    acknowledge_unconfirmed: bool = False
+    reason: str = ""
 
 
 class DeviceActionRequest(BaseModel):

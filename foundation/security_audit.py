@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from foundation.key_cache import cached_key, key_file_fingerprint
 from foundation.redaction import redact_sensitive_data, redact_sensitive_text
+from foundation.runtime_env import env_get
 from foundation.runtime_settings import is_production_environment
 from foundation.timestamps import utc_iso
 
@@ -79,7 +80,7 @@ class SecurityAuditLogger:
             # append records signed with a test key to the production chain.
             filename = (
                 'security_audit.test.json'
-                if os.getenv('GMS_SKIP_RUNTIME_ENV')
+                if env_get('GMS_SKIP_RUNTIME_ENV')
                 else 'security_audit.json'
             )
             log_path = str(settings.data_root / filename)
@@ -123,14 +124,14 @@ class SecurityAuditLogger:
     def _audit_key(self) -> bytes:
         from foundation.config import settings
 
-        injected = os.getenv('GMS_AUDIT_HMAC_KEY', '').strip()
+        injected = env_get('GMS_AUDIT_HMAC_KEY', '').strip()
         if injected:
             return _cached_audit_key(
                 'env:GMS_AUDIT_HMAC_KEY',
                 lambda: injected,
                 lambda: self._load_audit_key(injected, None),
             )
-        configured = os.getenv('GMS_AUDIT_HMAC_KEY_FILE', '').strip()
+        configured = env_get('GMS_AUDIT_HMAC_KEY_FILE', '').strip()
         if configured:
             path = Path(configured)
         else:

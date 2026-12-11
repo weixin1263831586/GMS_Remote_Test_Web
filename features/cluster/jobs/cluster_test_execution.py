@@ -13,6 +13,7 @@ from foundation.error_model import ApiError
 from foundation.execution_spec import SUITE_MODULE_EXTENSIONS
 from foundation.responses import error_response, success_response
 from foundation.runtime_contracts import TestStartRequest
+from foundation.runtime_env import env_get
 
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,7 @@ def _resolve_test_module(tools_path: str, module: str, worker_id: str = "") -> s
     )
 
 
-def start_cluster_test(request: TestStartRequest, client_id: str) -> Response:
+def start_cluster_test(request: TestStartRequest, client_id: str, *, actor_id: str = "") -> Response:
     """Translate the existing test form into a durable remote Worker job."""
     repository = get_cluster_service().repository
     owner_id = client_id
@@ -154,15 +155,15 @@ def start_cluster_test(request: TestStartRequest, client_id: str) -> Response:
         try:
             with repository.job_request_guard(owner_id, request.automation_run_id):
                 return _start_cluster_test_guarded(
-                    request, client_id, fingerprint
+                    request, client_id, fingerprint, actor_id=actor_id,
                 )
         except ApiError as exc:
             return exc.to_response()
-    return _start_cluster_test_guarded(request, client_id, None)
+    return _start_cluster_test_guarded(request, client_id, None, actor_id=actor_id)
 
 
 def _start_cluster_test_guarded(
-    request: TestStartRequest, client_id: str, fingerprint: str | None,
+    request: TestStartRequest, client_id: str, fingerprint: str | None, *, actor_id: str,
 ) -> Response:
     repository = get_cluster_service().repository
     owner_id = client_id
@@ -268,6 +269,8 @@ def _start_cluster_test_guarded(
     }
     try:
         cmd_parts = build_argv_from_spec(execution_spec)
+    except ApiError as exc:
+        return exc.to_response()
     except HTTPException as exc:
         # 共享 builder 只把 ExecutionSpecError 适配为 HTTPException（携带
         # 原始 status_code）；其它异常属于编程错误，不得吞成 4xx。
@@ -304,12 +307,12 @@ def _start_cluster_test_guarded(
             409,
         )
     full_suite = not request.retry_dir and not request.test_module and not request.test_case
-    required_memory_gb = (float(os.getenv("GMS_CTS_FULL_MEMORY_GB", "28"))
+    required_memory_gb = (float(env_get("GMS_CTS_FULL_MEMORY_GB", "28"))
                           if full_suite and (request.test_type or selected_suite["suite_type"]).lower() == "cts"
                           else 0)
     data = {"worker_id": request.worker_id, "suite_key": selected_suite["suite_key"],
             "suite_path": tools_path, "devices": request.devices, "argv": cmd_parts,
-            "env": {}, "owner_id": owner_id,
+            "env": {}, "owner_id": owner_id, "actor_id": actor_id,
             "source_type": "automation" if request.automation_run_id else "test-ui", "priority": 100,
             "exclusive_host": full_suite, "required_memory_gb": required_memory_gb,
             "test_module": request.test_module, "test_case": request.test_case,

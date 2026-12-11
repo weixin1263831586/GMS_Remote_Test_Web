@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from typing import Any
 
+from foundation.task_mirror import stage_task_mirror
 from foundation.timestamps import utc_iso
 
 from ..state_machine import InvalidJobTransitionError, validate_job_transition
+
+
+logger = logging.getLogger(__name__)
+_TERMINAL_JOB_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 
 class ClusterObservabilityRepositoryMixin:
@@ -103,7 +109,7 @@ class ClusterObservabilityRepositoryMixin:
     ) -> bool:
         job = conn.execute(
             """SELECT status,current_attempt_id,trace_id,state_version,
-                      assigned_worker_id FROM cluster_jobs WHERE id=?""",
+                      assigned_worker_id,owner_id,actor_id FROM cluster_jobs WHERE id=?""",
             (job_id,),
         ).fetchone()
         if job is None:
@@ -153,6 +159,8 @@ class ClusterObservabilityRepositoryMixin:
             message=message,
             payload=payload,
         )
+        stage_task_mirror(conn, "cluster_job", job_id, owner_id=job["owner_id"],
+                          actor_id=job["actor_id"], status=to_status)
         return True
 
     def fail_abandoned_worker_lost_jobs(self, min_age_seconds: int = 3600) -> list[str]:
@@ -221,7 +229,21 @@ class ClusterObservabilityRepositoryMixin:
                        WHERE id=?""",
                     [(now, item["device_id"]) for item in leases],
                 )
-                self.claims.release(f"job:{job_id}", status="failed")
+                held = [
+                    (
+                        str(item.get("device_key") or ""),
+                        str(item.get("id") or ""),
+                        int(item["generation"]),
+                    )
+                    for item in self.claims.list_by_source(f"job:{job_id}")
+                    if item.get("owner_id") == str(row["owner_id"] or "")
+                    and item.get("device_key") and item.get("id")
+                    and item.get("generation") is not None
+                ]
+                if held:
+                    self.claims.release_source_if_current(
+                        f"job:{job_id}", held, status="failed",
+                    )
         # Mirror transition_job(): notify the owner's frontend after commit.
         if notified:
             from foundation.events import EVENT_JOB_TRANSITION, event_bus
@@ -267,6 +289,8 @@ class ClusterObservabilityRepositoryMixin:
             from foundation.events import EVENT_JOB_TRANSITION, event_bus
 
             job = self.get_job(job_id) or {}
+            if to_status in _TERMINAL_JOB_STATUSES:
+                _record_cluster_job_receipt(job)
             owner_id = str(job.get("owner_id") or "")
             if owner_id:
                 event_bus.emit(
@@ -294,3 +318,33 @@ class ClusterObservabilityRepositoryMixin:
             expected_session == str(session_id or "")
             and expected_generation == int(generation or 0)
         )
+
+
+def _record_cluster_job_receipt(job: dict[str, Any]) -> None:
+    """Best-effort diagnosis receipt after the job row has committed."""
+    try:
+        from features.diagnosis import bound_diagnosis_repository
+
+        repository = bound_diagnosis_repository()
+        if repository is None:
+            return
+        owner_id = str(job.get("owner_id") or "").strip()
+        actor_id = str(job.get("actor_id") or "").strip()
+        job_id = str(job.get("id") or "").strip()
+        revision = str(job.get("state_version") or "").strip()
+        if not owner_id or not actor_id or not job_id or not revision:
+            return
+        repository.record_observation(
+            owner_id, actor_id, "cluster_job", job_id,
+            fingerprint=job_id, evidence_revision=revision,
+            result={
+                "read_model": {
+                    "kind": "cluster_job",
+                    "job_id": job_id,
+                    "status": job.get("status"),
+                },
+                "outcome": str(job.get("status") or ""),
+            },
+        )
+    except Exception:
+        logger.exception("Cluster job receipt was not stored for %s", job.get("id"))

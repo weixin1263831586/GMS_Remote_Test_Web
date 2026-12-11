@@ -13,9 +13,61 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.task_lifecycle import idempotency_key, validate_transition
+from foundation.task_mirror import (
+    bound_task_registry,
+    ensure_task_outbox,
+    flush_task_outbox,
+    reconcile_task_outbox_conflict,
+    register_task_outbox_path,
+    stage_task_mirror,
+    summarize_task_outbox,
+)
+from foundation.task_registry import TaskExecution
+
+from .service import APK_ANALYSIS, apk_execution
 
 
 logger = logging.getLogger(__name__)
+register_task_outbox_path('apk_uploads/tasks.sqlite3')
+
+
+def _recorded_claim_bridge(task: dict[str, Any], current: str, target: str) -> str | None:
+    """Return the analyzing step only when this row recorded a claim.
+
+    An upload cannot jump to a terminal analysis result. Claim is what stores
+    a generation above zero, and it enters analyzing before a later result.
+    Generation 0 never claimed, so that receipt stays quarantined.
+    """
+    if current != "uploaded" or target not in {"completed", "error"}:
+        return None
+    try:
+        generation = int(task.get("generation") or 0)
+    except (TypeError, ValueError):
+        return None
+    if generation < 1:
+        return None
+    if (
+        validate_transition(APK_ANALYSIS.kind, "uploaded", "analyzing")
+        and validate_transition(APK_ANALYSIS.kind, "analyzing", target)
+    ):
+        return "analyzing"
+    return None
+
+
+def _require_issued_fence(task_id: str, owner_id: str, execution: TaskExecution) -> None:
+    """A generation step is valid only when the registry issued that token."""
+    registry = bound_task_registry()
+    if registry is None:
+        raise ValueError("APK execution fence requires the task registry")
+    registry_id = idempotency_key(APK_ANALYSIS.kind, task_id, owner_id=owner_id)
+    if not registry.domain_fence_matches(
+        registry_id,
+        owner_id=owner_id,
+        generation=execution.generation,
+        token=execution.token,
+    ):
+        raise ValueError("APK execution fence was not issued by the task registry")
 
 # 上传中断对账冷却期：目录 mtime 距今不足该值时跳过——分块上传可能
 # 持续较久，冷却期内绝不删除，宁可让孤儿目录多活一个周期。
@@ -48,6 +100,7 @@ class ApkTaskStore:
                     ON apk_analysis_tasks(owner_id, timestamp DESC);
                 """
             )
+            ensure_task_outbox(conn)
         self.db_path.chmod(0o600)
 
     def _open_connection(self) -> sqlite3.Connection:
@@ -74,12 +127,46 @@ class ApkTaskStore:
             if key != "symbol_index"
         }
 
-    def upsert(self, task_id: str, task: dict[str, Any], *, replace_task_id: str | None = None) -> None:
+    def upsert(self, task_id: str, task: dict[str, Any], *, replace_task_id: str | None = None,
+               expected_execution: TaskExecution | None = None) -> None:
         payload = self._serializable(task)
         owner_id = str(payload.get("owner_id") or "").strip()
         if not owner_id:
             raise ValueError("APK task owner_id is required")
+        payload["status"] = str(payload.get("status") or "uploaded")
+        payload["owner_id"] = owner_id
         with sqlite_transaction(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            prior_row = conn.execute(
+                "SELECT payload_json FROM apk_analysis_tasks WHERE task_id=?", (task_id,),
+            ).fetchone()
+            prior = json.loads(prior_row["payload_json"]) if prior_row else None
+            if prior is None and expected_execution is not None:
+                raise ValueError("APK execution task no longer exists")
+            if prior is not None:
+                current_execution = apk_execution(task_id, prior)
+                if ((expected_execution is None and current_execution.generation != 0)
+                        or (expected_execution is not None and current_execution != expected_execution)):
+                    raise ValueError("APK execution generation no longer belongs to this attempt")
+                next_execution = apk_execution(task_id, payload)
+                if next_execution != current_execution and (
+                    expected_execution is None or next_execution.generation != current_execution.generation + 1
+                    or not next_execution.token or next_execution.token == current_execution.token
+                    or payload["status"] != "analyzing"
+                ):
+                    raise ValueError("APK execution generation transition is invalid")
+                if next_execution != current_execution:
+                    _require_issued_fence(task_id, owner_id, next_execution)
+            elif apk_execution(task_id, payload).generation != 0:
+                _require_issued_fence(task_id, owner_id, apk_execution(task_id, payload))
+            actor_id = str(payload.get("actor_id") or "").strip()
+            if prior is not None and actor_id != str(prior.get("actor_id") or "").strip():
+                actor_id = str(prior.get("actor_id") or "").strip()
+            if prior and prior.get("owner_id") != owner_id:
+                raise ValueError("APK task identity is immutable")
+            if not actor_id:
+                raise ValueError("APK task requires an explicit acting principal")
+            payload["actor_id"] = actor_id
             conn.execute(
                 """INSERT INTO apk_analysis_tasks
                        (task_id, owner_id, status, timestamp, payload_json)
@@ -106,6 +193,75 @@ class ApkTaskStore:
                     "DELETE FROM apk_analysis_tasks WHERE task_id=? AND owner_id=? AND status!='analyzing'",
                     (replace_task_id, owner_id),
                 )
+
+            status = payload["status"]
+            progress = payload.get("progress")
+            if (prior is None or prior.get("status") != status
+                    or (status == "analyzing" and isinstance(progress, int)
+                        and progress != prior.get("progress"))):
+                stage_task_mirror(
+                    conn, APK_ANALYSIS.kind, task_id, owner_id=owner_id, actor_id=actor_id,
+                    status=status, progress=progress if isinstance(progress, int) else None,
+                )
+        self._deliver_apk_outbox()
+
+    def _deliver_apk_outbox(self) -> None:
+        """Flush new receipts, then repair a head this task can prove."""
+        flush_task_outbox(self.db_path)
+        for item in summarize_task_outbox(self.db_path).get("conflicts") or []:
+            if item.get("kind") != APK_ANALYSIS.kind:
+                continue
+            self.repair_outbox_conflict(
+                seq=int(item["seq"]),
+                expected_reason=str(item.get("conflict_reason") or ""),
+            )
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver one quarantined APK receipt after its claim is proven.
+
+        The receipt is not edited. A reason that does not match the quarantine
+        is refused. A terminal result is delivered from ``uploaded`` only when
+        this row's generation shows claim already entered analyzing.
+        """
+        reason = str(expected_reason or "").strip()
+        if not reason:
+            return False
+        with sqlite_transaction(self._connect()) as conn:
+            row = conn.execute(
+                """SELECT o.seq, o.kind, o.task_id, o.owner_id, o.actor_id, o.status
+                   FROM task_status_outbox o
+                   WHERE o.seq=? AND o.conflict_reason=?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM task_status_outbox prior
+                         WHERE prior.kind=o.kind AND prior.task_id=o.task_id
+                           AND prior.owner_id=o.owner_id AND prior.seq<o.seq
+                     )""",
+                (int(seq), reason),
+            ).fetchone()
+        if row is None or row["kind"] != APK_ANALYSIS.kind:
+            return False
+        task = self.get(str(row["task_id"]))
+        if (
+            task is None
+            or task.get("status") != row["status"]
+            or str(task.get("owner_id") or "") != row["owner_id"]
+            or str(task.get("actor_id") or "") != row["actor_id"]
+        ):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key(APK_ANALYSIS.kind, row["task_id"], owner_id=row["owner_id"])
+        record = registry.get(durable_id, owner_id=row["owner_id"])
+        if record is None or record.actor_id != row["actor_id"]:
+            return False
+        target = str(row["status"])
+        if record.status != target and not validate_transition(APK_ANALYSIS.kind, record.status, target):
+            bridge = _recorded_claim_bridge(task, record.status, target)
+            if bridge is None:
+                return False
+            registry.project_committed_state(durable_id, owner_id=row["owner_id"], status=bridge)
+        return reconcile_task_outbox_conflict(self.db_path, seq=int(seq), expected_reason=reason)
 
     def get(self, task_id: str) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as conn:

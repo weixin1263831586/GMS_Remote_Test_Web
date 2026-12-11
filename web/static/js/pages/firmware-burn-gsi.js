@@ -11,8 +11,27 @@ async function burnGsiImage() {
         scriptInput.value = `${getDefaultSuitesPath()}/run_GSI_Burn.sh`;
     }
 
+    syncGsiBootMode(false);
     // Show GSI configuration modal
     ModalManager.open('gsi-modal');
+}
+
+function gsiBootImageLabel(gki = document.getElementById('gsi-gki').checked) {
+    return gki ? 'Vendor Boot' : 'Boot';
+}
+
+function syncGsiBootMode(clearSelection = true) {
+    const label = gsiBootImageLabel();
+    document.getElementById('gsi-boot-label').textContent = `${label} 镜像:`;
+    const image = document.getElementById('gsi-vendor');
+    image.placeholder = `选择 ${label} 镜像（可选）`;
+    if (clearSelection !== false) {
+        // A file selected for another partition must be explicitly reselected.
+        image.value = '';
+        state.gsiVendorFile = null;
+        const picker = document.getElementById('gsi-vendor-file-input');
+        if (picker) picker.value = '';
+    }
 }
 
 function closeGsiModal() {
@@ -116,8 +135,8 @@ function browseLocalFileForGsiVendor() {
         if (target) {
             target.value = file.name;
         }
-        showToast(`已选择本机Vendor Boot镜像: ${file.name}`, 'info');
-        addLogEntry(`已选择本机Vendor Boot镜像: ${file.name}`, 'info');
+        showToast(`已选择本机${gsiBootImageLabel()}镜像: ${file.name}`, 'info');
+        addLogEntry(`已选择本机${gsiBootImageLabel()}镜像: ${file.name}`, 'info');
     };
     input.click();
 }
@@ -130,7 +149,7 @@ async function browseRemoteFileForGsiVendor() {
         input.value = '';
     }
 
-    const title = '选择Vendor Boot镜像';
+    const title = `选择${gsiBootImageLabel()}镜像`;
 
     state.fileBrowser.mode = 'gsi-vendor';
     state.fileBrowser.targetInputId = 'gsi-vendor';
@@ -142,9 +161,9 @@ async function browseRemoteFileForGsiVendor() {
     await loadFileDirectory(getDefaultSuitesPath());
 }
 
-async function uploadGsiVendorBootToTestHost(file) {
+async function uploadGsiVendorBootToTestHost(file, imageLabel) {
     const granted = await requestElevatedAccess(
-        '上传 Vendor Boot 镜像到测试主机'
+        `上传 ${imageLabel} 镜像到测试主机`
     );
     if (!granted) throw new Error('已取消管理员提权');
     await apiCall('/api/terminal/open');
@@ -154,7 +173,7 @@ async function uploadGsiVendorBootToTestHost(file) {
     formData.append('path', targetDir);
 
     const uploadWorkerId = selectedClusterWorker() || workspaceWorkerId();
-    addWorkerLog(uploadWorkerId, `正在上传Vendor Boot镜像到测试主机: ${file.name}`, 'info');
+    addWorkerLog(uploadWorkerId, `正在上传${imageLabel}镜像到测试主机: ${file.name}`, 'info');
     const xhr = window.gmsCreateXhr();
     await window.gmsSendXhr(xhr, 'POST', '/api/terminal/push', formData, {
         onUploadProgress: (e) => {
@@ -167,14 +186,14 @@ async function uploadGsiVendorBootToTestHost(file) {
     try {
         result = JSON.parse(xhr.responseText || '{}');
     } catch (_e) {
-        throw new Error('Vendor Boot上传响应解析失败');
+        throw new Error(`${imageLabel}上传响应解析失败`);
     }
     if (xhr.status === 200 && result.success) {
         updateUploadProgress(100, file.name, file.size, file.size);
-        addWorkerLog(uploadWorkerId, `Vendor Boot镜像上传完成: ${result.remote_path}`, 'success');
+        addWorkerLog(uploadWorkerId, `${imageLabel}镜像上传完成: ${result.remote_path}`, 'success');
         return result.remote_path;
     }
-    throw new Error(result.error || `Vendor Boot上传失败: HTTP ${xhr.status}`);
+    throw new Error(result.error || `${imageLabel}上传失败: HTTP ${xhr.status}`);
 }
 
 // 轮询集群命令直至终结状态；completed 返回 result，failed/cancelled 抛错。
@@ -194,13 +213,15 @@ async function submitGsiBurn() {
     const scriptPath = document.getElementById('gsi-script').value.trim();
     const systemImg = document.getElementById('gsi-system').value.trim();
     let vendorImg = document.getElementById('gsi-vendor').value.trim();
+    const gki = document.getElementById('gsi-gki').checked;
+    const imageLabel = gsiBootImageLabel(gki);
 
     if (!scriptPath) {
         showToast('请选择GSI烧写脚本', 'error');
         return;
     }
     if (!systemImg && !vendorImg) {
-        showToast('请至少选择 System 镜像或 Vendor Boot 镜像之一', 'error');
+        showToast(`请至少选择 System 镜像或 ${imageLabel} 镜像之一`, 'error');
         return;
     }
 
@@ -214,8 +235,11 @@ async function submitGsiBurn() {
             const granted = await requestElevatedAccess('烧写GSI');
             if (!granted) return;
             const systemSource = state.gsiSystemWorkerSource || null;
+            if (vendorImg && !state.gsiVendorFile) {
+                throw new Error(`集群烧写暂不支持直接使用服务器上的 ${imageLabel} 路径，请选择本机镜像文件`);
+            }
             if (!systemSource && !state.gsiSystemFile && !state.gsiVendorFile) {
-                throw new Error('远端 GSI 烧写必须选择 System 或 Vendor Boot 镜像');
+                throw new Error(`远端 GSI 烧写必须选择 System 或 ${imageLabel} 镜像`);
             }
             if (devices.length !== 1) throw new Error('集群 GSI 烧写一次只允许一台设备');
             lockDevicesInUI(devices);
@@ -226,6 +250,7 @@ async function submitGsiBurn() {
                 const form = new FormData();
                 form.append('worker_id', workerId);
                 form.append('devices', devices.join(','));
+                form.append('gki', String(gki));
                 form.append('source_worker_id', systemSource.worker_id);
                 form.append('system_path', systemSource.path);
                 if (state.gsiVendorFile) {
@@ -247,6 +272,7 @@ async function submitGsiBurn() {
                     const finalizeForm = new FormData();
                     finalizeForm.append('worker_id', workerId);
                     finalizeForm.append('devices', devices.join(','));
+                    finalizeForm.append('gki', String(gki));
                     finalizeForm.append(
                         'transfer_ids',
                         staged.pulls.map(pull => pull.transfer_id).join(',')
@@ -285,6 +311,7 @@ async function submitGsiBurn() {
             const form = new FormData();
             form.append('worker_id', workerId);
             form.append('devices', devices.join(','));
+            form.append('gki', String(gki));
             if (state.gsiSystemFile) form.append('system_file', state.gsiSystemFile, state.gsiSystemFile.name);
             if (state.gsiVendorFile) form.append('vendor_file', state.gsiVendorFile, state.gsiVendorFile.name);
             closeGsiModal();
@@ -310,7 +337,7 @@ async function submitGsiBurn() {
             return;
         }
         if (state.gsiVendorFile) {
-            vendorImg = await uploadGsiVendorBootToTestHost(state.gsiVendorFile);
+            vendorImg = await uploadGsiVendorBootToTestHost(state.gsiVendorFile, imageLabel);
             const vendorInput = document.getElementById('gsi-vendor');
             if (vendorInput) {
                 vendorInput.value = vendorImg;
@@ -321,6 +348,7 @@ async function submitGsiBurn() {
         await executeBurnOperation('/api/burn/gsi', {
             system_img: systemImg,
             vendor_img: vendorImg,
+            gki,
             script_path: scriptPath
         }, '烧写GSI', closeGsiModal);
     } catch (error) {

@@ -299,10 +299,8 @@ async function performUsbipDisconnect(selections) {
         btn.innerHTML = GmsUi.testEmoji('📱') + ' 断开中...';
         btn.disabled = true;
         usbipManualDisconnectUntil = Date.now() + USBIP_MANUAL_DISCONNECT_SUPPRESS_MS;
-        if (usbipReconnectTimer) {
-            clearTimeout(usbipReconnectTimer);
-            usbipReconnectTimer = null;
-        }
+        usbipReconnectTimer?.();
+        usbipReconnectTimer = null;
         const workerBaselines = new Map();
         const expectedUsbipSerials = new Map();
         selections.forEach(selection => {
@@ -550,7 +548,7 @@ function closeUsbipAttachModal() {
 }
 
 function stopUsbipSourceRefresh() {
-    if (usbipSourceRefreshTimer) clearTimeout(usbipSourceRefreshTimer);
+    usbipSourceRefreshTimer?.();
     usbipSourceRefreshTimer = null;
     usbipSourceRefreshRunning = false;
     usbipSourceUnauthorizedStreak = 0;
@@ -588,7 +586,7 @@ function startUsbipSourceRefresh() {
         const delay = usbipSourceUnauthorizedStreak >= USBIP_SOURCE_REFRESH_BACKOFF_STREAK
             ? USBIP_SOURCE_REFRESH_BACKOFF_MS
             : DEVICE_ROUTING_REFRESH_INTERVAL_MS;
-        usbipSourceRefreshTimer = setTimeout(async () => {
+        usbipSourceRefreshTimer = window.GmsResources.timeout(async () => {
             await refresh();
             scheduleNext();
         }, delay);
@@ -981,7 +979,7 @@ function scheduleUsbipReconnect(reason) {
         btn.disabled = false;
     }
     addLogEntry((reason || '检测到 USB/IP 设备断开') + '，等待后端自动重连...', 'warning');
-    usbipReconnectTimer = setTimeout(attemptUsbipReconnect, USBIP_RECONNECT_INITIAL_DELAY_MS);
+    usbipReconnectTimer = window.GmsResources.timeout(attemptUsbipReconnect, USBIP_RECONNECT_INITIAL_DELAY_MS);
 }
 
 function isUsbipAdbReady(result) {
@@ -1041,7 +1039,7 @@ async function attemptUsbipReconnect() {
         }
         if (usbipReconnectAttempts < USBIP_RECONNECT_MAX_ATTEMPTS) {
             addLogEntry(`USB/IP 自动重连等待第 ${usbipReconnectAttempts} 次未恢复，继续等待...`, 'warning');
-            usbipReconnectTimer = setTimeout(attemptUsbipReconnect, USBIP_RECONNECT_INTERVAL_MS);
+            usbipReconnectTimer = window.GmsResources.timeout(attemptUsbipReconnect, USBIP_RECONNECT_INTERVAL_MS);
             return;
         }
         if (btn) {

@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from foundation.cluster_port import DEFAULT_LOCAL_WORKER_ID
 from foundation.config_paths import cluster_config_path, example_config_path
+from foundation.runtime_env import env_get
 
 
 def configured_max_bytes(env_name: str, configured: int) -> int:
     """Resolve a positive capacity limit from product config, then env."""
-    return max(1, int(os.getenv(env_name, str(configured))))
+    return max(1, int(env_get(env_name, str(configured))))
 
 
 def normalize_max_jobs(value: int | str) -> int:
@@ -40,13 +40,13 @@ class ClusterConfig:
     def load(cls) -> ClusterConfig:
         root = Path(__file__).resolve().parents[2]
         default_path = cluster_config_path(root)
-        if not default_path.is_file() and "GMS_CLUSTER_CONFIG" not in os.environ:
+        if not default_path.is_file() and env_get("GMS_CLUSTER_CONFIG") is None:
             default_path = example_config_path(root, "cluster.json")
-        path = Path(os.getenv("GMS_CLUSTER_CONFIG", default_path))
+        path = Path(env_get("GMS_CLUSTER_CONFIG", default_path))
         raw = {}
         if path.is_file():
             raw = json.loads(path.read_text(encoding="utf-8"))
-        env_enabled = os.getenv("GMS_CLUSTER_ENABLED")
+        env_enabled = env_get("GMS_CLUSTER_ENABLED")
         enabled = (env_enabled.lower() in {"1", "true", "yes", "on"}
                    if env_enabled is not None else bool(raw.get("enabled", False)))
         return cls(

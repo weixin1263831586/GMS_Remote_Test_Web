@@ -12,8 +12,15 @@ from fastapi.testclient import TestClient
 
 from features.auth import CurrentUser
 from features.cluster import api as cluster_api
+from features.cluster import commands_api
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
+from foundation.remote_execution import (
+    begin_remote_execution,
+    bind_remote_execution_journal,
+    find_open_remote_executions,
+    load_remote_execution,
+)
 
 
 class ClusterJobLifecycleTests(unittest.TestCase):
@@ -31,6 +38,89 @@ class ClusterJobLifecycleTests(unittest.TestCase):
             "capabilities": {"adb": True},
         })
 
+    def test_cluster_job_projection_is_committed_and_replayable(self):
+        from foundation.task_registry import TaskRegistry
+
+        registry = TaskRegistry(Path(self.temp.name) / "tasks.db")
+        self.register()
+        self.repo.heartbeat("worker-246", {
+            "agent_version": "1", "running_jobs": [], "suites": [],
+            "devices": [{"serial": "ABC", "state": "available"}],
+        })
+        with patch("foundation.task_mirror._registry", registry):
+            job = self.repo.create_job_with_leases({
+                "worker_id": "worker-246", "owner_id": "tester", "actor_id": "agent:creator",
+                "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
+            })
+            self.assertEqual(job["actor_id"], "agent:creator")
+            with self.assertRaisesRegex(RuntimeError, "rollback"), self.repo.connect() as conn:
+                self.repo._transition_job_conn(conn, job["id"], "dispatching",
+                                               source="test", message="rollback")
+                raise RuntimeError("rollback")
+            self.assertEqual(self.repo.flush_task_status_events(), 1)
+            self.assertEqual(self.repo.get_job(job["id"])["status"], "assigned")
+            stored = registry.list_tasks(owner_id="tester", kind="cluster_job")[0]
+            self.assertEqual((stored.actor_id, stored.status), ("agent:creator", "assigned"))
+            self.assertTrue(self.repo.transition_job(job["id"], "dispatching"))
+            self.assertTrue(self.repo.transition_job(job["id"], "running"))
+            self.assertTrue(self.repo.transition_job(job["id"], "completed"))
+            self.assertEqual(self.repo.flush_task_status_events(), 3)
+            final = registry.get(stored.task_id, owner_id="tester")
+            self.assertEqual((final.actor_id, final.status), ("agent:creator", "completed"))
+            self.assertEqual([e["status"] for e in registry.events(stored.task_id, owner_id="tester")],
+                             ["assigned", "dispatching", "running", "completed"])
+
+    def test_completed_cluster_job_records_a_diagnosis_receipt(self):
+        from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
+
+        repository = DiagnosisRepository(Path(self.temp.name) / "diagnosis.sqlite3")
+        bind_diagnosis_repository(repository)
+        try:
+            self.register()
+            self.repo.heartbeat("worker-246", {
+                "agent_version": "1", "running_jobs": [], "suites": [],
+                "devices": [{"serial": "ABC", "state": "available"}],
+            })
+            job = self.repo.create_job_with_leases({
+                "worker_id": "worker-246", "owner_id": "tester", "actor_id": "agent:creator",
+                "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
+            })
+            self.assertTrue(self.repo.transition_job(job["id"], "dispatching"))
+            self.assertTrue(self.repo.transition_job(job["id"], "running"))
+            running = self.repo.get_job(job["id"])
+            self.assertIsNone(repository.find_reusable(
+                "tester", "agent:creator", job["id"], str(running["state_version"]),
+                subject_type="cluster_job", subject_id=job["id"],
+            ))
+            self.assertTrue(self.repo.transition_job(job["id"], "completed"))
+            done = self.repo.get_job(job["id"])
+            found = repository.find_reusable(
+                "tester", "agent:creator", job["id"], str(done["state_version"]),
+                subject_type="cluster_job", subject_id=job["id"],
+            )
+            self.assertEqual(found["result"]["outcome"], "completed")
+            self.assertEqual(found["result"]["read_model"]["job_id"], job["id"])
+        finally:
+            bind_diagnosis_repository(None)
+
+    def test_unowned_host_command_has_explicit_system_scope(self):
+        """A Worker host command is deployment work, never an owned device task."""
+        from foundation.task_registry import TaskRegistry
+
+        registry = TaskRegistry(Path(self.temp.name) / "tasks.db")
+        self.register()
+        with patch("foundation.task_mirror._registry", registry):
+            command = self.repo.create_command({
+                "worker_id": "worker-246", "command_type": "refresh_suites", "payload": {},
+            })
+            self.repo.poll_commands("worker-246")
+            self.repo.flush_task_status_events()
+            records = registry.list_tasks(owner_id="", kind="worker_host_command")
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].status, "delivered")
+            self.assertEqual(registry.list_tasks(owner_id="", kind="device_command"), [])
+            self.assertEqual(self.repo.command_owner(command["id"]), "")
+
     def test_job_leases_device_and_releases_after_command_completion(self):
         self.register()
         self.repo.heartbeat("worker-246", {
@@ -39,12 +129,14 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         })
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
         })
         self.assertEqual(job["status"], "assigned")
         self.assertEqual(self.repo.list_devices()[0]["state"], "allocated")
         command = self.repo.create_command({
             "worker_id": "worker-246", "command_type": "start_test",
+            "actor_id": job["actor_id"],
             "job_id": job["id"], "attempt_id": job["current_attempt_id"],
             "payload": {},
         })
@@ -53,7 +145,10 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         })
         # The job commit and the shared claim release use separate databases.
         with (
-            patch.object(self.repo.claims, "release", side_effect=RuntimeError("interrupted")),
+            patch.object(
+                self.repo.claims, "release_source_if_current",
+                side_effect=RuntimeError("interrupted"),
+            ),
             self.assertRaisesRegex(RuntimeError, "interrupted"),
         ):
             self.repo.sync_job_from_command(command)
@@ -69,6 +164,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         # Released leases are historical records and must not block reuse.
         second = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester-2",
+            "actor_id": "tester-2",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
         })
         self.assertEqual(second["leases"][0]["status"], "active")
@@ -85,6 +181,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         })
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
         })
         self.repo.transition_job(
@@ -104,6 +201,72 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         self.assertEqual(kept["status"], "stopping")
         self.assertEqual(kept["leases"][0]["status"], "active")
         self.assertEqual(self.repo.list_devices()[0]["state"], "allocated")
+
+    def test_stop_result_without_exit_confirmation_does_not_cancel_the_job(self):
+        self.register()
+        self.repo.heartbeat("worker-246", {
+            "agent_version": "1", "running_jobs": [], "suites": [],
+            "devices": [{"serial": "ABC", "state": "available"}],
+        })
+        job = self.repo.create_job_with_leases({
+            "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
+            "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
+        })
+        self.repo.transition_job(
+            job["id"], "stopping", source="api", message="cancel",
+            worker_id="worker-246",
+        )
+        bind_remote_execution_journal(Path(self.temp.name) / "remote_executions.sqlite3")
+        self.addCleanup(bind_remote_execution_journal, None)
+        execution = begin_remote_execution("cluster_job_stop", task_id=job["id"])
+        with patch.object(commands_api, "service", return_value=ClusterService(self.repo)):
+            commands_api.synchronize_command({
+                "job_id": job["id"],
+                "attempt_id": job["current_attempt_id"],
+                "worker_id": "worker-246",
+                "command_type": "stop_test",
+                "status": "completed",
+                "payload": {"remote_execution_id": execution.execution_id, "stop_requested": True},
+                "result": {"status": "cancelled", "execution_id": execution.execution_id},
+            })
+        receipt = load_remote_execution(execution.execution_id)
+        self.assertTrue(receipt.stop_requested)
+        self.assertFalse(receipt.exit_confirmed)
+        kept = self.repo.get_job(job["id"])
+        self.assertEqual(kept["status"], "stopping")
+        self.assertEqual(kept["leases"][0]["status"], "active")
+
+    def test_stop_result_with_exit_confirmation_cancels_the_job(self):
+        self.register()
+        self.repo.heartbeat("worker-246", {
+            "agent_version": "1", "running_jobs": [], "suites": [],
+            "devices": [{"serial": "ABC", "state": "available"}],
+        })
+        job = self.repo.create_job_with_leases({
+            "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
+            "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
+        })
+        self.repo.transition_job(
+            job["id"], "stopping", source="api", message="cancel",
+            worker_id="worker-246",
+        )
+        self.repo.sync_job_from_command({
+            "job_id": job["id"],
+            "attempt_id": job["current_attempt_id"],
+            "worker_id": "worker-246",
+            "command_type": "stop_test",
+            "status": "completed",
+            "result": {
+                "status": "cancelled",
+                "remote_confirmation": "stop_confirmed",
+                "exit_code": 130,
+            },
+        })
+        done = self.repo.get_job(job["id"])
+        self.assertEqual(done["status"], "cancelled")
+        self.assertEqual(done["leases"][0]["status"], "released")
 
     def test_automation_reservation_survives_heartbeat_and_converts_to_job_lease(self):
         self.register()
@@ -131,6 +294,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
 
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "alice",
+            "actor_id": "alice",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
             "automation_run_id": "ats-run-1",
             "device_reservation_id": reservation["id"],
@@ -151,16 +315,19 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "another owner"):
             self.repo.create_job_with_leases({
                 "worker_id": "worker-246", "owner_id": "bob",
+                "actor_id": "bob",
                 "devices": ["ABC"], "suite_key": "CTS:17_r1",
                 "automation_run_id": "ats-run-1",
                 "device_reservation_id": reservation["id"],
             })
 
     def test_early_cancel_queues_deterministic_worker_job_id(self):
+        bind_remote_execution_journal(Path(self.temp.name) / "remote_executions.sqlite3")
+        self.addCleanup(bind_remote_execution_journal, None)
         self.register()
         self.repo.heartbeat("worker-246", {"agent_version": "1", "running_jobs": [],
             "suites": [], "devices": [{"serial": "ABC", "state": "available"}]})
-        job = self.repo.create_job_with_leases({"worker_id": "worker-246", "owner_id": "tester",
+        job = self.repo.create_job_with_leases({"worker_id": "worker-246", "owner_id": "tester", "actor_id": "tester",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1"})
         previous = cluster_api.cluster_service
         cluster_api.cluster_service = ClusterService(self.repo)
@@ -175,10 +342,15 @@ class ClusterJobLifecycleTests(unittest.TestCase):
             app.include_router(cluster_api.router)
             with TestClient(app) as client:
                 response = client.post(f"/api/cluster/jobs/{job['id']}/cancel")
+                replay = client.post(f"/api/cluster/jobs/{job['id']}/cancel")
         finally:
             cluster_api.cluster_service = previous
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["command"]["payload"]["worker_job_id"], f"wj-{job['id']}")
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json()["command"]["id"], response.json()["command"]["id"])
+        self.assertEqual(replay.json()["execution_id"], response.json()["execution_id"])
+        self.assertEqual(len(find_open_remote_executions(task_id=job["id"])), 1)
 
     def test_cancel_race_with_terminal_transition_returns_refreshed_job(self):
         """终态判定与 transition_job 之间的竞态返回刷新后的终态（200）。
@@ -190,7 +362,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         self.register()
         self.repo.heartbeat("worker-246", {"agent_version": "1", "running_jobs": [],
             "suites": [], "devices": [{"serial": "ABC", "state": "available"}]})
-        job = self.repo.create_job_with_leases({"worker_id": "worker-246", "owner_id": "tester",
+        job = self.repo.create_job_with_leases({"worker_id": "worker-246", "owner_id": "tester", "actor_id": "tester",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1"})
         original_transition = self.repo.transition_job
 
@@ -233,6 +405,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246",
             "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"],
             "suite_key": "CTS:17_r1",
         })
@@ -274,6 +447,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         })
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
         })
         attempt_id = job["current_attempt_id"]
@@ -312,6 +486,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         })
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
         })
         self.repo.mark_worker_offline("worker-246")
@@ -345,6 +520,7 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         })
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["ABC"], "suite_key": "CTS:17_r1",
         })
         attempt_id = job["current_attempt_id"]
@@ -409,6 +585,7 @@ class PhysicalDeviceAliasLeaseTests(unittest.TestCase):
     def test_proxy_alias_cannot_be_leased_while_source_is_leased(self):
         job = self.repo.create_job_with_leases({
             "worker_id": "source", "owner_id": "alice",
+            "actor_id": "alice",
             "devices": ["source:SERIAL"], "suite_key": "CTS:17_r1",
         })
         self.assertEqual(job["status"], "assigned")
@@ -418,12 +595,14 @@ class PhysicalDeviceAliasLeaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already claimed"):
             self.repo.create_job_with_leases({
                 "worker_id": "target", "owner_id": "bob",
+                "actor_id": "bob",
                 "devices": ["target:localhost:5038"], "suite_key": "CTS:17_r1",
             })
 
     def test_source_device_cannot_be_leased_while_proxy_alias_is_leased(self):
         job = self.repo.create_job_with_leases({
             "worker_id": "target", "owner_id": "bob",
+            "actor_id": "bob",
             "devices": ["target:localhost:5038"], "suite_key": "CTS:17_r1",
         })
         self.assertEqual(job["status"], "assigned")
@@ -433,16 +612,19 @@ class PhysicalDeviceAliasLeaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already claimed"):
             self.repo.create_job_with_leases({
                 "worker_id": "source", "owner_id": "alice",
+                "actor_id": "alice",
                 "devices": ["source:SERIAL"], "suite_key": "CTS:17_r1",
             })
 
     def test_alias_is_reusable_after_lease_release(self):
         job = self.repo.create_job_with_leases({
             "worker_id": "source", "owner_id": "alice",
+            "actor_id": "alice",
             "devices": ["source:SERIAL"], "suite_key": "CTS:17_r1",
         })
         command = self.repo.create_command({
             "worker_id": "source", "command_type": "start_test",
+            "actor_id": job["actor_id"],
             "job_id": job["id"], "attempt_id": job["current_attempt_id"],
             "payload": {},
         })
@@ -452,6 +634,7 @@ class PhysicalDeviceAliasLeaseTests(unittest.TestCase):
         self.repo.sync_job_from_command(command)
         second = self.repo.create_job_with_leases({
             "worker_id": "target", "owner_id": "bob",
+            "actor_id": "bob",
             "devices": ["target:localhost:5038"], "suite_key": "CTS:17_r1",
         })
         self.assertEqual(second["status"], "assigned")

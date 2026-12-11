@@ -218,21 +218,4 @@ gms-rt-burn-gsi() {
 }
 
 # Burn serial number to device
-gms-rt-burn-serial() {
-    local device_id="$1"
-    local serial="$2"
-    [ -z "$device_id" ] && { error "Device ID required. Usage: gms-rt-burn-serial <device_id> <serial>"; return 1; }
-    [ -z "$serial" ] && { error "Serial required. Usage: gms-rt-burn-serial <device_id> <serial>"; return 1; }
-    check_jq
-    echo "🔥 Burning serial $serial to $device_id..."
-    local data
-    data=$(jq -cn --arg device_id "$device_id" --arg serial "$serial" \
-        '{device_id: $device_id, serial: $serial}')
-    local response=$(api_call "/burn/serial" "POST" "$data")
-    if echo "$response" | jq -e '.success' > /dev/null; then
-        success "Serial burned successfully"
-        echo "$response" | jq '.'
-    else
-        error "Failed to burn serial"
-    fi
-}
+

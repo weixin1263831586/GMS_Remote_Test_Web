@@ -78,6 +78,7 @@ def get_model_by_tool() -> dict[str, type]:
             "devices_bootloader_status": DeviceActionRequest,
             "devices_info": DeviceActionRequest,
             "devices_reboot": DeviceActionRequest,
+            "devices_factory_reset": DeviceActionRequest,
             "devices_remount": DeviceActionRequest,
             "devices_wifi": WifiConnectRequest,
             "devices_shell": DeviceShellRequest,
@@ -205,28 +206,11 @@ def query_params_for_tool(tool: AgentTool, params: dict[str, Any]) -> dict[str, 
         query["report_timestamp"] = query.get("timestamp", "")
     return {k: v for k, v in query.items() if v is not None}
 
-# 已装配 FastAPI app 的展开路由表缓存（模块回退用；惰性填充避免导入期循环）。
-_global_app_routes: list | None = None
-
-
 def _get_global_app_routes() -> list | None:
-    """Return flattened routes of the assembled FastAPI app (cached, may be None).
+    """Return flattened routes registered by the composition root (may be None in isolated unit tests)."""
+    from foundation.routing_introspection import bound_app_routes
 
-    提供无 ``request.app`` 上下文（executor 假 request / 内部调用）时的
-    守卫匹配源：薄包装 executor_ref 的 api_path 与真实路由一一对应。
-    """
-    global _global_app_routes
-    if _global_app_routes is None:
-        try:
-            from app import app as _assembled_app
-            from foundation.routing_introspection import flatten_app_routes
-
-            _global_app_routes = flatten_app_routes(_assembled_app)
-        except Exception:
-            # app 未装配（纯单测环境）时保持 None：调用方继续走模块级
-            # router 回退，全部未命中仍按 fail-closed 拒绝。
-            return None
-    return _global_app_routes
+    return bound_app_routes()
 
 
 _TOOL_PAGES = {

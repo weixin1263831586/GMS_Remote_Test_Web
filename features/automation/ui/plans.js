@@ -9,7 +9,7 @@ function syncTestPlanSchedule() {
 function renderTestPlanDraft() {
     qs('test-plan-draft').innerHTML = atsPlanDraft.map((step, index) => `
         <li><div><span>${esc([step.test_plan?.test_type, step.test_plan?.test_module || '完整套件', step.test_plan?.worker_id].filter(Boolean).join(' · '))}</span>
-        <span class="plan-step-actions"><button type="button" aria-label="上移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="-1" ${index === 0 ? 'disabled' : ''}>上移</button><button type="button" aria-label="下移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="1" ${index === atsPlanDraft.length - 1 ? 'disabled' : ''}>下移</button><button type="button" data-click="removeTestPlanStep" data-a0="${index}">移除</button></span></div></li>`).join('');
+        <span class="plan-step-actions"><button type="button" aria-label="上移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="-1" ${index === 0 ? 'disabled' : ''} data-busy-size="short">上移</button><button type="button" aria-label="下移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="1" ${index === atsPlanDraft.length - 1 ? 'disabled' : ''} data-busy-size="short">下移</button><button type="button" data-click="removeTestPlanStep" data-a0="${index}" data-busy-size="short">移除</button></span></div></li>`).join('');
     qs('test-plan-draft-description').textContent = atsEditingPlan && !atsPlanDraft.length
         ? `正在编辑「${atsEditingPlan.name}」的调度；保留已保存的 ${atsEditingPlan.step_count} 个步骤。添加草稿步骤后保存会替换完整步骤列表。`
         : atsPlanDraft.length ? `草稿共 ${atsPlanDraft.length} 步，按顺序执行。刷新会清空未保存草稿。` : '尚未添加测试步骤。点击“添加测试步骤”配置测试。';
@@ -129,7 +129,7 @@ function renderPlanTable() {
         <td>${esc(testPlanLocalTime(plan.next_run_at, plan.schedule.timezone))}</td>
         <td title="${esc(plan.last_error || '')}">${esc(testPlanLocalTime(plan.last_run_at, plan.schedule.timezone))}${plan.last_error ? ' · 异常' : ''}</td>
         <td><span class="badge ui-status ${plan.enabled ? 'completed is-success' : 'cancelled'}">${plan.enabled ? '已启用' : '已暂停'}</span>${plan.active_batch_id ? ' · 执行中' : ''}</td>
-        <td><div class="ui-table-actions"><button type="button" class="btn-xs" data-click="editTestPlanSettings" data-a0="${esc(plan.id)}">编辑调度</button><button type="button" class="btn-xs" data-click="toggleTestPlan" data-a0="${esc(plan.id)}">${plan.enabled ? '暂停调度' : '启用调度'}</button><button type="button" class="btn-xs" data-click="runTestPlan" data-a0="${esc(plan.id)}" ${plan.active_batch_id ? 'disabled' : ''}>执行一次</button><button type="button" class="btn-xs" data-click="showTestPlanBatches" data-a0="${esc(plan.id)}">执行历史</button>${plan.active_batch_id ? `<button type="button" class="btn-xs" data-click="stopTestPlanBatch" data-a0="${esc(plan.id)}" title="停止当前批次后续步骤和自动重试；不取消已运行测试">停止后续</button>` : ''}</div></td></tr>`).join('');
+        <td><div class="ui-table-actions"><button type="button" class="btn-xs" data-click="editTestPlanSettings" data-a0="${esc(plan.id)}" data-busy-size="plain">编辑调度</button><button type="button" class="btn-xs" data-busy-size="plain" data-click="toggleTestPlan" data-a0="${esc(plan.id)}">${plan.enabled ? '暂停调度' : '启用调度'}</button><button type="button" class="btn-xs" data-click="runTestPlan" data-a0="${esc(plan.id)}" ${plan.active_batch_id ? 'disabled' : ''} data-busy-size="plain">执行一次</button><button type="button" class="btn-xs" data-click="showTestPlanBatches" data-a0="${esc(plan.id)}" data-busy-size="plain">执行历史</button>${plan.active_batch_id ? `<button type="button" class="btn-xs btn-danger" data-click="stopTestPlanBatch" data-a0="${esc(plan.id)}" title="停止当前批次后续步骤和自动重试；不取消已运行测试" data-busy-size="plain">停止后续</button>` : ''}</div></td></tr>`).join('');
     const empty = qs('plan-list-empty');
     empty.hidden = page.length > 0;
     qs('plan-list-empty-message').textContent = query || status ? '没有匹配的计划，可调整筛选条件。' : '暂无定时计划';
@@ -217,7 +217,7 @@ async function showTestPlanBatches(planId) {
     try {
         const data = await api(`/api/automation/plans/${encodeURIComponent(planId)}/batches`);
         setAtsDialog('plan-history');
-        qs('test-plan-batches').innerHTML = (data.items || []).map(batch => `<article class="run-card"><div class="run-main"><strong>${esc(batch.id)}</strong><div class="muted">${esc(statusLabel(batch.status))} · 已派发 ${esc(batch.next_step)} / ${esc(batch.step_count)} 步 · ${esc(compactTime(batch.created_at))}</div></div><button type="button" data-click="loadEvents" data-a0="${esc(batch.last_run_id)}">最近运行日志</button></article>`).join('') || '<div class="empty-state">暂无执行历史</div>';
+        qs('test-plan-batches').innerHTML = (data.items || []).map(batch => `<article class="run-card"><div class="run-main"><strong>${esc(batch.id)}</strong><div class="muted">${esc(statusLabel(batch.status))} · 已派发 ${esc(batch.next_step)} / ${esc(batch.step_count)} 步 · ${esc(compactTime(batch.created_at))}</div></div><button type="button" data-click="loadEvents" data-a0="${esc(batch.last_run_id)}" data-busy-size="long">最近运行日志</button></article>`).join('') || '<div class="empty-state">暂无执行历史</div>';
     } catch (error) { toast(error.message); }
 }
 

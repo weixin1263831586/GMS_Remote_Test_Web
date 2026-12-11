@@ -1,12 +1,14 @@
 /* Eight static topology compositions; see canonical Mermaid diagrams for exact protocol edges.
+   Edge labels may prefer a zero-based straight segment and side (above/below/left/right).
+   These are placement hints only; the shared renderer owns clearance and fallback.
    These views never assert live device counts, module health, success rates or uptime. */
 window.ArchitectureSceneData = Object.freeze({
  platform: {
   h:545, nodes:[
-   ['entry','用户与入口','统一接入','users','access',34,92,226,166,['Web 工作台','主机桌面 / 终端','测试套件 / ATS',['私人助理','对话 / CLI Agent']]],
+   ['entry','用户与入口','统一接入','users','access',34,92,226,166,['Web 工作台',['桌面 / 终端','主机桌面 / 终端'],['套件 / ATS','测试套件 / ATS'],['私人助理','对话 / CLI Agent']]],
    ['controller','Controller','控制与调度中心','server','control',387,85,328,181,['认证与权限','任务调度','设备 Claim / Lease','设备管理','服务编排',['审计 / 报告索引','审计、报告索引与受控知识源周期调度']]],
-   ['workers','Worker 集群','执行与结果采集','network','worker',861,92,215,166,[['Worker A','Linux Worker A'],['Worker B','Linux Worker B'],['Tradefed','Tradefed / 测试'],['原生结果 / 日志','原生 results / logs']]],
-   ['external','外部协同与知识','受控集成','branch','external',34,350,210,143,['Redmine / Gerrit',['源码 / AI','SDK / CodeSearch / AI'],['RAG / Wiki / CDD','独立 Retrieval：混合检索、向量索引、证据覆盖；CDD / 已批准 Wiki 自动批次'],['构建服务','受审计 SSH / 构建服务器']]],
+   ['workers','Worker 集群','执行与结果采集','network','worker',861,92,215,166,[['Worker A','Linux Worker A'],['Worker B','Linux Worker B'],['Tradefed','Tradefed / 测试'],['结果 / 日志','原生结果 / 日志（原生 results / logs）']]],
+   ['external','外部协同与知识','受控集成','branch','external',34,350,210,143,[['工单 / 代码','Redmine / Gerrit'],['源码 / AI','SDK / CodeSearch / AI'],['RAG / 知识','RAG / Wiki / CDD；独立 Retrieval：混合检索、向量索引、证据覆盖；CDD / 已批准 Wiki 自动批次'],['构建服务','受审计 SSH / 构建服务器']]],
    ['usbip','USB/IP','设备通道','plug','channel',310,350,198,143,['USB 映射','设备透传','热插拔 / 重枚举']],
    ['device','测试设备','物理资源','device','resource',576,350,199,143,[['TV / STB','Android TV / STB'],'手机 / 平板','本地 USB','远端 USB']],
    ['adb','ADB Proxy','调试代理','terminal','teal',842,350,233,143,['ADB 连接','多设备代理','命令转发']]],
@@ -14,13 +16,29 @@ window.ArchitectureSceneData = Object.freeze({
    ['M260 175 H387','command','HTTPS / Token',322,155],['M715 175 H861','command','Poll / 命令',788,155],
    ['M861 222 H715','report','Poll / ACK',788,246],
    ['M387 235 H285 V422 H244','command','受控协同',320,293],
-   ['M409 266 V350','command','USB/IP',460,313],
-   ['M958 258 V350','command','调试代理',1020,312],
-   ['M897 258 V312 H676 V350','data','设备测试',796,290],
-   ['M508 424 H576','both','USB 连接',542,403],['M775 424 H842','both','受控 ADB',809,403]
+   ['M409 266 V350','command','USB/IP',409,308],
+   ['M958 258 V350','command','调试代理',958,304],
+   ['M897 258 V312 H676 V350','data','设备测试',786,292],
+   ['M508 424 H576','both','USB 连接',542,409],['M775 424 H842','both','受控 ADB',809,409]
   ],
   legend:[['access','入口 / Agent'],['control','控制与调度'],['worker','Worker 执行'],['resource','设备 / USB'],['external','外部协同']],
-  boundary:['Worker 主动 Heartbeat / Poll，命令随 Poll 返回并以 ACK 汇报。','USB/IP 转发 USB 总线；ADB Proxy 代理受控 ADB 会话。','Controller 通过受控接口集成工单、源码、模型、知识与构建服务。','Feature 通过公共接口 / Foundation Port 交互；Bootstrap 组装运行时依赖。']
+  boundary:['Worker 主动 Heartbeat / Poll，命令随 Poll 返回并以 ACK 汇报。','USB/IP 转发 USB 总线；ADB Proxy 代理受控 ADB 会话。','Controller 通过受控接口集成工单、源码、模型、知识与构建服务。','Feature 通过公共接口 / Foundation Port 交互；Bootstrap 组装运行时依赖。'],
+   cards:[
+    ['核心模块职责','access',[
+     ['Controller','认证、任务与设备租约、状态审计','Web / Worker / 外部服务'],
+     ['Worker','Tradefed / ADB、结果与日志采集','Controller / Android'],
+     ['USB/IP','从 Source 导出 USB 设备并接入 Worker','Source / Worker'],
+     ['ADB Proxy','受控命令代理与设备路由','ADB 客户端 / 设备']]],
+    ['公共能力与基础架构','worker',[
+     ['外部协同','工单、代码、模型、受控构建','Redmine / Gerrit / SDK'],
+     ['Knowledge','公共 / 私有知识、混合召回与授权来源复核','Wiki / CDD / Web / PDF'],
+     ['Bootstrap / Runtime','应用组装、服务注入与类型契约','Feature / Foundation'],
+     ['Feature / Foundation','业务公共接口、Port 与公共基础设施','存储 / SSH / 服务']]],
+    ['核心数据流（事件流）','risk',[
+     ['01','请求接入与权限校验'],['02','资源选择与设备租约'],
+     ['03','Worker Poll / ACK 与测试执行'],['04','日志、原生结果与任务状态回传'],
+     ['05','报告索引、证据快照与知识召回'],['06','证据门禁、结论复核与结果追踪']]]
+   ]
  },
  usbip: {
   h:535,nodes:[
@@ -28,15 +46,15 @@ window.ArchitectureSceneData = Object.freeze({
    ['win','Windows Source','usbipd-win','monitor','channel',337,55,215,112,[['绑定 / 导出','设备绑定 / 导出'],'USB/IP 服务']],
    ['linux','Linux Source','usbipd','terminal','channel',337,402,215,112,[['绑定 / 导出','设备绑定 / 导出'],'USB/IP 服务']],
    ['control','Controller','协调与控制','server','control',337,224,215,120,['SSH / bind','权限 / 租约']],
-   ['worker','Linux Worker','usbip attach','server','worker',698,224,185,120,['USB 接入','状态 / 回执']],
+   ['worker','Linux Worker','usbip attach','server','worker',698,224,185,120,['USB 接入',['状态回执','状态 / 回执']]],
    ['vhci','虚拟 USB 总线','vhci_hcd','plug','resource',941,224,172,120,['USB 语义','设备映射']],
-   ['tools','ADB / Fastboot','Tradefed','test','worker',941,407,172,113,['ADB 调试','Tradefed']]],
+   ['tools','ADB / Fastboot','Tradefed','test','worker',941,407,172,113,[['ADB','ADB 调试'],'Tradefed']]],
   edges:[
-   ['M254 246 H286 V113 H337','data','选定 Source',283,190],['M254 321 H286 V459 H337','data','二选一接入',283,372],
+   ['M254 246 H286 V113 H337','data','选定 Source',286,179,{segment:1,side:'left'}],['M254 321 H286 V459 H337','data','二选一接入',286,390,{segment:1,side:'left'}],
    ['M552 110 H791 V224','data','USB/IP TCP 3240',669,94],
    ['M552 458 H791 V344','data','USB/IP TCP 3240',670,442],
    ['M552 263 H698','command','Poll / attach',625,246],['M698 314 H552','report','Poll / ACK',625,335],
-   ['M883 284 H941','data','attach',912,216],['M1027 344 V407','data','本地 USB',1073,380],
+   ['M883 284 H941','data','attach',912,264],['M1027 344 V407','data','本地 USB',1073,380],
    ['M444 224 V167','command','SSH / bind',498,199],['M444 344 V402','command','SSH / bind',498,382]
   ],
   legend:[['resource','Android 物理设备'],['channel','Source / USB/IP'],['control','Controller 协调'],['worker','Worker / Tradefed']],
@@ -75,10 +93,10 @@ window.ArchitectureSceneData = Object.freeze({
   h:550,nodes:[
    ['firmware','固件库 / 共享固件','固件来源','package','access',28,26,218,139,['固件选择','机型 / 版本','路径 / 校验']],
    ['controller','Controller 调度','权限 / 归属 / 烧写编排','server','control',383,26,320,139,['任务创建','设备租约','来源路由','状态 / 回执']],
-   ['worker','本地 USB Worker','本地 USB 执行','server','worker',859,26,218,139,['本地 USB','Fastboot / RK','执行 / 日志']],
+   ['worker','本地 USB Worker','本地 USB 执行','server','worker',859,26,218,139,['本地 USB',['Fastboot','Fastboot / RK'],'执行 / 日志']],
    ['source','Windows Source Agent','交还后在 Source 执行','monitor','channel',28,225,218,135,['解除 USB/IP','RKDevTool','重建 USB/IP']],
-   ['source-device','Source 物理设备','Android / USB','device','resource',365,225,218,135,['Loader / MaskROM','重枚举 / 重启']],
-   ['loader','本地烧写工具','Loader / RockUSB / Fastboot','tool','worker',859,225,218,135,['upgrade_tool','fastboot','模式 / 镜像校验']],
+   ['source-device','Source 物理设备','Android / USB','device','resource',365,225,218,135,[['烧写模式','Loader / MaskROM'],['枚举 / 重启','重枚举 / 重启']]],
+   ['loader','本地烧写工具','Loader / RockUSB / Fastboot','tool','worker',859,225,218,135,[['upgrade','upgrade_tool'],'fastboot','模式 / 镜像校验']],
    ['aoa','可选 AOA 恢复','向导 / 调试授权','settings','channel',365,420,218,105,['HID 回放','ADB 就绪']],
    ['device','本地 Android 设备','重启 / 实际结果','device','resource',859,420,218,105,['启动 / 版本','ADB 校验']]
   ],
@@ -87,7 +105,7 @@ window.ArchitectureSceneData = Object.freeze({
    ['M703 84 H859','command','Poll / 烧写',781,66],
    ['M859 138 H703','report','状态 / ACK',781,155],
    ['M423 165 V193 H137 V225','command','交还 / 调度',280,184],
-   ['M190 225 V208 H485 V165','report','结果 / 回执',550,190],
+   ['M190 225 V208 H485 V165','report','结果 / 回执',537,187],
    ['M246 292 H365','data','RKDevTool',305,274],
    ['M968 165 V225','command','本地烧写',1021,195],
    ['M968 360 V420','data','重启 / 校验',1031,390],
@@ -103,23 +121,23 @@ window.ArchitectureSceneData = Object.freeze({
   ]
  },
  'test-flow':{
-  h:680,nodes:[
-   ['plan','测试计划 / 任务创建','测试入口','test','access',35,45,244,160,['测试计划管理','套件 / 用例选择','设备要求']],
-   ['control','Controller 调度','任务与资源','server','control',400,48,282,151,['权限 / 预检','Claim / Lease',['任务队列','ATS / Cluster Job'],'状态审计']],
-   ['worker','Worker 执行','Tradefed 测试运行','server','worker',843,45,235,160,['任务领取','Tradefed 执行','异常上报']],
-   ['repair','修复验证 / Gerrit','回归验证','branch','channel',38,299,238,162,['修复变更','构建 / 再测试','结果比对']],
-   ['prep','设备准备','执行前检查','shield','resource',393,260,294,120,['设备租约','镜像 / 环境','能力 / 健康检查']],
-   ['engines','测试套件生态','Tradefed','package','control',393,444,294,118,['CTS','GTS','VTS','STS']],
-   ['logs','Worker 原生结果','results / logs','chart','channel',839,340,237,165,[['Tradefed 日志','Logcat / Tradefed'],'Pass / Fail','原生 Workdir']],
-   ['report','报告浏览 / 登记','按需汇总与分析','book','control',839,564,237,104,['结果查看',['按需登记 / 分析','单测诊断：公开 CDD 背景候选、来源版本及适用性限制']]],
-   ['redmine','缺陷流转','工单 / 回归','workflow','access',42,564,230,104,['Redmine 工单','缺陷与版本关联']]],
+  w:1546,h:680,nodes:[
+   ['plan','测试计划 / 任务创建','测试入口','test','access',48,45,337,160,['测试计划管理','套件 / 用例选择','设备要求']],
+   ['control','Controller 调度','任务与资源','server','control',552,48,389,151,['权限 / 预检','Claim / Lease',['任务队列','ATS / Cluster Job'],'状态审计']],
+   ['worker','Worker 执行','Tradefed 测试运行','server','worker',1163,45,325,160,['任务领取','Tradefed 执行','异常上报']],
+   ['repair','修复验证 / Gerrit','回归验证','branch','channel',52,299,329,162,['修复变更','构建 / 再测试','结果比对']],
+   ['prep','设备准备','执行前检查','shield','resource',542,260,406,120,['设备租约','镜像 / 环境','能力 / 健康检查']],
+   ['engines','测试套件生态','Tradefed','package','control',542,444,406,118,['CTS','GTS','VTS','STS']],
+   ['logs','Worker 原生结果','results / logs','chart','channel',1158,340,327,165,[['Tradefed 日志','Logcat / Tradefed'],'Pass / Fail','原生 Workdir']],
+   ['report','报告浏览 / 登记','按需汇总与分析','book','control',1158,564,327,104,['结果查看',['按需登记 / 分析','单测诊断：公开 CDD 背景候选、来源版本及适用性限制']]],
+   ['redmine','缺陷流转','工单 / 回归','workflow','access',58,564,317,104,['Redmine 工单','缺陷与版本关联']]],
   edges:[
-   ['M279 125 H400','command','创建任务',338,108],['M682 125 H843','command','Poll / 任务',762,107],
-   ['M983 205 V340','data','执行日志',1034,282],['M843 175 H682','report','事件 / ACK',762,193],
-   ['M539 199 V260','command','预检 / 租约',603,230],['M540 380 V444','data','套件准备',594,420],
-   ['M687 487 H790 V235 H930 V205','data','本地套件',748,465],['M958 505 V564','report','结果索引',1014,537],
-   ['M839 616 H272','data','按需提单',552,593],['M157 564 V461','data','按需修复',209,514],
-   ['M157 299 V205','report','回归反馈',210,270]
+   ['M385 125 H552','command','创建任务',466,108],['M941 125 H1163','command','Poll / 任务',1052,107],
+   ['M1357 205 V340','data','执行日志',1357,273],['M1163 175 H941','report','事件 / ACK',1052,193],
+   ['M744 199 V260','command','预检 / 租约',832,230],['M745 380 V444','data','套件准备',745,412,{segment:0,side:'right'}],
+   ['M948 487 H1090 V235 H1283 V205','data','本地套件',1032,465],['M1322 505 V564','report','结果索引',1322,534,{segment:0,side:'right'}],
+   ['M1158 616 H375','data','按需提单',762,593],['M217 564 V461','data','按需修复',217,512],
+   ['M217 299 V205','report','回归反馈',217,252]
   ],
   legend:[['access','任务入口 / 缺陷'],['control','Controller / 套件'],['worker','Worker 执行'],['resource','设备与环境']],
   boundary:['任务与设备租约、原生工作目录均有明确属主。','Worker 失联不自动等于任务可跨主机续跑。','原生 results / logs 与 Controller 已登记报告分开；诊断按需进行。','修复应关联 Gerrit 变更和真实的回归验证结果。'],
@@ -130,26 +148,26 @@ window.ArchitectureSceneData = Object.freeze({
   ]
  },
  'agent-analysis':{
-  h:675,nodes:[
-   ['input','用户 / 私人助理','工单与工具规划','message','access',28,44,236,177,[['问题 / 工单','问题 / 工单 / 私有图片附件'],'每日晨报',['kkagent / CLI','kkagent / CLI / MCP'],'设备 / 版本']],
-   ['control','Controller / 工具网关','权限门禁与任务状态','server','control',389,35,342,190,['Service Token','权限与审计','受控工具调用','任务校验 / 入队','run_id / 状态','报告索引']],
-   ['worker','设备执行 Worker','按需授权 / 独立执行','server','worker',867,44,210,180,['Worker A','Worker B',['ADB / 测试','ADB / Tradefed'],'回执 / 日志']],
-   ['evidence','实际证据来源','当前工单与匹配版本','search','access',28,302,214,161,['工单 / 附件','日志 / 报告',['Gerrit / 补丁','Gerrit / Mainline / Critical Fix'],['APK / SDK','APK / SDK / CodeSearch']]],
-   ['collect','分析 Worker / 取证','Redmine 后台执行','search','access',317,302,193,161,['证据快照',['版本匹配','SDK / Gerrit 同仓完整 commit 关联'],'证据检索',['来源 / 覆盖','统一证据摘要、检索范围与分页缺口']]],
-   ['review','诊断推理 / 复核','模型分析与补证','chip','control',592,302,186,161,[['证据门禁','Evidence Gate / 证据门禁'],['结论复核','Claim Review / 结论复核'],'根因 / 不确定性','补证 / 源码验证']],
-   ['report','诊断结果 / 状态','结论与建议（非执行）','chart','resource',859,302,214,161,['引用 / 结论','修复建议','验证计划','报告 / run_id']],
-   ['owner','授权参考文档','独立 owner 范围','book','external',27,518,216,112,[['PDF / HTML','owner 授权 PDF / HTML'],['模型授权','内容版本及模型主路由 / 回退绑定']]],
-   ['sources','外部知识源','只读 / 来源可追溯','book','external',306,518,216,112,[['Wiki','Android Internals Wiki'],['CDD / Web','Android CDD / Web 文档']]],
-   ['knowledge','独立 RAG 检索','背景知识 / 版本过滤','search','external',577,518,216,112,['BM25 / 向量 / RRF',['来源 / 覆盖状态','Retrieval：证据引用、覆盖率、有限补证与持久化索引']]],
-   ['output','诊断结果消费','读模型 / 会话反馈','workflow','external',858,518,216,112,[['原会话 / 晨报','原会话 / 每日晨报'],['报告 / 知识','报告 / 按需知识沉淀']]]
+  w:1389,h:663,nodes:[
+   ['input','用户 / 私人助理','工单与工具规划','message','access',35,44,292,177,[['问题 / 工单','问题 / 工单 / 私有图片附件'],'每日晨报',['kkagent / CLI','kkagent / CLI / MCP'],'设备 / 版本']],
+   ['control','Controller / 工具网关','权限门禁与任务状态','server','control',482,35,424,190,['Service Token','权限与审计','受控工具调用','任务校验 / 入队','run_id / 状态','报告索引']],
+   ['worker','设备执行 Worker','按需授权 / 独立执行','server','worker',1075,44,260,180,['Worker A','Worker B',['ADB / 测试','ADB / Tradefed'],'回执 / 日志']],
+   ['evidence','实际证据来源','当前工单与匹配版本','search','access',35,290,265,161,['工单 / 附件','日志 / 报告',['Gerrit / 补丁','Gerrit / Mainline / Critical Fix'],['APK / SDK','APK / SDK / CodeSearch']]],
+   ['collect','分析 Worker / 取证','Redmine 后台执行','search','access',393,290,239,161,['证据快照',['版本匹配','SDK / Gerrit 同仓完整 commit 关联'],'证据检索',['来源 / 覆盖','统一证据摘要、检索范围与分页缺口']]],
+   ['review','诊断推理 / 复核','模型分析与补证','chip','control',734,290,231,161,[['证据门禁','Evidence Gate / 证据门禁'],['结论复核','Claim Review / 结论复核'],['根因 / 缺口','根因 / 不确定性'],['补证 / 源码','补证 / 源码验证']]],
+   ['report','诊断结果 / 状态','结论与建议（非执行）','chart','resource',1065,290,266,161,['引用 / 结论','修复建议','验证计划','报告 / run_id']],
+   ['owner','授权参考文档','独立 owner 范围','book','external',33,506,268,112,[['PDF / HTML','owner 授权 PDF / HTML'],['模型授权','内容版本及模型主路由 / 回退绑定']]],
+   ['sources','外部知识源','只读 / 来源可追溯','book','external',379,506,268,112,[['Wiki','Android Internals Wiki'],['CDD / Web','Android CDD / Web 文档']]],
+   ['knowledge','独立 RAG 检索','背景知识 / 版本过滤','search','external',715,506,268,112,['BM25 / 向量 / RRF',['来源 / 覆盖状态','Retrieval：证据引用、覆盖率、有限补证与持久化索引']]],
+   ['output','诊断结果消费','读模型 / 会话反馈','workflow','external',1064,506,268,112,[['原会话 / 晨报','原会话 / 每日晨报'],['报告 / 知识','报告 / 按需知识沉淀']]]
   ],
   edges:[
-   ['M264 132 H389','command','Service Token',325,114],['M731 132 H867','command','按需受控执行',799,114],
-   ['M867 198 H731','report','验证回执',795,213],['M463 225 V271 H414 V302','command','校验入队',529,254],
-   ['M242 383 H317','data','工单取证',280,366],['M510 383 H592','data','证据包',551,366],['M778 383 H859','report','复核结果',818,366],
-   ['M135 518 V490 H367 V463','data','授权召回',220,481],['M414 518 V463','data','规范召回',472,491],
-   ['M522 574 H577','data','检索',550,554],['M685 518 V463','data','背景知识',741,491],
-   ['M966 463 V518','report','状态 / 结果',1030,491]
+   ['M327 132 H482','command','Service Token',403,114],['M906 132 H1075','command','按需受控执行',991,114],
+   ['M1075 198 H906','report','验证回执',986,213],['M574 225 V264 H513 V290','command','校验入队',574,244,{segment:0,side:'right'}],
+   ['M300 371 H393','data','工单取证',347,354],['M632 371 H734','data','证据包',683,354],['M965 371 H1065','report','复核结果',1014,354],
+   ['M167 506 V478 H455 V451','data','授权召回',311,478,{segment:1,side:'above'}],['M513 506 V451','data','规范召回',513,478,{segment:0,side:'right'}],
+   ['M647 562 H715','data','检索',682,542],['M849 506 V451','data','背景知识',849,478,{segment:0,side:'right'}],
+   ['M1198 451 V506','report','状态 / 结果',1198,478,{segment:0,side:'right'}]
   ],
   legend:[['access','用户 / 证据'],['control','Agent 与调度'],['worker','设备执行'],['resource','诊断输出'],['external','知识 / 结果消费']],
   boundary:['Redmine 后台分析 Worker 与设备执行 Worker 独立；设备操作须另行授权。','外部联邦命中为 background；官方规范是要求依据，不单独证明问题根因。','授权 PDF / HTML 按 owner、内容版本及模型目录召回；共享 Partner 扫描仅供人工查询；授权资料不进入公共索引。','run_id 跟踪权威任务状态；监控恢复复用原任务步骤，查询完成不等于分析完成。'],
@@ -160,27 +178,27 @@ window.ArchitectureSceneData = Object.freeze({
   ]
  },
  identity:{
-  h:665,nodes:[
-   ['login','登录 / 注销 / 切换','浏览器 Session','users','access',40,26,260,132,['登录账号','管理员 / 普通用户','会话失效','账号切换']],
-   ['identity','公共身份上下文','Identity Context · 请求级','shield','control',400,20,320,145,[['User ID','user_id：人类登录账号，机器请求无浏览器 User ID'],['Actor ID','actor_id：实际操作主体'],['Owner ID','owner_id：私有资源归属'],['Host ID','host_id：按需解析的客户端主机']]],
-   ['machine','Agent / 机器身份','受控服务凭据','terminal','worker',820,26,260,132,['Service Token','短期能力 Token','明确绑定 Owner','权限范围']],
-   ['permission','统一权限校验','认证主体与服务端门禁','shield','access',40,245,270,146,['角色 / Scope','人类操作限制','公共资源写权限','拒绝无效凭据']],
-   ['business','业务模块复用','公共身份解析与归属接口','workflow','control',400,245,320,170,['用户 / 设备 / 测试','报告 / APK / 套件','知识空间 / 私人助理','Redmine / Gerrit','ATS / 主机集群','终端 / 安全审计']],
-   ['session','会话与工作区隔离','前端身份边界','monitor','channel',820,245,260,146,['旧请求取消','页面重新加载','Owner 工作区','会话 / iframe']],
-   ['private','私有资源存储','Owner 归属','book','external',40,510,260,132,['个人知识 / 附件','私人助理会话','账号配置 / 工作区']],
-   ['public','公共资源存储','独立公共属主','book','resource',430,510,260,132,['公共知识库','登录用户可读','管理员维护']],
-   ['jobs','任务 / Worker','独立执行与状态追踪','server','worker',820,510,260,132,['任务归属','设备租约','run_id / 回执']]
+  w:1389,h:631,nodes:[
+   ['login','登录 / 注销 / 切换','浏览器 Session','users','access',50,26,322,132,['登录账号','管理员 / 普通用户','会话失效','账号切换']],
+   ['identity','公共身份上下文','Identity Context · 请求级','shield','control',496,20,397,145,[['User ID','user_id：人类登录账号，机器请求无浏览器 User ID'],['Actor ID','actor_id：实际操作主体'],['Owner ID','owner_id：私有资源归属'],['Host ID','host_id：按需解析的客户端主机']]],
+   ['machine','Agent / 机器身份','受控服务凭据','terminal','worker',1017,26,322,132,['Service Token','短期能力 Token','明确绑定 Owner','权限范围']],
+   ['permission','统一权限校验','认证主体与服务端门禁','shield','access',50,229,334,146,['角色 / Scope','人类操作限制','公共资源写权限','拒绝无效凭据']],
+   ['business','业务模块复用','公共身份解析与归属接口','workflow','control',496,229,397,170,['用户 / 设备 / 测试','报告 / APK / 套件','知识空间 / 私人助理','Redmine / Gerrit','ATS / 主机集群','终端 / 安全审计']],
+   ['session','会话与工作区隔离','前端身份边界','monitor','channel',1017,229,322,146,['旧请求取消','页面重新加载','Owner 工作区','会话 / iframe']],
+   ['private','私有资源存储','Owner 归属','book','external',50,476,322,132,['个人知识 / 附件','私人助理会话','账号配置 / 工作区']],
+   ['public','公共资源存储','独立公共属主','book','resource',533,476,323,132,['公共知识库','登录用户可读','管理员维护']],
+   ['jobs','任务 / Worker','独立执行与状态追踪','server','worker',1017,476,322,132,['任务归属','设备租约','run_id / 回执']]
   ],
   edges:[
-   ['M300 90 H400','data','Session',350,73],
-   ['M820 90 H720','command','凭据',770,73],
-   ['M450 165 V205 H175 V245','data','Principal',305,192],
-   ['M670 165 V205 H950 V245','data','Owner',810,192],
-   ['M310 318 H400','command','门禁',355,301],
-   ['M820 318 H720','data','隔离',770,301],
-   ['M450 415 V450 H170 V510','data','Owner',300,437],
-   ['M560 415 V510','data','公共权限',620,450],
-   ['M670 415 V450 H950 V510','command','任务授权',810,437]
+   ['M372 90 H496','data','Session',434,73],
+   ['M1017 90 H893','command','凭据',955,73],
+   ['M558 165 V197 H217 V229','data','Principal',378,187],
+   ['M831 165 V197 H1178 V229','data','Owner',1004,187],
+   ['M384 302 H496','command','门禁',440,285],
+   ['M1017 302 H893','data','隔离',955,285],
+   ['M558 399 V427 H211 V476','data','Owner',372,417],
+   ['M694 399 V476','data','公共权限',694,438],
+   ['M831 399 V427 H1178 V476','command','任务授权',1004,417]
   ],
   legend:[['access','登录 / 权限门禁'],['control','身份上下文 / 业务'],['channel','会话 / 工作区'],['external','私有资源'],['resource','公共资源'],['worker','机器主体 / 执行']],
   boundary:['User ID 是人类登录账号；机器身份只有 Actor 与明确绑定的 Owner，不冒充浏览器用户。','Host ID 仅按需用于客户端主机路由，不是私有资源归属或管理员凭据。','账号切换重建页面会话并取消旧请求；后台任务继续按原任务归属和授权处理。','公共知识库使用独立属主，登录用户可读，仅管理员可写；各业务模块按实际服务端门禁校验。'],
@@ -191,26 +209,26 @@ window.ArchitectureSceneData = Object.freeze({
   ]
  },
  'knowledge-assistant':{
-  h:665,nodes:[
-   ['private','私有知识库','知识空间 · Owner 范围','book','access',35,26,250,130,['自建文档','导入文件','附件 / 版本','仅本账号管理']],
-   ['public','公共知识库','独立公共属主','book','resource',435,26,250,130,['全员登录可读','管理员上传 / 删除','文档 / 历史版本','独立权限检查']],
-   ['external','外部知识源','来源版本 / 授权边界','book','external',835,26,250,130,['CDD / Wiki / Web','GMS 授权来源','来源 / 版本','背景知识限制']],
-   ['build','文档与知识构建','Knowledge · 存储及结构','package','control',35,245,250,145,['文件解析 / Markdown','目录 / 章节分片','内容版本 / 附件','结构化知识']],
-   ['retrieve','统一检索与召回','Retrieval · 可读范围','search','control',435,245,250,145,['BM25 / 向量','RRF / Reranker','Owner / 公共范围','覆盖与版本过滤']],
-   ['assistant','私人助理','Assistant · 知识问答','message','access',835,245,250,145,['用户查询','知识路由','工具调用','模型服务 / kkagent']],
-   ['index','索引与持久化','按来源 / Owner 维护','server','channel',35,510,250,130,['结构索引','全文检索','片段向量复用','引用版本校验']],
-   ['evidence','原文证据与核对','引用 / 版本 / 原文','shield','external',435,510,250,130,['原文片段','证据定位','版本复核','结论门禁']],
-   ['answer','回答与引用输出','可核对结论 / 缺口','chart','resource',835,510,250,130,['Markdown 回答','引用 / 来源','不确定性 / 缺口','返回原始文档']]
+  w:1400,h:631,nodes:[
+   ['private','私有知识库','知识空间 · Owner 范围','book','access',44,26,312,130,['自建文档','导入文件','附件 / 版本','仅本账号管理']],
+   ['public','公共知识库','独立公共属主','book','resource',544,26,312,130,['全员登录可读','管理员上传 / 删除','文档 / 历史版本','独立权限检查']],
+   ['external','外部知识源','来源版本 / 授权边界','book','external',1044,26,312,130,['CDD / Wiki / Web','GMS 授权来源','来源 / 版本','背景知识限制']],
+   ['build','文档与知识构建','Knowledge · 存储及结构','package','control',44,229,312,145,['文件解析 / Markdown','目录 / 章节分片','内容版本 / 附件','结构化知识']],
+   ['retrieve','统一检索与召回','Retrieval · 可读范围','search','control',544,229,312,145,['BM25 / 向量','RRF / Reranker','Owner / 公共范围','覆盖与版本过滤']],
+   ['assistant','私人助理','Assistant · 知识问答','message','access',1044,229,312,145,['用户查询','知识路由','工具调用','模型服务 / kkagent']],
+   ['index','索引与持久化','按来源 / Owner 维护','server','channel',44,476,312,130,['结构索引','全文检索','片段向量复用','引用版本校验']],
+   ['evidence','原文证据与核对','引用 / 版本 / 原文','shield','external',544,476,312,130,['原文片段','证据定位','版本复核','结论门禁']],
+   ['answer','回答与引用输出','可核对结论 / 缺口','chart','resource',1044,476,312,130,['Markdown 回答','引用 / 来源','不确定性 / 缺口','返回原始文档']]
   ],
   edges:[
-   ['M160 156 V245','data','私有文档',218,205],
-   ['M560 156 V200 H220 V245','data','公共文档',400,187],
-   ['M960 156 V200 H630 V245','data','授权来源',795,187],
-   ['M160 390 V510','data','增量构建',218,450],
-   ['M285 575 H360 V318 H435','data','范围内召回',360,456],
-   ['M835 318 H685','command','查询',760,301],
-   ['M560 390 V510','data','候选证据',620,450],
-   ['M685 575 H835','report','引用核验',760,558]
+   ['M200 156 V229','data','私有文档',161,192],
+   ['M700 156 V192 H275 V229','data','公共文档',500,181],
+   ['M1200 156 V192 H788 V229','data','授权来源',994,181],
+   ['M200 374 V476','data','增量构建',200,425],
+   ['M356 541 H450 V302 H544','data','范围内召回',450,421,{segment:1,side:'right'}],
+   ['M1044 302 H856','command','查询',950,285],
+   ['M700 374 V476','data','候选证据',700,425],
+   ['M856 541 H1044','report','引用核验',950,524]
   ],
   legend:[['access','私人知识 / 问答入口'],['resource','公共知识 / 回答'],['control','构建 / 检索'],['channel','持久化索引'],['external','来源 / 原文证据']],
   boundary:['公共知识库仅管理员可维护，普通用户可读；私人文档、附件及历史版本按 Owner 校验。','知识空间的管理入口与私人助理问答分离，检索按当前可读范围联合召回。','授权 PDF / HTML 受 Owner、内容版本及模型授权约束，不进入公共索引；Partner 扫描不自动进入模型上下文。','导入正文只读，更新版本保留原件；证据不足或原文变化时不得输出未经核对的结论。'],

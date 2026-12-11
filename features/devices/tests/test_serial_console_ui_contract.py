@@ -24,13 +24,13 @@ def test_history_refresh_is_bound_to_the_console_session_generation():
 
 
 def test_websocket_disconnect_revokes_write_controls():
-    assert "function setWritable(session, writable)" in SCRIPT
+    assert "function setWritable(session, writable, elevationRequired = false)" in SCRIPT
     assert "socket.onerror = () =>" in SCRIPT
     assert "socket.onclose = event =>" in SCRIPT
     assert SCRIPT.count("setWritable(session, false);") >= 5
     assert (
         "if (message.type === 'backlog') "
-        "setWritable(session, Boolean(message.writable));"
+        "setWritable(session, Boolean(message.writable), Boolean(message.elevation_required));"
     ) in SCRIPT
 
 
@@ -42,7 +42,7 @@ def test_failed_send_preserves_user_input():
 
 def test_background_refresh_tracks_embedded_visibility():
     assert "function syncPortAutoRefresh(visible)" in SCRIPT
-    assert "window.addEventListener('gms:embedded-visibility'" in SCRIPT
+    assert "window.GmsResources.listen(window, 'gms:embedded-visibility'" in SCRIPT
     assert "syncPortAutoRefresh(event.detail?.visible !== false);" in SCRIPT
     assert "syncPortAutoRefresh(false);" in SCRIPT
 
@@ -63,24 +63,29 @@ def test_console_tabs_support_multiple_concurrent_sessions():
 
 
 def test_console_workspace_survives_a_page_refresh_in_the_same_browser_tab():
-    assert "gms_serial_console_workspace_v1" in SCRIPT
-    assert "gmsPrivateSessionStorage.setItem(WORKSPACE_STORAGE_KEY" in SCRIPT
+    html = Path("features/devices/ui/page.html").read_text(encoding="utf-8")
+    assert "gms_serial_console_workspace_v1" in html
+    assert "GmsPageRefresh.tabs.writeState(WORKSPACE_STORAGE_KEY" in SCRIPT
+    shared_tabs = Path("web/static/js/workspace-tabs.js").read_text(encoding="utf-8")
+    assert "GmsPageRefresh.tabs.readState(data.collectionStateKey" in shared_tabs
+    assert "initialCollection" in SCRIPT
+    assert "gmsPrivateSessionStorage.setItem(WORKSPACE_STORAGE_KEY" not in SCRIPT
     assert "function restoreWorkspace(workspace = readWorkspace())" in SCRIPT
     assert "workspace.portKeys.forEach" in SCRIPT
     assert "const initialWorkspace = readWorkspace();" in SCRIPT
-    assert "restoreWorkspace(initialWorkspace);" in SCRIPT
+    assert "restoreWorkspace(saved);" in SCRIPT
+    assert "createSession(port, false)" in SCRIPT
 
 
-def test_read_only_mode_hides_write_actions_without_inventory_permission():
-    # 普通 user 角色没有 devices.inventory：capture/start 等写端点必然 403，
-    # 页面必须先读 auth/status 判定权限再决定渲染哪些写操作按钮。
-    assert "/api/auth/status" in SCRIPT
-    assert "function computeManagePermission(status)" in SCRIPT
-    assert "canManageDevices" in SCRIPT
-    assert "permissions.includes('devices.inventory')" in SCRIPT
-    # 403 "Permission denied" 需要映射为可操作的中文提示。
-    assert "权限不足" in SCRIPT
-    assert "/permission denied/i.test(message)" in SCRIPT
+def test_serial_management_uses_shared_elevation_instead_of_role_gate():
+    assert "requireManagePermission" not in SCRIPT
+    assert "canManageDevices" not in SCRIPT
+    assert "window.GmsApi.requestJson(path, request)" in SCRIPT
+    for label in ("保存串口绑定", "删除串口绑定", "启动串口采集", "停止串口采集", "清空串口日志"):
+        assert label in SCRIPT
+    assert "window.GmsApi.requestElevation('串口交互写入')" in SCRIPT
+    assert "shouldRetry: () => window.GmsEmbeddedWorkspace.isVisible()" in SCRIPT
+    assert "&& ModalLifecycle.isCurrentRequest" in SCRIPT
 
 
 def test_binding_persists_structured_identity_and_empty_logs_explain_state():
@@ -98,8 +103,14 @@ def test_binding_device_is_optional_for_unbootable_boards():
     HTML = Path("features/devices/ui/page.html").read_text(
         encoding="utf-8", errors="ignore"
     )
-    assert '<select id="binding-label" required>' not in HTML
-    assert '<select id="binding-label">' in HTML
+    import re
+
+    select = re.search(r'<select\b[^>]*\bid="binding-label"[^>]*>', HTML)
+    assert select is not None
+    assert not re.search(r'\brequired\b', select.group())
+    assert 'ui-device-select' in select.group()
+    assert 'GmsUi.deviceOption(' in SCRIPT
+    assert 'GmsUi.replaceSelectOptions(' in SCRIPT
     assert "设备无法开机" in HTML
     assert "不关联设备（无法开机/未枚举的板卡）" in SCRIPT
     assert "未关联（见备注）" in SCRIPT
@@ -119,3 +130,15 @@ def test_console_distinguishes_channel_from_port_and_reconnects():
     assert 'data-console-action="reconnect"' in Path(
         "features/devices/ui/page.html"
     ).read_text(encoding="utf-8", errors="ignore")
+
+
+def test_closable_tabs_use_shared_component():
+    apk = Path("web/static/js/pages/apk-analysis.js").read_text(encoding="utf-8")
+    styles = Path("features/devices/ui/page.css").read_text(encoding="utf-8")
+    shared = Path("web/static/js/workspace-tabs.js").read_text(encoding="utf-8")
+    assert "GmsWorkspaceTabs.appendClosable" in SCRIPT
+    assert "GmsWorkspaceTabs.appendClosable" in apk
+    assert ".console-tab .tab-close" not in styles
+    assert ".console-tab .tab-title" not in styles
+    assert "function appendClosable(" in shared
+    assert "event.key === 'Delete'" in shared

@@ -27,15 +27,15 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as StarletteHTTPException
-
 from foundation.log_setup import request_correlation
+
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
 
 
 # 错误码表：code → HTTP status。唯一真源，路由不得自造映射。
@@ -44,8 +44,10 @@ API_ERROR_CODES: dict[str, int] = {
     'UNAUTHENTICATED': 401,
     'FORBIDDEN': 403,
     'NOT_FOUND': 404,
+    'METHOD_NOT_ALLOWED': 405,
     'STATE_CONFLICT': 409,
     'PAYLOAD_TOO_LARGE': 413,
+    'RANGE_NOT_SATISFIABLE': 416,
     'INVALID_SEMANTICS': 422,
     'RATE_LIMITED': 429,
     'INTERNAL_ERROR': 500,
@@ -70,7 +72,7 @@ def error_code_for_status(status_code: int) -> str:
 
 
 
-@dataclass(frozen=True)
+@dataclass
 class ApiError(Exception):
     """带全局错误码的业务/基础设施异常。"""
 
@@ -85,6 +87,10 @@ class ApiError(Exception):
                 f'Unknown API error code: {self.code!r}; '
                 f'use foundation.error_model.API_ERROR_CODES'
             )
+        Exception.__init__(self, self.message)
+
+    def __str__(self) -> str:
+        return self.message
 
     @property
     def status_code(self) -> int:
@@ -103,12 +109,19 @@ class ApiError(Exception):
         return payload
 
     def to_response(self) -> JSONResponse:
+        from fastapi.responses import JSONResponse
+
         return JSONResponse(
             content=self.envelope(),
             status_code=self.status_code,
         )
 
     # ---- 语义化构造器：新增代码必须走这里，禁止散落裸状态码 ----
+
+    @classmethod
+    def from_status(cls, message: str, status_code: int, **kwargs: Any) -> ApiError:
+        """Map a legacy HTTP status through the single reverse code table."""
+        return cls(code=error_code_for_status(status_code), message=message, **kwargs)
 
     @classmethod
     def malformed_request(cls, message: str, **kwargs: Any) -> ApiError:
@@ -200,6 +213,10 @@ def sqlite_dependency_error(exc: Exception) -> ApiError | None:
 
 def register_api_error_handler(app: FastAPI) -> None:
     """把 ApiError 兜底处理器挂到应用上（create_app 统一调用一次）。"""
+    from fastapi import Request
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
     @app.exception_handler(ApiError)
     async def _api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
@@ -221,19 +238,24 @@ def register_api_error_handler(app: FastAPI) -> None:
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        """Infrastructure failures raised as HTTPException carry the shared envelope.
+        """Every HTTP failure carries the one envelope, whatever raised it.
 
-        A 5xx raised from a service layer that has no ApiError in scope still
-        has to tell agents 502 (remote Worker/SSH) from 503 (dependency) and
-        504 (timeout); FastAPI's bare ``{"detail"}`` body has no ``code``. A
-        ``detail`` that is already a dict is a structured payload and passes
-        through unchanged, as do 4xx responses.
+        Routes that raise ``HTTPException`` directly (mostly the cluster and
+        transfer surfaces) and routes that return an ``ApiError`` envelope used
+        to answer with two different body shapes for the same failure class;
+        agents then had to probe for ``code`` before deciding retry / fix /
+        escalate. The envelope is now produced by the single code table for
+        every status, and ``detail`` keeps the FastAPI field so a structured
+        payload (``{"scope_required": ...}``) still reaches its reader unchanged.
         """
         status, detail = exc.status_code, exc.detail
-        if status < 500 or not isinstance(detail, str):
-            # Client errors and structured payloads keep FastAPI's own shape.
-            return JSONResponse(status_code=status, content={"detail": detail}, headers=exc.headers)
-        payload = {"success": False, "error": detail, "code": error_code_for_status(status), "detail": detail}
+        if isinstance(detail, dict):
+            message = str(detail.get("message") or error_code_for_status(status))
+            payload = ApiError.from_status(message, status, details=detail).envelope()
+        else:
+            message = detail if isinstance(detail, str) else error_code_for_status(status)
+            payload = ApiError.from_status(message, status).envelope()
+        payload["detail"] = detail
         return JSONResponse(status_code=status, content=payload, headers=exc.headers)
 
 

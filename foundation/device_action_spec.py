@@ -84,6 +84,10 @@ _DEVICE_ACTION_SPECS: tuple[DeviceActionSpec, ...] = (
     DeviceActionSpec(action="reboot", terminal_notification=True),
     DeviceActionSpec(action="reboot_bootloader", terminal_notification=True,
                      forbidden_on_adb_proxy=True),
+    DeviceActionSpec(action="reboot_recovery", terminal_notification=True,
+                     forbidden_on_adb_proxy=True),
+    DeviceActionSpec(action="reboot_fastbootd", terminal_notification=True,
+                     forbidden_on_adb_proxy=True),
     DeviceActionSpec(action="remount", terminal_notification=True),
     # 恢复出厂：擦除 userdata 后自动重启，破坏性不可逆，与 bootloader
     # 解锁同档要求提权。user build 静默丢弃 MASTER_CLEAR 广播，实现统一

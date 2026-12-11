@@ -22,6 +22,7 @@ from pathlib import Path
 from foundation.command_result import CommandResult
 from foundation.config import settings
 from foundation.processes import run_checked_command, run_local_command
+from foundation.runtime_env import env_get
 from foundation.security import quote_device_shell_arg
 
 
@@ -78,7 +79,7 @@ def _adb_path() -> str:
 
 
 def _aapt2_path() -> str:
-    configured = os.getenv("GMS_AAPT2_PATH", "").strip()
+    configured = env_get("GMS_AAPT2_PATH", "").strip()
     candidates = [configured, _find_binary("aapt2") or ""]
     candidates.extend(
         str(path)
@@ -602,6 +603,88 @@ def list_packages_with_path(device_id: str | None = None) -> list[dict[str, str]
             path, pkg = body, ""
         rows.append({"path": path.strip(), "package": pkg.strip()})
     return rows
+
+
+def installed_package_detail(device_id: str, package: str) -> dict:
+    """Read one exact package from Android's active Packages section."""
+    package = _require_safe_package(package)
+    result = _adb_argv(
+        device_id, 'shell', 'dumpsys', 'package',
+        quote_device_shell_arg(package), timeout=30,
+    )
+    if not result.ok:
+        raise RuntimeError('Android package inspection failed')
+    header = re.compile(r'^(\s*)Package \[' + re.escape(package) + r'\](?:\s|:|$)')
+    active = False
+    block: list[str] = []
+    indentation = 0
+    for line in result.stdout.splitlines():
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            if active:
+                break
+            active = line.strip() == 'Packages:'
+            continue
+        if not active:
+            continue
+        if block:
+            if len(line) - len(line.lstrip()) <= indentation:
+                break
+            block.append(line)
+        elif match := header.match(line):
+            indentation = len(match.group(1))
+            block.append(line)
+    if not block:
+        raise LookupError('Installed package not found')
+    data = {
+        'package': package,
+        'version_name': None,
+        'version_code': None,
+        'code_path': None,
+        'requested_permissions': [],
+        'install_permissions': {},
+        'users': {},
+    }
+    section = ''
+    user_id = None
+    for line in block[1:]:
+        value = line.strip()
+        if value.startswith('versionName='):
+            name = value.partition('=')[2]
+            data['version_name'] = name if name != 'null' else None
+        elif match := re.match(r'versionCode=(\d+)(?:\s|$)', value):
+            data['version_code'] = int(match.group(1))
+        elif value.startswith('codePath='):
+            data['code_path'] = value.partition('=')[2]
+        elif match := re.match(r'User (\d+):\s*(.*)', value):
+            user_id = match.group(1)
+            installed = re.search(r'\binstalled=(true|false)\b', match.group(2))
+            data['users'][user_id] = {
+                'installed': installed.group(1) == 'true' if installed else None,
+                'runtime_permissions': {},
+            }
+            section = ''
+        elif value == 'requested permissions:':
+            section = 'requested'
+        elif value == 'install permissions:':
+            section = 'install'
+        elif value == 'runtime permissions:':
+            section = 'runtime' if user_id is not None else ''
+        elif section == 'requested' and re.fullmatch(r'[A-Za-z0-9._]+', value):
+            data['requested_permissions'].append(value)
+        elif match := re.match(r'^([A-Za-z0-9._]+):\s+granted=(true|false)(?:\s|,|$)', value):
+            permission, granted = match.groups()
+            if section == 'install':
+                data['install_permissions'][permission] = granted == 'true'
+            elif section == 'runtime' and user_id is not None:
+                data['users'][user_id]['runtime_permissions'][permission] = granted == 'true'
+        else:
+            section = ''
+    if data['version_code'] is None:
+        raise RuntimeError('Android package inspection returned no version code')
+    data['requested_permissions'] = sorted(set(data['requested_permissions']))
+    return data
 
 
 def list_features(device_id: str | None = None) -> list[dict[str, str]]:

@@ -16,7 +16,11 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from features.devices.serial import api as serial_console_api
-from features.devices.serial.access import device_serial_availability, visible_ports
+from features.devices.serial.access import (
+    SerialWriterClaim,
+    device_serial_availability,
+    visible_ports,
+)
 from features.devices.serial.service import (
     SerialConsoleService,
     _port_display_key,
@@ -299,6 +303,8 @@ class SerialConsoleServiceTests(unittest.TestCase):
                 "capture_enabled": True,
                 "newline": "cr",
             },
+            owner_id="owner-a",
+            actor_id="actor-a",
         )
         try:
             self.assertTrue(kernel_recorded.wait(timeout=5), 'capture did not persist the second chunk')
@@ -307,7 +313,22 @@ class SerialConsoleServiceTests(unittest.TestCase):
             self.assertIn("Starting kernel", log["content"])
             runtime = service._runtime(self.stable_name)
             self.assertIn("U-Boot 2024", "".join(runtime.backlog))
-            self.assertEqual(service.write(self.stable_name, "help", append_newline=True), 5)
+            claim = SerialWriterClaim(
+                "serial-console:test",
+                "D1",
+                "ats-worker-controller:D1",
+                "owner-a",
+                lease_id="claim-test",
+                generation=1,
+            )
+            with patch(
+                "features.devices.serial.access.writer_claim_is_current",
+                return_value=True,
+            ):
+                self.assertEqual(
+                    service.write(self.stable_name, "help", append_newline=True, claim=claim),
+                    5,
+                )
             self.assertEqual(handle.writes, [b"help\r"])
         finally:
             service.stop()
@@ -442,14 +463,14 @@ class _ApiService:
     def list_ports(self):
         return [{"port_key": "ttyUSB0", "devname": "/dev/ttyUSB0", "binding": None}]
 
-    def update_binding(self, _key, value):
+    def update_binding(self, _key, value, **_kwargs):
         self.binding.update(value)
         return dict(self.binding)
 
     def delete_binding(self, _key):
         return True
 
-    def set_capture(self, _key, enabled):
+    def set_capture(self, _key, enabled, **_kwargs):
         self.binding["capture_enabled"] = enabled
         return dict(self.binding)
 

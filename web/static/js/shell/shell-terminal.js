@@ -116,8 +116,9 @@ function connectTerminalSocket() {
     // 创建WebSocket连接
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/api/system/websocket/${clientId}`;
-    const socket = new WebSocket(wsUrl);
+    const socket = window.gmsCreateSocket(wsUrl);
     terminalSocket = socket;
+    window.GmsResources.document.socket(socket);
 
     socket.onopen = () => {
         if (socket !== terminalSocket) return;
@@ -139,7 +140,7 @@ function connectTerminalSocket() {
         }
 
         // 请求SSH连接。设备 ADB shell 由 workspace pane 的
-        // pendingAdbTarget 路径承载（shell-terminal-workspace.js），
+        // Worker + SN 窗格身份承载（shell-terminal-workspace.js），
         // 这里只剩主机 SSH 终端。
         socket.send(JSON.stringify({
             type: 'terminal_connect',
@@ -199,7 +200,7 @@ function connectTerminalSocket() {
                                 terminal.writeln('\x1b[90m提示: 正在自动执行命令，可能需要输入 sudo 密码\x1b[0m\r\n');
                                 terminal.writeln('\x1b[33m========================================\x1b[0m\r\n');
 
-                                setTimeout(() => {
+                                window.GmsResources.timeout(() => {
                                     if (terminalSocket && terminalSocket.readyState === WebSocket.OPEN && commandToSend) {
                                         terminalSocket.send(JSON.stringify({
                                             type: 'terminal_input',
@@ -265,6 +266,8 @@ function connectTerminalSocket() {
     };
 }
 
+let legacyTerminalResize = null;
+
 function initTerminal() {
     if (terminalInitialized) return;
 
@@ -278,7 +281,7 @@ function initTerminal() {
                 console.error('xterm scripts load failed:', error);
                 const terminalEl = document.getElementById('terminal');
                 terminalEl.innerHTML = `
-                    <div style="color:white;padding:40px;text-align:center;">
+                    <div style="color:var(--text-primary);padding:40px;text-align:center;">
                         <div style="font-size:48px;margin-bottom:20px;">❌</div>
                         <div style="font-size:var(--ui-type-size-page);margin-bottom:10px;">xterm.js 库加载失败</div>
                         <div style="color:var(--text-muted);font-size:var(--ui-type-size-card);margin-bottom:20px;">
@@ -304,38 +307,27 @@ function initTerminal() {
         return;
     }
 
-    // 创建终端
-    terminal = new Terminal({
-        cursorBlink: true,
-        fontSize: 14,
-        fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--ui-type-font-terminal').trim(),
-        theme: createTerminalTheme(),
-        scrollback: 1000,
-        convertEol: false,  // 不转换行尾，保持原始格式
-        ignoreBracketedPasteMode: true,  // 粘贴时不包裹 \x1b[200~...\x1b[201~
-        termName: 'xterm-256color'  // 设置终端类型，确保正确的转义序列处理
-    });
-
-    // 加载FitAddon
+    // Public terminal runtime owns fonts, the inner mount and FitAddon.
     try {
-        const fitAddon = new FitAddon.FitAddon();
-        terminal.loadAddon(fitAddon);
-
         const container = document.getElementById('terminal');
-        terminal.open(container);
-        fitAddon.fit();
-
-        window.addEventListener('resize', () => {
-            if (currentPage === 'terminal') {
-                fitAddon.fit();
-            }
+        const {terminal: instance, fitAddon} = window.GmsTerminalRuntime.create(container, {
+            cursorBlink: true,
+            theme: createTerminalTheme(),
+            scrollback: 1000,
+            convertEol: false,
+            ignoreBracketedPasteMode: true,
+            termName: 'xterm-256color',
         });
-
+        terminal = instance;
+        legacyTerminalResize?.abort();
+        legacyTerminalResize = window.GmsResources.document.abortController();
+        window.GmsResources.listen(window, 'resize', () => {
+            if (currentPage === 'terminal' && terminal === instance) fitAddon.fit();
+        }, {signal: legacyTerminalResize.signal});
         debugLog('FitAddon loaded');
     } catch (e) {
-        console.error('FitAddon error:', e);
-        const container = document.getElementById('terminal');
-        terminal.open(container);
+        console.error('Terminal initialization failed:', e);
+        return;
     }
 
     // 路由命令模式保持画布空白：silentMode 检测到 shell 提示符后会
@@ -519,8 +511,8 @@ function initTerminal() {
     terminalContainer.addEventListener('dragover', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        terminalContainer.style.border = '3px dashed var(--primary-color)';
-        terminalContainer.style.background = 'rgba(76, 175, 80, 0.1)';
+        terminalContainer.style.border = '3px solid var(--primary-color)';
+        terminalContainer.style.background = 'color-mix(in srgb, var(--primary-color) 10%, var(--light-bg))';
     });
 
     terminalContainer.addEventListener('dragleave', (e) => {
@@ -615,7 +607,7 @@ async function reconnectTerminal() {
 }
 
 // 键盘快捷键
-document.addEventListener('keydown', (e) => {
+window.GmsResources.listen(document, 'keydown', (e) => {
     if (currentPage !== 'terminal') return;
 
     if (e.ctrlKey && e.key === 'l') {

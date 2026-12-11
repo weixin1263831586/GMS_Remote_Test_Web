@@ -91,7 +91,7 @@ def test_worker_gsi_uses_python_preparation_and_thin_script(tmp_path: Path) -> N
     firmware_dir = tmp_path / "firmware"
     firmware_dir.mkdir()
     system_img = firmware_dir / "system.img"
-    vendor_img = firmware_dir / "boot-debug.img"
+    vendor_img = firmware_dir / "vendor.img"
     system_img.write_bytes(b"system")
     vendor_img.write_bytes(b"vendor")
     config = SimpleNamespace(data_root=tmp_path)
@@ -115,6 +115,7 @@ def test_worker_gsi_uses_python_preparation_and_thin_script(tmp_path: Path) -> N
             system_img,
             vendor_img,
             ["RK3572GMS1"],
+            gki=False,
         )
 
     argv = run.call_args.args[0]
@@ -148,7 +149,7 @@ def test_worker_gsi_accepts_vendor_only_image(tmp_path: Path) -> None:
         ) as run,
     ):
         preparer.return_value.prepare_gsi_fastbootd.return_value = prepared
-        result = flash_gsi(config, None, vendor_img, ["RK3572GMS1"])
+        result = flash_gsi(config, None, vendor_img, ["RK3572GMS1"], gki=True)
 
     argv = run.call_args.args[0]
     assert argv[3] == ""

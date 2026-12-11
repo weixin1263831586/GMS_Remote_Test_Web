@@ -24,6 +24,7 @@ except ImportError:  # Python 3.10
 from features.kkagent.health import is_local_provider, provider_api_key
 from features.kkagent.http_client import api_format_for
 from foundation.config import config_manager as _config_manager
+from foundation.runtime_env import env_get
 
 
 @dataclass(frozen=True)
@@ -189,11 +190,10 @@ class ContextBudgetError(Exception):
 
 
 def _host_config_path(env_extra: dict[str, str] | None = None) -> Path:
-    env = {**os.environ, **(env_extra or {})}
-    return Path(
-        env.get("GMS_ASSISTANT_KKAGENT_CONFIG", "").strip()
-        or Path(env.get("HOME") or Path.home()) / ".kkagent" / "config.toml"
-    ).expanduser()
+    merged = {**os.environ, **(env_extra or {})}
+    configured = str(env_get("GMS_ASSISTANT_KKAGENT_CONFIG", "", environ=merged) or "").strip()
+    home = merged.get("HOME") or Path.home()
+    return Path(configured or Path(home) / ".kkagent" / "config.toml").expanduser()
 
 
 def _model_table(spec: ModelSpec) -> dict[str, Any]:

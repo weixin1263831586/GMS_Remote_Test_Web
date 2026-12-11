@@ -5,29 +5,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RedmineAgent</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
+  <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
   <style>
 {{REDMINE_CSS}}
   </style>
   <link rel="stylesheet" href="/redmine-agent/assets/case-library.css">
   <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css">
-  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=6a07290aa46e">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=167b1470836d">
-<link rel="stylesheet" href="/static/css/modal.css?v=5198d36d6b52">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
-<script src="/static/js/password-controls.js?v=3e79274f7905" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=ad791225362c">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
-<script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
+  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=c50b08f4d157">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
+<link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
+<script src="/static/js/password-controls.js?v=a21d75b1428d" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
+<script src="/static/js/workspace-tabs.js?v=fe73bbc69f40" defer></script>
+<script src="/static/js/embedded-ui/resource-registry.js"></script>
 <script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
-  <script src="/static/js/dialog-prompts.js?v=ff25eeb0b9ed"></script>
-<script src="/static/js/utils.js?v=21d0f4ebab7a"></script>
-  <script src="/static/js/toast.js?v=85469d097bf4"></script>
- <script src="/static/js/dialog-frame.js?v=f1ae96eaf2ee"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
-    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
+  <script src="/static/js/dialog-prompts.js?v=d30e54c4b4c9"></script>
+<script src="/static/js/utils.js?v=c899c8346ef7"></script>
+  <script src="/static/js/toast.js?v=e34988db4f15"></script>
+ <script src="/static/js/dialog-frame.js?v=75098fde466a"></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
+    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
 </head>
 <body>
 <main id="redmine-system-settings">
@@ -69,7 +70,7 @@
         <label for="settingSelfBinding"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg>个人身份绑定（我是谁）</label>
         <div class="settings-action-row">
           <select id="settingSelfBinding"></select>
-          <button class="secondary" type="button" data-click="submitSelfBinding">保存绑定</button>
+          <button class="secondary" type="button" data-click="submitSelfBinding" data-busy-size="plain">保存绑定</button>
         </div>
         <div class="settings-field-help" data-ui-type-size="compact">从共享组织架构中绑定自己的 Redmine 身份；绑定后个人看板/每日晨报直接认人，不依赖姓名模糊匹配。别名/成员维护见「添加用户」（需管理员）。</div>
       </div>
@@ -134,7 +135,7 @@
         <div id="emailSenderSummary" class="muted" data-ui-type-size="small">读取发送方配置中…</div>
       </div>
 </main>
-<script src="/static/js/shell/act-bridge.js?v=c144ccedfe3a" defer></script>
+<script src="/static/js/shell/act-bridge.js?v=84bafd3a1bda" defer></script>
 <script src="/redmine-agent/assets/core.js"></script>
 <script src="/redmine-agent/assets/settings-page.js" defer></script>
 </body></html>

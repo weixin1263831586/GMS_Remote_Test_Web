@@ -24,6 +24,7 @@ from foundation.config_paths import (
 from foundation.networking import is_local_host
 from foundation.private_config import write_private_json
 from foundation.runtime_config_store import RuntimeConfigStore
+from foundation.runtime_env import env_get
 from foundation.runtime_settings import RuntimeSettings
 from foundation.ssh import find_device_host_password
 from foundation.timestamps import utc_iso
@@ -38,7 +39,7 @@ PROJECT_ROOT = str(settings.project_root)
 SERVER_PORT = settings.server_port
 GMS_ENV = settings.environment
 SERVER_HOST = settings.server_host
-DEFAULT_SERVER_URL = os.getenv('GMS_SERVER_URL', f'http://server:{SERVER_PORT}')
+DEFAULT_SERVER_URL = env_get('GMS_SERVER_URL', f'http://server:{SERVER_PORT}')
 
 
 DEFAULT_FAVICON_TIMEOUT = 10
@@ -64,7 +65,7 @@ APK_MAX_TASKS = 50  # Retained APK analysis tasks per resource-owner account.
 JADX_TIMEOUT = 600
 # 固件/工具 SCP 传输的单调时钟 deadline（秒）：卡死的传输按 504 收口，
 # 不得永挂。可用 GMS_FIRMWARE_TRANSFER_TIMEOUT 按网络情况调整。
-FIRMWARE_TRANSFER_TIMEOUT = int(os.getenv('GMS_FIRMWARE_TRANSFER_TIMEOUT', '3600') or '3600')
+FIRMWARE_TRANSFER_TIMEOUT = int(env_get('GMS_FIRMWARE_TRANSFER_TIMEOUT', '3600') or '3600')
 REDMINE_ISSUE_ID_CACHE_MAX_SIZE = 100
 TOOLS_DATA_FILE = str(user_tools_path(PROJECT_ROOT))
 
@@ -91,7 +92,7 @@ class ConfigManager:
         if base_dir is None:
             # Runtime resources live next to the Nuitka executable in the
             # source-free distribution. Keep source-checkout behavior intact.
-            compiled_root = os.environ.get("GMS_PROJECT_ROOT", "").strip()
+            compiled_root = env_get("GMS_PROJECT_ROOT", "").strip()
             base_dir = (
                 str(Path(compiled_root).resolve() / "foundation")
                 if compiled_root else os.path.dirname(os.path.abspath(__file__))
@@ -601,7 +602,7 @@ class ConfigManager:
         if config is None:
             config = self.load_config()
         wifi_cfg = config.get("wifi") or {}
-        password = os.getenv("GMS_WIFI_PASSWORD", "")
+        password = env_get("GMS_WIFI_PASSWORD", "")
         if not password:
             # 优先读取明文 password，缺失时读取 encrypted_password。
             password = str(wifi_cfg.get("password") or "")

@@ -19,7 +19,7 @@ class AoaDebugTests(ClusterApiHardeningFixture, unittest.TestCase):
             "aoa_commands": ["click 180 525", "back"], "playback_control_id": "dbg-test",
             "aoa_debug_session_id": "dbg-test", "aoa_debug_request_id": "first", "aoa_debug_command": "click 180 525"}
         # Exercise admission/receipt persistence without sending physical inputs.
-        self.thread_patch = patch("features.cluster.device_operations.api.threading.Thread")
+        self.thread_patch = patch("features.cluster.device_operations.api.Thread")
         self.thread = self.thread_patch.start()
         self.addCleanup(self.thread_patch.stop)
 
@@ -120,7 +120,9 @@ class AoaDebugTests(ClusterApiHardeningFixture, unittest.TestCase):
 
         execute_local_operation(self.repo, self.repo.get_command(command_id), execute)
         command = self.repo.get_command(command_id)
-        assert command["status"] == "cancelled"
+        assert command["status"] == "failed"
         assert command["result"]["reconcile_required"] is True
+        assert command["result"]["remote_confirmation"] == "unconfirmed"
+        assert command["result"]["retain_device_lock"] is True
         assert command["result"]["cleanup_errors"][0]["step"] == "reset_usb"
-        assert self.repo.claims.active_claim("worker-246:ABC") is None
+        assert self.repo.claims.active_claim("worker-246:ABC") is not None

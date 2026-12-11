@@ -222,6 +222,17 @@ class ClusterInventoryRepositoryMixin:
                     job["owner_id"],
                     [item["device_id"] for item in lease_rows],
                 ):
+                    held = [
+                        (
+                            str(item.get("device_key") or ""),
+                            str(item.get("id") or ""),
+                            int(item["generation"]),
+                        )
+                        for item in self.claims.list_by_source(f"job:{job['job_id']}")
+                        if item.get("owner_id") == job["owner_id"]
+                        and item.get("device_key") and item.get("id")
+                        and item.get("generation") is not None
+                    ]
                     revoked_attempt_ids.add(attempt_id)
                     try:
                         self._transition_job_conn(
@@ -246,7 +257,10 @@ class ClusterInventoryRepositoryMixin:
                            WHERE attempt_id=? AND status IN ('active','orphaned')""",
                         (now, attempt_id),
                     )
-                    self.claims.release(f"job:{job['job_id']}", status="failed")
+                    if held:
+                        self.claims.release_source_if_current(
+                            f"job:{job['job_id']}", held, status="failed",
+                        )
                     continue
                 conn.execute("""UPDATE cluster_job_attempts SET status='running',
                     worker_job_id=?,heartbeat_at=? WHERE id=? AND worker_id=?""",

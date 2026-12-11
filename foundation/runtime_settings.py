@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
+
+from foundation.runtime_env import env_get
 
 
 def _env_bool(value: str) -> bool:
@@ -26,8 +27,7 @@ def runtime_environment(environ: dict[str, str] | None = None) -> str:
     middleware can never disagree (the bug where security checks ran in
     production mode while TrustedHost defaulted to ``*``).
     """
-    env = os.environ if environ is None else environ
-    return env.get("GMS_ENV", "development").strip().lower()
+    return str(env_get("GMS_ENV", "development", environ=environ)).strip().lower()
 
 
 def is_production_environment(environ: dict[str, str] | None = None) -> bool:
@@ -41,12 +41,8 @@ def allowed_origins(environ: dict[str, str] | None = None) -> list[str]:
     the actual CORS middleware both consume this list so a deployment that
     passes validation can never run with a different runtime policy.
     """
-    env = os.environ if environ is None else environ
-    return [
-        item.strip()
-        for item in env.get("GMS_ALLOWED_ORIGINS", "").split(",")
-        if item.strip()
-    ]
+    raw = env_get("GMS_ALLOWED_ORIGINS", "", environ=environ)
+    return [item.strip() for item in str(raw or "").split(",") if item.strip()]
 
 
 @dataclass(frozen=True)
@@ -66,10 +62,9 @@ class RuntimeSettings:
         project_root: Path | None = None,
         environ: dict[str, str] | None = None,
     ) -> RuntimeSettings:
-        env = os.environ if environ is None else environ
         # Compiled releases ship resources beside the executable rather than
         # beside the synthetic Nuitka __file__. Explicit callers still win.
-        configured_root = env.get("GMS_PROJECT_ROOT", "").strip()
+        configured_root = str(env_get("GMS_PROJECT_ROOT", "", environ=environ) or "").strip()
         root = (
             Path(project_root).resolve()
             if project_root
@@ -81,21 +76,21 @@ class RuntimeSettings:
         return cls(
             project_root=root,
             data_root=Path(
-                env.get("GMS_DATA_ROOT", str(root / "data"))
+                str(env_get("GMS_DATA_ROOT", str(root / "data"), environ=environ))
             ).resolve(),
-            server_host=env.get(
+            server_host=str(env_get(
                 "GMS_SERVER_HOST",
                 "127.0.0.1" if environment == "production" else "0.0.0.0",
-            ),
-            server_port=_env_int(env.get("GMS_PORT", "5001"), 5001),
+                environ=environ,
+            )),
+            server_port=_env_int(str(env_get("GMS_PORT", "5001", environ=environ)), 5001),
             environment=environment,
-            proxy_headers_enabled=_env_bool(
-                env.get(
-                    "GMS_PROXY_HEADERS",
-                    "true" if environment == "production" else "false",
-                )
-            ),
-            forwarded_allow_ips=env.get(
-                "GMS_FORWARDED_ALLOW_IPS", "127.0.0.1"
-            ),
+            proxy_headers_enabled=_env_bool(str(env_get(
+                "GMS_PROXY_HEADERS",
+                "true" if environment == "production" else "false",
+                environ=environ,
+            ))),
+            forwarded_allow_ips=str(env_get(
+                "GMS_FORWARDED_ALLOW_IPS", "127.0.0.1", environ=environ,
+            )),
         )

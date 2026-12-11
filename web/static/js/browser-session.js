@@ -102,6 +102,16 @@
         requireActiveRequest,
         requestRaw,
         responseError,
+        async requestElevation(label, signal) {
+            requireActiveRequest(signal);
+            const owner = parent || window;
+            if (typeof owner.requestElevatedAccess !== 'function') {
+                throw new Error('请从系统主页面发起管理员验证');
+            }
+            const granted = await owner.requestElevatedAccess(label);
+            requireActiveRequest(signal);
+            return granted;
+        },
         isTemporarilyUnavailable(error) {
             return error?.name === 'TimeoutError' || error?.network
                 || ['DEPENDENCY_UNAVAILABLE', 'DEPENDENCY_TIMEOUT', 'UPSTREAM_FAILURE'].includes(error?.code);
@@ -110,11 +120,15 @@
         // switch instead of landing in a page the user already left. Callers
         // that must outlive a switch (identity, elevation) keep the document
         // scope by omitting `page`.
-        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, page, transport = window.GmsApi.requestRaw, ...init} = {}) {
-            if (page !== undefined && init.signal === undefined) {
+        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, shouldRetry, preserveUnauthorizedMessage = false, page, view, transport = window.GmsApi.requestRaw, ...init} = {}) {
+            if (page !== undefined) {
                 const lifecycle = window.GmsPageLifecycle;
-                const scopeSignal = typeof lifecycle?.signalFor === 'function' ? lifecycle.signalFor(page) : null;
-                if (scopeSignal) init.signal = scopeSignal;
+                const scopeSignal = view !== undefined && typeof lifecycle?.viewSignalFor === 'function'
+                    ? lifecycle.viewSignalFor(page, view)
+                    : (typeof lifecycle?.signalFor === 'function' ? lifecycle.signalFor(page) : null);
+                if (scopeSignal && scopeSignal !== init.signal) {
+                    init.signal = init.signal ? AbortSignal.any([init.signal, scopeSignal]) : scopeSignal;
+                }
             }
             if (timeoutMs !== undefined) {
                 const timeout = AbortSignal.timeout(timeoutMs);
@@ -135,8 +149,13 @@
                 const error = responseError(response, result, 'HTTP ' + response.status);
                 const elevationOwner = parent || window;
                 if (error.elevationRequired && elevation && typeof elevationOwner.requestElevatedAccess === 'function') {
-                    const granted = await elevationOwner.requestElevatedAccess(elevation);
-                    requireActiveRequest(init.signal);
+                    if (shouldRetry?.() === false) {
+                        throw new DOMException('原操作已取消', 'AbortError');
+                    }
+                    const granted = await window.GmsApi.requestElevation(elevation, init.signal);
+                    if (granted && shouldRetry?.() === false) {
+                        throw new DOMException('原操作已取消', 'AbortError');
+                    }
                     if (granted) return window.GmsApi.requestJson(url, {...init, requireSuccess, preserveUnauthorizedMessage, transport});
                     error.elevationDeclined = true;
                 }
@@ -379,6 +398,10 @@
         }
     };
 
+    // Explicit construction boundary for first-party callers; the patched
+    // constructor also keeps third-party embedded libraries session-scoped.
+    window.gmsCreateSocket = (url, protocols) => new window.WebSocket(url, protocols);
+
     window.gmsPrivateStorageKey = key => lifetime.signal.aborted ? null : key + ':' + encodedActor;
     window.gmsReadPrivateStorage = (key, session = false) => {
         const scoped = window.gmsPrivateStorageKey(key);
@@ -401,18 +424,6 @@
 
     // A refresh generation is shared by the Shell and its lazy workspaces.
     // Only navigation state is reset; never clear task or business data.
-    const workspaceRefreshParams = Object.freeze({
-        'redmine-agent': ['tab', 'issue', 'q'],
-        cluster: ['tab'],
-        'gerrit-dashboard': ['tab'],
-        automation: ['tab', 'run'],
-        'devices-console': [],
-        architecture: ['arch'],
-    });
-    const shellTabKeys = Object.freeze([
-        'gms_devices_view', 'gms_users_view', 'gms_audit_view',
-        'gms_knowledge_view', 'gms_apk_analysis_tab',
-    ]);
     const refreshStorage = window.gmsPrivateSessionStorage;
     const generationKey = 'gms_page_refresh_generation';
     const refreshGeneration = () => refreshStorage.getItem(generationKey) || '';
@@ -429,26 +440,168 @@
         const next = (Number(refreshGeneration().split(':')[1]) || 0) + 1;
         refreshStorage.setItem(generationKey, String(Date.now()) + ':' + next);
     }
+    // Selection state belongs to this document's refresh generation. A
+    // lazy tab acknowledges its own key on first read, not when the Shell
+    // boots. No page or storage key registry is needed to invalidate tabs.
+    const refreshDeclaration = document.documentElement.dataset;
+    const exclusion = new URLSearchParams(refreshDeclaration.refreshExcludeQuery || '');
+    const query = new URLSearchParams(location.search);
+    const excludedDocument = Array.from(exclusion).some(([key, value]) => query.get(key) === value);
+    const documentGeneration = excludedDocument ? '' : refreshGeneration();
+    const tabSeenKey = key => seenKey('tab:' + key);
+    function tabNeedsReset(key) {
+        return Boolean(documentGeneration && refreshStorage.getItem(tabSeenKey(key)) !== documentGeneration);
+    }
+    function acknowledgeTab(key) {
+        if (documentGeneration) refreshStorage.setItem(tabSeenKey(key), documentGeneration);
+    }
+    function writeTab(key, value) {
+        if (excludedDocument) return;
+        window.gmsWritePrivateStorage(key, value, true);
+        acknowledgeTab(key);
+    }
+    function readTab(key, first = null) {
+        if (tabNeedsReset(key)) {
+            if (first === null) {
+                window.gmsRemovePrivateStorage(key, true);
+                acknowledgeTab(key);
+            } else writeTab(key, first);
+            return first;
+        }
+        return window.gmsReadPrivateStorage(key, true);
+    }
+    // Composite state may contain non-navigation data (pane assignments,
+    // serial sessions). Reset only the fields declared by its owner.
+    function writeTabState(key, value, {session = false} = {}) {
+        if (excludedDocument) return;
+        window.gmsWritePrivateStorage(key, JSON.stringify(value), session);
+        acknowledgeTab(key);
+    }
+    function readTabState(key, {session = false, reset = {}} = {}) {
+        let value = {};
+        try {
+            const saved = JSON.parse(window.gmsReadPrivateStorage(key, session) || 'null');
+            if (saved && typeof saved === 'object' && !Array.isArray(saved)) value = saved;
+        } catch (_) { /* Invalid persisted state starts from defaults. */ }
+        if (tabNeedsReset(key)) {
+            value = {...value, ...reset};
+            writeTabState(key, value, {session});
+        }
+        return value;
+    }
+    // Static tab groups can declare their persisted selection in the markup.
+    // Restore while the parser builds the DOM, before deferred business code
+    // or its network requests run. The same selection renderer is used later
+    // by the owner; initialization never paints an intermediate default tab.
+    const markupTabGroup = '[data-tab-state-key]';
+    function markupTabs(group) {
+        const selector = group.dataset.tabStateField ? 'button' : '[role="tab"]';
+        return Array.from(group.querySelectorAll(selector))
+            .filter(tab => tab.closest(markupTabGroup) === group && markupTabValue(group, tab) !== undefined);
+    }
+    function markupTabValue(group, tab) {
+        return tab.dataset[group.dataset.tabStateValue || 'tabValue'];
+    }
+    function selectMarkup(group, value) {
+        if (!group) return;
+        group.dataset.tabStateSelected = value;
+        for (const tab of markupTabs(group)) {
+            const selected = markupTabValue(group, tab) === value;
+            tab.classList.toggle('active', selected);
+            if (group.dataset.tabStateField) {
+                tab.setAttribute('aria-pressed', String(selected));
+            } else {
+                tab.setAttribute('aria-selected', String(selected));
+                tab.tabIndex = selected ? 0 : -1;
+            }
+            const panelId = tab.getAttribute('aria-controls');
+            const panel = panelId ? document.getElementById(panelId) : null;
+            if (panel && group.dataset.tabStatePanel === 'hidden') {
+                panel.hidden = !selected;
+            } else if (panel && group.contains(panel)) {
+                panel.classList.toggle('active', selected);
+            }
+        }
+    }
+    // Keep the header visible during authorization/data initialization.
+    // Only the owning view may commit an authorized selection and enable it.
+    function commitMarkup(group, value) {
+        if (!group || lifetime.signal.aborted) return;
+        selectMarkup(group, value);
+        group.inert = false;
+    }
+    function restoreMarkup(group, complete = false) {
+        const fallback = group.dataset.tabStateDefault;
+        if (!fallback) return;
+        const field = group.dataset.tabStateField;
+        let value = group.dataset.tabStateSelected;
+        if (value === undefined) {
+            const saved = field
+                ? readTabState(group.dataset.tabStateKey, {reset: {[field]: fallback}})[field]
+                : readTab(group.dataset.tabStateKey, fallback);
+            const requested = group.dataset.tabStateQuery
+                ? new URLSearchParams(location.search).get(group.dataset.tabStateQuery) : null;
+            value = requested || saved || fallback;
+        }
+        // During parsing, the saved tab may not have been inserted yet.
+        // Validate only when the complete static group is available.
+        if (complete && !markupTabs(group).some(tab => markupTabValue(group, tab) === value)) {
+            value = fallback;
+        }
+        selectMarkup(group, value);
+    }
+    function restoreParsedTabs() {
+        const finish = () => {
+            observer.disconnect();
+            document.querySelectorAll(markupTabGroup).forEach(group => restoreMarkup(group, true));
+        };
+        const observer = new MutationObserver(records => {
+            const groups = new Set();
+            for (const record of records) {
+                const group = record.target.closest?.(markupTabGroup);
+                if (group) groups.add(group);
+                for (const node of record.addedNodes) {
+                    if (node.nodeType !== 1) continue;
+                    if (node.matches(markupTabGroup)) groups.add(node);
+                    node.querySelectorAll(markupTabGroup).forEach(item => groups.add(item));
+                }
+            }
+            groups.forEach(group => restoreMarkup(group));
+        });
+        if (document.readyState !== 'loading') {
+            finish();
+            return;
+        }
+        observer.observe(document.documentElement, {childList: true, subtree: true});
+        document.querySelectorAll(markupTabGroup).forEach(group => restoreMarkup(group));
+        document.addEventListener('readystatechange', finish, {once: true});
+        lifetime.signal.addEventListener('abort', () => observer.disconnect(), {once: true});
+    }
     window.GmsPageRefresh = Object.freeze({
         generation: refreshGeneration,
         consume: consumeRefresh,
+        tabs: Object.freeze({read: readTab, write: writeTab, readState: readTabState, writeState: writeTabState, selectMarkup, commitMarkup}),
     });
-    const workspacePath = location.pathname.replace(/^\/|\/$/g, '');
-    const workspaceName = workspacePath === 'templates/architecture.html' ? 'architecture' : workspacePath;
-    // Analysis-only Redmine documents are not the navigation workspace.
-    const isWorkspace = Object.hasOwn(workspaceRefreshParams, workspaceName)
-        && !(workspaceName === 'redmine-agent' && new URLSearchParams(location.search).get('analysis_view') === '1');
+    const workspaceName = refreshDeclaration.refreshWorkspace;
+    const isWorkspace = Boolean(workspaceName) && !excludedDocument;
     const isShell = document.documentElement.dataset.uiTypeRoot === 'shell';
-    if (isShell && consumeRefresh('shell')) {
-        for (const key of shellTabKeys) refreshStorage.removeItem(key);
+    if (isShell) {
+        // Paint only: the last confirmed visual mode survives document reload.
+        // No workspace identity, request target or permission is restored here.
+        const last = window.gmsReadPrivateStorage('gms_workspace_paint_scope', true);
+        const hint = refreshDeclaration.initialWorkspaceScope;
+        refreshDeclaration.workspacePaintScope = ['single', 'cluster'].includes(last) ? last : hint || 'pending';
     }
     const forceFirstTab = isWorkspace && consumeRefresh(workspaceName);
     window.gmsForceFirstTab = forceFirstTab;
     if (forceFirstTab) {
         const url = new URL(location.href);
-        for (const parameter of workspaceRefreshParams[workspaceName]) url.searchParams.delete(parameter);
+        for (const parameter of (refreshDeclaration.refreshQuery || '').split(/\s+/).filter(Boolean)) {
+            url.searchParams.delete(parameter);
+        }
         history.replaceState(history.state, '', url);
     }
+    if (isShell || isWorkspace) restoreParsedTabs();
     if (isShell || isWorkspace) window.addEventListener('keydown', event => {
         const key = String(event.key || '').toLowerCase();
         const hardRefresh = ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'r')

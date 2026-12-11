@@ -1,22 +1,23 @@
-"""UTC timestamps used by authentication persistence."""
+"""Authentication-specific recency classification.
+
+Timestamp parsing and formatting live in :mod:`foundation.timestamps`; only the
+"recently active" rule belongs to authentication.
+"""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from foundation.timestamps import parse_utc as from_utc_iso
-from foundation.timestamps import utc_iso
-from foundation.timestamps import utc_now as utc_now
+from foundation.timestamps import parse_utc
 
 
-def to_utc_iso(value: datetime) -> str:
-    return utc_iso(value, timespec="auto", zulu=False, naive_timezone=None)
+RECENT_ACTIVITY_WINDOW = timedelta(seconds=60)
 
 
 def seen_recently(last_seen_at: str | None, now: datetime) -> bool:
     if not last_seen_at:
         return False
     try:
-        return now - from_utc_iso(last_seen_at) < timedelta(seconds=60)
+        return now - parse_utc(last_seen_at) < RECENT_ACTIVITY_WINDOW
     except ValueError:
         return False

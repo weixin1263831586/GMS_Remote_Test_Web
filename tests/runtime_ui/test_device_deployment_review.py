@@ -40,10 +40,17 @@ class DeploymentReviewBrowserTests(RuntimeUiHarness):
                 page.wait_for_function("!document.getElementById('approve').disabled")
                 self.assertEqual(mutations, [])
                 self.assertEqual(page.locator("#details script").count(), 0)
+                self.assertEqual(page.locator("#details > .ui-detail-pair").count(), 12)
+                self.assertEqual(page.locator("#details > .ui-detail-pair > dt.ui-meta").count(), 12)
                 self.assertFalse(page.evaluate("Boolean(window.injected)"))
                 page.goto("about:blank")
             page.goto(self.base_url + path + "/review")
             page.wait_for_function("!document.getElementById('approve').disabled")
+            for selector in ("#approve", "#review-login-open"):
+                self.assertEqual(page.locator(selector).bounding_box()["height"], 36)
+            page.set_viewport_size({"width": 390, "height": 844})
+            for selector in ("#approve", "#review-login-open"):
+                self.assertEqual(page.locator(selector).bounding_box()["height"], 40)
             page.locator("#approve").click()
             page.wait_for_function("document.getElementById('status').textContent === '安装完成'")
             self.assertEqual(state["approvals"], 1)

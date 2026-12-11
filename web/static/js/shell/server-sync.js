@@ -109,7 +109,7 @@ function renderAllCategories(grid) {
 
 function renderSingleCategory(grid, category) {
     const tools = categorizedTools[category] || [];
-    const categoryInfo = DEFAULT_CATEGORIES[category] || { icon: '📁', color: '#8e8e93' };
+    const categoryInfo = DEFAULT_CATEGORIES[category] || { icon: '📁', color: 'var(--text-muted)' };
 
     if (tools.length === 0) {
         grid.innerHTML = toolsRenderEmptyGrid({
@@ -144,13 +144,7 @@ function renderToolCard(tool, category, index, cardColor) {
             + ' data-dragend="handleToolDragEnd" data-r1="event"'
             + ' data-dragover="handleToolDragOver" data-r2="event"'
             + ' data-drop="handleToolDrop" data-r3="event"',
-        actionsHtml: `
-                <button type="button" class="btn-act act-edit btn-edit" aria-label="编辑工具" data-tools-action="edit-tool" data-category="${escapeIconAttr(category)}" data-index="${index}">
-                    ✏️
-                </button>
-                <button type="button" class="btn-act act-danger btn-delete" aria-label="删除工具" data-tools-action="delete-tool" data-category="${escapeIconAttr(category)}" data-index="${index}">
-                    🗑️
-                </button>`,
+        actionsHtml: toolsRenderEditDeleteActions(category, index),
     });
 }
 

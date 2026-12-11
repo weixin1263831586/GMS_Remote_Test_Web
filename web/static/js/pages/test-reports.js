@@ -752,9 +752,9 @@ async function autoInstallUsbipd() {
 
         if (result.success) {
             progressBar.style.width = '100%';
-            progressBar.style.background = 'var(--success-color, #28a745)';
+            progressBar.style.background = 'var(--success-color)';
             statusText.innerHTML = '✅ 安装成功！usbipd 已就绪';
-            statusText.style.color = 'var(--success-color, #28a745)';
+            statusText.style.color = 'var(--success-color)';
 
             addLogEntry('usbipd 自动安装成功', 'success');
 
@@ -765,9 +765,9 @@ async function autoInstallUsbipd() {
             }, 3000);
         } else {
             progressBar.style.width = '100%';
-            progressBar.style.background = 'var(--danger-color, #dc3545)';
+            progressBar.style.background = 'var(--danger-color)';
             statusText.textContent = '❌ 安装失败: ' + (result.error || '未知错误');
-            statusText.style.color = 'var(--danger-color, #dc3545)';
+            statusText.style.color = 'var(--danger-color)';
 
             if (result.install_guide) {
                 showInstallGuide('usbipd 安装指南', result.install_guide);
@@ -776,9 +776,9 @@ async function autoInstallUsbipd() {
         }
     } catch (error) {
         progressBar.style.width = '100%';
-        progressBar.style.background = 'var(--danger-color, #dc3545)';
+        progressBar.style.background = 'var(--danger-color)';
         statusText.textContent = '❌ 安装失败: ' + error.message;
-        statusText.style.color = 'var(--danger-color, #dc3545)';
+        statusText.style.color = 'var(--danger-color)';
 
         if (error.installGuide) {
             showInstallGuide('usbipd 安装指南', error.installGuide);

@@ -408,7 +408,7 @@ class ReportAnalysisAgentTests(unittest.TestCase):
                 "result_dir": str(result_dir),
             }
 
-            result = manager.analyze_report(timestamp)
+            result = manager.parse_report_untracked(timestamp)
 
         self.assertIsNotNone(result)
         self.assertEqual(result["report_name"], report_name)

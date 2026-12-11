@@ -1,8 +1,9 @@
 <div class="container page-content page-ui-rework" id="page-notes">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📚</span> 知识空间{% include 'components/page-header-actions.html' %}
-                <div class="users-view-tabs ui-segmented" role="tablist" aria-label="知识空间视图">
-                    <button class="btn-xs active" type="button" role="tab" aria-selected="true" data-kb-view="personal">知识空间</button>
+                <div class="users-view-tabs ui-segmented" id="knowledge-view-tabs" role="tablist" aria-label="知识空间视图" data-tab-state-key="gms_knowledge_view" data-tab-state-default="personal" data-tab-state-value="kbView" inert>
+                    <button class="btn-xs active" type="button" role="tab" aria-selected="true" data-kb-view="personal">内部文档</button>
                     <button class="btn-xs" type="button" role="tab" aria-selected="false" data-kb-view="external">外部知识源</button>
+                    <button class="btn-xs" type="button" role="tab" aria-selected="false" data-kb-view="wiki">Android机制</button>
                 </div>
             {% include 'components/page-header-end.html' %}
             <div class="kb-layout ui-workspace-grid ui-workspace-grid--navigation ui-workspace-resizable">
@@ -38,28 +39,31 @@
                     <div id="kb-doc-list" class="ui-workspace-scroll ui-sidebar-body" hidden></div>
                 </div>
                 <div class="ui-workspace-panel" id="kb-editor">
-                        <div class="kb-editor-toolbar pane-bar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
+                        <div class="kb-editor-toolbar pane-bar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider" data-kb-personal-index>
                             <input id="kb-doc-title" class="combo-box pane-grow ui-workspace-control" placeholder="文档标题" hidden />
                             <span class="pane-title" data-kb-title-text hidden></span>
-                            <select id="kb-doc-outline" class="combo-box ui-workspace-control" aria-label="文档大纲" title="跳转到文档章节" hidden></select>
+                            <select id="kb-doc-outline" class="combo-box ui-workspace-control ui-select--wide-picker" aria-label="文档大纲" title="跳转到文档章节" hidden></select>
                             <span class="ui-meta" data-kb-doc-status role="status" hidden></span>
+                            <button type="button" class="btn-xs ui-workspace-control" data-kb-build-semantic data-busy-size="plain">语义索引</button>
+                            <button type="button" class="btn-xs ui-workspace-control" data-kb-understanding data-busy-size="plain">文档理解</button>
+                            <button type="button" class="btn-xs ui-workspace-control" data-kb-policy-import data-busy-size="long">导入授权文件</button>
                             <a class="btn-xs ui-workspace-control" data-kb-original-preview hidden target="_blank" rel="noopener noreferrer">查看原文</a>
-                            <button class="btn-xs btn-primary ui-workspace-control" data-click="kbOpenVersionUpload" hidden>更新版本</button>
-                            <button class="btn-xs ui-workspace-control" data-click="kbReturnCurrent" hidden>返回当前</button>
-                            <button class="btn-xs btn-primary ui-workspace-control" data-click="kbStartEdit" hidden>编辑</button>
-                            <button class="btn-xs ui-workspace-control" data-click="kbToggleDraftPreview" hidden>预览</button>
-                            <button class="btn-xs btn-primary ui-workspace-control" data-click="kbSaveDoc" hidden>保存</button>
-                            <button class="btn-xs ui-workspace-control" data-click="kbCancelEdit" hidden>取消</button>
-                            <button class="btn-xs ui-workspace-control" data-click="kbEditMetadata" title="编辑文档标题和标签" hidden>编辑信息</button>
-                            <button class="btn-xs btn-danger-quiet ui-workspace-control" data-click="kbDeleteCurrent" hidden>删除</button>
+                            <button class="btn-xs btn-primary ui-workspace-control" data-click="kbOpenVersionUpload" hidden data-busy-size="plain">更新版本</button>
+                            <button class="btn-xs ui-workspace-control" data-click="kbReturnCurrent" hidden data-busy-size="plain">返回当前</button>
+                            <button class="btn-xs btn-primary ui-workspace-control" data-click="kbStartEdit" hidden data-busy-size="short">编辑</button>
+                            <button class="btn-xs ui-workspace-control" data-click="kbToggleDraftPreview" hidden data-busy-size="short">预览</button>
+                            <button class="btn-xs btn-primary ui-workspace-control" data-click="kbSaveDoc" hidden data-busy-size="short">保存</button>
+                            <button class="btn-xs ui-workspace-control" data-click="kbCancelEdit" hidden data-busy-size="short">取消</button>
+                            <button class="btn-xs ui-workspace-control" data-click="kbEditMetadata" title="编辑文档标题和标签" hidden data-busy-size="plain">编辑信息</button>
+                            <button class="btn-xs btn-danger-quiet ui-workspace-control" data-click="kbDeleteCurrent" hidden data-busy-size="short">删除</button>
                             <details class="ui-more-menu ui-more-menu--compact" data-kb-more-menu hidden>
                                 <summary class="ui-more-trigger" data-kb-more-trigger>更多</summary>
                                 <div class="ui-more-dropdown" role="group" aria-label="文档更多操作">
-                                    <button type="button" class="btn-xs ui-workspace-control" data-kb-info-toggle aria-controls="kb-side-info" aria-expanded="false" hidden>文档详情</button>
-                                    <button type="button" class="btn-xs ui-workspace-control" data-click="kbShowHistory" hidden>版本历史</button>
+                                    <button type="button" class="btn-xs ui-workspace-control" data-kb-info-toggle aria-controls="kb-side-info" aria-expanded="false" hidden data-busy-size="plain">文档详情</button>
+                                    <button type="button" class="btn-xs ui-workspace-control" data-click="kbShowHistory" hidden data-busy-size="plain">版本历史</button>
                                     <a class="btn-xs ui-workspace-control" data-kb-original hidden download>下载原文</a>
-                                    <button class="btn-xs ui-workspace-control" data-click="kbCopyMarkdown" hidden>复制MD</button>
-                                    <button class="btn-xs ui-workspace-control" data-click="kbDownloadMarkdown" hidden>下载MD</button>
+                                    <button class="btn-xs ui-workspace-control" data-click="kbCopyMarkdown" hidden data-busy-size="plain">复制MD</button>
+                                    <button class="btn-xs ui-workspace-control" data-click="kbDownloadMarkdown" hidden data-busy-size="plain">下载MD</button>
                                 </div>
                             </details>
                         </div>
@@ -80,12 +84,21 @@
                 <div class="ui-workspace-panel ui-workspace-toolbar-panel">
                     <form class="ui-workspace-toolbar ui-workspace-toolbar--filter" data-kb-source-form>
                         <input type="text" name="name" class="combo-box ui-workspace-control" placeholder="知识源名称（选填，留空自动获取）" aria-label="知识源名称（选填）" maxlength="160" />
-                        <input type="url" name="url" class="combo-box pane-grow ui-workspace-control" placeholder="请输入外部知识源 HTTPS 网址" aria-label="知识源网址" required maxlength="2048" />
+                        <input type="url" name="url" class="combo-box pane-grow ui-workspace-control" placeholder="输入公开文档网址，例如 Android 17 CDD" aria-label="知识源网址" required maxlength="2048" />
                         <button type="submit" class="btn-xs btn-primary ui-workspace-control" data-kb-submit data-busy-size="short">添加</button>
-                        <button type="button" class="btn-xs ui-workspace-control" data-kb-reset hidden>取消编辑</button>
+                        <button type="button" class="btn-xs ui-workspace-control" data-kb-reset hidden data-busy-size="plain">取消编辑</button>
                         <button type="button" class="btn-xs ui-workspace-control" data-kb-refresh data-busy-size="short">刷新</button>
                     </form>
                 </div>
                 <div class="ui-workspace-panel ui-workspace-content ui-workspace-panel--scroll" data-kb-sources></div>
+            </section>
+            <section class="ui-workspace-stack" data-kb-wiki hidden>
+                <div class="ui-workspace-panel ui-workspace-toolbar-panel">
+                    <div class="ui-workspace-toolbar">
+                        <span class="ui-meta pane-grow">从 <code>tools/android-internals-wiki/</code> 的已批准 Git 修订索引 Android 系统机制，供背景检索。</span>
+                        <a class="btn-xs ui-workspace-control" href="https://github.com/Gracker/android-internals-wiki" data-kb-wiki-upstream target="_blank" rel="noopener noreferrer">GitHub 上游</a>
+                        <button type="button" class="btn-xs ui-workspace-control" data-kb-build-semantic data-busy-size="plain">语义索引</button>
+                    </div>
+                </div>
             </section>
         </div>

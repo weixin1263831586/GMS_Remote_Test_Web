@@ -97,3 +97,59 @@ class SuiteBrowserSearchRaceTests(RuntimeUiHarness):
             self.assertEqual(field.input_value(), '')
         finally:
             page.close()
+
+
+    def test_suite_file_actions_keep_full_labels_and_align_at_narrow_widths(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('test-suites', null)")
+            page.locator('#suite-file-list').wait_for(state='visible')
+            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    geometry = page.evaluate("""() => {
+                        const list = document.getElementById('suite-file-list');
+                        const original = state.suiteBrowser.currentPath;
+                        state.suiteBrowser.currentPath = 'logs';
+                        try {
+                            list.replaceChildren(createSuiteFileRow({
+                                type:'directory', name:'2026.12.01_10.00.00',
+                                path:'logs/2026.12.01_10.00.00'
+                            }));
+                            const table = list.closest('.suite-file-table');
+                            const group = list.querySelector('.ui-table-actions');
+                            const bounds = group.getBoundingClientRect();
+                            const head = table.querySelector('.suite-file-table-head > :last-child').getBoundingClientRect();
+                            const row = list.querySelector('.suite-file-row').getBoundingClientRect();
+                            table.scrollLeft = table.scrollWidth;
+                            const viewport = table.getBoundingClientRect();
+                            const last = group.lastElementChild.getBoundingClientRect();
+                            return {
+                                labels:[...group.children].map(button => button.textContent),
+                                aligned:Math.abs(head.left - bounds.left) <= 1 && Math.abs(head.right - bounds.right) <= 1,
+                                rowHeight:row.height,
+                                pageOverflow:document.documentElement.scrollWidth - innerWidth,
+                                canScrollToActions:last.right <= viewport.left + table.clientWidth + 1,
+                                fits:[...group.children].every(button => {
+                                    const rect = button.getBoundingClientRect();
+                                    const currentGroup = group.getBoundingClientRect();
+                                    const css = getComputedStyle(button);
+                                    return rect.width >= parseFloat(css.getPropertyValue(
+                                        button.dataset.busySize === 'plain' ? '--ui-action-width-plain' : '--ui-action-width-short')) - 1
+                                        && rect.height >= parseFloat(css.getPropertyValue('--ui-control-height-dense')) - 1
+                                        && rect.left >= currentGroup.left - 1 && rect.right <= currentGroup.right + 1
+                                        && css.whiteSpace === 'nowrap'
+                                        && button.scrollWidth <= button.clientWidth + 1;
+                                }),
+                            };
+                        } finally { state.suiteBrowser.currentPath = original; }
+                    }""")
+                    self.assertEqual(geometry['labels'], ['下载', 'results', '报告分析', '分享链接'])
+                    self.assertTrue(geometry['aligned'], geometry)
+                    self.assertTrue(geometry['fits'], geometry)
+                    self.assertTrue(geometry['canScrollToActions'], geometry)
+                    self.assertAlmostEqual(geometry['rowHeight'], 36, delta=1)
+                    self.assertLessEqual(geometry['pageOverflow'], 1, geometry)
+        finally:
+            page.close()

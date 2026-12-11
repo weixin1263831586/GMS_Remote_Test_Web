@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from features.auth import (
     auth_service,
@@ -12,6 +12,7 @@ from features.auth import (
     principal_owner_id,
     require_resource_owner,
 )
+from foundation.error_model import ApiError
 
 from ..api import _require_agent_scope_when_agent, service
 from ..device_operations.execution import operation_claim_payload
@@ -45,14 +46,14 @@ def worker_device(
 ) -> str:
     requested = [item.strip() for item in devices.split(",") if item.strip()]
     if len(requested) != 1:
-        raise HTTPException(400, f"cluster {operation} requires exactly one device")
+        raise ApiError.malformed_request(f"cluster {operation} requires exactly one device")
     device_id = requested[0] if requested[0].startswith(f"{worker_id}:") else f"{worker_id}:{requested[0]}"
     device = next(
         (item for item in service().repository.list_devices(worker_id) if item["id"] == device_id),
         None,
     )
     if not device:
-        raise HTTPException(409, "device is not available on worker")
+        raise ApiError.conflict("device is not available on worker")
     reservation = service().repository.get_reservation(reservation_id) if reservation_id else None
     reserved_for_request = bool(
         reservation
@@ -62,11 +63,11 @@ def worker_device(
         and device_id in {item["id"] for item in reservation.get("devices") or []}
     )
     if device.get("state") != "available" and not reserved_for_request:
-        raise HTTPException(409, "device is not available on worker")
+        raise ApiError.conflict("device is not available on worker")
     if require_local_usb and device.get("transport") == "adb_proxy":
-        raise HTTPException(
-            409,
+        raise ApiError.conflict(
             f"cluster {operation} requires a device attached by local USB",
+            next_actions=({"action": "Target the source Worker holding the physical USB connection"},),
         )
     return device_id
 
@@ -107,9 +108,15 @@ def _firmware_root() -> Path:
 def _online_worker(worker_id: str) -> dict:
     worker = service().repository.get_worker(worker_id)
     if not worker or worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "worker is not online")
+        raise ApiError.conflict(
+            "worker is not online",
+            next_actions=({"action": "Wait for the Worker Agent to reconnect and retry"},),
+        )
     if not service().has_command_agent(worker_id):
-        raise HTTPException(409, "operation requires a Worker agent")
+        raise ApiError.conflict(
+            "operation requires a Worker agent",
+            next_actions=({"action": "Start or register the Worker Agent for this host"},),
+        )
     return worker
 
 

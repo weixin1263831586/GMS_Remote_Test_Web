@@ -21,8 +21,8 @@ NODE_W, NODE_H = 208, 72
 NODE_PAD_X = 16
 NODE_LINE_H, EDGE_LINE_H = 20, 16
 CANVAS_W = 1240
-DATA_STROKE = 'var(--arch-data, #38bdf8)'
-CMD_STROKE = 'var(--arch-command, #a78bfa)'
+DATA_STROKE = 'var(--ui-chart-comms)'
+CMD_STROKE = 'var(--ui-chart-ai)'
 
 
 def _estimate_text_width(text: str, font_size: int = NODE_FONT_SIZE, ascii_em: float = 0.66) -> int:
@@ -97,7 +97,7 @@ def _port(center: Point, port: Port) -> Point:
 def _text(x: float, y: float, lines: list[str], font_size: int, line_h: int, weight: int = 500) -> str:
     attrs = (f'x="{x:g}" y="{y:g}" text-anchor="middle" dominant-baseline="central" '
              f'font-family="{FONT_FAMILY}" font-size="{font_size}" font-weight="{weight}" '
-             'fill="var(--arch-text, #f1f5f9)"')
+             'fill="var(--text-primary)"')
     spans = ''.join(
         f'<tspan x="{x:g}" dy="{-line_h * (len(lines) - 1) / 2 if i == 0 else line_h:g}">'
         f'{html.escape(line)}</tspan>' for i, line in enumerate(lines)
@@ -236,14 +236,16 @@ def render_topology(source: str, source_name: str = 'platform-topology.mmd') -> 
         (f'<defs>{_marker(arrow_id, DATA_STROKE)}{_marker(arrow_id + "-cmd", CMD_STROKE)}'
          + ''.join(
              f'<linearGradient id="{ident}-node-{kind}" x1="0" y1="0" x2="1" y2="1">'
-             f'<stop offset="0%" stop-color="{top}"/>'
-             f'<stop offset="100%" stop-color="#141627"/>'
+             f'<stop offset="0%" stop-color="{top}" stop-opacity=".22"/>'
+             f'<stop offset="100%" stop-color="var(--ui-arch-node-bg)"/>'
              '</linearGradient>'
-             for kind, top in (('access', '#36234f'), ('control', '#23365d'),
-                               ('worker', '#403323'), ('resource', '#1a3b36'))
+             for kind, top in (('access', 'var(--ui-chart-app)'),
+                               ('control', 'var(--ui-chart-capability)'),
+                               ('worker', 'var(--ui-chart-quality)'),
+                               ('resource', 'var(--ui-chart-infra)'))
          )
-         + f'<radialGradient id="{ident}-halo"><stop offset="0%" stop-color="#7353e3" '
-         'stop-opacity=".24"/><stop offset="100%" stop-color="#7353e3" stop-opacity="0"/>'
+         + f'<radialGradient id="{ident}-halo"><stop offset="0%" stop-color="var(--primary-color)" '
+         'stop-opacity=".24"/><stop offset="100%" stop-color="var(--primary-color)" stop-opacity="0"/>'
          '</radialGradient></defs>'),
         (f'<ellipse cx="620" cy="{height - 34:g}" rx="420" ry="34" '
          f'fill="url(#{ident}-halo)" aria-hidden="true"/>'),

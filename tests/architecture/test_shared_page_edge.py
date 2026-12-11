@@ -20,6 +20,10 @@ def test_canonical_page_edge_token_has_no_breakpoint_duplicates():
     assert "padding:" not in container
     assert "--page-body-frame-inset: var(--ui-page-edge);" in common
     assert "--page-body-frame-top: calc(" in common
+    assert common.count("--page-body-frame-border-width: 1px;") == 1
+    assert "margin-bottom: calc(-1 * var(--page-body-frame-border-width, 1px));" in common
+    assert "border: var(--page-body-frame-border-width) solid var(--border-color);" in common
+    assert "align-self: flex-end;" in common.split(".page-header-actions {", 1)[1].split("}", 1)[0]
     assert "right: var(--page-body-frame-inset);" in common
     assert "bottom: var(--page-body-frame-inset);" in common
     assert "left: var(--page-body-frame-inset);" in common

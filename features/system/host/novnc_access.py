@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import secrets
 import sqlite3
 import threading
@@ -11,6 +10,7 @@ from datetime import timedelta
 
 from features.auth import CurrentUser, auth_service
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.runtime_env import env_get
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -32,7 +32,7 @@ class NoVNCAccessService:
     @staticmethod
     def _ttl_seconds() -> int:
         try:
-            configured = int(os.getenv("GMS_NOVNC_TOKEN_TTL_SECONDS", "120"))
+            configured = int(env_get("GMS_NOVNC_TOKEN_TTL_SECONDS", "120"))
         except ValueError:
             configured = 120
         return min(300, max(30, configured))

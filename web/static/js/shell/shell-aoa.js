@@ -20,6 +20,12 @@ const aoaPanelState = {
 
 function aoaEl(id) { return document.getElementById(id); }
 
+function aoaSetScreenStatus(text) {
+    const status = aoaEl('aoa-screen-status');
+    if (status) status.textContent = text;
+    aoaEl('aoa-toggle-live')?.setAttribute('title', text);
+}
+
 function aoaHidMetadata() {
     return {...aoaPanelState.profileMetadata,
         hid_touch_mode: aoaEl('aoa-hid-touch-mode')?.value || 'direct',
@@ -189,9 +195,7 @@ function aoaDeviceSerial(device) {
 }
 
 function aoaDeviceLabel(device) {
-    const suffix = [device?.model, device?.android_version || device?.release]
-        .filter(Boolean).join(' · ');
-    return `${aoaDeviceSerial(device)}${suffix ? ` · ${suffix}` : ''}`;
+    return GmsUi.deviceLabel(aoaDeviceSerial(device), device);
 }
 
 function aoaDeviceContext(serial, workerId) {
@@ -220,6 +224,9 @@ function aoaDeviceContext(serial, workerId) {
 function aoaReplaceOptions(select, entries, emptyLabel, keepMissing = false) {
     if (!select) return;
     const previous = select.value;
+    const isDevice = select.matches('.ui-device-select');
+    const status = entry => entry.missing ? '（暂未枚举）' : '';
+    const visibleLabel = entry => (isDevice ? entry.value : entry.label) + status(entry);
     if (keepMissing && previous && !entries.some(entry => entry.value === previous)) {
         const label = select.selectedOptions[0]?.dataset.label || previous;
         entries = [{value: previous, label, missing: true}, ...entries];
@@ -227,23 +234,16 @@ function aoaReplaceOptions(select, entries, emptyLabel, keepMissing = false) {
     if (entries.length && entries.length === select.options.length && entries.every((entry, index) => {
         const option = select.options[index];
         return option.value === entry.value && option.dataset.label === entry.label
-            && option.textContent === entry.label + (entry.missing ? '（暂未枚举）' : '');
+            && option.textContent === visibleLabel(entry);
     })) return;
-    select.replaceChildren();
-    if (!entries.length) {
-        const option = document.createElement('option');
-        option.value = '';
-        option.textContent = emptyLabel;
-        select.append(option);
-        return;
-    }
-    entries.forEach(entry => {
-        const option = document.createElement('option');
-        option.value = entry.value;
-        option.textContent = entry.label + (entry.missing ? '（暂未枚举）' : '');
+    const options = entries.map(entry => {
+        const option = isDevice
+            ? GmsUi.deviceOption(entry.value, entry.value, entry.label, status(entry))
+            : new Option(visibleLabel(entry), entry.value);
         option.dataset.label = entry.label;
-        select.append(option);
+        return option;
     });
+    GmsUi.replaceSelectOptions(select, options.length ? options : [new Option(emptyLabel, '')]);
     if (entries.some(entry => entry.value === previous)) select.value = previous;
 }
 
@@ -359,8 +359,7 @@ function aoaRecorderDeviceChanged(options = {}) {
             aoaSyncLiveButton();
         }
         if (empty) empty.hidden = false;
-        const status = aoaEl('aoa-screen-status');
-        if (status) status.textContent = '选择录制设备后点「▶ 实时投屏」连接';
+        aoaSetScreenStatus('选择录制设备后点「▶ 实时投屏」连接');
         aoaRenderCalibration();
         return;
     }
@@ -370,8 +369,7 @@ function aoaRecorderDeviceChanged(options = {}) {
         if (window.aoaLiveScreen?.isActive()) {
             window.aoaLiveScreen.stop();
         }
-        const status = aoaEl('aoa-screen-status');
-        if (status) status.textContent = `正在连接 ${target.device} 实时投屏…`;
+        aoaSetScreenStatus(`正在连接 ${target.device} 实时投屏…`);
         window.aoaLiveScreen.start(target.device, target.workerId).then(() => {
             aoaEl('aoa-toggle-live')?.setAttribute(
                 'data-live', window.aoaLiveScreen.isActive() ? 'on' : 'off');
@@ -386,8 +384,7 @@ function aoaRecorderDeviceChanged(options = {}) {
             'data-live', 'off');
         aoaSyncLiveButton();
     }
-    const status = aoaEl('aoa-screen-status');
-    if (status) status.textContent = `点「▶ 实时投屏」连接 ${target.device}`;
+    aoaSetScreenStatus(`点「▶ 实时投屏」连接 ${target.device}`);
     aoaEl('aoa-toggle-live')?.setAttribute(
         'data-live', 'off');
     aoaSyncLiveButton();
@@ -403,6 +400,7 @@ async function aoaLoadPanel() {
         aoaPanelState.loaded = true;
         aoaRenderProfiles();
     } catch (error) {
+        if (typeof isApiRequestCancelled === 'function' && isApiRequestCancelled(error)) throw error;
         aoaSetStatus(`配置加载失败：${error.message}`, 'error');
         if (typeof showToast === 'function') showToast(`AOA 配置加载失败：${error.message}`, 'warning');
     } finally {
@@ -789,6 +787,7 @@ async function aoaSaveRecording() {
         await aoaLoadPanel(); aoaEl('aoa-replay-profile').value = result.profile.id;
         aoaProfileSelectionChanged();
     } catch (error) {
+        if (typeof isApiRequestCancelled === 'function' && isApiRequestCancelled(error)) return;
         aoaSetStatus(`保存失败：${error.message}`, 'error');
         showToast(`保存失败：${error.message}`, 'warning');
     }
@@ -802,7 +801,10 @@ async function aoaProfileDeleteSelected() {
         await aoaApi(`/api/devices/aoa/profiles/${encodeURIComponent(profile.id)}`, {method: 'DELETE'});
         if (aoaPanelState.editingProfileId === profile.id) aoaPanelState.editingProfileId = '';
         await aoaLoadPanel(); showToast('AOA 配置已删除', 'success');
-    } catch (error) { showToast(`删除失败：${error.message}`, 'warning'); }
+    } catch (error) {
+        if (typeof isApiRequestCancelled === 'function' && isApiRequestCancelled(error)) return;
+        showToast(`删除失败：${error.message}`, 'warning');
+    }
 }
 
 function aoaShowResult(title, payload) {
@@ -899,32 +901,49 @@ async function aoaViewToggle(show) {
     const panel = aoaEl('aoa-panel'); const main = aoaEl('devices-main-view');
     if (!panel || !main) return;
     const visible = show === undefined ? !aoaViewIsOpen() : Boolean(show);
-    panel.hidden = !visible; main.hidden = visible; aoaEl('device-group-toolbar').hidden = visible;
-    aoaEl('devices-list-tab')?.classList.toggle('active', !visible);
-    aoaEl('aoa-tab')?.classList.toggle('active', visible);
-    aoaEl('devices-list-tab')?.setAttribute('aria-selected', String(!visible));
-    aoaEl('aoa-tab')?.setAttribute('aria-selected', String(visible));
+    panel.hidden = !visible; main.hidden = visible;
+    window.GmsPageRefresh.tabs.commitMarkup(aoaEl('devices-view-tabs'), visible ? 'aoa' : 'list');
     // 页签状态随 F5 刷新恢复（页面初始化经 runPageInitializers 读取）。
-    try { window.gmsPrivateSessionStorage.setItem('gms_devices_view', visible ? 'aoa' : 'list'); } catch (_error) {}
-    if (visible) {
-        await aoaLoadPanel();
-        // 只读联动：刷新下拉与画面状态，不自动发起投屏（变更请求仅跟随
-        // 用户明确选择设备或「▶ 实时投屏」开关，零初始化写）。
-        if (typeof loadDevicesManagement === 'function') await loadDevicesManagement();
-        aoaRecorderDeviceChanged();
-    } else {
-        if (aoaDebugState.id) await aoaDebugEnd();
-        aoaPanelState.screenRefreshId += 1;
-        aoaCommandCalibrateCancel();
-        if (window.aoaLiveScreen) {
-            window.aoaLiveScreen.stop();
-            aoaEl('aoa-toggle-live')?.setAttribute(
-                'data-live', 'off');
-            aoaSyncLiveButton();
-        }
-        if (typeof currentPage === 'undefined' || currentPage === 'devices') {
+    try { window.GmsPageRefresh.tabs.write('gms_devices_view', visible ? 'aoa' : 'list'); } catch (_error) {}
+    window.GmsPageLifecycle?.activateView('devices', visible ? 'aoa' : 'list');
+    try {
+        if (visible) {
+            const viewScope = window.GmsPageLifecycle?.viewScopeFor('devices', 'aoa');
+            viewScope?.onDispose?.(() => {
+                aoaPanelState.screenRefreshId += 1;
+                aoaCommandCalibrateCancel();
+                if (aoaDebugState.polling) {
+                    aoaDebugState.polling.stop();
+                    aoaDebugState.polling = null;
+                }
+                if (window.aoaLiveScreen) {
+                    window.aoaLiveScreen.stop();
+                    aoaEl('aoa-toggle-live')?.setAttribute('data-live', 'off');
+                    aoaSyncLiveButton();
+                }
+            });
+            await aoaLoadPanel();
+            // 只读联动：刷新下拉与画面状态，不自动发起投屏（变更请求仅跟随
+            // 用户明确选择设备或「▶ 实时投屏」开关，零初始化写）。
             if (typeof loadDevicesManagement === 'function') await loadDevicesManagement();
+            aoaRecorderDeviceChanged();
+        } else {
+            if (aoaDebugState.id) await aoaDebugEnd();
+            aoaPanelState.screenRefreshId += 1;
+            aoaCommandCalibrateCancel();
+            if (window.aoaLiveScreen) {
+                window.aoaLiveScreen.stop();
+                aoaEl('aoa-toggle-live')?.setAttribute(
+                    'data-live', 'off');
+                aoaSyncLiveButton();
+            }
+            if (typeof currentPage === 'undefined' || currentPage === 'devices') {
+                if (typeof loadDevicesManagement === 'function') await loadDevicesManagement();
+            }
         }
+    } catch (error) {
+        if (typeof isApiRequestCancelled === 'function' && isApiRequestCancelled(error)) return;
+        throw error;
     }
 }
 

@@ -21,14 +21,17 @@
 .markdown-code pre.markdown-code-numbered[hidden] { display: none; }
 .markdown-code pre.markdown-code-numbered > code { flex: 0 0 auto; min-width: 0; }
 .markdown-code-gutter { flex: 0 0 auto; white-space: pre; text-align: right; user-select: none; color: var(--text-secondary); padding-inline-end: var(--ui-spacing-sm); border-inline-end: 1px solid var(--border-color); }
-.gms-markdown mark { background: #d4b54e; color: #211b0a; border-radius: 2px; padding-inline: .12em; }
+.gms-markdown mark { background: var(--ui-search-mark-bg); color: var(--ui-search-mark-text); border-radius: 2px; padding-inline: .12em; }
 .markdown-code pre { margin: 0; padding: var(--ui-spacing-sm); max-width: 100%; overflow-x: auto; white-space: pre; color: var(--text-primary); }
 .markdown-code pre code { display: block; white-space: pre; overflow-wrap: normal; word-break: normal; }
 .markdown-table-wrap { max-width: 100%; overflow-x: auto; }
 .markdown-image-placeholder { color: var(--text-secondary); }
-.markdown-code :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal,.hljs-deletion) { color: #ff9d9d; }
-.markdown-code :is(.hljs-string,.hljs-addition,.hljs-regexp) { color: #a8d8a0; }
-.markdown-code :is(.hljs-number,.hljs-attr,.hljs-variable,.hljs-meta) { color: #91c7ff; }
-.markdown-code :is(.hljs-title,.hljs-function,.hljs-built_in,.hljs-type) { color: #d3b5ff; }
-.markdown-code :is(.hljs-comment,.hljs-quote) { color: var(--text-secondary); }
+.markdown-code :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal) { color: var(--ui-code-keyword); }
+.markdown-code :is(.hljs-string,.hljs-regexp) { color: var(--ui-code-string); }
+.markdown-code :is(.hljs-number,.hljs-attr,.hljs-variable,.hljs-meta) { color: var(--ui-code-number); }
+.markdown-code :is(.hljs-title,.hljs-function,.hljs-built_in,.hljs-type) { color: var(--ui-code-function); }
+.markdown-code :is(.hljs-comment,.hljs-quote) { color: var(--ui-code-comment); }
 .weekly-markdown { line-height: var(--ui-type-line-body); }
+
+.markdown-code .hljs-addition { color: var(--ui-diff-add); }
+.markdown-code .hljs-deletion { color: var(--ui-diff-remove); }

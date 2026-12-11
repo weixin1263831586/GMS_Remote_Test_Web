@@ -10,7 +10,10 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCAN_DIRS = ("features", "foundation", "worker")
+# Production roots plus the maintained maintenance/deployment scripts: a script
+# that talks to a Controller or the Partner site is a production entry point for
+# transport policy, retries and error classification, not an exception.
+SCAN_DIRS = ("features", "foundation", "worker", "bootstrap", "scripts", "tools/scripts")
 
 # Each row identifies one existing construction site by file, qualified
 # function and constructor. Repeated identical calls also fail the gate.

@@ -6,7 +6,7 @@
 
 | 主题 | 入口 | 范围 |
 | --- | --- | --- |
-| Controller 部署 | [快速安装](deployment/quick-install.md) | [生产服务](deployment/production.md)、[配置](deployment/configuration.md)、[Worker](deployment/worker.md)、[排障](deployment/troubleshooting.md) |
+| Controller 部署 | [快速安装](deployment/quick-install.md) | [生产服务](deployment/production.md)、[配置](deployment/configuration.md)、[Worker](deployment/worker.md)、[运行时落盘路径](deployment/runtime-data-layout.md)、[排障](deployment/troubleshooting.md) |
 | GMS ATS | [运行管理](automation.md) | 创建、测试计划、团队可读权限、追踪、重跑、设备预约释放 |
 | GMS 更新中心 | [统一扫描服务](gms-update-scanner.md) | 数据源、并发锁、扫描批次、覆盖证据与失败恢复 |
 | GMS更新雷达 | [监听与通知](gms-update-radar.md) | 每日全量扫描、七项任务选择、差异记录和邮件汇总 |

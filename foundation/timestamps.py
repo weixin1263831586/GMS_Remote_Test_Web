@@ -70,6 +70,16 @@ def utc_iso_offset() -> str:
     return utc_iso(timespec="auto", zulu=False)
 
 
+def utc_iso_stored(value: datetime | None = None) -> str:
+    """Persisted UTC instant: full precision with an explicit offset.
+
+    One format for every stored timestamp keeps string ordering meaningful
+    across the feature databases and keeps a naive value from being silently
+    interpreted as local time.
+    """
+    return utc_iso(value, timespec="auto", zulu=False, naive_timezone=None)
+
+
 def elapsed_seconds(value: str, *, now: datetime | None = None,
                     naive_timezone: tzinfo | None = timezone.utc) -> float | None:
     """Elapsed seconds from an instant; invalid or absent timestamps return None."""

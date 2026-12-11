@@ -4,8 +4,10 @@
     /* One shell-page edge: title, content frame and viewport perimeter.
        Internal cards/columns keep their own separate spacing tokens. */
     --ui-page-edge: 8px;
-    --ui-control-height: 32px;
-    --ui-control-height-dense: 28px;
+    /* Canonical desktop heading and ordinary control sizes. */
+    --ui-compact-heading-height: 24px;
+    --ui-control-height: var(--ui-workspace-toolbar-height);
+    --ui-control-height-dense: var(--ui-compact-heading-height);
     /* Content geometry is independent of the outer control height. */
     --ui-field-inset: 8px;
     --ui-field-inset-compact: 4px;
@@ -24,6 +26,8 @@
     --ui-control-line-height: 1.4;
     --ui-control-icon-gap: 6px;
     --ui-control-icon-size: 16px;
+    --ui-choice-size: 16px;
+    --ui-choice-target-height: var(--ui-control-height-dense);
     --ui-status-height: 24px;
     --ui-status-padding-block: 2px;
     --ui-status-padding-inline: 6px;
@@ -38,34 +42,29 @@
     --ui-workspace-aside-min: 305px;
     --ui-workspace-aside-max: 350px;
 
-    --ui-segmented-inner-height: 26px; /* 28px capsule + borders */
-    --ui-control-height-large: 40px;
     --ui-action-width-short: 56px;
     --ui-action-width-plain: 72px;
     --ui-action-width-icon: 82px;
     --ui-action-width-long: 92px;
     /* Component roles preserve intentional density without page-local magic numbers. */
-    --ui-control-height-icon: 24px; /* inline icon/breadcrumb, not ordinary button */
-    --ui-control-height-dialog: 34px; /* compact modal actions */
-    --ui-control-height-dialog-field: 36px; /* report-copy / routed dialog form */
+    --ui-control-height-icon: var(--ui-compact-heading-height); /* inline icon/breadcrumb */
+    --ui-control-height-dialog: var(--ui-control-height); /* modal actions */
+    --ui-control-height-dialog-field: var(--ui-control-height); /* modal fields */
     /* AOA replay rows fit a 720p viewport: preserve their audited density. */
     --ui-aoa-command-button-height: 20px;
     --ui-aoa-command-editor-height: 22px;
     --ui-tab-height: var(--ui-workspace-toolbar-height); /* shared 36px top row */
     --ui-touch-target-height: 40px;
     --ui-touch-target-danger-height: 44px;
-    --ui-modal-header-height-dense: 50px;
-    --ui-modal-header-height: 54px;
-    --ui-modal-header-height-roomy: 56px;
+    --ui-modal-header-height: 50px;
     --ui-modal-close-size: 30px;
-    --ui-table-header-height: 36px;
+    --ui-table-header-height: var(--ui-workspace-toolbar-height);
     --ui-table-row-height: 36px;
     --ui-table-cell-padding-inline: 10px;
     --ui-table-cell-padding-block: 2px;
-    --ui-stat-height: 95px;
+    --ui-top-card-height: 80px;
     --ui-stat-height-compact: 70px;
-    --ui-card-heading-height: 42px;
-    --ui-modal-actions-min-height: 58px;
+    --ui-modal-actions-min-height: var(--ui-workspace-toolbar-height);
     --ui-spacing-xs: 4px;
     --ui-spacing-sm: 8px;
     --ui-spacing-md: 12px;
@@ -74,7 +73,40 @@
     --ui-radius-card: var(--ui-radius-control);
 }
 /* Shared control and workspace roles used by current renderers. */
-.ui-control { box-sizing: border-box; min-height: var(--ui-control-height); }
+/* Native selection marks are distinct from the surrounding form-field role. */
+input:is([type=checkbox],[type=radio]) {
+    box-sizing: border-box;
+    width: var(--ui-choice-size);
+    height: var(--ui-choice-size);
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    flex: none;
+    vertical-align: middle;
+    accent-color: var(--primary-color);
+    cursor: pointer;
+}
+input:is([type=checkbox],[type=radio]):disabled { cursor: not-allowed; }
+input:is([type=checkbox],[type=radio]):focus-visible {
+    outline: 2px solid var(--primary-light);
+    outline-offset: 2px;
+}
+.ui-choice-row {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-spacing-xs);
+    min-height: var(--ui-choice-target-height);
+    cursor: pointer;
+}
+.ui-choice-row:has(input:disabled) { cursor: not-allowed; }
+@media (max-width: 560px) {
+    :root { --ui-choice-target-height: var(--ui-touch-target-height); }
+}
+
+/* Dense buttons already own their minimum height in form-controls.css. */
+.ui-control:where(:not(button.ui-control--dense)) { box-sizing: border-box; min-height: var(--ui-control-height); }
 .ui-toolbar { display: flex; align-items: center; gap: var(--ui-spacing-sm); min-width: 0; }
 .ui-workspace-toolbar {
     box-sizing: border-box;
@@ -96,8 +128,9 @@
     color: var(--text-secondary);
 }
 .ui-workspace-footer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ui-workspace-toolbar .ui-workspace-control,
-.ui-control.ui-control--dense {
+.ui-workspace-toolbar .ui-workspace-control:not(button),
+.ui-control.ui-control--dense:not(button),
+:where(.ui-form--dense) .form-row > :is(.entry-field,.combo-box):where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color]),select:not([multiple]):is(:not([size]),[size="1"])) {
     box-sizing: border-box;
     height: var(--ui-control-height-dense);
     min-height: var(--ui-control-height-dense);
@@ -105,16 +138,15 @@
     padding-block: 0;
     margin-block: 0;
 }
-.ui-toolbar > :is(button,.btn-xs,.btn-xxs,.btn-small),
-.ui-control:is(button,select) { white-space: nowrap; }
+.ui-control:is(select) { white-space: nowrap; }
 
-/* One desktop search/filter/action role: 28px controls in a 36px row.
-   Ordinary form controls retain their independent 32px role. */
+/* One desktop search/filter/action role: 24px controls in a 36px row.
+   Standalone form controls use 36px; dense forms use the compact role. */
 .ui-workspace-toolbar.ui-workspace-toolbar--filter {
     --ui-filter-control-height: var(--ui-control-height-dense);
-    min-height: calc(var(--ui-filter-control-height) + 2 * var(--ui-spacing-xs));
+    min-height: var(--ui-workspace-toolbar-height);
     min-width: 0;
-    padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
+    padding: max(var(--ui-spacing-xs), calc((var(--ui-workspace-toolbar-height) - var(--ui-filter-control-height)) / 2)) var(--ui-spacing-sm);
     flex-wrap: wrap;
 }
 /* A 1px frame on either the toolbar or its parent counts toward 36px.
@@ -137,9 +169,9 @@
 .ui-toolbar-fields { flex: 1 1 auto; flex-wrap: wrap; }
 .ui-toolbar-grow { flex: 1 1 180px; min-width: 0; }
 .ui-toolbar-actions { flex: 0 0 auto; margin-inline-start: auto; flex-wrap: wrap; }
-.ui-workspace-toolbar--filter > :is(input, select, button, .ui-workspace-control),
-.ui-workspace-toolbar--filter :is(.ui-toolbar-fields, .ui-toolbar-actions) > :is(input, select, button),
-.ui-workspace-toolbar--filter :is(.ui-toolbar-fields, .ui-toolbar-grow) :is(input:not([type=checkbox]), select),
+.ui-workspace-toolbar--filter > :is(input:not([type=checkbox],[type=radio]), select, .ui-workspace-control:not(button)),
+.ui-workspace-toolbar--filter :is(.ui-toolbar-fields, .ui-toolbar-actions) > :is(input:not([type=checkbox],[type=radio]), select),
+.ui-workspace-toolbar--filter :is(.ui-toolbar-fields, .ui-toolbar-grow) :is(input:not([type=checkbox],[type=radio]), select),
 .ui-workspace-toolbar--filter .ui-search-field > input {
     box-sizing: border-box;
     height: var(--ui-filter-control-height);
@@ -154,7 +186,7 @@
 .ui-toolbar-select--regular { flex: 0 1 185px; min-width: 125px; max-width: 210px; }
 .ui-toolbar-search--grow { flex: 1 1 240px; min-width: 150px; }
 .ui-workspace-toolbar--filter > button,
-.ui-workspace-toolbar--filter .ui-toolbar-actions > button { flex-shrink: 0; white-space: nowrap; }
+.ui-workspace-toolbar--filter .ui-toolbar-actions > button { flex: 0 1 auto; }
 .ui-search-field { position: relative; display: flex; align-items: center; flex: 1 1 180px; min-width: 0; }
 .ui-search-field > .ui-icon { position: absolute; inset-inline-start: calc(var(--ui-field-inset) + 1px); width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); color: var(--text-muted); pointer-events: none; }
 .ui-search-field > :is(input.combo-box, input.entry-field) { width: 100%; min-width: 0; padding-inline-start: calc(var(--ui-field-inset) + var(--ui-control-icon-size) + var(--ui-control-icon-gap)); }
@@ -173,8 +205,17 @@
     .ui-toolbar-search--bounded { max-width: none; }
 }
 @media (max-width: 560px) {
+    /* Dense list/table actions use the same touch targets as filter controls.
+       Keep deliberate compact test-workspace forms and special controls intact. */
+    :where(.ui-dashboard,.ui-table-actions) .ui-control.ui-control--dense {
+        min-height: var(--ui-touch-target-height);
+    }
+    :where(.ui-dashboard,.ui-table-actions) .ui-control.ui-control--dense:is(.danger,.btn-danger,.is-danger) {
+        min-height: var(--ui-touch-target-danger-height);
+    }
     .ui-workspace-toolbar.ui-workspace-toolbar--filter {
         --ui-filter-control-height: var(--ui-touch-target-height);
+        min-height: calc(var(--ui-filter-control-height) + 2 * var(--ui-spacing-xs));
     }
     .ui-workspace-toolbar--filter button:is(.danger, .btn-danger, .is-danger) {
         --ui-filter-control-height: var(--ui-touch-target-danger-height);
@@ -183,18 +224,18 @@
 
 /* Do not reserve data-row height for structurally empty placeholder rows.
    Real loading, empty-state, editable and grouped rows contain content or controls. */
-:is(table.ui-table, table.list-table, table.users-table, table.agent-access-table, table.dept-table, table.dash-resource-table, table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table, .markdown-body table))
+:is(table.ui-table, table.list-table, table.users-table, table.agent-access-table, table.dept-table, table.dash-resource-table, table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
     > tbody > tr:not(:where(.group-row, [contenteditable], [aria-busy="true"])):not(:has(> :is(td, th):not(:empty))) {
     display: none;
 }
 
 /* Ordinary data tables retain a divider below every data row. */
 :is(.list-table, .ui-table, .users-table, .agent-access-table, .dept-table, .dash-resource-table) > tbody > tr > td {
-    border-bottom: 1px solid var(--border-color, var(--border, #2b384b));
+    border-bottom: 1px solid var(--border-color);
 }
 
 /* Data tables share one geometry; narrative, form and replay tables keep content-driven sizing. */
-:is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table, .markdown-body table))
+:is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
     > thead > tr > :is(th, td),
 .suite-file-table-head {
     box-sizing: border-box;
@@ -205,13 +246,23 @@
     vertical-align: middle;
     white-space: nowrap;
 }
-:is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table, .markdown-body table))
+:is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
     > tbody > tr:not(:where(.group-row:not(.device-group-row))) > :is(td, th),
 .suite-file-row {
     box-sizing: border-box;
     height: var(--ui-table-row-height);
     padding: var(--ui-table-cell-padding-block) var(--ui-table-cell-padding-inline);
     vertical-align: middle;
+}
+/* A data row keeps its 36px height whether a cell holds text or a row action;
+   the action button uses the dense control role. */
+:is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
+    > tbody > tr > :is(td, th)
+    > button:not(.ui-icon-button):not(.workspace-tab):not([data-busy-size]) {
+    box-sizing: border-box;
+    min-height: var(--ui-control-height-dense);
+    padding-block: 0;
+    padding-inline: var(--ui-button-inset-compact);
 }
 .suite-file-table-head, .suite-file-row { align-items: center; }
 .suite-file-table-head { min-height: var(--ui-table-header-height); }

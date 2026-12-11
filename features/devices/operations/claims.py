@@ -12,6 +12,7 @@ from features.auth import (
     require_authenticated_user,
 )
 from foundation.cluster_port import get_cluster_service, get_local_worker_id
+from foundation.responses import error_response
 from foundation.security import sanitize_device_ids
 
 from ..locks import device_lock_manager
@@ -113,8 +114,8 @@ def acquire_device_operation_claim(
     ))
     devices = list(dict.fromkeys(sanitize_device_ids(requested)))
     if len(devices) != len(requested):
-        return "", [], JSONResponse(
-            content={"success": False, "error": "Invalid device serial"},
+        return "", [], error_response(
+            "Invalid device serial",
             status_code=400,
         )
     if not devices:
@@ -126,8 +127,8 @@ def acquire_device_operation_claim(
         ensure_agent_device_allowed(request, device)
     reservation_error = _machine_reservation_error(request, user, device_keys)
     if reservation_error:
-        return "", [], JSONResponse(
-            content={"success": False, "error": reservation_error},
+        return "", [], error_response(
+            reservation_error,
             status_code=403,
         )
     # Agent Service Token（ADR 0006）在任何设备操作上都需要显式的
@@ -143,11 +144,8 @@ def acquire_device_operation_claim(
     # synthetic actor id must never fight its own owner's reservation.
     owned = _owned_local_device_keys(user.resource_owner_id, device_keys)
     if user.role == "agent_service" and not _has_permission(user, "devices.use_leased"):
-        return "", [], JSONResponse(
-            content={
-                "success": False,
-                "error": "Agent token lacks devices.use_leased scope",
-            },
+        return "", [], error_response(
+            "Agent token lacks devices.use_leased scope",
             status_code=403,
         )
     # Borrow semantics: a device held by THIS owner through a
@@ -203,6 +201,8 @@ def acquire_device_operation_claim(
         }
         for row in records
     ]
+    request.state.device_claim_source_id = source_id if missing else ""
+    request.state.retain_device_lock = False
     # All requested devices were satisfied by existing claims: no new
     # operation claim was created, so there is nothing to release by
     # source_id (borrowed claims belong to their reservation/job).
@@ -211,10 +211,32 @@ def acquire_device_operation_claim(
     return source_id, records, None
 
 
-def release_device_operation_claim(source_id: str) -> int:
+def release_device_operation_claim(source_id: str, records: list[dict]) -> int:
+    """Release leases this operation recorded. A newer generation stays held.
+
+    Rows borrowed from another source are skipped. An empty record list does
+    not release by source.
+    """
     if not source_id:
         return 0
-    return device_lock_manager.registry.release(source_id)
+    released = 0
+    for record in records:
+        if str(record.get("source_id") or "") != source_id:
+            continue
+        device_key = str(record.get("device_key") or "")
+        lease_id = str(record.get("id") or "")
+        generation = record.get("generation")
+        if not device_key or not lease_id or generation is None:
+            continue
+        if device_lock_manager.registry.release_lease_if_current(
+            device_key,
+            lease_id,
+            int(generation),
+            source_id,
+            status="released",
+        ):
+            released += 1
+    return released
 
 
 def audit_device_operation(

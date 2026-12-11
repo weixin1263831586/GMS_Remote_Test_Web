@@ -1130,7 +1130,7 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
             with global_state.usbip_devices_source_lock:
                 global_state.usbip_devices_source.clear()
 
-            def fake_reboot_device(device_id, ssh=None, wait_for_online=True):
+            def fake_reboot_device(device_id, ssh=None, wait_for_online=True, claim=None):
                 calls.append((device_id, wait_for_online))
                 return {"success": True, "back_online": False, "wait_time": 0.0}
 
@@ -1168,7 +1168,7 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
                     "timestamp": 1,
                 }
 
-            def fake_reboot_device(device_id, ssh=None, wait_for_online=True):
+            def fake_reboot_device(device_id, ssh=None, wait_for_online=True, claim=None):
                 calls.append((device_id, wait_for_online))
                 return {"success": True}
 

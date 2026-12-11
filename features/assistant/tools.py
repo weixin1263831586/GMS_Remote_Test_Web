@@ -173,6 +173,7 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
     "/api/devices/bootloader-status": "features.devices.api:check_bootloader_status",
     "/api/devices/info": "features.devices.api:get_device_info",
     "/api/devices/reboot": "features.devices.api:reboot_devices",
+    "/api/devices/factory-reset": "features.devices.operations.api:factory_reset_devices",
     "/api/devices/remount": "features.devices.operations.api:remount_devices",
     "/api/devices/wifi": "features.devices.api:connect_wifi",
     "/api/devices/shell": "features.devices.operations.api:open_device_shell",

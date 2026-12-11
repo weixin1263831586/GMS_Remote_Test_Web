@@ -182,6 +182,8 @@ class SerialWriterClaim:
     device_id: str
     device_key: str
     owner_id: str
+    lease_id: str = ""
+    generation: int = 0
 
 
 def acquire_writer_claim(
@@ -210,12 +212,34 @@ def acquire_writer_claim(
         holder = str((records[0] if records else {}).get("source_type") or "active operation")
         raise RuntimeError(f"设备正被 {holder} 占用，串口保持只读")
     record = records[0]
-    claim = SerialWriterClaim(source_id, device_id, record["device_key"], owner_id)
+    claim = SerialWriterClaim(
+        source_id,
+        device_id,
+        record["device_key"],
+        owner_id,
+        lease_id=str(record.get("id") or ""),
+        generation=int(record.get("generation") or 0),
+    )
     audit_console_event(user, "serial_writer_acquired", port, status="ok")
     return claim
 
 
+def writer_claim_is_current(claim: SerialWriterClaim | None) -> bool:
+    if claim is None or not claim.lease_id or not claim.device_key or not claim.source_id:
+        return False
+    active = device_lock_manager.registry.active_claim(claim.device_key)
+    return bool(
+        active
+        and active.get("id") == claim.lease_id
+        and int(active.get("generation") or 0) == int(claim.generation)
+        and active.get("owner_id") == claim.owner_id
+        and active.get("source_id") == claim.source_id
+    )
+
+
 def renew_writer_claim(claim: SerialWriterClaim) -> bool:
+    if not writer_claim_is_current(claim):
+        return False
     return bool(
         device_lock_manager.registry.renew(
             claim.source_id, 120, device_keys=[claim.device_key]
@@ -228,7 +252,13 @@ def release_writer_claim(
 ) -> None:
     if claim is None:
         return
-    device_lock_manager.registry.release(claim.source_id)
+    if claim.lease_id and claim.generation:
+        device_lock_manager.registry.release_operation_if_current(
+            claim.device_key,
+            claim.lease_id,
+            int(claim.generation),
+            claim.source_id,
+        )
     audit_console_event(user, "serial_writer_released", port or {}, status="ok")
 
 
@@ -270,4 +300,5 @@ __all__ = [
     "renew_writer_claim",
     "require_visible_port",
     "visible_ports",
+    "writer_claim_is_current",
 ]

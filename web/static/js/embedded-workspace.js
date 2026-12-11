@@ -48,13 +48,53 @@
 
     const headerScript = document.currentScript;
     const earlyHeader = headerScript?.hasAttribute('data-embedded-header')
-        ? headerScript.previousElementSibling : null;
+        ? document.querySelector('.workspace-header') : null;
 
     let surfaceReadySent = false;
+    let pendingTabFocus = false;
+
+    // Surface paint and keyboard readiness are independent. Keep the focus
+    // request until the selected tab can actually receive focus.
+    function flushTabFocus() {
+        if (!pendingTabFocus || disposed || !surfaceReadySent || !isVisible()) return;
+        const frame = window.frameElement;
+        if (frame && (!frame.getClientRects().length || parent.getComputedStyle(frame).visibility !== 'visible')) return;
+        const outerFocus = frame?.ownerDocument.activeElement;
+        const outerPage = frame?.closest('.page-content');
+        // The active Shell page is the neutral focus anchor during navigation.
+        // Do not steal focus from a different page, dialog or explicit control.
+        if (outerFocus && outerFocus !== frame && outerFocus !== outerPage
+                && outerFocus !== frame.ownerDocument.body
+                && outerFocus !== frame.ownerDocument.documentElement
+                && !outerFocus.closest('.sidebar-item.active')) {
+            pendingTabFocus = false;
+            return;
+        }
+        if (window.GmsWorkspaceTabs?.hasModal()) return;
+        const activeTab = window.GmsWorkspaceTabs?.activePrimaryTab();
+        if (!activeTab) return;
+        const focused = document.activeElement;
+        if ((!frame || outerFocus === frame) && focused
+                && focused !== document.body && focused !== document.documentElement
+                && focused !== activeTab && !focused.matches('[role="tab"]')) {
+            pendingTabFocus = false;
+            return;
+        }
+        activeTab.focus({preventScroll: true});
+        if (document.activeElement === activeTab) pendingTabFocus = false;
+    }
+
+    function commitTabInteraction(group) {
+        if (!group || disposed || window.GmsDocumentAbort?.signal.aborted) return;
+        group.inert = false;
+        window.GmsWorkspaceTabs?.reconcileSelection();
+        flushTabFocus();
+    }
+
     function markReady() {
         if (surfaceReadySent) return;
         surfaceReadySent = true;
-        if (earlyHeader) earlyHeader.inert = false;
+        if (earlyHeader) commitTabInteraction(earlyHeader);
         document.documentElement.dataset.layoutState = 'ready';
         send('embedded-surface-ready');
     }
@@ -80,49 +120,58 @@
             throw error;
         });
     }
-    window.addEventListener('pagehide', event => {
-        if (event.persisted) return;
-        disposed = true;
-        document.documentElement.dataset.layoutState = 'disposed';
-        document.documentElement.dataset.initialDataState = 'disposed';
-    }, {once: false});
-
+    const resources = window.GmsResources;
+    const host = resources?.viewHost?.('embedded') || null;
+    // A missing target (e.g. GmsDocumentAbort absent) is skipped, not a crash:
+    // this bootstrap must stay loadable even when a companion script is absent.
+    const listen = (target, type, handler, options) => {
+        if (!target || typeof target.addEventListener !== 'function') return () => {};
+        return resources ? resources.listen(target, type, handler, options) : target.addEventListener(type, handler, options);
+    };
     let activeView = '';
-    // Use the same keyed request registry as Shell report/APK workspaces.
-    let viewRequests;
-    function cancelViewRequests() {
-        viewRequests?.cancelAll();
-    }
+    let viewRequests = null;
+    function cancelViewRequests() { viewRequests?.cancelAll(); }
     function activateView(view) {
-        if (activeView === view) return;
+        const nextView = String(view || '');
+        if (activeView === nextView) return;
         cancelViewRequests();
-        activeView = view;
+        viewRequests = null;
+        host?.activateView(nextView);
+        activeView = nextView;
     }
     function beginViewRequest(view, key = view) {
-        if (disposed || !isVisible() || (activeView && activeView !== view)) {
-            return AbortSignal.abort();
-        }
-        viewRequests ??= window.gmsCreateRequestScope();
+        if (disposed || !isVisible() || (activeView && activeView !== view)) return AbortSignal.abort();
+        viewRequests ??= window.gmsCreateRequestScope(host?.viewScope(view));
         return viewRequests.begin(key);
     }
-    function finishViewRequest(key, signal) {
-        viewRequests?.finish(key, signal);
-    }
-    window.addEventListener('pagehide', cancelViewRequests);
-    window.GmsDocumentAbort?.signal.addEventListener('abort', cancelViewRequests, {once: true});
+    function finishViewRequest(key, signal) { viewRequests?.finish(key, signal); }
+    listen(window, 'pagehide', event => {
+        cancelViewRequests();
+        if (event.persisted) return;
+        disposed = true;
+        host?.dispose();
+        document.documentElement.dataset.layoutState = 'disposed';
+        document.documentElement.dataset.initialDataState = 'disposed';
+    });
+    listen(window.GmsDocumentAbort?.signal, 'abort', cancelViewRequests, {once: true});
 
     function isVisible() {
         return parentSurfaceVisible && !document.hidden;
     }
 
     function dispatchVisibility() {
-        if (!isVisible()) cancelViewRequests();
+        if (!isVisible()) {
+            pendingTabFocus = false;
+            cancelViewRequests();
+        } else {
+            flushTabFocus();
+        }
         window.dispatchEvent(new CustomEvent('gms:embedded-visibility', {
             detail: {visible: isVisible()}
         }));
     }
 
-    window.addEventListener('message', event => {
+    listen(window, 'message', event => {
         if (
             event.origin !== window.location.origin
             || event.source !== window.parent
@@ -138,47 +187,46 @@
                 dispatchVisibility();
             }
         } else if (event.data.type === 'embedded-focus-active-tab') {
-            // 外层侧栏使用上下键切换到此页面时，直接进入当前页签。所有
-            // 内嵌看板都以 ARIA tab 暴露当前选中页签，因此无需让各页面
-            // 重复实现同一套跨 iframe 焦点逻辑。
-            const activeTab = document.querySelector(
-                '[role="tab"][aria-selected="true"]:not([disabled])'
-            );
-            activeTab?.focus({preventScroll: true});
+            pendingTabFocus = true;
+            flushTabFocus();
         }
     });
 
-    // 键盘事件不会跨 iframe 冒泡。外层侧栏将焦点交给页签后，仍须把
-    // 上下键交还给父页面的侧栏导航；仅在页签自身拥有焦点时转发，避免
-    // 影响子页输入框、选择器或终端的原有上下键行为。
-    document.addEventListener('keydown', event => {
-        if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-        const target = event.target;
-        if (!(target instanceof Element) || target.getAttribute('role') !== 'tab') return;
-        event.preventDefault();
-        send('embedded-sidebar-arrow', {key: event.key});
-    }, true);
+    function canNavigatePrimary() {
+        return !disposed && surfaceReadySent && isVisible() && !window.GmsDocumentAbort?.signal.aborted;
+    }
+    function navigatePrimaryTab(key, fromShell = false) {
+        return canNavigatePrimary()
+            && window.GmsWorkspaceTabs?.navigatePrimary(key, {fromShell}) === true;
+    }
+    // One document-owned listener; the public tab module owns all key policy.
+    // Standalone workspaces navigate tabs but cannot route Shell sidebar keys.
+    listen(document, 'keydown', event => {
+        if (!canNavigatePrimary()) return;
+        window.GmsWorkspaceTabs?.handlePrimaryKeydown(event, shellOwnsPerimeter
+            ? key => send('embedded-sidebar-arrow', {key}) : null);
+    });
 
-    document.addEventListener('visibilitychange', dispatchVisibility);
+    listen(document, 'pointerdown', () => { pendingTabFocus = false; }, true);
+    listen(document, 'visibilitychange', dispatchVisibility);
 
     window.GmsEmbeddedWorkspace = Object.freeze({
-        ready, get: snapshot, update, navigate, markReady, trackInitialData, activateView, beginViewRequest, finishViewRequest, isVisible
+        ready, get: snapshot, update, navigate, markReady, commitTabInteraction, navigatePrimaryTab, trackInitialData, activateView, beginViewRequest, finishViewRequest, isVisible,
+        get scope() { return host?.scope || window.GmsResources?.document; },
+        viewScope(view) { return host?.viewScope(view) || window.GmsResources?.disposedScope?.(); }
     });
     if (earlyHeader) {
-        if (window.gmsForceFirstTab) {
-            const tabs = earlyHeader.querySelectorAll('[role="tab"]');
-            tabs.forEach((tab, index) => {
-                const active = index === 0;
-                tab.classList.toggle('active', active);
-                tab.setAttribute('aria-selected', String(active));
-                tab.tabIndex = active ? 0 : -1;
-            });
-        }
-        // Paint the parsed header while the controls await their handlers.
+        // The public refresh generation and the declared/boot selection own
+        // the initial tab. Never overwrite it with another default here.
         earlyHeader.inert = true;
         document.documentElement.dataset.layoutState = 'painted';
         send('embedded-header-painted');
     }
-    send('workspace-context-request');
-    window.addEventListener('DOMContentLoaded', () => send('workspace-context-request'), {once: true});
+    if (window.parent === window) {
+        initialized = true;
+        resolveReady(snapshot());
+    } else {
+        send('workspace-context-request');
+        listen(window, 'DOMContentLoaded', () => send('workspace-context-request'), {once: true});
+    }
 })();

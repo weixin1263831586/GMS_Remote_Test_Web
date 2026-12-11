@@ -2,7 +2,7 @@
 .auth-gate {
     padding: 16px;
     box-sizing: border-box;
-    background: rgb(18 18 24 / 40%);
+    background: var(--ui-modal-backdrop);
     backdrop-filter: blur(3px) saturate(100%);
     -webkit-backdrop-filter: blur(3px) saturate(100%);
 }
@@ -23,41 +23,6 @@
     margin: 0;
 }
 
-#auth-gate .auth-field {
-    --auth-label-width: 52px;
-    --auth-field-indent: calc(var(--tech-field-glyph-size) + var(--auth-label-width) + 20px);
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 7px 10px;
-    padding: 12px;
-    margin: 0 0 12px;
-    border: 1px solid var(--tech-edge-soft);
-    border-radius: 9px;
-    background: var(--tech-panel);
-}
-
-#auth-gate .auth-field > label {
-    flex: 0 0 var(--auth-label-width);
-    min-width: 0;
-    padding-left: 10px;
-    border-left: 1px solid var(--tech-edge);
-    color: var(--text-primary);
-
-}
-
-#auth-gate .auth-field > :is(input, .password-input-wrap) {
-    flex: 1 1 0;
-    width: 0;
-    min-width: 0;
-}
-
-#auth-gate .auth-field > .auth-help {
-    flex: 0 0 calc(100% - var(--auth-field-indent));
-    margin-left: var(--auth-field-indent);
-}
-
 #auth-gate .auth-help {
     color: var(--text-secondary);
 
@@ -65,21 +30,9 @@
     overflow-wrap: anywhere;
 }
 
-#auth-gate .auth-bootstrap-field {
-    --auth-label-width: 76px;
-}
-
-/* Align the compact setup inputs with the token field. */
-#auth-gate.setup-mode .auth-field {
-    --auth-label-width: 76px;
-    padding-block: var(--ui-spacing-sm);
-    margin-bottom: var(--ui-spacing-sm);
-}
-
 #auth-gate .auth-bootstrap-help {
     min-width: 0;
     padding: var(--ui-spacing-sm);
-    margin-bottom: var(--ui-spacing-sm);
     border: 1px solid var(--tech-edge-soft);
     border-radius: 9px;
     background: var(--tech-panel);
@@ -168,28 +121,23 @@
 }
 
 #auth-gate .auth-ssh-warning {
-    margin: 12px 0 0;
+    margin: 0;
 }
 
 #auth-gate #auth-ssh-warning-link {
     display: block;
-    min-height: 32px;
+    min-height: var(--ui-control-height);
     margin-top: 8px;
     padding: 6px 10px;
 
 }
 
-#auth-gate .auth-submit {
-    width: auto;
-    min-width: 110px;
-    height: auto;
-}
-
 #auth-gate .auth-guide-body > .auth-help {
-    margin: 0 0 12px;
+    margin: 0;
 }
 
 #auth-sshd-guide-content {
+    margin: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     padding: 12px;
@@ -205,19 +153,7 @@
         padding: 8px;
     }
 
-    #auth-gate .auth-field {
-        --auth-label-width: 40px;
-        padding: 10px;
-    }
 
-    #auth-gate .auth-bootstrap-field {
-        --auth-label-width: 76px;
-    }
-
-    #auth-gate .auth-field > .auth-help {
-        flex-basis: 100%;
-        margin-left: 0;
-    }
 }
 
 /* Authentication owns the foreground. Remove the entire loading surface from

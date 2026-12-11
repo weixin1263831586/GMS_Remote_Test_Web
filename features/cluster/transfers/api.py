@@ -9,14 +9,16 @@ import shutil
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import FileResponse
 
 from features.auth import (
     CurrentUser,
+    principal_actor_id,
     principal_owner_id,
     require_authenticated_user_when_auth_required,
     require_human_principal,
+    require_identity_context,
 )
 from features.reports import (
     can_access_report,
@@ -24,7 +26,7 @@ from features.reports import (
     tradefed_result_folder_name,
 )
 from foundation.archives import is_complete_archive_file
-from foundation.error_model import ApiError
+from foundation.error_model import ApiError, record_internal_error
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes
@@ -105,7 +107,10 @@ def _known_suite(worker_id: str, suite_path: str) -> dict:
         None,
     )
     if suite is None:
-        raise HTTPException(409, "Selected suite is not available on the Worker")
+        raise ApiError.conflict(
+            "Selected suite is not available on the Worker",
+            next_actions=({"action": "Refresh Worker suites or choose an available suite"},),
+        )
     return suite
 
 
@@ -213,7 +218,7 @@ def _import_report_to_local_worker(transfer: dict) -> dict:
 def _report_copy_archive(transfer: dict) -> Path:
     path = (_transfer_root() / str(transfer.get("relative_path") or "")).resolve()
     if not path.is_relative_to(_transfer_root().resolve()) or not path.is_file():
-        raise HTTPException(404, "report copy archive not found")
+        raise ApiError.not_found("report copy archive not found")
     return path
 
 
@@ -228,16 +233,19 @@ def create_suite_export(
     require_export_read(request, worker_id)
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
+    identity = require_identity_context(request)
     transfer = service().repository.create_transfer(
         worker_id,
-        owner_id=principal_owner_id(request),
+        owner_id=identity.owner_id,
         metadata={"suite_path": suite_path, "path": path, "directory": directory},
     )
     command = service().repository.create_command({
         "worker_id": worker_id,
         "command_type": "suite_export",
+        "actor_id": identity.actor_id,
         "payload": {
             "transfer_id": transfer["id"],
+            "owner_id": identity.owner_id,
             "suite_path": suite_path,
             "path": path,
             "directory": directory,
@@ -252,7 +260,7 @@ async def create_report_copy(
     request: Request,
 ):
     """Export one results/<timestamp> directory for a cross-Worker copy."""
-    require_human_principal(request)
+    principal = require_human_principal(request)
     local_worker_id = service().config.local_worker_id
     source_path = PurePosixPath(body.source_suite_path)
     target_path = PurePosixPath(body.target_suite_path)
@@ -269,9 +277,15 @@ async def create_report_copy(
     source_worker = service().repository.get_worker(body.source_worker_id)
     target_worker = service().repository.get_worker(body.target_worker_id)
     if not source_worker or source_worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "source Worker is not online")
+        raise ApiError.conflict(
+            "source Worker is not online",
+            next_actions=({"action": "Ensure the source Worker is online and retry"},),
+        )
     if not target_worker or target_worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "target Worker is not online")
+        raise ApiError.conflict(
+            "target Worker is not online",
+            next_actions=({"action": "Ensure the target Worker is online and retry"},),
+        )
     if body.source_worker_id != local_worker_id:
         _online_worker(body.source_worker_id)
     if body.target_worker_id != local_worker_id:
@@ -305,7 +319,7 @@ async def create_report_copy(
         try:
             transfer = await asyncio.to_thread(_complete_local_report_export, transfer)
         except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise ApiError.malformed_request(str(exc)) from exc
         except OSError as exc:
             # 本地导出失败（磁盘/权限）是环境故障：503 语义；OSError 原文
             # 含本地绝对路径，只进日志不回显。
@@ -323,6 +337,7 @@ async def create_report_copy(
     command = service().repository.create_command({
         "worker_id": body.source_worker_id,
         "command_type": "suite_export",
+        "actor_id": principal.actor_id,
         "payload": {
             "transfer_id": transfer["id"],
             "suite_path": body.source_suite_path,
@@ -346,10 +361,10 @@ async def import_report_copy(transfer_id: str, request: Request):
     require_human_principal(request)
     transfer = service().repository.get_transfer(transfer_id)
     if not transfer or transfer.get("transfer_type") != "report_copy":
-        raise HTTPException(404, "report copy not found")
+        raise ApiError.not_found("report copy not found")
     _require_transfer_access(request, transfer)
     if transfer.get("status") != "completed":
-        raise HTTPException(409, transfer.get("error") or "report export is not complete")
+        raise ApiError.conflict(transfer.get("error") or "report export is not complete")
 
     metadata = transfer.get("metadata") or {}
     # 已完成导入的幂等回显优先于归属检查：报告在导出后被删除/重新索引
@@ -398,9 +413,11 @@ async def import_report_copy(transfer_id: str, request: Request):
         try:
             result = await asyncio.to_thread(_import_report_to_local_worker, transfer)
         except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise ApiError.conflict(str(exc)) from exc
         except OSError as exc:
-            raise HTTPException(500, f"failed to import local report: {exc}") from exc
+            raise ApiError.internal(record_internal_error(
+                logger, "导入本地报告", "local report import failed",
+            )) from exc
         updated_metadata = {
             **metadata,
             "import_status": "completed",
@@ -433,6 +450,7 @@ async def import_report_copy(transfer_id: str, request: Request):
     command = service().repository.create_command({
         "worker_id": target_worker_id,
         "command_type": "report_import",
+        "actor_id": principal_actor_id(request),
         "operation_id": operation_id,
         "payload": {
             "transfer_id": transfer_id,
@@ -486,10 +504,10 @@ def download_report_copy_for_worker(
         or transfer.get("transfer_type") != "report_copy"
         or transfer.get("status") != "completed"
     ):
-        raise HTTPException(404, "report copy not found")
+        raise ApiError.not_found("report copy not found")
     metadata = transfer.get("metadata") or {}
     if metadata.get("target_worker_id") != worker_id:
-        raise HTTPException(404, "report copy not found")
+        raise ApiError.not_found("report copy not found")
     return FileResponse(
         _report_copy_archive(transfer),
         filename=f"{metadata.get('report_name') or 'report'}.zip",
@@ -529,13 +547,13 @@ def controller_suite_archives() -> list[Path]:
 
 def _archive(filename: str) -> Path:
     if Path(filename).name != filename:
-        raise HTTPException(400, "invalid archive filename")
+        raise ApiError.malformed_request("invalid archive filename")
     path = next(
         (item for item in controller_suite_archives() if item.name == filename),
         None,
     )
     if path is None:
-        raise HTTPException(404, "suite archive not found")
+        raise ApiError.not_found("suite archive not found")
     return path
 
 
@@ -578,7 +596,7 @@ def download_controller_suite_archive_named(
 ):
     _authenticate(worker_id, authorization)
     if not re.fullmatch(r"[A-Za-z0-9._+-]+", safe_filename):
-        raise HTTPException(400, "invalid archive filename")
+        raise ApiError.malformed_request("invalid archive filename")
     return _download(_archive(filename))
 
 

@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from features.auth import (
@@ -36,6 +35,7 @@ from foundation.config_paths import automation_profiles_path
 from foundation.error_model import ApiError
 from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response
+from foundation.runtime_env import env_get
 from foundation.security import secrets_equal
 
 from .orchestrator import cleanup_state
@@ -595,20 +595,17 @@ async def handle_gerrit_webhook(
     payload: dict[str, Any],
     automation_token: str = Header(default='', alias='X-GMS-Automation-Token'),
 ):
-    expected = os.getenv('GMS_AUTOMATION_WEBHOOK_TOKEN', '').strip()
+    expected = env_get('GMS_AUTOMATION_WEBHOOK_TOKEN', '').strip()
     if not expected:
-        raise HTTPException(
-            status_code=503,
-            detail='GMS_AUTOMATION_WEBHOOK_TOKEN is required',
-        )
+        raise ApiError.dependency_unavailable('GMS_AUTOMATION_WEBHOOK_TOKEN is required')
     if not secrets_equal(automation_token, expected):
-        raise HTTPException(status_code=401, detail='Invalid automation webhook token')
-    owner_id = os.getenv('GMS_AUTOMATION_OWNER_ID', '').strip()
-    if not owner_id:
-        raise HTTPException(
-            status_code=503,
-            detail='GMS_AUTOMATION_OWNER_ID is required',
+        raise ApiError.unauthenticated(
+            'Invalid automation webhook token',
+            next_actions=({'action': 'Provide the valid X-GMS-Automation-Token header'},),
         )
+    owner_id = env_get('GMS_AUTOMATION_OWNER_ID', '').strip()
+    if not owner_id:
+        raise ApiError.dependency_unavailable('GMS_AUTOMATION_OWNER_ID is required')
     return {
         'success': True,
         'data': automation_service.handle_gerrit_webhook(

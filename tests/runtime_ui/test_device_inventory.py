@@ -91,6 +91,86 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_auto_group_selector_tracks_persisted_condition_and_failed_changes(self):
+        page = self.new_page()
+        try:
+            devices, _ = self.open_inventory(page)
+            groups = [{
+                'id': 'auto_android_version_14', 'name': 'Android 14',
+                'auto_dimension': 'android_version', 'auto_value': '14',
+                'device_ids': [devices[0]['device_id']],
+            }]
+            writes = []
+
+            def read_groups(route):
+                route.fulfill(json={'success': True, 'data': {'groups': groups}})
+
+            def auto_group(route):
+                by = route.request.post_data_json['by']
+                writes.append(by)
+                if by == 'model':
+                    route.fulfill(status=503, json={'success': False, 'error': '保存设备分组失败'})
+                elif by == 'android_version':
+                    route.fulfill(json={'success': True, 'data': {'groups': []}})
+                else:
+                    groups[:] = [{
+                        'id': 'auto_soc_RK3588', 'name': 'RK3588',
+                        'auto_dimension': 'soc', 'auto_value': 'RK3588',
+                        'device_ids': [device['device_id'] for device in devices],
+                    }]
+                    route.fulfill(json={'success': True, 'data': {'groups': groups}})
+
+            page.route('**/api/device-groups', read_groups)
+            page.route('**/api/device-groups/auto', auto_group)
+            selector = page.get_by_role('combobox', name='自动分组')
+            page.evaluate('mgmtLoadGroups()')
+            expect(selector).to_have_value('android_version')
+            expect(selector.locator('option:checked')).to_have_text('按Android版本')
+            self.assertEqual(writes, [])
+            for condition in ('soc', 'model', 'android_version'):
+                selector.select_option(condition)
+                expect(selector).to_be_enabled()
+                expect(selector).to_have_value('soc')
+            expect(selector.locator('option:checked')).to_have_text('按SOC系列')
+            page.evaluate('mgmtLoadGroups()')
+            expect(selector).to_have_value('soc')
+            page.reload(wait_until='domcontentloaded')
+            page.evaluate("switchPage('devices', null)")
+            expect(selector).to_have_value('soc')
+            self.assertEqual(writes, ['soc', 'model', 'android_version'])
+            groups.clear()
+            page.evaluate('mgmtLoadGroups()')
+            expect(selector).to_have_value('')
+        finally:
+            page.close()
+
+    def test_group_controls_share_inventory_toolbar_and_reset(self):
+        page = self.new_page()
+        try:
+            _, writes = self.open_inventory(page)
+            page.evaluate("mgmtUpdateFilterDropdown()")
+            header = page.locator('#page-devices > .page-header-row')
+            toolbar = page.locator('#device-group-toolbar')
+            expect(header.locator('button')).to_have_count(2)
+            expect(header.locator('select')).to_have_count(0)
+            expect(toolbar.get_by_role('button', name='新建分组', exact=True)).to_have_count(1)
+            expect(toolbar.get_by_role('combobox', name='自动分组')).to_be_visible()
+            group = toolbar.get_by_role('combobox', name='分组', exact=True)
+            expect(group.locator('option:checked')).to_have_text('全部分组')
+            group.select_option('qa')
+            expect(page.locator('#devices-table-body tr[data-device-id]')).to_have_count(3)
+            toolbar.get_by_role('button', name='重置筛选').click()
+            expect(group).to_have_value('')
+            expect(page.locator('#devices-table-body tr[data-device-id]')).to_have_count(20)
+            create = toolbar.get_by_role('button', name='新建分组', exact=True)
+            expect(create).to_be_enabled()
+            create.click()
+            expect(page.locator('#device-group-modal')).to_be_visible()
+            expect(page.locator('#device-group-picklist input:checked')).to_have_count(0)
+            self.assertEqual(writes, [])
+        finally:
+            page.close()
+
     def test_pagination_footer_only_reserves_space_when_needed(self):
         page = self.new_page()
         try:
@@ -148,6 +228,222 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_inventory_filter_selects_and_three_toolbar_groups(self):
+        page = self.new_page()
+        try:
+            self.open_inventory(page)
+            fields = page.locator('.inventory-filters')
+            for width in (1440, 1792, 1920, 1280, 900, 390):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': 900})
+                    geometry = fields.evaluate("""node => {
+                        const toolbar = node.closest('.inventory-toolbar');
+                        const rect = el => {
+                            const r = el.getBoundingClientRect();
+                            return {left:r.left, right:r.right, top:r.top,
+                                    width:r.width, height:r.height};
+                        };
+                        return {selects:[...node.querySelectorAll(':scope > select')].map(rect),
+                                search:rect(toolbar.querySelector('.inventory-search')),
+                                input:rect(toolbar.querySelector('#inventory-search')),
+                                groups:[...toolbar.children].map(rect),
+                                order:[...toolbar.children].map(el => el.getAttribute('aria-label')),
+                                gap:getComputedStyle(node).columnGap};
+                    }""")
+                    self.assertEqual(len(geometry['selects']), 5)
+                    self.assertEqual(geometry['gap'], '8px')
+                    for control in geometry['selects']:
+                        self.assertAlmostEqual(control['width'], 120, delta=0.1)
+                        if width >= 900:
+                            self.assertAlmostEqual(control['height'], 24, delta=0.1)
+                        self.assertGreaterEqual(control['left'], 0)
+                        self.assertLessEqual(control['right'], width)
+                    for left, right in zip(geometry['selects'], geometry['selects'][1:]):
+                        if abs(left['top'] - right['top']) < 0.1:
+                            self.assertAlmostEqual(right['left'] - left['right'], 8, delta=0.1)
+                    self.assertAlmostEqual(geometry['input']['width'],
+                                           geometry['search']['width'], delta=0.1)
+                    self.assertLessEqual(geometry['search']['right'], width)
+                    self.assertEqual(geometry['order'], [
+                        '筛选设备库存', '设备分组管理', '搜索及设备操作'])
+                    if width >= 1792:
+                        self.assertAlmostEqual(geometry['search']['width'], 300, delta=0.1)
+                        for left, right in zip(geometry['groups'], geometry['groups'][1:]):
+                            self.assertAlmostEqual(left['top'], right['top'], delta=0.1)
+                            self.assertGreaterEqual(right['left'] - left['right'], 11.9)
+            page.set_viewport_size({'width': 1920, 'height': 900})
+            toolbar = page.locator('.inventory-toolbar')
+            actions = toolbar.locator('.inventory-selection-bar')
+            self.assertEqual(actions.locator(':scope > *').evaluate_all(
+                "nodes => nodes.map(n => n.id || n.classList.contains('inventory-search') && 'search' || n.dataset.click || n.className)"),
+                ['search', 'resetDeviceInventoryFilters', 'inventory-selection-count',
+                 'inventory-clear-selection', 'loadDevicesManagement'])
+            clear = toolbar.get_by_role('button', name='清除选择')
+            expect(clear).to_be_disabled()
+            page.locator('.inventory-device-select').first.check()
+            expect(clear).to_be_enabled()
+            clear.click()
+            expect(page.locator('#inventory-selected-count')).to_have_text('0')
+            expect(clear).to_be_disabled()
+        finally:
+            page.close()
+
+    def test_selection_count_does_not_shift_toolbar_controls(self):
+        page = self.new_page()
+        try:
+            self.open_inventory(page)
+            toolbar = page.locator('#device-group-toolbar')
+            selected_count = page.locator('#inventory-selected-count')
+
+            def geometry():
+                return toolbar.evaluate("""toolbar => [...toolbar.querySelectorAll(
+                    'select, button, input, .inventory-search, .inventory-selection-count'
+                )].map(el => {
+                    const r = el.getBoundingClientRect();
+                    return {x:r.x, y:r.y, width:r.width, height:r.height};
+                })""")
+
+            for width in (1920, 1792, 1440, 1280, 900, 390):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': 900})
+                    page.evaluate('clearInventorySelection()')
+                    expect(selected_count).to_have_text('0')
+                    initial = geometry()
+                    for count in (1, 9, 10, 11, 20):
+                        # Drive the real selection handler using visible row keys.
+                        page.evaluate("""count => {
+                            const boxes = [...document.querySelectorAll('.inventory-device-select')];
+                            boxes.slice(0, count).forEach(box =>
+                                selectInventoryDevice(box.dataset.deviceKey, true));
+                        }""", count)
+                        expect(selected_count).to_have_text(str(count))
+                        actual = geometry()
+                        self.assertEqual(len(initial), len(actual))
+                        for before, after in zip(initial, actual):
+                            for dimension in ('x', 'y', 'width', 'height'):
+                                self.assertAlmostEqual(before[dimension], after[dimension], delta=.1)
+                    page.evaluate('clearInventorySelection()')
+                    expect(selected_count).to_have_text('0')
+                    for before, after in zip(initial, geometry()):
+                        for dimension in ('x', 'y', 'width', 'height'):
+                            self.assertAlmostEqual(before[dimension], after[dimension], delta=.1)
+        finally:
+            page.close()
+
+    def test_inventory_column_budget_preserves_group_name_and_all_row_actions(self):
+        page = self.new_page()
+        try:
+            devices, _ = self.open_inventory(page)
+            group = 'ats-worker-controller'
+            page.evaluate("""({group, deviceId}) => {
+                state.deviceGroups = [{id:'long-group', name:group,
+                    device_ids:[deviceId]}];
+                displayDevicesManagement(allDevices);
+            }""", {'group': group, 'deviceId': devices[0]['device_id']})
+            table = page.locator('.device-management-table')
+            row = page.locator('#devices-table-body tr[data-device-id]').first
+            cell = row.locator('[data-device-field="group"]')
+            expect(cell).to_have_text(group)
+            expect(cell.locator('.ui-meta')).to_have_attribute('title', group)
+            page.evaluate('mgmtUpdateFilterDropdown()')
+            expect(page.locator('#device-group-filter option[value="long-group"]')).to_have_text(group)
+            minimums = [30, 150, 130, 160, 90, 70, 120, 120, 150, 100, 70]
+            desktop = [40, 200, 170, 200, 120, 100, 120, 120, 150, 120, 100]
+
+            def assert_column_budget(geometry, action_minimum):
+                extra = max(0, geometry['available'] - sum(minimums) - action_minimum)
+                growth = min(1, extra / (sum(desktop) - sum(minimums)))
+                for actual, minimum, target in zip(geometry['widths'], minimums, desktop):
+                    self.assertAlmostEqual(actual, minimum + (target - minimum) * growth, delta=1)
+                self.assertGreaterEqual(geometry['widths'][-1], action_minimum - 1)
+                self.assertAlmostEqual(geometry['widths'][-1],
+                                       geometry['tableWidth'] - sum(geometry['widths'][:-1]), delta=1)
+
+            for width in (1920, 1792, 1440, 1280, 900):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': 900})
+                    geometry = table.evaluate("""table => {
+                        const headers = [...table.tHead.rows[0].cells];
+                        const rows = [...table.querySelectorAll('tr[data-device-id]')];
+                        const widths = headers.map(h => h.getBoundingClientRect().width);
+                        const aligned = rows.every(row => [...row.cells].every((c,i) =>
+                            Math.abs(c.getBoundingClientRect().left - headers[i].getBoundingClientRect().left) < .1 &&
+                            Math.abs(c.getBoundingClientRect().width - widths[i]) < .1));
+                        const wrapper = table.parentElement;
+                        const style = getComputedStyle(wrapper);
+                        const available = wrapper.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                        return {widths, aligned, available, tableWidth: table.getBoundingClientRect().width,
+                                actionWidth: parseFloat(getComputedStyle(table).minWidth) - parseFloat(getComputedStyle(table).getPropertyValue('--inventory-fixed-minimum'))};
+                    }""")
+                    self.assertTrue(geometry['aligned'])
+                    self.assertEqual(geometry['actionWidth'], 362)
+                    assert_column_budget(geometry, 362)
+                    self.assertTrue(cell.evaluate('el => el.scrollWidth <= el.clientWidth + 1'))
+                    self.assertTrue(table.locator('.device-release-action').count() > 0)
+            page.evaluate("""() => {
+                allDevices.forEach(device => { device.locked_by = ''; });
+                displayDevicesManagement(allDevices);
+            }""")
+            expect(table.locator('.device-release-action')).to_have_count(0)
+            self.assertEqual(table.evaluate(
+                "el => parseFloat(getComputedStyle(el).minWidth) - parseFloat(getComputedStyle(el).getPropertyValue('--inventory-fixed-minimum'))"), 276)
+            for width in (1280, 1792, 1920):
+                page.set_viewport_size({'width': width, 'height': 900})
+                geometry = table.evaluate("""table => {
+                    const wrapper = table.parentElement;
+                    const style = getComputedStyle(wrapper);
+                    const available = wrapper.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                    return {available, tableWidth: table.getBoundingClientRect().width,
+                        widths: [...table.tHead.rows[0].cells].map(cell => cell.getBoundingClientRect().width)};
+                }""")
+                assert_column_budget(geometry, 276)
+        finally:
+            page.close()
+
+    def test_inventory_fixed_columns_fit_status_badges_and_selection(self):
+        page = self.new_page()
+        try:
+            self.open_inventory(page)
+            page.evaluate("""() => {
+                const variants = [
+                    {source_type:'local', status:'online'},
+                    {source_type:'adb_proxy', status:'unauthorized'},
+                    {source_type:'local', status:'unresponsive'},
+                    {source_type:'usbip', status:'usb_only'},
+                    {source_type:'cluster', status:'offline'},
+                    {source_type:'local', status:'fastboot'},
+                    {source_type:'local', status:'loader'},
+                    {source_type:'unknown', status:'unknown'}
+                ];
+                variants.forEach((variant, index) => {
+                    Object.assign(allDevices[index], variant, {protocol:variant.status});
+                });
+                displayDevicesManagement(allDevices);
+            }""")
+            table = page.locator('.device-management-table')
+            for width in (1920, 1792, 1440, 1280, 900, 390):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': 900})
+                    clipped = table.evaluate("""table => {
+                        const nodes = table.querySelectorAll(
+                            '.inventory-select-cell input, [data-device-field="connection"] .ui-status, '
+                            + '[data-device-field="runtime"] .ui-status');
+                        return [...nodes].flatMap(node => {
+                            const cell = node.closest('td, th');
+                            const rect = node.getBoundingClientRect(), bounds = cell.getBoundingClientRect();
+                            const style = getComputedStyle(cell);
+                            const left = bounds.left + parseFloat(style.paddingLeft);
+                            const right = bounds.right - parseFloat(style.paddingRight);
+                            return rect.left >= left - 1 && rect.right <= right + 1
+                                && node.scrollWidth <= node.clientWidth + 1
+                                && cell.scrollWidth <= cell.clientWidth + 1
+                                ? [] : [node.textContent || node.getAttribute('aria-label') || node.className];
+                        });
+                    }""")
+                    self.assertEqual(clipped, [])
+        finally:
+            page.close()
+
     def test_list_controls_stay_within_page_and_header_is_unchanged(self):
         page = self.new_page()
         try:
@@ -179,15 +475,29 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                                     - children[0].top - children[0].height / 2) < 1);
                             }))""")
                     self.assertTrue(rows_are_single_line)
-                    if width >= 1440:
-                        actions_fit = page.evaluate("""() =>
-                            [...document.querySelectorAll('#devices-table-body tr[data-device-id]')].every(row => {
-                                const cell = row.lastElementChild.getBoundingClientRect();
-                                return cell.right <= innerWidth && [...row.querySelectorAll('.device-row-actions button')]
-                                    .every(button => button.getBoundingClientRect().right <= cell.right - 4);
-                            })""")
-                        self.assertTrue(actions_fit)
-                    for control in page.locator('.inventory-filters input, .inventory-filters select').all():
+                    actions_fit = page.evaluate("""() =>
+                        [...document.querySelectorAll('#devices-table-body tr[data-device-id]')].every(row => {
+                            const cell = row.lastElementChild.getBoundingClientRect();
+                            return [...row.querySelectorAll('.device-row-actions button')].every(button => {
+                                const r = button.getBoundingClientRect();
+                                return r.left >= cell.left && r.right <= cell.right - 4
+                                    && r.width >= parseFloat(getComputedStyle(button).getPropertyValue('--ui-action-width-icon')) - 1
+                                    && getComputedStyle(button).whiteSpace === 'nowrap'
+                                    && button.scrollWidth <= button.clientWidth + 1;
+                            });
+                        })""")
+                    self.assertTrue(actions_fit)
+                    table = page.locator('.device-management-table')
+                    wrapper = page.locator('#devices-main-view .devices-table-wrap')
+                    if width >= 1792:
+                        self.assertLessEqual(table.bounding_box()['x'] + table.bounding_box()['width'], width)
+                    if wrapper.evaluate('el => el.scrollWidth > el.clientWidth + 1'):
+                        wrapper.evaluate('el => { el.scrollLeft = el.scrollWidth; }')
+                        last_action = page.locator('#devices-table-body tr[data-device-id]').first.locator(
+                            '.device-row-actions button').last
+                        expect(last_action).to_be_in_viewport()
+                        wrapper.evaluate('el => { el.scrollLeft = 0; }')
+                    for control in page.locator('.inventory-toolbar input, .inventory-toolbar select, .inventory-toolbar button').all():
                         self.assertTrue(control.evaluate("""node => {
                             const r = node.getBoundingClientRect();
                             return r.left >= 0 && r.right <= innerWidth && r.width > 0;

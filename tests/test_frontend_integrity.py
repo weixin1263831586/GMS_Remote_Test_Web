@@ -270,7 +270,13 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         # 页面初始化统一走 GmsPageLifecycle：新导航取消旧初始化（去重），
         # 认证等待可被取消，异常按“取消 vs 真实失败”区分处理。
-        self.assertIn("const context = {page: pageName, controller: new AbortController(), status: 'loading'}", shell)
+        self.assertIn(
+            "const context = {\n"
+            "                page: pageName, controller: new AbortController(), status: 'loading',\n"
+            "                scope: window.GmsResources.scope('page:' + pageName)\n"
+            "            };",
+            shell,
+        )
         self.assertIn("window.GmsPageLifecycle.cancel();", shell)
         self.assertIn("runPageInitializers(pageName, signal)", shell)
         self.assertIn("if (isApiRequestCancelled(error, signal))", shell)
@@ -280,7 +286,12 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("switchPage(targetPage, null, {initial: true})", boot)
         self.assertNotIn("initializePageSafely(", boot)
         self.assertNotIn("dataset.lazyLoadedAt", shell)
-        self.assertIn("AbortSignal.any([context.controller.signal, documentSignal])", shell)
+        self.assertIn(
+            "const signal = AbortSignal.any([\n"
+            "                context.controller.signal, context.scope.signal, ...(documentSignal ? [documentSignal] : [])\n"
+            "            ]);",
+            shell,
+        )
 
     def test_shell_stops_boot_when_navigation_bundle_is_unavailable(self):
         shell = read_shell_bundle()
@@ -581,7 +592,7 @@ class FrontendIntegrityTests(unittest.TestCase):
 
     def test_firmware_upload_stages_before_burn_and_keeps_errors_retryable(self):
         firmware = read_text("web/static/js/pages/firmware-burn.js")
-        chunks = read_text("web/static/js/chunk-upload.js")
+        chunks = read_text("web/static/js/uploads/chunk-transfer.js")
         shell = read_shell_bundle()
 
         self.assertIn("stage_only: '1'", firmware)
@@ -603,7 +614,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         # 烧录页弹出管理员提权后续传，elevation 状态检查失败不 fail-open。
         self.assertIn("chunkUploadHttpError", chunks)
         self.assertIn("error.elevationRequired", chunks)
-        # Elevation-expiry recovery lives in chunk-upload.js
+        # Elevation-expiry recovery lives in the transfer module
         # (uploadChunksWithElevationRecovery); the firmware page only wires
         # the re-elevation prompt callback, keeping it under its size budget.
         self.assertIn("uploadChunksWithElevationRecovery", chunks)
@@ -760,7 +771,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         )
         self.assertIn("preview.opener = null", navigation)
         self.assertIn(
-            "link.href = `${endpoint}?${buildReadablePathQuery(params)}`",
+            "window.GmsResources.download(`${endpoint}?${buildReadablePathQuery(params)}`",
             navigation,
         )
         self.assertIn(
@@ -934,7 +945,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("host-workspace-ready", main_text)
         self.assertIn("terminal-workspace-status-single", main_text)
         self.assertIn("applyHostWorkspaceScopeMode", main_text)
-        self.assertIn("reportsHostFilter.style.visibility", navigation_text)
+        self.assertIn("body.workspace-scope-single .reports-host-filter", main_text)
         self.assertIn("body.classList.add(enabled ? 'workspace-scope-cluster' : 'workspace-scope-single')", navigation_text)
 
     def test_terminal_page_switch_avoids_hidden_or_duplicate_resize(self):
@@ -1064,17 +1075,20 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertLess(elevation, submit)
         self.assertIn("if (!state.authRequired)", read_all_frontend_js())
 
-    def test_user_actions_use_stable_grid_and_safe_event_binding(self):
+    def test_user_actions_reuse_shared_geometry_and_safe_event_binding(self):
         main_text = read_shell_bundle()
         navigation_text = read_all_frontend_js()
         css_text = read_common_css()
 
-        self.assertIn('class="user-actions-grid"', main_text)
+        self.assertIn('class="ui-table-actions ui-table-actions--end"', main_text)
+        self.assertNotIn("user-action-placeholder", main_text)
+        self.assertIn('class="btn-xxs btn-danger user-remove-button"', navigation_text)
         self.assertIn('data-remove-user=', navigation_text)
         self.assertIn('renderUserRemoveCell(user, normalizedStatus)', main_text)
         self.assertIn('disabled aria-disabled="true"', navigation_text)
         self.assertNotIn('onclick="removeUser(', main_text)
-        self.assertIn("grid-template-columns: 44px 44px", css_text)
+        self.assertNotIn(".user-actions-grid", css_text)
+        self.assertNotIn(".user-remove-button {", css_text)
 
     def test_config_override_device_mutations_prompt_before_request(self):
         main_text = read_shell_bundle()

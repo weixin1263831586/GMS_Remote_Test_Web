@@ -64,6 +64,7 @@ def test_local_lock_blocks_cluster_lease_and_different_source_for_same_owner(tmp
             {
                 "worker_id": "ats-worker-controller",
                 "owner_id": "bob",
+                "actor_id": "bob",
                 "devices": ["ABC"],
             }
         )
@@ -79,6 +80,7 @@ def test_cluster_lease_is_visible_to_local_ui_and_release_allows_reuse(tmp_path)
         {
             "worker_id": "ats-worker-controller",
             "owner_id": "alice",
+            "actor_id": "alice",
             "devices": ["ABC"],
         }
     )
@@ -94,6 +96,7 @@ def test_cluster_lease_is_visible_to_local_ui_and_release_allows_reuse(tmp_path)
         {
             "worker_id": "ats-worker-controller",
             "command_type": "start_test",
+            "actor_id": "alice",
             "job_id": job["id"],
             "attempt_id": job["current_attempt_id"],
             "payload": {},
@@ -138,7 +141,7 @@ def test_force_release_refuses_to_detach_active_cluster_job(tmp_path):
         local_worker_id="ats-worker-controller",
     )
     job = repository.create_job_with_leases(
-        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"]}
+        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"], "actor_id": "alice"},
     )
 
     released, message = locks.force_unlock_device("ABC")
@@ -197,7 +200,7 @@ def test_cluster_job_fencing_generation_follows_all_unified_claims(tmp_path):
     repository.claims.release("operation:inspect-1")
 
     job = repository.create_job_with_leases(
-        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"]}
+        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"], "actor_id": "alice"},
     )
 
     lease = job["leases"][0]
@@ -310,6 +313,7 @@ def test_adb_proxy_reservation_converts_to_job_and_fences_source_device(tmp_path
         {
             "worker_id": "ats-worker-controller",
             "owner_id": "alice",
+            "actor_id": "alice",
             "devices": ["PROXY_ABC"],
             "device_reservation_id": reservation["id"],
             "automation_run_id": "ats-run-1",
@@ -352,6 +356,7 @@ def test_reservation_rejects_job_with_extra_requested_device(tmp_path):
             {
                 "worker_id": "ats-worker-controller",
                 "owner_id": "alice",
+                "actor_id": "alice",
                 "devices": ["ABC", "XYZ"],
                 "device_reservation_id": reservation["id"],
                 "automation_run_id": "ats-run-1",
@@ -445,7 +450,7 @@ def test_startup_reconciliation_repairs_cross_db_drift(tmp_path):
 
     # 3) 终态 job 的残留 claim
     job = repository.create_job_with_leases(
-        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"]}
+        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"], "actor_id": "alice"},
     )
     # 模拟 job 已终态但 claim 未释放（进程崩溃在状态提交后）
     with repository.connect() as conn:
@@ -467,7 +472,7 @@ def test_startup_reconciliation_refences_running_job_after_claim_loss(tmp_path):
     job 置为 failed，绝不让无 fencing 的任务继续跑。"""
     repository = _repository(tmp_path)
     job = repository.create_job_with_leases(
-        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"]}
+        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"], "actor_id": "alice"},
     )
     repository.claims.release(f"job:{job['id']}", status="expired")
     assert repository.claims.active_claim("ats-worker-controller:ABC") is None
@@ -490,7 +495,7 @@ def test_startup_reconciliation_fails_unfenceable_running_job(tmp_path):
         local_worker_id="ats-worker-controller",
     )
     job = repository.create_job_with_leases(
-        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"]}
+        {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"], "actor_id": "alice"},
     )
     repository.claims.release(f"job:{job['id']}", status="expired")
     # 他人抢走物理设备：reconcile 无法安全重取 claim。

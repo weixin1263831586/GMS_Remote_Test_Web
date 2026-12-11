@@ -1,10 +1,7 @@
 """Cross-process ownership of independent GMS source writers."""
-import errno
-import fcntl
-import os
 from contextlib import ExitStack
 
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.process_sync import release_sync_lock, sync_lock_busy, try_acquire_sync_lock
 
 from .sources import SOURCE_KEYS, select_sources
 
@@ -34,23 +31,6 @@ def release_sources(descriptors):
         release_sync_lock(fd)
 
 
-def _held(path):
-    # Status probes must not create lock files or require write permissions.
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except FileNotFoundError:
-        return False
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except OSError as exc:
-            if exc.errno in (errno.EAGAIN, errno.EACCES):
-                return True
-            raise
-        return False
-    finally:
-        os.close(fd)
-
-
 def busy_sources(path):
-    return [key for key in SOURCE_KEYS if _held(source_lock(path, key))]
+    """Report held sources without creating lock files or needing write access."""
+    return [key for key in SOURCE_KEYS if sync_lock_busy(source_lock(path, key))]

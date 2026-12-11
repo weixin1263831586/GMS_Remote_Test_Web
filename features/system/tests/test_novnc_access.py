@@ -60,13 +60,23 @@ class NoVNCAccessBoundaryTests(unittest.TestCase):
             json={"username": "admin", "password": "strongpass1"},
         )
 
-    def _assert_grant_opens_proxy(self, url, socket_prefix):
+    def _assert_grant_opens_proxy(self, url, socket_prefix, *, local_direct=False):
         upstream = SimpleNamespace(status=200, headers={"content-type": "text/html"})
         backend = SimpleNamespace(
             get=lambda *_args, **_kwargs: nullcontext(upstream),
             ws_connect=lambda *_args, **_kwargs: nullcontext(None),
         )
         socket_path = parse_qs(urlsplit(url).query)["path"][0]
+        if local_direct:
+            with (
+                patch("features.system.host.desktop._read_local_novnc_asset", return_value=(b"<html>noVNC</html>", "text/html")),
+                patch("features.system.host.desktop._bridge_local_rfb_tcp") as direct_bridge,
+            ):
+                self.assertEqual(self.client.get(url).status_code, 200)
+                with self.client.websocket_connect(socket_prefix + socket_path):
+                    pass
+                direct_bridge.assert_awaited_once()
+            return
         with (
             patch("features.system.host.desktop.novnc_client_session", return_value=nullcontext(backend)),
             patch("features.system.host.desktop._read_novnc_body", return_value=b"<html>noVNC</html>"),
@@ -107,7 +117,7 @@ class NoVNCAccessBoundaryTests(unittest.TestCase):
                 "another-worker",
             )
         )
-        self._assert_grant_opens_proxy(payload["url"], "/novnc/")
+        self._assert_grant_opens_proxy(payload["url"], "/novnc/", local_direct=True)
         with closing(TestClient(self.client.app)) as second_session:
             login = second_session.post(
                 "/api/auth/login",
@@ -130,7 +140,7 @@ class NoVNCAccessBoundaryTests(unittest.TestCase):
         issued = self.client.post("/api/desktop/novnc/access", headers=origin, json={})
         self.assertEqual(issued.status_code, 200)
         url = issued.json()["url"]
-        self._assert_grant_opens_proxy(url, "/novnc/")
+        self._assert_grant_opens_proxy(url, "/novnc/", local_direct=True)
 
         self.assertEqual(self.client.post("/api/auth/elevation/reset", headers=origin).status_code, 200)
         self.assertEqual(self.client.get(url).status_code, 403)

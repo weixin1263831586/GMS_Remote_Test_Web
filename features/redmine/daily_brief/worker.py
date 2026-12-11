@@ -25,6 +25,9 @@ from .service import DailyBriefService
 
 
 logger = logging.getLogger("daily_brief_worker")
+
+# Unattended daily-brief runs act for the owner under a declared scheduler identity.
+SCHEDULER_ACTOR = "automation:daily-brief-scheduler"
 DEFAULT_POLL_SECONDS = 2.0
 DEFAULT_LEASE_SECONDS = 90
 
@@ -33,7 +36,9 @@ def _service_for_owner(owner_id: str) -> DailyBriefService:
     from ..api import get_redmine_service_for_owner
 
     redmine = get_redmine_service_for_owner(owner_id)
-    return DailyBriefService(owner_id, config_manager=redmine.agent.config_manager)
+    return DailyBriefService(
+        owner_id, config_manager=redmine.agent.config_manager, actor_id=SCHEDULER_ACTOR,
+    )
 
 
 def discover_repositories(data_root: Path | None = None) -> list[DailyBriefRepository]:
@@ -101,8 +106,14 @@ async def _execute_job(
     if run is None:
         raise ValueError(f"daily brief run not found: {job['run_id']}")
     service = service_factory(run.owner_id)
+    # A factory that does not declare an actor continues as the principal
+    # recorded on the run. An explicit factory actor, including the scheduler,
+    # stays as declared.
+    if not service.actor_id:
+        service.actor_id = str(run.actor_id or "").strip()
+    lease_token = str(job.get("lease_token") or "")
     if job["kind"] == "run":
-        completed = await service.execute_run(run.run_id)
+        completed = await service.execute_run(run.run_id, lease_token=lease_token)
         if completed is None:
             raise RuntimeError(f"daily brief run disappeared: {run.run_id}")
         return
@@ -116,7 +127,8 @@ async def _execute_job(
         run.finished_at = ""
         service.repository.update_run(run)
     result = await service.reanalyze_issue(
-        run.brief_date, int(job.get("issue_id") or 0), run_id=run.run_id
+        run.brief_date, int(job.get("issue_id") or 0), run_id=run.run_id,
+        lease_token=lease_token,
     )
     if result.get("error"):
         raise RuntimeError(str(result["error"]))

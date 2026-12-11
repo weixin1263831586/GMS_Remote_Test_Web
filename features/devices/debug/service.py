@@ -12,7 +12,11 @@ import uuid
 
 import paramiko
 
-from foundation.cluster_port import get_cluster_service
+from foundation import cluster_port
+from foundation.cluster_port import (
+    acquire_operation_claim,
+    device_claims,
+)
 from foundation.error_model import ApiError, record_internal_error
 
 from ..deployment import execution as deployment_execution
@@ -119,7 +123,40 @@ async def prepare(request, worker_id, device, package, minutes, operations, uplo
         raise
 
 
+def _release_recorded_claim(claims, source: str, tokens) -> None:
+    """Release this session source only while every recorded lease is still current.
+
+    A later claim that reused the source stays. A session that never recorded
+    lease tokens does not fall back to releasing every active row.
+    """
+    source = str(source or "")
+    recorded = [token for token in (tokens or []) if isinstance(token, dict)]
+    if not source or not recorded:
+        return
+    matched = []
+    for token in recorded:
+        lease_id = str(token.get("lease_id") or "")
+        device_id = str(token.get("device_id") or "")
+        generation = token.get("generation")
+        if not lease_id or not device_id or generation is None:
+            return
+        current = claims.active_claim(device_id)
+        if (
+            not current
+            or str(current.get("id") or "") != lease_id
+            or int(current.get("generation") or 0) != int(generation)
+            or str(current.get("source_id") or "") != source
+        ):
+            return
+        matched.append((device_id, lease_id, int(generation)))
+    device_id, lease_id, generation = matched[0]
+    claims.release_operation_if_current(
+        device_id, lease_id, generation, source, status="released",
+    )
+
+
 def approve(request, session_id):
+    cluster = cluster_port.get_cluster_service()
     user = deployment.authorize(request, "devices.use_leased")
     if getattr(request.state, "auth_method", "") != "session":
         raise ApiError.forbidden("调试会话必须由用户登录后批准，Agent 不能自批")
@@ -133,23 +170,28 @@ def approve(request, session_id):
     else:
         baseline = deployment.store().get(session["baseline_deployment_id"], session["owner_id"])
         check_apk(session, baseline)
-    repository = get_cluster_service().repository
+    claims = device_claims(cluster)
     config = deployment.ssh_config(session["worker_id"])
     grants = store()
     grants.reserve_approval(session_id, session["owner_id"])
     source = ""
+    held_tokens: list = []
     try:
         key = session["worker_id"] + ":" + session["serial"]
-        owned = next((c for c in repository.claims.list_active(owner_id=session["owner_id"])
+        owned = next((c for c in claims.list_active(owner_id=session["owner_id"])
                       if c["device_key"] == key and c.get("source_type") == "cluster-reservation"), None)
         if owned:
             records = [owned]
         else:
             source = "operation:debug-session:" + session_id
-            records = repository.acquire_device_operation_claim(
+            records = acquire_operation_claim(
+                cluster,
                 session["worker_id"], [key], owner_id=session["owner_id"], source_type="debug-session",
                 source_id=source, ttl_seconds=session["duration_minutes"] * 60, username=user.username,
             )
+        tokens = deployment.bound_claim_tokens(cluster, records, session_id)
+        if source:
+            held_tokens = tokens
         # Sessions without a baseline install must already target the approved
         # signer. Install sessions remain busy until the installed APK is verified.
         if "install" not in session["operations"]:
@@ -159,11 +201,10 @@ def approve(request, session_id):
         session = grants.activate(session_id, session["owner_id"], {
             "approved_by": user.actor_id, "approved_at": time.time(),
             "expires_at": time.time() + session["duration_minutes"] * 60,
-            "_claim_source": source, "_lease_tokens": deployment.bound_claim_tokens(repository, records, session_id),
+            "_claim_source": source, "_lease_tokens": tokens,
         })
     except ValueError as exc:
-        if source:
-            repository.claims.release(source)
+        _release_recorded_claim(claims, source, held_tokens)
         grants.reset_approval(session_id, session["owner_id"])
         message = str(exc)
         if "already claimed" in message:
@@ -171,8 +212,7 @@ def approve(request, session_id):
                        "（或让申请该会话的 Agent 执行 gms-rt-debug-session-revoke），再批准新会话")
         raise ApiError.conflict(message) from exc
     except Exception:
-        if source:
-            repository.claims.release(source)
+        _release_recorded_claim(claims, source, held_tokens)
         grants.reset_approval(session_id, session["owner_id"])
         raise
     # Approval grants the finite session, and its first installation consumes
@@ -199,6 +239,7 @@ def check_apk(session, payload):
 
 
 def check_live(session, *, require_baseline=False):
+    cluster = cluster_port.get_cluster_service()
     current = store().get(session["id"], session["owner_id"])
     if current["status"] != "active":
         debug_identity.invalidate_installed_identity(
@@ -219,7 +260,9 @@ def check_live(session, *, require_baseline=False):
             if current["busy"]:
                 finish(current, current["busy"], "interrupted", {"error": "基线安装失败或中断"})
             elif current.get("_claim_source"):
-                get_cluster_service().repository.claims.release(current["_claim_source"])
+                _release_recorded_claim(
+                    device_claims(cluster), current["_claim_source"], current.get("_lease_tokens"),
+                )
             raise ApiError.forbidden("基线安装失败或中断，调试授权已撤销")
         if require_baseline and baseline["status"] != "completed":
             raise ApiError.conflict("基线 APK 尚未完成安装和身份校验，请先查询部署状态")
@@ -230,7 +273,7 @@ def check_live(session, *, require_baseline=False):
             current["worker_id"], current["serial"], current["package"],
         )
         raise
-    repository = get_cluster_service().repository
+    repository = cluster_port.get_cluster_service().repository
     worker = repository.get_worker(session["worker_id"])
     if not worker or worker.get("status") not in {"online", "busy", "draining"}:
         raise ApiError.dependency_unavailable("调试 Worker 不在线")
@@ -277,10 +320,13 @@ async def prepare_install(request, session_id, worker_id, device, replace_existi
 
 
 def finish(session, operation, status, result):
+    cluster = cluster_port.get_cluster_service()
     store().finish(session["id"], operation, status, result)
     current = store().get(session["id"], session["owner_id"])
     if current["status"] != "active" and current.get("_claim_source") and not current["busy"]:
-        get_cluster_service().repository.claims.release(current["_claim_source"])
+        _release_recorded_claim(
+            device_claims(cluster), current["_claim_source"], current.get("_lease_tokens"),
+        )
 
 
 def execute_install(payload):
@@ -376,6 +422,7 @@ def action(request, session_id, body):
 
 
 def revoke(request, session_id):
+    cluster = cluster_port.get_cluster_service()
     session = read(request, session_id, "devices.use_leased")
     if getattr(request.state, "auth_method", "") != "session":
         user = deployment.authorize(request, "devices.use_leased")
@@ -386,7 +433,9 @@ def revoke(request, session_id):
         session["worker_id"], session["serial"], session["package"],
     )
     if current.get("_claim_source") and not current["busy"]:
-        get_cluster_service().repository.claims.release(current["_claim_source"])
+        _release_recorded_claim(
+            device_claims(cluster), current["_claim_source"], current.get("_lease_tokens"),
+        )
     return current
 
 

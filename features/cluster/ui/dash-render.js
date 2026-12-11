@@ -51,7 +51,7 @@ function renderDashboard(){
   const byWorker={};
   tests.forEach(t=>{const wid=t.worker_id||'-';(byWorker[wid]=byWorker[wid]||[]).push(t)});
   const sortedWorkers=Object.keys(byWorker).sort((a,b)=>(a===localId?-1:b===localId?1:String(a).localeCompare(String(b),undefined,{numeric:true})));
-  let html=`<div class="dash-panel-title"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#test"></use></svg>当前测试执行 (${tests.length})</div><div class="dash-tests-list">`;
+  let html=`<div class="dash-panel-title ui-panel-heading"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#test"></use></svg>当前测试执行 (${tests.length})</div><div class="dash-tests-list">`;
   if(!tests.length){html+='<div class="dash-empty ui-empty-state">当前无运行中的测试</div>'}
   else{
    sortedWorkers.forEach(wid=>{

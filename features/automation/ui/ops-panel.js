@@ -68,8 +68,8 @@ async function readOpsDisk(signal) {
         wrap.innerHTML = `
             <strong>磁盘</strong><span class="muted">剩余 ${disk.disk_free_gb ?? '-'} GB</span>
             <span class="muted">可清理暂存固件 ${disk.candidate_size_gb ?? 0} GB（${disk.candidate_count ?? 0} 个）</span>
-            <button type="button" data-click="runDiskCleanup" data-a0="false">清理临时文件</button>
-            <button type="button" data-click="runDiskCleanup" data-a0="true">清理含暂存固件（管理员）</button>
+            <button type="button" data-click="runDiskCleanup" data-a0="false" data-busy-size="long">清理临时文件</button>
+            <button type="button" data-click="runDiskCleanup" data-a0="true" data-busy-size="long">清理含暂存固件（管理员）</button>
             ${(disk.largest_dirs || []).slice(0, 3).map(item => `<span class="muted">data/${esc(item.path)}: ${item.size_gb} GB</span>`).join('')}
             ${candidates.length ? `<div class="history-help">最旧候选：${esc(candidates.slice(0, 3).map(item => item.path).join('，'))}</div>` : ''}`;
     } catch { /* disk preview is informational */ }
@@ -169,7 +169,7 @@ function renderOpsEvents() {
         <div class="run-value">${esc(event.message)}</div>
         <div class="muted">${esc(compactTime(event.created_at))} · ${event.status === 'open' ? '未确认' : `已确认 ${esc(event.acknowledged_by || '')}`}</div>
         </div>
-        <div class="run-actions">${event.status === 'open' ? `<button type="button" data-click="ackOpsEvent" data-a0="${esc(event.id)}">确认</button>` : ''}</div>
+        <div class="run-actions">${event.status === 'open' ? `<button type="button" data-click="ackOpsEvent" data-a0="${esc(event.id)}" data-busy-size="short">确认</button>` : ''}</div>
         </article>`).join('') : '<div class="empty-state">暂无运维事件</div>';
 }
 

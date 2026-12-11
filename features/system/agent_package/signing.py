@@ -10,6 +10,8 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from foundation.runtime_env import env_get
+
 
 SIGNING_KEY_ENV = "GMS_SKILL_SIGNING_KEY_FILE"
 
@@ -47,7 +49,7 @@ def _generate_signing_key(path: Path) -> Ed25519PrivateKey:
 
 
 def _signing_key() -> Ed25519PrivateKey | None:
-    configured = os.getenv(SIGNING_KEY_ENV, "").strip()
+    configured = str(env_get(SIGNING_KEY_ENV, "") or "").strip()
     if not configured:
         return None
     path = Path(configured).expanduser()

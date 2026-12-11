@@ -1,21 +1,8 @@
 <div class="container page-content" id="page-devices">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📱</span> 设备管理{% include 'components/page-header-actions.html' %}
-                <div class="device-group-toolbar" id="device-group-toolbar">
-                    <button class="btn-xxs" data-click="openCreateGroupModal" title="新建分组"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg> 新建分组</button>
-                    <select class="btn-xxs" data-change="autoGroupAndReset" data-r0="value" title="按属性自动分组">
-                        <option value="">⊞ 自动分组…</option>
-                        <option value="worker" data-cluster-mode-only>按主机分组</option>
-                        <option value="model">按设备型号</option>
-                        <option value="android_version">按Android版本</option>
-                        <option value="soc">按SOC系列</option>
-                    </select>
-                    <select class="btn-xxs" id="device-group-filter" data-change="onGroupFilterChange" title="按组筛选">
-                        <option value="">全部设备</option>
-                    </select>
-                </div>
-                <div class="ui-segmented" id="devices-view-tabs" role="tablist" aria-label="设备管理视图">
-                    <button id="devices-list-tab" class="btn-xs active" type="button" role="tab" aria-selected="true" data-click="aoaViewToggle" data-a0="false">设备列表</button>
-                    <button id="aoa-tab" class="btn-xs" type="button" role="tab" aria-selected="false" data-click="aoaViewToggle" data-a0="true">AOA工作台</button>
+                <div class="ui-segmented" id="devices-view-tabs" role="tablist" aria-label="设备管理视图" data-tab-state-key="gms_devices_view" data-tab-state-default="list" inert>
+                    <button id="devices-list-tab" data-tab-value="list" class="btn-xs active" type="button" role="tab" aria-selected="true" data-click="aoaViewToggle" data-a0="false">设备列表</button>
+                    <button id="aoa-tab" data-tab-value="aoa" class="btn-xs" type="button" role="tab" aria-selected="false" data-click="aoaViewToggle" data-a0="true">AOA工作台</button>
                 </div>
             {% include 'components/page-header-end.html' %}
             <div id="devices-main-view" class="ui-workspace-stack">
@@ -41,7 +28,7 @@
                         <div><div class="page-stat-label">Fastboot设备</div><div class="page-stat-value" id="fastboot-devices-count">-</div><small>Fastboot 启动模式</small></div>
                     </div>
                 </div>
-                <div class="inventory-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter">
+                <div id="device-group-toolbar" class="inventory-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter">
                     <div class="inventory-filters ui-toolbar-fields" role="search" aria-label="筛选设备库存">
                         <select id="inventory-system" class="combo-box" aria-label="系统" data-change="filterDeviceInventory"><option value="">全部系统</option></select>
                         <select id="inventory-connection" class="combo-box" aria-label="连接" data-change="filterDeviceInventory">
@@ -53,21 +40,46 @@
                         <select id="inventory-occupancy" class="combo-box" aria-label="占用" data-change="filterDeviceInventory">
                             <option value="">全部占用</option><option value="free">未占用</option><option value="occupied">已占用</option><option value="reserved">已预留</option><option value="external">外部占用</option>
                         </select>
-                        <div class="inventory-search ui-search-field"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#search"></use></svg><input id="inventory-search" class="combo-box" type="search" aria-label="搜索设备库存" placeholder="搜索名称 / SN / IP / 主机 / 分组" data-input="filterDeviceInventory"></div>
+                        <select class="combo-box" aria-label="分组" id="device-group-filter" data-change="onGroupFilterChange" title="按组筛选">
+                            <option value="">全部分组</option>
+                        </select>
                     </div>
-                    <div class="inventory-selection-bar ui-toolbar-actions">
+                    <div class="inventory-group-actions ui-toolbar-actions" role="group" aria-label="设备分组管理">
+                        <button id="inventory-create-group" type="button" class="btn-xxs" data-click="createInventoryGroup" title="新建分组；已选择设备时自动预选" data-busy-size="plain">新建分组</button>
+                        <select id="device-auto-group" class="combo-box" aria-label="自动分组" data-change="autoGroupDevices" data-r0="value" title="当前自动分组条件">
+                            <option value="" disabled>自动分组…</option>
+                            <option value="worker" data-cluster-mode-only>按主机分组</option>
+                            <option value="model">按设备型号</option>
+                            <option value="android_version">按Android版本</option>
+                            <option value="soc">按SOC系列</option>
+                        </select>
+                    </div>
+                    <div class="inventory-selection-bar ui-toolbar-actions" role="group" aria-label="搜索及设备操作">
+                        <div class="inventory-search ui-search-field"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#search"></use></svg><input id="inventory-search" class="combo-box" type="search" aria-label="搜索设备库存" placeholder="搜索设备" title="搜索名称 / SN / IP / 主机 / 分组" data-input="filterDeviceInventory"></div>
+                        <button type="button" class="btn-xxs" data-click="resetDeviceInventoryFilters" data-busy-size="plain">重置筛选</button>
                         <span class="inventory-selection-count">已选择 <strong id="inventory-selected-count">0</strong> 台</span>
-                        <button id="inventory-create-group" type="button" class="btn-xxs" data-click="createInventoryGroup" aria-label="所选设备新建分组" title="将所选设备新建分组" disabled>新建分组</button>
-                        <button id="inventory-clear-selection" type="button" class="btn-xxs" data-click="clearInventorySelection" disabled>清除选择</button>
-                        <button type="button" class="btn-xxs" data-click="resetDeviceInventoryFilters">重置筛选</button>
+                        <button id="inventory-clear-selection" type="button" class="btn-xxs ui-icon-button ui-icon-button--dense" data-click="clearInventorySelection" aria-label="清除选择" title="清除全部已选设备" disabled>×</button>
                         <button type="button" class="btn-xxs inventory-refresh" data-click="loadDevicesManagement" data-busy-size="short">刷新</button>
                     </div>
                 </div>
                 <div class="devices-table-wrap list-table-wrap ui-workspace-content ui-workspace-panel--scroll">
                     <table class="list-table device-management-table">
-                        <colgroup><col style="width:30px"><col style="width:115px"><col style="width:115px"><col style="width:84px"><col style="width:100px"><col style="width:100px"><col style="width:92px"><col style="width:92px"><col style="width:114px"><col style="width:106px"><col style="width:70px"><col style="width:246px"></colgroup>
+                        <colgroup>
+                            <col style="width:calc(30px + 10 * var(--inventory-column-growth))">
+                            <col style="width:calc(150px + 50 * var(--inventory-column-growth))">
+                            <col style="width:calc(130px + 40 * var(--inventory-column-growth))">
+                            <col style="width:calc(160px + 40 * var(--inventory-column-growth))">
+                            <col style="width:calc(90px + 30 * var(--inventory-column-growth))">
+                            <col style="width:calc(70px + 30 * var(--inventory-column-growth))">
+                            <col style="width:120px">
+                            <col style="width:120px">
+                            <col style="width:150px">
+                            <col style="width:calc(100px + 20 * var(--inventory-column-growth))">
+                            <col style="width:calc(70px + 30 * var(--inventory-column-growth))">
+                            <col>
+                        </colgroup>
                         <thead><tr>
-                            <th scope="col" class="inventory-select-cell"><input id="inventory-select-page" type="checkbox" aria-label="选择本页设备" data-change="selectInventoryPage" data-r0="checked"></th>
+                            <th scope="col" class="inventory-select-cell ui-table-cell--compact"><input id="inventory-select-page" type="checkbox" aria-label="选择本页设备" data-change="selectInventoryPage" data-r0="checked"></th>
                             <th scope="col"><button class="device-sort" type="button" data-click="sortDevices" data-a0="serial_no">设备 / SN <span id="sort-serial_no">↕</span></button></th>
                             <th scope="col"><button class="device-sort" type="button" data-click="sortDevices" data-a0="model">型号 <span id="sort-model">↕</span></button></th>
                             <th scope="col">分组</th>
@@ -92,30 +104,29 @@
 
             <!-- 三列 AOA 工作台：设备投屏 → UI 操作对应命令 → AOA 录制/配置。 -->
             <div id="aoa-panel" hidden>
-                <div class="aoa-workbench-header">
-                    <div>
-                        <div class="aoa-workbench-title">AOA工作台</div>
-                        <div class="aoa-muted" title="在 userdebug 设备上操作并录制，保存后可在同机型 user 固件上通过 USB AOAv2 回放，无 ADB 依赖。">在 userdebug 设备上操作并录制，保存后可在同机型 user 固件上通过 USB AOAv2 回放，无 ADB 依赖。</div>
-                    </div>
-                    <div class="aoa-header-status">
-                        <span id="aoa-run-status" class="aoa-status-pill">待机</span>
-                    </div>
-                </div>
-
                 <div class="aoa-workbench-grid">
                     <section class="aoa-column aoa-screen-column" aria-labelledby="aoa-screen-heading">
-                        <div class="aoa-column-heading ui-workspace-toolbar ui-workspace-divider">
+                        <div class="aoa-column-heading ui-panel-heading ui-workspace-toolbar ui-workspace-divider">
                             <div><strong id="aoa-screen-heading">① 设备投屏</strong><span>录制机 UI 操作</span></div>
                             <div class="aoa-screen-actions">
-                                <button class="btn-xxs ui-workspace-control" id="aoa-toggle-live" type="button" data-click="aoaToggleLiveScreen" data-aoa-screen-action><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg> 实时投屏</button>
-                                <button class="btn-xxs ui-workspace-control" type="button" data-click="aoaRefreshScreen" data-aoa-screen-action>刷新</button>
+                                <button class="btn-xxs ui-workspace-control" id="aoa-toggle-live" type="button" aria-describedby="aoa-screen-status" title="选择录制设备后点「▶ 实时投屏」连接" data-click="aoaToggleLiveScreen" data-aoa-screen-action data-busy-size="icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg> 实时投屏</button>
+                                <button class="btn-xxs ui-workspace-control" type="button" data-click="aoaRefreshScreen" data-aoa-screen-action data-busy-size="short">刷新</button>
                             </div>
                         </div>
-                        <div class="aoa-device-selectors aoa-record-selectors ui-workspace-toolbar">
-                            <label><span>Worker</span><select id="aoa-record-worker" class="btn-xxs ui-workspace-control" data-change="aoaRecorderWorkerChanged"></select></label>
-                            <label><span>录制设备</span><select id="aoa-record-device" class="btn-xxs ui-workspace-control" data-change="aoaRecorderDeviceSelected"></select></label>
+                        <div class="aoa-screen-controls">
+                            <div class="aoa-device-selectors aoa-record-selectors ui-workspace-toolbar">
+                                <label><span>Worker</span><select id="aoa-record-worker" class="ui-workspace-control" data-change="aoaRecorderWorkerChanged"></select></label>
+                                <label><span>录制设备</span><select id="aoa-record-device" class="ui-workspace-control ui-device-select" data-change="aoaRecorderDeviceSelected"></select></label>
+                            </div>
+                            <div class="aoa-screen-toolbar">
+                                <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSendKey" data-r0="dataset.key" data-key="back" data-aoa-screen-action>← Back</button>
+                                <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSendKey" data-r0="dataset.key" data-key="home" data-aoa-screen-action>⌂ Home</button>
+                                <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSendKey" data-r0="dataset.key" data-key="wake" data-aoa-screen-action><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#power"></use></svg> Wake</button>
+                                <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaCalibrateTouch" data-aoa-screen-action data-busy-size="plain">触摸标定</button>
+                                <button class="ui-control ui-control--dense btn-xxs" id="aoa-grid-toggle" type="button" data-click="aoaToggleScreenGrid" title="叠加 AOA 命令坐标网格（0,0..360,640）与悬停坐标读数" data-busy-size="plain">⊞ 网格</button>
+                            </div>
                         </div>
-                        <div id="aoa-screen-status" class="aoa-screen-status">选择录制设备后点「▶ 实时投屏」连接</div>
+                        <span id="aoa-screen-status" hidden>选择录制设备后点「▶ 实时投屏」连接</span>
                         <div id="aoa-screen-stage" class="aoa-screen-stage">
                             <canvas id="aoa-screen-canvas" class="aoa-screen-canvas" hidden></canvas>
                             <img id="aoa-screen-image" alt="" draggable="false" hidden>
@@ -127,32 +138,25 @@
                             <div id="aoa-gesture-line" class="aoa-gesture-line" hidden></div>
                             <canvas id="aoa-screen-grid" class="aoa-screen-grid" hidden></canvas>
                         </div>
-                        <div class="aoa-screen-toolbar">
-                            <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSendKey" data-r0="dataset.key" data-key="back" data-aoa-screen-action>← Back</button>
-                            <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSendKey" data-r0="dataset.key" data-key="home" data-aoa-screen-action>⌂ Home</button>
-                            <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSendKey" data-r0="dataset.key" data-key="wake" data-aoa-screen-action><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#power"></use></svg> Wake</button>
-                            <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaCalibrateTouch" data-aoa-screen-action>触摸标定</button>
-                            <button class="ui-control ui-control--dense btn-xxs" id="aoa-grid-toggle" type="button" data-click="aoaToggleScreenGrid" title="叠加 AOA 命令坐标网格（0,0..360,640）与悬停坐标读数">⊞ 网格</button>
-                        </div>
                         <div class="aoa-text-input">
                             <input class="ui-control ui-control--dense" id="aoa-input-text" type="text" maxlength="128" placeholder="输入英文、数字或 @ - _ . +">
-                            <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSendText" data-aoa-screen-action>输入</button>
+                            <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaSendText" data-aoa-screen-action data-busy-size="short">输入</button>
                         </div>
                     </section>
 
                     <section class="aoa-column aoa-command-column" aria-labelledby="aoa-command-heading">
-                        <div class="aoa-column-heading ui-workspace-toolbar ui-workspace-divider">
+                        <div class="aoa-column-heading ui-panel-heading ui-workspace-toolbar ui-workspace-divider">
                             <div><strong id="aoa-command-heading">② UI 操作对应命令</strong><span><b id="aoa-command-count">0</b> / 256 条</span></div>
                             <div class="aoa-inline-actions">
-                                <button class="btn-xxs ui-workspace-control" type="button" title="撤销最近一条未保存的命令或编辑" data-click="aoaCommandUndo" data-aoa-edit>撤销</button>
-                                <button class="btn-xxs ui-workspace-control" type="button" title="清空当前命令列表" data-click="aoaCommandsClear" data-aoa-edit>清空</button>
+                                <button class="btn-xxs ui-workspace-control" type="button" title="撤销最近一条未保存的命令或编辑" data-click="aoaCommandUndo" data-aoa-edit data-busy-size="short">撤销</button>
+                                <button class="btn-xxs ui-workspace-control" type="button" title="清空当前命令列表" data-click="aoaCommandsClear" data-aoa-edit data-busy-size="short">清空</button>
                                 <span class="aoa-heading-divider" aria-hidden="true"></span>
-                                <button class="btn-xxs ui-workspace-control" type="button" title="导入命令 JSON 文件" data-click="aoaCommandsImport" data-aoa-edit>导入</button>
-                                <button class="btn-xxs ui-workspace-control" type="button" title="导出当前命令为 JSON 文件" data-click="aoaCommandsExport">导出</button>
+                                <button class="btn-xxs ui-workspace-control" type="button" title="导入命令 JSON 文件" data-click="aoaCommandsImport" data-aoa-edit data-busy-size="short">导入</button>
+                                <button class="btn-xxs ui-workspace-control" type="button" title="导出当前命令为 JSON 文件" data-click="aoaCommandsExport" data-busy-size="short">导出</button>
                             </div>
                         </div>
                         <input id="aoa-command-file" type="file" accept="application/json,.json" hidden>
-                        <div id="aoa-calibration-status" class="aoa-calibration-status ui-workspace-toolbar" title="触摸映射状态：未标定时按屏幕显示分辨率把投屏坐标换算为 HID 触摸轴，可能存在偏移（未验证）；点击左侧“触摸标定”可实测修正。">触摸映射：未标定，使用显示分辨率按轴换算</div>
+                        <div id="aoa-calibration-status" class="aoa-calibration-status" title="触摸映射状态：未标定时按屏幕显示分辨率把投屏坐标换算为 HID 触摸轴，可能存在偏移（未验证）；点击左侧“触摸标定”可实测修正。">触摸映射：未标定，使用显示分辨率按轴换算</div>
                         <div class="aoa-command-table">
                             <div class="aoa-command-list-header">
                                 <span class="aoa-command-label">命令</span>
@@ -163,7 +167,7 @@
                                         <label class="aoa-debug-option" title="单条调试复用整段回放相同的 HID 通道；空闲 2 分钟或会话满 15 分钟后清理">
                                             <input id="aoa-debug-keep" type="checkbox" checked data-change="aoaDebugKeepChanged"><span>保持连接</span>
                                         </label>
-                                        <button id="aoa-debug-end" class="btn-xxs" type="button" data-click="aoaDebugEnd" disabled>结束调试</button>
+                                        <button id="aoa-debug-end" class="btn-xxs" type="button" data-click="aoaDebugEnd" disabled data-busy-size="plain">结束调试</button>
                                     </span>
                                 </span>
                             </div>
@@ -173,23 +177,23 @@
                         </div>
                         <div class="aoa-command-add">
                             <input class="ui-control ui-control--dense" id="aoa-command-input" type="text" placeholder="例如：sleep 1000 / key TAB ENTER">
-                            <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaCommandAdd" data-aoa-edit>添加</button>
+                            <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaCommandAdd" data-aoa-edit data-busy-size="short">添加</button>
                         </div>
                     </section>
 
                     <section class="aoa-column aoa-config-column" aria-labelledby="aoa-config-heading">
-                        <div class="aoa-column-heading ui-workspace-toolbar ui-workspace-divider">
-                            <div><strong id="aoa-config-heading">③ AOA 录制 / 配置</strong><span id="aoa-record-state">尚未录制</span></div>
+                        <div class="aoa-column-heading ui-panel-heading ui-workspace-toolbar ui-workspace-divider">
+                            <div><strong id="aoa-config-heading">③ AOA 录制 / 配置</strong><span id="aoa-record-state">尚未录制</span><span id="aoa-run-status" class="ui-status is-accent" role="status" title="待机">待机</span></div>
                             <div class="aoa-inline-actions">
-                                <button id="aoa-record-start" class="btn-xxs ui-workspace-control btn-primary" type="button" data-click="aoaRecordingStart">开始录制</button>
+                                <button id="aoa-record-start" class="btn-xxs ui-workspace-control btn-primary" type="button" data-click="aoaRecordingStart" data-busy-size="plain">开始录制</button>
                                 <!-- 暂停/继续复用同个按钮（aoaPlaybackButtonState
                                      切换文案与 data-mode，入口 aoaPlaybackPauseResume
                                      按模式分发）；仅回放时出现。 -->
-                                <button class="btn-xxs ui-workspace-control" type="button" id="aoa-playback-pause" title="当前命令完成后暂停，保留设备租约；累计暂停最多 10 分钟" data-click="aoaPlaybackPauseResume" data-aoa-run hidden>暂停</button>
+                                <button class="btn-xxs ui-workspace-control" type="button" id="aoa-playback-pause" title="当前命令完成后暂停，保留设备租约；累计暂停最多 10 分钟" data-click="aoaPlaybackPauseResume" data-aoa-run hidden data-busy-size="short">暂停</button>
                                 <!-- 停止合一：回放激活时是"停止回放"（danger，
                                      aoaPlaybackStop 按 playbackActive 分发），
                                      否则是录制停止（aoa-record-stop 语义）。 -->
-                                <button class="btn-xxs ui-workspace-control btn-danger" type="button" id="aoa-record-stop" data-click="aoaPlaybackStop" data-aoa-run>停止</button>
+                                <button class="btn-xxs ui-workspace-control btn-danger" type="button" id="aoa-record-stop" data-click="aoaPlaybackStop" data-aoa-run data-busy-size="short">停止</button>
                             </div>
                         </div>
                         <div class="aoa-config-group aoa-save-block">
@@ -199,7 +203,7 @@
                                     <div class="aoa-config-name-row">
                                         <label for="aoa-profile-name">配置名称</label>
                                         <input class="ui-control ui-control--dense" id="aoa-profile-name" type="text" maxlength="120" placeholder="例如：RK3562 Android 16 开启 USB 调试">
-                                        <button class="ui-control ui-control--dense btn-xxs btn-primary" type="button" data-click="aoaSaveRecording" data-aoa-edit aria-label="保存当前命令" title="保存当前命令">保存</button>
+                                        <button class="ui-control ui-control--dense btn-xxs btn-primary" type="button" data-click="aoaSaveRecording" data-aoa-edit aria-label="保存当前命令" title="保存当前命令" data-busy-size="short">保存</button>
                                     </div>
                                 </div>
                                 <label>输入模式<select id="aoa-hid-touch-mode" class="ui-control ui-control--dense btn-xxs" data-change="aoaHidModeChanged">
@@ -219,8 +223,8 @@
                                 <label for="aoa-replay-profile">已保存配置</label>
                                 <div class="aoa-profile-picker">
                                     <select id="aoa-replay-profile" class="ui-control ui-control--dense btn-xxs" data-change="aoaProfileSelectionChanged"></select>
-                                    <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaLoadSelectedProfile" data-aoa-edit aria-label="载入选中配置" title="载入选中配置">载入</button>
-                                    <button class="ui-control ui-control--dense btn-xxs btn-danger-quiet" type="button" data-click="aoaProfileDeleteSelected" data-aoa-edit aria-label="删除配置" title="删除配置">删除</button>
+                                    <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaLoadSelectedProfile" data-aoa-edit aria-label="载入选中配置" title="载入选中配置" data-busy-size="short">载入</button>
+                                    <button class="ui-control ui-control--dense btn-xxs btn-danger-quiet" type="button" data-click="aoaProfileDeleteSelected" data-aoa-edit aria-label="删除配置" title="删除配置" data-busy-size="short">删除</button>
                                 </div>
                             </div>
                             <div id="aoa-profile-summary" class="aoa-profile-summary">暂无配置</div>
@@ -229,33 +233,33 @@
                             <summary>类别认证 / 语义模板 / 固件声明</summary>
                             <p class="aoa-muted">在安装安全标定应用的参考设备上验证；同类至少两台独立设备的 Worker 回执才能签发认证。只复用已验证的固件和显示配置。</p>
                             <label class="aoa-field">参考显示器 ID<input class="ui-control ui-control--dense" id="aoa-reference-display" type="number" min="0" max="255" value="0" data-aoa-edit></label>
-                            <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaVerifyClassReference" data-aoa-run>验证录制设备 direct 输入</button>
+                            <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaVerifyClassReference" data-aoa-run data-busy-size="long">验证录制设备 direct 输入</button>
                             <label class="aoa-field">参考验证命令 ID（每行一条）<textarea id="aoa-reference-receipts" rows="2" data-aoa-edit></textarea></label>
                             <label class="aoa-field">认证名称<input class="ui-control ui-control--dense" id="aoa-certificate-label" type="text" maxlength="128" data-aoa-edit></label>
                             <div class="aoa-inline-actions">
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaIssueClassCertificate" data-aoa-run>签发认证</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaRefreshClassCertificates" data-aoa-run>刷新认证</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaRevokeClassCertificate" data-aoa-run>撤销选中认证</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaIssueClassCertificate" data-aoa-run data-busy-size="plain">签发认证</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaRefreshClassCertificates" data-aoa-run data-busy-size="plain">刷新认证</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaRevokeClassCertificate" data-aoa-run data-busy-size="long">撤销选中认证</button>
                             </div>
                             <select id="aoa-class-certificates" class="ui-control ui-control--dense btn-xxs" aria-label="设备类别认证"></select>
                             <label class="aoa-field">模板使用的认证 ID<textarea id="aoa-template-certificates" rows="2" data-aoa-edit></textarea></label>
                             <label class="aoa-field">目标显示器 ID<input class="ui-control ui-control--dense" id="aoa-template-display" type="number" min="0" max="255" value="0" data-aoa-edit></label>
                             <label class="aoa-field">语义模板 JSON<textarea id="aoa-semantic-template" rows="6" maxlength="65536" spellcheck="false" data-aoa-edit></textarea></label>
                             <div class="aoa-inline-actions">
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaTemplateRead" data-aoa-edit>读取当前模板</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaTemplateApply" data-aoa-edit>应用到当前命令</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaResolveSemanticTemplate" data-aoa-run>按目标匹配模板</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaTemplateRead" data-aoa-edit data-busy-size="long">读取当前模板</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaTemplateApply" data-aoa-edit data-busy-size="long">应用到当前命令</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaResolveSemanticTemplate" data-aoa-run data-busy-size="long">按目标匹配模板</button>
                             </div>
                             <p class="aoa-muted">语义回放逐步检查页面；无 ADB 时须使用已绑定的外部画面源。配置可随 JSON 导入导出。</p>
                             <label class="aoa-field">画面参考区域（左,上,右,下，0..1）<input class="ui-control ui-control--dense" id="aoa-reference-roi" type="text" value="0,0,1,1" data-aoa-edit></label>
-                            <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaCapturePageReference" data-aoa-run>采集目标页面参考</button>
+                            <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaCapturePageReference" data-aoa-run data-busy-size="long">采集目标页面参考</button>
                             <textarea id="aoa-frame-reference" rows="3" readonly aria-label="页面参考断言 JSON"></textarea>
                             <strong class="aoa-subheading">目标固件兼容声明</strong>
                             <p class="aoa-muted">填写已实测的目标固件 SHA-256、刷后环境及验证记录；无声明时「读取固件声明」会按烧写目标设备生成环境草稿。源设备环境不能替代刷后环境；触摸恢复还需有效标定或类别认证。</p>
                             <label class="aoa-field">固件声明 JSON<textarea id="aoa-firmware-declaration" rows="6" maxlength="8192" spellcheck="false" data-aoa-edit></textarea></label>
                             <div class="aoa-inline-actions">
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaFirmwareDeclarationRead" data-aoa-edit>读取固件声明</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaFirmwareDeclarationApply" data-aoa-edit>应用固件声明</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaFirmwareDeclarationRead" data-aoa-edit data-busy-size="long">读取固件声明</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaFirmwareDeclarationApply" data-aoa-edit data-busy-size="long">应用固件声明</button>
                             </div>
                         </details>
                         <div id="aoa-result" class="aoa-result" tabindex="0" aria-label="AOA 执行结果" hidden></div>
@@ -263,13 +267,13 @@
                             <div class="aoa-subheading">回放</div>
                             <div class="aoa-device-selectors">
                                 <label>Worker<select id="aoa-replay-worker" class="ui-control ui-control--dense btn-xxs" data-change="aoaReplayWorkerChanged"></select></label>
-                                <label>目标设备<select id="aoa-replay-device" class="ui-control ui-control--dense btn-xxs"></select></label>
+                                <label>目标设备<select id="aoa-replay-device" class="ui-control ui-control--dense ui-device-select"></select></label>
                             </div>
                             <div class="aoa-replay-runner">
                                 <label>ADB 等待(秒)<input class="ui-control ui-control--dense" id="aoa-replay-wait" type="number" min="1" max="600" value="60" title="回放结束后等待 ADB 恢复的秒数"></label>
                                 <div class="aoa-inline-actions aoa-replay-actions">
-                                    <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaProbeStart" data-aoa-run>探测 AOA</button>
-                                    <button class="ui-control ui-control--dense btn-xs btn-primary" type="button" data-click="aoaReplaySelected" data-aoa-run>开始回放</button>
+                                    <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaProbeStart" data-aoa-run data-busy-size="plain">探测 AOA</button>
+                                    <button class="ui-control ui-control--dense btn-xs btn-primary" type="button" data-click="aoaReplaySelected" data-aoa-run data-busy-size="plain">开始回放</button>
                                 </div>
                             </div>
                             <div class="aoa-muted">回放期间 ADB 会断开；若恢复后显示 unauthorized，请在设备上确认“允许 USB 调试”。</div>

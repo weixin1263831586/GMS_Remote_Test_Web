@@ -10,9 +10,14 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
+from features.auth import CurrentUser
 from features.devices import scrcpy_stream
+from features.devices.aoa import api as aoa_api
 from features.devices.aoa.api import router as aoa_router
+from features.devices.locks import DeviceLockManager
+from features.devices.operations import claims as operation_claims
 from features.devices.scrcpy_stream import ScrcpySession, server_jar_path
 from foundation.command_result import CommandResult
 from foundation.error_model import register_api_error_handler
@@ -327,7 +332,7 @@ def test_stream_start_stop_routes(client, monkeypatch):
         "features.devices.aoa.api.require_human_principal", _auth)
     monkeypatch.setattr(
         "features.devices.aoa.api.get_local_worker_id", lambda: "local-worker")
-    def fake_start(serial, owner_id):
+    def fake_start(serial, owner_id="", **_kwargs):
         assert owner_id == "owner-1"
         captured["start"] = serial
         return {"width": 800, "height": 1280, "codec": "avc1"}
@@ -346,6 +351,69 @@ def test_stream_start_stop_routes(client, monkeypatch):
     response = client.post("/api/devices/aoa/record/stream/ser-1/stop", json=body)
     assert response.status_code == 200
     assert captured == {"start": "ser-1", "stop": "ser-1"}
+
+
+def test_record_stream_holds_the_device_claim_until_the_process_stops(tmp_path, monkeypatch):
+    """A live scrcpy process is a device side effect and must keep its claim.
+
+    Releasing the claim when the HTTP start returns lets another operation
+    take the device while adb forward and the server are still running.
+    Stopping the session releases only that claim, not a newer one.
+    """
+    serial = "ser-claim"
+    manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
+    monkeypatch.setattr(operation_claims, "device_lock_manager", manager)
+    monkeypatch.setattr(scrcpy_stream, "_ensure_reaper", lambda: None)
+
+    class _LiveProcess:
+        def poll(self):
+            return None
+
+    def fake_session_start(self):
+        self.proc = _LiveProcess()
+        return {"codec": "h264", "frames": 0}
+
+    monkeypatch.setattr(ScrcpySession, "start", fake_session_start)
+    monkeypatch.setattr(ScrcpySession, "_teardown_processes", lambda self, restore_stayon=False: None)
+    monkeypatch.setattr(aoa_api, "_stream_target", lambda *_args, **_kwargs: "local")
+    monkeypatch.setattr(aoa_api, "_stream_access", lambda *_args, **_kwargs: "user-alice")
+
+    def request_for(user_id: str, username: str) -> Request:
+        request = Request({
+            "type": "http", "method": "POST", "path": "/api/devices/aoa/record/stream",
+            "headers": [], "client": ("127.0.0.1", 9),
+        })
+        request.state.current_user = CurrentUser(id=user_id, username=username, role="user")
+        return request
+
+    alice = request_for("user-alice", "alice")
+    bob = request_for("user-bob", "bob")
+    try:
+        started = aoa_api.start_record_stream(alice, serial, {})
+        assert started["success"] is True
+        assert manager.get_lock_status(serial)["client_id"] == "user-alice"
+        _source, _records, conflict = operation_claims.acquire_device_operation_claim(
+            bob, [serial], "remount",
+        )
+        assert conflict is not None and conflict.status_code == 409
+        again = aoa_api.start_record_stream(alice, serial, {})
+        assert again["success"] is True
+        assert manager.get_lock_status(serial)["generation"] == 1
+        stale = ScrcpySession(serial)
+        stale.claim_source_id = "operation:aoa-stream-start:stale"
+        stale.stop()
+        assert manager.get_lock_status(serial)["client_id"] == "user-alice"
+        stopped = aoa_api.stop_record_stream(alice, serial, {})
+        assert stopped["stopped"] is True
+        assert manager.get_lock_status(serial) is None
+        _source, records, conflict = operation_claims.acquire_device_operation_claim(
+            bob, [serial], "remount",
+        )
+        assert conflict is None
+        assert records[0]["generation"] == 2
+        operation_claims.release_device_operation_claim(_source, records)
+    finally:
+        scrcpy_stream.stop_stream(serial)
 
 
 def test_stream_start_rejects_remote_worker(client, monkeypatch):
@@ -412,6 +480,26 @@ def test_stream_ws_hello_and_pong(client, monkeypatch):
     assert fake.subscribed and fake.unsubscribed
 
 
+def test_stream_ws_does_not_recheck_claims_on_every_ping(client, monkeypatch):
+    fake = FakeSession()
+    calls = {"n": 0}
+
+    def access(*_args):
+        calls["n"] += 1
+        return "owner-1"
+
+    monkeypatch.setattr("features.devices.aoa.api.validate_websocket_request",
+                        lambda websocket: (None, None))
+    monkeypatch.setattr("features.devices.aoa.api._stream_access", access)
+    monkeypatch.setattr(scrcpy_stream, "get_stream", lambda serial: fake)
+    with client.websocket_connect("/api/devices/aoa/record/stream/ser-1") as ws:
+        assert ws.receive_json()["type"] == "hello"
+        ws.send_text("ping")
+        assert ws.receive_json()["type"] == "pong"
+        # 核对发生在收包之前，间隔 2s。一次 ping 若会重复查库，计数会变成 2。
+        assert calls["n"] == 1
+
+
 def test_stream_ws_closes_without_session(client, monkeypatch):
     monkeypatch.setattr(
         "features.devices.aoa.api.validate_websocket_request",
@@ -440,7 +528,7 @@ def test_stream_access_rejects_foreign_session_or_exclusive_claim(
     claims = SimpleNamespace(list_active=lambda **k: [{
         "device_key": "local:serial", "owner_id": claim_owner, "source_type": source_type}])
     monkeypatch.setattr(aoa_api.cluster_port, "get_cluster_service",
-                        lambda: SimpleNamespace(repository=SimpleNamespace(claims=claims)))
+                        lambda: SimpleNamespace(repository=SimpleNamespace(claims=claims), claims=claims))
     with pytest.raises(ApiError):
         aoa_api._stream_access(None, "serial")
 
@@ -525,3 +613,66 @@ def test_session_death_with_full_queue_still_closes_ws(fake_adb_env):
         assert ws.closed == 4409            # 无哨兵也兜底关闭 → 前端走回退
 
     asyncio.run(scenario())
+
+
+def test_start_repushes_the_server_jar_removed_by_the_test_harness(monkeypatch):
+    """CTS/GTS 卫生清理会删 /data/local/tmp 里的散落文件。
+
+    jar 一旦在启动期间消失，``app_process`` 就以 ClassNotFoundException
+    abort，四个编码器候选会全部报 "server exited during start"，看起来像
+    编码器故障。每个候选启动前都必须重新确认并补推 jar。
+    """
+    state = SimpleNamespace(push_calls=0, jar_present=False, launch_attempts=0)
+    jar = server_jar_path()
+
+    def fake_adb(serial, *args, timeout=15):
+        joined = " ".join(args)
+        if args[:1] == ("push",):
+            state.push_calls += 1
+            state.jar_present = True
+            return CommandResult(code=0, stdout="1 file pushed", stderr="")
+        if joined.startswith("shell md5sum"):
+            return CommandResult(
+                code=0, stdout=f"{hashlib.md5(jar.read_bytes()).hexdigest()}  x\n", stderr="")
+        if joined.startswith("shell test -f"):
+            return CommandResult(code=0 if state.jar_present else 1, stdout="", stderr="")
+        return CommandResult(code=0, stdout="", stderr="")
+
+    class FakeProc:
+        def __init__(self, cmd, *args, **kwargs):
+            self.cmd = cmd
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=3):
+            return 0
+
+        def kill(self):
+            pass
+
+    def fake_launch(self):
+        state.launch_attempts += 1
+        # 第一次启动时 harness 恰好删掉 jar：server 立即退出且没有首字节。
+        if state.launch_attempts == 1:
+            state.jar_present = False
+            self.proc = FakeProc([])
+            self.proc.poll = lambda: 1
+            raise RuntimeError("scrcpy server exited during start")
+        self.proc = FakeProc([])
+        self.first_byte.set()
+
+    monkeypatch.setattr(scrcpy_stream, "_adb", fake_adb)
+    monkeypatch.setattr(scrcpy_stream.ScrcpySession, "_launch", fake_launch)
+    monkeypatch.setattr(scrcpy_stream.ScrcpySession, "_teardown_processes", lambda self: None)
+
+    session = ScrcpySession("ser-jar")
+    result = session.start()
+
+    assert result == {"codec": "h264"}
+    # 初次推送 + 第一个候选前补推一次，第二个候选才能启动成功。
+    assert state.push_calls == 2
+    assert state.launch_attempts == 2

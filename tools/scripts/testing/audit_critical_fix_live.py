@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import sys
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
@@ -11,12 +12,21 @@ from urllib.parse import urlsplit
 import requests
 from lxml import html
 
+
+# Support direct script execution from a fresh Runner checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _common import find_repo_root
+
+
+sys.path.insert(0, str(find_repo_root()))
+
 from features.gms.fetching import build_session, fetch_source
 from features.gms.parsers.critical import _cf_month_link, parse_gms_bulletins
 from features.gms.parsing import text_content
 from features.gms.sources import SOURCES
 from features.gms.update_records import bulletin_detail_coverage
 from foundation.database import connect_readonly
+from foundation.outbound import create_http_session
 from tools.scripts.testing.resolve_soak_host_config import resolve
 
 
@@ -106,8 +116,7 @@ def auth(host: Path) -> tuple[requests.Session, str] | None:
         emit('auth', completed=False, controller_configured=False)
         return None
 
-    session = requests.Session()
-    session.trust_env = False
+    session = create_http_session(trust_env=False)
     ca = host / 'configs/secrets/certs/gms-local-ca.crt'
     if not ca.is_file():
         ca = host / 'configs/secrets/certs/gms-local.crt'

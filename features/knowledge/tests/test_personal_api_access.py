@@ -258,6 +258,52 @@ def test_attachment_only_revision_changes_and_restores_manifest(personal_client,
 
 
 
+def test_upload_success_requires_the_original_to_read_back(personal_client, isolated_task_registry):
+    """A committed row is not a successful import when its file cannot be read back."""
+    import hashlib
+    from pathlib import Path
+
+    client, store, _ = personal_client
+    payload = b"# Guide\n\nreadback-token\n"
+    digest = hashlib.sha256(payload).hexdigest()
+    real_create = store.create_doc
+
+    def create_then_drop_original(*args, **kwargs):
+        saved = real_create(*args, **kwargs)
+        attachment = store.get_attachment("owner", saved["doc_id"], saved["original_attachment_id"])
+        Path(attachment["path"]).unlink()
+        return saved
+
+    store.create_doc = create_then_drop_original
+    try:
+        response = client.post(
+            "/api/knowledge/upload",
+            files={"file": ("guide.md", payload, "text/markdown")},
+            headers={"X-GMS-Upload-ID": "ab" * 16},
+        )
+    finally:
+        store.create_doc = real_create
+    assert response.status_code == 503
+    assert response.json()["code"] == "DEPENDENCY_UNAVAILABLE"
+    tasks = isolated_task_registry.list_tasks(owner_id="owner")
+    assert tasks and all(task.status == "failed" for task in tasks)
+    again = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("guide.md", payload, "text/markdown")},
+        headers={"X-GMS-Upload-ID": "cd" * 16},
+    )
+    assert again.status_code == 503
+    conn = store._connect()
+    try:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM knowledge_docs WHERE user_id=? AND original_sha256=?",
+            ("owner", digest),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 1
+
+
 def test_import_deduplicates_bytes_within_owner_space_and_preserves_versions(personal_client, monkeypatch):
     client, store, _ = personal_client
     monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
@@ -379,30 +425,36 @@ def test_new_account_lists_only_public_space_until_user_creates_private_space(pe
     client, store, _ = personal_client
     headers = {"X-Owner": "new-owner"}
     assert store.list_spaces("new-owner") == []
-    spaces = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"]
-    assert [s["space_id"] for s in spaces] == ["public_knowledge"]
+    payload = client.get("/api/knowledge/spaces", headers=headers).json()["data"]
+    assert [s["space_id"] for s in payload["spaces"]] == ["public_knowledge"]
+    assert payload["default_space_id"] == "public_knowledge"
     tree = client.get("/api/knowledge/tree", headers=headers)
     assert tree.status_code == 200 and tree.json()["data"]["nodes"] == []
     assert store.list_spaces("new-owner") == []
     response = client.post("/api/knowledge/spaces", headers=headers, json={"name": "Android系统"})
     assert response.status_code == 200
-    spaces = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"]
-    assert [s["name"] for s in spaces] == ["公共知识库", "Android系统"]
+    payload = client.get("/api/knowledge/spaces", headers=headers).json()["data"]
+    assert [s["name"] for s in payload["spaces"]] == ["公共知识库", "Android系统"]
+    assert payload["default_space_id"] == response.json()["data"]["space_id"]
 
 
 @pytest.mark.parametrize("role", ["admin", "user"])
-def test_public_knowledge_is_first_and_private_order_is_preserved(personal_client, role):
+def test_public_library_is_pinned_and_default_selection_follows_account_role(personal_client, role):
     client, store, _ = personal_client
     headers = {"X-Owner": "owner", "X-Role": role}
     store.create_space("owner", "Android系统")
     store.create_space("owner", "GMS测试")
     store.create_space("other", "Other private library")
     private_ids = [row["space_id"] for row in store.list_spaces("owner")]
-    spaces = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"]
+    payload = client.get("/api/knowledge/spaces", headers=headers).json()["data"]
+    spaces = payload["spaces"]
     assert [row["space_id"] for row in spaces] == ["public_knowledge", *private_ids]
-    assert spaces[0]["visibility"] == "public"
-    assert spaces[0]["can_manage"] == (role == "admin")
-    assert all(row["visibility"] == "private" for row in spaces[1:])
+    assert payload["default_space_id"] == ("public_knowledge" if role == "admin" else private_ids[0])
+    shared = next(row for row in spaces if row["space_id"] == "public_knowledge")
+    assert shared["visibility"] == "public"
+    assert shared["can_manage"] == (role == "admin")
+    assert all(row["visibility"] == "private" and row["can_manage"]
+               for row in spaces if row["space_id"] != "public_knowledge")
 
 
 def test_public_write_endpoints_require_admin_for_upload_folder_move_and_version(personal_client, monkeypatch):
@@ -533,7 +585,7 @@ def test_upload_progress_is_actor_scoped_and_request_bound(personal_client):
     upload_id = "a" * 32
     path = "/api/knowledge/upload/progress/" + upload_id
     assert client.get(path).json()["data"]["phase"] == "inactive"
-    with track_upload("owner", upload_id):
+    with track_upload("owner", upload_id, actor_id="owner"):
         assert client.get(path).json()["data"]["percent"] == 25
         report_upload("parsing", 30)
         report_upload("received", 25)
@@ -602,8 +654,10 @@ def test_public_library_clear_requires_admin_and_keeps_fixed_entry(personal_clie
     assert client.get(endpoint + f"/attachments/{aid}/download").status_code == 404
     assert store.get_doc("owner", private["doc_id"])
     for headers in ({}, admin):
-        first = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"][0]
-        assert first["space_id"] == public and first["doc_count"] == 0
+        spaces = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"]
+        shared = next(row for row in spaces if row["space_id"] == public)
+        assert shared["doc_count"] == 0
+        assert spaces[0]["space_id"] == public
     assert client.delete(url, headers=admin).status_code == 200
     assert client.post("/api/knowledge/docs", headers=admin,
                        json={"space_id": public, "title": "New shared", "content_md": "new"}).status_code == 200

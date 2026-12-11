@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-ui-type-root="shell">
+<html lang="zh-CN" data-ui-type-root="shell" data-initial-workspace-scope="{{ initial_workspace_scope | default('pending') }}">
 {% include 'components/head.html' %}
 <body class="workspace-scope-pending">
     <div id="auth-gate" class="auth-gate" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="auth-title">
@@ -14,23 +14,23 @@
                 <button type="button" class="auth-close modal-close" id="auth-close" title="关闭" aria-label="关闭登录窗口" data-click="closeAuthGate" style="display: none;">&times;</button>
                 {% include 'components/modal-header-rule.html' %}
             </div>
-            <div class="modal-body auth-body">
-                <div class="auth-row auth-field">
+            <div class="modal-body modal-stack tech-aligned-fields auth-body">
+                <div class="auth-row auth-field tech-field-card tech-structured-row">
                     <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span>
                     <label for="auth-username">账号</label>
                     <input id="auth-username" name="username" type="text" autocomplete="username" placeholder="管理员账号，或正在读取客户端身份…" aria-describedby="auth-username-help" required>
-                    <div class="auth-help" id="auth-username-help">管理员账号，或 用户名@客户端IP（SSH 账号）。</div>
+                    <div class="auth-help tech-form-help" id="auth-username-help">管理员账号，或 用户名@客户端IP（SSH 账号）。</div>
                 </div>
-                <div class="auth-row auth-field">
+                <div class="auth-row auth-field tech-field-card tech-structured-row">
                     <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg></span>
                     <label for="auth-password">密码</label>
                     <div class="password-input-wrap">
                         <input id="auth-password" name="password" type="password" autocomplete="current-password" placeholder="密码" aria-describedby="auth-password-help" required>
                         <button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="auth-password" aria-label="显示密码" title="显示密码"></button>
                     </div>
-                    <div class="auth-help" id="auth-password-help">管理员用平台密码；客户端用 SSH 密码。</div>
+                    <div class="auth-help tech-form-help" id="auth-password-help">管理员用平台密码；客户端用 SSH 密码。</div>
                 </div>
-                <div class="auth-row auth-field auth-bootstrap-field" id="auth-bootstrap-token-row" style="display: none;">
+                <div class="auth-row auth-field auth-bootstrap-field tech-field-card tech-structured-row" id="auth-bootstrap-token-row" style="display: none;">
                     <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#unlock"></use></svg></span>
                     <label for="auth-bootstrap-token">初始化令牌</label>
                     <input id="auth-bootstrap-token" class="password-input-secret" name="bootstrap_token" type="password" autocomplete="off" aria-describedby="auth-bootstrap-token-help">
@@ -79,7 +79,7 @@
                 <button type="button" class="modal-close" aria-label="返回登录" data-click="closeAuthSshdGuide">&times;</button>
                 {% include 'components/modal-header-rule.html' %}
             </div>
-            <div class="modal-body auth-guide-body">
+            <div class="modal-body modal-stack auth-guide-body">
                 <p class="auth-help" id="auth-sshd-guide-reason"></p>
                 <pre id="auth-sshd-guide-content"></pre>
             </div>
@@ -204,29 +204,29 @@
     {% include 'dialogs/device-config.html' %}
     <div class="modal-minimized-dock" aria-label="已缩小窗口">
     <div id="test-results-minimized" class="modal-minimized-chip" data-modal-for="test-results-modal" style="display:none;">
-        <button type="button" class="btn-xs btn-primary" data-click="restoreTestResultsModal"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 测试结果列表</button>
+        <button type="button" class="btn-xs btn-primary" data-busy-size="long" data-click="restoreTestResultsModal"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 测试结果列表</button>
         <div id="test-results-minimized-title" class="modal-minimized-title"></div>
-        <button type="button" class="btn-xxs" data-click="closeTestResultsModal">关闭</button>
+        <button type="button" class="btn-xxs" data-busy-size="short" data-click="closeTestResultsModal">关闭</button>
     </div>
     <div id="device-config-minimized" class="modal-minimized-chip" data-modal-for="device-config-modal" style="display:none;">
-        <button type="button" class="btn-xs btn-primary" data-click="restoreDeviceConfigExplorer"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 设备配置</button>
+        <button type="button" class="btn-xs btn-primary" data-busy-size="icon" data-click="restoreDeviceConfigExplorer"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 设备配置</button>
         <div id="device-config-minimized-title" class="modal-minimized-title"></div>
-        <button type="button" class="btn-xxs" data-click="closeDeviceConfigExplorer">关闭</button>
+        <button type="button" class="btn-xxs" data-busy-size="short" data-click="closeDeviceConfigExplorer">关闭</button>
     </div>
         <div id="ui-control-minimized" class="modal-minimized-chip" data-modal-for="ui-control-modal" style="display:none;">
-            <button type="button" class="btn-xs btn-primary" data-click="restoreUiControl">智能 UI 操控</button>
+            <button type="button" class="btn-xs btn-primary" data-busy-size="long" data-click="restoreUiControl">智能 UI 操控</button>
             <div id="ui-control-minimized-title" class="modal-minimized-title"></div>
-            <button type="button" class="btn-xxs" data-click="closeUiControl">关闭</button>
+            <button type="button" class="btn-xxs" data-busy-size="short" data-click="closeUiControl">关闭</button>
         </div>
         <div id="kb-upload-minimized" class="modal-minimized-chip" data-modal-for="kb-upload-modal" style="display:none;">
-            <button type="button" class="btn-xs btn-primary" data-click="kbRestoreUpload"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg> 知识库上传</button>
+            <button type="button" class="btn-xs btn-primary" data-busy-size="long" data-click="kbRestoreUpload"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg> 知识库上传</button>
             <div id="kb-upload-minimized-title" class="modal-minimized-title"></div>
-            <button type="button" class="btn-xxs" data-click="kbCloseUpload">关闭</button>
+            <button type="button" class="btn-xxs" data-busy-size="short" data-click="kbCloseUpload">关闭</button>
         </div>
         <div id="report-diagnosis-minimized" class="modal-minimized-chip" data-modal-for="report-diagnosis-modal" style="display:none;">
-            <button type="button" class="btn-xs btn-primary" data-click="restoreReportDiagnosisWorkbench"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#bot"></use></svg> 报错诊断</button>
+            <button type="button" class="btn-xs btn-primary" data-busy-size="icon" data-click="restoreReportDiagnosisWorkbench"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#bot"></use></svg> 报错诊断</button>
             <div id="report-diagnosis-minimized-title" class="modal-minimized-title" data-ui-type-size="small"></div>
-            <button type="button" class="btn-xxs" data-click="closeReportDiagnosisWorkbench">关闭</button>
+            <button type="button" class="btn-xxs" data-busy-size="short" data-click="closeReportDiagnosisWorkbench">关闭</button>
         </div>
     </div>
 

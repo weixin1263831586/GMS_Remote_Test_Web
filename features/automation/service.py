@@ -3,7 +3,6 @@ from __future__ import annotations
 import copy
 import json
 import logging
-import os
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -30,11 +29,16 @@ from features.automation.profiles import (
     upsert_profile,
 )
 from features.automation.repository import AutomationStore
+from foundation.cluster_port import worker_devices, worker_suites
+from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
 from foundation.test_execution_options import matches_device_selector, validate_execution_options
 
 
 logger = logging.getLogger(__name__)
+
+# Gerrit webhooks act for a configured owner without a human session.
+GERRIT_TRIGGER_ACTOR = "automation:gerrit"
 
 GerritQuery = Callable[[str, str, int], Awaitable[list[dict[str, Any]]]]
 
@@ -87,7 +91,7 @@ class AutomationService:
         ]
         return automation_authority(
             str(run.get('id') or ''),
-            str(run.get('created_by') or run.get('owner') or ''),
+            self._require_owner_id(run.get('created_by', '')),
             granted,
         )
 
@@ -120,9 +124,17 @@ class AutomationService:
         created_by: str = "",
         principal: CurrentUser | None = None,
         elevated: bool = False,
+        actor_id: str = "",
     ) -> dict[str, Any]:
+        """Queue one run; ``actor_id`` names a machine trigger that has no session.
+
+        A Gerrit-triggered run has no authenticated principal, so its acting
+        identity is declared by the trigger instead of being inferred from the
+        run's owner.
+        """
         run_data, encrypted_secrets = self.prepare_run(
-            request, created_by=created_by, principal=principal, elevated=elevated
+            request, created_by=created_by, principal=principal, elevated=elevated,
+            actor_id=actor_id,
         )
         run = self.store.create_run(run_data, encrypted_secrets=encrypted_secrets)
         self.store.append_event(
@@ -135,7 +147,7 @@ class AutomationService:
 
     def prepare_run(
         self, request: dict[str, Any], *, created_by: str = '', principal: CurrentUser | None = None,
-        elevated: bool = False,
+        elevated: bool = False, actor_id: str = '',
     ) -> tuple[dict[str, Any], dict[str, str]]:
         """Validate and seal a run without scheduling or reserving any resources."""
         # 深拷贝后再移除密码，避免修改调用方请求。
@@ -153,6 +165,9 @@ class AutomationService:
         # service choke point (route checks alone do not cover the
         # conversational Agent path, which calls the service directly).
         require_human_automation_creator(principal)
+        owner_id = self._require_owner_id(created_by or (principal.resource_owner_id if principal else ''))
+        if principal is not None and owner_id != principal.resource_owner_id:
+            raise ValueError('Automation creator does not match authenticated owner')
         retry_policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
         validate_execution_options(plan)
         build_plan = plan.get('build') if isinstance(plan.get('build'), dict) else {}
@@ -189,11 +204,12 @@ class AutomationService:
         )
         from .recovery_executor import freeze_recovery
 
-        freeze_recovery(plan, str(created_by or (principal.resource_owner_id if principal else "")))
+        freeze_recovery(plan, owner_id)
         self._prepare_cluster_plan(body, plan)
         create_request = AutomationRunCreateRequest(**body)
         run_data = create_request.to_run_dict(self.new_run_id())
-        run_data["created_by"] = str(created_by or "")
+        run_data["created_by"] = owner_id
+        run_data["actor_id"] = self._require_actor(principal, actor_id)
         run_data['created_by_username'] = principal.username if principal else ''
         run_data["granted_capabilities"] = ",".join(granted_capabilities)
         run_data['retry_limit'] = str(retry_policy.max_retries)
@@ -350,14 +366,14 @@ class AutomationService:
             or plan.get('test_case') or plan.get('modules')
         )
         required_memory = (
-            float(os.getenv('GMS_CTS_FULL_MEMORY_GB', '28'))
+            float(env_get('GMS_CTS_FULL_MEMORY_GB', '28'))
             if full_suite and suite_test_type == 'CTS' else 0
         )
         if requires_local_usb and minimum != 1:
             raise ValueError('Firmware flashing requires device_selector.min_count = 1')
 
         all_suites = [
-            suite for suite in cluster.repository.list_suites()
+            suite for suite in worker_suites(cluster)
             if suite.get('available')
             and (
                 not suite_test_type
@@ -395,7 +411,7 @@ class AutomationService:
                         last_error = 'No matching Worker supports preparations or explicit sharding; update the Worker Agent'
                         continue
                 if constrained:
-                    matches = [device for device in cluster.repository.list_devices(suite.get('worker_id', ''))
+                    matches = [device for device in worker_devices(cluster, suite.get('worker_id', ''))
                                if device.get('state') == 'available' and matches_device_selector(device, selector)]
                     if len(matches) < minimum:
                         continue
@@ -483,7 +499,7 @@ class AutomationService:
             if device_id not in requested_devices:
                 requested_devices.append(device_id)
         inventory = {
-            item['id']: item for item in cluster.repository.list_devices(worker_id)
+            item['id']: item for item in worker_devices(cluster, worker_id)
         }
         mismatched = [device_id for device_id in requested_devices if device_id in inventory
                       and not matches_device_selector(inventory[device_id], selector)]
@@ -637,7 +653,12 @@ class AutomationService:
         run_data = create_request.to_run_dict(self.new_run_id())
         run_data['devices_json'] = old['devices_json']
         run_data['test_plan_json'] = old['test_plan_json']
-        run_data['created_by'] = old.get('created_by', '')
+        run_data['created_by'] = self._require_owner_id(old.get('created_by', ''))
+        # A retry inherits the acting principal of the run it repeats when no
+        # session is present; an unattributed original stays unattributed.
+        run_data['actor_id'] = str(
+            principal.actor_id if principal else old.get('actor_id') or ''
+        ).strip()
         run_data['created_by_username'] = old.get('created_by_username', '')
         # 审计：资源归属保留原创建者（created_by 不变），但单独记录本次
         # 实际发起 Retry 的人类操作者（管理员代重试场景）。
@@ -678,6 +699,14 @@ class AutomationService:
         if not owner:
             raise ValueError("Automation owner id is required")
         return owner
+
+    @staticmethod
+    def _require_actor(principal: CurrentUser | None, declared: str) -> str:
+        """Return the acting principal, refusing to borrow the owner's identity."""
+        actor = str(principal.actor_id if principal else declared or "").strip()
+        if not actor:
+            raise ValueError("Automation run requires an explicit acting principal")
+        return actor
 
     def handle_gerrit_webhook(
         self,
@@ -895,6 +924,7 @@ class AutomationService:
                 run = self.create_run(
                     request_data,
                     created_by=owner_id,
+                    actor_id=GERRIT_TRIGGER_ACTOR,
                 )
             except ValueError as exc:
                 rejected.append({

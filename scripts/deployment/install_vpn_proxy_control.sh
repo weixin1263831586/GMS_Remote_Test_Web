@@ -26,7 +26,17 @@ control_name="${service_name}-vpn-proxy-control"
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
 
-cat > "$stage/handler" <<'EOF'
+# Prefer the handler shipped by vpn-proxy itself: it keeps the start order
+# (firewall first) and the stop rule (never stop the firewall) in one place for
+# every consumer. The inline copy below only serves older proxy deployments
+# whose install.sh predates /usr/local/libexec/rk-vpn-proxy-control-handler.
+shared_handler=/usr/local/libexec/rk-vpn-proxy-control-handler
+if [[ -x "$shared_handler" && ! -L "$shared_handler" ]] &&
+    [[ "$(stat -c '%u:%a' "$shared_handler")" == 0:755 ]]; then
+    handler_command="$shared_handler"
+else
+    handler_command="/usr/local/libexec/$control_name"
+    cat > "$stage/handler" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 
@@ -43,6 +53,7 @@ case "$action" in
 esac
 printf 'OK\n'
 EOF
+fi
 
 cat > "$stage/$control_name.socket" <<EOF
 [Unit]
@@ -66,7 +77,7 @@ Description=Handle local VPN proxy control for $service_name
 
 [Service]
 Type=exec
-ExecStart=/usr/local/libexec/$control_name
+ExecStart=$handler_command
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -78,7 +89,9 @@ ProtectSystem=strict
 EOF
 
 install -d -o root -g root -m 0755 /usr/local/libexec
-install -T -o root -g root -m 0755 "$stage/handler" "/usr/local/libexec/$control_name"
+if [[ "$handler_command" == "/usr/local/libexec/$control_name" ]]; then
+    install -T -o root -g root -m 0755 "$stage/handler" "$handler_command"
+fi
 install -T -o root -g root -m 0644 "$stage/$control_name@.service" "/etc/systemd/system/$control_name@.service"
 install -T -o root -g root -m 0644 "$stage/$control_name.socket" "/etc/systemd/system/$control_name.socket"
 systemctl daemon-reload

@@ -2,11 +2,11 @@
 
 from .api import analyze_apk, find_apk_symbol_definition, get_apk_source, get_apk_status
 from .service import (
+    claim_apk_analysis_locked,
     create_apk_task,
     get_apk_task,
     normalize_apk_filename,
     normalize_apk_task_id,
-    persist_apk_task_locked,
     run_jadx_analysis,
     safe_join,
 )
@@ -14,6 +14,7 @@ from .service import (
 
 __all__ = [
     "analyze_apk",
+    "claim_apk_analysis_locked",
     "create_apk_task",
     "find_apk_symbol_definition",
     "get_apk_source",
@@ -21,7 +22,6 @@ __all__ = [
     "get_apk_task",
     "normalize_apk_filename",
     "normalize_apk_task_id",
-    "persist_apk_task_locked",
     "run_jadx_analysis",
     "safe_join",
 ]

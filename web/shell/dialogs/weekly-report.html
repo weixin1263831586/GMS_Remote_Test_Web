@@ -18,11 +18,11 @@
                     <label class="modal-inline-field" data-ui-type-size="body">止
                         <input type="date" id="weekly-report-end" />
                     </label>
-                    <button class="btn-xxs btn-primary" data-click="generateWeeklyReport">生成</button>
-                    <button class="btn-xxs" id="weekly-report-ai-btn" data-click="generateWeeklyReportAi" title="重新生成 AI 周报总结">✨ 重新总结</button>
-                    <button class="btn-xxs" data-click="copyWeeklyReportMarkdown">复制 Markdown</button>
-                    <button class="btn-xxs" data-click="downloadWeeklyReport">下载 .md</button>
-                    <button class="btn-xxs" data-click="sendWeeklyReportEmail"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg> 发送邮件</button>
+                    <button class="btn-xxs btn-primary" data-click="generateWeeklyReport" data-busy-size="short">生成</button>
+                    <button class="btn-xxs" id="weekly-report-ai-btn" data-busy-size="long" data-click="generateWeeklyReportAi" title="重新生成 AI 周报总结">✨ 重新总结</button>
+                    <button class="btn-xxs" data-click="copyWeeklyReportMarkdown" data-busy-size="long">复制 Markdown</button>
+                    <button class="btn-xxs" data-click="downloadWeeklyReport" data-busy-size="plain">下载 .md</button>
+                    <button class="btn-xxs" data-click="sendWeeklyReportEmail" data-busy-size="icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg> 发送邮件</button>
                     <div class="weekly-report-scopes modal-inline-toolbar">
                         <label class="modal-inline-field modal-check-field" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-redmine" checked /> Redmine</label>
                         <label class="modal-inline-field modal-check-field" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-gerrit" checked /> Gerrit</label>

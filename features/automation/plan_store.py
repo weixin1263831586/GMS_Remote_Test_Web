@@ -6,7 +6,9 @@ import json
 import sqlite3
 from typing import Any
 
-from .models import TERMINAL_STATUSES, utc_now_iso
+from foundation.task_mirror import flush_task_outbox
+
+from .models import TERMINAL_STATUSES, utc_now_iso, validate_run_transition
 
 
 class PlanConflictError(ValueError):
@@ -44,9 +46,11 @@ def initialize_plan_schema(conn: sqlite3.Connection) -> None:
 
 
 def insert_prepared_run(conn: sqlite3.Connection, prepared: dict[str, Any]) -> None:
-    from .repository import RUN_COLUMNS
+    from .repository import RUN_COLUMNS, AutomationStore
 
     run = prepared['run']
+    if not str(run.get('created_by') or '').strip() or not str(run.get('actor_id') or '').strip():
+        raise ValueError('Prepared automation run requires an owner and actor')
     columns = ','.join(RUN_COLUMNS)
     marks = ','.join('?' for _ in RUN_COLUMNS)
     conn.execute(f'INSERT INTO automation_runs ({columns}) VALUES ({marks})',
@@ -59,6 +63,7 @@ def insert_prepared_run(conn: sqlite3.Connection, prepared: dict[str, Any]) -> N
         VALUES (?,?,'info','Automation run queued',?,?, 'run.created',?,'',?,?)''',
                  (run['id'], run['status'], json.dumps({'plan_id': run.get('plan_id', '')}),
                   run['id'], run['id'] + ':create', run['status'], run['created_at']))
+    AutomationStore.stage_run_projection(conn, run)
 
 
 class PlanStore:
@@ -145,6 +150,7 @@ class PlanStore:
                           plan['stop_on_failure'], plan['step_count'], 1, first['run']['id'], now))
             conn.execute('''UPDATE automation_test_plans SET active_batch_id=?,last_run_at=?,last_error='',
                 next_run_at=? WHERE id=?''', (batch_id, now, next_run_at if due else current['next_run_at'], plan['id']))
+        flush_task_outbox(self.store.db_path)
         return True
 
     def defer_error(self, plan: dict, *, next_run_at: str, message: str) -> None:
@@ -183,17 +189,19 @@ class PlanStore:
                 conn.execute("UPDATE automation_test_plans SET active_batch_id='',last_error=? WHERE id=? AND active_batch_id=?",
                              ('A test step failed, had unknown results, or could not be dispatched' if status == 'failed' else '',
                               batch['plan_id'], batch['id']))
+        flush_task_outbox(self.store.db_path)
         return True
 
     def stop_batch(self, plan_id: str) -> None:
         """Stop future steps; an already-running test is cancelled via its own API."""
+        validate_run_transition("queued", "cancelled")
         with self.store._connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
             row = conn.execute('SELECT active_batch_id FROM automation_test_plans WHERE id=?', (plan_id,)).fetchone()
             if row and row['active_batch_id']:
                 conn.execute("UPDATE automation_plan_batches SET status='stopping' WHERE id=? AND status='running'",
                              (row['active_batch_id'],))
-                pending = conn.execute('''SELECT id FROM automation_runs
+                pending = conn.execute('''SELECT id,created_by,actor_id FROM automation_runs
                     WHERE plan_batch_id=? AND source_type='auto_retry' AND status='queued'
                       AND started_at='' AND lease_owner='' ''', (row['active_batch_id'],)).fetchall()
                 for run in pending:
@@ -206,6 +214,8 @@ class PlanStore:
                         VALUES (?,'cancelled','info','Pending automatic retry stopped with its plan batch','{}',?,
                                 'run.cancelled',?,'queued','cancelled',?)''',
                                  (run['id'], run['id'], run['id'] + ':plan-stop', now))
+                    self.store.stage_run_projection(conn, {**dict(run), 'status': 'cancelled'})
+        flush_task_outbox(self.store.db_path)
 
     def terminal_followups(self) -> list[dict]:
         statuses = sorted(TERMINAL_STATUSES)
@@ -237,4 +247,5 @@ class PlanStore:
                     VALUES (?,'retry','info',?,?,?,'run.retry_decided',?,?)''',
                              (run['id'], decision, json.dumps({'retry_run_id': prepared['run']['id'] if prepared else ''}),
                               run['id'], run['id'] + ':retry-decision', utc_now_iso()))
+        flush_task_outbox(self.store.db_path)
         return prepared is not None

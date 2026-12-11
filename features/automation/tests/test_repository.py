@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from features.automation.tests.run_seed import seed_run
+
 
 class AutomationModelTests(unittest.TestCase):
     def test_manual_run_request_defaults_to_queued_manual_source(self):
@@ -125,7 +127,7 @@ class AutomationStoreTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             store = AutomationStore(Path(tmp) / "automation.sqlite3")
             store.create_run(AutomationRunCreateRequest().to_run_dict("run_1"))
-            store.update_run(
+            seed_run(store,
                 "run_1", lease_owner="dead-controller",
                 lease_expires_at="2000-01-01T00:00:00Z",
             )
@@ -138,6 +140,70 @@ class AutomationStoreTests(unittest.TestCase):
             self.assertEqual(event["event_type"], "run.recovered")
             self.assertEqual(event["operation_id"], "new-controller")
 
+    def test_recovery_generation_and_receipt_commit_or_roll_back_together(self):
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.repository import AutomationStore
+        from foundation.database import connect_sqlite
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "automation.sqlite3"
+            store = AutomationStore(path)
+            store.create_run(AutomationRunCreateRequest().to_run_dict("run_recovery"))
+            self.assertTrue(store.claim_run("run_recovery", "first"))
+            self.assertEqual(store.get_run("run_recovery")["execution_generation"], 1)
+            seed_run(store, "run_recovery", lease_expires_at="2000-01-01T00:00:00Z")
+            with connect_sqlite(path) as conn:
+                conn.execute("""
+                    CREATE TRIGGER reject_recovery BEFORE INSERT ON automation_run_events
+                    WHEN NEW.event_type='run.recovered'
+                    BEGIN SELECT RAISE(ABORT, 'recovery receipt rejected'); END
+                """)
+            restarted = AutomationStore(path)
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "recovery receipt rejected"):
+                restarted.claim_next_active("second")
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "recovery receipt rejected"):
+                restarted.claim_run("run_recovery", "second")
+            before = restarted.get_run("run_recovery")
+            self.assertEqual((before["execution_generation"], before["lease_owner"], before["recovery_count"]),
+                             (1, "first", 0))
+            with connect_sqlite(path) as conn:
+                conn.execute("DROP TRIGGER reject_recovery")
+            recovered = restarted.claim_next_active("second")
+            self.assertEqual((recovered["execution_generation"], recovered["lease_owner"], recovered["recovery_count"]),
+                             (2, "second", 1))
+            self.assertFalse(store.renew_claim("run_recovery", "first"))
+            store.release_claim("run_recovery", "first")
+            self.assertEqual(restarted.get_run("run_recovery")["lease_owner"], "second")
+            event, = restarted.list_events("run_recovery")
+            self.assertEqual(json.loads(event["payload_json"])["generation"], 2)
+            restarted.release_claim("run_recovery", "second")
+            self.assertTrue(restarted.claim_run("run_recovery", "third"))
+            self.assertEqual(restarted.get_run("run_recovery")["execution_generation"], 3)
+
+    def test_expired_worker_cannot_renew_or_publish_transition(self):
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            store.create_run(AutomationRunCreateRequest().to_run_dict("run_1"))
+            self.assertTrue(store.claim_run("run_1", "worker-a"))
+            self.assertTrue(store.renew_claim("run_1", "worker-a"))
+            seed_run(store, "run_1", lease_expires_at="2000-01-01T00:00:00Z")
+            self.assertFalse(store.renew_claim("run_1", "worker-a"))
+            current, applied = store.update_run_if_status(
+                "run_1", "queued", expected_lease_owner="worker-a",
+                status="waiting_device", transition_event=("info", "stale worker", {}),
+            )
+            self.assertFalse(applied)
+            self.assertEqual(current["status"], "queued")
+            self.assertEqual(store.list_events("run_1"), [])
+            self.assertTrue(store.claim_run("run_1", "worker-b"))
+            _, applied = store.update_run_if_status(
+                "run_1", "queued", expected_lease_owner="worker-b", status="waiting_device",
+            )
+            self.assertTrue(applied)
+
     def test_store_updates_status_and_lists_runs_newest_first(self):
         from features.automation.models import AutomationRunCreateRequest
         from features.automation.repository import AutomationStore
@@ -147,7 +213,7 @@ class AutomationStoreTests(unittest.TestCase):
             store.create_run(AutomationRunCreateRequest(profile_id="p1").to_run_dict("run_1"))
             store.create_run(AutomationRunCreateRequest(profile_id="p2").to_run_dict("run_2"))
 
-            updated = store.update_run("run_1", status="testing", current_stage="testing", error="")
+            updated = seed_run(store, "run_1", status="testing", current_stage="testing", error="")
 
             self.assertEqual(updated["status"], "testing")
             self.assertEqual([run["id"] for run in store.list_runs(limit=10)], ["run_2", "run_1"])

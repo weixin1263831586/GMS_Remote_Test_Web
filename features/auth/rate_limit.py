@@ -4,20 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import math
-import os
 import sqlite3
 from datetime import timedelta
 from typing import Any
 
-from .timestamps import from_utc_iso, to_utc_iso, utc_now
+from foundation.runtime_env import env_get
+from foundation.timestamps import parse_utc, utc_iso_stored, utc_now
 
 
 AUTH_FAILURE_WINDOW_MINUTES = int(
-    os.getenv("GMS_AUTH_FAILURE_WINDOW_MINUTES", "15"),
+    env_get("GMS_AUTH_FAILURE_WINDOW_MINUTES", "15"),
 )
-AUTH_BLOCK_MINUTES = int(os.getenv("GMS_AUTH_BLOCK_MINUTES", "15"))
-AUTH_MAX_ACCOUNT_IP_FAILURES = int(os.getenv("GMS_AUTH_MAX_FAILURES", "5"))
-AUTH_MAX_IP_FAILURES = int(os.getenv("GMS_AUTH_MAX_IP_FAILURES", "30"))
+AUTH_BLOCK_MINUTES = int(env_get("GMS_AUTH_BLOCK_MINUTES", "15"))
+AUTH_MAX_ACCOUNT_IP_FAILURES = int(env_get("GMS_AUTH_MAX_FAILURES", "5"))
+AUTH_MAX_IP_FAILURES = int(env_get("GMS_AUTH_MAX_IP_FAILURES", "30"))
 
 
 def initialize_auth_attempt_schema(conn: sqlite3.Connection) -> None:
@@ -87,7 +87,7 @@ class AuthRateLimitMixin:
         retry_after = 0
         for row in rows:
             try:
-                remaining = (from_utc_iso(row["blocked_until"]) - now).total_seconds()
+                remaining = (parse_utc(row["blocked_until"]) - now).total_seconds()
             except (TypeError, ValueError):
                 continue
             retry_after = max(retry_after, math.ceil(remaining))
@@ -124,7 +124,7 @@ class AuthRateLimitMixin:
                 existing_blocked_until = None
                 if row:
                     try:
-                        existing_window = from_utc_iso(row["window_started_at"])
+                        existing_window = parse_utc(row["window_started_at"])
                     except (TypeError, ValueError):
                         existing_window = now
                     if existing_window > window_cutoff:
@@ -132,7 +132,7 @@ class AuthRateLimitMixin:
                         window_started_at = existing_window
                     existing_blocked_until = row["blocked_until"]
                 next_blocked_until = (
-                    to_utc_iso(blocked_until)
+                    utc_iso_stored(blocked_until)
                     if count >= max(1, threshold)
                     else existing_blocked_until
                 )
@@ -151,9 +151,9 @@ class AuthRateLimitMixin:
                     (
                         attempt_key,
                         count,
-                        to_utc_iso(window_started_at),
+                        utc_iso_stored(window_started_at),
                         next_blocked_until,
-                        to_utc_iso(now),
+                        utc_iso_stored(now),
                     ),
                 )
             conn.execute(
@@ -162,7 +162,7 @@ class AuthRateLimitMixin:
                 WHERE updated_at < ?
                   AND (blocked_until IS NULL OR blocked_until < ?)
                 """,
-                (to_utc_iso(window_cutoff), to_utc_iso(now)),
+                (utc_iso_stored(window_cutoff), utc_iso_stored(now)),
             )
             conn.commit()
         return self.auth_retry_after(purpose, username, source_ip)

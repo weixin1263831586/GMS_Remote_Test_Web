@@ -5,13 +5,14 @@
 """
 
 import logging
-import os
 import re
 import zipfile
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
+
+from foundation.runtime_env import env_get
 
 
 logger = logging.getLogger(__name__)
@@ -21,23 +22,23 @@ class TestLogsManager:
     """测试日志管理器"""
 
     def __init__(self):
-        web_app_dir = Path(__file__).resolve().parent.parent
+        from foundation.config_paths import runtime_tmp_root
+
+        runtime_tmp = runtime_tmp_root()
+        # 运行期日志与下载统一落在 data 树内，便于按目录整体清理。
         test_log_root = Path(
-            os.environ.get('GMS_TEST_LOG_ROOT', '/tmp/test-logs')
+            env_get('GMS_TEST_LOG_ROOT', str(runtime_tmp / 'test-logs'))
         )
         user_logs_dir = Path(
-            os.environ.get('GMS_LOG_DIR', str(Path.home() / 'Logs'))
+            env_get('GMS_LOG_DIR', str(runtime_tmp / 'logs'))
         )
         self.saved_logs_dir = test_log_root / 'saved'
         self.downloads_dir = test_log_root / 'downloads'
 
         self.log_dirs = [
-            Path('/tmp/xts-root-dir'),
             test_log_root,
             self.saved_logs_dir,
             user_logs_dir,
-            web_app_dir / 'logs',
-            web_app_dir / 'data' / 'logs'
         ]
 
     @staticmethod

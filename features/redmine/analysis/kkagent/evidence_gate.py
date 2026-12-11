@@ -17,7 +17,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from foundation.diagnosis_gate import bind_claims, confirmed_source_errors
+from foundation.diagnosis_gate import (
+    bind_claims,
+    causal_links_from_claims,
+    confirmed_source_errors,
+)
 
 from .trace import KkAgentTrace, expected_module, module_matches
 
@@ -420,6 +424,9 @@ def gate_and_errors(
     # 绑定回稳定证据 ID，随 gate 一起存档；confirmed 级结论的引用必须
     # 命中可复现源码证据，而不是仅"轨迹里存在过一次"（gate_errors）。
     gate["claim_bindings"] = bind_claims(result, trace.evidence_ledger())
+    # 因果链来自已审核的 claim（causal_link=direct），不是模型自报字段：
+    # 只有这样"症状→原因"的那一步才可被逐条校验。
+    gate["causal_links"] = causal_links_from_claims(reviewed_claims)
     apply_gate(result, gate)
     return gate, gate_errors(gate, result)
 
@@ -430,6 +437,7 @@ __all__ = [
     "TEST_FAILURE_SUBJECT_KEYWORDS",
     "apply_gate",
     "bind_claims",
+    "causal_links_from_claims",
     "evaluate_evidence_gate",
     "gate_and_errors",
     "gate_errors",

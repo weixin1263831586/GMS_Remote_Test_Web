@@ -148,9 +148,11 @@ def test_test_workspace_action_icons_preserve_color_and_semantics():
     assert ('data-click="rebootDevices"><span class="reboot-icon" aria-hidden="true">'
             '<svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#power"></use></svg>'
             '</span> 重启设备</button>') in source
-    css = (ROOT / "web/static/css/ui-foundations.css").read_text(encoding="utf-8")
+    # Page-specific test-console rules live in the test workspace stylesheet;
+    # the shared foundations file keeps only cross-workspace roles.
+    css = (ROOT / "web/static/css/other-workspaces.css").read_text(encoding="utf-8")
     assert '#page-test .adb-button-frame .reboot-icon' in css
-    assert 'color: var(--danger-color, #f06b78);' in css
+    assert 'color: var(--danger-color);' in css
     assert ('data-click="remountDevices"' in source
             and 'class="test-action-icon" aria-hidden="true">⚡</span> Remount</button>' in source)
     assert 'ui.svg#mount' not in source

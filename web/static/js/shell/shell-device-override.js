@@ -200,12 +200,12 @@
                     <td><span class="dcfg-type-badge">${dcfgEscapeHtml(e.resource_type)}</span></td>
                     <td><div class="dcell" title="${val}">${val.replace(/\n/g, ' ⏎ ')}</div></td>
                     <td>
-                        <button class="btn-xxs" data-click="dcfgRemoveOverride" data-a0="${dcfgEscapeHtml(e.resource_name)}">删除</button>
+                        <div class="ui-table-actions ui-table-actions--end"><button class="btn-xxs btn-danger" data-busy-size="short" data-click="dcfgRemoveOverride" data-a0="${dcfgEscapeHtml(e.resource_name)}">删除</button></div>
                     </td>
                 </tr>`;
             }).join('');
             box.innerHTML = `<table class="ui-table">
-                <colgroup><col style="width:32%"><col style="width:12%"><col style="width:42%"><col style="width:14%"></colgroup>
+                <colgroup><col style="width:calc((100% - var(--dcfg-action-column-width)) * 32 / 86)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 12 / 86)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 42 / 86)"><col class="dcfg-action-column"></colgroup>
                 <thead><tr>
                     <th class="dcfg-th">资源名</th><th class="dcfg-th">类型</th>
                     <th class="dcfg-th">覆盖值</th><th class="dcfg-th">操作</th>
@@ -428,18 +428,18 @@
             if (!rows.length) { box.classList.add('dcfg-empty'); box.innerHTML = '无匹配'; box.dataset.loaded = 'true'; return; }
             dcfgSetTable(
                 box,
-                '<colgroup><col style="width:30%"><col style="width:58%"><col style="width:12%"></colgroup>',
+                '<colgroup><col style="width:calc((100% - var(--dcfg-action-column-width)) * 30 / 88)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 58 / 88)"><col class="dcfg-action-column"></colgroup>',
                 '<th class="dcfg-th">包名</th><th class="dcfg-th">APK 路径</th><th class="dcfg-th">操作</th>',
                 rows,
                 r => {
                     const isApk = /\.(apk|jar)$/i.test(r.path);
                     const actBtn = isApk
-                        ? `<button class="btn-xxs btn-primary" data-click="dcfgDecompileApk" data-a0="${dcfgEscapeHtml(r.path)}" data-a1="${dcfgEscapeHtml(r.package)}">🔍 反编译</button>`
+                        ? `<button class="btn-xxs btn-primary" data-busy-size="icon" data-click="dcfgDecompileApk" data-a0="${dcfgEscapeHtml(r.path)}" data-a1="${dcfgEscapeHtml(r.package)}">🔍 反编译</button>`
                         : '<span class="dcfg-muted dcfg-hint">非 APK</span>';
                     return `<tr>
                     <td><div class="dcell" title="${dcfgEscapeHtml(r.package)}">${dcfgEscapeHtml(r.package)}</div></td>
                     <td><div class="dcell" title="${dcfgEscapeHtml(r.path)}">${dcfgEscapeHtml(r.path)}</div></td>
-                    <td>${actBtn}</td>
+                    <td><div class="ui-table-actions ui-table-actions--end">${actBtn}</div></td>
                 </tr>`;
                 },
             );
@@ -769,8 +769,8 @@
             // table-layout:fixed + 固定列宽，确保生效值/状态列始终可见，长内容自动截断
             // .dcell 容器实现单行截断，title 属性让鼠标悬停显示完整内容
             const colWidths = withEffective
-                ? '<colgroup><col style="width:24%"><col style="width:7%"><col style="width:18%"><col style="width:20%"><col style="width:9%"><col style="width:14%"><col style="width:8%"></colgroup>'
-                : '<colgroup><col style="width:42%"><col style="width:10%"><col style="width:40%"><col style="width:8%"></colgroup>';
+                ? '<colgroup><col style="width:calc((100% - var(--dcfg-action-column-width)) * 24 / 92)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 7 / 92)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 18 / 92)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 20 / 92)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 9 / 92)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 14 / 92)"><col class="dcfg-action-column"></colgroup>'
+                : '<colgroup><col style="width:calc((100% - var(--dcfg-action-column-width)) * 42 / 92)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 10 / 92)"><col style="width:calc((100% - var(--dcfg-action-column-width)) * 40 / 92)"><col class="dcfg-action-column"></colgroup>';
             const effCol = withEffective ? '<th class="dcfg-th">生效值(overlay)</th><th class="dcfg-th">状态</th><th class="dcfg-th">overlay来源</th>' : '';
             const renderRow = e => {
                 const changed = e.overlay_changed === true;
@@ -793,7 +793,7 @@
                 const bareName = e.name.replace(/^[a-z-]+\//, '');
                 const isAndroidPkg = (data.package || 'android') === 'android';
                 const actCell = isAndroidPkg
-                    ? `<td><button class="btn-xxs" title="用此 framework 资源预填覆盖表单" data-click="dcfgPrefillOverride" data-a0="${dcfgEscapeHtml(bareName)}" data-a1="${dcfgEscapeHtml(e.type)}">⚡覆盖</button></td>`
+                    ? `<td><div class="ui-table-actions ui-table-actions--end"><button class="btn-xxs" data-busy-size="icon" title="用此 framework 资源预填覆盖表单" data-click="dcfgPrefillOverride" data-a0="${dcfgEscapeHtml(bareName)}" data-a1="${dcfgEscapeHtml(e.type)}">⚡覆盖</button></div></td>`
                     : '<td><span class="dcfg-muted dcfg-hint" title="当前 override 功能仅支持 android/framework-res">—</span></td>';
                 return `<tr>
                     <td><div class="dcell" title="${dcfgEscapeHtml(e.name)}">${dcfgEscapeHtml(e.name)}</div></td>

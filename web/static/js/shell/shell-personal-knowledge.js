@@ -55,7 +55,7 @@
         const kbDocsScope = window.gmsCreateRequestScope();
 
         function kbCancelSearch() {
-            clearTimeout(kbSearchTimer);
+            kbSearchTimer?.();
             kbSearchTimer = null;
             kbDocsScope.cancel('search');
         }
@@ -70,7 +70,7 @@
             const tags = document.getElementById('kb-doc-tags');
             content?.addEventListener('paste', kbPasteImages);
             [content, title, tags].forEach(el => { if (el) el.addEventListener('input', () => { if (kbState.editing) kbState.dirty = true; }); });
-            window.addEventListener('beforeunload', event => {
+            window.GmsResources.listen(window, 'beforeunload', event => {
                 if (kbState.editing && kbState.dirty) { event.preventDefault(); event.returnValue = ''; }
             });
             const more = document.querySelector('[data-kb-more-menu]');
@@ -81,7 +81,7 @@
             more?.addEventListener('click', event => {
                 if (event.target.closest('button, a')) more.open = false;
             });
-            document.addEventListener('click', event => {
+            window.GmsResources.listen(document, 'click', event => {
                 if (more?.open && !more.contains(event.target)) more.open = false;
             });
             more?.addEventListener('keydown', event => {
@@ -114,7 +114,8 @@
             const page = document.getElementById('page-notes');
             const panel = page?.querySelector('[data-kb-external]');
             const personal = page?.querySelector('.kb-layout');
-            if (!panel || !personal) return;
+            const wiki = page?.querySelector('[data-kb-wiki]');
+            if (!panel || !personal || !wiki) return;
             const form = panel.querySelector('[data-kb-source-form]');
             const list = panel.querySelector('[data-kb-sources]');
             const refreshButton = panel.querySelector('[data-kb-refresh]');
@@ -145,13 +146,14 @@
                 resetButton.hidden = false;
                 controls.namedItem('name').focus();
             }
-            function button(label, action) {
+            function button(label, action, danger = false) {
                 const b = document.createElement('button');
                 b.type = 'button';
-                b.className = 'btn-xs';
+                b.className = danger ? 'btn-xs btn-danger' : 'btn-xs';
                 b.textContent = label;
                 if (label === '同步') b.dataset.busySize = 'short';
-                if (label === '语义索引') b.dataset.busySize = 'plain';
+                if (label === '语义索引' || label === '打开网址') b.dataset.busySize = 'plain';
+                if (label === 'GMS 更新中心') b.dataset.busySize = 'long';
                 b.addEventListener('click', action);
                 return b;
             }
@@ -201,7 +203,7 @@
                     trigger.disabled = false;
                 }
             }
-            async function semanticIndex(endpoint, trigger) {
+            async function semanticIndex(endpoint, trigger, workspace = panel) {
                 const status = await kbFetch(endpoint);
                 const counts = (value) => `${value.indexed ?? 0}/${value.total ?? 0}`;
                 const understanding = status.document_understanding;
@@ -244,7 +246,7 @@
                     let current = status;
                     // Keep each server request bounded; committed batches can be resumed.
                     for (let batch = 0; batch < 256; batch++) {
-                        if (!trigger.isConnected || panel.hidden) break;
+                        if (!trigger.isConnected || workspace.hidden) break;
                         const result = await kbFetch(endpoint + '?batch_size=128', {method: 'POST'});
                         trigger.title = '语义索引覆盖：' + counts(result) + '；' + scheduling;
                         if (result.coverage_complete) {
@@ -266,7 +268,7 @@
                         current = result;
                     }
                     showToast('本轮索引结束：' + counts(current) + '，可继续构建剩余批次。', 'info');
-                }, trigger, '索引中');
+                }, trigger, '索引中', workspace);
             }
             function partnerScanState(scanStatus) {
                 const matchesPartner = run => (run?.source || []).includes('gms_requirements');
@@ -339,7 +341,7 @@
                             const result = await kbFetch(api + '/' + encodeURIComponent(source.id) + '/sync', {method: 'POST'});
                             showToast(result.status === 'in_progress' ? '知识源正在同步' : '知识源同步完成', 'info');
                         }, event.currentTarget, '同步中')),
-                        button(source.enabled ? '禁用' : '启用', () => run(() => sourceRequest(source, !source.enabled))),
+                        button(source.enabled ? '禁用' : '启用', () => run(() => sourceRequest(source, !source.enabled)), source.enabled),
                         button('删除', async () => {
                             if (await window.showConfirmDialog('删除外部知识源', '删除此知识源及其索引和历史修订？')) {
                                 run(async () => {
@@ -347,7 +349,7 @@
                                     if (editing?.id === source.id) reset();
                                 });
                             }
-                        }));
+                        }, true));
                     if (source.enabled && source.revision) {
                         actions.append(button('语义索引', event => {
                             semanticIndex(api + '/' + encodeURIComponent(source.id) + '/semantic-index',
@@ -357,35 +359,6 @@
                     const open = openUrlButton(source.url);
                     if (open) actions.append(open);
                 }
-                const wiki = body.insertRow();
-                for (const value of ['Android Internals Wiki', '本地已批准索引', '多版本', '—', '支持混合检索']) {
-                    const cell = wiki.insertCell();
-                    cell.textContent = value;
-                    cell.title = value;
-                }
-                const wikiActions = document.createElement('div');
-                wikiActions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
-                wiki.insertCell().append(wikiActions);
-                wikiActions.append(button('语义索引', event => {
-                    semanticIndex('/api/knowledge/external/wiki-semantic-index',
-                        event.currentTarget).catch(error => showToast(error.message, 'warning'));
-                }));
-                const personal = body.insertRow();
-                for (const value of ['知识空间', '本账号普通文档', '当前修订', '—', '支持混合检索']) {
-                    const cell = personal.insertCell();
-                    cell.textContent = value;
-                    cell.title = value;
-                }
-                const personalActions = document.createElement('div');
-                personalActions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
-                personal.insertCell().append(personalActions);
-                personalActions.append(button('语义索引', event => {
-                    semanticIndex('/api/knowledge/semantic-index', event.currentTarget)
-                        .catch(error => showToast(error.message, 'warning'));
-                }));
-                personalActions.append(button('文档理解', event => {
-                    documentUnderstanding(event.currentTarget).catch(error => showToast(error.message, 'warning'));
-                }));
                 const partner = body.insertRow();
                 partner.dataset.kbSource = 'gms_requirements';
                 const scanStatus = partnerScan?.status;
@@ -436,18 +409,21 @@
                 sync.title = !scanStatus ? '扫描状态不可用' : partnerLocked
                     ? 'GMS Requirements 正在同步' : '使用现有授权来源重新扫描 GMS Requirements';
                 actions.append(sync, button('GMS 更新中心', () => window.open('/gms-update-center', '_blank', 'noopener,noreferrer')),
-                    button('导入授权文档', openPolicyImport), openUrlButton(partnerUrl));
+                    openUrlButton(partnerUrl));
                 list.replaceChildren(table);
                 schedulePartnerPoll();
             }
             function schedulePartnerPoll() {
-                clearTimeout(partnerPoll);
-                if (!partnerNeedsPoll) return;
-                partnerPoll = setTimeout(async () => {
-                    if (!panel.hidden && page.getClientRects().length && !busy) {
+                partnerPoll?.();
+                partnerPoll = null;
+                const viewScope = window.GmsPageLifecycle.viewScopeFor('notes', 'external');
+                if (!partnerNeedsPoll || viewScope.disposed || panel.hidden) return;
+                partnerPoll = viewScope.timeout(async () => {
+                    partnerPoll = null;
+                    if (!panel.hidden && !viewScope.disposed && page.getClientRects().length && !busy) {
                         busy = true;
                         const signal = AbortSignal.any([
-                            window.GmsPageLifecycle.signalFor('notes'), AbortSignal.timeout(10000)
+                            viewScope.signal, AbortSignal.timeout(10000)
                         ]);
                         try {
                             const response = await kbFetch(partnerApi + '/scan/status',
@@ -475,32 +451,37 @@
                     schedulePartnerPoll();
                 }, 3000);
             }
-            async function run(action, trigger = refreshButton, label = '刷新中') {
-                if (busy) return;
-                busy = true;
+            async function run(action, trigger = refreshButton, label = '刷新中', workspace = panel) {
+                const webSources = workspace === panel;
+                if (workspace.getAttribute('aria-busy') === 'true' || (webSources && busy)) return;
                 setActionButtonBusy(trigger, true, label);
-                refreshButton.disabled = true;
-                submitButton.disabled = true;
-                panel.setAttribute('aria-busy', 'true');
+                if (webSources) {
+                    busy = true;
+                    refreshButton.disabled = true;
+                    submitButton.disabled = true;
+                }
+                workspace.setAttribute('aria-busy', 'true');
                 const signal = window.GmsPageLifecycle.signalFor('notes');
                 try {
-                    if (state.authRequired && !state.elevated && state.currentUser?.role !== 'admin') {
+                    if (webSources && state.authRequired && !state.elevated && state.currentUser?.role !== 'admin') {
                         if (!await window.requestElevatedAccess('管理外部知识源')) {
                             throw new Error('已取消管理员验证');
                         }
                     }
                     window.GmsApi.requireActiveRequest(signal);
                     await action();
-                    await load({signal});
+                    if (webSources) await load({signal});
                 } catch (error) {
                     if (!isApiRequestCancelled(error, signal)) showToast(error.message, 'warning');
                 } finally {
-                    busy = false;
                     setActionButtonBusy(trigger, false);
-                    refreshButton.disabled = false;
-                    submitButton.disabled = false;
-                    submitButton.textContent = editing ? '保存' : '添加';
-                    panel.setAttribute('aria-busy', 'false');
+                    if (webSources) {
+                        busy = false;
+                        refreshButton.disabled = false;
+                        submitButton.disabled = false;
+                        submitButton.textContent = editing ? '保存' : '添加';
+                    }
+                    workspace.setAttribute('aria-busy', 'false');
                 }
             }
             form.addEventListener('submit', event => {
@@ -513,8 +494,14 @@
                     if (!editing && parsed.protocol === 'https:' && parsed.hostname === 'docs.partner.android.com'
                             && !parsed.username && !parsed.password && !parsed.port
                             && parsed.pathname.replace(/\/$/, '') === '/gms/policies/domains/reqs') {
-                        await openPolicyImport();
                         reset();
+                        showToast('GMS Requirements 已配置，请使用列表中的「同步」更新授权网页索引。', 'info');
+                        return;
+                    }
+                    if (!editing && parsed.hostname === 'github.com'
+                            && /^\/gracker\/android-internals-wiki(?:\.git)?(?:\/|$)/i.test(parsed.pathname)) {
+                        reset();
+                        switchView('wiki');
                         return;
                     }
                     const payload = {url, name};
@@ -541,26 +528,35 @@
             });
             resetButton.addEventListener('click', reset);
             refreshButton.addEventListener('click', () => run(async () => {}));
+            for (const [workspace, endpoint] of [[personal, '/api/knowledge/semantic-index'],
+                [wiki, '/api/knowledge/external/wiki-semantic-index']]) {
+                workspace.querySelector('[data-kb-build-semantic]').addEventListener('click', event => {
+                    semanticIndex(endpoint, event.currentTarget, workspace)
+                        .catch(error => showToast(error.message, 'warning'));
+                });
+            }
+            personal.querySelector('[data-kb-understanding]').addEventListener('click', event => {
+                documentUnderstanding(event.currentTarget).catch(error => showToast(error.message, 'warning'));
+            });
+            personal.querySelector('[data-kb-policy-import]').addEventListener('click', openPolicyImport);
             const tabs = [...page.querySelectorAll('[data-kb-view]')];
             function switchView(view) {
-                const selected = view === 'external' ? 'external' : 'personal';
+                const selected = ['external', 'wiki'].includes(view) ? view : 'personal';
+                window.GmsPageLifecycle?.activateView('notes', selected);
                 const external = selected === 'external';
                 panel.hidden = !external;
-                personal.hidden = external;
-                for (const tab of tabs) {
-                    const active = tab.dataset.kbView === selected;
-                    tab.classList.toggle('active', active);
-                    tab.setAttribute('aria-selected', String(active));
-                }
-                try { window.gmsPrivateSessionStorage.setItem('gms_knowledge_view', selected); } catch (_error) {}
+                personal.hidden = selected !== 'personal';
+                wiki.hidden = selected !== 'wiki';
+                window.GmsPageRefresh.tabs.commitMarkup(document.getElementById('knowledge-view-tabs'), selected);
+                try { window.GmsPageRefresh.tabs.write('gms_knowledge_view', selected); } catch (_error) {}
                 if (external) run(async () => {});
             }
             for (const tab of tabs) {
                 tab.addEventListener('click', () => switchView(tab.dataset.kbView));
             }
             let saved = 'personal';
-            try { saved = window.gmsPrivateSessionStorage.getItem('gms_knowledge_view'); } catch (_error) {}
-            switchView(saved === 'external' && state.elevated ? 'external' : 'personal');
+            try { saved = window.GmsPageRefresh.tabs.read('gms_knowledge_view', 'personal'); } catch (_error) {}
+            switchView(saved === 'external' && !state.elevated ? 'personal' : saved);
         }
 
         async function kbRefreshAll(signal = window.GmsPageLifecycle.signalFor('notes')) {
@@ -634,7 +630,9 @@
             signal?.throwIfAborted();
             if (generation !== kbState.spacesRequestGeneration) return;
             kbState.spaces = data.spaces || [];
-            if (!kbState.spaces.find(s => s.space_id === kbState.currentSpace)) kbState.currentSpace = kbState.spaces[0]?.space_id || '';
+            if (!kbState.spaces.some(s => s.space_id === kbState.currentSpace)) {
+                kbState.currentSpace = kbState.spaces.find(s => s.space_id === data.default_space_id)?.space_id || '';
+            }
             const box = document.getElementById('kb-space-list');
             if (!box) return;
             box.innerHTML = kbState.spaces.map(sp => `
@@ -851,7 +849,7 @@
         }
 
         async function kbLoadDocs(parentSignal = window.GmsPageLifecycle.signalFor('notes')) {
-            clearTimeout(kbSearchTimer);
+            kbSearchTimer?.();
             kbSearchTimer = null;
             const signal = kbDocsScope.begin('search', parentSignal);
             try { return await kbLoadDocsRequest(signal); }
@@ -1695,7 +1693,8 @@
             kbCancelSearch();
             if (event?.isComposing) return;
             if (!document.getElementById('kb-search-input')?.value.trim()) return kbSearch();
-            kbSearchTimer = setTimeout(() => {
+            kbSearchTimer = window.GmsPageLifecycle.scopeFor('notes').timeout(() => {
+                kbSearchTimer = null;
                 kbSearch().catch(error => showToast('搜索失败: ' + error.message, 'error'));
             }, 300);
         }

@@ -1,8 +1,15 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from features.kkagent import UniversalAIAnalyzer
 from features.reports import ReportFailureAnalyzer
+
+
+def _completion_session(post):
+    session = Mock()
+    session.post = post
+    session.close = Mock()
+    return session
 
 
 class ProviderRoutingTests(unittest.TestCase):
@@ -128,7 +135,7 @@ class ProviderRoutingTests(unittest.TestCase):
             },
         })
 
-        def call(provider, *_args):
+        def call(provider, *_args, **_kwargs):
             if provider == 'glm_local':
                 return {'success': False, 'error': 'quota exceeded'}
             return {'success': True, 'content': 'fallback response'}
@@ -192,7 +199,7 @@ class ProviderRoutingTests(unittest.TestCase):
             },
         })
 
-        def call(provider, *_args):
+        def call(provider, *_args, **_kwargs):
             if provider == 'glm_local':
                 return {'success': False, 'error': 'quota exceeded'}
             return {
@@ -248,16 +255,17 @@ class ProviderRoutingTests(unittest.TestCase):
             'choices': [{'message': {'content': '总结内容'}}],
         })
 
+        posts = Mock(side_effect=[rejected, accepted])
         with patch(
-            'features.kkagent.http_client.requests.post',
-            side_effect=[rejected, accepted],
-        ) as post:
+            'features.kkagent.http_client.create_http_session',
+            return_value=_completion_session(posts),
+        ):
             result = analyzer.generate('生成周报', preferred_provider='glm_local')
 
         self.assertTrue(result['success'], result)
         self.assertEqual(result['content'], '总结内容')
-        self.assertEqual(post.call_count, 2)
-        retry_payload = post.call_args_list[1].kwargs['json']
+        self.assertEqual(posts.call_count, 2)
+        retry_payload = posts.call_args_list[1].kwargs['json']
         for key in ('disable_thinking', 'skip_reasoning', 'enable_thinking'):
             self.assertNotIn(key, retry_payload)
         self.assertEqual(retry_payload['reasoning_effort'], 'low')
@@ -282,15 +290,16 @@ class ProviderRoutingTests(unittest.TestCase):
             def json(self):
                 return {'error': {'message': 'invalid model'}}
 
+        posts = Mock(return_value=_Response())
         with patch(
-            'features.kkagent.http_client.requests.post',
-            return_value=_Response(),
-        ) as post:
+            'features.kkagent.http_client.create_http_session',
+            return_value=_completion_session(posts),
+        ):
             result = analyzer.generate('hello', preferred_provider='glm_local')
 
         self.assertFalse(result['success'])
         self.assertIn('API错误', result['provider_errors'][0])
-        self.assertEqual(post.call_count, 1)
+        self.assertEqual(posts.call_count, 1)
 
 
 if __name__ == '__main__':

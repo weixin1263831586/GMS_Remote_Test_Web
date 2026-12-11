@@ -14,11 +14,11 @@
     }
 
     function conceal() {
-        if (observer) observer.disconnect();
         observer = null;
         if (!active) return;
-        const {input, button} = active;
+        const {input, button, release} = active;
         active = null;
+        release?.();
         setVisible(input, button, false);
     }
 
@@ -41,8 +41,12 @@
         }
         setVisible(input, button, true);
         active = {input, button};
-        // Observe only the revealed field's ancestor chain. Closing/hiding a
-        // modal or replacing a dynamic prompt must never leave it in plain text.
+        let releaseObserver = null;
+        if (observer) {
+            observer.disconnect();
+            observer = null;
+        }
+        // Observe only the revealed field's ancestor chain.
         observer = new MutationObserver(() => {
             if (!input.isConnected || !input.getClientRects().length
                     || getComputedStyle(input).visibility !== 'visible'
@@ -55,18 +59,20 @@
                 childList: true,
             });
         }
+        active.release = window.GmsResources.observe(observer);
     };
 
-    document.addEventListener('pointerdown', concealOutside, true);
-    document.addEventListener('focusin', concealOutside, true);
-    document.addEventListener('reset', event => {
+    const listen = window.GmsResources.listen;
+    listen(document, 'pointerdown', concealOutside, true);
+    listen(document, 'focusin', concealOutside, true);
+    listen(document, 'reset', event => {
         if (active && event.target.contains(active.input)) conceal();
     }, true);
-    document.addEventListener('submit', event => {
+    listen(document, 'submit', event => {
         if (active && event.target.contains(active.input)) conceal();
     }, true);
-    document.addEventListener('visibilitychange', () => {
+    listen(document, 'visibilitychange', () => {
         if (document.hidden) conceal();
     });
-    window.addEventListener('pagehide', conceal);
+    listen(window, 'pagehide', conceal);
 })();

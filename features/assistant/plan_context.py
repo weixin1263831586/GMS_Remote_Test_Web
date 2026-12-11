@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 from features.devices import device_lock_manager, device_manager
+from foundation.cluster_port import worker_devices, worker_suites
 from foundation.config import config_manager
 
 
@@ -32,9 +33,11 @@ def _select_devices(
     is_remote = workspace.get("scope_mode") == "cluster" and not is_local_worker_id(worker_id)
     workspace_devices = [str(item) for item in workspace.get("device_ids") or []]
     if is_remote:
+        # Resolved on demand: a single-host deployment has no cluster service,
+        # and a local-scope plan must not depend on one being configured.
         from features.cluster import get_cluster_service
 
-        rows = get_cluster_service().repository.list_devices(worker_id)
+        rows = worker_devices(get_cluster_service(), worker_id)
         details = [{
             "device_id": item.get("id") or f"{worker_id}:{item.get('serial', '')}",
             "serial": item.get("serial", ""),
@@ -104,7 +107,7 @@ def _list_suites(workspace_context: dict[str, Any] | None = None) -> list[dict[s
         from features.cluster import get_cluster_service
 
         return [
-            item for item in get_cluster_service().repository.list_suites(worker_id)
+            item for item in worker_suites(get_cluster_service(), worker_id)
             if item.get("available")
         ]
     from features.test_execution import get_available_test_suites, get_default_suites_path

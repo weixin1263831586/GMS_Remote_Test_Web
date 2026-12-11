@@ -110,6 +110,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                     const colors = nodes => nodes.map(node => getComputedStyle(node).color);
                     return {
                         suite: colors(badges),
+                        sharedStatus: badges.every(node => node.classList.contains('ui-status')),
                         reports: colors(cells),
                         reportTypes: cells.map(node => node.textContent),
                         keys: cells.map(node => node.dataset.type),
@@ -120,12 +121,9 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                     renderTestSuiteBrowserList();
                 }
             }""")
+            self.assertTrue(result["sharedStatus"])
             self.assertEqual(result["suite"], result["reports"])
             self.assertEqual(len(set(result["suite"][:5])), 5)
-            self.assertEqual(result["suite"][1:5], [
-                "rgb(137, 183, 255)", "rgb(123, 220, 199)",
-                "rgb(231, 195, 108)", "rgb(230, 165, 212)",
-            ])
             self.assertEqual(result["suite"][5], result["suite"][1])
             self.assertEqual(result["suite"][6:8], [result["suite"][2]] * 2)
             self.assertEqual(result["keys"][5:8], ["cts-v", "gts", "gts"])
@@ -164,6 +162,8 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
         page = self.new_page()
         try:
             self.goto_shell(page)
+            page.evaluate("switchPage('users')")
+            page.locator("#page-users").wait_for(state="visible")
             result = page.evaluate(
                 """
                 async () => {
@@ -244,9 +244,24 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                         actionDisplays: actions.map(
                             action => getComputedStyle(action).display
                         ),
-                        actionColumns: actions.map(
-                            action => getComputedStyle(action).gridTemplateColumns
-                        ),
+                        actionCounts: actions.map(action => action.childElementCount),
+                        actionGeometry: buttons.map(button => {
+                            const rect = button.getBoundingClientRect();
+                            const cell = button.closest('td').getBoundingClientRect();
+                            const style = getComputedStyle(button);
+                            const range = document.createRange();
+                            range.selectNodeContents(button);
+                            return {
+                                width: rect.width,
+                                height: rect.height,
+                                minWidth: parseFloat(style.getPropertyValue('--ui-action-width-short')),
+                                minHeight: parseFloat(style.getPropertyValue('--ui-control-height-dense')),
+                                textRects: range.getClientRects().length,
+                                nowrap: style.whiteSpace === 'nowrap',
+                                fitsCell: rect.left >= cell.left - 1 && rect.right <= cell.right + 1,
+                                fitsText: range.getBoundingClientRect().width <= rect.width,
+                            };
+                        }),
                         buttonLabels: buttons.map(button => button.textContent.trim()),
                         removeDisabled: Array.from(
                             document.querySelectorAll('.user-remove-button')
@@ -256,7 +271,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                         ).map(button => button.title),
                         removeLefts: Array.from(
                             document.querySelectorAll(
-                                '#users-table-body button[data-remove-user]'
+                                '#users-table-body .user-remove-button'
                             )
                         ).map(button => Math.round(
                             button.getBoundingClientRect().left
@@ -282,11 +297,15 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                 """
             )
 
-            self.assertEqual(result["actionDisplays"], ["grid", "grid", "grid"])
-            self.assertEqual(
-                result["actionColumns"],
-                ["44px 44px", "44px 44px", "44px 44px"],
-            )
+            self.assertEqual(result["actionDisplays"], ["flex", "flex", "flex"])
+            self.assertEqual(result["actionCounts"], [2, 1, 1])
+            for geometry in result["actionGeometry"]:
+                self.assertGreaterEqual(geometry["width"], geometry["minWidth"] - 1)
+                self.assertAlmostEqual(geometry["height"], geometry["minHeight"], delta=1)
+                self.assertEqual(geometry["textRects"], 1)
+                self.assertTrue(geometry["nowrap"])
+                self.assertTrue(geometry["fitsCell"])
+                self.assertTrue(geometry["fitsText"])
             self.assertEqual(result["buttonLabels"], ["任务", "移除", "移除", "移除"])
             self.assertEqual(result["removeDisabled"], [True, False, True])
             self.assertIn("正在测试", result["removeTitles"][0])
@@ -1114,7 +1133,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
             # 没有选择 APK 任务时结果容器整体隐藏；此处验证内部面板自身
             # 的选中状态，任务恢复场景另有运行时用例覆盖。
             expect(page.locator("#apk-tab-permissions")).to_have_css(
-                "display", "block"
+                "display", "flex"
             )
             expect(page.locator("#apk-tab-manifest")).to_have_css(
                 "display", "none"

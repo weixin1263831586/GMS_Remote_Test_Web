@@ -1,17 +1,30 @@
 .inventory-stat .page-stat-value { color: var(--text-primary); }
 .inventory-stat small { display: block; color: var(--text-muted);  margin-top: 3px; line-height: 1.2; }
-.inventory-filters { flex: 1 1 680px; flex-wrap: nowrap; }
-.inventory-filters > select { flex: 1 1 112px; min-width: 100px; }
-.inventory-filters .inventory-search { flex: 2 1 190px; min-width:160px; }
-.inventory-selection-count { white-space: nowrap; color: var(--text-secondary);  }
-.inventory-selection-count strong { color: var(--primary-light); font-variant-numeric: tabular-nums; }
+.ui-workspace-toolbar.inventory-toolbar { column-gap: calc(var(--ui-spacing-sm) + var(--ui-spacing-xs)); }
+.inventory-toolbar > .inventory-filters { flex: 0 1 calc(600px + 4 * var(--ui-spacing-sm)); max-width: 100%; }
+.inventory-filters > select, .inventory-group-actions > select { flex: 0 0 120px; width: 120px; min-width: 120px; max-width: 120px; }
+.inventory-toolbar > .inventory-group-actions { margin-inline-start: 0; flex-wrap: nowrap; }
+.inventory-toolbar > .inventory-selection-bar { flex: 1 1 320px; justify-content: flex-end; flex-wrap: nowrap; max-width: 100%; }
+.inventory-selection-bar .inventory-search { flex: 0 1 300px; width: 300px; max-width: 100%; min-width: 0; }
+.inventory-selection-count { flex: none; white-space: nowrap; color: var(--text-secondary); }
+/* Reserve four tabular digits so selecting devices cannot move the toolbar. */
+.inventory-selection-count strong { display: inline-block; min-inline-size: 4ch; text-align: end; color: var(--primary-light); font-variant-numeric: tabular-nums; }
 
-#devices-main-view .devices-table-wrap { min-height: 160px; }
-#devices-main-view .device-management-table { min-width: 1264px; table-layout: fixed; }
+#devices-main-view .devices-table-wrap { min-height: 160px; container-type: inline-size; }
+/* Keep safe minimum column widths, then grow to the approved desktop layout.
+ * Beyond that layout only the unsized action column receives extra space.
+ * The same budget accounts for the optional fourth (release) action. */
+#devices-main-view .device-management-table {
+    --inventory-action-width: calc(3 * var(--ui-action-width-icon) + 2 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+    --inventory-fixed-minimum: 1190px;
+    --inventory-column-growth: clamp(0px, calc((100cqw - var(--inventory-fixed-minimum) - var(--inventory-action-width)) / 250), 1px);
+    min-width: calc(var(--inventory-fixed-minimum) + var(--inventory-action-width));
+}
+#devices-main-view .device-management-table:has(.device-release-action) { --inventory-action-width: calc(4 * var(--ui-action-width-icon) + 3 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px); }
 #devices-main-view .device-management-table th { position: sticky; top: 0; z-index: 1;  white-space: nowrap;  }
 #devices-main-view .device-management-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#devices-main-view .device-management-table tbody tr[data-device-id]:hover { background: var(--light-bg); }
-#devices-main-view .device-management-table tbody tr.is-selected { background: color-mix(in srgb, var(--primary-color) 8%, var(--card-bg)); }
+#devices-main-view .device-management-table tbody tr[data-device-id]:hover { background: var(--ui-row-hover-bg); }
+#devices-main-view .device-management-table tbody tr.is-selected { background: var(--ui-row-selected-bg); }
 #devices-main-view .device-management-table .ui-stack { flex-direction: row; align-items: center; gap: 8px; }
 #devices-main-view .device-management-table .ui-stack > * { min-width: 0; max-width: 100%; }
 #devices-main-view .device-management-table .ui-status { flex: none; gap: 4px; padding: 3px 6px; }
@@ -19,22 +32,15 @@
 .inventory-device { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .inventory-device > .ui-icon { flex: none; width: 16px; height: 18px; color: var(--text-secondary); }
 .inventory-device > .ui-stack { min-width: 0; flex: 1; }
-.inventory-select-cell { text-align: center !important; }
-#devices-main-view input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--primary-color); cursor: pointer; }
-#devices-main-view .device-row-actions .btn-xxs { flex: none; width: auto; min-height: var(--ui-control-height-dense); max-height: none;  }
-#devices-main-view .device-row-actions .btn-xxs:disabled { opacity: .45; cursor: not-allowed; }
-#devices-main-view .device-group-header { padding: 0; min-height: var(--ui-control-height-dense); }
+#devices-main-view .device-management-table :is(th, td).inventory-select-cell { text-align: center; }
+#devices-main-view .device-group-header { padding: 0; min-height: var(--ui-compact-heading-height); }
 .inventory-footer > label { display: flex; align-items: center; gap: var(--ui-spacing-xs); margin-left: auto; }
 .inventory-footer select { width: 75px;  }
-@media (max-width: 1200px) {
-    .inventory-filters { flex-wrap: wrap; }
-}
 @media (max-width: 760px) {
     #devices-main-view .page-stat-row { overflow-x: auto; }
     #devices-main-view .inventory-stat { min-width: 165px; }
-    .inventory-filters { flex-basis: 100%; }
-    .inventory-filters > select { flex-basis: 130px; }
-    .inventory-selection-bar { flex: 1 1 auto; }
+    .inventory-toolbar > .inventory-filters { flex-basis: 100%; }
+    .inventory-toolbar > .inventory-selection-bar { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; }
     .inventory-footer > label { margin-left: 0; }
 }
 

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import pytest
-from fastapi import HTTPException
 
 from features.cluster.jobs.execution_spec import (
     build_argv_from_spec,
     canonicalize_execution_spec,
 )
+from foundation.error_model import ApiError
 
 
 def _spec(**updates):
@@ -38,12 +38,12 @@ def _spec(**updates):
     ],
 )
 def test_invalid_execution_spec_combinations_are_rejected(updates, message):
-    with pytest.raises(HTTPException, match=message):
+    with pytest.raises(ApiError, match=message):
         build_argv_from_spec(_spec(**updates))
 
 
 def test_execution_spec_test_type_must_match_suite_family():
-    with pytest.raises(HTTPException, match="incompatible with VTS"):
+    with pytest.raises(ApiError, match="incompatible with VTS"):
         canonicalize_execution_spec(
             _spec(),
             suite_path="/srv/GMS-Suite/android-vts/tools",

@@ -11,8 +11,8 @@
     const params = new URLSearchParams(location.search);
     // A hard refresh starts from the first tab; a plain reload restores the
     // last one. An issue/query deep link always opens the issue list.
-    initial = window.gmsForceFirstTab ? 'department'
-      : (params.get('tab') || window.gmsPrivateSessionStorage.getItem('redmineLastTab') || 'stats');
+    const saved = window.GmsPageRefresh.tabs.read('redmineLastTab', names[0]);
+    initial = params.get('tab') || saved || 'stats';
     if (!names.includes(initial)) initial = 'stats';
     if (params.get('issue') || params.get('q')) initial = 'issues';
   } catch (_error) { /* storage unavailable: fall back to the default tab */ }

@@ -212,12 +212,22 @@ def clear_session_anchor(session: dict[str, Any]) -> None:
         _logger.warning("清理 Agent 会话恢复锚点失败", exc_info=True)
 
 
-def finish_run_state(session: dict[str, Any], status: str) -> None:
+def finish_run_state(
+    session: dict[str, Any], status: str, *, monitor_token: str | None = None,
+) -> None:
     """Finish a run and clear its recovery anchor together.
 
-    Monitors must first check monitor_run_is_current() so an old run cannot
-    clear the state or anchor belonging to its replacement.
+    A run that carries a monitor token can be finished only by presenting
+    that token. Omitting the token cannot clear a replacement registered
+    after the caller looked. A legacy run with no token can still be closed
+    by the caller that owns it.
     """
+    bound = (session.get("active_run") or {}).get("monitor_token")
+    if bound:
+        if monitor_token != bound:
+            return
+    elif monitor_token is not None and not monitor_run_is_current(session, monitor_token):
+        return
     # A recovered monitor is transient. Final status belongs to the real task.
     if session.get("active_run"):
         from .session_log import active_monitor_step, clear_monitor_recovery, update_step

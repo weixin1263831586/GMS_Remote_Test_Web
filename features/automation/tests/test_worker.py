@@ -12,6 +12,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
+from features.automation.tests.run_seed import seed_run
+
 
 def _iso(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -72,6 +74,7 @@ def _make_build_job(store, *, job_id, status, started_at, created_at=None):
         "source_type": "test",
         "source_key": f"key:{job_id}",
         "owner": "tester",
+        "actor_id": "actor-a",
         "automation_run_id": "",
         "status": status,
         "remote_session": "",
@@ -114,7 +117,7 @@ class StaleSweepTests(unittest.TestCase):
                 profile_id="p", artifact_path="/tmp/x", devices=["S1"],
                 test_plan={"test_type": "CTS"},
             ).to_run_dict("r_old"))
-            # update_run forces updated_at=now, so backdate via raw SQL.
+            # seed_run forces updated_at=now, so backdate via raw SQL.
             with auto_store._connect() as conn:
                 conn.execute(
                     "UPDATE automation_runs SET updated_at = ? WHERE id = ?",
@@ -138,6 +141,41 @@ class StaleSweepTests(unittest.TestCase):
             real_orchestrator.cancel_run.assert_called_once_with(
                 "r_old", reason="stale before worker start", cleanup=True
             )
+
+    def test_sweep_closes_a_claimed_build_with_its_fence_and_cancels_queued(self):
+        from features.automation.worker import stale_sweep_once
+        from features.build import JOB_CANCELLED, JOB_FAILED, BuildStore
+
+        cfg = {
+            "stale_build_seconds": 7200,
+            "stale_run_seconds": 86400,
+            "executor": "stub",
+        }
+        long_ago = _iso(datetime.now(timezone.utc) - timedelta(hours=25))
+        with TemporaryDirectory() as tmp:
+            build_store = BuildStore(Path(tmp) / "build.sqlite3")
+            _make_build_job(build_store, job_id="claimed", status="queued", started_at=long_ago)
+            _make_build_job(build_store, job_id="queued", status="queued", started_at=long_ago)
+            claimed = build_store.claim_queued_job(
+                "claimed", server_id="srv", max_concurrent=2,
+            )
+            self.assertIsNotNone(claimed)
+            with build_store._connect() as conn:
+                conn.execute(
+                    "UPDATE build_jobs SET started_at = ? WHERE id = ?",
+                    (long_ago, "claimed"),
+                )
+            from features.automation.repository import AutomationStore
+
+            auto_store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            result = stale_sweep_once(
+                cfg,
+                automation_service=_FakeAutomationService(auto_store),
+                build_service=_FakeBuildService(build_store),
+            )
+            self.assertEqual(build_store.get_job("claimed")["status"], JOB_FAILED)
+            self.assertEqual(build_store.get_job("queued")["status"], JOB_CANCELLED)
+            self.assertEqual(result["builds_marked"], 2)
 
 
 class PollRunningBuildsTests(unittest.TestCase):
@@ -177,7 +215,7 @@ class WaitingDeviceTimeoutTests(unittest.TestCase):
                 profile_id="p", artifact_path="/tmp/x", devices=["S1"],
                 test_plan={"test_type": "CTS"},
             ).to_run_dict("r_old"))
-            store.update_run("r_old", status=RUN_STATUS_WAITING_DEVICE)
+            seed_run(store, "r_old", status=RUN_STATUS_WAITING_DEVICE)
             with store._connect() as conn:
                 conn.execute(
                     "UPDATE automation_runs SET updated_at = ? WHERE id = ?",
@@ -188,7 +226,7 @@ class WaitingDeviceTimeoutTests(unittest.TestCase):
                 profile_id="p", artifact_path="/tmp/x", devices=["S2"],
                 test_plan={"test_type": "CTS"},
             ).to_run_dict("r_new"))
-            store.update_run("r_new", status=RUN_STATUS_WAITING_DEVICE)
+            seed_run(store, "r_new", status=RUN_STATUS_WAITING_DEVICE)
 
             svc = _FakeAutomationService(store)
             cancelled = sweep_waiting_device_timeouts(cfg, automation_service=svc)
@@ -231,7 +269,7 @@ class ActiveStageTimeoutTests(unittest.TestCase):
                 ("r_test_new", RUN_STATUS_TEST_RUNNING),
             ):
                 store.create_run(request.to_run_dict(run_id))
-                store.update_run(run_id, status=stage, current_stage=stage)
+                seed_run(store, run_id, status=stage, current_stage=stage)
                 event = store.append_event(run_id, stage, "info", "entered stage")
                 if run_id.endswith("_old"):
                     with store._connect() as conn:
@@ -241,7 +279,7 @@ class ActiveStageTimeoutTests(unittest.TestCase):
                         )
                     # Polling refreshes updated_at; timeout must still use the
                     # first stage event instead of this recent heartbeat.
-                    store.update_run(run_id, current_stage=stage)
+                    seed_run(store, run_id, current_stage=stage)
 
             service = _FakeAutomationService(store)
             counts = sweep_active_stage_timeouts(cfg, automation_service=service)

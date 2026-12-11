@@ -15,6 +15,12 @@ from starlette.websockets import WebSocketDisconnect
 
 from features.system.host.ssh import ssh_manager
 from features.system.state import global_state
+from foundation import cluster_port
+from foundation.cluster_port import (
+    remember_seen_device,
+    worker_devices,
+    worker_record,
+)
 from foundation.config import config_manager
 from foundation.networking import is_local_host
 from foundation.processes import run_checked_command
@@ -24,7 +30,12 @@ from foundation.ssh_connection import (
     open_ssh_terminal,
 )
 
-from .output import LocalPtyChannel, close_terminal_session_resources, start_terminal_output_pump
+from .output import (
+    LocalPtyChannel,
+    close_terminal_session_resources,
+    release_recorded_terminal_claim,
+    start_terminal_output_pump,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -49,16 +60,15 @@ def resolve_authorized_terminal_target(
         raise ValueError("不支持的终端模式")
 
     config = config_manager.load_config()
-    from foundation.cluster_port import get_cluster_service
 
-    cluster = get_cluster_service()
+    cluster = cluster_port.get_cluster_service()
     requested_worker = str(worker_id or "").strip() or cluster.config.local_worker_id
     if requested_worker == cluster.config.local_worker_id:
         host = config_manager.get_ubuntu_host(config) or "localhost"
         user = config_manager.get_ubuntu_user(config)
         password = str(config.get("ubuntu_pswd") or "")
     else:
-        worker = cluster.repository.get_worker(requested_worker)
+        worker = worker_record(cluster, requested_worker)
         if not worker or worker.get("status") not in {"online", "busy", "draining"}:
             raise ValueError("所选 Worker 不在线")
         host = str(worker.get("address") or worker.get("hostname") or "").strip()
@@ -76,7 +86,7 @@ def resolve_authorized_terminal_target(
             raise ValueError("缺少设备序列号")
         device_rows = {
             str(item.get("id") or ""): item
-            for item in cluster.repository.list_devices(requested_worker)
+            for item in worker_devices(cluster, requested_worker)
         }
         composite_id = (
             normalized_serial
@@ -121,7 +131,7 @@ def resolve_authorized_terminal_target(
         if inventory_row is None:
             # 实时探测命中说明设备确实挂在这台 Worker 上，只是库存还没
             # 随心跳/盘点刷新；回填一行让后续连接走快路径。
-            cluster.repository.upsert_seen_device(requested_worker, normalized_serial)
+            remember_seen_device(cluster, requested_worker, normalized_serial)
         normalized_serial = composite_id.split(":", 1)[1]
 
     return requested_worker, host, user, password, normalized_serial
@@ -196,10 +206,16 @@ def close_websocket_terminal(websocket: WebSocket) -> None:
     claim_source_id = str(
         getattr(websocket.state, "terminal_claim_source_id", "") or ""
     )
-    if claim_registry is not None and claim_source_id:
-        claim_registry.release(claim_source_id, status="released")
+    release_recorded_terminal_claim(
+        claim_registry,
+        claim_source_id,
+        device_key=str(getattr(websocket.state, "terminal_claim_device_key", "") or ""),
+        lease_id=str(getattr(websocket.state, "terminal_claim_id", "") or ""),
+        generation=getattr(websocket.state, "terminal_claim_generation", None),
+    )
     websocket.state.terminal_claim_registry = None
     websocket.state.terminal_claim_source_id = ""
+    websocket.state.terminal_claim_device_key = ""
     websocket.state.terminal_claim_id = ""
     websocket.state.terminal_claim_generation = 0
     websocket.state.terminal_connection_id = ""
@@ -426,6 +442,7 @@ async def handle_adb_shell_connect(
 
 
 async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: dict):
+    cluster = cluster_port.get_cluster_service()
     try:
         principal = getattr(websocket.state, "current_user", None)
         owner_id = principal.resource_owner_id if principal else client_id
@@ -452,9 +469,9 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
         websocket.state.terminal_connection_id = session_id
 
         if mode == 'adb':
-            from foundation.cluster_port import get_cluster_service
+            from foundation.cluster_port import device_claims
 
-            claim_registry = get_cluster_service().repository.claims
+            claim_registry = device_claims(cluster)
             device_key = f"{worker_id}:{serial_no}"
             claim_source_id = f"terminal:{session_id}"
             acquired, records = claim_registry.acquire(
@@ -482,6 +499,7 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
             claim = records[0]
             websocket.state.terminal_claim_registry = claim_registry
             websocket.state.terminal_claim_source_id = claim_source_id
+            websocket.state.terminal_claim_device_key = claim['device_key']
             websocket.state.terminal_claim_id = claim['id']
             websocket.state.terminal_claim_generation = claim['generation']
             adb_config = dict(config)
@@ -640,6 +658,19 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
         await websocket.send_json({'type': 'terminal_error', 'error': '连接失败，请检查主机网络与凭据'})
 
 
+async def _device_claim_allows_input(session_info: dict[str, Any]) -> bool:
+    """Return whether this device terminal still holds its lease.
+
+    Each key rechecks the active claim. The lookup runs off the event loop
+    because ``active_claim`` opens a write connection and expires rows.
+    """
+    registry = session_info.get("claim_registry")
+    device_key = str(session_info.get("device_key") or "")
+    if registry is None or not device_key:
+        return True
+    return await asyncio.to_thread(_terminal_device_claim_valid, session_info)
+
+
 async def handle_terminal_input(client_id: str, websocket: WebSocket, data: dict):
     session_id = terminal_connection_id(websocket)
     supplied_id = str(data.get('connection_id') or '')
@@ -655,7 +686,7 @@ async def handle_terminal_input(client_id: str, websocket: WebSocket, data: dict
         session_info = global_state.terminal_ssh_sessions.get(session_id)
     if session_info is None:
         return
-    if not _terminal_device_claim_valid(session_info):
+    if not await _device_claim_allows_input(session_info):
         with global_state.terminal_lock:
             if global_state.terminal_ssh_sessions.get(session_id) is session_info:
                 del global_state.terminal_ssh_sessions[session_id]

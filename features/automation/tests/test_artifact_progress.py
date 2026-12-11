@@ -74,10 +74,15 @@ def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(downl
     def resolve(run, *, on_progress):
         on_progress(counters(0))
         if lose_claim:
-            store.release_claim(run["id"], orchestrator.claim_owner)
+            claim = run["lease_owner"]
+            assert claim and claim != orchestrator.claim_owner
+            store.release_claim(run["id"], claim)
             assert store.claim_run(run["id"], "other-scheduler")
         else:
-            store.update_run_if_status(run["id"], "artifact_fetching", status="cancelled")
+            store.update_run_if_status(
+                run["id"], "artifact_fetching", expected_lease_owner=run["lease_owner"],
+                status="cancelled",
+            )
         with pytest.raises(RuntimeError, match="cancelled or claim lost"):
             on_progress(counters(done))
         return {"success": False, "error": "cancelled or claim lost"}

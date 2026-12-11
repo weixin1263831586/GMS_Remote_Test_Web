@@ -35,7 +35,7 @@
     window.xtermLoaded = false;
 
         // ==================== 多主机终端工作区 ====================
-        const terminalWorkspace = {layout:'single', panes:[], instances:new Map(), mountingPanes:new Map(), paneGenerations:new Map(), maximized:null, generation:0, clusterState:null, pendingAdbTarget:null};
+        const terminalWorkspace = {layout:'single', panes:[], instances:new Map(), mountingPanes:new Map(), paneGenerations:new Map(), maximized:null, generation:0, clusterState:null};
 
         function refreshTerminalWorkspaceHostSelectors() {
             terminalWorkspace.panes.forEach((pane, index) => {
@@ -48,6 +48,11 @@
                     terminalWorkspace.panes,
                     index
                 );
+                const name = select.parentElement.querySelector('.host-terminal-single-name');
+                if (name) {
+                    name.textContent = desktopHosts.find(host => host.id === pane.hostId)?.name || '请选择主机';
+                    name.title = name.textContent;
+                }
             });
         }
         function snapshotTerminalClusterState() {
@@ -92,12 +97,12 @@
         function saveTerminalWorkspace() {
             if(hostWorkspaceClusterEnabled)terminalWorkspace.clusterState=snapshotTerminalClusterState();
             const stateToSave=terminalWorkspace.clusterState||snapshotTerminalClusterState();
-            window.gmsWritePrivateStorage('gms_terminal_workspace',JSON.stringify({layout:stateToSave.layout,panes:stateToSave.panes}));
+            window.GmsPageRefresh.tabs.writeState('gms_terminal_workspace', {layout:stateToSave.layout,panes:stateToSave.panes});
         }
         function initializeTerminalWorkspaceState() {
             if (window.terminalWorkspaceInitialized) return;
             try {
-                const saved=JSON.parse(window.gmsReadPrivateStorage('gms_terminal_workspace')||'{}');
+                const saved=window.GmsPageRefresh.tabs.readState('gms_terminal_workspace', {reset: {layout: 'single'}});
                 if(HOST_WORKSPACE_COUNTS[saved.layout])terminalWorkspace.layout=saved.layout;
                 if(Array.isArray(saved.panes))terminalWorkspace.panes=saved.panes;
             } catch(_) {}
@@ -131,10 +136,11 @@
             renderTerminalWorkspace();
         }
         function disposeTerminalWorkspaceInstance(index) {
+            GmsHostWorkspace.invalidatePane(terminalWorkspace, index);
             const instance=terminalWorkspace.instances.get(index);if(!instance)return;
-            instance.disposed=true;clearTerminalWorkspaceStartupTimer(instance);instance.resizeObserver?.disconnect();
-            if(instance.socket){instance.socket.onclose=null;instance.socket.close();}
-            if(instance.terminal){const oldTerminal=instance.terminal;setTimeout(()=>{try{oldTerminal.dispose();}catch(_){}},50);}
+            instance.disposed=true;clearTerminalWorkspaceStartupTimer(instance);
+            instance.scope?.dispose();
+            if(instance.terminal){const oldTerminal=instance.terminal;window.GmsResources.timeout(()=>{try{oldTerminal.dispose();}catch(_){}},50);}
             terminalWorkspace.instances.delete(index);
         }
         function disposeTerminalWorkspace() {
@@ -142,6 +148,7 @@
             [...terminalWorkspace.instances.keys()].forEach(disposeTerminalWorkspaceInstance);
             terminalWorkspace.mountingPanes.clear();
             terminalWorkspace.paneGenerations.clear();
+            GmsHostWorkspace.resetMarkup('terminal-workspace-grid', terminalWorkspace);
         }
         // Compact terminal states share the desktop pane's one-row hierarchy.
         // Keep connection actions explicit so delegated controls remain auditable.
@@ -158,7 +165,7 @@
             };
             const view = variants[kind] || variants.connecting;
             const action = view.button
-                ? `<button type="button" class="btn-xs host-terminal-connect-button host-pane-connect-button" data-click="refreshTerminalWorkspacePane" data-a0="${index}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#link"></use></svg>${view.button}</button>`
+                ? `<button type="button" class="btn-xs btn-primary host-terminal-connect-button host-pane-connect-button" data-busy-size="long" data-click="refreshTerminalWorkspacePane" data-a0="${index}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#link"></use></svg>${view.button}</button>`
                 : '';
             return `<div class="host-workspace-empty host-pane-placeholder host-terminal-placeholder host-terminal-placeholder-${kind}${['connecting', 'adb'].includes(kind) ? ' host-pane-placeholder-busy' : ''}">
                 <div class="host-terminal-placeholder-content host-pane-placeholder-content">
@@ -170,69 +177,7 @@
             </div>`;
         }
 
-        function renderTerminalWorkspace() {
-            const grid=document.getElementById('terminal-workspace-grid'); if(!grid)return;
-            normalizeTerminalWorkspace(); saveTerminalWorkspace();
-            // Keep existing terminal sessions alive when the layout hasn't
-            // changed. Matches renderHostWorkspace: switching away no longer
-            // disposes instances, so revisiting should reuse them.
-            const signature=terminalWorkspaceRenderSignature();
-            if(terminalWorkspace.renderedSignature===signature && grid.children.length) {
-                // A hidden-page mount stops after xterm finishes loading. On
-                // return, resume panes that never produced a live instance;
-                // refreshTerminalWorkspacePane invalidates any older pending
-                // mount so duplicate WebSockets cannot be created.
-                if(currentPage==='terminal') terminalWorkspace.panes.forEach((pane,index)=>{
-                    const status=document.getElementById(`terminal-workspace-status-${index}`)?.textContent;
-                    if(!terminalWorkspace.instances.has(index)&&!terminalWorkspace.mountingPanes.has(index)&&(status==='准备中'||status==='正在加载终端…')) {
-                        refreshTerminalWorkspacePane(index);
-                    }
-                });
-                setHostWorkspaceSurfaceReady('terminal',true);
-                return;
-            }
-            // Workspace-context/host-directory updates may legitimately alter
-            // only the host metadata while an ADB session is opening. A full
-            // render would dispose the live WebSocket before terminal_connect
-            // is sent. Keep the mounted one-shot ADB target alive when its
-            // device identity is unchanged; a real device/layout change still
-            // takes the normal teardown path below.
-            const activeAdbInstance = terminalWorkspace.instances.get(0);
-            const activeAdbPane = terminalWorkspace.panes[0];
-            const pendingAdb = terminalWorkspace.pendingAdbTarget;
-            if (grid.children.length && terminalWorkspace.layout === 'single'
-                    && pendingAdb?.serialNo === activeAdbPane?.serialNo
-                    && pendingAdb?.workerId === activeAdbPane?.workerId
-                    && (!activeAdbInstance || (
-                        activeAdbInstance.mode === 'adb'
-                        && activeAdbInstance.serialNo === pendingAdb.serialNo
-                        && activeAdbInstance.workerId === pendingAdb.workerId
-                    ) || terminalWorkspace.mountingPanes.has(0))
-                    && activeAdbPane?.mode === 'adb') {
-                // xterm loading happens before the instance is registered.
-                // Keep the already-mounted ADB DOM/socket lifecycle intact
-                // during that gap as well.
-                terminalWorkspace.renderedSignature=signature;
-                refreshTerminalWorkspaceHostSelectors();
-                setHostWorkspaceSurfaceReady('terminal',true);
-                return;
-            }
-            if (grid.children.length && terminalWorkspace.layout === 'single'
-                    && activeAdbInstance?.mode === 'adb'
-                    && !activeAdbInstance.disposed
-                    && activeAdbPane?.mode === 'adb'
-                    && activeAdbPane.serialNo === activeAdbInstance.serialNo
-                    && activeAdbPane.workerId === activeAdbInstance.workerId) {
-                terminalWorkspace.renderedSignature=signature;
-                refreshTerminalWorkspaceHostSelectors();
-                setHostWorkspaceSurfaceReady('terminal',true);
-                return;
-            }
-            terminalWorkspace.renderedSignature=signature;
-            disposeTerminalWorkspace();
-            grid.className=`host-workspace-grid layout-${terminalWorkspace.layout}${terminalWorkspace.maximized!==null?' pane-maximized':''}`;
-            document.querySelectorAll('[data-terminal-layout]').forEach(b=>b.classList.toggle('active',b.dataset.terminalLayout===terminalWorkspace.layout));
-            grid.innerHTML=terminalWorkspace.panes.map((p,i)=>{
+        function terminalWorkspacePaneMarkup(p,i) {
                 const host=desktopHosts.find(item=>item.id===p.hostId);
                 const hostName=host?.name||'请选择主机';
                 return `<section class="host-workspace-pane ui-workspace-panel${terminalWorkspace.maximized===i?' maximized':''}" data-terminal-pane="${i}" aria-label="终端 ${i+1}">
@@ -244,29 +189,54 @@
                         </div>
                         <span class="host-workspace-pane-status host-terminal-status host-pane-status" id="terminal-workspace-status-${i}" role="status" aria-live="polite" title="终端连接状态">准备中</span>
                         <div class="host-terminal-pane-actions host-pane-actions">
-                            <button data-terminal-pane-host-mode class="btn-xs host-terminal-return-button" type="button" data-click="restoreHostTerminalWorkspacePane" data-a0="${i}" title="关闭当前 ADB Shell，返回这台主机的 SSH 终端" style="${p.mode==='adb'?'':'display:none'}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#back"></use></svg>主机终端</button>
+                            <button data-terminal-pane-host-mode class="btn-xs host-terminal-return-button" data-busy-size="icon" type="button" data-click="restoreHostTerminalWorkspacePane" data-a0="${i}" title="关闭当前 ADB Shell，返回这台主机的 SSH 终端" style="${p.mode==='adb'?'':'display:none'}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#back"></use></svg>主机终端</button>
                             <button class="btn-xs host-workspace-refresh-btn host-terminal-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="refreshTerminalWorkspacePane" data-a0="${i}" title="重新连接终端" aria-label="重新连接终端 ${i+1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#refresh"></use></svg></button>
                             <button class="btn-xs host-terminal-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" data-multi-host-control type="button" data-click="maximizeTerminalWorkspacePane" data-a0="${i}" title="${terminalWorkspace.maximized===i?'恢复多屏布局':'聚焦当前终端'}" aria-label="${terminalWorkspace.maximized===i?'恢复多屏布局':'聚焦终端 '+(i+1)}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#layout"></use></svg></button>
                         </div>
                     </div>
                     <div class="host-workspace-pane-body" id="terminal-workspace-body-${i}">${hostTerminalEmptyView(i,p.mode==='adb'?'adb':'connecting')}</div>
                 </section>`;
-            }).join('');
-            const singleHostModeButton=document.getElementById('terminal-workspace-host-mode-btn');
-            if(singleHostModeButton)singleHostModeButton.style.display=terminalWorkspace.panes[0]?.mode==='adb'?'':'none';
-            const generation=terminalWorkspace.generation;
-            const autoMountIndex=terminalWorkspace.maximized??0;
-            terminalWorkspace.panes.forEach((p,i)=>{
-                const host=desktopHosts.find(item=>item.id===p.hostId);
-                if(i!==autoMountIndex&&host&&!host.offline){
-                    const body=document.getElementById(`terminal-workspace-body-${i}`);
-                    if(body)body.innerHTML=hostTerminalEmptyView(i,'on_demand');
-                    terminalWorkspaceStatus(i,'按需连接');
-                    return;
-                }
-                mountTerminalWorkspacePane(i,p,generation);
+        }
+
+        function terminalWorkspacePaneKey(pane) {
+            const host = desktopHosts.find(item => item.id === pane.hostId);
+            // ADB identity is Worker + SN, independent of transient host aliases.
+            if (pane.mode === 'adb') return JSON.stringify(['adb', pane.workerId, pane.serialNo]);
+            return JSON.stringify(['ssh', pane.hostId, host?.worker_id || '']);
+        }
+
+        function renderTerminalWorkspace(connectIndex = null) {
+            normalizeTerminalWorkspace();
+            GmsHostWorkspace.reconcile({
+                page: 'terminal', gridId: 'terminal-workspace-grid', tabsId: 'terminal-layout-tabs',
+                paneAttribute: 'data-terminal-pane', state: terminalWorkspace, focusLabel: '终端',
+                keyFor: terminalWorkspacePaneKey, markup: terminalWorkspacePaneMarkup,
+                dispose: disposeTerminalWorkspaceInstance, refreshSelectors: refreshTerminalWorkspaceHostSelectors,
+                save: saveTerminalWorkspace,
+                syncPane({pane, index, section}) {
+                    const canMount = !terminalWorkspace.instances.has(index)
+                        && !terminalWorkspace.mountingPanes.has(index);
+                    if (!canMount) return;
+                    const status = section.querySelector('.host-workspace-pane-status').textContent;
+                    const host = desktopHosts.find(item => item.id === pane.hostId);
+                    const autoConnect = index === (terminalWorkspace.maximized ?? 0) || index === connectIndex;
+                    const interruptedMount = /正在加载终端|正在打开 ADB Shell|正在刷新/.test(status);
+                    if (!autoConnect && !interruptedMount && host && !host.offline && status === '准备中') {
+                        section.querySelector('.host-workspace-pane-body').innerHTML = hostTerminalEmptyView(index, 'on_demand');
+                        terminalWorkspaceStatus(index, '按需连接');
+                        return;
+                    }
+                    if (currentPage !== 'terminal') return;
+                    if (status === '准备中' || interruptedMount || (autoConnect && status === '按需连接')) {
+                        mountTerminalWorkspacePane(index, pane, terminalWorkspace.generation);
+                    }
+                },
+                afterRender() {
+                    const button = document.getElementById('terminal-workspace-host-mode-btn');
+                    if (button) button.style.display = terminalWorkspace.panes[0]?.mode === 'adb' ? '' : 'none';
+                    terminalWorkspace.instances.forEach(resizeTerminalWorkspace);
+                },
             });
-            setHostWorkspaceSurfaceReady('terminal',true);
         }
         function terminalWorkspaceStatus(i,text,ok=false){
             const color=ok?'var(--success-color)':'var(--text-secondary)';
@@ -343,17 +313,25 @@
                 }
             }
             const el=document.createElement('div');el.className='host-workspace-terminal ui-terminal-content';body.replaceChildren(el);
-            const term=new Terminal({cursorBlink:true,fontSize:13,fontFamily:getComputedStyle(document.documentElement).getPropertyValue('--ui-type-font-terminal').trim(),theme:createTerminalTheme(),scrollback:2000,termName:'xterm-256color'});
-            const mount = document.createElement('div');
-            mount.className = 'ui-terminal-mount';
-            el.appendChild(mount);
-            const fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(mount);fit.fit();
+            let initialized;
+            try {
+                initialized = window.GmsTerminalRuntime.create(el, {
+                    cursorBlink: true, theme: createTerminalTheme(),
+                    scrollback: 2000, termName: 'xterm-256color',
+                });
+            } catch (error) {
+                console.error('[Terminal workspace] Terminal initialization failed:', error);
+                body.innerHTML = hostTerminalEmptyView(index, 'error');
+                terminalWorkspaceStatus(index, '加载失败');
+                return;
+            }
+            const {terminal: term, fitAddon: fit} = initialized;
             const workerId=pane.workerId||host.worker_id||(host.id==='default'?workspaceLocalWorkerId():'');
             const instance={type:'terminal',mode:terminalMode,paneIndex:index,hostId:host.id,workerId,serialNo,terminal:term,fit,socket:null,resizeObserver:null,disposed:false,initialData:'',shellReady:false,startupFailed:false,startupFailureStatus:'',startupTimer:null,lastResizeCols:0,lastResizeRows:0};terminalWorkspace.instances.set(index,instance);
             const parts=String(host.connection||'').split('@'),user=parts.shift()||'',address=parts.join('@');
             el.addEventListener('dragover', event => {
                 event.preventDefault();
-                el.style.outline = '2px dashed var(--primary-color)';
+                el.style.outline = '2px solid var(--primary-color)';
             });
             el.addEventListener('dragleave', () => { el.style.outline = ''; });
             el.addEventListener('drop', async event => {
@@ -379,7 +357,11 @@
                     }
                 }
             });
-            const protocol=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(`${protocol}//${location.host}/api/system/websocket/terminal_workspace_${index}_${Date.now()}_${Math.random().toString(36).slice(2)}`);instance.socket=socket;
+            const protocol=location.protocol==='https:'?'wss:':'ws:',socket=window.gmsCreateSocket(`${protocol}//${location.host}/api/system/websocket/terminal_workspace_${index}_${Date.now()}_${Math.random().toString(36).slice(2)}`);instance.socket=socket;
+            const instanceScope=window.GmsResources.scope('terminal-pane:'+index);
+            instance.scope=instanceScope;
+            instanceScope.socket(socket);
+            instanceScope.onDispose(()=>{if(socket.onclose)socket.onclose=null;});
             // ADB 启动时宿主 Shell 会依次回显 clear 和 adb shell 命令。
             // 状态栏已经提供连接反馈，终端画布等设备提示符就绪后再一次性显示，
             // 避免“加载文字 -> 清屏 -> 宿主输出 -> 再清屏”的闪烁。
@@ -394,12 +376,12 @@
             el.addEventListener('paste',event=>{if(Date.now()<suppressPasteUntil){event.preventDefault();event.stopPropagation();return;}const text=event.clipboardData?.getData('text/plain');if(text){event.preventDefault();event.stopPropagation();pasteText(text);term.focus();}},true);
             el.addEventListener('contextmenu',event=>{if(navigator.clipboard?.readText){event.preventDefault();event.stopPropagation();pasteClipboard();}});
             socket.onopen=()=>{if(!instance.disposed)socket.send(JSON.stringify({type:'terminal_connect',mode:terminalMode,worker_id:workerId,...(terminalMode==='adb'?{serial_no:serialNo}:{})}));};
-            socket.onmessage=e=>{if(instance.disposed)return;try{const m=JSON.parse(e.data);if(m.type==='terminal_data')writeTerminalWorkspaceData(instance,m.data||'');else if(m.type==='terminal_connected'){if(terminalMode==='adb'){terminalWorkspaceStatus(index,'正在进入 ADB Shell…');clearTerminalWorkspaceStartupTimer(instance);if(!instance.shellReady)instance.startupTimer=setTimeout(()=>failTerminalWorkspaceStartup(instance,'ADB Shell 启动超时'),15000);}else{terminalWorkspaceStatus(index,`${user}@${address}`,true);}setTimeout(()=>resizeTerminalWorkspace(instance),0);}else if(m.type==='terminal_error'||m.type==='error'){clearTerminalWorkspaceStartupTimer(instance);const error=m.error||m.message||'连接失败';if(terminalMode==='adb'&&!m.elevation_required&&!m.credential_required){failTerminalWorkspaceStartup(instance,'ADB Shell 连接失败',error);return;}term.writeln(`\r\n\x1b[31m${error}\x1b[0m`);if(m.elevation_required){terminalWorkspaceStatus(index,'等待管理员认证');recoverTerminalElevation(instance,'重新连接主机终端',()=>refreshTerminalWorkspacePane(index));}else if(m.credential_required&&m.device_host&&typeof showDevicePasswordModal==='function'){terminalWorkspaceStatus(index,'等待 SSH 凭据');showDevicePasswordModal(m.device_host,'terminal',()=>refreshTerminalWorkspacePane(index));}else{terminalWorkspaceStatus(index,'连接失败');}}}catch(_){}};
+            socket.onmessage=e=>{if(instance.disposed)return;try{const m=JSON.parse(e.data);if(m.type==='terminal_data')writeTerminalWorkspaceData(instance,m.data||'');else if(m.type==='terminal_connected'){if(terminalMode==='adb'){terminalWorkspaceStatus(index,'正在进入 ADB Shell…');clearTerminalWorkspaceStartupTimer(instance);if(!instance.shellReady)instance.startupTimer=instanceScope.timeout(()=>failTerminalWorkspaceStartup(instance,'ADB Shell 启动超时'),15000);}else{terminalWorkspaceStatus(index,`${user}@${address}`,true);}instanceScope.timeout(()=>resizeTerminalWorkspace(instance),0);}else if(m.type==='terminal_error'||m.type==='error'){clearTerminalWorkspaceStartupTimer(instance);const error=m.error||m.message||'连接失败';if(terminalMode==='adb'&&!m.elevation_required&&!m.credential_required){failTerminalWorkspaceStartup(instance,'ADB Shell 连接失败',error);return;}term.writeln(`\r\n\x1b[31m${error}\x1b[0m`);if(m.elevation_required){terminalWorkspaceStatus(index,'等待管理员认证');recoverTerminalElevation(instance,'重新连接主机终端',()=>refreshTerminalWorkspacePane(index));}else if(m.credential_required&&m.device_host&&typeof showDevicePasswordModal==='function'){terminalWorkspaceStatus(index,'等待 SSH 凭据');showDevicePasswordModal(m.device_host,'terminal',()=>refreshTerminalWorkspacePane(index));}else{terminalWorkspaceStatus(index,'连接失败');}}}catch(_){}};
             socket.onclose=()=>{if(!instance.disposed){clearTerminalWorkspaceStartupTimer(instance);if(instance.startupFailed){terminalWorkspaceStatus(index,instance.startupFailureStatus||'ADB Shell 启动失败');return;}term.writeln('\r\n\x1b[31m⚠️ 连接已断开\x1b[0m');terminalWorkspaceStatus(index,'已断开');}};
-            socket.onerror=()=>{if(!instance.disposed)terminalWorkspaceStatus(index,instance.startupFailed?(instance.startupFailureStatus||'ADB Shell 启动失败'):'连接错误');};instance.resizeObserver=new ResizeObserver(()=>resizeTerminalWorkspace(instance));instance.resizeObserver.observe(body);
+            socket.onerror=()=>{if(!instance.disposed)terminalWorkspaceStatus(index,instance.startupFailed?(instance.startupFailureStatus||'ADB Shell 启动失败'):'连接错误');};instance.resizeObserver=instanceScope.resizeObserver(()=>resizeTerminalWorkspace(instance),body);
         }
         function clearTerminalWorkspaceStartupTimer(instance){
-            if(instance?.startupTimer){clearTimeout(instance.startupTimer);instance.startupTimer=null;}
+            if(instance?.startupTimer){instance.startupTimer();instance.startupTimer=null;}
         }
         function terminalWorkspaceAdbStartupDetail(instance){
             const plain=String(instance?.initialData||'')
@@ -461,7 +443,6 @@
             const prompt=[...lines].reverse().find(line=>/@[^\s:]+:[^\r\n]*[$#]\s*$/.test(line));
             if(prompt){instance.shellReady=true;instance.initialData='';instance.terminal.write(prompt);}
         }
-        function terminalWorkspaceRenderSignature(){return JSON.stringify({layout:terminalWorkspace.layout,panes:terminalWorkspace.panes,maximized:terminalWorkspace.maximized});}
         function setTerminalWorkspaceLayout(v){if(HOST_WORKSPACE_COUNTS[v]&&(hostWorkspaceClusterEnabled||v==='single')){terminalWorkspace.layout=v;terminalWorkspace.maximized=null;renderTerminalWorkspace();}}
         function changeTerminalWorkspaceHost(i,v){
             const pane=terminalWorkspace.panes[i],host=desktopHosts.find(item=>item.id===v),select=document.querySelector(`[data-terminal-pane="${i}"] select[aria-label="主机"]`);
@@ -477,18 +458,12 @@
                 currentHost=host;
                 updateWorkspaceForHost(host,'terminal');
             }
-            saveTerminalWorkspace();
-            terminalWorkspace.renderedSignature=terminalWorkspaceRenderSignature();
-            terminalWorkspace.panes.forEach((item,paneIndex)=>{
-                const paneSelect=document.querySelector(`[data-terminal-pane="${paneIndex}"] select[aria-label="主机"]`);
-                if(paneSelect)paneSelect.innerHTML=hostWorkspaceHostOptions(item.hostId,terminalWorkspace.panes,paneIndex);
-            });
-            refreshTerminalWorkspacePane(i);
+            renderTerminalWorkspace(i);
         }
         function refreshTerminalWorkspacePane(i){
             const pane=terminalWorkspace.panes[i],body=document.getElementById(`terminal-workspace-body-${i}`);if(!pane||!body)return;
             disposeTerminalWorkspaceInstance(i);
-            const paneGeneration=(terminalWorkspace.paneGenerations.get(i)||0)+1;terminalWorkspace.paneGenerations.set(i,paneGeneration);
+            const paneGeneration=terminalWorkspace.paneGenerations.get(i);
             body.replaceChildren();
             terminalWorkspaceStatus(i,'正在刷新…');
             mountTerminalWorkspacePane(i,pane,terminalWorkspace.generation,paneGeneration);
@@ -496,16 +471,7 @@
         function restoreHostTerminalWorkspacePane(i){
             const pane=terminalWorkspace.panes[i];if(!pane||pane.mode!=='adb')return;
             terminalWorkspace.panes[i]={hostId:pane.hostId};
-            saveTerminalWorkspace();
-            // Only reconnect the selected pane. Other terminals in a multi-pane
-            // layout must keep their PTY/WebSocket sessions alive.
-            terminalWorkspace.renderedSignature=terminalWorkspaceRenderSignature();
-            const paneRoot=document.querySelector(`[data-terminal-pane="${i}"]`);
-            const hostModeButton=paneRoot?.querySelector('[data-terminal-pane-host-mode]');
-            if(hostModeButton)hostModeButton.style.display='none';
-            const singleHostModeButton=document.getElementById('terminal-workspace-host-mode-btn');
-            if(singleHostModeButton&&i===0)singleHostModeButton.style.display='none';
-            refreshTerminalWorkspacePane(i);
+            renderTerminalWorkspace(i);
         }
         function maximizeTerminalWorkspacePane(i){terminalWorkspace.maximized=terminalWorkspace.maximized===i?null:i;renderTerminalWorkspace();}
         function applyHostWorkspaceScopeMode(clusterEnabled) {
@@ -553,12 +519,8 @@
                 terminalWorkspace.maximized = null;
                 terminalWorkspace.panes = [{
                     ...activeAdbPane,
-                    // Preserve the pane identity while its WebSocket is
-                    // mounting; changing hostId here changes the render
-                    // signature and tears down the pending ADB connection.
-                    ...(targetHost && !terminalWorkspace.instances.has(0)
-                        && !terminalWorkspace.mountingPanes.has(0)
-                        ? {hostId: targetHost.id} : {}),
+                    // ADB identity is Worker + SN; host aliases are presentation only.
+                    ...(targetHost ? {hostId: targetHost.id} : {}),
                 }];
             }
             if (window.hostWorkspaceInitialized) renderHostWorkspace();

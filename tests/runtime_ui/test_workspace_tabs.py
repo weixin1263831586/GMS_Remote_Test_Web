@@ -1,5 +1,7 @@
 """The six embedded workspaces share one tab geometry at every viewport size."""
 
+import re
+
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
@@ -49,9 +51,11 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                     expect(toolbar).to_be_visible()
                     agent_box = toolbar.bounding_box()
                     self.assertEqual(agent_box['height'], reference_height)
+                    # The toolbar is 36px and its action buttons are the dense
+                    # 24px control role, so they sit with 6px on each side.
                     check = page.locator('#agent-model-check').bounding_box()
-                    self.assertEqual(check['height'], 28)
-                    self.assertEqual(check['y'] - agent_box['y'], 4)
+                    self.assertEqual(check['height'], 24)
+                    self.assertEqual(check['y'] - agent_box['y'], 6)
                 frame_origin = None
                 for name, frame_id in WORKSPACES:
                     with self.subTest(page=name, width=width):
@@ -80,7 +84,8 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                                 'bottom': '0px', 'marginLeft': '0px', 'marginRight': '0px'}, name)
                         geometry = tablist.evaluate(GEOMETRY)
                         self.assertEqual(geometry['header']['y'], 0)
-                        self.assertEqual(geometry['list']['x'], 8)
+                        self.assertEqual(geometry['header']['x'], 0)
+                        self.assertEqual(geometry['list']['x'], geometry['header']['x'])
                         self.assertEqual(geometry['list']['y'], 0)
                         self.assertEqual(geometry['list']['height'], reference_height)
                         if width >= 1440:
@@ -93,8 +98,8 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                                 refresh = page.frame_locator('#' + frame_id).locator('#refreshBtn')
                                 expect(refresh).to_be_visible()
                                 button = refresh.bounding_box()
-                                self.assertEqual(button['height'], 28)
-                                self.assertEqual(button['y'] - tab_box['y'], 4)
+                                self.assertEqual(button['height'], 24)
+                                self.assertEqual(button['y'] - tab_box['y'], 6)
                         self.assertLessEqual(geometry['overflow'], 1)
                         if width >= 1440:
                             last = geometry['tabs'][-1]
@@ -106,7 +111,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                         for index, tab in enumerate(geometry['tabs']):
                             self.assertEqual(tab['width'], 110)
                             self.assertEqual(tab['height'], reference_height)
-                            self.assertEqual(tab['x'], 8 + index * 110)
+                            self.assertEqual(tab['x'], geometry['header']['x'] + index * 110)
                             self.assertEqual(tab['y'], 0)
                             reference_font = reference_font or tab['font']
                             self.assertEqual(tab['font'], reference_font)
@@ -129,6 +134,163 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                                 const row = tab.parentElement.getBoundingClientRect();
                                 return rect.left >= row.left - 1 && rect.right <= row.right + 1;
                             }"""), 'keyboard navigation must reveal the complete active tab')
+        finally:
+            page.close()
+
+    def test_sidebar_cluster_entry_keeps_all_four_arrows_without_manual_tab_focus(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.set_viewport_size({'width': 1440, 'height': 960})
+            sidebar = page.locator('#sidebar-nav')
+            cluster = sidebar.locator('[data-page="cluster"]')
+            cluster.click()
+            frame = self.frame_for(page, '#cluster-frame')
+            frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+            tabs = page.frame_locator('#cluster-frame').locator('.dash-tabs [role="tab"]')
+            expect(tabs.first).to_be_visible()
+            def selected():
+                return tabs.evaluate_all("nodes => nodes.findIndex(node => node.getAttribute('aria-selected') === 'true')")
+            def check_horizontal():
+                initial = selected()
+                page.keyboard.press('ArrowRight')
+                expect(tabs.nth(1 - initial)).to_have_attribute('aria-selected', 'true')
+                page.keyboard.press('ArrowLeft')
+                expect(tabs.nth(initial)).to_have_attribute('aria-selected', 'true')
+            check_horizontal()
+            neighbors = sidebar.evaluate("""nav => {
+                const pages = [...nav.querySelectorAll('.sidebar-item')]
+                    .filter(item => item.getClientRects().length).map(item => item.dataset.page);
+                const i = pages.indexOf('cluster');
+                return [pages[(i - 1 + pages.length) % pages.length], pages[(i + 1) % pages.length]];
+            }""")
+            # Return from both neighbors using the real keyboard, never .focus() on tabs.
+            page.keyboard.press('ArrowDown')
+            expect(sidebar.locator('[data-page="' + neighbors[1] + '"]')).to_have_class(
+                re.compile(r'\bactive\b'))
+            page.keyboard.press('ArrowUp')
+            expect(cluster).to_have_class(re.compile(r'\bactive\b'))
+            check_horizontal()
+            page.keyboard.press('ArrowUp')
+            expect(sidebar.locator('[data-page="' + neighbors[0] + '"]')).to_have_class(
+                re.compile(r'\bactive\b'))
+            page.keyboard.press('ArrowDown')
+            expect(cluster).to_have_class(re.compile(r'\bactive\b'))
+            check_horizontal()
+            # A focused search field owns its own arrow keys. Returning via the
+            # sidebar must not restore that stale control focus.
+            tabs.nth(1).click()
+            search = page.frame_locator('#cluster-frame').locator('#cluster-search')
+            search.fill('worker')
+            page.keyboard.press('ArrowLeft')
+            expect(search).to_be_focused()
+            expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+            sidebar.locator('[data-page="' + neighbors[0] + '"]').click()
+            cluster.click()
+            check_horizontal()
+            # A neutral child document is also a valid keyboard surface.
+            frame.evaluate("document.activeElement.blur()")
+            page.keyboard.press('ArrowDown')
+            expect(sidebar.locator('[data-page="' + neighbors[1] + '"]')).to_have_class(
+                re.compile(r'\bactive\b'))
+        finally:
+            page.close()
+
+    def test_all_embedded_workspaces_keep_sidebar_arrows_after_tab_navigation(self):
+        """Exercise the real sidebar and both keyboard axes in each workspace."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.set_viewport_size({'width': 1440, 'height': 960})
+            sidebar = page.locator('#sidebar-nav')
+            for name, frame_id in WORKSPACES:
+                with self.subTest(workspace=name):
+                    item = sidebar.locator('[data-page="' + name + '"]')
+                    item.click()
+                    frame = self.frame_for(page, '#' + frame_id)
+                    frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                    self.assertFalse(frame.evaluate('GmsWorkspaceTabs.hasModal()'), name)
+                    tabs = page.frame_locator('#' + frame_id).locator(
+                        '.workspace-header .workspace-tabs[role="tablist"] > [role="tab"]:visible:not([disabled]):not([aria-disabled="true"])')
+                    expect(tabs.first).to_be_visible()
+                    count = tabs.count()
+                    initial = tabs.evaluate_all("nodes => nodes.findIndex(node => node.getAttribute('aria-selected') === 'true')")
+                    self.assertGreaterEqual(initial, 0, name)
+                    if count > 1:
+                        page.keyboard.press('ArrowRight')
+                        expect(tabs.nth((initial + 1) % count)).to_have_attribute('aria-selected', 'true')
+                        page.keyboard.press('ArrowLeft')
+                        expect(tabs.nth(initial)).to_have_attribute('aria-selected', 'true')
+                        # Home/End and wrap-around use the identical public path.
+                        expect(tabs.nth(initial)).to_be_focused()
+                        page.keyboard.press('Home')
+                        expect(tabs.first).to_have_attribute('aria-selected', 'true')
+                        page.keyboard.press('ArrowLeft')
+                        expect(tabs.last).to_have_attribute('aria-selected', 'true')
+                        page.keyboard.press('Home')
+                        expect(tabs.first).to_have_attribute('aria-selected', 'true')
+                        page.keyboard.press('End')
+                        expect(tabs.last).to_have_attribute('aria-selected', 'true')
+                        page.keyboard.press('ArrowRight')
+                        expect(tabs.first).to_have_attribute('aria-selected', 'true')
+                    neighbors = sidebar.evaluate("""(nav, name) => {
+                        const pages = [...nav.querySelectorAll('.sidebar-item')]
+                            .filter(item => item.getClientRects().length).map(item => item.dataset.page);
+                        const i = pages.indexOf(name);
+                        return [pages[(i - 1 + pages.length) % pages.length], pages[(i + 1) % pages.length]];
+                    }""", name)
+                    page.keyboard.press('ArrowDown')
+                    expect(sidebar.locator('[data-page="' + neighbors[1] + '"]')).to_have_class(re.compile(r'\bactive\b'))
+                    page.keyboard.press('ArrowUp')
+                    expect(item).to_have_class(re.compile(r'\bactive\b'))
+                    page.keyboard.press('ArrowUp')
+                    expect(sidebar.locator('[data-page="' + neighbors[0] + '"]')).to_have_class(re.compile(r'\bactive\b'))
+                    page.keyboard.press('ArrowDown')
+                    expect(item).to_have_class(re.compile(r'\bactive\b'))
+                    # Verify the child still handles navigation after revisiting,
+                    # and that modifier keys are not consumed as sidebar commands.
+                    frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                    page.keyboard.press('Shift+ArrowDown')
+                    expect(item).to_have_class(re.compile(r'\bactive\b'))
+        finally:
+            page.close()
+
+    def test_ats_closed_trace_drawer_does_not_block_sidebar_navigation(self):
+        """A translated, closed drawer still has a box; only its open state blocks navigation."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.set_viewport_size({'width': 1440, 'height': 960})
+            sidebar = page.locator('#sidebar-nav')
+            ats = sidebar.locator('[data-page="automation"]')
+            ats.click()
+            frame = self.frame_for(page, '#automation-frame')
+            frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+            drawer = page.frame_locator('#automation-frame').locator('#ats-trace-drawer')
+            expect(drawer).to_have_attribute('aria-hidden', 'true')
+            self.assertTrue(drawer.evaluate('node => node.getClientRects().length > 0'))
+            self.assertFalse(frame.evaluate('GmsWorkspaceTabs.hasModal()'))
+            tabs = page.frame_locator('#automation-frame').locator('.workflow-tabs [role="tab"]')
+            selected = tabs.evaluate_all("nodes => nodes.findIndex(node => node.getAttribute('aria-selected') === 'true')")
+            expect(tabs.nth(selected)).to_be_focused()
+            frame.evaluate('openTrace()')
+            expect(drawer).to_have_attribute('aria-hidden', 'false')
+            self.assertTrue(frame.evaluate('GmsWorkspaceTabs.hasModal()'))
+            page.keyboard.press('ArrowDown')
+            expect(ats).to_have_class(re.compile(r'\bactive\b'))
+            page.keyboard.press('Escape')
+            expect(drawer).to_have_attribute('aria-hidden', 'true')
+            self.assertFalse(frame.evaluate('GmsWorkspaceTabs.hasModal()'))
+            expect(tabs.nth(selected)).to_be_focused()
+            page.keyboard.press('ArrowRight')
+            expect(tabs.nth(1 - selected)).to_have_attribute('aria-selected', 'true')
+            page.keyboard.press('ArrowDown')
+            expect(ats).not_to_have_class(re.compile(r'\bactive\b'))
+            page.keyboard.press('ArrowUp')
+            expect(ats).to_have_class(re.compile(r'\bactive\b'))
         finally:
             page.close()
 
@@ -163,8 +325,22 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                 page.evaluate('name => switchPage(name, null)', name)
                 bar = page.frame_locator('#' + frame_id).locator('.workspace-tabs')
                 expect(bar).to_be_visible()
+                frame = self.frame_for(page, '#' + frame_id)
+                frame.wait_for_load_state('domcontentloaded')
                 expect(page.locator('#' + frame_id)).to_be_visible(timeout=15000)
                 return bar.get_by_role('tab')
+
+            # The shell-native tabs share the same global refresh generation.
+            page.evaluate("switchPage('test', null)")
+            log_tab = page.locator('#page-test [data-log-tab="module"]')
+            log_tab.click()
+            expect(log_tab).to_have_attribute('aria-selected', 'true')
+            page.evaluate("""() => {
+                GmsPageRefresh.tabs.writeState('gms_host_workspace', {
+                    layout: 'quad', panes: [{type: 'desktop', hostId: 'default'}]});
+                GmsPageRefresh.tabs.writeState('gms_terminal_workspace', {
+                    layout: 'horizontal', panes: [{hostId: 'default'}]});
+            }""")
 
             # All fixed secondary tabs are selected using their real UI; serial
             # has dynamic port tabs and its first-tab state is checked below.
@@ -176,14 +352,23 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
             architecture = open_tabs('architecture', 'architecture-iframe')
             expect(architecture.nth(1)).to_have_attribute('aria-selected', 'true')
             page.reload(wait_until='domcontentloaded')
+            self.close_initial_modals(page)
+            page.evaluate("switchPage('test', null)")
+            expect(log_tab).to_have_attribute('aria-selected', 'true')
+            self.assertEqual(page.evaluate("""() => [
+                GmsPageRefresh.tabs.readState('gms_host_workspace', {reset: {layout: 'single'}}).layout,
+                GmsPageRefresh.tabs.readState('gms_terminal_workspace', {reset: {layout: 'single'}}).layout,
+            ]"""), ['quad', 'horizontal'])
             for name, frame_id in WORKSPACES:
                 tabs = open_tabs(name, frame_id)
                 expect(tabs.nth(0 if name == 'devices-console' else 1)).to_have_attribute('aria-selected', 'true')
 
             open_tabs('architecture', 'architecture-iframe')
             page.evaluate("""() => {
-                gmsPrivateSessionStorage.setItem('gms_apk_analysis_tab', 'source');
-                gmsPrivateSessionStorage.setItem('gms_knowledge_view', 'external');
+                GmsPageRefresh.tabs.write('gms_apk_analysis_tab', 'source');
+                GmsPageRefresh.tabs.write('gms_knowledge_view', 'external');
+                GmsPageRefresh.tabs.write('test-unregistered-tab', 'second');
+                GmsPageRefresh.tabs.write('test-lazy-tab', 'second');
                 gmsPrivateSessionStorage.setItem('gms_refresh_test_sentinel', 'preserve');
             }""")
             child = self.frame_for(page, '#architecture-iframe')
@@ -197,11 +382,28 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                     session.send('Page.reload', {'ignoreCache': True})
             finally:
                 session.detach()
+            self.close_initial_modals(page)
             self.assertEqual(page.evaluate("""() => [
-                gmsPrivateSessionStorage.getItem('gms_apk_analysis_tab'),
-                gmsPrivateSessionStorage.getItem('gms_knowledge_view'),
+                GmsPageRefresh.tabs.read('gms_apk_analysis_tab', 'manifest'),
+                GmsPageRefresh.tabs.read('gms_knowledge_view', 'personal'),
+                GmsPageRefresh.tabs.read('test-unregistered-tab', 'first'),
                 gmsPrivateSessionStorage.getItem('gms_refresh_test_sentinel')
-            ]"""), [None, None, 'preserve'])
+            ]"""), ['manifest', 'personal', 'first', 'preserve'])
+
+            page.evaluate("switchPage('test', null)")
+            expect(page.locator('#page-test [data-log-tab="system"]')).to_have_attribute('aria-selected', 'true')
+            self.assertEqual(page.evaluate("""() => [
+                GmsPageRefresh.tabs.readState('gms_host_workspace', {reset: {layout: 'single'}}),
+                GmsPageRefresh.tabs.readState('gms_terminal_workspace', {reset: {layout: 'single'}}),
+            ]"""), [
+                {'layout': 'single', 'panes': [{'type': 'desktop', 'hostId': 'default'}]},
+                {'layout': 'single', 'panes': [{'hostId': 'default'}]},
+            ])
+            log_tab.click()
+            page.evaluate("""() => {
+                GmsPageRefresh.tabs.writeState('gms_host_workspace', {layout: 'vertical'});
+                GmsPageRefresh.tabs.writeState('gms_terminal_workspace', {layout: 'quad'});
+            }""")
 
             # Verify the user's exact architecture -> Redmine scenario first.
             ordered = sorted(WORKSPACES, key=lambda pair: {
@@ -220,9 +422,255 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
 
             # A later ordinary F5 must not consume the old generation again.
             page.reload(wait_until='domcontentloaded')
+            self.close_initial_modals(page)
+            page.evaluate("switchPage('test', null)")
+            expect(log_tab).to_have_attribute('aria-selected', 'true')
+            self.assertEqual(page.evaluate("""() => [
+                GmsPageRefresh.tabs.readState('gms_host_workspace', {reset: {layout: 'single'}}).layout,
+                GmsPageRefresh.tabs.readState('gms_terminal_workspace', {reset: {layout: 'single'}}).layout,
+            ]"""), ['vertical', 'quad'])
             for name, frame_id in ordered:
                 tabs = open_tabs(name, frame_id)
                 expect(tabs.nth(0 if name == 'devices-console' else 1)).to_have_attribute('aria-selected', 'true')
+            self.assertEqual(page.evaluate("GmsPageRefresh.tabs.read('test-lazy-tab', 'first')"), 'first')
             self.assertEqual(page.evaluate('() => GmsPageRefresh.generation()'), generation)
         finally:
+            page.close()
+
+    def test_host_layout_refresh_restores_rendered_selection_and_panes(self):
+        """Exercise the production restore/render path without opening remote sessions."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+
+            def render_layouts():
+                page.wait_for_function(
+                    "typeof loadHostWorkspaceState === 'function' "
+                    "&& typeof initializeTerminalWorkspaceState === 'function'"
+                )
+                return page.evaluate("""async () => {
+                    await GmsWorkspace.ready;
+                    await initializeClusterMode();
+                    // Stay off the host pages: render their DOM without a VNC/SSH connection.
+                    currentPage = 'reports';
+                    hostWorkspaceClusterEnabled = true;
+                    desktopHosts = [
+                        {id:'default', worker_id:'ats-worker-controller', name:'Local', offline:false},
+                        {id:'cluster:a', worker_id:'a', name:'A', offline:false},
+                        {id:'cluster:b', worker_id:'b', name:'B', offline:false},
+                        {id:'cluster:c', worker_id:'c', name:'C', offline:false},
+                    ];
+                    currentHost = desktopHosts[0];
+                    mountTerminalWorkspacePane = () => {};
+                    loadHostWorkspaceState();
+                    initializeTerminalWorkspaceState();
+                    renderHostWorkspace();
+                    renderTerminalWorkspace();
+                    return [
+                        document.querySelector('[data-workspace-layout].active')?.dataset.workspaceLayout,
+                        document.querySelector('[data-terminal-layout].active')?.dataset.terminalLayout,
+                        document.querySelectorAll('#host-workspace-grid .host-workspace-pane').length,
+                        document.querySelectorAll('#terminal-workspace-grid .host-workspace-pane').length,
+                    ];
+                }""")
+
+            def choose_layouts():
+                page.evaluate("""() => {
+                    setHostWorkspaceLayout('quad');
+                    setTerminalWorkspaceLayout('horizontal');
+                }""")
+
+            render_layouts()
+            choose_layouts()
+            page.reload(wait_until='domcontentloaded')
+            self.close_initial_modals(page)
+            self.assertEqual(render_layouts(), ['quad', 'horizontal', 4, 2])
+            page.evaluate("""() => window.dispatchEvent(new KeyboardEvent('keydown',
+                {key:'R', ctrlKey:true, shiftKey:true, bubbles:true}))""")
+            session = page.context.new_cdp_session(page)
+            try:
+                with page.expect_navigation(wait_until='domcontentloaded'):
+                    session.send('Page.reload', {'ignoreCache': True})
+            finally:
+                session.detach()
+            self.close_initial_modals(page)
+            self.assertEqual(render_layouts(), ['single', 'single', 1, 1])
+            choose_layouts()
+            page.reload(wait_until='domcontentloaded')
+            self.close_initial_modals(page)
+            self.assertEqual(render_layouts(), ['quad', 'horizontal', 4, 2])
+        finally:
+            page.close()
+
+    def test_fixed_embedded_tabs_restore_before_business_scripts_on_f5(self):
+        """Verify the visible selection, not just the settled storage value."""
+        assets = {
+            'architecture': '**/static/js/pages/architecture-view.js?*',
+            'automation': '**/automation/page.js?*',
+            'cluster': '**/cluster/page.js?*',
+            'redmine-agent': '**/redmine-agent/assets/page.js?*',
+            'gerrit-dashboard': '**/gerrit-dashboard/page.js?*',
+        }
+        for name, frame_id in WORKSPACES:
+            if name not in assets:
+                continue
+            with self.subTest(workspace=name):
+                page = self.new_page()
+                held = []
+                try:
+                    page.add_init_script("localStorage.setItem('gms_username_127.0.0.1', 'ui-smoke');")
+                    self.goto_shell(page)
+                    page.evaluate('name => switchPage(name, null)', name)
+                    frame_node = page.locator('#' + frame_id)
+                    tabs = page.frame_locator('#' + frame_id).locator('.workspace-tabs').get_by_role('tab')
+                    tabs.nth(1).click()
+                    expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+                    page.add_init_script("""(() => {
+                        if (window.parent === window) return;
+                        window.__visibleTabFrames = [];
+                        function sample() {
+                            const root = document.documentElement;
+                            const frame = window.frameElement;
+                            if (['painted','ready'].includes(root?.dataset.layoutState)
+                                && frame?.getBoundingClientRect().width
+                                && parent.getComputedStyle(frame).visibility === 'visible') {
+                                const tabs = [...document.querySelectorAll('.workspace-tabs [role="tab"]')];
+                                const selected = tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+                                if (tabs.length) window.__visibleTabFrames.push(selected);
+                            }
+                            requestAnimationFrame(sample);
+                        }
+                        requestAnimationFrame(sample);
+                    })()""")
+                    page.route(assets[name], lambda route, _request, *, held=held: held.append(route))
+                    page.reload(wait_until='domcontentloaded')
+                    expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+                    expect(tabs.first).to_have_attribute('aria-selected', 'false')
+                    self.assertEqual(len(held), 1)
+                    if name != 'architecture':
+                        expect(frame_node).to_be_visible()
+                    held.pop().continue_()
+                    frame = self.frame_for(page, '#' + frame_id)
+                    frame.wait_for_load_state('domcontentloaded')
+                    expect(frame_node).to_be_visible()
+                    expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+                    frame.wait_for_function('window.__visibleTabFrames.length >= 2')
+                    self.assertTrue(frame.evaluate('window.__visibleTabFrames.every(index => index === 1)'))
+                    expect(tabs.nth(1)).to_be_focused()
+                    page.keyboard.press('ArrowLeft')
+                    expect(tabs.first).to_have_attribute('aria-selected', 'true')
+                    page.keyboard.press('ArrowRight')
+                    expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+                finally:
+                    for route in held:
+                        route.abort()
+                    page.close()
+
+    def test_serial_console_f5_keeps_saved_tab_while_port_scan_is_pending(self):
+        page = self.new_page()
+        held = []
+        ports = [
+            {'port_key': key, 'devname': '/dev/ttyUSB' + str(index), 'online': False,
+             'binding': {'label': key, 'baudrate': 1500000, 'newline': 'cr'}}
+            for index, key in enumerate(('fixture-a', 'fixture-b'))
+        ]
+        try:
+            page.add_init_script("localStorage.setItem('gms_username_127.0.0.1', 'ui-smoke');")
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                GmsPageRefresh.tabs.writeState('gms_serial_console_workspace_v1', {
+                    portKeys: ['fixture-a', 'fixture-b'], activeView:'console', activeKey:'fixture-a'
+                }, {session:true});
+                location.hash = 'devices-console';
+            }""")
+            page.route('**/api/devices/console/ports*', lambda route: held.append(route))
+            page.route_web_socket('**/api/devices/console/ws/**', lambda socket: None)
+            page.reload(wait_until='domcontentloaded')
+            frame_node = page.locator('#devices-console-frame')
+            frame = page.frame_locator('#devices-console-frame')
+            expect(frame_node).to_be_visible()
+            expect(frame.locator('#ports-tab')).to_have_attribute('aria-selected', 'false')
+            selected = frame.locator('.console-tab[data-port-key="fixture-a"]')
+            expect(selected).to_have_attribute('aria-selected', 'true')
+            expect(frame.locator('.console-tab[data-port-key="fixture-b"]')).to_have_attribute('aria-selected', 'false')
+            expect(frame.locator('#console-toolbar')).to_be_visible()
+            expect(frame.locator('#ports-section')).to_be_hidden()
+            expect(frame.locator('#console-restore-status')).to_be_visible()
+            child = self.frame_for(page, '#devices-console-frame')
+            child.evaluate("""() => {
+                window.__pendingConsoleTab = document.querySelector('.console-tab[data-port-key="fixture-a"]');
+                window.__serialSelectionFrames = [];
+                function sample() {
+                    window.__serialSelectionFrames.push(document.querySelector(
+                        '#console-view-tabs [aria-selected="true"]')?.dataset.portKey || 'ports');
+                    requestAnimationFrame(sample);
+                }
+                requestAnimationFrame(sample);
+            }""")
+            page.wait_for_function("document.querySelector('#devices-console-frame').contentDocument.readyState === 'complete'")
+            self.assertTrue(held)
+            for route in held:
+                route.fulfill(json={'success': True, 'data': {'ports': ports}})
+            held.clear()
+            expect(frame.locator('#console-restore-status')).to_have_count(0)
+            expect(selected).to_have_attribute('aria-selected', 'true')
+            self.assertTrue(child.evaluate("""() => window.__pendingConsoleTab ===
+                document.querySelector('.console-tab[data-port-key="fixture-a"]')"""))
+            child.wait_for_function('window.__serialSelectionFrames.length >= 2')
+            self.assertTrue(child.evaluate("window.__serialSelectionFrames.every(key => key === 'fixture-a')"))
+            # No click, manual focus or navigation away after F5: the pending
+            # public focus request must be fulfilled once the saved tabs unlock.
+            expect(selected).to_be_focused()
+            page.keyboard.press('ArrowRight')
+            second = frame.locator('.console-tab[data-port-key="fixture-b"]')
+            expect(second).to_have_attribute('aria-selected', 'true')
+            expect(second).to_be_focused()
+            page.keyboard.press('ArrowLeft')
+            expect(selected).to_have_attribute('aria-selected', 'true')
+            page.keyboard.press('ArrowLeft')
+            expect(frame.locator('#ports-tab')).to_have_attribute('aria-selected', 'true')
+            page.keyboard.press('ArrowRight')
+            expect(selected).to_have_attribute('aria-selected', 'true')
+
+            # Keep actual periodic scans running; a response must not
+            # invalidate the selection, tab nodes or keyboard routing.
+            page.unroute('**/api/devices/console/ports*')
+            page.route('**/api/devices/console/ports*', lambda route:
+                route.fulfill(json={'success': True, 'data': {'ports': ports}}))
+            for _ in range(3):
+                with page.expect_response('**/api/devices/console/ports*', timeout=15000):
+                    page.keyboard.press('ArrowRight')
+                    expect(second).to_have_attribute('aria-selected', 'true')
+                page.keyboard.press('ArrowLeft')
+                expect(selected).to_have_attribute('aria-selected', 'true')
+                self.assertTrue(child.evaluate("""() => window.__pendingConsoleTab ===
+                    document.querySelector('.console-tab[data-port-key="fixture-a"]')"""))
+
+            # Simulate loss of the focused tab, without switching page.
+            child.evaluate("document.activeElement.blur()")
+            page.keyboard.press('ArrowRight')
+            expect(second).to_have_attribute('aria-selected', 'true')
+            expect(second).to_be_focused()
+            # A neutral Shell surface must forward the actual key to the
+            # current workspace rather than requiring another sidebar click.
+            page.evaluate("""() => {
+                document.body.tabIndex = -1;
+                document.body.focus({preventScroll:true});
+            }""")
+            page.keyboard.press('ArrowLeft')
+            expect(selected).to_have_attribute('aria-selected', 'true')
+            # Preserve the native key behavior of a real form control.
+            log_tail = frame.locator('.console-session[data-port-key="fixture-a"] .log-tail')
+            log_tail.scroll_into_view_if_needed()
+            log_tail.focus()
+            expect(log_tail).to_be_focused()
+            page.keyboard.press('ArrowRight')
+            expect(selected).to_have_attribute('aria-selected', 'true')
+            # Chromium may move focus to an option in the native select picker.
+            self.assertTrue(log_tail.evaluate("node => node.contains(document.activeElement)"))
+            page.keyboard.press('Escape')
+            expect(log_tail).to_be_focused()
+        finally:
+            for route in held:
+                route.abort()
             page.close()

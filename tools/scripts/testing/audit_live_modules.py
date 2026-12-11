@@ -8,11 +8,22 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+
+
+# Support direct script execution from a fresh Runner checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _common import find_repo_root
+
+
+sys.path.insert(0, str(find_repo_root()))
+
+from foundation.outbound import create_http_session
 
 
 # Each record: domain, stable GET path, must-pass.
@@ -85,7 +96,7 @@ def audit(*, output, host_repo):
         and report["tested_sha"] == report["host_checkout_sha"]
     )
     failed = False
-    session = requests.Session()
+    session = create_http_session()
     try:
         token = os.getenv("GMS_SOAK_SESSION_TOKEN", "")
         user = os.getenv("GMS_SOAK_USERNAME", "")

@@ -18,8 +18,17 @@ from .intelligent import (
     wiki_source,
 )
 from .parsers import parse_file
-from .storage import POLICY_IMPORT_SOURCE, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE, KnowledgeStore
-from .upload_progress import report_parser_progress, report_upload
+from .storage import (
+    POLICY_IMPORT_SOURCE,
+    PUBLIC_KNOWLEDGE_OWNER,
+    PUBLIC_KNOWLEDGE_SPACE,
+    KnowledgeStore,
+)
+from .upload_progress import (
+    current_import_receipt_recorder,
+    report_parser_progress,
+    report_upload,
+)
 
 
 # 解耦 seam（test_feature_dependency_cycles）：ask() 需要 AI 生成答案，但
@@ -162,6 +171,7 @@ class KnowledgeService:
             source_file=filename,
             original_path=file_path,
             parsed_structure=parsed.get("structure"),
+            receipt_recorder=current_import_receipt_recorder(),
         )
         return doc
 
@@ -172,10 +182,17 @@ class KnowledgeService:
         text = (parsed.get("text") or "").strip()
         check_document_cancelled()
         report_upload("saving", 85)
-        return self.store.replace_import(user_id, doc_id, source_path=file_path, filename=filename,
-                                         text=text, summary=_summary(text),
-                                         source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
-                                          parsed_structure=parsed.get("structure"))
+        return self.store.replace_import(
+            user_id,
+            doc_id,
+            source_path=file_path,
+            filename=filename,
+            text=text,
+            summary=_summary(text),
+            source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
+            parsed_structure=parsed.get("structure"),
+            receipt_recorder=current_import_receipt_recorder(),
+        )
 
     def document_understanding(self, user_id, *, approved_only=False, sync=False, batch_size=4):
         """Process only the authenticated owner's ordinary or explicitly approved corpus."""
@@ -199,7 +216,7 @@ class KnowledgeService:
 
     def ask(self, user_id: str, question: str, *, space_id: str = "", limit: int = 8,
             include_external: bool = False, include_authorized_imports: bool = False,
-            include_public: bool = False) -> dict[str, Any]:
+            include_public: bool = False, stop=None) -> dict[str, Any]:
         question = (question or "").strip()
         if not question:
             return {"answer": "请输入问题。", "contexts": []}
@@ -215,7 +232,7 @@ class KnowledgeService:
         if include_external:
             sources.extend([web_source(), wiki_source()])
         result = local_document_rag(question, sources, _ask_analyzer_factory,
-                                    limit=limit, catalog_hash=catalog)
+                                    limit=limit, catalog_hash=catalog, stop=stop)
         contexts = [{"doc_id": item["metadata"].get("doc_id"), "title": item["metadata"].get("title"),
                      "snippet": item["text"], "source": item["source"], "reference": item["reference"],
                      "source_revision": item["revision"], "evidence_id": item["id"],
@@ -250,7 +267,7 @@ def sync_due_cdd_understanding():
 
 
 def analyze_external_knowledge(question, *, sources, limit=8, android_api_level=None, recall_only=False,
-                               cdd_only=False):
+                               cdd_only=False, stop=None):
     """Analyze public AOSP and authorized local Wiki documents."""
     selected = set(sources or ["web_documents"])
     adapters = []
@@ -259,7 +276,9 @@ def analyze_external_knowledge(question, *, sources, limit=8, android_api_level=
     if "android_internals" in selected:
         adapters.append(wiki_source(android_api_level=android_api_level))
 
-    result = local_document_rag(question, adapters, _ask_analyzer_factory, limit=limit, recall_only=recall_only)
+    result = local_document_rag(
+        question, adapters, _ask_analyzer_factory, limit=limit, recall_only=recall_only, stop=stop,
+    )
     rows = []
     for item in result["evidence"]:
         metadata = item["metadata"]
@@ -280,9 +299,11 @@ def analyze_external_knowledge(question, *, sources, limit=8, android_api_level=
             "analysis_scope": scope.get(tuple(sorted(selected)), "public_aosp_and_approved_local_wiki")}
 
 
-def run_authorized_rag(question, sources, *, limit=8, recall_only=False):
+def run_authorized_rag(question, sources, *, limit=8, recall_only=False, stop=None):
     """Use the injected model gateway with domain-owned, request-authorized adapters."""
-    return local_document_rag(question, sources, _ask_analyzer_factory, limit=limit, recall_only=recall_only)
+    return local_document_rag(
+        question, sources, _ask_analyzer_factory, limit=limit, recall_only=recall_only, stop=stop,
+    )
 
 
 def wiki_document_understanding(*, sync=False, batch_size=4):

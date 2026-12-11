@@ -38,45 +38,19 @@
                 clientInfo.ip = ipData.ip;
                 updateClientDisplay();
 
-                // 检测用户名（按 IP 存储，避免跨 IP 混淆）
                 const storageKey = `gms_username_${clientInfo.ip}`;
                 const savedUser = localStorage.getItem(storageKey);
-                if (savedUser && savedUser !== 'guest' && savedUser !== 'unknown') {
-                    clientInfo.username = savedUser;
-                } else {
-                    const detectResp = await window.GmsApi.requestRaw('/api/users/detect', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ ip: clientInfo.ip })
-                    });
-                    const detectData = await detectResp.json();
-                    if (detectData.success) {
-                        clientInfo.username = detectData.username;
-                        localStorage.setItem(storageKey, detectData.username);
-                    } else {
-                        if (typeof state !== 'undefined' && !state.usernameDetectShown) {
-                            state.usernameDetectShown = true;
-                            showUsernameDetectModal(clientInfo.ip);
-                        }
-                        return;
-                    }
-                }
-
-                updateClientDisplay();
-
-                // 缓存命中即跳过登记（模块加载不算用户变更）；注意缓存
-                // 写入先于服务器登记，登记失败也会留下缓存。
-                if (savedUser && savedUser !== 'guest' && savedUser !== 'unknown') {
+                const username = [ipData.username, savedUser].find(value => value && value !== 'guest' && value !== 'unknown');
+                if (username) {
+                    clientInfo.username = username;
+                    localStorage.setItem(storageKey, username);
+                    updateClientDisplay();
                     return;
                 }
-
-                // 记录到服务器（使用 /api/users/set-username 接口）
-                const recordResp = await window.GmsApi.requestRaw('/api/users/set-username', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username: clientInfo.username, ip: clientInfo.ip })
-                });
-                await recordResp.json();
+                if (typeof state !== 'undefined' && !state.usernameDetectShown) {
+                    state.usernameDetectShown = true;
+                    showUsernameDetectModal(clientInfo.ip);
+                }
 
             } catch (e) {
                 console.error('[ClientInfo]', e);

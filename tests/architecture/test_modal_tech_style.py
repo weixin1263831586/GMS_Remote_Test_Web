@@ -24,7 +24,14 @@ EMBEDDED_UI = (
 def test_skin_is_solid_and_does_not_own_modal_lifecycle():
     css = TECH_STYLE.read_text(encoding="utf-8")
     assert "var(--primary-color" in css
-    assert "background-color: rgb(18 18 24 / 40%)" in css
+    assert "background-color: var(--ui-modal-backdrop)" in css
+    theme = (ROOT / "web/static/css/theme.css").read_text(encoding="utf-8")
+    assert "--ui-modal-backdrop: rgb(0 0 0 / 55%);" in theme
+    controls = (ROOT / "web/static/css/form-controls.css").read_text(encoding="utf-8")
+    assert "background: var(--primary-strong);" in controls
+    assert "background: var(--ui-primary-hover-bg);" in controls
+    assert "background: var(--primary-strong);" not in css
+    assert "background: var(--ui-primary-hover-bg);" not in css
     assert "backdrop-filter: blur(3px) saturate(100%)" in css
     assert "blur(14px)" not in css
     assert "rgb(9 8 15 / 72%)" not in css

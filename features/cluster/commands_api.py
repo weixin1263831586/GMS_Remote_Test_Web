@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Header, Query, Request
 
 from features.auth import (
     authentication_required,
@@ -13,7 +13,15 @@ from features.auth import (
     is_elevated,
     require_authenticated_user,
 )
+from foundation.command_result import CommandResult
 from foundation.device_action_spec import notified_device_actions
+from foundation.error_model import ApiError
+from foundation.remote_execution import (
+    load_remote_execution,
+    observe_remote_execution,
+    reconcile_remote_execution,
+    request_remote_stop,
+)
 
 from .api import _authenticate, service
 from .models import CommandAck, CommandEventBatch
@@ -33,7 +41,10 @@ def _require_worker_session(
     if not service().repository.validate_worker_session(
         worker_id, session_id, generation
     ):
-        raise HTTPException(409, "stale worker session")
+        raise ApiError.conflict(
+            "stale worker session",
+            next_actions=({"action": "Re-register Worker session to obtain the current generation"},),
+        )
 
 
 def _require_command_access(request: Request, command: dict[str, Any]) -> None:
@@ -60,7 +71,7 @@ def _require_command_access(request: Request, command: dict[str, Any]) -> None:
     else:
         owner_id = str((command.get("payload") or {}).get("owner_id") or "")
     if not owner_id or owner_id != user.resource_owner_id:
-        raise HTTPException(404, "command not found")
+        raise ApiError.not_found("command not found")
 
 
 def synchronize_command(command: dict[str, Any]) -> None:
@@ -94,10 +105,42 @@ def synchronize_command(command: dict[str, Any]) -> None:
             )
     if command.get("status") in {"completed", "failed", "cancelled"}:
         payload = command.get("payload") or {}
-        claim_source = str(payload.get("claim_source_id") or "")
-        if claim_source and payload.get("release_claim_on_terminal") is True:
-            service().repository.claims.release(
-                claim_source,
+        result_payload = command.get("result") or {}
+        exec_id = str(payload.get("remote_execution_id") or "")
+        reported_id = result_payload.get("execution_id")
+        unconfirmed = (
+            result_payload.get("remote_confirmation") == "unconfirmed"
+            or result_payload.get("remote_exit_confirmed") is False
+            or result_payload.get("retain_device_lock") is True
+            or bool(exec_id and reported_id and reported_id != exec_id)
+        )
+        # The job state machine validates stop evidence on the current attempt.
+        # Completion of the stop command alone does not prove Tradefed exited.
+        if exec_id and command.get("command_type") != "stop_test":
+            loaded = load_remote_execution(exec_id)
+            if loaded is not None:
+                if (
+                    command.get("status") == "cancelled"
+                    or payload.get("stop_requested")
+                    or result_payload.get("stop_requested")
+                ):
+                    loaded = request_remote_stop(loaded)
+                if unconfirmed:
+                    reconcile_remote_execution(loaded)
+                else:
+                    observe_remote_execution(
+                        loaded,
+                        CommandResult(
+                            code=0 if command.get("status") in {"completed", "cancelled"} else 1,
+                            remote_exit_confirmed=True,
+                        ),
+                    )
+        if payload.get("release_claim_on_terminal") is True and not unconfirmed:
+            from .device_operations.execution import release_current_operation_claim
+
+            release_current_operation_claim(
+                service().repository,
+                payload,
                 status=(
                     "released" if command.get("status") == "completed"
                     else "cancelled" if command.get("status") == "cancelled"
@@ -382,7 +425,7 @@ def append_command_events(
     command_id: str,
     body: CommandEventBatch,
     authorization: str | None = Header(default=None),
-    worker_session: str = Header(default=""),
+    worker_session: str = Header(default="", alias="X-GMS-Worker-Session"),
     worker_generation: int = Header(default=0, alias="X-GMS-Worker-Generation"),
 ):
     """Worker 上报命令执行过程日志（实时日志通道）。
@@ -394,7 +437,8 @@ def append_command_events(
     _authenticate(worker_id, authorization)
     _require_worker_session(worker_id, worker_session, worker_generation)
     inserted = service().repository.append_command_events(
-        worker_id, command_id, [item.model_dump() for item in body.events]
+        worker_id, command_id, [item.model_dump() for item in body.events],
+        expected_generation=worker_generation,
     )
     return {"success": True, "inserted": inserted}
 
@@ -409,7 +453,7 @@ def list_command_events(
     """浏览器增量拉取命令过程日志（after 为上次收到的最大 sequence）。"""
     command = service().repository.get_command(command_id)
     if command is None:
-        raise HTTPException(404, "command not found")
+        raise ApiError.not_found("command not found")
     _require_command_access(request, command)
     events = service().repository.list_command_events(command_id, after, limit)
     return {
@@ -429,13 +473,18 @@ async def poll_commands(
 ):
     _authenticate(worker_id, authorization)
     if service().repository.get_worker(worker_id) is None:
-        raise HTTPException(404, "worker is not registered")
+        raise ApiError.not_found(
+            "worker is not registered",
+            next_actions=({"action": "Register the Worker before polling commands"},),
+        )
     _require_worker_session(worker_id, worker_session, worker_generation)
     for _ in range(20):
         # Uvicorn 排空连接前协议层会标记在途 scope，此时不再认领新命令。
         if request.scope.get("gms.shutdown_requested"):
             break
-        commands = service().repository.poll_commands(worker_id)
+        commands = service().repository.poll_commands(
+            worker_id, expected_generation=worker_generation,
+        )
         if commands:
             return {"success": True, "commands": commands}
         await asyncio.sleep(0.5)
@@ -454,9 +503,10 @@ def ack_command(
     _authenticate(worker_id, authorization)
     _require_worker_session(worker_id, worker_session, worker_generation)
     command = service().repository.ack_command(
-        worker_id, command_id, body.model_dump()
+        worker_id, command_id, body.model_dump(),
+        expected_generation=worker_generation,
     )
     if command is None:
-        raise HTTPException(404, "command not found")
+        raise ApiError.not_found("command not found")
     synchronize_command(command)
     return {"success": True, "command": command}

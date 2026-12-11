@@ -13,8 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATED = (
-    "features/gms/radar/repository.py",
-    "features/reports/weekly_report_api.py",
+    "features/gms/radar/repository.py",    "features/reports/weekly_report_api.py",
     "features/redmine/scheduler.py",
     "features/redmine/daily_brief/cli.py",
     "features/redmine/daily_brief/snapshot.py",
@@ -58,6 +57,8 @@ MIGRATED = (
     "features/gms/radar/models.py",
     "features/gms/recall.py",
     "features/gms/scanner.py",
+    "features/knowledge/external/cdd_intelligence.py",
+    "features/knowledge/external/android_internals.py",
     "features/knowledge/storage.py",
     "features/knowledge/versions.py",
     "features/ops/disk_artifacts.py",

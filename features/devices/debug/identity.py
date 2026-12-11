@@ -16,6 +16,7 @@ from pathlib import Path
 
 from foundation.error_model import ApiError
 from foundation.processes import run_local_command
+from foundation.runtime_env import env_get
 from foundation.ssh_connection import open_sftp_channel
 
 from ..deployment.execution import run, verify_artifact
@@ -28,7 +29,7 @@ _identity_cache = collections.OrderedDict()
 
 
 def binary(name: str):
-    candidates = [os.getenv("GMS_" + name.upper() + "_PATH", ""), shutil.which(name) or ""]
+    candidates = [env_get("GMS_" + name.upper() + "_PATH", ""), shutil.which(name) or ""]
     for root in (Path.home() / "android-sdk", Path.home() / "Software/android-sdk", Path("/usr/lib/android-sdk")):
         candidates.extend(str(p) for p in sorted((root / "build-tools").glob("*/" + name), reverse=True))
     for candidate in candidates:

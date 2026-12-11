@@ -53,7 +53,20 @@ class RuntimeAoaDeviceRefreshTests(RuntimeUiHarness):
             inventory[:] = [self.device('OTHER'), self.device('RK3576GMS1', 'SSI_17_on_ARM64'),
                             self.device('NEW-USB')]
             page.clock.fast_forward(10010)
-            expect(page.locator('#aoa-replay-device option:checked')).to_have_text('RK3576GMS1 · SSI_17_on_ARM64')
+            for selector in ('#aoa-record-device', '#aoa-replay-device'):
+                picker = page.locator(selector)
+                expect(picker).to_have_value('RK3576GMS1')
+                expect(picker.locator('option')).to_have_text(['OTHER', 'RK3576GMS1', 'NEW-USB'])
+                expect(picker.locator('option:checked')).to_have_attribute(
+                    'title', 'RK3576GMS1 · SSI_17_on_ARM64')
+                expect(picker.locator('selectedcontent .ui-device-option-label')).to_have_text('RK3576GMS1')
+                expect(picker.locator('selectedcontent .ui-device-option-label')).to_have_attribute(
+                    'title', 'RK3576GMS1 · SSI_17_on_ARM64')
+                expect(picker.locator('option:checked .ui-device-option-label')).to_have_css(
+                    'white-space', 'nowrap')
+            page.locator('#aoa-replay-device').select_option('OTHER')
+            expect(page.locator('#aoa-replay-device selectedcontent .ui-device-option-label')).to_have_text('OTHER')
+            page.locator('#aoa-replay-device').select_option('RK3576GMS1')
             expect(page.locator('#aoa-replay-device option[value="NEW-USB"]')).to_have_count(1)
             # An identical inventory keeps the same native option nodes.
             page.evaluate("window.selectedTargetOption = aoaEl('aoa-replay-device').selectedOptions[0]")
@@ -63,6 +76,39 @@ class RuntimeAoaDeviceRefreshTests(RuntimeUiHarness):
             page.evaluate("switchPage('reports')")
             page.wait_for_function('devicesPolling === null')
         finally:
+            page.close()
+
+    def test_arrow_away_while_aoa_opens_is_not_a_click_failure(self):
+        page = self.new_page()
+        errors = []
+        page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
+        held = []
+        page.route('**/api/devices/management*', lambda route: held.append(route))
+        page.route('**/api/devices/groups', lambda route: route.fulfill(
+            content_type='application/json', body='{"success":true,"groups":[]}'))
+        page.route('**/api/devices/aoa/**', lambda route: route.fulfill(
+            content_type='application/json', body='{"success":true,"profiles":[]}'))
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('devices')")
+            page.wait_for_function('currentPage === "devices"')
+            for _ in range(40):
+                if held:
+                    break
+                page.wait_for_timeout(50)
+            self.assertTrue(held, 'devices inventory request did not start')
+            page.locator('#aoa-tab').click()
+            page.keyboard.press('ArrowDown')
+            page.wait_for_function('currentPage !== "devices"')
+            page.wait_for_timeout(300)
+            self.assertFalse([text for text in errors if 'act-bridge' in text or 'aborted' in text])
+            expect(page.locator('#toast')).not_to_contain_text('signal is aborted')
+        finally:
+            for route in held:
+                try:
+                    route.fulfill(content_type='application/json', body='{"success":true,"devices":[],"groups":[]}')
+                except Exception:
+                    pass
             page.close()
 
     def test_worker_event_refreshes_inventory_and_preserves_hid_binding(self):

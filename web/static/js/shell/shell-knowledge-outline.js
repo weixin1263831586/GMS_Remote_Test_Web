@@ -85,7 +85,17 @@ function kbRenderOutline(preview, readonly, documentTitle, bookmarks) {
     const author = readonly ? kbPdfBookmarkHeadings(preview, bookmarks) : null;
     const headings = author ? author.headings : allHeadings;
     const levelOf = node => author ? author.levels.get(node) : Number(node.tagName[1]);
-    outline.replaceChildren(new Option('文档大纲', ''));
+    // Use the shared selectedcontent layout for long chapter names. Keep the
+    // native select and full option text, including on browsers without base-select.
+    const placeholder = new Option('文档大纲', '');
+    if (CSS.supports('appearance', 'base-select') && CSS.supports('selector(::picker(select))')) {
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.append(document.createElement('selectedcontent'));
+        outline.replaceChildren(trigger, placeholder);
+    } else {
+        outline.replaceChildren(placeholder);
+    }
     const entries = author ? author.entries : headings.map(node => ({
         node, exact: true, level: levelOf(node), title: node.textContent.trim().replace(/\s+/g, ' ')
     }));

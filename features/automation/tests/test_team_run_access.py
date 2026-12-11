@@ -32,7 +32,8 @@ def team(tmp_path, monkeypatch):
             artifact_path='/tmp/update.img', devices=['DEVICE'],
             test_plan={'test_type': 'CTS', 'wifi': {'password': 'wifi-credential'}},
         ).to_run_dict(f'run-{owner}')
-        run.update(created_by=owner, created_by_username=owner, status='completed',
+        run.update(created_by=owner, actor_id=f'user:{owner}', created_by_username=owner,
+                   status='completed',
                    created_at='2026-11-10T00:00:00Z', cluster_job_id=f'job-{owner}',
                    result_json=json.dumps({'access_token': 'run-credential'}))
         store.create_run(run)

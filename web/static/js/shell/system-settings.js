@@ -134,6 +134,20 @@ async function loadSystemModelCatalog(probeProvider = '') {
     }
 }
 
+function showConfigElevationPrompt(modalBody, generation) {
+    modalBody.textContent = '运行配置需要管理员权限：';
+    const unlock = document.createElement('button');
+    unlock.type = 'button';
+    unlock.className = 'btn-xxs';
+    unlock.textContent = '验证管理员权限';
+    unlock.addEventListener('click', async () => {
+        if (await requestElevatedAccess() && generation === systemConfigGeneration) {
+            await loadSystemRuntimeConfig();
+        }
+    });
+    modalBody.append(' ', unlock);
+}
+
 async function loadSystemRuntimeConfig() {
     const modalBody = document.getElementById('system-config-body');
     if (!modalBody) return;
@@ -142,6 +156,12 @@ async function loadSystemRuntimeConfig() {
     emailSenderConfigLoaded = false;
     modalBody.textContent = '正在读取运行配置…';
 
+    // 已知会话不可读部署拓扑时直接渲染提权入口，不发必然 403 的请求。
+    if (!window.gmsCanReadDeploymentConfig()) {
+        showConfigElevationPrompt(modalBody, generation);
+        return;
+    }
+
     let config = {};
     try {
         config = await apiCall('/api/config/read', 'GET', null, {background: true, silentToast: true});
@@ -149,16 +169,7 @@ async function loadSystemRuntimeConfig() {
         if (generation !== systemConfigGeneration) return;
         modalBody.textContent = '获取配置失败：' + error.message;
         if (error.status === 403) {
-            const unlock = document.createElement('button');
-            unlock.type = 'button';
-            unlock.className = 'btn-xxs';
-            unlock.textContent = '验证管理员权限';
-            unlock.addEventListener('click', async () => {
-                if (await requestElevatedAccess() && generation === systemConfigGeneration) {
-                    await loadSystemRuntimeConfig();
-                }
-            });
-            modalBody.append(' ', unlock);
+            showConfigElevationPrompt(modalBody, generation);
         }
         return;
     }
@@ -397,15 +408,15 @@ async function loadEmailOutbox() {
         }
         const rows = items.map((item) => {
             const state = item.sent
-                ? '<span style="color:var(--success-color,#4caf50);">✓ 成功</span>'
-                : `<span style="color:var(--error-color,#f44336);" title="${escapeJsAttr(item.error || '')}">✗ 失败</span>`;
+                ? '<span style="color:var(--success-color);">✓ 成功</span>'
+                : `<span style="color:var(--danger-color);" title="${escapeJsAttr(item.error || '')}">✗ 失败</span>`;
             const channelLabel = EMAIL_OUTBOX_CHANNEL_LABELS[item.channel] || escapeJsAttr(item.channel || '未知');
             const ref = item.ref_type && item.ref_id
-                ? `<span title="${escapeJsAttr(item.ref_type + ':' + item.ref_id)}" style="color:var(--text-muted,#888);"> ↳${escapeJsAttr(String(item.ref_id).slice(0, 14))}</span>`
+                ? `<span title="${escapeJsAttr(item.ref_type + ':' + item.ref_id)}" style="color:var(--text-muted);"> ↳${escapeJsAttr(String(item.ref_id).slice(0, 14))}</span>`
                 : '';
             const toText = (item.to_addrs || []).join(', ');
             const preview = escapeHtml(String(item.subject || '')) +
-                (item.body_preview ? `　<span style="color:var(--text-muted,#888);">${escapeJsAttr(item.body_preview.slice(0, 60))}…</span>` : '');
+                (item.body_preview ? `　<span style="color:var(--text-muted);">${escapeJsAttr(item.body_preview.slice(0, 60))}…</span>` : '');
             return `<tr>
                 <td style="white-space:nowrap;">${escapeJsAttr(item.created_at || '')}</td>
                 <td style="white-space:nowrap;">${channelLabel}${ref}</td>
@@ -415,14 +426,14 @@ async function loadEmailOutbox() {
             </tr>`;
         }).join('');
         listEl.innerHTML = `<table style="width:100%;border-collapse:collapse;">
-            <thead><tr style="background:var(--darker-bg,#222);">
+            <thead><tr style="background:var(--darker-bg);">
                 <th style="text-align:left;">时间(UTC)</th>
                 <th style="text-align:left;">通道</th>
                 <th style="text-align:left;">收件人</th>
                 <th style="text-align:left;">主题/预览</th>
                 <th style="text-align:left;">结果</th>
             </tr></thead><tbody>${rows}</tbody></table>
-            <div class="history-mail-count" style="padding:4px 6px;color:var(--text-muted,#888);">共 ${Number(data.total) || 0} 条，显示最近 ${items.length} 条</div>`;
+            <div class="history-mail-count" style="padding:4px 6px;color:var(--text-muted);">共 ${Number(data.total) || 0} 条，显示最近 ${items.length} 条</div>`;
     } catch (error) {
         if (request !== emailOutboxRequest || !listEl.isConnected) return;
         listEl.innerHTML = `<div class="settings-empty-state settings-empty-error">加载历史邮件失败: ${escapeJsAttr(error.message)}</div>`;
@@ -563,7 +574,7 @@ async function loadClientCredentials() {
         const result = await apiCall('/api/config/client-ssh-credentials', 'GET', null, {background: true, silentToast: true});
         credentials = (result && (result.credentials || result.data?.credentials)) || [];
     } catch (error) {
-        renderClientCredentialsMessage(tbody, `加载失败: ${error.message}`, 'var(--error-color)');
+        renderClientCredentialsMessage(tbody, `加载失败: ${error.message}`, 'var(--danger-color)');
         return;
     }
 
@@ -586,11 +597,15 @@ async function loadClientCredentials() {
         const actionCell = appendClientCredentialCell(row, '');
         actionCell.style.textAlign = 'center';
         const deleteButton = document.createElement('button');
-        deleteButton.className = 'btn-xxs';
+        deleteButton.className = 'btn-xxs btn-danger';
+        deleteButton.dataset.busySize = 'short';
         deleteButton.type = 'button';
         deleteButton.textContent = '删除';
         deleteButton.addEventListener('click', () => deleteClientCredential(host));
-        actionCell.appendChild(deleteButton);
+        const actions = document.createElement('div');
+        actions.className = 'ui-table-actions ui-table-actions--end';
+        actions.appendChild(deleteButton);
+        actionCell.appendChild(actions);
 
         tbody.appendChild(row);
     });
@@ -677,7 +692,7 @@ async function loadStaticRoutes() {
         const result = await apiCall('/api/config/static-routes', 'GET', null, {background: true, silentToast: true});
         data = (result && (result.data || result)) || {};
     } catch (error) {
-        if (tbody.isConnected) renderStaticRoutesMessage(`加载失败: ${error.message}`, 'var(--error-color)');
+        if (tbody.isConnected) renderStaticRoutesMessage(`加载失败: ${error.message}`, 'var(--danger-color)');
         return;
     }
     if (!tbody.isConnected || tbody !== document.getElementById('static-routes-table-body')) return;
@@ -705,7 +720,7 @@ function renderStaticRoutesTable(routes) {
             <td class="ui-mono">${escapeHtml(route.destination)}</td>
             <td class="ui-mono">${escapeHtml(route.gateway)}</td>
             <td style="text-align:center;">
-                <button class="btn-xxs" type="button" data-action="delete-static-route">删除</button>
+                <div class="ui-table-actions ui-table-actions--end"><button class="btn-xxs btn-danger" data-busy-size="short" type="button" data-action="delete-static-route">删除</button></div>
             </td>
         </tr>
     `).join('');

@@ -39,6 +39,22 @@ def test_device_action_strips_worker_namespace_and_uses_argv():
     assert run.call_args.kwargs == {"timeout": 30}
 
 
+@pytest.mark.parametrize(("action", "target"), [
+    ("reboot_recovery", "recovery"), ("reboot_fastbootd", "fastboot"),
+])
+def test_special_reboot_uses_typed_target_and_fencing(action, target):
+    from unittest.mock import Mock
+
+    validate = Mock()
+    with patch("worker.device_actions.probe_devices", return_value=[{"serial": "ABC", "state": "available"}]), patch(
+        "worker.device_actions.run_local_command", return_value=CommandResult()
+    ) as run:
+        result = execute_device_action(action, ["worker-246:ABC"], {"_validate_fencing": validate})
+    assert result["summary"]["success"] == 1
+    assert run.call_args.args[0] == ["adb", "-s", "ABC", "reboot", target]
+    assert validate.call_count >= 2
+
+
 def test_remount_runs_both_steps_on_selected_serial():
     with patch("worker.device_actions.probe_devices", return_value=[{"serial": "ABC"}]), patch(
         "worker.device_actions.run_local_command", return_value=CommandResult()

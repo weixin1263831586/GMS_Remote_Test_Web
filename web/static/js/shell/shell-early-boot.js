@@ -53,6 +53,7 @@
                 if (!Array.isArray(savedVisiblePages) || savedVisiblePages.length === 0) {
                     savedVisiblePages = null;
                 } else {
+                    savedVisiblePages = [...new Set(savedVisiblePages.filter(page => sidebarAllPages.includes(page)))];
                     for (const requiredPage of ['notes', 'cluster']) {
                         if (!savedVisiblePages.includes(requiredPage)) savedVisiblePages.push(requiredPage);
                     }
@@ -86,6 +87,10 @@
                 savedOrder = window.gmsReadPrivateStorage('gms_sidebar_order');
                 if (savedOrder) {
                     savedOrder = JSON.parse(savedOrder);
+                    if (Array.isArray(savedOrder)) {
+                        savedOrder = [...new Set(savedOrder.filter(page => sidebarAllPages.includes(page)))];
+                        if (savedOrder.length !== sidebarAllPages.length) savedOrder = null;
+                    }
                     if (Array.isArray(savedOrder) && savedOrder.includes('devices') && savedOrder.includes('devices-console')) {
                         savedOrder = savedOrder.filter(page => page !== 'devices-console');
                         savedOrder.splice(savedOrder.indexOf('devices') + 1, 0, 'devices-console');
@@ -112,6 +117,9 @@
                 '.sidebar-item { background: transparent !important; color: var(--text-secondary) !important; } ' +
                 // 设置目标导航项的选中状态
                 '[data-page="' + targetPage + '"] { background: var(--active-bg) !important; color: var(--primary-color) !important; }' +
+                sidebarAllPages.filter(page => !visiblePages.includes(page)).map(page =>
+                    '.sidebar-item[data-page="' + page + '"] { display: none !important; }'
+                ).join('') +
                 (Array.isArray(savedOrder) ? savedOrder.map(function(page, index) {
                     return '.sidebar-item[data-page="' + page + '"] { order: ' + index + '; }';
                 }).join('') : '');

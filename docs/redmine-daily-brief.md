@@ -224,7 +224,13 @@ schema 迁移（建表、补列）必须满足：
 - 回归测试：`features/redmine/tests/daily_brief/test_daily_brief_repository.py` 的
   `CrossProcessConsistencyTests`（含 8 进程并发初始化用例）与
   `test_migration_stamps_user_version_and_fast_paths` /
-  `test_user_version_rollback_is_safe_on_reopen`。
+  `test_user_version_rollback_is_safe_on_reopen`；
+- 版本变更：v5 把存量 `owner_id` 规范化为 canonical；v6 为 runs 表补
+  `actor_id`（account task 必须带显式 actor）。补列必须同时 +1 版本号，
+  否则已盖章旧库走快路径跳过 DDL，读取历史分析的列集合与表结构不一致。
+
+`features/redmine/evidence/store.py` 的快照表遵循同一契约（`BEGIN IMMEDIATE`
+后判列补列），旧库补 `actor_id` 后历史快照保持空 actor。
 
 ### 分析进度时间线（realtime progress）
 

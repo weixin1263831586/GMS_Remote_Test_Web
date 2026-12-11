@@ -6,10 +6,10 @@ const CATEGORIES_STORAGE_KEY = 'gms_tools_categories';
 
 // 默认分类
 const DEFAULT_CATEGORIES = {
-    [COMPANY_CATEGORY]: { icon: COMPANY_ICON, color: '#ff6b6b' },
-    'Google': { icon: '🔍', color: '#4285f4' },
-    '开发工具': { icon: '🛠️', color: '#00d26a' },
-    '社交媒体': { icon: '💬', color: '#ff9500' }
+    [COMPANY_CATEGORY]: { icon: COMPANY_ICON, color: 'var(--danger-color)' },
+    'Google': { icon: '🔍', color: 'var(--info-color)' },
+    '开发工具': { icon: '🛠️', color: 'var(--success-color)' },
+    '社交媒体': { icon: '💬', color: 'var(--warning-color)' }
 };
 
 // 常用 Emoji 列表

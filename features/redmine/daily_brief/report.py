@@ -35,6 +35,8 @@ def summarize_daily_brief(
     repository: DailyBriefRepository,
     run: DailyBriefRun,
     snapshot_entries: dict[int, dict[str, Any]],
+    *,
+    lease_token: str | None = None,
 ) -> DailyBriefRun:
     """Build and persist the aggregate report after per-issue analysis."""
     issues = repository.list_issues(run.run_id)
@@ -100,7 +102,7 @@ def summarize_daily_brief(
         run.status = "completed"
         run.error = ""
     run.finished_at = utc_iso()
-    repository.update_run(run)
+    repository.update_run(run, lease_token=lease_token)
     return run
 
 

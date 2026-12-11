@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind, validate_transition
 from foundation.timestamps import utc_iso_precise as utc_now_iso
 
 
@@ -86,6 +86,7 @@ def validate_run_transition(from_status: str, to_status: str) -> None:
 # non-terminal statuses rather than a hand-written list.
 AUTOMATION_RUN = register_task_kind(TaskKindContract(
     kind="automation_run",
+    scope=TaskScope.ACCOUNT,
     idempotent_updates=True,
     transitions=_RUN_FORWARD_TRANSITIONS,
     phases={
@@ -175,6 +176,8 @@ class AutomationRunCreateRequest(BaseModel):
             "gerrit_patchset": self.gerrit_patchset,
             "gerrit_subject": self.gerrit_subject,
             "owner": self.owner,
+            # Identity is bound by the service or the test fixture that creates
+            # the run; the request template never invents an acting principal.
             "created_by": "",
             "created_by_username": "",
             "status": RUN_STATUS_QUEUED,

@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import PROJECT_ROOT, settings
+from foundation.config_paths import runtime_tmp_root
 from foundation.ops_port import ArtifactBreakdown, ArtifactCounters, ArtifactItem, DiskInventoryResult, FilesystemUsage
+from foundation.runtime_env import env_get
 from foundation.timestamps import utc_iso
 from foundation.uploads import upload_temp_root
 
@@ -95,9 +97,9 @@ DISPLAY_PATHS = {
     "cluster_uploads": "data/cluster/artifact-uploads",
     "cluster_transfers": "data/cluster/transfers",
     "cluster_other": "data/cluster（其他文件）",
-    "local_worker_jobs": "~/gms-worker-data/jobs（本机）",
+    "local_worker_jobs": "data/worker/jobs（本机Worker）",
     "report_index": "data/reports",
-    "test_logs": "GMS_TEST_LOG_ROOT（默认 /tmp/test-logs）",
+    "test_logs": "data/tmp/test-logs（或 GMS_TEST_LOG_ROOT）",
     "report_temp": "/tmp/gms-report-download-* 等",
     "redmine_evidence": "data/redmine/by_user/*/evidence",
     "redmine_attachments": "data/redmine/{attachments,by_user/*/attachments}",
@@ -159,6 +161,17 @@ def _kind(path: tuple[str, ...]) -> str | None:
         return "serial_logs"
     if first == "assistant" and len(path) > 1 and path[1] == "agent_transcripts":
         return "agent_transcripts"
+    if first == "worker":
+        # 本机 Worker 的 job 日志、报告副本与固件暂存都在 data 树内。
+        if len(path) > 2 and path[1] == "jobs":
+            return "local_worker_jobs"
+        return "runtime_other"
+    if first == "tmp":
+        if len(path) > 2 and path[1] == "test-logs":
+            return "test_logs"
+        if len(path) > 2 and path[1] == "report-cache":
+            return "report_temp"
+        return "runtime_other"
     if first.startswith("security_audit"):
         return "security_audit_logs"
     if first == "config_explorer_cache":
@@ -349,14 +362,26 @@ def _scan_tree(
 _REF_DAYS = {kind[0]: kind[5] for kind in ARTIFACT_KINDS}
 
 
+def _local_worker_data_root() -> Path:
+    """Where a Worker on this host keeps job logs.
+
+    The Worker default lives inside the Controller data tree, so the scan plan
+    treats that path as the local Worker root; a remote Worker is never
+    inventoried from here.
+    """
+    from foundation.config_paths import local_worker_data_root
+
+    return local_worker_data_root() / "jobs"
+
+
 def _additional_roots(data_root: Path, *, test_log_root: Path | None,
                       worker_root: Path | None, requested_data_root: bool,
                       deadline: float | None = None) -> tuple[list[tuple[Path, str]], str]:
-    logs = Path(test_log_root or os.getenv("GMS_TEST_LOG_ROOT", "/tmp/test-logs"))
+    logs = Path(test_log_root or env_get("GMS_TEST_LOG_ROOT", str(data_root / "tmp" / "test-logs")))
     worker = (
         Path(worker_root) if worker_root is not None else
-        (data_root / "__test_no_worker__" if requested_data_root else
-         Path.home() / "gms-worker-data" / "jobs")
+        (data_root / "worker" if requested_data_root else
+         _local_worker_data_root())
     )
     transcripts = (
         data_root / "assistant" / "agent_transcripts" if requested_data_root
@@ -375,7 +400,9 @@ def _additional_roots(data_root: Path, *, test_log_root: Path | None,
     deadline = deadline if deadline is not None else time.monotonic() + MAX_SCAN_SECONDS
     candidates: list[Path] = []
     try:
-        with os.scandir("/tmp") as entries:
+        # 运行期临时 workspace 现在统一在 data/tmp 下；同时兼容旧部署可能
+        # 残留在系统临时区的历史目录。
+        with os.scandir(runtime_tmp_root()) as entries:
             for visited, entry in enumerate(entries):
                 if visited >= MAX_TEMP_DISCOVERY_ENTRIES:
                     note = f"临时目录枚举达到 {MAX_TEMP_DISCOVERY_ENTRIES} 项保护上限"
@@ -469,6 +496,11 @@ def collect_disk_artifacts(
             apk_types=apk_types, excluded_roots=excluded,
         )
         total_visits += count
+    if not local_worker_scanned:
+        # 本机 Worker 默认落在 Controller data 树内，此时上面的 data 扫描
+        # 已经覆盖了它的 job 日志，不应再报 "未接入"。
+        local_worker_root = _local_worker_data_root()
+        local_worker_scanned = local_worker_root.exists() and _inside(local_worker_root, data)
     measured = sum(row["bytes"] for row in rows.values())
     incomplete = sum(not row["complete"] for row in rows.values())
     filesystem: FilesystemUsage

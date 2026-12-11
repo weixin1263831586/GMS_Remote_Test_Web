@@ -12,11 +12,13 @@ from features.auth import CurrentUser
 from features.cluster import api as cluster_api
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
+from foundation.remote_execution import bind_remote_execution_journal
 
 
 class ClusterApiHardeningFixture:
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        bind_remote_execution_journal(Path(self.temp.name) / "remote_executions.sqlite3")
         self.repo = ClusterRepository(Path(self.temp.name) / "cluster.sqlite3")
         self.repo.register_worker({
             "worker_id": "worker-246",
@@ -67,6 +69,7 @@ class ClusterApiHardeningFixture:
     def tearDown(self):
         self.env.stop()
         self.client.close()
+        bind_remote_execution_journal(None)
         cluster_api.cluster_service = self.previous_service
         self.temp.cleanup()
 

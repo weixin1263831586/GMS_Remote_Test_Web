@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 import time
 from collections.abc import Callable
 from urllib.parse import urlparse
 
 from foundation.redaction import redact_sensitive_text
+from foundation.runtime_env import env_get
 
 
 def is_local_provider(provider_name: str, config: dict) -> bool:
@@ -35,9 +35,9 @@ def provider_api_key(provider_name: str, config: dict) -> str:
     """Resolve inline/env credentials consistently for HTTP and headless calls."""
     api_key = _credential(config.get("api_key"))
     if not api_key and config.get("api_key_env"):
-        api_key = _credential(os.getenv(str(config["api_key_env"]), ""))
+        api_key = _credential(env_get(str(config["api_key_env"]), ""))
     if not api_key and is_local_provider(provider_name, config):
-        api_key = _credential(os.getenv("GMS_LOCAL_AI_API_KEY", ""))
+        api_key = _credential(env_get("GMS_LOCAL_AI_API_KEY", ""))
     return api_key
 
 

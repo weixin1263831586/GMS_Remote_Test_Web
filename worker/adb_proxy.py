@@ -17,7 +17,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.processes import run_checked_command
+from foundation.processes import open_process_group, run_checked_command
+from foundation.runtime_env import env_get
 from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_transport, transport_result
 
@@ -62,7 +63,7 @@ def pair_code_from_grant(secret: str | bytes, grant: str) -> str:
 
 
 def _state_root(*, create: bool = False) -> Path:
-    configured = os.getenv("GMS_ADB_PROXY_STATE_ROOT", "").strip()
+    configured = env_get("GMS_ADB_PROXY_STATE_ROOT", "").strip()
     root = Path(configured).expanduser() if configured else (
         Path.home() / ".local/state/gms-adbproxy"
     )
@@ -73,7 +74,7 @@ def _state_root(*, create: bool = False) -> Path:
 
 
 def _binary(name: str) -> str:
-    configured = os.getenv("GMS_ADB_PROXY_BIN_DIR", "").strip()
+    configured = env_get("GMS_ADB_PROXY_BIN_DIR", "").strip()
     candidates = []
     if configured:
         candidates.append(Path(configured).expanduser() / name)
@@ -380,12 +381,11 @@ def _source_start(payload: dict[str, Any], pair_code: str) -> dict[str, Any]:
     # 否则每次 source_start 泄漏一个文件描述符。
     proxy_log = _process_log("proxy")
     try:
-        process = subprocess.Popen(
+        process = open_process_group(
             proxy_args,
             stdin=subprocess.DEVNULL,
             stdout=proxy_log,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
             env=env,
         )
     finally:
@@ -701,7 +701,7 @@ def _restart_hub(config_path: Path) -> None:
         # Popen 已为子进程 dup 该句柄，父进程侧必须在 spawn 后关闭。
         hub_log = _process_log("hub")
         try:
-            process = subprocess.Popen(
+            process = open_process_group(
                 [
                     _binary("adb-hub"),
                     "--config", str(config_path),
@@ -711,7 +711,6 @@ def _restart_hub(config_path: Path) -> None:
                 stdin=subprocess.DEVNULL,
                 stdout=hub_log,
                 stderr=subprocess.STDOUT,
-                start_new_session=True,
             )
         finally:
             hub_log.close()
@@ -931,9 +930,9 @@ def _ensure_log_monitor(path: Path) -> None:
 def _rotate_log_if_needed(path: Path) -> None:
     max_bytes = max(
         1024 * 1024,
-        int(os.getenv("GMS_ADB_PROXY_LOG_MAX_BYTES", str(10 * 1024 * 1024))),
+        int(env_get("GMS_ADB_PROXY_LOG_MAX_BYTES", str(10 * 1024 * 1024))),
     )
-    backups = min(10, max(1, int(os.getenv("GMS_ADB_PROXY_LOG_BACKUPS", "4"))))
+    backups = min(10, max(1, int(env_get("GMS_ADB_PROXY_LOG_BACKUPS", "4"))))
     if not path.is_file() or path.stat().st_size <= max_bytes:
         return
     for index in range(backups, 1, -1):

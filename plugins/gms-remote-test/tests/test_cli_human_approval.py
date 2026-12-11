@@ -55,6 +55,17 @@ if path == '/api/auth/status':
 elif path == '/api/auth/login':
     cookie.write_text('fixture-human-session')
     result = {'success': True, 'authenticated': True, 'user': {'username': 'gms'}}
+elif path == '/api/auth/elevate':
+    cookie.write_text('fixture-human-elevated')
+    result = {'success': True, 'elevated': True}
+elif path == '/api/devices/factory-reset':
+    if any(a.startswith('@') for a in args) or not (cookie and cookie.exists() and 'elevated' in cookie.read_text()):
+        print(json.dumps({'success': False, 'error': 'Elevation required', 'code': 'FORBIDDEN',
+                          'detail': {'message': 'Elevation required', 'elevation_required': True}}))
+        print('HTTP_STATUS:403')
+        raise SystemExit()
+    result = {'success': True, 'data': {'summary': {'total': 1, 'success': 1, 'failed': 0},
+                                        'results': [{'device': 'SERIAL', 'success': True, 'output': 'reset ok'}]}}
 elif path == '/api/auth/approval-tokens':
     if cookie and cookie.exists():
         result = {'success': True, 'approval': {'token': 'fixture-approval', 'expires_in': 300}}
@@ -72,7 +83,7 @@ print('HTTP_STATUS:200')
                 FAKE_HTTP_LOG=str(tmp_path / "http.jsonl"))
 
 
-def terminal(env, args, *, login=False, choose=False):
+def terminal(env, args, *, login=False, choose=False, elevate=False):
     import pty
 
     master, slave = pty.openpty()
@@ -94,6 +105,7 @@ def terminal(env, args, *, login=False, choose=False):
             for prompt, answer, allowed in (
                 ("选择编号", "2\n", choose), ("Username [gms]:", "\n", login),
                 ("Password:", "fixture-login-password\n", login),
+                ("Admin password:", "fixture-admin-password\n", elevate),
             ):
                 if prompt.encode() in output and prompt not in sent:
                     assert allowed, output.decode(errors="replace")
@@ -102,6 +114,7 @@ def terminal(env, args, *, login=False, choose=False):
         stdout, _ = process.communicate(timeout=2)
         assert process.returncode == 0, stdout + output.decode(errors="replace")
         assert "fixture-login-password" not in stdout + output.decode(errors="replace")
+        assert "fixture-admin-password" not in stdout + output.decode(errors="replace")
         return stdout, output.decode(errors="replace")
     finally:
         if process.poll() is None:
@@ -186,3 +199,30 @@ def test_human_profile_cannot_cross_controller_binding(environment, monkeypatch)
     monkeypatch.setattr(cli_context, "interactive_allowed", lambda: True)
     context = cli_context.resolve_cli_context("kimi-two", "https://other.example:5001", ARGS)
     assert context["mode"] == "error" and "拒绝向" in context["error"]
+
+
+def test_interactive_factory_reset_reuses_elevated_human_cookie(transport):
+    _, elevate_prompts = terminal(transport, ["gms-rt-auth-elevate", "gms"], login=True, elevate=True)
+    assert "选择编号" not in elevate_prompts
+    stdout, reset_prompts = terminal(transport, ["gms-rt-devices-factory-reset", "SERIAL", "--yes"])
+    assert "选择编号" not in reset_prompts
+    assert "reset ok" in stdout
+    records = calls(transport)
+    assert records[-1]["path"] == "/api/devices/factory-reset"
+    assert not any(row["bearer"] for row in records)
+    assert len({row["cookie"] for row in records}) == 1
+    assert "/human-" in records[0]["cookie"]
+
+
+def test_unattended_factory_reset_keeps_bearer_and_explains_elevation_limit(transport):
+    result = run_cli(transport, "gms-rt-devices-factory-reset", "SERIAL", "--profile", "kimi-two", "--yes", "--json")
+    assert result.returncode == 4
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    diagnostics = payload["diagnostics"]
+    assert "Agent Service Token" in diagnostics
+    assert "GMS_RT_HUMAN_SESSION=1" in diagnostics
+    assert "gms-rt-auth-elevate" in diagnostics
+    records = calls(transport)
+    assert [row["path"] for row in records] == ["/api/devices/factory-reset"]
+    assert records[0]["bearer"] is True

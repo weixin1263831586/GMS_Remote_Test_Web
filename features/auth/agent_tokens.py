@@ -11,13 +11,15 @@ import secrets
 from datetime import timedelta
 from typing import Any
 
+from foundation.timestamps import parse_utc, utc_iso_stored, utc_now
+
 from .constants import (
     AGENT_ROLE,
     AGENT_SCOPES,
     DEFAULT_AGENT_TOKEN_DAYS,
     CurrentUser,
 )
-from .timestamps import from_utc_iso, seen_recently, to_utc_iso, utc_now
+from .timestamps import seen_recently
 
 
 MAX_AGENT_TOKEN_DAYS = 3650
@@ -106,7 +108,7 @@ class AgentTokenServiceMixin:
         now = utc_now()
         days = coerce_expires_days(expires_days)
         expires_at = (
-            to_utc_iso(now + timedelta(days=days)) if days is not None else None
+            utc_iso_stored(now + timedelta(days=days)) if days is not None else None
         )
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -125,7 +127,7 @@ class AgentTokenServiceMixin:
                     scope_str,
                     workers,
                     devices,
-                    to_utc_iso(now),
+                    utc_iso_stored(now),
                     expires_at,
                 ),
             )
@@ -163,7 +165,7 @@ class AgentTokenServiceMixin:
             cursor = conn.execute(
                 "UPDATE platform_agent_tokens SET revoked_at = ? "
                 "WHERE id = ? AND revoked_at IS NULL",
-                (to_utc_iso(utc_now()), token_id),
+                (utc_iso_stored(utc_now()), token_id),
             )
             conn.commit()
             return cursor.rowcount > 0
@@ -185,7 +187,7 @@ class AgentTokenServiceMixin:
             ).fetchone()
         if row is None or row["disabled"] or row["revoked_at"]:
             return None
-        if row["expires_at"] and from_utc_iso(row["expires_at"]) <= utc_now():
+        if row["expires_at"] and parse_utc(row["expires_at"]) <= utc_now():
             return None
         return dict(row)
 
@@ -218,7 +220,7 @@ class AgentTokenServiceMixin:
                 return None, None
             if row["expires_at"]:
                 try:
-                    if from_utc_iso(row["expires_at"]) <= now:
+                    if parse_utc(row["expires_at"]) <= now:
                         return None, None
                 except ValueError:
                     return None, None
@@ -227,7 +229,7 @@ class AgentTokenServiceMixin:
                 conn.execute(
                     "UPDATE platform_agent_tokens SET last_used_at = ? "
                     "WHERE token_hash = ? AND (last_used_at IS NULL OR last_used_at < ?)",
-                    (to_utc_iso(now), token_hash, to_utc_iso(now - timedelta(seconds=60))),
+                    (utc_iso_stored(now), token_hash, utc_iso_stored(now - timedelta(seconds=60))),
                 )
                 conn.commit()
         record = dict(row)

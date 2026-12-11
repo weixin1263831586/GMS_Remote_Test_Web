@@ -14,8 +14,9 @@ import secrets
 from datetime import timedelta
 from typing import Any
 
+from foundation.timestamps import parse_utc, utc_iso_stored, utc_now
+
 from .constants import APPROVAL_TOKEN_TTL_SECONDS, CurrentUser
-from .timestamps import from_utc_iso, to_utc_iso, utc_now
 
 
 class ApprovalTokenServiceMixin:
@@ -112,7 +113,7 @@ class ApprovalTokenServiceMixin:
             # Bound the table: drop fully consumed/expired approvals.
             conn.execute(
                 "DELETE FROM platform_approval_tokens WHERE expires_at <= ? OR used_at IS NOT NULL",
-                (to_utc_iso(now),),
+                (utc_iso_stored(now),),
             )
             conn.execute(
                 """
@@ -127,8 +128,8 @@ class ApprovalTokenServiceMixin:
                     tool_name,
                     device_name,
                     self.command_hash(command),
-                    to_utc_iso(now),
-                    to_utc_iso(expires_at),
+                    utc_iso_stored(now),
+                    utc_iso_stored(expires_at),
                 ),
             )
             conn.commit()
@@ -136,7 +137,7 @@ class ApprovalTokenServiceMixin:
             "token": token,
             "tool": tool_name,
             "device": device_name,
-            "expires_at": to_utc_iso(expires_at),
+            "expires_at": utc_iso_stored(expires_at),
             "ttl_seconds": ttl,
         }
 
@@ -167,7 +168,7 @@ class ApprovalTokenServiceMixin:
         if not row or row["used_at"]:
             return False
         try:
-            if from_utc_iso(row["expires_at"]) <= now:
+            if parse_utc(row["expires_at"]) <= now:
                 return False
         except ValueError:
             return False
@@ -195,7 +196,7 @@ class ApprovalTokenServiceMixin:
             if not row or row["used_at"]:
                 return False
             try:
-                if from_utc_iso(row["expires_at"]) <= now:
+                if parse_utc(row["expires_at"]) <= now:
                     return False
             except ValueError:
                 return False
@@ -208,7 +209,7 @@ class ApprovalTokenServiceMixin:
             cursor = conn.execute(
                 "UPDATE platform_approval_tokens SET used_at = ? "
                 "WHERE token_hash = ? AND used_at IS NULL",
-                (to_utc_iso(now), token_hash),
+                (utc_iso_stored(now), token_hash),
             )
             conn.commit()
             return cursor.rowcount == 1

@@ -29,6 +29,7 @@ def _create_local_aoa_command(
     operation_id: str,
     *,
     with_claim_payload: bool = True,
+    lease_tokens: list | None = None,
 ) -> dict:
     payload = {
         "action": "aoa_sequence",
@@ -40,10 +41,12 @@ def _create_local_aoa_command(
         payload.update({
             "release_claim_on_terminal": True,
             "claim_source_id": f"operation:{operation_id}",
+            "lease_tokens": lease_tokens or [],
         })
     return repository.create_command({
         "worker_id": WORKER_ID,
         "command_type": "device_action",
+        "actor_id": "gms",
         "operation_id": operation_id,
         "initial_status": "accepted",
         "payload": payload,
@@ -61,15 +64,22 @@ def _age_command(repository: ClusterRepository, command_id: str, seconds: int) -
         )
 
 
+def _claim_for(repository: ClusterRepository, operation_id: str, owner_id: str) -> list:
+    return repository.acquire_device_operation_claim(
+        WORKER_ID, ["RK3576GMS1"],
+        owner_id=owner_id, source_type="cluster-device-action",
+        source_id=f"operation:{operation_id}", username=owner_id,
+    )
+
+
 def test_orphaned_local_aoa_command_fails_and_releases_claim(tmp_path):
     repository = _repository(tmp_path)
-    command = _create_local_aoa_command(repository, "op-orphan-1")
-    repository.start_local_command(command["id"])
-    repository.acquire_device_operation_claim(
-        WORKER_ID, ["RK3576GMS1"],
-        owner_id="gms", source_type="cluster-device-action",
-        source_id="operation:op-orphan-1", username="gms",
+    records = _claim_for(repository, "op-orphan-1", "gms")
+    command = _create_local_aoa_command(
+        repository, "op-orphan-1",
+        lease_tokens=repository.claim_fencing_tokens(records, "op-orphan-1"),
     )
+    repository.start_local_command(command["id"])
     # 把 updated_at 拨回超过回收窗口。
     _age_command(repository, command["id"], 10_000)
 
@@ -81,6 +91,24 @@ def test_orphaned_local_aoa_command_fails_and_releases_claim(tmp_path):
     assert "restart" in (current.get("error") or "")
     assert repository.claims.active_claim(
         "ats-worker-controller:RK3576GMS1") is None
+
+
+def test_stale_sweep_without_tokens_keeps_a_reused_source(tmp_path):
+    repository = _repository(tmp_path)
+    command = _create_local_aoa_command(repository, "op-reuse-1")
+    repository.start_local_command(command["id"])
+    _claim_for(repository, "op-reuse-1", "gms")
+    repository.claims.release("operation:op-reuse-1")
+    successor = _claim_for(repository, "op-reuse-1", "bob")[0]
+    _age_command(repository, command["id"], 10_000)
+
+    failed = repository.fail_stale_local_device_actions()
+
+    assert [item["command_id"] for item in failed] == [command["id"]]
+    active = repository.claims.active_claim("ats-worker-controller:RK3576GMS1")
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert active["owner_id"] == "bob"
 
 
 def test_fresh_running_local_command_is_not_touched(tmp_path):
@@ -142,11 +170,10 @@ def test_payload_json_corruption_is_tolerated(tmp_path):
 def test_accepted_stale_local_command_is_also_swept(tmp_path):
     """派发即孤儿（start_local_command 未生效的 accepted 行）同样被回收。"""
     repository = _repository(tmp_path)
-    command = _create_local_aoa_command(repository, "op-accepted-1")
-    repository.acquire_device_operation_claim(
-        WORKER_ID, ["RK3576GMS1"],
-        owner_id="gms", source_type="cluster-device-action",
-        source_id="operation:op-accepted-1", username="gms",
+    records = _claim_for(repository, "op-accepted-1", "gms")
+    command = _create_local_aoa_command(
+        repository, "op-accepted-1",
+        lease_tokens=repository.claim_fencing_tokens(records, "op-accepted-1"),
     )
     _age_command(repository, command["id"], 10_000)
 
@@ -165,14 +192,14 @@ def test_double_sweep_is_idempotent(tmp_path):
         tmp_path / "cluster.sqlite3",
         claim_db_path=tmp_path / "device_claims.sqlite3",
     )
-    command = _create_local_aoa_command(first, "op-twice-1")
-    first.acquire_device_operation_claim(
-        WORKER_ID, ["RK3576GMS1"],
-        owner_id="gms", source_type="cluster-device-action",
-        source_id="operation:op-twice-1", username="gms",
+    records = _claim_for(first, "op-twice-1", "gms")
+    command = _create_local_aoa_command(
+        first, "op-twice-1",
+        lease_tokens=first.claim_fencing_tokens(records, "op-twice-1"),
     )
     _age_command(first, command["id"], 10_000)
 
     assert [item["command_id"] for item in first.fail_stale_local_device_actions()] == [command["id"]]
+    assert first.claims.active_claim("ats-worker-controller:RK3576GMS1") is None
     assert second.fail_stale_local_device_actions() == []
     assert second.get_command(command["id"])["status"] == "failed"

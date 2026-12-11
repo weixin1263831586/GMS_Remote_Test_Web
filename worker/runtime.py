@@ -16,7 +16,8 @@ from typing import Any
 from foundation.database import ensure_schema, open_write_sqlite
 from foundation.job_env import filter_job_env as _filter_job_env
 from foundation.process_sync import hold_sync_lock
-from foundation.processes import run_local_command
+from foundation.processes import open_process_group, run_local_command
+from foundation.runtime_env import env_get
 from foundation.test_execution_options import PREPARATION_TEMPLATES, validate_execution_options
 
 from .config import WorkerConfig
@@ -240,7 +241,7 @@ class WorkerRuntime:
             "start_test", "device_action", "flash_firmware", "flash_gsi",
             "device_export", "usbip_detach",
         }
-        require_fencing = os.getenv(
+        require_fencing = env_get(
             "GMS_WORKER_REQUIRE_DEVICE_FENCING", "true"
         ).strip().lower() in {"1", "true", "yes", "on"}
         requested_devices = {
@@ -440,7 +441,7 @@ class WorkerRuntime:
             log_mtimes = [path.stat().st_mtime for path in
                           (work_dir / "stdout.log", work_dir / "stderr.log") if path.exists()]
             log_age = int(max(0, now - max(log_mtimes))) if log_mtimes else None
-            stall_seconds = int(os.getenv("GMS_TF_STALL_SECONDS", "3600"))
+            stall_seconds = int(env_get("GMS_TF_STALL_SECONDS", "3600"))
             warning = (f"Worker log has not changed for {log_age} seconds"
                        if log_age is not None and log_age >= stall_seconds else "")
             result.append({"worker_job_id": row["worker_job_id"], "job_id": row["job_id"],
@@ -461,7 +462,7 @@ class WorkerRuntime:
         """
         if executable.name != "run_GMS_Test_Auto.sh":
             return
-        install_root = Path(os.environ.get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
+        install_root = Path(env_get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
         install_script = install_root / "scripts/execution" / "run_GMS_Test_Auto.sh"
         if not install_script.is_file():
             return
@@ -587,13 +588,12 @@ class WorkerRuntime:
         # 子进程已复制描述符，父进程立即关闭自身副本。
         with (work_dir / "stdout.log").open("ab", buffering=0) as stdout_file, \
                 (work_dir / "stderr.log").open("ab", buffering=0) as stderr_file:
-            process = subprocess.Popen(
+            process = open_process_group(
                 ["/bin/bash", "-c", wrapper, "gms-worker-job", *argv],
                 cwd=payload.get("cwd") or str(executable.parent),
                 env=env,
                 stdout=stdout_file,
                 stderr=stderr_file,
-                start_new_session=True,
             )
         try:
             pgid = os.getpgid(process.pid)
@@ -656,10 +656,10 @@ class WorkerRuntime:
         pgid = int(row["pgid"])
         pid = int(row["pid"])
         grace_seconds = max(
-            0.1, float(os.getenv("GMS_WORKER_STOP_GRACE_SECONDS", "10"))
+            0.1, float(env_get("GMS_WORKER_STOP_GRACE_SECONDS", "10"))
         )
         kill_wait_seconds = max(
-            0.1, float(os.getenv("GMS_WORKER_KILL_WAIT_SECONDS", "5"))
+            0.1, float(env_get("GMS_WORKER_KILL_WAIT_SECONDS", "5"))
         )
         with self.connect() as conn:
             claimed = conn.execute(

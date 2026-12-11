@@ -35,13 +35,13 @@ from __future__ import annotations
 
 import os
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
 
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 
 
 # Cross-process flag TTL: one AOA session may legitimately run up to
@@ -52,14 +52,21 @@ _LOCK = threading.Lock()
 _SESSIONS = 0
 
 
+def _runtime_scratch() -> str:
+    """Local scratch root; the Worker keeps everything under its data root."""
+    from foundation.config_paths import runtime_tmp_root
+
+    return str(runtime_tmp_root())
+
+
 def _flag_path(pid: int | None = None) -> Path:
-    root = os.getenv("GMS_WORKER_AOA_SUPPRESSION_DIR") or tempfile.gettempdir()
+    root = env_get("GMS_WORKER_AOA_SUPPRESSION_DIR") or _runtime_scratch()
     uid = getattr(os, "getuid", lambda: 0)()
     return Path(root) / f"gms-aoa-adb-suppression-{uid}-{pid if pid is not None else os.getpid()}.flag"
 
 
 def _suppression_dir() -> Path:
-    root = os.getenv("GMS_WORKER_AOA_SUPPRESSION_DIR") or tempfile.gettempdir()
+    root = env_get("GMS_WORKER_AOA_SUPPRESSION_DIR") or _runtime_scratch()
     return Path(root)
 
 

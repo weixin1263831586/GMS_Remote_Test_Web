@@ -209,12 +209,8 @@
 
     // ---- 会话控制 ----
 
-    function setStatus(text, isError) {
-        const node = el('aoa-screen-status');
-        if (node) {
-            node.textContent = text;
-            node.style.color = isError ? '#c62828' : '';
-        }
+    function setStatus(text) {
+        aoaSetScreenStatus(text);
     }
 
     function showCanvas() {
@@ -231,8 +227,9 @@
         const canvas = el('aoa-screen-canvas');
         if (canvas) canvas.hidden = true;
         stopScreenshotPolling();
+        const scope = window.GmsPageLifecycle?.viewScopeFor('devices', 'aoa');
         state.pollTimer = window.gmsStartPolling(signal => window.aoaRefreshScreen?.({signal}), {
-            interval: 1200, immediate: true,
+            interval: 1200, immediate: true, scope, signal: scope?.signal,
         });
     }
 
@@ -269,7 +266,7 @@
                 state.failing = false;
                 state.active = false;   // 让 start() 的 active 守卫放行重启
                 start(serial, workerId, {isRetry: true});
-            }, 3000);
+            }, 3000, window.GmsPageLifecycle?.viewScopeFor('devices', 'aoa'));
             return;
         }
         state.failing = false;
@@ -289,13 +286,12 @@
         const canvas = el('aoa-screen-canvas');
         if (canvas) delete canvas.dataset.aoaFrameReady;
         state.stopWs = true;
-        if (state.pingTimer) { clearInterval(state.pingTimer); state.pingTimer = null; }
-        if (state.watchdogTimer) { clearInterval(state.watchdogTimer); state.watchdogTimer = null; }
-        if (state.statusTimer) { clearInterval(state.statusTimer); state.statusTimer = null; }
-        if (state.ws) {
-            try { state.ws.close(); } catch (error) { /* already closing */ }
-            state.ws = null;
-        }
+        if (state.pingTimer) { state.pingTimer(); state.pingTimer = null; }
+        if (state.watchdogTimer) { state.watchdogTimer(); state.watchdogTimer = null; }
+        if (state.statusTimer) { state.statusTimer(); state.statusTimer = null; }
+        state.streamScope?.dispose();
+        state.streamScope = null;
+        state.ws = null;
         if (state.decoder) {
             try { state.decoder.close(); } catch (error) { /* not initialized */ }
             state.decoder = null;
@@ -354,9 +350,13 @@
         }
         state.streamTarget = target;
         state.stopWs = false;
-        const socket = new WebSocket(wsUrl(serial));
+        const parentScope = window.GmsPageLifecycle?.viewScopeFor('devices', 'aoa');
+        const streamScope = (parentScope && !parentScope.disposed ? parentScope : window.GmsResources.document).child('aoa-stream');
+        state.streamScope = streamScope;
+        const socket = window.gmsCreateSocket(wsUrl(serial));
         socket.binaryType = 'arraybuffer';
         state.ws = socket;
+        streamScope.socket(socket);
         const socketAlive = () => state.generation === generation && state.ws === socket;
         socket.onmessage = (event) => {
             if (!socketAlive()) return;
@@ -389,17 +389,17 @@
             // 后被首帧超时误杀断开）。会话真死时服务端会关闭 WS（onclose
             // 兜底），中继死亡时 pump 的 finally 也会主动关闭订阅者 WS。
             state.lastPongAt = Date.now();
-            state.watchdogTimer = setInterval(() => {
-                if (!state.active) { clearInterval(state.watchdogTimer); return; }
+            state.watchdogTimer = streamScope.interval(() => {
+                if (!state.active) { state.watchdogTimer?.(); state.watchdogTimer = null; return; }
                 if (Date.now() - state.lastPongAt >= 15000) {
-                    clearInterval(state.watchdogTimer);
+                    state.watchdogTimer?.();
                     state.watchdogTimer = null;
                     handleStreamFailure('实时流心跳超时，已回退截图模式');
                 }
             }, 4000);
             // 心跳 + 帧率指示（用户可直观确认画面在实时更新）。
             let lastShown = -1;
-            state.statusTimer = setInterval(() => {
+            state.statusTimer = streamScope.interval(() => {
                 if (!state.active) return;
                 if (state.framesDecoded === 0) {
                     setStatus('实时投屏中 · 等待设备画面（熄屏时无帧属正常，可点 Wake 唤醒）');
@@ -410,7 +410,7 @@
                     setStatus(`实时投屏中 · 已解码 ${state.framesDecoded} 帧 · 单击/拖动发送操作`);
                 }
             }, 2000);
-            state.pingTimer = setInterval(() => {
+            state.pingTimer = streamScope.interval(() => {
                 if (socket.readyState === WebSocket.OPEN) socket.send('ping');
             }, 5000);
         };

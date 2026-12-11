@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote
 
 import paramiko
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -25,8 +25,10 @@ from features.users import get_client_username_from_request
 from foundation.error_model import ApiError
 from foundation.private_config import atomic_write_json
 from foundation.responses import error_response, success_response
+from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
 from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
+from foundation.ssh_pool import close_ssh
 
 from . import runtime
 
@@ -215,7 +217,7 @@ def _host_credentials(host: str, user: str | None, config: dict[str, Any]) -> di
     key_filename = host_config.get("key_filename") or share_config.get("key_filename") or config.get("firmware_share_key")
     password_env = str(host_config.get("password_env") or "").strip()
     environment_password = (
-        os.getenv(password_env)
+        env_get(password_env)
         if re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", password_env)
         else None
     )
@@ -279,9 +281,7 @@ def _sftp_client(host: str, user: str | None, config: dict[str, Any], password: 
             with suppress(Exception):
                 sftp.close()
     finally:
-        if client is not None:
-            with suppress(Exception):
-                client.close()
+        close_ssh(client)
 
 
 def _stat_remote(host: str, user: str | None, path: str, config: dict[str, Any], password: str | None = None) -> dict[str, Any]:
@@ -374,10 +374,10 @@ def _parse_range(range_header: str | None, size: int) -> tuple[int, int, int] | 
         return None
     match = _RANGE_RE.match(range_header.strip())
     if not match:
-        raise HTTPException(status_code=416, detail="Invalid Range header")
+        raise ApiError(code="RANGE_NOT_SATISFIABLE", message="Invalid Range header")
     start_text, end_text = match.groups()
     if not start_text and not end_text:
-        raise HTTPException(status_code=416, detail="Invalid Range header")
+        raise ApiError(code="RANGE_NOT_SATISFIABLE", message="Invalid Range header")
     if start_text:
         start = int(start_text)
         end = int(end_text) if end_text else size - 1
@@ -386,7 +386,7 @@ def _parse_range(range_header: str | None, size: int) -> tuple[int, int, int] | 
         start = max(size - suffix, 0)
         end = size - 1
     if start >= size or end < start:
-        raise HTTPException(status_code=416, detail="Range not satisfiable")
+        raise ApiError(code="RANGE_NOT_SATISFIABLE", message="Range not satisfiable")
     end = min(end, size - 1)
     return start, end, end - start + 1
 

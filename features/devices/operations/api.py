@@ -10,11 +10,19 @@ from features.auth import (
     CurrentUser,
     require_authenticated_user,
     require_elevated_admin,
+    require_elevated_admin_when_auth_required,
 )
 from foundation.cluster_port import get_cluster_service
+from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
+from foundation.remote_execution import (
+    begin_remote_execution,
+    observe_remote_execution,
+    public_remote_execution,
+    reconcile_remote_execution,
+)
 from foundation.responses import ApiResponse, error_response
 from foundation.security import quote_device_shell_arg, sanitize_device_ids
 from foundation.security_audit import security_audit_logger
@@ -45,6 +53,34 @@ router = APIRouter()
 router.include_router(management_router)
 
 
+def _lease_token_for_device(request: Request, device_id: str) -> tuple[str, int | None, str]:
+    tokens = getattr(request.state, "device_lease_tokens", None) or []
+    source_id = str(getattr(request.state, "device_claim_source_id", "") or "")
+    for token in tokens:
+        token_dev = str(token.get("device_id") or "")
+        if token_dev == device_id or token_dev.endswith(f":{device_id}"):
+            return str(token.get("lease_id") or ""), token.get("generation"), source_id
+    if tokens:
+        first = tokens[0]
+        return str(first.get("lease_id") or ""), first.get("generation"), source_id
+    return "", None, source_id
+
+
+def _claim_for_device(request: Request, device_id: str) -> dict:
+    """The claim record authorising this device for the current request."""
+    claim_id, generation, source_id = _lease_token_for_device(request, device_id)
+    return {"lease_id": claim_id, "generation": generation, "source_id": source_id}
+
+
+def _is_unconfirmed_ssh(result) -> bool:
+    if isinstance(result, CommandResult):
+        return remote_work_unconfirmed(result)
+    return (
+        getattr(result, "timed_out", False) is True
+        or getattr(result, "remote_exit_confirmed", True) is False
+    )
+
+
 def force_release_device_lock(device_id: str) -> tuple[bool, str | None]:
     worker_id = device_lock_manager.local_worker_id
     serial = device_id.removeprefix(f"{worker_id}:")
@@ -59,6 +95,139 @@ def force_release_device_lock(device_id: str) -> tuple[bool, str | None]:
             return False, "本机 Worker 配置已变化，请刷新后重试"
         return cluster.repository.force_release_local_aoa_operation(key, worker_id)
     return device_lock_manager.force_unlock_device(serial)
+
+
+def _resolve_review_claim(device_id: str):
+    worker_id = device_lock_manager.local_worker_id
+    serial = device_id.removeprefix(f"{worker_id}:")
+    local_key = f"{worker_id}:{serial}"
+    claim = device_lock_manager.registry.held_claim(local_key)
+    if claim is None and ":" in device_id:
+        claim = device_lock_manager.registry.held_claim(device_id)
+    return claim, local_key
+
+
+def _review_release_claim(
+    device_id: str,
+    *,
+    reviewer_id: str,
+    actor_id: str,
+    reason: str,
+    acknowledge_unconfirmed: bool,
+) -> tuple[bool, str | None, dict | None]:
+    if not acknowledge_unconfirmed:
+        return False, f"设备 {device_id} 的远端工作未确认，释放前需要明确审核确认", None
+    claim, _ = _resolve_review_claim(device_id)
+    if claim is None:
+        return True, f"设备 {device_id} 未锁定", None
+    if claim.get("status") != "review_required":
+        return False, f"设备 {device_id} 仍由执行中的操作占用，请先停止该操作", None
+    released = device_lock_manager.registry.release_review(
+        claim["device_key"],
+        expected_claim=claim,
+        reviewer_id=reviewer_id,
+        actor_id=actor_id,
+        reason=reason,
+        task_id=str(claim.get("task_id") or claim.get("source_id") or ""),
+    )
+    if released is None:
+        return False, f"设备 {device_id} 占用已变化，请刷新后重试", None
+    return True, f"设备 {device_id} 已审核释放", released
+
+
+def review_release_device_lock(
+    device_id: str,
+    *,
+    reviewer_id: str,
+    acknowledge_unconfirmed: bool,
+    actor_id: str = "",
+    reason: str = "",
+) -> tuple[bool, str | None]:
+    """Release one isolated lock. Active operations stay on their own path."""
+    success, message, _ = _review_release_claim(
+        device_id,
+        reviewer_id=reviewer_id,
+        actor_id=actor_id or reviewer_id,
+        reason=reason,
+        acknowledge_unconfirmed=acknowledge_unconfirmed,
+    )
+    return success, message
+
+
+@router.post("/api/devices/review-release")
+async def review_release_device_locks(
+    req: DeviceLockRequest,
+    request: Request,
+    admin: CurrentUser = Depends(require_elevated_admin),
+):
+    """Release locks isolated after an unconfirmed or expired risky operation."""
+    if not req.acknowledge_unconfirmed:
+        return ApiError.conflict(
+            "远端工作未确认，释放前需要明确审核确认",
+            next_actions=({"action": "Confirm remote exit state and resend with acknowledge_unconfirmed=true"},),
+        ).to_response()
+    reason = str(req.reason or "").strip()
+    if not reason:
+        return ApiError.malformed_request(
+            "审核释放隔离锁必须提供原因（reason）",
+            next_actions=({"action": "Provide a non-empty review reason describing device verification"},),
+        ).to_response()
+    device_ids = []
+    if req.device_id:
+        device_ids.append(req.device_id)
+    if req.devices:
+        device_ids.extend(req.devices)
+    device_ids = list(dict.fromkeys(
+        str(device_id or "").strip() for device_id in device_ids if str(device_id or "").strip()
+    ))
+    if not device_ids:
+        return ApiError.malformed_request(
+            "No devices selected",
+            next_actions=({"action": "Provide device_id or devices in the review-release request"},),
+        ).to_response()
+    actor_id = admin.actor_id
+    results = []
+    for device_id in device_ids:
+        success, message, released = _review_release_claim(
+            device_id,
+            reviewer_id=actor_id,
+            actor_id=actor_id,
+            reason=reason,
+            acknowledge_unconfirmed=True,
+        )
+        results.append({
+            "device_id": device_id,
+            "success": success,
+            "message": message,
+            "actor_id": actor_id,
+            "reason": reason,
+            "claim_id": released.get("id") if released else None,
+            "task_id": released.get("task_id") if released else None,
+            "source_id": released.get("source_id") if released else None,
+            "generation": released.get("generation") if released else None,
+            "review_id": released.get("review_id") if released else None,
+        })
+    await broadcast_device_lock_update(device_ids)
+    security_audit_logger.log_event({
+        "action_type": "api",
+        "source": "web",
+        "operation": "review_release_device_claim",
+        "method": request.method,
+        "path": request.url.path,
+        "status_code": 200 if all(item["success"] for item in results) else 409,
+        "actor_id": actor_id,
+        "client_id": actor_id,
+        "username": admin.username,
+        "reason": reason,
+        "devices": device_ids,
+        "results": results,
+    })
+    if not all(item["success"] for item in results):
+        envelope = ApiError.conflict("；".join(
+            str(item["message"] or "审核释放失败") for item in results if not item["success"]
+        )).envelope()
+        return JSONResponse(content={**envelope, "results": results}, status_code=409)
+    return JSONResponse(content={"success": True, "results": results})
 
 
 @router.get("/api/devices/user-locked")
@@ -100,8 +269,8 @@ async def force_release_device_locks(
     ))
 
     if not device_ids:
-        return JSONResponse(
-            content={"success": False, "error": "No devices selected"},
+        return error_response(
+            "No devices selected",
             status_code=400,
         )
 
@@ -180,6 +349,7 @@ async def reboot_devices(req: DeviceActionRequest, request: Request):
             device_id,
             None,
             wait_for_online,
+            _claim_for_device(request, device_id),
         )
         result["device"] = device_id
         result["usbip_reconnect_expected"] = not wait_for_online
@@ -188,6 +358,11 @@ async def reboot_devices(req: DeviceActionRequest, request: Request):
     results = await asyncio.gather(
         *[reboot_single_device(d) for d in devices]
     )
+    if any(
+        item.get("retain_lock") or item.get("remote_confirmation") == "unconfirmed"
+        for item in results
+    ):
+        request.state.retain_device_lock = True
     if usbip_reconnect_hosts:
         for device_host, device_ids in usbip_reconnect_hosts.items():
             reconnect.schedule_usbip_reconnect(
@@ -201,7 +376,11 @@ async def reboot_devices(req: DeviceActionRequest, request: Request):
 @router.post("/api/devices/factory-reset")
 @handle_api_errors
 @device_mutation_guard("factory_reset")
-async def factory_reset_devices(req: DeviceActionRequest, request: Request):
+async def factory_reset_devices(
+    req: DeviceActionRequest,
+    request: Request,
+    _admin: CurrentUser | None = Depends(require_elevated_admin_when_auth_required),
+):
     """Factory-reset devices via fastboot erase userdata (irreversible)."""
     devices = sanitize_device_ids(req.devices)
     if not devices:
@@ -213,8 +392,17 @@ async def factory_reset_devices(req: DeviceActionRequest, request: Request):
     if conflict:
         return conflict
     results = await asyncio.gather(*[
-        asyncio.to_thread(device_manager.factory_reset_device, d) for d in devices
+        asyncio.to_thread(
+            device_manager.factory_reset_device, d, None,
+            _claim_for_device(request, d),
+        )
+        for d in devices
     ])
+    if any(
+        item.get("retain_lock") or item.get("remote_confirmation") == "unconfirmed"
+        for item in results
+    ):
+        request.state.retain_device_lock = True
     return ApiResponse.device_results(results, "Device factory reset")
 
 
@@ -234,14 +422,44 @@ async def wake_screen_devices(req: DeviceActionRequest, request: Request):
 
     async with AsyncSSHConnection() as ssh:
         def wake_one(device_id: str) -> dict:
+            claim_id, claim_gen, source_id = _lease_token_for_device(request, device_id)
+            execution = begin_remote_execution(
+                "device_wake_screen",
+                claim_id=claim_id,
+                claim_generation=claim_gen,
+                task_id=source_id,
+                task_generation=None,
+                source_id=source_id,
+            )
             try:
                 result = runtime.ssh_manager.execute_command(
                     ssh, f"adb -s {device_id} shell {quote_device_shell_arg(WAKE_SCREEN_SHELL_COMMAND)}", timeout=25,
                 )
-                return wake_screen_result(device_id, result.ok, (result.stdout or result.stderr or "").strip())
+                if _is_unconfirmed_ssh(result):
+                    execution = reconcile_remote_execution(execution)
+                    request.state.retain_device_lock = True
+                    return {
+                        **wake_screen_result(device_id, False, "亮屏命令远端退出未确认"),
+                        "retain_lock": True,
+                        **public_remote_execution(execution),
+                    }
+                execution = observe_remote_execution(
+                    execution,
+                    result if isinstance(result, CommandResult) else CommandResult(code=int(result.code)),
+                )
+                return {
+                    **wake_screen_result(device_id, result.ok, (result.stdout or result.stderr or "").strip()),
+                    **public_remote_execution(execution),
+                }
             except Exception:
+                execution = reconcile_remote_execution(execution)
+                request.state.retain_device_lock = True
                 message = record_internal_error(logger, "Device screen wake failed", "ADB wake command failed")
-                return wake_screen_result(device_id, False, message)
+                return {
+                    **wake_screen_result(device_id, False, message),
+                    "retain_lock": True,
+                    **public_remote_execution(execution),
+                }
 
         results = []
         for device_id in devices:
@@ -280,7 +498,12 @@ async def remount_devices(req: DeviceActionRequest, request: Request):
             # remount_device does blocking SSH — run it off the event loop. The
             # surrounding for-loop is serial, so the shared ssh connection is
             # never used by two threads at once.
-            result = await asyncio.to_thread(device_manager.remount_device, device_id, ssh)
+            result = await asyncio.to_thread(
+                device_manager.remount_device,
+                device_id,
+                ssh,
+                _claim_for_device(request, device_id),
+            )
             await runtime.safe_websocket_send(
                 client_id,
                 {
@@ -297,6 +520,11 @@ async def remount_devices(req: DeviceActionRequest, request: Request):
         results = []
         for device_id in devices:
             results.append(await remount_single_device(device_id))
+        if any(
+            item.get("retain_lock") or item.get("remote_confirmation") == "unconfirmed"
+            for item in results
+        ):
+            request.state.retain_device_lock = True
         return ApiResponse.device_results(results, "Device Remount")
 
 
@@ -328,13 +556,39 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
                 ).to_response()
 
             def _connect_one(device_id: str) -> dict:
+                claim_id, claim_gen, source_id = _lease_token_for_device(request, device_id)
+                execution = begin_remote_execution(
+                    "device_wifi_connect",
+                    claim_id=claim_id,
+                    claim_generation=claim_gen,
+                    task_id=source_id,
+                    task_generation=None,
+                    source_id=source_id,
+                )
                 enable_cmd = f"adb -s {device_id} shell cmd wifi set-wifi-enabled enabled"
                 connect_cmd = (
                     f"adb -s {device_id} shell cmd wifi connect-network {ssid_q} wpa2 {password_q}"
                 )
                 full_cmd = f"{enable_cmd} && sleep 2 && {connect_cmd}"
                 _result = runtime.ssh_manager.execute_command(ssh, full_cmd)
-                return {"device": device_id, "success": _result.ok}
+                if _is_unconfirmed_ssh(_result):
+                    execution = reconcile_remote_execution(execution)
+                    request.state.retain_device_lock = True
+                    return {
+                        "device": device_id,
+                        "success": False,
+                        "retain_lock": True,
+                        **public_remote_execution(execution),
+                    }
+                execution = observe_remote_execution(
+                    execution,
+                    _result if isinstance(_result, CommandResult) else CommandResult(code=int(_result.code)),
+                )
+                return {
+                    "device": device_id,
+                    "success": _result.ok,
+                    **public_remote_execution(execution),
+                }
 
             # Serial to_thread — frees the loop between devices and keeps the
             # shared ssh connection single-threaded (paramiko is not thread-safe).

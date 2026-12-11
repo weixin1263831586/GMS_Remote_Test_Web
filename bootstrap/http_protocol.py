@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from uvicorn.protocols.http.auto import AutoHTTPProtocol
 
+from bootstrap.ws_protocol import enable_tcp_nodelay
+
 
 TLS_CLOSE_WAIT_SECONDS = 2.0
 
@@ -19,6 +21,10 @@ class ShutdownHttpProtocol(AutoHTTPProtocol):
         super().__init__(*args, **kwargs)
         self._shutdown_requested = False
         self._tls_close_handle = None
+
+    def connection_made(self, transport):
+        enable_tcp_nodelay(transport)
+        super().connection_made(transport)
 
     def shutdown(self):
         self._shutdown_requested = True

@@ -6,12 +6,12 @@
 | 角色 | 变量 | 基准 |
 | --- | --- | --- |
 | 页面外围四边（所有 Shell 页面，桌面与移动端） | `--ui-page-edge` | 8px |
-| 普通表单按钮、输入框、选择框（非工作区筛选栏） | `--ui-control-height` | 32px |
-| 表格行内操作 / 紧凑工作区工具栏控件 | `--ui-control-height-dense` | 28px |
+| 普通表单按钮、输入框、选择框（非工作区筛选栏） | `--ui-control-height`（引用 `--ui-workspace-toolbar-height`） | 36px |
+| 表格行内操作 / 紧凑工作区工具栏控件 | `--ui-control-height-dense`（引用 `--ui-compact-heading-height`） | 24px |
 | 紧凑工作区单行工具栏 | `--ui-workspace-toolbar-height` | 36px |
-| Shell 页头/密集控件 | `--ui-control-height-dense` | 28px |
+| Shell 页头/紧凑标题 | `--ui-compact-heading-height` | 24px |
 | 内联图标/面包屑 | `--ui-control-height-icon` | 24px |
-| 紧凑弹框操作 | `--ui-control-height-dialog` | 34px |
+| 紧凑弹框操作 | `--ui-control-height-dialog` | 36px |
 | 弹框标准表单 | `--ui-control-height-dialog-field` | 36px |
 | 大型明确操作 | `--ui-control-height-large` | 40px |
 | 数据表头 | `--ui-table-header-height` | 36px |
@@ -19,31 +19,34 @@
 | 数据表格单元格内边距（垂直 / 水平） | `--ui-table-cell-padding-block` / `--ui-table-cell-padding-inline` | 2 / 10px |
 | 工作区页签（桌面/窄屏） | `--ui-tab-height`（引用 `--ui-workspace-toolbar-height`） | 36px |
 | 公共工作区页签宽度 | `--workspace-tab-width` | 110px |
-| 常规 KPI 卡片 | `--ui-stat-height` | 95px |
+| 顶部卡片（常规 KPI / 分析紧凑上传与状态） | `--ui-top-card-height` | 80px |
 | 紧凑 KPI 备选（非页头默认） | `--ui-stat-height-compact` | 70px |
-| 分段页签内部 | `--ui-segmented-inner-height` | 26px |
-| 卡片标题区 | `--ui-card-heading-height` | 42px |
+| 分段页签及其可点击子项（边框内绘，不占高度） | `--ui-control-height-dense` | 24px |
+| 卡片标题区 | `--ui-workspace-toolbar-height` | 36px |
 | 与数据表并列的辅助面板标题 | `--ui-table-header-height` | 36px |
-| 弹框操作区最小高度 | `--ui-modal-actions-min-height` | 58px |
-| 弹框标题区（紧凑/正常/宽松） | `--ui-modal-header-height-dense` / `--ui-modal-header-height` / `--ui-modal-header-height-roomy` | 50 / 54 / 56px |
+| 弹框操作区最小高度 | `--ui-modal-actions-min-height` | 36px（复用工作区标题栏高度，内容不足时可增长） |
+| 弹框标题区 | `--ui-modal-header-height` | 50px |
 | 弹框关闭图标 | `--ui-modal-close-size` | 30px |
 | 移动端触控目标（普通/危险） | `--ui-touch-target-height` / `--ui-touch-target-danger-height` | 40 / 44px |
 | AOA 命令行按钮/编辑框（720p 特例） | `--ui-aoa-command-button-height` / `--ui-aoa-command-editor-height` | 20 / 22px |
-| AOA 普通配置及操作控件 | `--ui-control-height-dense` | 28px |
-| 测试界面设备卡片 | `--ui-control-height-dense` | 28px |
-| 测试界面三列参数配置（输入、下拉、同行按钮） | `--ui-control-height-dense` | 28px |
+| AOA 普通配置及操作控件 | `--ui-control-height-dense`（引用 `--ui-compact-heading-height`） | 24px |
+| 嵌入式文件上传进度外框（固件、GSI、普通文件、APK、报告） | `--ui-control-height-dense` / `.ui-upload-progress` | 24px |
+| 测试界面设备卡片 | `--ui-control-height-dense`（引用 `--ui-compact-heading-height`） | 24px |
+| 测试界面三列参数配置（输入、下拉、同行按钮） | `--ui-control-height-dense`（引用 `--ui-compact-heading-height`） | 24px |
 
 页面外围唯一尺寸定义为 `ui-sizing.css` 中的 `--ui-page-edge: 8px`。该文件只实现全局通用模板：Shell 页面以公共 `.page-content.container` 选择器生效；独立工作区使用 `.ui-page-edge` 标记内容区域。**不允许在统一尺寸文件列出业务页面 ID、模块名称或各页独立覆写。** 各业务样式不得独立声明页面外围 padding/margin，四边统一 8px；卡片、表格、弹框、终端内部内容间距不是页面外围间距，继续由组件自身管理。具有固定顶部页签栏的独立页面仅对内容区域应用这一模板。Shell 导航 iframe 由公共 embedded-workspace 运行时识别，外层独占水平及底部 8px 页面边距，子页 `.ui-page-edge` 的水平及底部 padding 为 0，仅保留顶部 Tab 与内容的 8px 间距；独立打开或非导航弹框不受影响。禁止再添加独立页面 margin 或业务专用边距修正。
 
 普通数据表格（包含 `thead` 的 HTML 表格及公共 `.ui-table` / `.list-table`）和测试套件文件网格统一由 `ui-sizing.css` 管理 36px 表头、36px 数据行和垂直居中。表头统一采用 `theme.css` 的 `--ui-table-header-bg`（灰紫纯色 `#2b2637`）和 `--ui-table-header-text`（浅色文字），由公共表头模板应用，保持滚动时不透明。业务样式只负责列宽、对齐、内容省略及交互，不重复声明表头配色、行高或单元格内边距。空数据、加载和失败占位行沿用公共行尺寸；含授权按钮等多行内容时自然扩展。设备分组行也沿用 36px 数据行。AOA 命令列表保持紧凑单行网格，窄屏允许横向滚动；AOA 回放、表单布局、架构及工单键值说明（公共 `.ui-detail-table`）、正文表格和展开详情允许内容自适应，不能裁掉有效信息。
 
+桌面公共标题栏只允许 24 / 36 / 50px 三种基础高度；普通单行控件只使用 24 / 36px。 紧凑表单容器 `.ui-form--dense` 的单行字段和普通行内按钮继承公共 24px 角色，动态插入同类控件无需再次声明高度；列表和看板显式紧凑操作在 560px 及以下按公共 40/44px 触控目标渲染。24px 用于紧凑工作区、页头和密集表单；36px 用于独立普通表单。触控目标、图标、装饰及实际多行内容不属于新增通用高度。禁止通过压缩字体或裁切实现固定高度。
+
 ## 控件内部边距与对齐
 
-普通单行字段使用 8px 文字起始边距，明确的紧凑表单使用 4px。原生单选下拉框保留浏览器菜单和键盘操作，公共规则扣除 Chromium 原生文字偏移 4px；多选列表不使用此补偿。普通单行控件上下 padding 为 0，多行输入及原生多选列表为 6px，原生 size=1 单选框仍使用文字偏移补偿。状态及套件类型标签共享 24px 最小高度、2/6px 内距和 6px 圆角。普通按钮左右 10px，密集表格动作与预留状态按钮左右 6px，普通图文间距 6px，密集表格图文间距 3px。组合输入和按钮共用同一高度：普通紧凑组合 28px，科技弹框标准组合 32px。AOA 命令行 20/22px 特殊角色保持原有几何。公共尺寸定义在 ui-sizing.css，公共控件行为由 form-controls.css、common-components.css、ui-foundations.css 维护；不应在业务模块重新声明普通控件内距。
+普通单行字段使用 8px 文字起始边距，明确的紧凑表单使用 4px。原生单选下拉框保留浏览器菜单和键盘操作，公共规则扣除 Chromium 原生文字偏移 4px；多选列表不使用此补偿。普通单行控件上下 padding 为 0，多行输入及原生多选列表为 6px，原生 size=1 单选框仍使用文字偏移补偿。状态及套件类型标签共享 24px 最小高度、2/6px 内距和 6px 圆角。普通按钮左右 10px，密集表格动作与预留状态按钮左右 6px，普通图文间距 6px，密集表格图文间距 3px。组合输入和按钮共用同一高度：普通紧凑组合 24px，科技弹框标准组合 36px。AOA 命令行 20/22px 特殊角色保持原有几何。公共尺寸定义在 ui-sizing.css，公共控件行为由 form-controls.css、common-components.css、ui-foundations.css 维护；不应在业务模块重新声明普通控件内距。
 
 旧式 modal-form-row 字段与科技弹框共用普通输入边距，不再在 modal.css 中重复定义；主机桌面/终端的原生下拉框共用单选文字偏移，返回/连接按钮图标间距只由父布局控制。保留非标准终端内容、复杂报告列表等内容型组件的必要内部布局。
 
-普通独立页面单选高度选择器保持低优先级，分页组件仍由公共分页角色控制（桌面 28px，移动触控 40px）。覆盖率报告分别记录显式公共角色、仅继承公共范围、实际分页尺寸符合情况与未覆盖控件。
+普通独立页面单选高度选择器保持低优先级，分页组件仍由公共分页角色控制（桌面 24px，移动触控 40px）。覆盖率报告分别记录显式公共角色、仅继承公共范围、实际分页尺寸符合情况与未覆盖控件。
 
 ## 普通搜索框交互规范
 
@@ -64,27 +67,27 @@
 
 ## 公共工作区布局
 
-外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。所有桌面工作区搜索、筛选及操作栏统一使用 `.ui-workspace-toolbar--filter`：控件 28px，单行外框总高 36px（含边框），控件相对外框上下各 4px。自身带边框的工具栏使用 3px 上下内距；外层面板带边框时内行 34px、上下各 3px。取消独立紧凑变体，不再保留 42px 桌面筛选栏。普通非工具栏表单控件仍为 32px。移动端保留 40px 触控目标及自然换行，下载进度另行展示，不限制面板扩展。分栏内的紧凑工具栏总高 36px，内部控件 28px。公共顶部 Tab 与紧凑工具栏使用同一 36px 高度来源，普通页签宽度仍为 110px，窄屏操作区允许另起一行，不压缩字体或内部控件。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件28px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识空间使用两栏布局，左侧目录内切换搜索结果，右侧文档编辑区占用剩余宽度；Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
+外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。所有桌面工作区搜索、筛选及操作栏统一使用 `.ui-workspace-toolbar--filter`：控件 24px，单行外框总高 36px（含边框），控件相对外框上下各 6px。自身带边框的工具栏使用 5px 上下内距；外层面板带边框时内行 34px、上下各 5px。取消独立紧凑变体，不再保留 42px 桌面筛选栏。普通非工具栏表单控件仍为 36px。移动端保留 40px 触控目标及自然换行，下载进度另行展示，不限制面板扩展。分栏内的紧凑工具栏总高 36px，内部控件 24px。公共顶部 Tab 与紧凑工具栏使用同一 36px 高度来源，普通页签宽度仍为 110px，窄屏操作区允许另起一行，不压缩字体或内部控件。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件24px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间、测试套件和 APK 源码浏览的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识空间使用两栏布局，左侧目录内切换搜索结果，右侧文档编辑区占用剩余宽度；Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
 
-Redmine 的成熟案例（工单事实 / 成熟案例）与扫描记录同样复用公共侧栏列表、紧凑控件、工作区面板及 `workspace-resizer.html` / `workspace-resizer.js`。默认左列 250px，拖拽只修改当前工作区的临时宽度，双击恢复，刷新不持久化；900px 及以下堆叠并隐藏分隔条。
+Redmine 的成熟案例（工单事实 / 成熟案例）与扫描记录同样复用公共侧栏列表、紧凑控件、工作区面板及 `workspace-resizer.html` / `workspace-resizer.js`。侧栏行按职责分为 `.ui-sidebar-heading`（标题）、`.ui-sidebar-controls`（视图切换或动作组）、`.ui-sidebar-search`（搜索输入）与 `.ui-sidebar-body`（列表），四类行共用同一紧凑内距，只在行内放一类内容。默认左列 250px，拖拽只修改当前工作区的临时宽度，双击恢复，刷新不持久化；900px 及以下堆叠并隐藏分隔条。
 
 短文字动作预留 56px（刷新、查询及三个汉字状态），普通文字动作预留 72px；图标及长文字动作保留 82/92px。状态文字必须完整显示且不改变按钮几何。
 
 ### 公共右侧辅助栏
 
-设备串口、系统接口、安全审计共用 `.ui-workspace-grid--aside` 与 `.ui-aside-stack`，卡片复用 `.ui-panel-frame.ui-aside-card`，标题复用 `.ui-panel-heading.ui-panel-heading--table`（36px），间距为 `--ui-spacing-sm`（8px），圆角 6px。普通辅助内容可复用 `.ui-aside-body`（8px 内距），图表、键值详情、日志及操作区保留必要内容布局；紧凑控件 28px。可选 `--fill` 卡片填充余量，`--scroll` 辅助列独立滚动；静态辅助栏用 `--tiles` 在 1150px 以下转三列、800px 以下单列。串口终端使用已有 persistent 分栏，850px 以下才堆叠，保留各会话、日志读取及终端输入逻辑。
+设备串口、系统接口、安全审计共用 `.ui-workspace-grid--aside` 与 `.ui-aside-stack`，卡片复用 `.ui-panel-frame.ui-aside-card`，标题复用 `.ui-panel-heading.ui-panel-heading--table`（36px），间距为 `--ui-spacing-sm`（8px），圆角 6px。普通辅助内容可复用 `.ui-aside-body`（8px 内距），图表、键值详情、日志及操作区保留必要内容布局；紧凑控件 24px。可选 `--fill` 卡片填充余量，`--scroll` 辅助列独立滚动；静态辅助栏用 `--tiles` 在 1150px 以下转三列、800px 以下单列。串口终端使用已有 persistent 分栏，850px 以下才堆叠，保留各会话、日志读取及终端输入逻辑。
 
-终端使用公共 `.ui-terminal-content` 外框（8px 内距）和 `.ui-terminal-mount` 内层（无 padding/border）。xterm FitAddon 以实际内层尺寸计算字符列数及行数，并保留滚动条宽度；不得直接挂载到有内距的外框。验收检查字符网格右边界不超过滚动视口内容区，底边界不超过挂载区。
+设备串口、主机终端（含路由命令入口）和主机集群 SSH/ADB 终端使用唯一的 `web/static/js/terminal-runtime.js` 创建入口。字体族引用 `--ui-type-font-terminal`，字号 13px、字重 400/700、letterSpacing 0、lineHeight 1。业务模块保留自己的协议、输入权限、滚动缓冲、可见性与销毁逻辑，不直接构造 xterm 或 FitAddon。实机回归同时测量 ASCII 字符网格的实际字距，而非只比较 computed font-family。公共终端运行时集中处理 xterm 5.3 DOM 字宽缓存失效：可见性恢复、窗口聚焦/尺寸变化、字体加载和异常字距补偿触发可见状态下的重新测量，不重建终端或清空缓冲区；监听器随终端销毁。回归测试注入隐藏布局导致的零字宽缓存，并验证恢复后字距及原始日志保留。终端使用公共 `.ui-terminal-content` 外框（8px 内距）和 `.ui-terminal-mount` 内层（无 padding/border）。xterm FitAddon 以实际内层尺寸计算字符列数及行数，并保留滚动条宽度；不得直接挂载到有内距的外框。验收检查字符网格右边界不超过滚动视口内容区，底边界不超过挂载区。
 
 ## 设计边界
 
 1. **保持单行**：单行标题、表格单元格及按钮标签不得折行。
    优先采用 `white-space: nowrap`、局部 `overflow-x: auto`、合理列宽和
    `text-overflow: ellipsis`；不能通过缩小字号压缩内容。
-2. **同角色同高度**：同一行的普通搜索输入、过滤下拉和动作按钮在桌面使用 32px。560px 及以下，公共筛选栏普通控件使用 40px，危险操作使用 44px。
-   紧凑分栏工具区使用 `.ui-workspace-toolbar` 和 `.ui-workspace-control`，统一 36px 单行栏及 28px 控件；窄屏允许工具栏内容换行扩展。
-   Shell 页头统一 28px 布局高度、24px 文字行高；动作区参与正常布局，正文边框按同一页头高度计算。窄屏动作区可横向滚动；APK 双行页头使用文字行高、公共间距和控件高度之和。
-3. **卡片内容优先**：用户、设备、审计、系统接口四页的 KPI 统一 95px。
+2. **同角色同高度**：同一行的普通搜索输入、过滤下拉和动作按钮在桌面使用 36px。560px 及以下，公共筛选栏普通控件使用 40px，危险操作使用 44px。
+   紧凑分栏工具区使用 `.ui-workspace-toolbar` 和 `.ui-workspace-control`，统一 36px 单行栏及 24px 控件；窄屏允许工具栏内容换行扩展。
+   Shell 页头统一 24px 布局高度、24px 文字行高；动作区参与正常布局并底部对齐。普通右上角按钮、单选下拉及分段页签的下边框与正文外围框的上边框共享同一个 1px 绘制区域，边框起始坐标差为 0px；正文表面同步从该坐标开始，不另设空隙或页面级位置补偿。自带边框的内容面沿用相同起点；测试工作台保留自身布局。窄屏动作区可横向滚动；APK 双行页头使用文字行高、公共间距和控件高度之和。
+3. **卡片内容优先**：用户、设备、审计、系统接口、GMS ATS、主机集群、Redmine、Gerrit 看板的顶部 KPI 与报告分析、APK 分析的紧凑上传/状态卡片统一 80px。
    大量数据/趋势图的卡片由内容决定高度；70px 紧凑 KPI 只供显式独立小卡片选用。例外基于组件角色，不能根据页面
    空间随意改字号或另造尺寸值。
 4. **特殊工作区**：xterm、VNC、AOA、日志、固件拖拽上传、长表单/复杂弹框，
@@ -94,7 +97,7 @@ Redmine 的成熟案例（工单事实 / 成熟案例）与扫描记录同样复
 
 ## 合理例外与禁止操作
 
-- **AOA 录制/标定 720p**：命令行内 20/22px 操作保留特殊尺寸；普通配置与操作控件共用 28px 紧凑控件角色。变更必须检验 720p 布局及命令回放可用。
+- **AOA 录制/标定 720p**：命令行内 20/22px 操作保留特殊尺寸；普通配置与操作控件共用 24px 紧凑控件角色。变更必须检验 720p 布局及命令回放可用。
 - **集群 Worker 卡片**：卡片行内动作不等于顶部普通按钮。保留信息密度和 CPU/内存基线，不改变设备/任务状态语义。
 - **API 明细/代码/日志**：代码行、JSON、时间戳可在自己的阅读区域滚动或换行；普通按钮/表格列标题不得新增自动换行。
 - **Tailscale/固件/报告拷贝等弹框**：沿用原有紧凑/标准/宽松布局层级。尺寸变量替代字面量时不能改变绝对几何；不得通过统一高度撑开空白。
@@ -121,11 +124,11 @@ tests/runtime_ui/test_workspaces.py`。建议在桌面宽度 1440/1792px
 
 主机集群、Redmine 和 Gerrit 看板的 KPI 与下方首个内容区由 `.ui-workspace-stack` 统一排列，垂直间距为 `--ui-spacing-sm`（8px）。
 
-普通 KPI 卡片共用 95px 高度、6px 圆角及主题面板边框，网格间距使用 `--ui-spacing-sm`（8px）。晨报六项指标使用公共紧凑卡片 `.ui-kpi-card--compact`（最小高度 70px），列数由业务页面决定。图标式卡片由 `ui-foundations.css` 提供共同结构，桌面图标容器 42×42px、图标 25×25px；窄屏使用共同的紧凑尺寸。Redmine/Gerrit 居中计数卡、GMS ATS 纵向统计卡保留各自内容角色，业务网格列数及状态颜色不强制相同。报告分析的专属统计条不改动。
+普通 KPI 卡片和分析工作台紧凑上传/状态卡片直接引用同一 `--ui-top-card-height: 80px`，不保留旧高度别名。普通 KPI 卡片共用 80px 高度、6px 圆角及主题面板边框，网格间距使用 `--ui-spacing-sm`（8px）。晨报六项指标使用公共紧凑卡片 `.ui-kpi-card--compact`（最小高度 70px），列数由业务页面决定。图标式卡片由 `ui-foundations.css` 提供共同结构，桌面图标容器 42×42px、图标 25×25px；窄屏使用共同的紧凑尺寸。Redmine/Gerrit 居中计数卡、GMS ATS 纵向统计卡保留各自内容角色，业务网格列数及状态颜色不强制相同。报告分析的横向统计条使用公共 `.ui-detail-strip`、`.ui-detail-pair--compact` 和 36px 工具栏，键值卡片及操作按钮采用24px紧凑角色；仅保留业务字段宽度和状态颜色。
 
-普通输入框、下拉框和表单行使用 32px 控件角色；明确的组合输入及其操作按钮使用 28px 紧凑角色。普通卡片使用 6px 圆角。普通空状态及日志工具栏复用 `ui-foundations.css`；日志内容滚动、特定工具的操作顺序仍由模块管理。
+普通输入框、下拉框和表单行使用 36px 控件角色；明确的组合输入及其操作按钮使用 24px 紧凑角色。普通卡片使用 6px 圆角。普通空状态及日志工具栏复用 `ui-foundations.css`；日志内容滚动、特定工具的操作顺序仍由模块管理。
 
-Redmine/Gerrit 通过 `ui-dashboard` 共用普通按钮、输入/选择框及页头筛选布局。普通控件 32px，紧凑筛选 28px，移动端触控要求保留。分页采用 `ui-pagination`，页码控件 28px，`ui-pagination-footer` 管理页大小选择框；表格操作组采用 `ui-table-actions`，可通过修饰类指定右对齐。弹框共用科技风底部按钮布局，特定业务宽度及文件浏览、复杂内容布局仍独立。
+Redmine/Gerrit 通过 `ui-dashboard` 共用普通按钮、输入/选择框及页头筛选布局。普通控件 36px，紧凑筛选 24px，移动端触控要求保留。分页采用 `ui-pagination`，页码控件 24px，`ui-pagination-footer` 管理页大小选择框；表格操作组采用 `ui-table-actions`，可通过修饰类指定右对齐。弹框共用科技风底部按钮布局，特定业务宽度及文件浏览、复杂内容布局仍独立。
 
 状态标签统一使用 `.ui-status` 和语义色角色（`is-success`、`is-warning`、`is-danger`、`is-info`、`is-accent`），业务状态和值保持原样。普通空状态使用 `.ui-empty-state`，行内提示使用 `ui-empty-state--inline`，表格空态保留单个跨列单元格。日志工具栏、操作组、内容滚动分别使用 `.ui-log-toolbar`、`.ui-log-actions`、`.ui-log-content`；xterm 及日志操作权限不变。报告行操作允许按列宽换行，按钮标签本身不换行。
 
@@ -137,15 +140,54 @@ CSS 引用扫描生成 `css-reference-inventory.json`，包含孤立字面选择
 
 CSS 引用审核同时记录媒体查询/容器查询上下文与动态类名前缀，不将动画关键帧、不同断点或 `log-${type}` 等生成类当作可直接删除的重复定义。扫描报告附带公共组件的源码引用文件；运行时 `component-role-coverage.json` 记录每个实际页面及分辨率采样到的公共角色。未激活的 Tab、未打开的弹框与无数据状态之外的动态内容仍须通过相应专项用例验证。
 
-普通独立工作区使用 `ui-standalone-controls` 与 Shell 字段共用基础表单外观；紧凑工具栏和 AOA 专用控件继续使用对应尺寸角色。`ui-segmented` 用于标题级视图切换，`workspace-header--content` 用于内容区 Tab（APK Manifest 长标签允许较宽，常规工作区 Tab 保持 110px）。状态字体由 typography 共享语义规则管理，业务颜色仍由各模块提供。测试启停按钮固定宽度 90px，开始、启动中、停止及停止中保持等宽。
+普通独立工作区使用 `ui-standalone-controls` 与 Shell 字段共用基础表单外观；紧凑工具栏和 AOA 专用控件继续使用对应尺寸角色。`ui-segmented` 同时用于标题级视图切换和同一业务上下文的连续操作按钮组：组内零间距、零独立圆角、单条分隔线，组外保留公共圆角和边框；操作组使用 role="group"，不冒用 Tab 选中语义，危险操作保留文字语义色。独立筛选字段与不同业务操作组不强行合并。`workspace-header--content` 用于内容区 Tab（包括 APK 的 Manifest，固定视图 Tab 均为 110px）。状态字体由 typography 共享语义规则管理，业务颜色仍由各模块提供。测试启停按钮固定宽度 90px，开始、启动中、停止及停止中保持等宽。
 
 Redmine 与 Gerrit 共用趋势网格、范围设置按钮、条形图及部门数据表样式。图表数据、查询参数和表格列宽由各模块管理。
 
-测试界面设备区固定三行：28px 卡片、4px 行间距、4px 容器内边距（公共 `--ui-spacing-xs`）和 1px 边框，总高 102px。滚动区位于内边距以内，第四行不会在初始状态露出；设备数量变化不影响日志工作区高度。
+测试界面设备区固定三行：24px 卡片、4px 行间距、4px 容器内边距（公共 `--ui-spacing-xs`）和 1px 边框，总高 90px。滚动区位于内边距以内，第四行不会在初始状态露出；设备数量变化不影响日志工作区高度。
 
-五个导航工作区（私人助理、知识空间、测试套件、Redmine 成熟案例及扫描记录）共用 `.ui-workspace-grid--navigation` 的首列尺寸；私人助理仅声明右侧两列比例。所有 Shell 导航 iframe 由外层统一提供水平及底部页面边距，独立打开仍保留标准页面边距。桌面几何验收比较同一 Shell 内五个左列的实际宽度和屏幕坐标。
+六个导航工作区（私人助理、知识空间、测试套件、APK 源码浏览、Redmine 成熟案例及扫描记录）共用 `.ui-workspace-grid--navigation` 的首列尺寸；私人助理仅声明右侧两列比例。所有 Shell 导航 iframe 由外层统一提供水平及底部页面边距，独立打开仍保留标准页面边距。桌面几何验收比较同一 Shell 内六个左列的实际宽度和屏幕坐标。
 
-紧凑标题栏（包括主机桌面、主机终端和知识空间编辑区）的 36px 为实际边框盒高度，28px 控件上下各 4px；分隔线使用不占布局空间的内阴影。公共导航面板首行顶部描边同样由首行绘制，避免额外 1px 实体边框使 Shell 与 iframe 顶栏错位。桌面 Chromium 验收比较实际边框盒高度、顶部/底部坐标及按钮垂直位置，固定尺寸及同一渲染环境下公共对齐坐标严格相等（0 CSS px 容差），直接比较实际 DOMRect 数值，不取整、不四舍五入。动态百分比列宽、文本字形测量、真实指针拖动及响应式内容溢出仍按其布局语义和约束验收，不强制整数坐标。
+紧凑标题栏（包括主机桌面、主机终端和知识空间编辑区）的 36px 为实际边框盒高度，24px 控件上下各 6px；分隔线使用不占布局空间的内阴影。公共导航面板首行顶部描边同样由首行绘制，避免额外 1px 实体边框使 Shell 与 iframe 顶栏错位。桌面 Chromium 验收比较实际边框盒高度、顶部/底部坐标及按钮垂直位置，固定尺寸及同一渲染环境下公共对齐坐标严格相等（0 CSS px 容差），直接比较实际 DOMRect 数值，不取整、不四舍五入。动态百分比列宽、文本字形测量、真实指针拖动及响应式内容溢出仍按其布局语义和约束验收，不强制整数坐标。
 
 报告管理使用公共列表表头内绘分隔线，与工作区首行的36px上下边界严格对齐；主机工作区不再使用独立34px弹框字段高度。知识空间编辑器自身即为公共面板，避免嵌套容器使首行边框规则失效。
 公共 Shell 列表表头分隔线由 `common.css` 的共享表头规则唯一绘制：1px 内阴影、实体下边框为 0；用户、报告、安全审计等列表不得再叠加实体下边框。表体原有行分隔线保持不变。
+
+### 常用工具与常用网址
+
+两个入口使用同一 `tools-page-body.html`、`toolsRenderCategorySection`、`toolsRenderToolCard` 和 `toolsRenderEditDeleteActions`。分类标题使用 36px 工作区工具栏，内部操作及添加分类按钮使用 24px 控件角色。卡片网格列宽与操作槽位不受业务内容或可选下载/扫描按钮数量影响；没有相应业务操作时不生成空按钮。页面内滚动区与固定底栏共享相同滚动条占位。对同一数据夹具通过两个实际渲染入口比较卡片、图标、标题、分类操作及编辑删除按钮的完整矩形，桌面和移动端同角色几何偏差为 0px。
+
+APK 结果工作区使用公共 stack / panel / navigation grid / resizer，默认左列 250px，拖拽临时生效、双击及 Home 恢复，方向键每次调整 16px，900px 及以下采用公共堆叠布局。三个结果 Tab 使用 36×110px；内部文件 Tab 保留文件名自适应宽度、公共 36px 高度及激活底线，支持左右、Home/End、Delete 关闭。公共 workspace-tabs.js 统一可见、可用页签的键盘导航，保留业务激活回调及架构页的原有面板快捷键。Manifest 原始 XML 与源码共用 ui-file-preview；APK 特有的符号跳转和行定位保留在业务层。禁止恢复 APK 专用拖拽、宽度持久化、固定剩余高度或独立 Grid 规则。
+
+报告分析失败用例工作区与 APK、私人助理、知识空间复用公共导航网格与临时拖拽组件：默认250px、方向键每次16px、双击或 Home 恢复、不持久化；无详情时单列铺满并隐藏拖拽手柄。900px及以下复用公共堆叠布局。APK 顶部 Tab 不混用筛选按钮类，文件 Tab 和源码树首行共享边框盒起点；固定标题高度和顶部控件偏移使用 0 CSS px 断言。
+
+顶部卡片 80px 只控制常规 KPI 及分析工作台紧凑上传/状态角色，不改变空上传区域（200～290px）、70px 紧凑 KPI、趋势图或普通内容卡片。公共 KPI 和分析状态卡片纵向内距使用 `--ui-spacing-sm`（8px），字体、图标和横向业务布局不变；桌面等高验收使用实际 CSS 像素 80px，分析双卡片首行对齐偏差为 0px。
+
+APK Manifest 元数据（包名、版本、SDK、可选启动 Activity）复用公共 `ui-panel-frame ui-workspace-toolbar` 与 `ui-detail-strip` / `ui-detail-pair--compact`：外框 36px、键值项 24px、上下各 6px（含边框），与结果 Tab、XML 标题栏和报告统计栏同高。公共 `ui-detail-strip--fill` 按内容横向扩展并滚动，不截断长包名或 Activity，不新增 APK 专属高度规则。
+
+### 原生选择控件
+
+Checkbox / Radio 的可视标记统一为 `--ui-choice-size`（16px）；标签点击区使用 `.ui-choice-row` 与 `--ui-choice-target-height`（桌面 24px，移动端 40px）。普通筛选工具栏不得把原生选择标记拉伸到输入框高度。复用标签本身的原生点击、选中与键盘语义，不另建模拟 Checkbox。
+
+### 公共设备选择器显示契约
+
+普通单设备下拉统一使用原生 `select.ui-device-select`、`GmsUi.deviceOption` 与 `GmsUi.replaceSelectOptions`。收起时仅显示 SN，SN 超长时省略；展开选项显示 SN、已上报的型号、Android 版本及必要的身份/可用性说明，完整信息同时作为悬停提示。真实 option.value、Worker 归属、选项禁用、空选项及设备未枚举时的保留行为不得为显示而改变。Chromium 公共 base-select 使用 selectedcontent 克隆，不新增模拟下拉或事件监听；不支持该浏览器能力时保留原生完整选项和键盘行为。Worker、配置、套件等非设备下拉以及 USB/IP、ADB Proxy、设备卡片和多选列表不适用收起单 SN 规则。多设备收起摘要保留已选数量语义。
+
+## 公共颜色架构：普通字段边框与交互状态
+
+`theme.css` 是颜色 Token 的唯一所有者，`form-controls.css` 是普通输入框、下拉框、多行文本框、搜索框及行内文件上传框的边框和交互颜色所有者。业务模块只保留布局、宽度、必要的业务状态，不再声明普通字段默认边框或独立焦点外圈。
+
+| 状态 | 四边统一颜色 |
+| --- | --- |
+| 普通 | `--border-color`（#353540） |
+| 悬停 | `--border-light`（#4a4a58） |
+| 聚焦 / 键盘聚焦 | `--primary-color`（#8b74e8） |
+| 文件拖入 | `--primary-color` |
+| 显式错误（aria-invalid=true） | `--danger-color` |
+| 系统高对比度偏好（prefers-contrast: more） | 默认、悬停为 `--ui-field-border-visible`（#6b6b73）；聚焦、拖入和错误保留语义色 |
+
+普通模式四边同色，不允许单边高亮、默认发光或独立边框覆盖。低亮度装饰边框本身不满足 3:1；正常模式必须有清晰可见的字段标签、提示、内容或其他识别方式，不能仅依赖低对比度边框。对仅凭边界识别的控件需要另外核验并完善。系统高对比度偏好下保留完整 3:1 识别边框，不改变原有数值阈值。系统强制颜色模式沿用浏览器原生适配。以上不等同于已经完成全系统 WCAG 合规验收。参考 WCAG 2.2 SC 1.4.11：https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html。
+
+必填但尚未操作的空字段不能自动显示错误色；键盘焦点保留与边框重合的 1px 轮廓。悬停不得变成紫色焦点。上传进度语义状态和专用交互部件保留原业务表现。
+
+测试同时验证普通模式四边同色、公共样式唯一所有权、hover、focus、blur、drag-over、显式错误状态及真实浏览器高对比度偏好下的四边识别色。保留已有文字、焦点及高对比度数值阈值、几何、可达性和其他架构门禁。

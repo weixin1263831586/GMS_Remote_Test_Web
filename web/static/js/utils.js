@@ -52,19 +52,6 @@ function debounce(func, wait) {
     };
 }
 
-function throttle(func, limit) {
-    let inThrottle = false;
-    return function(...args) {
-        if (!inThrottle) {
-            func.apply(this, args);
-            inThrottle = true;
-            setTimeout(() => {
-                inThrottle = false;
-            }, limit);
-        }
-    };
-}
-
 function normalizeApiTextError(text) {
     const message = String(text || '').trim();
     const lower = message.toLowerCase();
@@ -126,16 +113,6 @@ function setLoadingOrbit(box, text, stage) {
     return true;
 }
 
-function safeHeaderPercentEncode(value) {
-    const text = String(value ?? '');
-    try {
-        return encodeURIComponent(text);
-    } catch (error) {
-        // 编码前移除无效代理字符，确保 Header 为 ASCII。
-        return encodeURIComponent(text.replace(/[\uD800-\uDFFF]/g, ''));
-    }
-}
-
 function formatBytes(bytes, hideIfZero = false) {
     if (hideIfZero && (!bytes || bytes === '0')) return '';
     const numBytes = parseInt(bytes) || 0;
@@ -156,12 +133,12 @@ function triggerDownload(url, filename, isBlobUrl = false) {
     link.click();
 
     if (isBlobUrl) {
-        setTimeout(() => {
-            document.body.removeChild(link);
+        (window.GmsResources?.timeout || setTimeout)(() => {
+            link.remove();
             window.URL.revokeObjectURL(url);
         }, 100);
     } else {
-        document.body.removeChild(link);
+        link.remove();
     }
 }
 
@@ -201,14 +178,92 @@ function copyTextViaExecCommand(value) {
     return value;
 }
 
+const themeColorCache = new Map();
+let themeColorCtx = null;
+let themeColorSig = '';
+
+function readThemeToken(name) {
+    if (typeof getComputedStyle !== 'function' || !document.documentElement) return '';
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function invalidateThemeColorCache() {
+    themeColorCache.clear();
+    themeColorSig = '';
+}
+
+function syncThemeColorCache() {
+    const sig = readThemeToken('--primary-color') + '|' + readThemeToken('--card-bg') + '|' + readThemeToken('--darker-bg');
+    if (sig !== themeColorSig) {
+        themeColorCache.clear();
+        themeColorSig = sig;
+    }
+}
+
+function resolveThemeColor(name) {
+    syncThemeColorCache();
+    if (themeColorCache.has(name)) return themeColorCache.get(name);
+    const raw = readThemeToken(name);
+    if (!raw) throw new Error('Missing CSS theme token: ' + name);
+    const supportsColor = typeof CSS !== 'undefined' && typeof CSS.supports === 'function';
+    if (supportsColor && !CSS.supports('color', raw)) {
+        throw new Error('Invalid CSS theme expression: ' + name);
+    }
+    if (!raw.includes('(')) {
+        themeColorCache.set(name, raw);
+        return raw;
+    }
+    if (!document.body) throw new Error('Theme color resolution requires document.body: ' + name);
+    const host = document.createElement('span');
+    host.style.display = 'none';
+    host.style.color = 'CanvasText';
+    const probe = document.createElement('span');
+    probe.style.color = raw;
+    host.appendChild(probe);
+    document.body.appendChild(host);
+    let resolved = getComputedStyle(probe).color.trim();
+    host.style.color = 'HighlightText';
+    const fallbackCheck = getComputedStyle(probe).color.trim();
+    host.remove();
+    if (!resolved || resolved !== fallbackCheck) {
+        throw new Error('Failed to resolve CSS theme token: ' + name);
+    }
+    themeColorCache.set(name, resolved);
+    return resolved;
+}
+
+function colorWithAlpha(color, alpha) {
+    const text = String(color || '').trim();
+    if (!text) throw new Error('Theme color cannot be empty');
+    const clamped = Math.max(0, Math.min(1, Number(alpha)));
+    if (!Number.isFinite(clamped)) throw new Error('Invalid alpha value: ' + alpha);
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && !CSS.supports('color', text)) {
+        throw new Error('Unsupported CSS color: ' + text);
+    }
+    themeColorCtx = themeColorCtx || document.createElement('canvas').getContext('2d');
+    if (!themeColorCtx) throw new Error('Canvas 2D context unavailable for color parsing');
+    const fromExpr = 'rgb(from ' + text + ' r g b / 1)';
+    const expr = (typeof CSS !== 'undefined' && CSS.supports?.('color', fromExpr)) ? fromExpr : text;
+    themeColorCtx.clearRect(0, 0, 1, 1);
+    themeColorCtx.fillStyle = expr;
+    themeColorCtx.fillRect(0, 0, 1, 1);
+    const d = themeColorCtx.getImageData(0, 0, 1, 1).data;
+    return `rgba(${d[0]}, ${d[1]}, ${d[2]}, ${clamped})`;
+}
+
 window.debounce = debounce;
-window.throttle = throttle;
 window.normalizeApiTextError = normalizeApiTextError;
 window.escapeHtml = escapeHtml;
-window.safeHeaderPercentEncode = safeHeaderPercentEncode;
 window.formatBytes = formatBytes;
 window.triggerDownload = triggerDownload;
 window.copyTextToClipboard = copyTextToClipboard;
+window.GmsThemeColor = Object.freeze({
+    read: readThemeToken,
+    resolve: resolveThemeColor,
+    withAlpha: colorWithAlpha,
+    validate: (tokens = []) => tokens.forEach(resolveThemeColor),
+    invalidate: invalidateThemeColorCache,
+});
 
 // Keep the operation icon and restore the idle markup after a request.
 const actionButtonStates = new WeakMap();

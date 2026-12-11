@@ -70,6 +70,7 @@ class FakeConfigManager:
 def make_service(root: Path, owner: str = "u1") -> DailyBriefService:
     service = DailyBriefService.__new__(DailyBriefService)
     service.owner_id = owner
+    service.actor_id = "actor:" + owner
     service.config_manager = None
     service.repository = DailyBriefRepository(root / owner)
     return service

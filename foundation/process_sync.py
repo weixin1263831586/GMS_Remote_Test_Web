@@ -46,6 +46,29 @@ def sync_lock_held(path: Path) -> bool:
     return False
 
 
+def sync_lock_busy(path: Path) -> bool:
+    """Read-only probe: is the lock held, without creating a file or writing.
+
+    A missing lock file is an unlocked resource, not an error, and a caller
+    without write permission can still ask that question. Status paths use this
+    instead of opening the file themselves.
+    """
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EACCES):
+                return True
+            raise
+        return False
+    finally:
+        os.close(descriptor)
+
+
 @contextmanager
 def hold_sync_lock(path: Path):
     """Serialize work that must wait for the previous owner to finish."""

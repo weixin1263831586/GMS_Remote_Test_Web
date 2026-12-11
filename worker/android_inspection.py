@@ -17,7 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from foundation.processes import run_checked_command
+from foundation.processes import run_checked_command, run_output_file
+from foundation.runtime_env import env_get
 
 
 _PACKAGE_RE = re.compile(r"^[A-Za-z0-9_.]+$")
@@ -41,7 +42,7 @@ _OVERLAY_APK = "GmsConfigOverride.apk"
 
 
 def _aapt2_path() -> str:
-    configured = os.getenv("GMS_WORKER_AAPT2_PATH", "").strip()
+    configured = env_get("GMS_WORKER_AAPT2_PATH", "").strip()
     bundled = Path(__file__).resolve().parent.parent / "tools/aapt2"
     candidates = [configured, shutil.which("aapt2") or "", str(bundled)]
     candidates.extend(str(path) for path in sorted(Path("/usr/lib/android-sdk/build-tools").glob("*/aapt2"), reverse=True))
@@ -433,14 +434,14 @@ def prepare_device_export(payload: dict[str, Any]) -> Path:
     target = Path(filename)
     try:
         with target.open("wb") as output:
-            completed = subprocess.run(
+            completed = run_output_file(
                 ["adb", "-s", serial, "exec-out", "cat", remote],
-                stdout=output, stderr=subprocess.PIPE, timeout=300, check=False,
+                output, timeout=300,
             )
         if completed.returncode != 0 or not target.is_file() or target.stat().st_size <= 0:
             error = (completed.stderr or b"device export failed").decode(errors="replace")
             raise RuntimeError(error.strip())
-        max_bytes = int(os.getenv("GMS_WORKER_DEVICE_EXPORT_MAX_BYTES", str(2 * 1024**3)))
+        max_bytes = int(env_get("GMS_WORKER_DEVICE_EXPORT_MAX_BYTES", str(2 * 1024**3)))
         if target.stat().st_size > max_bytes:
             raise ValueError("device export exceeds Worker size limit")
         return target

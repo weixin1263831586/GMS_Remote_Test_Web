@@ -22,7 +22,9 @@ from features.auth import (
 from features.retrieval import embedding_configuration_issue
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.request_cancel import request_cancellation
 from foundation.responses import error_response, success_response
+from foundation.tasks import run_owned_thread
 
 from .external import (
     KNOWN_SOURCES,
@@ -73,7 +75,7 @@ def list_external_sources(request: Request):
 
 @router.post("/search")
 @handle_api_errors
-def search_external(request: Request, payload: ExternalSearchRequest):
+async def search_external(request: Request, payload: ExternalSearchRequest):
     require_permission("knowledge.read")(request)
     query = payload.query.strip()
     if not query:
@@ -91,8 +93,17 @@ def search_external(request: Request, payload: ExternalSearchRequest):
         from .service import analyze_external_knowledge
 
         selected = payload.sources or ["web_documents"]
-        result = analyze_external_knowledge(question, sources=selected, limit=payload.limit,
-                                            android_api_level=payload.android_api_level, cdd_only=payload.cdd_only)
+        # The analysis branch can call a local model; stop it when the caller leaves.
+        async with request_cancellation(request) as stop:
+            result = await run_owned_thread(
+                analyze_external_knowledge,
+                question,
+                sources=selected,
+                limit=payload.limit,
+                android_api_level=payload.android_api_level,
+                cdd_only=payload.cdd_only,
+                stop=stop,
+            )
         result["sources_status"] = [row for row in federated_status() if row.get("source") in selected]
         return success_response(data=result)
     if query.startswith(('context:', 'section:')):

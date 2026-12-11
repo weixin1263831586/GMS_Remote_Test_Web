@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,8 +11,11 @@ from pydantic import ValidationError
 from features.auth import CurrentUser
 from features.devices.models import USBIPDisconnectRequest, USBIPStartRequest
 from features.devices.tests.usbip_runtime_fixture import UsbipRuntimeTestCase, global_state
+from features.devices.usbip.connection_api import _preserve_usbip_assignment_after_error
 from features.devices.usbip.manager import USBIPManager, parse_usbipd_android_busids
 from foundation.command_result import CommandResult
+from foundation.device_claims import DeviceClaimRegistry
+from foundation.error_model import ApiError
 from foundation.ssh import find_device_host_password
 
 
@@ -323,6 +327,16 @@ BUSID  VID:PID    DEVICE                                                        
             integrations._is_usbip_recoverable_attach_error(error)
         )
         self.assertFalse(integrations._is_usbip_export_busy(error))
+        api_error = ApiError.upstream_failure(
+            "1-1: usbip: error: Attach Request for 1-1 failed - Device in error state"
+        )
+        self.assertTrue(integrations._is_usbip_recoverable_attach_error(api_error))
+        self.assertEqual(
+            _preserve_usbip_assignment_after_error(
+                ApiError.dependency_timeout("worker command timed out")
+            ),
+            "unknown",
+        )
 
     def test_cluster_inventory_is_annotated_from_usbip_assignment(self):
         import features.devices.integrations_api as integrations
@@ -712,6 +726,320 @@ BUSID  VID:PID    DEVICE                                                        
 
         self.assertEqual(response.status_code, 409)
         run_worker.assert_not_awaited()
+
+    def test_failed_remote_detach_keeps_a_reused_claim_source(self):
+        import features.cluster as cluster_module
+        import features.devices.integrations_api as integrations
+        from features.cluster import api as cluster_api
+
+        runtime_config = {
+            "usbip_cluster_assignments": {
+                "hcq@172.16.14.66|1-1": {
+                    "device_host": "hcq@172.16.14.66",
+                    "source_host": "172.16.14.66",
+                    "worker_id": "ats-worker-246",
+                    "busid": "1-1",
+                    "device_serials": ["USBIP001"],
+                    "status": "attached",
+                },
+            },
+        }
+
+        class FakeConfigManager:
+            def load_config(self):
+                return {}
+
+            def get_runtime_config(self):
+                return runtime_config
+
+            def update_runtime_config(self, updates):
+                runtime_config.update(updates)
+                return True
+
+        registry = DeviceClaimRegistry(Path(self.user_data.name) / "usbip-claims.sqlite3")
+        device = {
+            "device_key": "ats-worker-246:USBIP001",
+            "worker_id": "ats-worker-246",
+            "serial": "USBIP001",
+        }
+
+        def acquire(worker_id, devices, **kwargs):
+            acquired, rows = registry.acquire(
+                [{
+                    "device_key": f"{worker_id}:{devices[0]}",
+                    "worker_id": worker_id,
+                    "serial": devices[0],
+                }],
+                owner_id=kwargs["owner_id"],
+                username=kwargs.get("username") or kwargs["owner_id"],
+                source_type=kwargs["source_type"],
+                source_id=kwargs["source_id"],
+                ttl_seconds=kwargs["ttl_seconds"],
+                allow_existing_source=False,
+            )
+            if not acquired:
+                raise ValueError("device is already claimed")
+            return rows
+
+        repository = MagicMock()
+        repository.get_worker.return_value = {"status": "online"}
+        repository.acquire_device_operation_claim.side_effect = acquire
+        repository.claim_fencing_tokens.side_effect = (
+            lambda records, attempt_id: [
+                {
+                    "lease_id": row["id"],
+                    "device_id": row["device_key"],
+                    "generation": row["generation"],
+                    "attempt_id": attempt_id,
+                }
+                for row in records
+            ]
+        )
+        fake_cluster = SimpleNamespace(
+            config=SimpleNamespace(local_worker_id="ats-worker-controller"),
+            repository=repository,
+            claims=registry,
+        )
+
+        async def fail_after_reuse(worker_id, command_type, payload, timeout=10):
+            source = payload["claim_source_id"]
+            registry.force_release(device["device_key"])
+            acquired, rows = registry.acquire(
+                [device],
+                owner_id="user-bob",
+                username="bob",
+                source_type="cluster-usbip",
+                source_id=source,
+                ttl_seconds=600,
+                allow_existing_source=False,
+            )
+            self.assertTrue(acquired)
+            fail_after_reuse.successor_id = rows[0]["id"]
+            raise ApiError.conflict("detach failed")
+
+        with patch.object(
+            integrations.runtime.get_runtime(), "config_manager", FakeConfigManager()
+        ), patch.object(
+            integrations.runtime.get_runtime(),
+            "get_client_id_from_request",
+            return_value="hcq@172.16.14.66",
+        ), patch.object(
+            cluster_module, "get_cluster_service", return_value=fake_cluster
+        ), patch.object(
+            cluster_api, "_run_worker_command", fail_after_reuse
+        ), self.assertRaises(ApiError):
+            asyncio.run(integrations.stop_usbip(
+                request=SimpleNamespace(headers={}, client=None),
+                req=USBIPDisconnectRequest(
+                    device_host="hcq@172.16.14.66",
+                    source_host="172.16.14.66",
+                    worker_id="ats-worker-246",
+                    busids=["1-1"],
+                ),
+                _elevated=CurrentUser(
+                    id="admin-id", username="admin", role="admin"
+                ),
+            ))
+
+        active = registry.active_claim(device["device_key"])
+        self.assertIsNotNone(active)
+        self.assertEqual(active["id"], fail_after_reuse.successor_id)
+
+    def test_failed_remote_detach_releases_the_lease_it_still_holds(self):
+        import features.cluster as cluster_module
+        import features.devices.integrations_api as integrations
+        from features.cluster import api as cluster_api
+
+        runtime_config = {
+            "usbip_cluster_assignments": {
+                "hcq@172.16.14.66|1-1": {
+                    "device_host": "hcq@172.16.14.66",
+                    "source_host": "172.16.14.66",
+                    "worker_id": "ats-worker-246",
+                    "busid": "1-1",
+                    "device_serials": ["USBIP001"],
+                    "status": "attached",
+                },
+            },
+        }
+
+        class FakeConfigManager:
+            def load_config(self):
+                return {}
+
+            def get_runtime_config(self):
+                return runtime_config
+
+            def update_runtime_config(self, updates):
+                runtime_config.update(updates)
+                return True
+
+        registry = DeviceClaimRegistry(Path(self.user_data.name) / "usbip-current.sqlite3")
+        device_key = "ats-worker-246:USBIP001"
+
+        def acquire(worker_id, devices, **kwargs):
+            acquired, rows = registry.acquire(
+                [{
+                    "device_key": f"{worker_id}:{devices[0]}",
+                    "worker_id": worker_id,
+                    "serial": devices[0],
+                }],
+                owner_id=kwargs["owner_id"],
+                username=kwargs.get("username") or kwargs["owner_id"],
+                source_type=kwargs["source_type"],
+                source_id=kwargs["source_id"],
+                ttl_seconds=kwargs["ttl_seconds"],
+                allow_existing_source=False,
+            )
+            if not acquired:
+                raise ValueError("device is already claimed")
+            acquire.lease_id = rows[0]["id"]
+            return rows
+
+        repository = MagicMock()
+        repository.get_worker.return_value = {"status": "online"}
+        repository.acquire_device_operation_claim.side_effect = acquire
+        repository.claim_fencing_tokens.side_effect = (
+            lambda records, attempt_id: [
+                {
+                    "lease_id": row["id"],
+                    "device_id": row["device_key"],
+                    "generation": row["generation"],
+                    "attempt_id": attempt_id,
+                }
+                for row in records
+            ]
+        )
+        fake_cluster = SimpleNamespace(
+            config=SimpleNamespace(local_worker_id="ats-worker-controller"),
+            repository=repository,
+            claims=registry,
+        )
+
+        async def fail_detach(worker_id, command_type, payload, timeout=10):
+            fail_detach.called = True
+            raise ApiError.conflict("detach failed")
+
+        with patch.object(
+            integrations.runtime.get_runtime(), "config_manager", FakeConfigManager()
+        ), patch.object(
+            integrations.runtime.get_runtime(),
+            "get_client_id_from_request",
+            return_value="hcq@172.16.14.66",
+        ), patch.object(
+            cluster_module, "get_cluster_service", return_value=fake_cluster
+        ), patch.object(
+            cluster_api, "_run_worker_command", fail_detach
+        ), self.assertRaises(ApiError):
+            asyncio.run(integrations.stop_usbip(
+                request=SimpleNamespace(headers={}, client=None),
+                req=USBIPDisconnectRequest(
+                    device_host="hcq@172.16.14.66",
+                    source_host="172.16.14.66",
+                    worker_id="ats-worker-246",
+                    busids=["1-1"],
+                ),
+                _elevated=CurrentUser(
+                    id="admin-id", username="admin", role="admin"
+                ),
+            ))
+
+        self.assertTrue(getattr(fail_detach, "called", False))
+        self.assertTrue(getattr(acquire, "lease_id", ""))
+        self.assertIsNone(registry.active_claim(device_key))
+
+    def test_failed_remote_detach_without_tokens_keeps_the_claim(self):
+        import features.cluster as cluster_module
+        import features.devices.integrations_api as integrations
+        from features.cluster import api as cluster_api
+
+        runtime_config = {
+            "usbip_cluster_assignments": {
+                "hcq@172.16.14.66|1-1": {
+                    "device_host": "hcq@172.16.14.66",
+                    "source_host": "172.16.14.66",
+                    "worker_id": "ats-worker-246",
+                    "busid": "1-1",
+                    "device_serials": ["USBIP001"],
+                    "status": "attached",
+                },
+            },
+        }
+
+        class FakeConfigManager:
+            def load_config(self):
+                return {}
+
+            def get_runtime_config(self):
+                return runtime_config
+
+            def update_runtime_config(self, updates):
+                runtime_config.update(updates)
+                return True
+
+        registry = DeviceClaimRegistry(Path(self.user_data.name) / "usbip-empty.sqlite3")
+        device_key = "ats-worker-246:USBIP001"
+
+        def acquire(worker_id, devices, **kwargs):
+            acquired, rows = registry.acquire(
+                [{
+                    "device_key": f"{worker_id}:{devices[0]}",
+                    "worker_id": worker_id,
+                    "serial": devices[0],
+                }],
+                owner_id=kwargs["owner_id"],
+                username=kwargs.get("username") or kwargs["owner_id"],
+                source_type=kwargs["source_type"],
+                source_id=kwargs["source_id"],
+                ttl_seconds=kwargs["ttl_seconds"],
+                allow_existing_source=False,
+            )
+            if not acquired:
+                raise ValueError("device is already claimed")
+            acquire.lease_id = rows[0]["id"]
+            return rows
+
+        repository = MagicMock()
+        repository.get_worker.return_value = {"status": "online"}
+        repository.acquire_device_operation_claim.side_effect = acquire
+        repository.claim_fencing_tokens.return_value = []
+        fake_cluster = SimpleNamespace(
+            config=SimpleNamespace(local_worker_id="ats-worker-controller"),
+            repository=repository,
+            claims=registry,
+        )
+
+        async def fail_detach(worker_id, command_type, payload, timeout=10):
+            self.assertEqual(payload["lease_tokens"], [])
+            raise ApiError.conflict("detach failed")
+
+        with patch.object(
+            integrations.runtime.get_runtime(), "config_manager", FakeConfigManager()
+        ), patch.object(
+            integrations.runtime.get_runtime(),
+            "get_client_id_from_request",
+            return_value="hcq@172.16.14.66",
+        ), patch.object(
+            cluster_module, "get_cluster_service", return_value=fake_cluster
+        ), patch.object(
+            cluster_api, "_run_worker_command", fail_detach
+        ), self.assertRaises(ApiError):
+            asyncio.run(integrations.stop_usbip(
+                request=SimpleNamespace(headers={}, client=None),
+                req=USBIPDisconnectRequest(
+                    device_host="hcq@172.16.14.66",
+                    source_host="172.16.14.66",
+                    worker_id="ats-worker-246",
+                    busids=["1-1"],
+                ),
+                _elevated=CurrentUser(
+                    id="admin-id", username="admin", role="admin"
+                ),
+            ))
+
+        active = registry.active_claim(device_key)
+        self.assertIsNotNone(active)
+        self.assertEqual(active["id"], acquire.lease_id)
 
     def test_remote_detach_rejects_duplicate_request_while_detaching(self):
         import features.cluster as cluster_module

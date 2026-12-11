@@ -54,19 +54,21 @@ window.navigateSidebarByArrow = navigateSidebarByArrow;
 
 // iframe 内的键盘事件不能冒泡到此 document。仅接收来自当前活动页面
 // iframe 的同源转发，避免隐藏页面或其他嵌入内容改变侧栏导航。
-window.addEventListener('message', function(event) {
+window.GmsResources.listen(window, 'message', function(event) {
     if (event.origin !== window.location.origin
             || event.data?.type !== 'embedded-sidebar-arrow') return;
-    const activeFrame = document.getElementById(`page-${currentPage}`)?.querySelector('iframe');
-    if (activeFrame?.contentWindow !== event.source) return;
+    const root = document.getElementById(`page-${currentPage}`);
+    const activeFrame = root?.querySelector('.embedded-frame-shell > iframe');
+    if (!root?.classList.contains('active') || !activeFrame?.getClientRects().length
+            || getComputedStyle(activeFrame).visibility !== 'visible'
+            || activeFrame.contentWindow !== event.source || window.GmsWorkspaceTabs?.hasModal()) return;
     navigateSidebarByArrow(event.data.key);
 });
 
 // ==================== 页头开关的 ←/→ 循环切换 ====================
-// 作用于内联 shell 页头的分段控件、布局按钮组和测试日志分段控件。
-// iframe 页（设备串口、
-// 系统架构、GMS ATS、主机集群、Redmine、Gerrit）的 Tab 切换在各自文档
-// 内已有专用 ←/→ 处理，本函数不参与。
+// 作用于内联 Shell 页头、公共内容 Tab、布局按钮组和测试日志分段控件。
+// iframe 页在子文档中处理 Tab 切换。焦点落在 Shell 的中性导航区域时，
+// 同一公共入口将真实方向键交给当前可见的同源工作区。
 function headerToggleButtonsForPage(page) {
     const root = document.getElementById(`page-${page}`);
     if (!root) return [];
@@ -74,9 +76,14 @@ function headerToggleButtonsForPage(page) {
     const tabSelector = page === 'test'
         ? '.log-frame-header .ui-segmented [role="tab"]'
         : '.page-header-row [role="tab"]';
-    const headerTabs = Array.from(root.querySelectorAll(tabSelector))
-        .filter(btn => btn.offsetParent !== null && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true');
+    const visibleTabs = selector => Array.from(root.querySelectorAll(selector))
+        .filter(btn => btn.getClientRects().length && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true');
+    const headerTabs = visibleTabs(tabSelector);
     if (headerTabs.length > 1) return headerTabs;
+    // Content-level primary tabs share the Shell fallback when focus is still
+    // on the page container. File tabs keep their own focused-row navigation.
+    const contentTabs = visibleTabs('.workspace-tabs--content > [role="tab"]');
+    if (contentTabs.length > 1) return contentTabs;
     const layoutGroup = root.querySelector('.host-workspace-layouts');
     if (layoutGroup && layoutGroup.offsetParent !== null) {
         const buttons = Array.from(layoutGroup.querySelectorAll('button'))
@@ -84,6 +91,23 @@ function headerToggleButtonsForPage(page) {
         if (buttons.length > 1) return buttons;
     }
     return [];
+}
+
+function navigateEmbeddedPrimaryTab(key, target) {
+    const root = document.getElementById(`page-${currentPage}`);
+    const frame = root?.querySelector('.embedded-frame-shell > iframe');
+    if (!frame || !root.classList.contains('active') || !frame.getClientRects().length
+            || getComputedStyle(frame).visibility !== 'visible'
+            || window.GmsWorkspaceTabs?.hasModal()) return false;
+    if (target !== document.body && target !== document.documentElement
+            && target !== root && target !== frame
+            && !target.closest?.('.sidebar-item.active')) return false;
+    try {
+        return frame.contentWindow?.GmsEmbeddedWorkspace?.navigatePrimaryTab(key, true) === true;
+    } catch (_) {
+        // Cross-origin or replaced documents are not navigation targets.
+        return false;
+    }
 }
 
 function navigateHeaderToggleByArrow(key, target = document.activeElement) {
@@ -96,8 +120,10 @@ function navigateHeaderToggleByArrow(key, target = document.activeElement) {
         return false;
     }
 
+    if (target.closest?.('[role="separator"], .workspace-tabs--files, [contenteditable]:not([contenteditable="false"])')) return false;
+
     const buttons = headerToggleButtonsForPage(currentPage);
-    if (buttons.length === 0) return false;
+    if (buttons.length === 0) return navigateEmbeddedPrimaryTab(key, target);
     const focusedToggle = buttons.includes(target);
     if (currentPage === 'test' && !focusedToggle
             && target !== document.body && target.id !== 'page-test'
@@ -118,8 +144,9 @@ function navigateHeaderToggleByArrow(key, target = document.activeElement) {
 }
 window.navigateHeaderToggleByArrow = navigateHeaderToggleByArrow;
 
-document.addEventListener('keydown', function(e) {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+window.GmsResources.listen(document, 'keydown', function(e) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing
+            || window.GmsWorkspaceTabs?.hasModal()) return;
     // 只处理方向键
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown'
             && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -147,7 +174,7 @@ function updateCategorySelect() {
 
     select.replaceChildren();
     categories.forEach(category => {
-        const categoryInfo = DEFAULT_CATEGORIES[category] || { icon: '📁', color: '#8e8e93' };
+        const categoryInfo = DEFAULT_CATEGORIES[category] || { icon: '📁', color: 'var(--text-muted)' };
         const option = document.createElement('option');
         option.value = category;
         option.textContent = `${categoryInfo.icon} ${category}`;
@@ -156,7 +183,7 @@ function updateCategorySelect() {
 
     // 添加当前选中的分类（如果不在列表中）
     if (currentCategory !== 'all' && !categories.includes(currentCategory)) {
-        const categoryInfo = DEFAULT_CATEGORIES[currentCategory] || { icon: '📁', color: '#8e8e93' };
+        const categoryInfo = DEFAULT_CATEGORIES[currentCategory] || { icon: '📁', color: 'var(--text-muted)' };
         const option = document.createElement('option');
         option.value = currentCategory;
         option.textContent = `${categoryInfo.icon} ${currentCategory}`;

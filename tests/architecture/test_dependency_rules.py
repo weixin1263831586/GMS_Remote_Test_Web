@@ -145,3 +145,62 @@ class DependencyRuleTests(unittest.TestCase):
                 if module.startswith('foundation.') and symbol.startswith('_'):
                     offenders.append((relative, f'from {module} import {symbol}'))
         self.assertEqual(offenders, [])
+
+    def test_features_never_import_app_or_bootstrap(self):
+        """Domain features must never reverse-depend on the composition root (app/bootstrap)."""
+        offenders = []
+        for path in (ROOT / 'features').rglob('*.py'):
+            relative = str(path.relative_to(ROOT))
+            if '/tests/' in relative or '__pycache__' in relative:
+                continue
+            bad = sorted(
+                name
+                for name in imports(path)
+                if name in {'app', 'bootstrap'} or name.startswith(('app.', 'bootstrap.'))
+            )
+            if bad:
+                offenders.append((relative, bad))
+        self.assertEqual(offenders, [])
+
+    def test_cluster_port_registration_is_restricted_to_owner_and_bootstrap(self):
+        offenders = []
+        allowed = {
+            'features/cluster/__init__.py',
+            'bootstrap/lifecycle.py',
+        }
+        for base in ('features', 'foundation', 'worker', 'bootstrap'):
+            for path in (ROOT / base).rglob('*.py'):
+                relative = str(path.relative_to(ROOT))
+                if '/tests/' in relative or '__pycache__' in relative or relative in allowed:
+                    continue
+                for module, symbol in imported_symbols(path):
+                    if module == 'foundation.cluster_port' and symbol.startswith('register_'):
+                        offenders.append((relative, symbol))
+        self.assertEqual(offenders, [])
+
+    def test_cluster_port_does_not_read_repository_storage(self):
+        text = (ROOT / 'foundation' / 'cluster_port.py').read_text(encoding='utf-8')
+        self.assertNotIn('repository.db_path', text)
+        self.assertNotIn('repository.claims', text)
+        self.assertNotIn('def db_path', text)
+
+    def test_knowledge_storage_never_imports_upload_progress_runtime(self):
+        storage_path = ROOT / 'features' / 'knowledge' / 'storage.py'
+        imported = imports(storage_path)
+        bad = [
+            name for name in imported
+            if name == 'upload_progress' or name.endswith('.upload_progress')
+        ]
+        self.assertEqual(bad, [], f'knowledge/storage.py must stay decoupled from upload_progress: {bad}')
+
+    def test_bootstrap_lifecycle_does_not_hardcode_feature_outbox_databases(self):
+        tree = ast.parse((ROOT / 'bootstrap' / 'lifecycle.py').read_text(encoding='utf-8'))
+        replay_fn = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == '_replay_task_outboxes'
+        )
+        hardcoded = [
+            node.value for node in ast.walk(replay_fn)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and '.sqlite3' in node.value
+        ]
+        self.assertEqual(hardcoded, [])

@@ -103,6 +103,8 @@
     }
 
     function reportUiActionFailure(name, type, error) {
+        // 切页会中止仍在执行的点击处理。这是生命周期取消，不是控件故障。
+        if (error && error.name === 'AbortError') return;
         var detail = error && (error.stack || error.message) || String(error);
         console.error(
             '[act-bridge] handler for data-' + type + '="' + name + '" failed: ' + detail
@@ -145,13 +147,16 @@
         if (el) dispatch(el, event, type);
     }
 
+    const listen = (type, fn, capture) => window.GmsResources
+        ? window.GmsResources.listen(document, type, fn, capture)
+        : document.addEventListener(type, fn, capture);
     DELEGATED.forEach(function (type) {
-        document.addEventListener(type, function (event) {
+        listen(type, function (event) {
             handle(event, type);
         });
     });
     CAPTURED.forEach(function (type) {
-        document.addEventListener(type, function (event) {
+        listen(type, function (event) {
             handle(event, type);
         }, true);
     });

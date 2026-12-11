@@ -46,28 +46,34 @@ human user in their own shell.
 | Group | Commands |
 |---|---|
 | Agent credentials and approval | `gms-rt-agent-tokens`, `gms-rt-agent-enroll-code`, `gms-rt-agent-token-revoke`, `gms-rt-auth-scopes-check`, `gms-rt-approval-create` |
-| Cluster inventory | `gms-rt-cluster-workers`, `gms-rt-cluster-devices`, `gms-rt-cluster-resolve` |
-| Test | `gms-rt-test-start`, `gms-rt-test-stop`, `gms-rt-test-status`, `gms-rt-test-clean`, `gms-rt-test-suites`, `gms-rt-test-modules`, `gms-rt-test-suites-result`, `gms-rt-test-logs-stream` |
-| Devices | `gms-rt-devices-list`, `gms-rt-devices-info`, `gms-rt-devices-console`, `gms-rt-devices-wait`, `gms-rt-devices-reboot`, `gms-rt-devices-remount`, `gms-rt-devices-shell`, `gms-rt-devices-diag`, `gms-rt-devices-logcat`, `gms-rt-devices-push`, `gms-rt-devices-wifi`, `gms-rt-devices-scrcpy`, `gms-rt-devices-screencap`, `gms-rt-devices-ui-dump`, `gms-rt-devices-snapshot`, `gms-rt-devices-user-locked` |
+| Cluster inventory | `gms-rt-cluster-workers`, `gms-rt-cluster-devices`, `gms-rt-cluster-resolve`, `gms-rt-cluster-command-status`, `gms-rt-cluster-command-events` |
+| Test | `gms-rt-test-start`, `gms-rt-test-clean`, `gms-rt-test-suites`, `gms-rt-test-modules`, `gms-rt-test-suites-result`, `gms-rt-test-logs-stream`, `gms-rt-test-logs-list` |
+| Devices | `gms-rt-devices-list`, `gms-rt-devices-info`, `gms-rt-devices-console`, `gms-rt-devices-wait`, `gms-rt-devices-reboot`, `gms-rt-devices-wake`, `gms-rt-devices-factory-reset`, `gms-rt-devices-remount`, `gms-rt-devices-shell`, `gms-rt-devices-diag`, `gms-rt-devices-logcat`, `gms-rt-devices-push`, `gms-rt-devices-wifi`, `gms-rt-devices-scrcpy`, `gms-rt-devices-screencap`, `gms-rt-devices-ui-dump`, `gms-rt-devices-snapshot`, `gms-rt-devices-user-locked` |
 | Bootloader | `gms-rt-devices-bootloader-lock`, `gms-rt-devices-bootloader-unlock`, `gms-rt-devices-bootloader-status` |
 | Reports | `gms-rt-reports-list`, `gms-rt-reports-analyze`, `gms-rt-reports-download`, `gms-rt-reports-delete` |
 | APK analysis | `gms-rt-apk-resolve`, `gms-rt-apk-analyze`, `gms-rt-apk-status`, `gms-rt-apk-manifest`, `gms-rt-apk-source`, `gms-rt-apk-search`, `gms-rt-apk-download`, `gms-rt-apk-analyze-attachment`, `gms-rt-apk-source-read` |
 | Desktop and terminal | `gms-rt-desktop-validate`, `gms-rt-desktop-vnc-start`, `gms-rt-desktop-vnc-status`, `gms-rt-desktop-vnc-stop`, `gms-rt-terminal-open`, `gms-rt-terminal-push` |
-| Firmware | `gms-rt-burn-firmware`, `gms-rt-burn-gsi`, `gms-rt-burn-serial` |
+| Firmware | `gms-rt-burn-firmware`, `gms-rt-burn-gsi` |
 | Connectivity | `gms-rt-ssh-ping`, `gms-rt-ssh-route`, `gms-rt-ssh-sshd`, `gms-rt-vpn-connect`, `gms-rt-vpn-disconnect`, `gms-rt-vpn-status`, `gms-rt-usbip-install`, `gms-rt-usbip-connect`, `gms-rt-usbip-disconnect`, `gms-rt-usbip-status`, `gms-rt-adb-forward-status`, `gms-rt-adb-forward-start`, `gms-rt-adb-forward-stop` |
-| Users | `gms-rt-users-current`, `gms-rt-users-detect`, `gms-rt-users-list`, `gms-rt-users-set-username` |
+| Users | `gms-rt-users-current`, `gms-rt-users-list` |
 | Durable jobs | `gms-rt-jobs-list`, `gms-rt-jobs-status`, `gms-rt-jobs-events`, `gms-rt-jobs-follow`, `gms-rt-jobs-wait`, `gms-rt-jobs-cancel` |
 | Config and files | `gms-rt-config-read`, `gms-rt-config-update` |
 | System | `gms-rt-system-capabilities`, `gms-rt-system-command-describe`, `gms-rt-system-commands`, `gms-rt-system-docs`, `gms-rt-system-doctor`, `gms-rt-system-health`, `gms-rt-system-help`, `gms-rt-system-selfcheck`, `gms-rt-system-skills`, `gms-rt-system-update`, `gms-rt-system-version` |
 | Redmine evidence | `gms-rt-redmine-credentials-status`, `gms-rt-redmine-triage`, `gms-rt-redmine-issue-fetch`, `gms-rt-redmine-issue-show`, `gms-rt-redmine-journals`, `gms-rt-redmine-attachments`, `gms-rt-redmine-attachment-download`, `gms-rt-redmine-artifact-failures`, `gms-rt-redmine-artifact-image`, `gms-rt-redmine-history-search`, `gms-rt-artifact-read`, `gms-rt-artifact-search`, `gms-rt-artifact-search-batch` |
 | SDK sources | `gms-rt-sdk-sources`, `gms-rt-sdk-search`, `gms-rt-sdk-read` |
+| AOA, report diagnosis and domain resource queries | `gms-rt-aoa-profiles`, `gms-rt-aoa-profile-show`, `gms-rt-aoa-certifications`, `gms-rt-aoa-probe`, `gms-rt-aoa-recover`, `gms-rt-reports-diagnose`, `gms-rt-reports-diagnosis-show`, `gms-rt-suites-files`, `gms-rt-suites-search`, `gms-rt-knowledge-spaces`, `gms-rt-knowledge-documents`, `gms-rt-knowledge-read`, `gms-rt-knowledge-versions`, `gms-rt-firmware-shares`, `gms-rt-gerrit-search`, `gms-rt-gerrit-review-queue` |
+| Additional resource management and audit | `gms-rt-devices-packages`, `gms-rt-devices-review-release`, `gms-rt-suites-list`, `gms-rt-suites-archives`, `gms-rt-suites-download`, `gms-rt-suites-extract`, `gms-rt-suites-verify`, `gms-rt-firmware-info`, `gms-rt-firmware-download`, `gms-rt-sdk-revision`, `gms-rt-knowledge-ask`, `gms-rt-knowledge-import`, `gms-rt-knowledge-sources`, `gms-rt-knowledge-sync`, `gms-rt-audit-logs`, `gms-rt-audit-detail` |
 | External knowledge (background only, ADR 0014) | `gms-rt-knowledge-search` |
+
+Resource mutation previews (`--dry-run` where advertised) are local only.
+They do not send a request, acquire a device claim, or validate server permissions.
+Worker command receipts can be polled with `gms-rt-cluster-command-status COMMAND_ID --wait`;
+a wait timeout does not imply the operation was cancelled. Supply an independently
+trusted SHA-256 for suite verification and firmware downloads.
 
 Related commands intentionally have different contracts:
 
-- `gms-rt-test-stop` is the compatibility convenience entry point: without a
-  job id it cancels the only active owned test. `gms-rt-jobs-cancel` always
-  targets one durable job id and is the precise automation surface.
+- `gms-rt-jobs-cancel` always targets one explicit durable job id. Use `gms-rt-jobs-list` and `gms-rt-jobs-status` to select and inspect an owned job.
 - `gms-rt-system-doctor` performs strict, scope-specific readiness checks;
   `gms-rt-system-selfcheck` is a best-effort Agent bootstrap report whose
   sections degrade independently and return recovery hints.
@@ -245,7 +251,7 @@ gms-rt-devices-console --device DEVICE-1 --worker worker-a --json
 gms-rt-devices-console usb-FTDI_FT232R_USB_UART_A6022883-if00-port0 --tail 500
 gms-rt-devices-wait DEVICE-1 --state online --max-wait 300 --json --non-interactive
 gms-rt-devices-info 'DEVICE-1 DEVICE-2'
-gms-rt-test-status
+gms-rt-jobs-list
 gms-rt-test-start DEVICE-1 CTS CtsPermissionTestCases /path/to/android-cts/tools
 gms-rt-test-start DEVICE-1 CTS android-cts-17_r1 --wait
 gms-rt-test-start DEVICE-1 GTS-INTERACTIVE /path/to/android-gts/tools
@@ -372,3 +378,4 @@ API callers get the same behavior without the CLI.
   require that app's foreground window; coordinates are 0–10000, swipe
   duration 1–2000 ms, text at most 200 ASCII characters. Allowed keys are
   BACK/ENTER/DEL/TAB/DPAD_UP/DOWN/LEFT/RIGHT/CENTER. No shell or SQL arguments.
+

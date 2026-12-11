@@ -51,9 +51,17 @@ function shareFirmware() {
 
 async function browseRemoteFileForFirmwareShare() {
     let defaults;
+    // The shell's /api/config/client payload intentionally omits server
+    // topology. Resolve it only for this explicit, privileged browse action —
+    // and confirm the elevation first, because a session that cannot read the
+    // deployment topology would otherwise earn a guaranteed 403.
+    const needsElevation = !window.gmsCanReadDeploymentConfig?.()
+        && typeof window.requestElevatedAccess === 'function';
+    if (needsElevation && !await window.requestElevatedAccess('访问远端固件主机')) {
+        showToast('浏览远端固件主机需要管理员权限', 'warning');
+        return;
+    }
     try {
-        // The shell's /api/config/client payload intentionally omits server
-        // topology. Resolve it only for this explicit, privileged browse action.
         defaults = firmwareShareDefaults(await firmwareShareApi('/api/config/read'));
     } catch (error) {
         showToast(`读取共享固件主机配置失败：${error.message}`, 'error');
@@ -221,9 +229,11 @@ async function loadFirmwareShares() {
                     <td class="firmware-share-number">${formatBytes(record.size || 0, true) || '-'}</td>
                     <td class="firmware-share-downloads">${Number.isFinite(Number(record.downloads)) ? Math.max(0, Math.trunc(Number(record.downloads))) : 0}</td>
                     <td class="firmware-share-actions">
-                        <button class="btn-xxs" type="button" data-action="copy-share-link" data-id="${id}">分享</button>
-                        <button class="btn-xxs" type="button" data-action="download-share" data-id="${id}">下载</button>
-                        <button class="btn-xxs" type="button" data-action="delete-share" data-id="${id}">删除</button>
+                        <div class="ui-table-actions ui-table-actions--end">
+                            <button class="btn-xxs" type="button" data-action="copy-share-link" data-id="${id}">分享</button>
+                            <button class="btn-xxs" type="button" data-action="download-share" data-id="${id}">下载</button>
+                            <button class="btn-xxs btn-danger" type="button" data-action="delete-share" data-id="${id}">删除</button>
+                        </div>
                     </td>
                 </tr>
             `;

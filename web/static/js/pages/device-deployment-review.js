@@ -48,7 +48,6 @@
             const {deployment: d} = await request('GET', endpoint);
             const precheck = d.result?.installed_identity_precheck;
             const installed = d.installed_identity || precheck?.installed_identity;
-            details.replaceChildren();
             const entries = [['APK', d.filename], ['包名', d.package || '未知'],
                 ['版本', `${d.version_name || ''} (${d.version_code || ''})`],
                 ['签名证书 SHA256', (d.signers || []).join(', ')],
@@ -59,13 +58,7 @@
                 ['SHA256', d.sha256], ['Worker', d.worker_id],
                 ['设备', d.serial], ['安装方式', d.replace_existing ? '覆盖安装，保留应用数据（-r）' : '首次安装'],
                 ['有效至', formatLocalTimestamp(new Date(d.expires_at * 1000), {fallback: '-'})]];
-            entries.forEach(([label, value]) => {
-                const term = document.createElement('dt');
-                const description = document.createElement('dd');
-                term.textContent = label;
-                description.textContent = value;
-                details.append(term, description);
-            });
+            window.GmsDetailList.render(details, entries);
             status.textContent = labels[d.status] || d.status;
             if (d.result?.error) status.textContent += '：' + d.result.error;
             approve.disabled = busy || d.status !== 'pending';

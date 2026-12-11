@@ -15,10 +15,10 @@
                     <button class="dcfg-tabbtn" type="button" aria-pressed="false" data-click="dcfgSwitchTab" data-a0="props" data-tab="props"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#tool"></use></svg> property</button>
                     <button class="dcfg-tabbtn" type="button" aria-pressed="false" data-click="dcfgSwitchTab" data-a0="overrides" data-tab="overrides">⚡ override</button>
                 </div>
-            <div class="modal-body dcfg-body">
+            <div class="modal-body modal-workarea modal-workarea--compact dcfg-body">
                 <!-- ===== Tab: configs ===== -->
                 <div class="dcfg-tab active" id="dcfg-tab-configs">
-                    <div class="dcfg-toolbar">
+                    <div class="dcfg-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
                         <span class="dcfg-label">应用包名</span>
                         <input type="text" id="dcfg-package" list="dcfg-package-list" value="android" placeholder="包名（可下拉选或直接输入，如 android）" data-change="runDeviceConfigQuery">
                         <datalist id="dcfg-package-list"></datalist>
@@ -41,7 +41,7 @@
                 </div>
                 <!-- ===== Tab: packages ===== -->
                 <div class="dcfg-tab" id="dcfg-tab-packages">
-                    <div class="dcfg-toolbar">
+                    <div class="dcfg-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
                         <input type="text" id="dcfg-pkg-filter" placeholder="过滤包名或路径…" data-input="dcfgScheduleFilterPkg">
                         <button id="dcfg-pkg-refresh" class="btn-xxs dcfg-refresh-action" data-click="loadDevicePackagesF" data-busy-size="short">刷新</button>
                         <span id="dcfg-pkg-stat"></span>
@@ -50,7 +50,7 @@
                 </div>
                 <!-- ===== Tab: features ===== -->
                 <div class="dcfg-tab" id="dcfg-tab-features">
-                    <div class="dcfg-toolbar">
+                    <div class="dcfg-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
                         <input type="text" id="dcfg-feat-filter" placeholder="过滤特性名…" data-input="dcfgScheduleFilterFeat">
                         <button id="dcfg-feat-refresh" class="btn-xxs dcfg-refresh-action" data-click="loadDeviceFeatures" data-busy-size="short">刷新</button>
                         <span id="dcfg-feat-stat"></span>
@@ -59,7 +59,7 @@
                 </div>
                 <!-- ===== Tab: props (getprop) ===== -->
                 <div class="dcfg-tab" id="dcfg-tab-props">
-                    <div class="dcfg-toolbar">
+                    <div class="dcfg-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
                         <input type="text" id="dcfg-prop-filter" placeholder="过滤属性名或值…" data-input="dcfgScheduleFilterProp" class="dcfg-filter-input">
                         <button id="dcfg-prop-refresh" class="btn-xxs dcfg-refresh-action" data-click="loadDeviceProps" data-busy-size="short">刷新</button>
                         <span id="dcfg-prop-stat"></span>
@@ -68,7 +68,7 @@
                 </div>
                 <!-- ===== Tab: overrides (RRO config override) ===== -->
                 <div class="dcfg-tab" id="dcfg-tab-overrides">
-                    <div class="dcfg-toolbar dcfg-ovr-toolbar">
+                    <div class="dcfg-toolbar dcfg-ovr-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
                         <button id="dcfg-ovr-refresh" class="btn-xxs dcfg-refresh-action" data-click="loadDeviceOverrides" data-busy-size="short">刷新</button>
                         <button class="btn-xxs btn-primary" data-click="dcfgApplyOverrides">⚡ 应用(编译+推送+重启)</button>
                         <button class="btn-xxs" data-click="dcfgRevertAll">全部撤销(删除+重启)</button>
@@ -92,7 +92,7 @@
                         </select>
                         <input type="text" id="dcfg-ovr-value" placeholder="值（如 com.android.chrome）">
                         <textarea id="dcfg-ovr-value-arr" placeholder="每行一个值（数组类型用）" style="display:none;"></textarea>
-                        <button class="btn-xxs btn-primary" data-click="dcfgAddOverride">添加覆盖</button>
+                        <button class="btn-xxs btn-primary" data-click="dcfgAddOverride" data-busy-size="plain">添加覆盖</button>
                     </div>
                     <div id="dcfg-ovr-results" class="dcfg-empty">点击「刷新」加载当前覆盖项</div>
                     <details class="dcfg-ovr-preview" open>

@@ -1,21 +1,22 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-ui-type-root="architecture">
+<html lang="zh-CN" data-ui-type-root="architecture" data-refresh-workspace="architecture" data-refresh-query="arch">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GMS Remote Test - 系统架构</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
-  <link rel="stylesheet" href="/static/css/architecture-layers.css?v=f89e037c67af">
-  <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
-  <link rel="stylesheet" href="/static/css/architecture-v2.css?v=f44ddaea356f">
-  <link rel="stylesheet" href="/static/css/architecture-scenes.css?v=75c723207d2a">
-  <script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
-    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
+  <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
+  <link rel="stylesheet" href="/static/css/architecture-layers.css?v=1d105056f655">
+  <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
+  <link rel="stylesheet" href="/static/css/architecture-v2.css?v=df67670d0548">
+  <link rel="stylesheet" href="/static/css/architecture-scenes.css?v=56bb78e760f8">
+  <script src="/static/js/embedded-ui/resource-registry.js" defer></script>
+  <script src="/static/js/workspace-tabs.js?v=fe73bbc69f40" defer></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
+    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
 </head>
 <body class="architecture-v2">
 <header class="arch-header workspace-header">
-  <nav class="arch-tabs workspace-tabs" role="tablist" aria-label="架构视图切换">
+  <nav class="arch-tabs workspace-tabs" role="tablist" aria-label="架构视图切换" data-tab-state-key="gms_architecture_view" data-tab-state-default="platform" data-tab-state-value="arch" data-tab-state-query="arch" data-tab-state-panel="hidden">
     <button type="button" role="tab" class="arch-tab active workspace-tab" id="arch-tab-platform" data-arch="platform" aria-selected="true" aria-controls="arch-pane-platform">平台总览</button>
     <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-usbip" data-arch="usbip" aria-selected="false" aria-controls="arch-pane-usbip" tabindex="-1">USB/IP 接入</button>
     <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-aoa" data-arch="aoa" aria-selected="false" aria-controls="arch-pane-aoa" tabindex="-1">AOA 恢复与回放</button>
@@ -28,15 +29,10 @@
 </header>
 <main class="ui-page-edge">
 <div class="arch-pane" id="arch-pane-platform" role="tabpanel" data-arch-pane="platform" aria-labelledby="arch-tab-platform">
-    <section class="arch-v2-panel arch-v2-platform" aria-label="GMS 远程测试 · 平台系统拓扑">
-      <div class="arch-v2-platform-layout arch-scene-placeholder" role="status">加载平台架构视图…</div>
+    <section class="arch-v2-panel arch-v2-flow" aria-label="GMS 远程测试 · 平台系统拓扑">
+      <div class="arch-v2-svg-frame arch-scene-placeholder" role="status">加载平台架构视图…</div>
     </section>
-    <div class="arch-v2-bottom arch-v2-bottom--platform">
-      <section class="arch-v2-info-panel"><h2>模块职责与依赖</h2><div class="arch-v2-table-scroll"><table><thead><tr><th>模块</th><th>职责边界</th><th>主要连接</th></tr></thead><tbody>
-        <tr><td>Controller</td><td>认证、任务与设备租约、状态审计</td><td>Web / Worker / 外部服务</td></tr><tr><td>Worker</td><td>Tradefed / ADB、结果与日志采集</td><td>Controller / Android</td></tr><tr><td>USB/IP</td><td>从 Source 导出 USB 设备并接入 Worker</td><td>Source / Worker</td></tr><tr><td>ADB Proxy</td><td>受控命令代理与设备路由</td><td>ADB 客户端 / 设备</td></tr><tr><td>外部协同</td><td>工单、代码、模型、受控构建</td><td>Redmine / Gerrit / SDK</td></tr><tr><td>Knowledge</td><td>公共 / 私有知识、混合召回与授权来源复核</td><td>Wiki / CDD / Web / PDF</td></tr><tr><td>Bootstrap / Runtime</td><td>应用组装、服务注入与类型契约</td><td>Feature / Foundation</td></tr><tr><td>Feature / Foundation</td><td>业务公共接口、Port 与公共基础设施</td><td>存储 / SSH / 服务</td></tr>
-      </tbody></table></div></section>
-      <section class="arch-v2-info-panel"><h2>核心数据流（事件流）</h2><ol class="arch-v2-timeline"><li>请求接入与权限校验</li><li>资源选择与设备租约</li><li>Worker Poll / ACK 与测试执行</li><li>日志、原生结果与任务状态回传</li><li>报告索引、证据快照与知识召回</li><li>证据门禁、结论复核与结果追踪</li></ol></section>
-    </div>
+    <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
       </div>
 
   <div class="arch-pane" id="arch-pane-usbip" role="tabpanel" data-arch-pane="usbip" aria-labelledby="arch-tab-usbip" hidden>
@@ -91,9 +87,9 @@
     <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
   </div>
 </main>
-<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" defer></script>
-<script src="/static/js/pages/architecture-view.js?v=a461c40770f0" defer></script>
-<script src="/static/js/pages/architecture-scene-data.js?v=8a89985be3ac" defer></script>
-<script src="/static/js/pages/architecture-scenes.js?v=aa243474e085" defer></script>
+<script src="/static/js/embedded-workspace.js?v=51f19fe7e869" defer></script>
+<script src="/static/js/pages/architecture-view.js?v=4260752ecd65" defer></script>
+<script src="/static/js/pages/architecture-scene-data.js?v=0dffb9b41eaf" defer></script>
+<script src="/static/js/pages/architecture-scenes.js?v=eeea981aab63" defer></script>
 </body>
 </html>

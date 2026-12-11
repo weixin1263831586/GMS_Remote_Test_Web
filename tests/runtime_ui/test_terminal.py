@@ -8,6 +8,135 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeTerminalTests(RuntimeUiHarness):
+    def test_shared_xterm_ascii_character_pitch_and_font_options(self):
+        """Measure actual rendered glyph positions in both browser roots."""
+        page = self.new_page()
+        try:
+            for root in ("shell", "serial"):
+                if root == "shell":
+                    self.goto_shell(page)
+                    page.evaluate("() => loadXTermScripts()")
+                else:
+                    page.goto(f"{self.base_url}/devices-console", wait_until="domcontentloaded")
+                page.wait_for_function("window.GmsTerminalRuntime?.isAvailable()")
+                for width, height in ((1280, 720), (1920, 1080)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    with self.subTest(root=root, width=width):
+                        metrics = page.evaluate("""async () => {
+                            const box = document.createElement('div');
+                            Object.assign(box.style, {position: 'fixed', top: '0', left: '0',
+                                width: '1000px', height: '150px', zIndex: '9999'});
+                            document.body.append(box);
+                            const {terminal} = GmsTerminalRuntime.create(box, {cursorBlink: false});
+                            const sample = '0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz';
+                            try {
+                                await new Promise(resolve => terminal.write(sample, resolve));
+                                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                                const row = terminal.element.querySelector('.xterm-rows').firstElementChild;
+                                const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+                                const positions = [];
+                                const spacing = [];
+                                let node;
+                                while ((node = walker.nextNode()) && positions.length < sample.length) {
+                                    for (let i = 0; i < node.length && positions.length < sample.length; i++) {
+                                        const range = document.createRange();
+                                        range.setStart(node, i);
+                                        range.setEnd(node, i + 1);
+                                        positions.push(range.getBoundingClientRect().left);
+                                        spacing.push(Math.abs(parseFloat(getComputedStyle(node.parentElement).letterSpacing) || 0));
+                                    }
+                                }
+                                const cell = terminal._core._renderService.dimensions.css.cell;
+                                const delta = positions.slice(1).map((x, i) =>
+                                    Math.abs(x - positions[i] - cell.width));
+                                const {fontSize, fontWeight, fontWeightBold, letterSpacing, lineHeight} = terminal.options;
+                                return {text: terminal.buffer.active.getLine(0).translateToString(true),
+                                    sample, count: positions.length, cellWidth: cell.width,
+                                    maxPitchDelta: Math.max(0, ...delta),
+                                    maxSpacing: Math.max(0, ...spacing),
+                                    fontSize, fontWeight: String(fontWeight),
+                                    fontWeightBold: String(fontWeightBold), letterSpacing, lineHeight};
+                            } finally { terminal.dispose(); box.remove(); }
+                        }""")
+                        self.assertEqual(metrics["text"], metrics["sample"])
+                        self.assertEqual(metrics["count"], len(metrics["sample"]))
+                        self.assertGreater(metrics["cellWidth"], 0)
+                        self.assertLessEqual(metrics["maxPitchDelta"], 0.75, metrics)
+                        self.assertLessEqual(metrics["maxSpacing"], 0.75, metrics)
+                        self.assertEqual(metrics["fontSize"], 13)
+                        self.assertEqual(metrics["fontWeight"], "400")
+                        self.assertEqual(metrics["fontWeightBold"], "700")
+                        self.assertEqual(metrics["letterSpacing"], 0)
+                        self.assertEqual(metrics["lineHeight"], 1)
+        finally:
+            page.close()
+
+    def test_shared_xterm_recovers_poisoned_width_cache_after_idle(self):
+        """A hidden measurement must not permanently double glyph spacing."""
+        page = self.new_page()
+        try:
+            for root in ("shell", "serial"):
+                if root == "shell":
+                    self.goto_shell(page)
+                    page.evaluate("() => loadXTermScripts()")
+                else:
+                    page.goto(f"{self.base_url}/devices-console", wait_until="domcontentloaded")
+                page.wait_for_function("window.GmsTerminalRuntime?.isAvailable()")
+                with self.subTest(root=root):
+                    metrics = page.evaluate("""async () => {
+                        const box = document.createElement('div');
+                        Object.assign(box.style, {position: 'fixed', top: '0', left: '0',
+                            width: '1000px', height: '180px', zIndex: '9999'});
+                        document.body.append(box);
+                        const {terminal} = GmsTerminalRuntime.create(box, {cursorBlink: false});
+                        const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+                        const write = text => new Promise(resolve => terminal.write(text, resolve));
+                        const sample = '0123456789 ensure_path_mounted';
+                        const rows = terminal.element.querySelector('.xterm-rows');
+                        const spacing = () => Math.abs(parseFloat(rows.style.letterSpacing) || 0);
+                        try {
+                            await write(sample);
+                            await pause(650);
+                            const initial = spacing();
+                            const service = terminal._core._renderService;
+                            const renderer = service._renderer.value;
+                            const cache = renderer._widthCache._container;
+                            // Reproduce the 5.3 hidden-layout cache failure without
+                            // depending on a particular desktop compositor or DPI.
+                            cache.style.display = 'none';
+                            try { service.handleDevicePixelRatioChange(); }
+                            finally { cache.style.display = ''; }
+                            const poisoned = spacing();
+                            await write('\\r\\n' + sample);
+                            const deadline = performance.now() + 4000;
+                            while (spacing() > 0.75 && performance.now() < deadline) await pause(50);
+                            const recovered = spacing();
+                            // Also exercise an ordinary hide/restore without
+                            // recreating the terminal or losing its scrollback.
+                            box.style.display = 'none';
+                            await pause(100);
+                            service.handleDevicePixelRatioChange();
+                            await write('\\r\\n' + sample);
+                            box.style.display = '';
+                            window.dispatchEvent(new Event('focus'));
+                            await pause(650);
+                            const restored = spacing();
+                            return {initial, poisoned, recovered, restored,
+                                cellWidth: service.dimensions.css.cell.width,
+                                first: terminal.buffer.active.getLine(0).translateToString(true),
+                                second: terminal.buffer.active.getLine(1).translateToString(true),
+                                sample};
+                        } finally { terminal.dispose(); box.remove(); }
+                    }""")
+                    self.assertLessEqual(metrics["initial"], 0.75, metrics)
+                    self.assertGreater(metrics["poisoned"], metrics["cellWidth"] * 0.5, metrics)
+                    self.assertLessEqual(metrics["recovered"], 0.75, metrics)
+                    self.assertLessEqual(metrics["restored"], 0.75, metrics)
+                    self.assertEqual(metrics["first"], metrics["sample"])
+                    self.assertEqual(metrics["second"], metrics["sample"])
+        finally:
+            page.close()
+
     def test_devices_console_tabs_support_keyboard_navigation(self):
         page = self.new_page()
 
@@ -48,6 +177,15 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             expect(page.locator("#console-section")).to_be_visible()
             page.locator(".console-tab").press("Home")
             expect(page.locator("#ports-section")).to_be_visible()
+            page.locator("#ports-tab").press("ArrowRight")
+            tab = page.locator(".console-tab")
+            expect(tab.locator(".workspace-file-tab-label")).to_have_text("控制台1")
+            expect(tab.locator(".workspace-file-tab-close")).to_be_visible()
+            expect(tab).to_have_attribute("aria-keyshortcuts", "Delete")
+            tab.press("Delete")
+            expect(tab).to_have_count(0)
+            expect(page.locator("#ports-section")).to_be_visible()
+            expect(page.locator("#ports-tab")).to_be_focused()
         finally:
             page.close()
 
@@ -74,7 +212,7 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 page.evaluate("switchPage('devices-console', null)")
                 frame = page.frame_locator("#devices-console-frame")
                 expect(frame.locator("#ports-section")).to_be_visible()
-                frame.get_by_role("button", name="打开控制台").click()
+                frame.get_by_role("button", name=re.compile(r"^(?:打开|切换)控制台$")).click()
                 serial = frame.locator("#console-section .ui-aside-stack:visible")
                 expect(serial).to_be_visible()
                 columns.append(serial.bounding_box())
@@ -143,7 +281,7 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 for tab in page.locator('.workspace-tabs [role="tab"]').all():
                     rect = tab.bounding_box()
                     self.assertAlmostEqual(rect['width'], 110, delta=0.5)
-                    self.assertAlmostEqual(rect['height'], 42, delta=0.5)
+                    self.assertAlmostEqual(rect['height'], 36, delta=0.5)
                 self.assertTrue(page.evaluate(
                     'document.documentElement.scrollWidth <= innerWidth'
                 ))
@@ -185,7 +323,7 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 self.assertEqual(card.locator(":scope > .ui-aside-body").evaluate(
                     "el => getComputedStyle(el).padding"), "8px")
             for selector in (".reload-log", ".log-date", ".log-tail", ".download-log", ".clear-logs"):
-                self.assertAlmostEqual(sidebar.locator(selector).bounding_box()["height"], 28, delta=1)
+                self.assertAlmostEqual(sidebar.locator(selector).bounding_box()["height"], 24, delta=1)
             screen = output.locator(".xterm-screen")
             self.assertAlmostEqual(screen.bounding_box()["x"] - output.bounding_box()["x"], 8, delta=1)
             # FitAddon must reserve the real scrollbar width after subtracting the outer inset.
@@ -231,11 +369,9 @@ class RuntimeTerminalTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_devices_console_prompts_permission_for_plain_user_role(self):
+    def test_devices_console_elevates_for_plain_user_role(self):
         page = self.new_page()
-        # 普通 user 角色没有 devices.inventory：绑定/采集按钮保持可见，点击
-        # 时给出明确的权限提示而非裸 403；打开控制台与终端只读输出保持可用，
-        # 清空日志仍禁用（带原因 title）。服务端 403 始终是安全边界。
+        # The shared 403 step-up protocol authorizes only a user-initiated mutation.
         page.route(
             "**/api/auth/status",
             lambda route: route.fulfill(
@@ -278,22 +414,40 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 body='{"success":true,"data":{"content":"","available_dates":[]}}',
             ),
         )
+        attempts = []
+
+        def capture(route):
+            attempts.append(route.request.method)
+            granted = len(attempts) == 3
+            route.fulfill(
+                status=200 if granted else 403,
+                content_type="application/json",
+                body=json.dumps({"success": True, "data": {}} if granted else {
+                    "detail": {"message": "Elevation required", "elevation_required": True},
+                }),
+            )
+
+        page.route("**/api/devices/console/ports/*/capture/start", capture)
         try:
             page.goto(f"{self.base_url}/devices-console", wait_until="domcontentloaded")
             card = page.locator(".port-card").first
             expect(card.get_by_role("button", name="打开控制台")).to_have_count(1)
             expect(card.get_by_role("button", name="启动采集")).to_have_count(1)
             expect(card.get_by_role("button", name="编辑绑定")).to_have_count(1)
-            # 无权限点击写操作：弹明确提示，不打开绑定弹框。
+            page.evaluate("window.requestElevatedAccess = async () => false")
+            card.get_by_role("button", name="启动采集").click()
+            expect(page.locator("#page-notice")).to_contain_text("已取消管理员验证")
+            assert attempts == ["POST"]
+            page.evaluate("window.requestElevatedAccess = async () => true")
+            card.get_by_role("button", name="启动采集").click()
+            expect(page.locator("#page-notice")).to_contain_text("常驻采集已启动")
+            assert attempts == ["POST", "POST", "POST"]
             card.get_by_role("button", name="编辑绑定").click()
-            page_notice = page.locator("#page-notice")
-            expect(page_notice).to_be_visible()
-            expect(page_notice).to_contain_text("权限")
-            expect(page.locator("#binding-modal")).to_be_hidden()
+            expect(page.locator("#binding-modal")).to_be_visible()
+            page.locator("#cancel-binding").click()
             card.get_by_role("button", name="打开控制台").click()
             expect(page.locator(".console-tab")).to_have_count(1)
-            clear_logs = page.locator(".clear-logs")
-            expect(clear_logs).to_be_disabled()
+            expect(page.locator(".clear-logs")).to_be_enabled()
         finally:
             page.close()
 
@@ -410,6 +564,11 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             frame.get_by_role("button", name="编辑绑定").click()
             expect(frame.locator("#binding-label")).to_have_value("RK3562GMS3")
             self.assertEqual(frame.locator("#binding-label").evaluate("node => node.tagName"), "SELECT")
+            expect(frame.locator("#binding-label selectedcontent .ui-device-option-label > span:first-child")).to_have_text("RK3562GMS3")
+            expect(frame.locator("#binding-label selectedcontent .ui-device-option-detail")).to_be_hidden()
+            expect(frame.locator("#binding-label option:checked")).to_have_text("RK3562GMS3 · rk3562")
+            expect(frame.locator("#binding-label selectedcontent .ui-device-option-label")).to_have_attribute(
+                "title", "RK3562GMS3 · rk3562")
             frame.locator("#cancel-binding").click()
             frame.get_by_role("button", name="打开控制台").click()
             expect(frame.locator("#console-section")).to_be_visible()
@@ -1009,8 +1168,12 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             self.assertTrue(selection["hasSelection"])
             self.assertEqual(selection["text"], marker)
             self.assertEqual(metrics["selectionForeground"], "#ffffff")
-            self.assertEqual(
-                metrics["selectionBackground"], "rgba(124, 92, 255, 0.55)"
+            self.assertIn(
+                metrics["selectionBackground"],
+                (
+                    "rgba(139, 116, 232, 0.42)",
+                    "color(srgb 0.545098 0.454902 0.909804 / 0.42)",
+                ),
             )
         finally:
             page.close()

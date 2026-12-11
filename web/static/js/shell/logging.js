@@ -209,17 +209,9 @@ function isLogScrolledNearBottom(logOutput) {
 function switchLogTab(tabName, {persist = true} = {}) {
     const target = tabName === 'module' ? 'module' : 'system';
     state.currentLogTab = target;
-    if (persist) window.gmsWritePrivateStorage('gms_test_log_tab', target, true);
+    if (persist) window.GmsPageRefresh.tabs.write('gms_test_log_tab', target);
 
-    document.querySelectorAll('#page-test [data-log-tab][role="tab"]').forEach(btn => {
-        const selected = btn.dataset.logTab === target;
-        btn.classList.toggle('active', selected);
-        btn.setAttribute('aria-selected', String(selected));
-        btn.tabIndex = selected ? 0 : -1;
-    });
-    document.querySelectorAll('.log-tab-content').forEach(panel => {
-        panel.classList.toggle('active', panel.id === `log-tab-${target}`);
-    });
+    window.GmsPageRefresh.tabs.selectMarkup(document.getElementById('test-log-workspace'), target);
 
     const out = getLogContainer(target);
     if (out) out.scrollTop = out.scrollHeight;
@@ -232,7 +224,7 @@ function switchLogTab(tabName, {persist = true} = {}) {
 // 监听器里同步 disable 按钮（防重复点击），同一事件的这个监听器随后
 // 运行——若在这里看 disabled 就会把「刚点下的按钮」误杀，页签永远
 // 不切换（锁定/解锁/锁定状态/设备信息等处理器全部同步 disable）。
-document.addEventListener('click', (event) => {
+window.GmsResources.listen(document, 'click', (event) => {
     const button = event.target?.closest?.(
         '#page-test [data-operation-log-tab="system"] button'
     );
@@ -240,44 +232,38 @@ document.addEventListener('click', (event) => {
     switchLogTab('system');
 });
 
-switchLogTab(window.gmsReadPrivateStorage('gms_test_log_tab', true), {persist: false});
+// The parser has already restored and rendered this selection.
+switchLogTab(state.currentLogTab, {persist: false});
 
-// 更新进度条 - 使用固件上传的进度条
+// One file selector presents upload, firmware and recovery progress.
+let fileProgressRevision = 0;
+function setFileProgress(percentage, label, tone = 'active') {
+    const bar = document.getElementById('upload-progress');
+    const fill = document.getElementById('upload-progress-fill');
+    const info = document.getElementById('progress-info');
+    if (!bar || !fill || !info) return null;
+    const value = Math.max(0, Math.min(100, Number(percentage) || 0));
+    fill.style.width = value + '%';
+    fill.dataset.tone = tone;
+    info.title = info.textContent = label;
+    bar.setAttribute('aria-valuenow', String(value));
+    document.getElementById('drop-zone').setAttribute('aria-disabled', String(Boolean(label) && tone === 'active'));
+    return ++fileProgressRevision;
+}
+function clearFileProgress(revision = fileProgressRevision) {
+    if (revision === null || revision !== fileProgressRevision) return false;
+    return setFileProgress(0, '') !== null;
+}
+function isFileProgressBusy() {
+    return document.getElementById('drop-zone')?.getAttribute('aria-disabled') === 'true';
+}
 function updateProgressBar(percentage, message = '', title = '进度') {
     debugLog('[Progress] updateProgressBar called:', percentage, message, title);
-
-    const progressContainer = document.getElementById('upload-progress');
-    const progressFill = document.getElementById('upload-progress-fill');
-    const progressInfo = document.getElementById('progress-info');
-
-    if (!progressContainer || !progressFill || !progressInfo) {
-        console.warn('[Progress] Progress bar elements not found');
-        return;
-    }
-
-    // 显示进度条
-    progressContainer.style.display = 'flex';
-
-    // 更新进度
-    progressFill.style.width = `${percentage}%`;
-
-    // 显示标题和百分比在进度条右侧
-    progressInfo.textContent = `${title} ${percentage.toFixed(1)}%`;
-
-    // 如果有消息，显示在日志中
-    if (message) {
-        addLogEntry(message, 'info');
-    }
-
-    debugLog('[Progress] Updated to:', percentage);
-
-    // 如果进度完成，3秒后隐藏进度条
+    const revision = setFileProgress(percentage, `${title} ${percentage.toFixed(1)}%`, percentage >= 100 ? 'success' : 'active');
+    if (message) addLogEntry(message, 'info');
     if (percentage >= 100) {
-        setTimeout(() => {
-            progressContainer.style.display = 'none';
-            progressFill.style.width = '0%';
-            progressInfo.textContent = '';
-            state.currentBurningProgress = 0;  // 重置进度状态
+        window.GmsResources.timeout(() => {
+            if (clearFileProgress(revision)) state.currentBurningProgress = 0;
         }, 3000);
     }
 }

@@ -71,7 +71,7 @@ async def test_full_account_returns_503_and_removes_only_rejected_copy(suite_imp
     existing = uploads / task_id
     existing.mkdir()
     (existing / "kept.apk").write_bytes(b"retained-evidence")
-    task = {"owner_id": "alice", "status": "analyzing", "timestamp": 1}
+    task = {"owner_id": "alice", "actor_id": "alice", "status": "analyzing", "timestamp": 1}
     state.apk_analysis_tasks[task_id] = task.copy()
     store.upsert(task_id, task)
     manager = configure_transport(monkeypatch, local, source)
@@ -104,6 +104,8 @@ async def test_available_pool_still_creates_owner_scoped_task(suite_import, monk
     task_id = json.loads(response.body)["data"]["task_id"]
     assert state.apk_analysis_tasks[task_id]["owner_id"] == "alice"
     assert store.get(task_id)["status"] == "uploaded"
+    assert state.apk_analysis_tasks[task_id]["actor_id"] == "alice"
+    assert store.get(task_id)["actor_id"] == "alice"
     assert (uploads / task_id / "sample.apk").read_bytes() == source.read_bytes()
 
 
@@ -119,7 +121,7 @@ async def test_other_accounts_do_not_block_admin_or_user_import(suite_import, mo
         directory = uploads / task_id
         directory.mkdir()
         (directory / "kept.apk").write_bytes(b"retained-evidence")
-        task = {"owner_id": owner, "status": status, "timestamp": 1}
+        task = {"owner_id": owner, "actor_id": owner, "status": status, "timestamp": 1}
         state.apk_analysis_tasks[task_id] = task.copy()
         store.upsert(task_id, task)
         other_tasks[task_id] = task
@@ -146,7 +148,7 @@ async def test_quota_rotates_only_current_accounts_oldest_task(suite_import, mon
         directory = uploads / task_id
         directory.mkdir()
         (directory / "kept.apk").write_bytes(b"retained-evidence")
-        task = {"owner_id": owner, "status": "completed", "timestamp": timestamp}
+        task = {"owner_id": owner, "actor_id": owner, "status": "completed", "timestamp": timestamp}
         tasks[owner] = task_id
         state.apk_analysis_tasks[task_id] = task.copy()
         store.upsert(task_id, task)

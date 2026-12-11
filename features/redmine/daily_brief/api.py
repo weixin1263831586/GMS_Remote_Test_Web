@@ -34,6 +34,7 @@ from features.auth import (
 from features.kkagent import list_agent_profiles
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError, record_internal_error
+from foundation.responses import error_response
 
 from ..api import get_redmine_config_for_request
 from ..evidence.service import EvidenceError, owner_base_url, parse_issue_ref
@@ -120,9 +121,11 @@ def _is_administrator_account(request: Request) -> bool:
 
 
 def _service_for_request(request: Request | None) -> DailyBriefService:
+    principal = get_authenticated_user(request) if request is not None else None
     return DailyBriefService(
         owner_id=owner_id_from_request(request),
         config_manager=get_redmine_config_for_request(request),
+        actor_id=str(getattr(principal, "actor_id", "") or ""),
     )
 
 
@@ -441,8 +444,8 @@ async def put_daily_brief_config(request: Request, payload: dict):
     normalized = normalize_daily_brief_config(payload or {})
     unknown = set(payload or {}) - set(DEFAULT_BRIEF_CONFIG) if isinstance(payload, dict) else set()
     if unknown:
-        return JSONResponse(
-            content={"success": False, "error": f"unknown config keys: {sorted(unknown)}"},
+        return error_response(
+            f"unknown config keys: {sorted(unknown)}",
             status_code=400,
         )
     saved = service.save_config(manager, normalized)
@@ -464,8 +467,8 @@ async def run_daily_brief(
             next_actions=({"action": "请切换到普通网页用户账号后重试"},),
         ).to_response()
     if mode not in BRIEF_MODES:
-        return JSONResponse(
-            content={"success": False, "error": f"mode must be one of {BRIEF_MODES}"},
+        return error_response(
+            f"mode must be one of {BRIEF_MODES}",
             status_code=400,
         )
     if not _has_redmine_credentials(request):
@@ -473,14 +476,14 @@ async def run_daily_brief(
     service = _service_for_request(request)
     force = (payload or {}).get("force", False) if isinstance(payload, dict) else False
     if not isinstance(force, bool):
-        return JSONResponse(
-            content={"success": False, "error": "force must be a boolean"},
+        return error_response(
+            "force must be a boolean",
             status_code=400,
         )
     started = _with_job_fields(service, service.start_run(mode=mode, force=force))
     if "run_id" not in started:
-        return JSONResponse(
-            content={"success": False, "error": started.get("error", "failed to start run")},
+        return error_response(
+            started.get("error", "failed to start run"),
             status_code=409,
         )
     return {"success": True, "data": started}
@@ -490,15 +493,15 @@ async def run_daily_brief(
 async def get_brief_for_date(request: Request, brief_date: str):
     _require_read(request)
     if not _is_brief_date(brief_date):
-        return JSONResponse(
-            content={"success": False, "error": "brief_date must be YYYY-MM-DD"},
+        return error_response(
+            "brief_date must be YYYY-MM-DD",
             status_code=400,
         )
     service = _service_for_request(request)
     run = service.find_run(brief_date=brief_date)
     if run is None:
-        return JSONResponse(
-            content={"success": False, "error": f"no daily brief for {brief_date}"},
+        return error_response(
+            f"no daily brief for {brief_date}",
             status_code=404,
         )
     return {"success": True, "data": service.run_payload(run)}
@@ -509,15 +512,15 @@ async def refresh_daily_brief(request: Request, brief_date: str):
     """增量刷新：只重分析发生变化的 issue（第二阶段语义，入口先留）。"""
     _require_human(request)
     if not _is_brief_date(brief_date):
-        return JSONResponse(
-            content={"success": False, "error": "brief_date must be YYYY-MM-DD"},
+        return error_response(
+            "brief_date must be YYYY-MM-DD",
             status_code=400,
         )
     service = _service_for_request(request)
     result = _with_job_fields(service, service.start_refresh(brief_date))
     if "run_id" not in result:
-        return JSONResponse(
-            content={"success": False, "error": result.get("error", "refresh not started")},
+        return error_response(
+            result.get("error", "refresh not started"),
             status_code=409,
         )
     return {"success": True, "data": result}
@@ -555,8 +558,8 @@ async def cancel_daily_brief_run(request: Request, run_id: str):
     service = _service_for_request(request)
     result = service.request_cancel(run_id=run_id)
     if result.get("error"):
-        return JSONResponse(
-            content={"success": False, "error": result["error"]},
+        return error_response(
+            result["error"],
             status_code=404,
         )
     return {"success": True, "data": result}
@@ -571,15 +574,15 @@ async def cancel_daily_brief(request: Request, brief_date: str):
     """
     _require_human(request)
     if not _is_brief_date(brief_date):
-        return JSONResponse(
-            content={"success": False, "error": "brief_date must be YYYY-MM-DD"},
+        return error_response(
+            "brief_date must be YYYY-MM-DD",
             status_code=400,
         )
     service = _service_for_request(request)
     result = service.request_cancel(brief_date)
     if result.get("error"):
-        return JSONResponse(
-            content={"success": False, "error": result["error"]},
+        return error_response(
+            result["error"],
             status_code=404,
         )
     return {"success": True, "data": result}

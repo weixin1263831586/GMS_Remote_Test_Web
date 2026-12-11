@@ -1,7 +1,6 @@
 // Content-aware async forms and confirmations; user text is assigned through DOM APIs.
 (function () {
     'use strict';
-    const frame = `<svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>`;
     const titleIcon = `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#edit"></use></svg>`;
     function openPrompt(title, fields, options = {}) {
         const key = JSON.stringify([title, options.message, options.submitLabel, options.danger, fields]);
@@ -19,20 +18,24 @@
             modal.setAttribute('aria-labelledby', `${id}-title`);
             modal.innerHTML = `
                 <form class="modal-content modal-s tech-dialog tech-dialog--input" autocomplete="off">
-                    ${frame}
+                    ${window.DialogFrameMarkup.perimeter}
                     <div class="modal-header tech-dialog-header">
                         <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true">${titleIcon}</span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="${id}-title"></h2></div>
                         <button class="modal-close" type="button" aria-label="关闭">×</button>
-                        <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+                        ${window.DialogFrameMarkup.headerRule}
                     </div>
                     <div class="modal-body"><p class="tech-intro" hidden></p><div class="tech-prompt-fields"></div></div>
-                    <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" data-cancel>取消</button><button type="submit" class="btn-primary"></button></div>
+                    <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" data-busy-size="short" data-cancel>取消</button><button type="submit" class="btn-primary" data-busy-size="short"></button></div>
                 </form>`;
             modal.querySelector('.modal-title').textContent = String(title);
             const message = modal.querySelector('.tech-intro');
             if (options.message) { message.textContent = String(options.message); message.hidden = false; }
-            if (options.danger) modal.classList.add('gms-danger-prompt');
-            modal.querySelector('[type=submit]').textContent = options.submitLabel || '确定';
+            const submit = modal.querySelector('[type=submit]');
+            if (options.danger) {
+                message.classList.replace('tech-intro', 'tech-danger-message');
+                submit.classList.replace('btn-primary', 'btn-danger');
+            }
+            submit.textContent = options.submitLabel || '确定';
             const container = modal.querySelector('.tech-prompt-fields');
             const inputs = new Map();
             fields.forEach((field, index) => {

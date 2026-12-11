@@ -41,13 +41,10 @@ class TransferUpdate(TypedDict, total=False):
 
 
 class ClusterRepositoryContract(Protocol):
-    """Storage capabilities consumed through the cluster port."""
+    """Query capabilities consumed through the cluster port.
 
-    @property
-    def db_path(self) -> Path: ...
-
-    @property
-    def claims(self) -> DeviceClaimRegistry: ...
+    Database paths and the claim table stay inside the cluster service.
+    """
 
     def get_worker(self, worker_id: str) -> dict[str, Any] | None: ...
     def list_devices(self, worker_id: str = '') -> list[dict[str, Any]]: ...
@@ -94,6 +91,12 @@ class ClusterServiceContract(Protocol):
     def repository(self) -> ClusterRepositoryContract: ...
 
     @property
+    def data_root(self) -> Path: ...
+
+    @property
+    def claims(self) -> DeviceClaimRegistry: ...
+
+    @property
     def effective_enabled(self) -> bool: ...
 
     @property
@@ -124,6 +127,7 @@ class PreparedFirmwareRecovery(TypedDict):
     device_id: str
     snapshot: FrozenFirmwareRecovery
     owner_id: str
+    actor_id: str
     claim_source_id: str
     extra_claim_source_id: str
     lease_tokens: list[dict[str, Any]]
@@ -262,11 +266,13 @@ def configure_cluster_access(
         _release_local_firmware_recovery = release_local_firmware_recovery
 
 
-def control_aoa_playback(control_id: str, worker_id: str, owner_id: str, action: str) -> Awaitable[dict[str, Any]]:
+def control_aoa_playback(
+    control_id: str, worker_id: str, owner_id: str, actor_id: str, action: str,
+) -> Awaitable[dict[str, Any]]:
     """Control an existing playback through the registered ownership boundary."""
     if _aoa_playback_control is None:
         raise RuntimeError("AOA playback control is not configured")
-    return _aoa_playback_control(control_id, worker_id, owner_id, action)
+    return _aoa_playback_control(control_id, worker_id, owner_id, actor_id, action)
 
 
 def submit_device_action(request: Request, payload: dict[str, Any]) -> Awaitable[dict[str, Any]]:
@@ -299,6 +305,64 @@ def get_local_worker_id() -> str:
         return worker_id or DEFAULT_LOCAL_WORKER_ID
     except Exception:
         return DEFAULT_LOCAL_WORKER_ID
+
+
+# Capability helpers below take the already-resolved service. Call sites keep
+# their own service lookup (and therefore their own stub seam) while the
+# repository's storage layout stays a cluster-internal decision.
+
+
+def worker_record(service: ClusterServiceContract, worker_id: str) -> dict[str, Any] | None:
+    """Return one registered Worker, or None when it is unknown."""
+    return service.repository.get_worker(worker_id)
+
+
+def worker_devices(service: ClusterServiceContract, worker_id: str = '') -> list[dict[str, Any]]:
+    """Return devices reported by one Worker, or all devices when unnamed."""
+    if worker_id:
+        return service.repository.list_devices(worker_id)
+    return service.repository.list_devices()
+
+
+def resolve_worker_device(service: ClusterServiceContract, worker_id: str, value: str) -> dict[str, Any] | None:
+    """Resolve a serial or device id inside one Worker's inventory."""
+    return service.repository.resolve_worker_device(worker_id, value)
+
+
+def remember_seen_device(service: ClusterServiceContract, worker_id: str, serial: str) -> None:
+    """Record that one Worker has reported this serial at least once."""
+    service.repository.upsert_seen_device(worker_id, serial)
+
+
+def worker_suites(service: ClusterServiceContract, worker_id: str = '') -> list[dict[str, Any]]:
+    """Return the test suites a Worker advertises, or every Worker's when unnamed."""
+    if worker_id:
+        return service.repository.list_suites(worker_id)
+    return service.repository.list_suites()
+
+
+def cluster_data_root(service: ClusterServiceContract) -> Path:
+    """Directory holding cluster runtime state (transfers, artifacts, deployments)."""
+    return service.data_root
+
+
+def device_claims(service: ClusterServiceContract) -> DeviceClaimRegistry:
+    """The device ownership registry published by the cluster service."""
+    return service.claims
+
+
+def acquire_operation_claim(
+    service: ClusterServiceContract, worker_id: str, device_keys: list[str], **claim: Any,
+) -> list[dict[str, Any]]:
+    """Claim devices for one operation under the cluster's atomic reservation rules."""
+    return service.repository.acquire_device_operation_claim(worker_id, device_keys, **claim)
+
+
+def claim_fencing_tokens(
+    service: ClusterServiceContract, records: list[dict[str, Any]], attempt_id: str,
+) -> list[dict[str, Any]]:
+    """Mint the tokens that bind an operation to its exact device claim."""
+    return service.repository.claim_fencing_tokens(records, attempt_id)
 
 
 def cancel_durable_job(job_id: str, request: Request) -> dict[str, Any]:

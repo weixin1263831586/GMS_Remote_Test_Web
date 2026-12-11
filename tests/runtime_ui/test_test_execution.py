@@ -10,6 +10,50 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeTestExecutionTests(RuntimeUiHarness):
+    def test_device_action_groups_fit_without_horizontal_scrolling(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.locator('#page-test .adb-button-frame').wait_for(state='visible')
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900),
+                                  (1280, 720), (960, 720), (390, 844)):
+                with self.subTest(width=width, height=height):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    groups = page.evaluate("""() => {
+                        const root = document.getElementById('page-test');
+                        return ['.adb-button-frame', '.vnc-button-frame'].map(selector => {
+                            const group = root.querySelector(selector);
+                            const bounds = group.getBoundingClientRect();
+                            const buttons = [...group.querySelectorAll('button')].map(button => {
+                                const rect = button.getBoundingClientRect();
+                                return {left: rect.left, right: rect.right, top: rect.top,
+                                        width: rect.width, height: rect.height,
+                                        overflow: button.scrollWidth - button.clientWidth,
+                                        label: button.textContent.trim()};
+                            });
+                            return {left: bounds.left, right: bounds.right,
+                                    overflow: group.scrollWidth - group.clientWidth,
+                                    buttons};
+                        });
+                    }""")
+                    self.assertEqual([len(group['buttons']) for group in groups], [11, 6])
+                    for group in groups:
+                        self.assertLessEqual(group['overflow'], 1, groups)
+                        for button in group['buttons']:
+                            self.assertGreaterEqual(button['left'], group['left'] - 1, button)
+                            self.assertLessEqual(button['right'], group['right'] + 1, button)
+                            self.assertAlmostEqual(button['height'], 24, delta=1, msg=str(button))
+                            self.assertLessEqual(button['overflow'], 1, button)
+                    for first, second in zip(groups[0]['buttons'], groups[1]['buttons']):
+                        self.assertAlmostEqual(first['left'], second['left'], delta=1)
+                        self.assertAlmostEqual(first['width'], second['width'], delta=1)
+                    if width >= 1792:
+                        for group in groups:
+                            tops = [button['top'] for button in group['buttons']]
+                            self.assertLessEqual(max(tops) - min(tops), 1, groups)
+        finally:
+            page.close()
+
     def test_log_segments_share_geometry_and_arrow_navigation(self):
         page = self.new_page()
         try:
@@ -50,6 +94,7 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
                         return {
                             height: rect.height, radius: style.borderRadius,
                             border: style.borderTopWidth, gap: style.gap,
+                            denseHeight: parseFloat(style.getPropertyValue('--ui-control-height-dense')),
                             inner: buttons.map(btn => ({
                                 height: btn.getBoundingClientRect().height,
                                 size: getComputedStyle(btn).fontSize,
@@ -64,14 +109,14 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
                             active: getComputedStyle(buttons[0]).backgroundImage,
                         };
                     }""")
-                    self.assertAlmostEqual(measured['height'], 28, delta=1)
+                    self.assertAlmostEqual(measured['height'], measured['denseHeight'], delta=1)
                     self.assertEqual(measured['radius'], '6px')
-                    self.assertEqual(measured['border'], '1px')
+                    self.assertEqual(measured['border'], '0px')
                     self.assertEqual(measured['gap'], '0px')
                     self.assertTrue(measured['fits'], measured)
                     self.assertEqual(measured['active'], 'none')
                     for item in measured['inner']:
-                        self.assertAlmostEqual(item['height'], 26, delta=1)
+                        self.assertAlmostEqual(item['height'], measured['denseHeight'], delta=1)
                         self.assertEqual(item['size'], '12px')
                         self.assertEqual(item['radius'], '0px')
                     target = os.getenv('GMS_UI_PREVIEW_DIR')

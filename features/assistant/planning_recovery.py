@@ -96,6 +96,7 @@ async def infer(session: dict, state: PlanningState, context: str, parse_decisio
         result = await kkagent_bridge.run_turn(
             state.message + instruction, session_id=str(bridge.get("kkagent_session_id") or ""),
             context=context, timeout_seconds=MODEL_TIMEOUT_SECONDS,
+            stop=lambda: session.get("status") == "cancelled",
         )
         if result.session_id:
             bridge["kkagent_session_id"] = result.session_id

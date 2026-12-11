@@ -46,7 +46,7 @@ emit({"success": True, "real_path": target, "name": os.path.basename(target), "s
 # 解压后顶层即为被下载的文件夹名。
 _ZIP_OPERATION_HELPERS = r"""
 import contextlib, fcntl, re, shutil, signal, stat, tempfile, time
-base = os.path.join(tempfile.gettempdir(), "gms-suite-downloads-" + str(os.getuid()))
+base = os.environ.get("GMS_SUITE_DOWNLOAD_DIR") or os.path.join(tempfile.gettempdir(), "gms-suite-downloads-" + str(os.getuid()))
 os.makedirs(base, mode=0o700, exist_ok=True)
 base_stat = os.lstat(base)
 if not stat.S_ISDIR(base_stat.st_mode) or base_stat.st_uid != os.getuid():

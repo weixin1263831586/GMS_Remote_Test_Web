@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from features.auth import (
     CurrentUser,
     ensure_agent_worker_allowed,
     require_authenticated_user_when_auth_required,
 )
+from foundation.error_model import ApiError
 
 from .api import service
 
@@ -92,18 +93,22 @@ def list_devices(
         and getattr(request.state, "auth_method", None) == "agent_token"
     ):
         if not user.has_permission("devices.read"):
-            raise HTTPException(
-                403,
-                detail={
+            raise ApiError.forbidden(
+                "Agent token scope 'devices.read' required",
+                details={
                     "message": "Agent token scope 'devices.read' required",
                     "scope_required": "devices.read",
                 },
+                next_actions=({"action": "Mint an agent token with devices.read scope"},),
             )
         if worker_id:
             ensure_agent_worker_allowed(request, worker_id)
     if not svc.effective_enabled:
         if worker_id and worker_id != svc.config.local_worker_id:
-            raise HTTPException(409, "cluster mode is disabled")
+            raise ApiError.conflict(
+                "cluster mode is disabled",
+                next_actions=({"action": "Enable cluster mode or select the local Worker"},),
+            )
         worker_id = svc.config.local_worker_id
     devices = svc.repository.list_devices(worker_id)
     if (
@@ -206,7 +211,14 @@ async def refresh_worker_inventory(
     machine_reservation = None
     if _user is not None and _user.role == "agent_service":
         if not _user.has_permission("devices.read"):
-            raise HTTPException(403, "Agent token lacks devices.read scope")
+            raise ApiError.forbidden(
+                "Agent token lacks devices.read scope",
+                details={
+                    "message": "Agent token scope 'devices.read' required",
+                    "scope_required": "devices.read",
+                },
+                next_actions=({"action": "Request an agent token with devices.read scope"},),
+            )
         auth_method = getattr(request.state, "auth_method", None)
         if auth_method == "agent_token":
             ensure_agent_worker_allowed(request, worker_id)
@@ -225,7 +237,10 @@ async def refresh_worker_inventory(
             if svc.repository.get_worker(worker_id) is not None:
                 break
         else:
-            raise HTTPException(404, "worker not found")
+            raise ApiError.not_found(
+                "worker not found",
+                next_actions=({"action": "Verify the Worker ID and wait for registration"},),
+            )
 
     requested = {item.strip() for item in inventory.split(",") if item.strip()}
     result: dict = {}
@@ -233,10 +248,10 @@ async def refresh_worker_inventory(
         try:
             result.update(await _run_worker_command(
                 worker_id, "refresh_devices", {}, timeout=15))
-        except HTTPException as exc:
-            if exc.status_code == 504:
-                raise HTTPException(
-                    504, "worker did not answer the refresh in time") from exc
+        except ApiError as exc:
+            if exc.code == "DEPENDENCY_TIMEOUT":
+                raise ApiError.dependency_timeout(
+                    "worker did not answer the refresh in time") from exc
             raise
         devices = result.get("devices")
         if isinstance(devices, list):

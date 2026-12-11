@@ -326,73 +326,22 @@
 
         const LAZY_FRAME_PROGRESS_DELAY_MS = 650;
 
-        function prepareLazyFrameLoadingSurface(frame) {
-            const shell = frame?.closest('.embedded-frame-shell');
-            const status = shell?.querySelector('.embedded-frame-loading');
-            if (!status) return null;
-            if (!status.dataset.loadingText) {
-                status.dataset.loadingText = status.textContent.trim() || '页面仍在准备中…';
-            }
-            if (status.dataset.hydrated === 'true') return status;
-
-            const skeleton = document.createElement('div');
-            skeleton.className = 'embedded-frame-skeleton';
-            skeleton.setAttribute('aria-hidden', 'true');
-
-            const bar = document.createElement('div');
-            bar.className = 'embedded-frame-skeleton-bar';
-            const cards = document.createElement('div');
-            cards.className = 'embedded-frame-skeleton-cards';
-            for (let index = 0; index < 4; index += 1) {
-                const card = document.createElement('div');
-                card.className = 'embedded-frame-skeleton-card';
-                cards.appendChild(card);
-            }
-            const panels = document.createElement('div');
-            panels.className = 'embedded-frame-skeleton-panels';
-            for (let index = 0; index < 2; index += 1) {
-                const panel = document.createElement('div');
-                panel.className = 'embedded-frame-skeleton-panel';
-                panels.appendChild(panel);
-            }
-            skeleton.append(bar, cards, panels);
-            // 与数据区舞台同构的文字行：文案行会把星轨中心上推约一行高，
-            // 骨架屏保留同样内容行才能让揭示交接时圆心零位移。
-            const orbitText = document.createElement('span');
-            orbitText.className = 'loading-orbit-text';
-            orbitText.textContent = status.dataset.loadingText;
-            skeleton.append(orbitText);
-
-            const chip = document.createElement('span');
-            chip.className = 'embedded-frame-loading-chip';
-            const spinner = document.createElement('span');
-            spinner.className = 'embedded-frame-loading-spinner';
-            spinner.setAttribute('aria-hidden', 'true');
-            const text = document.createElement('span');
-            text.className = 'embedded-frame-loading-text';
-            chip.append(spinner, text);
-            status.replaceChildren(skeleton, chip);
-            status.dataset.hydrated = 'true';
-            return status;
-        }
-
         function setLazyFrameStatus(frame, message) {
-            const status = prepareLazyFrameLoadingSurface(frame);
-            const text = status?.querySelector('.embedded-frame-loading-text');
+            const status = frame?.closest('.embedded-frame-shell')?.querySelector('.embedded-frame-loading');
+            if (!status) return;
+            const text = status.querySelector('.embedded-frame-loading-text');
             if (text) text.textContent = message;
+            const orbitText = status.querySelector('.loading-orbit-text');
+            if (orbitText) orbitText.textContent = message;
         }
 
         function revealLazyFrame(frame, deferUntilPaint = true, layoutState = 'ready') {
             const shell = frame?.closest('.embedded-frame-shell');
             if (!shell || shell.dataset.frameState !== 'loading') return;
-            if (frame.__surfaceReadyFallbackTimer) {
-                clearTimeout(frame.__surfaceReadyFallbackTimer);
-                frame.__surfaceReadyFallbackTimer = null;
-            }
-            if (frame.__surfaceProgressTimer) {
-                clearTimeout(frame.__surfaceProgressTimer);
-                frame.__surfaceProgressTimer = null;
-            }
+            frame.__surfaceReadyFallbackTimer?.();
+            frame.__surfaceReadyFallbackTimer = null;
+            frame.__surfaceProgressTimer?.();
+            frame.__surfaceProgressTimer = null;
             const reveal = () => {
                 if (shell.dataset.frameState === 'loading') {
                     shell.dataset.frameHasContent = 'true';
@@ -409,6 +358,7 @@
         function markLazyFrameHeaderPainted(frame) {
             const shell = frame?.closest('.embedded-frame-shell');
             if (shell?.dataset.frameState !== 'loading' || !canLoadLazyFrame()
+                    || (frame.__outgoingDocument && frame.contentDocument === frame.__outgoingDocument)
                     || frame.contentDocument?.documentElement?.dataset.layoutState !== 'painted') return;
             // Paint the real header before the rest of the iframe scripts settle.
             // Focus and final layout readiness still use embedded-surface-ready.
@@ -419,7 +369,7 @@
         window.markLazyFrameHeaderPainted = markLazyFrameHeaderPainted;
 
         function markLazyFrameReady(frame) {
-            if (!frame) return;
+            if (!frame || (frame.__outgoingDocument && frame.contentDocument === frame.__outgoingDocument)) return;
             frame.dataset.surfaceReadyReceived = 'true';
             // 子页主动发出的 ready 表示它的稳定首帧已经完成布局，比 iframe
             // load（可能被图表/CDN/慢接口拖延）更可靠；收到后即可揭示。
@@ -475,16 +425,13 @@
         window.focusEmbeddedActiveTab = focusEmbeddedActiveTab;
 
         function focusSidebarNavigationTarget(pageName) {
-            if (EMBEDDED_TAB_FOCUS_FRAMES[pageName]) {
-                focusEmbeddedActiveTab(pageName);
-                return;
-            }
-            // 非 Tab 页面不能保留上一页 iframe 的焦点；页面容器作为
-            // 稳定的键盘导航锚点，不抢占页面内输入框或终端的用户焦点。
+            // Explicit sidebar navigation first transfers focus out of the old
+            // document, even while the new embedded tab handlers are loading.
             const page = document.getElementById(`page-${pageName}`);
             if (!page) return;
             page.tabIndex = -1;
             page.focus({preventScroll: true});
+            if (EMBEDDED_TAB_FOCUS_FRAMES[pageName]) focusEmbeddedActiveTab(pageName);
         }
         window.focusSidebarNavigationTarget = focusSidebarNavigationTarget;
 
@@ -494,10 +441,11 @@
         }
 
         function suspendLazyFrameForAuth(frame) {
-            clearTimeout(frame.__surfaceReadyFallbackTimer);
-            clearTimeout(frame.__surfaceProgressTimer);
+            frame.__surfaceReadyFallbackTimer?.();
+            frame.__surfaceProgressTimer?.();
             frame.__surfaceReadyFallbackTimer = null;
             frame.__surfaceProgressTimer = null;
+            frame.__outgoingDocument = null;
             const shell = frame.closest('.embedded-frame-shell');
             if (shell) {
                 shell.dataset.frameState = 'auth-required';
@@ -514,6 +462,7 @@
             frame.addEventListener('load', () => {
                 const shell = frame.closest('.embedded-frame-shell');
                 if (!shell || !frame.hasAttribute('src')) return;
+                if (frame.__outgoingDocument && frame.contentDocument === frame.__outgoingDocument) return;
                 if (!canLoadLazyFrame()) {
                     suspendLazyFrameForAuth(frame);
                     return;
@@ -552,7 +501,7 @@
                         && frame.dataset.surfaceReadyReceived !== 'true') {
                     // 同源微前端在固定布局和交互入口就绪后主动通知，不等待业务接口。
                     // 超时只是容错，避免子页异常时永久遮挡诊断信息。
-                    frame.__surfaceReadyFallbackTimer = setTimeout(
+                    frame.__surfaceReadyFallbackTimer = window.GmsResources.timeout(
                         () => revealLazyFrame(frame, false, 'degraded'),
                         2500
                     );
@@ -569,8 +518,8 @@
                     suspendLazyFrameForAuth(frame);
                     return;
                 }
-                if (frame.__surfaceReadyFallbackTimer) clearTimeout(frame.__surfaceReadyFallbackTimer);
-                if (frame.__surfaceProgressTimer) clearTimeout(frame.__surfaceProgressTimer);
+                frame.__surfaceReadyFallbackTimer?.();
+                frame.__surfaceProgressTimer?.();
                 shell.dataset.frameState = 'error';
                 shell.dataset.frameProgress = 'visible';
                 setLazyFrameStatus(frame, '页面加载失败，请稍后重试');
@@ -586,14 +535,28 @@
             bindLazyFrameState(frame);
             const shell = frame.closest('.embedded-frame-shell');
             if (shell) {
-                const status = prepareLazyFrameLoadingSurface(frame);
+                const status = shell.querySelector('.embedded-frame-loading');
                 setLazyFrameStatus(frame, status?.dataset.loadingText || '页面仍在准备中…');
+                frame.__outgoingDocument = null;
+                if (source === frame.getAttribute('src') && shell.dataset.frameState === 'ready'
+                        && shell.dataset.frameHasContent === 'true' && frame.contentDocument) {
+                    // Keep the existing surface during a same-page refresh.
+                    const previousDocument = frame.contentDocument;
+                    frame.__outgoingDocument = previousDocument;
+                    frame.contentWindow.addEventListener('pagehide', () => {
+                        if (frame.__outgoingDocument !== previousDocument) return;
+                        frame.__outgoingDocument = null;
+                        delete shell.dataset.frameHasContent;
+                    }, {once: true, signal: window.GmsDocumentAbort?.signal});
+                } else {
+                    delete shell.dataset.frameHasContent;
+                }
                 shell.dataset.frameState = 'loading';
                 shell.dataset.frameProgress = 'hidden';
             }
-            if (frame.__surfaceReadyFallbackTimer) clearTimeout(frame.__surfaceReadyFallbackTimer);
-            if (frame.__surfaceProgressTimer) clearTimeout(frame.__surfaceProgressTimer);
-            frame.__surfaceProgressTimer = setTimeout(() => {
+            frame.__surfaceReadyFallbackTimer?.();
+            frame.__surfaceProgressTimer?.();
+            frame.__surfaceProgressTimer = window.GmsResources.timeout(() => {
                 if (shell?.dataset.frameState === 'loading') {
                     shell.dataset.frameProgress = 'visible';
                 }
@@ -652,23 +615,42 @@
                 const context = pageInitialization;
                 if (!context || context.controller.signal.aborted) return;
                 context.controller.abort();
+                context.scope.dispose();
                 context.status = 'cancelled';
                 const element = document.getElementById('page-' + context.page);
                 if (element) element.dataset.initState = 'cancelled';
+            },
+            // Page scope: owns every timer/observer/socket/frame/listener the
+            // page registers; disposed on the next page switch or pagehide.
+            scopeFor(pageName) {
+                const context = pageInitialization;
+                return context?.page === pageName && !context.signal.aborted
+                    ? context.scope : window.GmsResources.disposedScope();
+            },
+            // Sub-tab scope: disposed when another view of the page activates.
+            viewScopeFor(pageName, view) {
+                const context = pageInitialization;
+                if (context?.page !== pageName || context.signal.aborted
+                        || context.view !== view || !context.viewScope) {
+                    return window.GmsResources.disposedScope();
+                }
+                return context.viewScope;
             },
             activateView(pageName, view) {
                 const context = pageInitialization;
                 if (context?.page !== pageName || context.signal.aborted) return;
                 if (context.view === view) return;
-                context.viewController?.abort();
+                context.viewScope?.dispose();
                 context.view = view;
-                context.viewController = new AbortController();
+                context.viewScope = context.scope.child('view:' + view);
             },
             viewSignalFor(pageName, view) {
                 const context = pageInitialization;
-                if (context?.page !== pageName) return this.signalFor(pageName);
-                if (context.view !== view) return AbortSignal.abort();
-                return AbortSignal.any([context.signal, context.viewController.signal]);
+                if (context?.page !== pageName || context.signal.aborted
+                        || context.view !== view || !context.viewScope) {
+                    return AbortSignal.abort();
+                }
+                return context.viewScope.signal;
             },
             onDispose(pageName, cleanup) {
                 const context = pageInitialization;
@@ -676,7 +658,7 @@
                     cleanup();
                     return;
                 }
-                context.signal.addEventListener('abort', cleanup, {once: true});
+                context.scope.onDispose(cleanup);
             }
         };
         window.addEventListener('pagehide', () => window.GmsPageLifecycle.cancel());
@@ -685,11 +667,14 @@
             if (pageInitialization?.page === pageName && pageInitialization.status === 'loading'
                     && !pageInitialization.signal.aborted) return pageInitialization.promise;
             window.GmsPageLifecycle.cancel();
-            const context = {page: pageName, controller: new AbortController(), status: 'loading'};
+            const context = {
+                page: pageName, controller: new AbortController(), status: 'loading',
+                scope: window.GmsResources.scope('page:' + pageName)
+            };
             const documentSignal = window.GmsDocumentAbort?.signal;
-            const signal = documentSignal
-                ? AbortSignal.any([context.controller.signal, documentSignal])
-                : context.controller.signal;
+            const signal = AbortSignal.any([
+                context.controller.signal, context.scope.signal, ...(documentSignal ? [documentSignal] : [])
+            ]);
             context.signal = signal;
             pageInitialization = context;
             const element = document.getElementById(`page-${pageName}`);
@@ -729,13 +714,17 @@
             }
             if (!state.authReady) {
                 await new Promise((resolve, reject) => {
+                    // Declare every handler before registering any of them: the
+                    // registry attaches the listener immediately, so passing a
+                    // handler that is still in its temporal dead zone throws.
+                    let releaseReady = () => {};
                     const cleanup = () => {
-                        window.removeEventListener('gms:auth-ready', ready);
+                        releaseReady();
                         signal.removeEventListener('abort', cancelled);
                     };
                     const ready = () => { cleanup(); resolve(); };
                     const cancelled = () => { cleanup(); reject(new DOMException('Navigation cancelled', 'AbortError')); };
-                    window.addEventListener('gms:auth-ready', ready, {once: true});
+                    releaseReady = window.GmsResources.listen(window, 'gms:auth-ready', ready, {once: true});
                     signal.addEventListener('abort', cancelled, {once: true});
                     if (signal.aborted) cancelled();
                 });
@@ -792,7 +781,7 @@
                 const pendingCommand = window.gmsReadPrivateStorage('pending_terminal_command', true);
                 const commandSource = window.gmsReadPrivateStorage('command_source', true);
 
-                // 设备 ADB shell 走 workspace pane 的 pendingAdbTarget 路径，
+                // 设备 ADB shell 走 workspace pane 的 Worker + SN 身份路径，
                 // 这里只剩 SSH 终端与路由命令两种入口。
                 if (!pendingCommand) {
                     await ensureTerminalWorkspaceInitialized();
@@ -809,7 +798,7 @@
                             terminal = null;
                         }
                         terminalInitialized = false;
-                        setTimeout(() => {
+                        window.GmsResources.timeout(() => {
                             isReconnecting = false;
                         }, 100);
                     }
@@ -826,7 +815,7 @@
             }
 
             if (pageName === 'users') {
-                const savedUsersView = window.gmsPrivateSessionStorage.getItem('gms_users_view');
+                const savedUsersView = window.GmsPageRefresh.tabs.read('gms_users_view');
                 if (window.agentAccessPanelIsOpen?.()) {
                     stopUsersAutoRefresh();
                     void startBackgroundTask(() => agentAccessReload());
@@ -843,6 +832,7 @@
                     // 未提权时 loadUsersList 会等待交互式提权弹框，
                     // 不能阻塞页面初始化的完成语义：定时器立即启动，
                     // 加载（含提权流程）在后台继续，tick 内部有守卫。
+                    window.GmsPageRefresh.tabs.commitMarkup(document.getElementById('users-view-tabs'), 'list');
                     void startBackgroundTask(() => loadUsersList(false, {signal}));
                     startUsersAutoRefresh();
                 }
@@ -851,16 +841,17 @@
             }
 
             if (pageName === 'security-audit') {
-                const savedAuditView = window.gmsPrivateSessionStorage.getItem('gms_audit_view');
+                const savedAuditView = window.GmsPageRefresh.tabs.read('gms_audit_view');
                 const view = ['outbox', 'disk'].includes(savedAuditView) && state.elevated
                     ? savedAuditView : 'logs';
                 await switchSecurityAuditView(view);
             }
             if (pageName === 'devices') {
-                if (!aoaViewIsOpen() && window.gmsPrivateSessionStorage.getItem('gms_devices_view') === 'aoa'
+                if (!aoaViewIsOpen() && window.GmsPageRefresh.tabs.read('gms_devices_view') === 'aoa'
                         && typeof aoaViewToggle === 'function') {
                     await aoaViewToggle(true);
                 } else {
+                    window.GmsPageRefresh.tabs.commitMarkup(document.getElementById('devices-view-tabs'), aoaViewIsOpen() ? 'aoa' : 'list');
                     await loadDevicesManagement({signal});
                 }
             } else {
@@ -886,7 +877,7 @@
                 if (typeof window.initApkAnalysisPage === 'function') await window.initApkAnalysisPage();
             }
             if (pageName === 'terminal' && terminalInitialized && terminal && window.gmsReadPrivateStorage('pending_terminal_command', true)) {
-                setTimeout(() => {
+                window.GmsPageLifecycle.scopeFor(pageName).timeout(() => {
                     if (!signal.aborted && currentPage === 'terminal') terminal?.focus();
                 }, 100);
             }
@@ -953,9 +944,17 @@
             if (typeof clearDomCache === 'function') clearDomCache();
 
             currentPage = pageName;
+            // 切离主机桌面时暂停后台 noVNC 帧更新，切回时立即恢复并刷新，保留会话免重连。
+            if (typeof window.syncHostWorkspaceVisibility === 'function') {
+                window.syncHostWorkspaceVisibility();
+            }
             // 任何切页路径都要让 iframe 微前端页的 ←/→ 页签切换立即可用；
             // 首次加载未就绪时由 markLazyFrameReady 稍后补发。
-            focusEmbeddedActiveTab(pageName);
+            if (event?.target?.closest?.('.sidebar-item')) {
+                focusSidebarNavigationTarget(pageName);
+            } else {
+                focusEmbeddedActiveTab(pageName);
+            }
 
             // 保存当前页面。hash 参与刷新恢复，localStorage/cookie 用于首次无 hash 的回退。
             saveCurrentPageState(pageName, { updateHash: options.updateHash !== false });

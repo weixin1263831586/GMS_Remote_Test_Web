@@ -46,6 +46,18 @@ class DecompileBoundaryTests(unittest.TestCase):
         locks_mock.get_lock_status.return_value = None
         self.addCleanup(locks.stop)
 
+    def test_package_detail_uses_device_read_boundary(self):
+        endpoint = '/api/config-explorer/packages-with-path'
+        with patch.object(api, 'installed_package_detail', return_value={'package': 'com.example'}) as detail:
+            response = self.client.get(endpoint, params={'device_id': 'SERIAL', 'package': 'com.example'})
+            self.assertEqual(response.status_code, 200, response.text)
+            detail.assert_called_once_with('SERIAL', 'com.example')
+            detail.reset_mock()
+            api.device_lock_manager.get_lock_status.return_value = {'client_id': 'another-owner'}
+            response = self.client.get(endpoint, params={'device_id': 'SERIAL', 'package': 'com.example'})
+            self.assertEqual(response.status_code, 409, response.text)
+            detail.assert_not_called()
+
     def post(self, path):
         return self.client.post(
             "/api/config-explorer/decompile",

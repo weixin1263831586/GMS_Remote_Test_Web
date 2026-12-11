@@ -11,21 +11,22 @@ UI-only warning the scheduler never applied.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from typing import Any
+
+from foundation.runtime_env import env_get
 
 from .config import normalize_max_jobs
 
 
 def min_disk_free_gb() -> float:
     """Cluster-wide free-disk admission floor (GB)."""
-    return float(os.getenv("GMS_CLUSTER_MIN_DISK_FREE_GB", "50"))
+    return float(env_get("GMS_CLUSTER_MIN_DISK_FREE_GB", "50"))
 
 
 def min_memory_available_gb() -> float:
     """Cluster-wide available-memory admission floor (GB)."""
-    return float(os.getenv("GMS_CLUSTER_MIN_MEMORY_AVAILABLE_GB", "8"))
+    return float(env_get("GMS_CLUSTER_MIN_MEMORY_AVAILABLE_GB", "8"))
 
 
 def _positive_metric(value: Any) -> float:

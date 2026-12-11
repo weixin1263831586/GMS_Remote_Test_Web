@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextlib import suppress
 
 from anyio import fail_after
 from starlette.requests import HTTPConnection
@@ -17,7 +18,12 @@ from .service import AUTH_COOKIE_NAME, auth_service
 
 
 class BrowserWebSocketSessionMiddleware:
-    """Revalidate browser sessions on input, output and idle receives."""
+    """Revalidate browser sessions via background polling and instant revocation.
+
+    Active data frames avoid per-frame database lookups; revocation wakes the
+    connection immediately via an event while a background watchdog enforces
+    session and elevation expiry within ``poll_interval``.
+    """
 
     def __init__(self, app, *, poll_interval: float = 1.0):
         self.app = app
@@ -50,6 +56,8 @@ class BrowserWebSocketSessionMiddleware:
             await send({"type": "websocket.close", "code": 4401})
             return
         revoked = asyncio.Event()
+        closed_event = asyncio.Event()
+        endpoint_finished = asyncio.Event()
         checked_at = time.monotonic()
         closed = False
         check_lock = asyncio.Lock()
@@ -84,21 +92,28 @@ class BrowserWebSocketSessionMiddleware:
             async with send_lock:
                 if not closed:
                     closed = True
+                    closed_event.set()
                     with fail_after(5):
                         await send({"type": "websocket.close", "code": 4401})
+                else:
+                    closed_event.set()
+
+        closed_waiter: asyncio.Task | None = None
 
         async def guarded_receive():
-            if closed:
+            if closed or revoked.is_set():
+                return {"type": "websocket.disconnect", "code": 4401}
+            if receive is None:
+                await closed_event.wait()
                 return {"type": "websocket.disconnect", "code": 4401}
             task = asyncio.create_task(receive())
             try:
-                while not closed:
-                    done, _ = await asyncio.wait({task}, timeout=self.poll_interval)
-                    if not await valid(force=True):
-                        await close()
-                        break
-                    if done:
-                        return task.result()
+                done, _ = await asyncio.wait(
+                    {task, closed_waiter},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if task in done and not closed and not revoked.is_set():
+                    return task.result()
                 return {"type": "websocket.disconnect", "code": 4401}
             finally:
                 if not task.done():
@@ -109,27 +124,50 @@ class BrowserWebSocketSessionMiddleware:
 
         async def guarded_send(message):
             nonlocal closed, pending_sends
+            if closed or revoked.is_set():
+                if not closed:
+                    await close()
+                return
             if pending_sends >= 128:
                 await close()
                 raise ConnectionError("WebSocket send backlog exceeded")
             pending_sends += 1
             try:
                 async with send_lock:
-                    if closed:
-                        return
-                    if not await valid():
-                        closed = True
-                        with fail_after(5):
-                            await send({"type": "websocket.close", "code": 4401})
+                    if closed or revoked.is_set():
+                        if not closed:
+                            closed = True
+                            closed_event.set()
+                            with fail_after(5):
+                                await send({"type": "websocket.close", "code": 4401})
                         return
                     if message["type"] == "websocket.close":
                         closed = True
+                        closed_event.set()
                     # Keep ASGI send in the endpoint task: a separate wait_for task
                     # can deliver a close before the endpoint records its terminal state.
                     with fail_after(10):
                         await send(message)
             finally:
                 pending_sends -= 1
+
+        async def session_watchdog():
+            while not closed and not revoked.is_set():
+                try:
+                    await asyncio.wait_for(revoked.wait(), timeout=self.poll_interval)
+                    return
+                except asyncio.TimeoutError:
+                    if not await valid(force=True):
+                        await close()
+                        with suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(endpoint_finished.wait(), timeout=0.5)
+                        return
+
+        async def run_endpoint():
+            try:
+                await self.app(scope, guarded_receive, guarded_send)
+            finally:
+                endpoint_finished.set()
 
         with websocket_registry.track(
             original.actor_id, scope.get("path", ""), session_key=auth_service.hash_token(token),
@@ -140,16 +178,22 @@ class BrowserWebSocketSessionMiddleware:
             if not await valid(force=True):
                 await close()
                 return
-            endpoint = asyncio.create_task(self.app(scope, guarded_receive, guarded_send))
+            closed_waiter = asyncio.create_task(closed_event.wait())
+            endpoint = asyncio.create_task(run_endpoint())
             revocation = asyncio.create_task(revoked.wait())
+            watchdog = asyncio.create_task(session_watchdog())
             try:
-                completed, _ = await asyncio.wait({endpoint, revocation}, return_when=asyncio.FIRST_COMPLETED)
+                completed, _ = await asyncio.wait(
+                    {endpoint, revocation, watchdog},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
                 if endpoint in completed:
                     await endpoint
                 else:
                     await close()
             finally:
-                for task in (endpoint, revocation):
+                closed_event.set()
+                for task in (endpoint, revocation, watchdog, closed_waiter):
                     if not task.done():
                         task.cancel()
-                await asyncio.gather(endpoint, revocation, return_exceptions=True)
+                await asyncio.gather(endpoint, revocation, watchdog, closed_waiter, return_exceptions=True)

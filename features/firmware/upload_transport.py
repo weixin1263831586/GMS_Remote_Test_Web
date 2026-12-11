@@ -13,6 +13,7 @@ import time
 import scp
 
 from foundation.error_model import ApiError
+from foundation.log_setup import call_in_context
 from foundation.ssh_connection import open_sftp_channel
 
 from . import runtime
@@ -54,7 +55,7 @@ async def scp_put_with_deadline(ssh, local_path: str, remote_path: str) -> None:
     loop = asyncio.get_running_loop()
     try:
         await asyncio.wait_for(
-            loop.run_in_executor(None, client.put, local_path, remote_path),
+            loop.run_in_executor(None, call_in_context(client.put, local_path, remote_path)),
             timeout=timeout_seconds,
         )
     except asyncio.TimeoutError as exc:

@@ -272,6 +272,22 @@ class ModalGlobalConsistencyTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_wifi_footer_uses_shared_short_action_geometry(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1440, "height": 960})
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("ModalManager.open('wifi-modal')")
+            footer = page.locator("#wifi-modal .modal-buttons")
+            expect(footer).to_be_visible()
+            for button in footer.locator("button").all():
+                expect(button).to_have_css("width", "56px")
+                expect(button).to_have_css("height", "24px")
+            expect(footer).to_have_css("gap", "8px")
+        finally:
+            page.close()
+
     def test_wifi_footer_submits_its_associated_form(self):
         page = self.new_page()
         requests = []
@@ -315,5 +331,16 @@ class ModalGlobalConsistencyTests(RuntimeUiHarness):
             page.evaluate("ModalManager.closeAll()")
             page.evaluate("ModalManager.open('wifi-modal')")
             expect(page.locator("#wifi-modal .tech-title-glyph use")).to_have_attribute("href", "/static/icons/ui.svg#wifi")
+            footer = page.locator("#wifi-modal .modal-buttons")
+            expect(footer).to_have_css("min-height", "36px")
+            expect(footer).to_have_css("gap", "8px")
+            self.assertTrue(footer.evaluate("""el => {
+                const decoration = el.querySelector('.tech-footer-decoration').getBoundingClientRect();
+                return [...el.querySelectorAll('button')].every(button => {
+                    const b = button.getBoundingClientRect(), f = el.getBoundingClientRect();
+                    return b.left >= f.left && b.right <= f.right && b.top >= f.top && b.bottom <= f.bottom
+                        && (b.left >= decoration.right || b.top >= decoration.bottom || b.bottom <= decoration.top);
+                });
+            }"""))
         finally:
             page.close()

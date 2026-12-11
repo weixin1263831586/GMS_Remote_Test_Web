@@ -7,6 +7,8 @@ import selectors
 import subprocess
 import time
 
+from foundation.processes import open_process_group
+
 from .source_provider_contract import MAX_BLOB_BYTES, SourceProviderError
 
 
@@ -16,7 +18,7 @@ def grep_matches(
     # NUL separates the filename and line number, so punctuation and newlines
     # in Git filenames cannot change the record's meaning.
     try:
-        process = subprocess.Popen(
+        process = open_process_group(
             [
                 "git", "-C", repo_root, "grep", "--fixed-strings", "--ignore-case",
                 "--no-color", "--no-heading", "--no-break", "--no-column", "--full-name",

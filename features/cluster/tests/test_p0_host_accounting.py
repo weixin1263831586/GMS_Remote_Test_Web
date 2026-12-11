@@ -71,6 +71,7 @@ def test_artifact_chunks_resume_and_complete_atomically(tmp_path):
     })
     job = repository.create_job_with_leases({
         "worker_id": "worker-1", "devices": ["ABC"], "owner_id": "tester",
+        "actor_id": "tester",
     })
     previous = cluster_api.cluster_service
     cluster_api.cluster_service = ClusterService(repository)

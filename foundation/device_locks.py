@@ -132,9 +132,11 @@ class DeviceLockManager:
         source_id: str | None = None,
     ) -> tuple[bool, str | None]:
         device = self._device(device_id)
-        claim = self.registry.active_claim(device["device_key"])
+        claim = self.registry.held_claim(device["device_key"])
         if not claim:
             return True, f"设备 {device_id} 未锁定"
+        if claim.get("status") == "review_required":
+            return False, f"设备 {device_id} 已隔离待审核，确认远端状态后再审核释放"
         if claim["owner_id"] != client_id:
             return False, f"设备 {device_id} 被其他用户锁定，无法解锁"
         source = self._source_id(client_id, source_id)
@@ -143,14 +145,25 @@ class DeviceLockManager:
         # the operation's exact source.
         if claim["source_id"] != source:
             return False, f"设备 {device_id} 属于另一个运行中的操作"
-        self.registry.release(source, device_keys=[device["device_key"]])
+        lease_id = str(claim.get("id") or "")
+        generation = claim.get("generation")
+        if not lease_id or generation is None or generation == "":
+            return False, f"设备 {device_id} 占用已变化，请刷新后重试"
+        # Release the lease that was just read. A later holder of this source
+        # keeps its claim.
+        if not self.registry.release_lease_if_current(
+            device["device_key"], lease_id, int(generation), source, status="released",
+        ):
+            return False, f"设备 {device_id} 占用已变化，请刷新后重试"
         return True, f"设备 {device_id} 解锁成功"
 
     def force_unlock_device(self, device_id: str) -> tuple[bool, str | None]:
         device_key = self._device(device_id)["device_key"]
-        active = self.registry.active_claim(device_key)
+        active = self.registry.held_claim(device_key)
         if active is None:
             return True, f"设备 {device_id} 未锁定"
+        if active.get("status") == "review_required":
+            return False, f"设备 {device_id} 已隔离待审核，确认远端状态后再审核释放"
         if (
             str(active.get("source_type") or "").startswith("cluster-")
             or str(active.get("source_id") or "").startswith(("job:", "reservation:"))
@@ -164,8 +177,31 @@ class DeviceLockManager:
             return False, f"设备 {device_id} 占用已变化，请刷新后重试"
         return True, f"设备 {device_id} 已强制释放"
 
+    def review_release_device(
+        self,
+        device_id: str,
+        *,
+        reviewer_id: str,
+        acknowledge_unconfirmed: bool,
+    ) -> tuple[bool, str | None]:
+        """Release one expired physical lock after the reviewer confirms the device."""
+        if not acknowledge_unconfirmed:
+            return False, f"设备 {device_id} 的远端工作未确认，释放前需要明确审核确认"
+        device_key = self._device(device_id)["device_key"]
+        claim = self.registry.held_claim(device_key)
+        if claim is None:
+            return True, f"设备 {device_id} 未锁定"
+        if claim.get("status") != "review_required":
+            return False, f"设备 {device_id} 仍由执行中的操作占用，请先停止该操作"
+        released = self.registry.review_release(
+            device_key, expected_claim=claim, reviewer_id=reviewer_id,
+        )
+        if released is None:
+            return False, f"设备 {device_id} 占用已变化，请刷新后重试"
+        return True, f"设备 {device_id} 已审核释放"
+
     def get_lock_status(self, device_id: str) -> dict[str, Any] | None:
-        claim = self.registry.active_claim(self._device(device_id)["device_key"])
+        claim = self.registry.held_claim(self._device(device_id)["device_key"])
         if not claim:
             return None
         username = self._display_username(claim["owner_id"], claim["username"])
@@ -180,10 +216,13 @@ class DeviceLockManager:
             "source_type": claim["source_type"],
             "lease_id": claim["id"],
             "generation": claim["generation"],
+            "status": claim["status"],
         }
 
     def get_all_locks(self) -> dict[str, dict[str, Any]]:
-        records = self.registry.list_active(worker_id=self.local_worker_id)
+        records = self.registry.list_active(
+            worker_id=self.local_worker_id, include_isolated=True,
+        )
         return {
             row["serial"]: {
                 "device_id": row["serial"],
@@ -194,6 +233,7 @@ class DeviceLockManager:
                 "source_type": row["source_type"],
                 "lease_id": row["id"],
                 "generation": row["generation"],
+                "status": row["status"],
             }
             for row in records
         }
@@ -236,14 +276,22 @@ class DeviceLockManager:
             # jobs, reservations and firmware operations own their release.
             records = [row for row in records if row["source_type"] == "local"]
         released = 0
-        for source in {row["source_id"] for row in records}:
-            device_keys = [
-                row["device_key"] for row in records
-                if row["source_id"] == source
-            ]
-            # A source ID is not necessarily unique to a Worker. Never use
-            # an unscoped source release after filtering by worker/owner.
-            released += self.registry.release(source, device_keys=device_keys)
+        for row in records:
+            device_key = str(row.get("device_key") or "")
+            lease_id = str(row.get("id") or "")
+            generation = row.get("generation")
+            source = str(row.get("source_id") or "")
+            if (
+                not device_key or not lease_id or not source
+                or generation is None or generation == ""
+            ):
+                continue
+            # Release the lease that was just listed. A later holder of this
+            # source, and another worker's row, stay.
+            if self.registry.release_lease_if_current(
+                device_key, lease_id, int(generation), source, status="released",
+            ):
+                released += 1
         return released
 
 

@@ -32,10 +32,11 @@ async function sdkConfigToggle(show) {
     return usersViewSwitch(target);
 }
 
-async function sdkConfigLoadSources(button, force = false) {
+async function sdkConfigLoadSources(button, force = false, options = {}) {
     const tbody = document.getElementById('agent-sdk-sources-tbody');
     if (!tbody || (button && button.disabled)) return;
     if ((agentSdkSourcesLoaded || agentSdkSourcesLoading) && !button && !force) return; // 自动加载不重复请求
+    const signal = options.signal || window.GmsPageLifecycle?.viewSignalFor('users', 'sdk') || window.GmsPageLifecycle?.signalFor('users');
     const sequence = ++agentSdkSourcesSequence;
     agentSdkSourcesLoading = true;
     const refresh = button || document.getElementById('agent-sdk-sources-refresh');
@@ -48,8 +49,8 @@ async function sdkConfigLoadSources(button, force = false) {
         // auto（fresh 缓存直接显示，stale/pending 转后台校验不阻塞）。
         const verifyMode = button ? 'sync' : 'auto';
         const [registryResp, manageResp] = await Promise.allSettled([
-            apiCall('/api/sdk/sources', 'GET', null, {silentToast: true}),
-            apiCall(`/api/sdk/manage/sources?verify=${verifyMode}`, 'GET', null, {silentToast: true}),
+            apiCall('/api/sdk/sources', 'GET', null, {silentToast: true, signal}),
+            apiCall(`/api/sdk/manage/sources?verify=${verifyMode}`, 'GET', null, {silentToast: true, signal}),
         ]);
         if (sequence !== agentSdkSourcesSequence) return;
         if (registryResp.status === 'rejected') throw registryResp.reason;
@@ -188,7 +189,7 @@ function sdkConfigRenderSources(tbody, sources) {
                 badge = `<span class="agent-access-status-badge ui-status ${ok ? 'ok is-success' : 'bad is-danger'}"${title}${verifiedAt ? ` data-verified="${verifiedAt}"` : ''}>${badgeText}</span>`;
             }
             live = badge;
-            action = `<div class="ui-table-actions"><button class="btn-xxs" data-busy-size="short" type="button" data-click="sdkConfigOpenEditSource" data-a0="${agentAccessEscape(source.source_id)}">编辑</button><button class="btn-xxs" data-busy-size="short" type="button" data-click="sdkConfigDeleteSource" data-a0="${agentAccessEscape(source.source_id)}">删除</button></div>`;
+            action = `<div class="ui-table-actions ui-table-actions--end"><button class="btn-xxs" data-busy-size="short" type="button" data-click="sdkConfigOpenEditSource" data-a0="${agentAccessEscape(source.source_id)}">编辑</button><button class="btn-xxs btn-danger" data-busy-size="short" type="button" data-click="sdkConfigDeleteSource" data-a0="${agentAccessEscape(source.source_id)}">删除</button></div>`;
         }
         return `<tr>
             <td title="${agentAccessEscape(source.source_id)}">${agentAccessEscape(source.source_id)}</td>
@@ -502,13 +503,13 @@ async function sdkConfigProbePath() {
                 : '路径不存在';
             text.textContent = `${repoRoot}：${detail}`;
             text.style.color = probe.path_exists && (probe.git_repo_count || probe.is_git_repo || probe.is_repo_workspace)
-                ? 'var(--success-color, #2e7d32)' : 'var(--danger-color, #c62828)';
+                ? 'var(--success-color)' : 'var(--danger-color)';
         }
         if (box) box.hidden = false;
     } catch (error) {
         if (text) {
             text.textContent = `校验失败：${error.message || '未知错误'}`;
-            text.style.color = 'var(--danger-color, #c62828)';
+            text.style.color = 'var(--danger-color)';
         }
         if (box) box.hidden = false;
     } finally {

@@ -10,12 +10,12 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from features.auth import require_authenticated_user, require_human_principal_when_auth_required
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError, record_internal_error
+from foundation.responses import error_response
 
 from ..api import get_redmine_service_for_request
 from ..cases.semantic import CaseSemantic
@@ -63,7 +63,7 @@ async def batch_import_issues(request: Request):
         limit = int(body.get("recent_limit") or 0)
         if limit > 0:
             return await _knowledge(request).import_recent_assigned(limit=limit, assigned_like=str(body.get("assigned_like") or ""), reanalyze=reanalyze)
-        return JSONResponse(status_code=400, content={"success": False, "error": "issue_ids are required"})
+        return error_response("issue_ids are required", status_code=400)
     return await _knowledge(request).batch_import_cases(issue_ids, reanalyze=reanalyze)
 
 
@@ -95,7 +95,7 @@ async def list_case_facts(
 async def get_case_fact(issue_id: int, request: Request):
     fact = _knowledge(request).get_case_fact(issue_id)
     if not fact:
-        return JSONResponse(status_code=404, content={"success": False, "error": "case fact not found"})
+        return error_response("case fact not found", status_code=404)
     return {"success": True, "data": fact}
 
 
@@ -192,7 +192,7 @@ async def build_mature_case(request: Request):
     issue_ids = _coerce_issue_ids(body.get("issue_ids"))
     title = str(body.get("title") or "")
     if not issue_ids:
-        return JSONResponse(status_code=400, content={"success": False, "error": "issue_ids are required"})
+        return error_response("issue_ids are required", status_code=400)
     return {"success": True, "data": _knowledge(request).build_mature_case(issue_ids, title=title)}
 
 
@@ -211,7 +211,7 @@ async def list_mature_cases(
 async def get_mature_case(case_id: int, request: Request):
     case = _knowledge(request).get_mature_case(case_id)
     if not case:
-        return JSONResponse(status_code=404, content={"success": False, "error": "mature case not found"})
+        return error_response("mature case not found", status_code=404)
     return {"success": True, "data": case}
 
 
@@ -219,7 +219,7 @@ async def get_mature_case(case_id: int, request: Request):
 async def approve_mature_case(case_id: int, request: Request):
     ok = _knowledge(request).approve_mature_case(case_id, _approver(request))
     if not ok:
-        return JSONResponse(status_code=404, content={"success": False, "error": "mature case not found"})
+        return error_response("mature case not found", status_code=404)
     return {"success": True}
 
 

@@ -47,13 +47,13 @@ function render(){
   const deleteBlocked=hasActiveJob||Number(worker.running_jobs||0)>0;
   const assessment=workerAssessment(worker);
   const sshHost=worker.capabilities?.ssh_user?worker.capabilities.ssh_user+'@'+(worker.address||worker.hostname):'';
-  const configButton=`<button class="worker-config" data-action="worker-config" data-worker-id="${esc(worker.id)}" title="配置参数">⚙ 配置</button>`;
+  const configButton=`<button class="btn-xs worker-config" data-busy-size="icon" data-action="worker-config" data-worker-id="${esc(worker.id)}" title="配置参数">⚙ 配置</button>`;
   const operationButtons=[];
-  if(worker.capabilities?.ssh_user)operationButtons.push(`<button class="worker-operation" data-action="restart-vnc" data-worker-id="${esc(worker.id)}">重启桌面</button>`);
-  if(worker.id===localId)operationButtons.push('<button class="worker-operation" data-action="local-software">重新配置</button>');
+  if(worker.capabilities?.ssh_user)operationButtons.push(`<button class="btn-xs worker-operation" data-busy-size="plain" data-action="restart-vnc" data-worker-id="${esc(worker.id)}">重启桌面</button>`);
+  if(worker.id===localId)operationButtons.push('<button class="btn-xs worker-operation" data-busy-size="plain" data-action="local-software">重新配置</button>');
   else{
-   operationButtons.push(`<button class="worker-operation" data-action="redeploy-worker" data-worker-id="${esc(worker.id)}" data-ssh-host="${esc(sshHost)}">重新部署</button>`);
-   operationButtons.push(`<button class="worker-operation worker-delete" data-action="delete-worker" data-worker-id="${esc(worker.id)}" ${deleteBlocked?'disabled title="该主机存在运行中的测试，请先停止测试"':''}>删除主机</button>`);
+   operationButtons.push(`<button class="btn-xs worker-operation" data-busy-size="plain" data-action="redeploy-worker" data-worker-id="${esc(worker.id)}" data-ssh-host="${esc(sshHost)}">重新部署</button>`);
+   operationButtons.push(`<button class="btn-xs btn-danger worker-operation worker-delete" data-busy-size="plain" data-action="delete-worker" data-worker-id="${esc(worker.id)}" ${deleteBlocked?'disabled title="该主机存在运行中的测试，请先停止测试"':''}>删除主机</button>`);
   }
   const capability=(label,ok)=>`<span class="cap ${ok===true?'ok':''}">${label} ${ok===true?'✓':ok===false?'×':'…'}</span>`;
   const vpn=worker.id===localId?localVpnConnected:workerVpnCache[worker.id];
@@ -139,13 +139,13 @@ function render(){
  const jobFilter=document.querySelector('#job-status-filter')?.value||'';
  document.querySelector('#jobs').innerHTML=state.jobs.filter(job=>(!jobFilter||(jobFilter==='active'?!terminalJob(job.status):job.status===jobFilter))&&matches([job.id,job.client_display_id,job.assigned_worker_id,job.status,(job.leases||[]).map(item=>item.serial).join(' ')].join(' '))).map(job=>{
   const monitorOnly=Boolean(job.monitor_only);
-  let action=monitorOnly?'<span class="muted" title="其他用户的运行任务仅供集群监控">只读监控</span>':`<button data-action="show-job" data-job-id="${esc(job.id)}">查看</button> <button data-action="delete-job" data-job-id="${esc(job.id)}">删除</button>`;
-  if(!monitorOnly&&job.status==='stopping')action=`<button data-action="show-job" data-job-id="${esc(job.id)}">查看</button> <button disabled>停止中…</button>`;
-  else if(!monitorOnly&&!terminalJob(job.status))action=`<button data-action="show-job" data-job-id="${esc(job.id)}">查看</button> <button data-action="cancel-job" data-job-id="${esc(job.id)}">停止</button>`;
+  let action=monitorOnly?'<span class="muted" title="其他用户的运行任务仅供集群监控">只读监控</span>':`<button data-action="show-job" data-job-id="${esc(job.id)}" data-busy-size="short">查看</button> <button class="btn-danger" data-action="delete-job" data-job-id="${esc(job.id)}" data-busy-size="short">删除</button>`;
+  if(!monitorOnly&&job.status==='stopping')action=`<button data-action="show-job" data-job-id="${esc(job.id)}" data-busy-size="short">查看</button> <button class="btn-danger" data-busy-size="short" disabled>停止中</button>`;
+  else if(!monitorOnly&&!terminalJob(job.status))action=`<button data-action="show-job" data-job-id="${esc(job.id)}" data-busy-size="short">查看</button> <button class="btn-danger" data-action="cancel-job" data-job-id="${esc(job.id)}" data-busy-size="short">停止</button>`;
   const created=job.created_at?formatLocalTimestamp(job.created_at):'-';
   const user=job.client_display_id||'-', worker=job.assigned_worker_id||'-';
   const devices=(job.leases||[]).map(item=>item.serial).join(', ');
-  return `<tr><td title="${esc(job.id)}">${esc(job.id.slice(0,16))}</td><td title="${esc(user)}">${esc(user)}</td><td title="${esc(worker)}">${esc(worker)}</td><td>${badge(job.status)}</td><td title="${esc(devices)}">${esc(devices)}</td><td title="${esc(created)}">${esc(created)}</td><td class="ui-table-cell--compact">${action}</td></tr>`;
+  return `<tr><td title="${esc(job.id)}">${esc(job.id.slice(0,16))}</td><td title="${esc(user)}">${esc(user)}</td><td title="${esc(worker)}">${esc(worker)}</td><td>${badge(job.status)}</td><td title="${esc(devices)}">${esc(devices)}</td><td title="${esc(created)}">${esc(created)}</td><td class="ui-table-cell--compact"><div class="ui-table-actions ui-table-actions--end">${action}</div></td></tr>`;
  }).join('')||clusterLoadFailureRow('jobs','集群任务监控',7)||'<tr><td colspan="7" class="empty table-placeholder">暂无集群任务</td></tr>';
 
  // Refresh preserves expanded worker diagnostics; update fixed popover position.

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.responses import error_response
+from foundation.runtime_env import env_get
 
 
 class USBIPOperationGate:
@@ -20,14 +21,14 @@ class USBIPOperationGate:
         self._lock = threading.Lock()
         self._active: set[str] = set()
         data_root = Path(
-            os.getenv(
+            env_get(
                 "GMS_DATA_ROOT",
                 str(Path(__file__).resolve().parents[3] / "data"),
             )
         )
         self._lock_dir = Path(
             lock_dir
-            or os.getenv("GMS_USBIP_OPERATION_LOCK_DIR", "")
+            or env_get("GMS_USBIP_OPERATION_LOCK_DIR", "")
             or data_root / "locks" / "usbip"
         )
         self._descriptors: dict[str, int] = {}

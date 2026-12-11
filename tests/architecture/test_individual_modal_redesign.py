@@ -84,9 +84,17 @@ def test_per_dialog_css_is_not_only_a_shared_template() -> None:
     for name in (
         "username-detect", "firmware", "report-copy", "device-group",
         "device-config", "report-diagnosis", "redmine-reset",
-        "gerrit-owner", "cluster-onboarding", "serial-binding",
+        "cluster-onboarding", "serial-binding",
     ):
         assert ".tech-dialog--" + name in styles, name
+    # A single-field owner editor uses the public layout instead of requiring
+    # a redundant per-dialog rule merely to satisfy the legacy variant check.
+    gerrit = (ROOT / "features/gerrit/ui/page.html").read_text(encoding="utf-8")
+    owner = gerrit.split('id="addDepartmentOwnerModal"', 1)[1].split('id="trendStartModal"', 1)[0]
+    for role in ("modal-body modal-grid", "field tech-field-card tech-field-stack",
+                 "modal-actions tech-dialog-actions", 'id="addDepartmentOwnerValue"'):
+        assert role in owner, role
+    assert ".tech-dialog--gerrit-owner" not in styles
     controller = (ROOT / "web/static/js/modal.js").read_text(encoding="utf-8")
     assert "tech-dialog--dynamic-analysis" in controller
 
@@ -105,8 +113,6 @@ def test_shared_dialog_chrome_has_one_base_rule_per_selector() -> None:
         ".tech-dialog .tech-field-glyph",
         ".tech-dialog .tech-footer-decoration",
         ".tech-dialog .tech-header-rule",
-        ".tech-dialog :is(.modal-buttons,.modal-footer,.modal-actions,.agent-access-form-actions) "
-        "button:is(.btn-primary,.primary,[type=submit])",
         ":is(.modal,.modal-backdrop,.auth-gate) .modal-content.tech-dialog",
         ":is(.modal,.modal-backdrop,.auth-gate) .tech-dialog .modal-close",
         ":is(.modal,.modal-backdrop,.auth-gate) .tech-dialog > :is(.modal-header,.modal-head,.section-head)",
@@ -114,6 +120,15 @@ def test_shared_dialog_chrome_has_one_base_rule_per_selector() -> None:
     for selector in selectors:
         pattern = r"(?m)^" + re.escape(selector) + r"\s*\{"
         assert len(re.findall(pattern, styles)) == 1, selector
+    # Ordinary action tone and hover have one shared owner, not a second
+    # technical-dialog-specific cascade. The shell and embedded roots load it.
+    controls = (ROOT / "web/static/css/form-controls.css").read_text(encoding="utf-8")
+    for declaration in ("background: var(--primary-strong);", "background: var(--ui-primary-hover-bg);",
+                        "background: var(--ui-danger-bg);", "background: var(--ui-danger-hover-bg);"):
+        assert controls.count(declaration) == 1, declaration
+        assert declaration not in styles, declaration
+    assert "button:is(.btn-primary,.primary,[type=submit])" not in styles
+    assert "button.btn-danger { background:" not in styles
 
 
 def test_report_diagnosis_hero_has_one_case_rule() -> None:
@@ -151,3 +166,36 @@ def test_shell_dynamic_dialogs_share_svg_markup() -> None:
     head = (ROOT / "web/shell/components/head.html").read_text(encoding="utf-8")
     for filename in ("vpn-control.js", "security-audit.js", "report-analysis.js"):
         assert head.index("/static/js/dialog-frame.js?") < head.index("/static/js/pages/" + filename + "?")
+
+
+def test_dynamic_analysis_and_audit_details_use_public_modal_recipes() -> None:
+    controller = (ROOT / "web/static/js/modal.js").read_text(encoding="utf-8")
+    assert controller.count("window.DialogFrameMarkup.perimeter") == 1
+    assert controller.count("window.DialogFrameMarkup.headerRule") == 1
+    assert 'class="tech-frame"' not in controller
+    assert 'class="tech-header-rule"' not in controller
+    head = (ROOT / "web/shell/components/head.html").read_text(encoding="utf-8")
+    assert head.index("/static/js/dialog-frame.js?") < head.index("/static/js/modal.js?")
+    audit = (ROOT / "web/static/js/pages/security-audit.js").read_text(encoding="utf-8")
+    for modal_id in ("security-audit-detail-body", "outbox-detail-body"):
+        assert f'class="modal-body modal-grid" id="{modal_id}"' in audit
+    assert 'class="audit-detail-block modal-result-card"' in audit
+    assert not re.search(r'class="modal-body[^"]*"[^>]*style=', audit)
+    timeline = (ROOT / "features/redmine/ui/analysis-timeline.js").read_text(encoding="utf-8")
+    assert 'class="tech-danger-message"' in timeline
+    assert 'style="color:var(--danger-color)"' not in timeline
+
+
+def test_dynamic_reply_password_and_prompt_use_shared_frame() -> None:
+    for path in ("web/static/js/pages/api-docs.js",
+                 "features/automation/ui/build-config.js",
+                 "web/static/js/dialog-prompts.js"):
+        source = (ROOT / path).read_text(encoding="utf-8")
+        assert "window.DialogFrameMarkup.perimeter" in source, path
+        assert "window.DialogFrameMarkup.headerRule" in source, path
+        assert 'class="tech-frame"' not in source, path
+        assert 'class="tech-header-rule"' not in source, path
+    cases = (ROOT / SOURCE_FILES[1]).read_text(encoding="utf-8")
+    assert "!important" not in cases
+    skin = (ROOT / "web/static/css/modal-tech.css").read_text(encoding="utf-8")
+    assert ".modal-content:not(.tech-dialog) > .modal-header::after" in skin

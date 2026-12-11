@@ -125,51 +125,49 @@
 
         _ensureListeners: function () {
             var self = this;
+            var reg = window.GmsResources;
+            var bind = function (type, handler) {
+                return reg ? reg.listen(document, type, handler)
+                    : (document.addEventListener(type, handler), function () { document.removeEventListener(type, handler); });
+            };
             if (!this._escListener) {
-                this._escListener = function (event) {
+                this._escListener = bind('keydown', function (event) {
                     if (event.key === 'Escape' && self._stack.length) {
                         event.preventDefault();
                         event.stopPropagation();
                         self.close(self._stack[self._stack.length - 1]);
                     }
-                };
-                document.addEventListener('keydown', this._escListener);
+                });
             }
             if (!this._clickListener) {
                 // 点击遮罩（.modal 本体）只关闭栈顶，避免误关下层。
-                this._clickListener = function (event) {
+                this._clickListener = bind('click', function (event) {
                     if (event.target && event.target.classList
                         && event.target.classList.contains('modal')
                         && self._stack[self._stack.length - 1] === event.target.id) {
                         self.close(event.target.id);
                     }
-                };
-                document.addEventListener('click', this._clickListener);
+                });
             }
             if (!this._trapListener) {
                 // Focus trap：Tab/Shift+Tab 只在栈顶 modal 内循环，焦点不得
                 // 落到被 inert 的背景（删除/回复/设置等 modal 同契约）。
-                this._trapListener = function (event) {
+                this._trapListener = bind('keydown', function (event) {
                     var modal = document.getElementById(self._stack[self._stack.length - 1]);
                     ModalLifecycle.trapFocus(event, modal, FOCUSABLE_SELECTOR);
-                };
-                document.addEventListener('keydown', this._trapListener);
+                });
             }
         },
 
         _maybeCleanupListeners: function () {
             var self = this;
             if (this._stack.length) return;
-            ['_escListener', '_trapListener'].forEach(function (key) {
+            ['_escListener', '_trapListener', '_clickListener'].forEach(function (key) {
                 if (self[key]) {
-                    document.removeEventListener('keydown', self[key]);
+                    self[key]();
                     self[key] = null;
                 }
             });
-            if (this._clickListener) {
-                document.removeEventListener('click', this._clickListener);
-                this._clickListener = null;
-            }
         },
 
         _syncBackgroundInert: function () {

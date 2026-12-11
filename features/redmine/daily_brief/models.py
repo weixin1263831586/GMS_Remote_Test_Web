@@ -193,6 +193,9 @@ class DailyBriefRun:
     brief_date: str
     mode: str
     run_id: str
+    # Acting principal: a human request names its account, a scheduled run
+    # declares the scheduler. It is never derived from ``owner_id``.
+    actor_id: str = ""
     status: str = "pending"
     started_at: str = ""
     finished_at: str = ""
@@ -230,6 +233,7 @@ class DailyBriefRun:
         return {
             "run_id": self.run_id,
             "owner_id": self.owner_id,
+            "actor_id": self.actor_id,
             "brief_date": self.brief_date,
             "mode": self.mode,
             "status": self.status,

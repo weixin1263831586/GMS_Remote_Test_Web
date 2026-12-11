@@ -15,7 +15,9 @@ Import this module from a sibling script with:
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+from urllib.request import Request
 
 
 def find_repo_root(start: Path | None = None) -> Path:
@@ -40,3 +42,29 @@ def find_repo_root(start: Path | None = None) -> Path:
         ):
             return candidate
     raise RuntimeError("GMS_Remote_Test_Web repository root not found")
+
+
+def local_health_status(url: str, *, timeout: float = 1.0) -> int | None:
+    """Read the health status of a just-started loopback server.
+
+    Scripts that spawn a throwaway Controller probe ``127.0.0.1`` while it
+    boots. The request still crosses the audited outbound path so the port and
+    address policy are the same as production, and a transient connection
+    failure returns ``None`` instead of raising (the caller keeps polling).
+    """
+    from foundation.outbound import UnsafeOutboundURL, open_outbound, resolve_outbound_target
+
+    try:
+        target = resolve_outbound_target(url, allowed_private_hosts={"127.0.0.1", "localhost"})
+        with open_outbound(Request(url), target, timeout=timeout) as response:
+            return int(response.status)
+    except (UnsafeOutboundURL, OSError, ValueError):
+        return None
+
+
+def import_repository_modules() -> Path:
+    """Put the checkout first on ``sys.path`` so ``foundation``/``features`` import."""
+    root = find_repo_root()
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    return root

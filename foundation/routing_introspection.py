@@ -42,4 +42,21 @@ def flatten_app_routes(app: Any) -> list[Any]:
     return flattened
 
 
-__all__ = ["flatten_app_routes"]
+_bound_app_routes: list[Any] | None = None
+
+
+def bind_app_routes(app: Any) -> list[Any] | None:
+    """Register flattened routes from the composition root without importing ``app`` in features."""
+    global _bound_app_routes
+    if app is None:
+        _bound_app_routes = None
+        return None
+    _bound_app_routes = flatten_app_routes(app)
+    return _bound_app_routes
+
+
+def bound_app_routes() -> list[Any] | None:
+    return _bound_app_routes
+
+
+__all__ = ["bind_app_routes", "bound_app_routes", "flatten_app_routes"]

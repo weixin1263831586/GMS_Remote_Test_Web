@@ -82,19 +82,12 @@ async function usersViewSwitch(view) {
     sdkPanel.style.display = view === 'sdk' ? 'flex' : 'none';
     mainView.style.display = visible ? 'none' : '';
     // 页签状态随 F5 刷新恢复（页面初始化经 runPageInitializers 读取）。
-    try { window.gmsPrivateSessionStorage.setItem('gms_users_view', view); } catch (_error) {}
+    try { window.GmsPageRefresh.tabs.write('gms_users_view', view); } catch (_error) {}
+    window.GmsPageLifecycle?.activateView('users', view);
     // 左上角页面标题保持“👥 用户管理”不变：视图切换由下方
     // “用户列表 / Agent 接入 / SDK 配置”页签的 active 态表达，不重写标题。
 
-    const usersTab = document.getElementById('users-list-tab');
-    const agentTab = document.getElementById('agent-access-tab');
-    const sdkTab = document.getElementById('sdk-config-tab');
-    usersTab?.classList.toggle('active', view === 'list');
-    agentTab?.classList.toggle('active', view === 'agent');
-    sdkTab?.classList.toggle('active', view === 'sdk');
-    usersTab?.setAttribute('aria-selected', String(view === 'list'));
-    agentTab?.setAttribute('aria-selected', String(view === 'agent'));
-    sdkTab?.setAttribute('aria-selected', String(view === 'sdk'));
+    window.GmsPageRefresh.tabs.commitMarkup(document.getElementById('users-view-tabs'), view);
 
     if (view === 'agent') {
         if (typeof stopUsersAutoRefresh === 'function') stopUsersAutoRefresh();
@@ -118,15 +111,7 @@ function agentAccessIsAdmin() {
     return user.role === 'admin' || user.is_admin === true;
 }
 
-function agentAccessEnsureVisibleForRole() {
-    if (!state.authReady) return;
-    const tabs = document.getElementById('users-view-tabs');
-    // 入口对所有已登录用户可见；打开管理面板前仍要求管理员身份或
-    // 当前会话已完成管理员验证，不能仅靠前端可见性放宽权限。
-    if (tabs) tabs.style.display = 'flex';
-}
-
-async function agentAccessReload(button, {afterCurrent = false} = {}) {
+async function agentAccessReload(button, {afterCurrent = false, signal = window.GmsPageLifecycle?.viewSignalFor('users', 'agent')} = {}) {
     const container = document.getElementById('agent-access-tokens');
     const refreshButton = button || document.getElementById('agent-access-refresh');
     if (!container) return;
@@ -145,10 +130,10 @@ async function agentAccessReload(button, {afterCurrent = false} = {}) {
     }
     try {
         const [tokensResp, scopesResp] = await Promise.all([
-            apiCall('/api/auth/agent-tokens', 'GET', null, {silentToast: true}),
+            apiCall('/api/auth/agent-tokens', 'GET', null, {silentToast: true, signal}),
             agentAccessScopesCache
                 ? Promise.resolve({scopes: agentAccessScopesCache})
-                : apiCall('/api/auth/agent-scopes', 'GET', null, {silentToast: true}),
+                : apiCall('/api/auth/agent-scopes', 'GET', null, {silentToast: true, signal}),
         ]);
         agentAccessScopesCache = agentAccessNormalizeScopes(scopesResp?.scopes);
         agentAccessTokensCache = Array.isArray(tokensResp?.tokens) ? tokensResp.tokens : [];
@@ -157,6 +142,7 @@ async function agentAccessReload(button, {afterCurrent = false} = {}) {
         agentAccessFilterTokens();
         agentAccessLoaded = true;
     } catch (error) {
+        if (typeof isApiRequestCancelled === 'function' && isApiRequestCancelled(error, signal)) return;
         debugLog('[AgentAccess] load failed:', error);
         if (!agentAccessLoaded) {
             container.innerHTML = `<tr><td colspan="11" class="agent-access-empty">加载失败：${agentAccessEscape(error.message || '需要管理员会话')}</td></tr>`;
@@ -470,7 +456,7 @@ function agentAccessRenderTokens(tokens) {
         const workers = token.allowed_workers === '*' || !token.allowed_workers ? '全部 Worker' : token.allowed_workers;
         const devices = token.allowed_devices === '*' || !token.allowed_devices ? '全部设备' : token.allowed_devices;
         const revokeButton = status === 'active'
-            ? `<button class="btn-xxs btn-danger" data-busy-size="plain" type="button" data-agent-token-id="${agentAccessEscape(token.id)}">吊销</button>`
+            ? `<button class="btn-xxs btn-danger" data-busy-size="short" type="button" data-agent-token-id="${agentAccessEscape(token.id)}">吊销</button>`
             : '—';
         return `
             <tr>
@@ -484,7 +470,7 @@ function agentAccessRenderTokens(tokens) {
                 <td title="${agentAccessEscape(token.owner_user_id || '')}">${agentAccessEscape(token.owner_user_id || '—')}</td>
                 <td title="${agentAccessEscape(agentAccessFormatDate(token.expires_at))}">${token.expires_at ? agentAccessFormatShortDate(token.expires_at) : '长期有效'}</td>
                 <td title="${agentAccessEscape(agentAccessFormatDate(token.last_used_at))}">${token.last_used_at ? agentAccessFormatShortDate(token.last_used_at, true) : '尚未使用'}</td>
-                <td>${revokeButton}</td>
+                <td><div class="ui-table-actions ui-table-actions--end">${revokeButton}</div></td>
             </tr>`;
     }).join('');
     container.querySelectorAll('[data-agent-token-id]').forEach(button => {
@@ -554,7 +540,7 @@ async function agentAccessRevoke(tokenId, button) {
     if (!granted) return;
     if (button) {
         button.disabled = true;
-        button.textContent = '吊销中…';
+        button.textContent = '吊销中';
     }
     try {
         await apiCall(`/api/auth/agent-tokens/${encodeURIComponent(tokenId)}`, 'DELETE', null, {silentToast: true});
@@ -570,7 +556,4 @@ async function agentAccessRevoke(tokenId, button) {
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    runAfterAuthReady(agentAccessEnsureVisibleForRole);
-    window.addEventListener('gms:auth-ready', agentAccessEnsureVisibleForRole);
-});
+

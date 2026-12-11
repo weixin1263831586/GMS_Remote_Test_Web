@@ -19,12 +19,13 @@ from pathlib import Path
 from typing import Any
 
 from foundation.cache import TTLCache
-from foundation.command_result import CommandResult
+from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
 from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
 from foundation.processes import run_checked_command, run_local_command, run_local_stream, start_detached_process
+from foundation.runtime_env import env_get
 from foundation.security import has_control_chars, quote_device_shell_arg
 from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_external_transport
@@ -543,6 +544,12 @@ def _factory_reset_via_fastboot(serial: str) -> dict[str, Any]:
     return fail("擦除完成，但设备多次 reboot 请求后仍停留在 fastboot，请手动重启")
 
 
+def _unconfirmed_exit(*commands: CommandResult) -> dict[str, bool]:
+    if any(remote_work_unconfirmed(command) for command in commands):
+        return {"remote_exit_confirmed": False, "timed_out": any(command.timed_out for command in commands)}
+    return {}
+
+
 def execute_device_action(
     action: str,
     device_ids: list[str],
@@ -585,7 +592,10 @@ def execute_device_action(
                 options["_validate_fencing"]()
             completed = run_local_command(
                 ["adb", "-s", serial, "shell", WAKE_SCREEN_SHELL_COMMAND], timeout=25)
-            results.append(wake_screen_result(serial, completed.ok, (completed.stdout or completed.stderr or "").strip()))
+            results.append({
+                **wake_screen_result(serial, completed.ok, (completed.stdout or completed.stderr or "").strip()),
+                **_unconfirmed_exit(completed),
+            })
         return {"results": results, "summary": {"total": len(results),
                 "success": sum(bool(item["success"]) for item in results),
                 "failed": sum(not item["success"] for item in results)}}
@@ -615,7 +625,7 @@ def execute_device_action(
         return execute_inspection_action(action, serials[0], options)
     if action == "scrcpy_start":
         bundled_scrcpy = Path(__file__).resolve().parent.parent / "tools" / "scrcpy-linux-x86_64-v3.3.4" / "scrcpy"
-        executable = os.getenv("GMS_WORKER_SCRCPY_PATH") or shutil.which("scrcpy")
+        executable = env_get("GMS_WORKER_SCRCPY_PATH") or shutil.which("scrcpy")
         if not executable and bundled_scrcpy.is_file() and os.access(bundled_scrcpy, os.X_OK):
             executable = str(bundled_scrcpy)
         if not executable:
@@ -808,7 +818,7 @@ def execute_device_action(
             raise ValueError("tap coordinates out of range")
         completed = run_local_command(["adb", "-s", serials[0], "shell", "input", "tap", str(x), str(y)], timeout=15)
         return {"serial": serials[0], "x": x, "y": y, "success": completed.ok,
-                "output": (completed.stdout or completed.stderr).strip()}
+                "output": (completed.stdout or completed.stderr).strip(), **_unconfirmed_exit(completed)}
     if action == "wifi":
         ssid = str(options.get("ssid") or "")
         password = str(options.get("password") or "")
@@ -833,7 +843,8 @@ def execute_device_action(
             results.append({"device": serial,
                 "success": enabled.ok and connected.ok,
                 "output": "\n".join(filter(None, [enabled.stdout, enabled.stderr,
-                                                    connected.stdout, connected.stderr])).strip()})
+                                                    connected.stdout, connected.stderr])).strip(),
+                **_unconfirmed_exit(enabled, connected)})
         return {"results": results, "summary": {"total": len(results),
                 "success": sum(bool(item["success"]) for item in results),
                 "failed": sum(not item["success"] for item in results)}}
@@ -845,10 +856,17 @@ def execute_device_action(
     results = []
     for serial in serials:
         commands: list[list[str]]
-        if action == "reboot":
-            commands = [["adb", "-s", serial, "reboot"]]
-        elif action == "reboot_bootloader":
-            commands = [["adb", "-s", serial, "reboot", "bootloader"]]
+        if action in {"reboot", "reboot_bootloader", "reboot_recovery", "reboot_fastbootd"}:
+            target = {"reboot": "", "reboot_bootloader": "bootloader",
+                      "reboot_recovery": "recovery", "reboot_fastbootd": "fastboot"}[action]
+            if attached[serial].get("state") == "fastboot":
+                if action not in {"reboot", "reboot_fastbootd"}:
+                    results.append({"device": serial, "success": False,
+                                    "output": "requested reboot mode requires an ADB connection"})
+                    continue
+                commands = [["fastboot", "-s", serial, "reboot"] + ([target] if target else [])]
+            else:
+                commands = [["adb", "-s", serial, "reboot"] + ([target] if target else [])]
         elif action == "remount":
             commands = [["adb", "-s", serial, "root"], ["adb", "-s", serial, "remount"]]
         elif action == "get_properties":
@@ -860,7 +878,8 @@ def execute_device_action(
             if attached[serial].get("state") != "fastboot":
                 reboot = run_local_command(["adb", "-s", serial, "reboot", "bootloader"], timeout=30)
                 if not reboot.ok:
-                    results.append({"device": serial, "success": False, "output": reboot.output})
+                    results.append({"device": serial, "success": False, "output": reboot.output,
+                                    **_unconfirmed_exit(reboot)})
                     continue
             verb = "lock" if action == "bootloader_lock" else "unlock"
             commands = [["fastboot", "-s", serial, "flashing", verb]]
@@ -869,12 +888,15 @@ def execute_device_action(
         output = []
         success = True
         for argv in commands:
+            if callable(options.get("_validate_fencing")):
+                options["_validate_fencing"]()
             completed = run_local_command(argv, timeout=30)
             output.append((completed.stdout or completed.stderr).strip())
             if not completed.ok:
                 success = False
                 break
-        results.append({"device": serial, "success": success, "output": "\n".join(output)})
+        results.append({"device": serial, "success": success, "output": "\n".join(output),
+                        **_unconfirmed_exit(completed)})
     return {"results": results, "summary": {"total": len(results),
             "success": sum(bool(item["success"]) for item in results),
             "failed": sum(not item["success"] for item in results)}}
@@ -904,7 +926,7 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
     if not firmware.is_file() or not firmware.is_relative_to(allowed_root):
         raise ValueError("firmware is outside the Worker staging root")
     bundled = Path(__file__).resolve().parent.parent / "tools" / "upgrade_tool"
-    tool = Path(os.getenv("GMS_WORKER_UPGRADE_TOOL", str(bundled))).resolve()
+    tool = Path(env_get("GMS_WORKER_UPGRADE_TOOL", str(bundled))).resolve()
     if not tool.is_file() or not os.access(tool, os.X_OK):
         raise RuntimeError("upgrade_tool is not installed on this Worker")
     if attached[serial].get("state") == "fastboot":
@@ -941,9 +963,10 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
 
 
 def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | None,
-              device_ids: list[str], on_output=None) -> dict[str, Any]:
+              device_ids: list[str], on_output=None, *, gki: bool | None = None) -> dict[str, Any]:
     if len(device_ids) != 1:
         raise ValueError("GSI flashing requires exactly one device")
+    partition = vendor_partition(str(vendor_img), gki=gki) if vendor_img else ""
     if system_img is None and vendor_img is None:
         raise ValueError("GSI flashing requires a system or vendor image")
     serial = str(device_ids[0]).split(":", 1)[-1]
@@ -956,7 +979,7 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
     for image in (system_img, vendor_img):
         if image and (not image.resolve().is_relative_to(allowed) or not image.is_file()):
             raise ValueError("GSI image is outside Worker staging root")
-    install_root = Path(os.environ.get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
+    install_root = Path(env_get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
     script = install_root / "scripts/execution" / "run_GSI_Burn.sh"
     if not script.is_file():
         raise RuntimeError("GSI burn script is not installed on Worker")
@@ -972,7 +995,7 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
         str(misc_img),
     ]
     if vendor_img:
-        argv.extend([vendor_partition(str(vendor_img)), str(vendor_img)])
+        argv.extend([partition, str(vendor_img)])
     completed = _run_with_output_stream(argv, timeout=1800, on_output=on_output)
     return {"device": serial, "success": completed.ok,
             "exit_code": completed.code, "output": completed.output[-20000:]}

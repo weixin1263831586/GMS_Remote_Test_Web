@@ -9,10 +9,10 @@ from dataclasses import dataclass, field
 
 Point = tuple[float, float]
 Port = tuple[str, float]
-ACCESS = 'var(--arch-access, #a78bfa)'
-CONTROL = 'var(--arch-control, #38bdf8)'
-WORKER = 'var(--arch-worker, #fbbf24)'
-RESOURCE = 'var(--arch-resource, #34d399)'
+ACCESS = 'var(--ui-chart-app)'
+CONTROL = 'var(--ui-chart-capability)'
+WORKER = 'var(--ui-chart-quality)'
+RESOURCE = 'var(--ui-chart-infra)'
 
 
 @dataclass(frozen=True)

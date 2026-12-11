@@ -1,11 +1,9 @@
 <div class="container page-content page-ui-rework" id="page-apk-analysis">
             {% include 'components/page-header.html' %}<img class="page-title-icon page-title-icon-img" src="/static/icons/jadx-icon.webp" alt="" aria-hidden="true"> <span>APK分析</span>{% include 'components/page-header-actions.html' %}
                 <div class="apk-task-history-controls">
-                    <label for="apk-task-history">最近任务</label>
-                    <select id="apk-task-history" class="entry-field" data-change="restoreApkTask" data-r0="value">
+                    <select id="apk-task-history" class="entry-field" aria-label="最近任务" data-change="restoreApkTask" data-r0="value">
                         <option value="">正在读取…</option>
                     </select>
-                    <button id="apk-task-history-refresh" data-busy-size="short" class="btn-xs ui-refresh-action" type="button" data-click="loadApkTaskHistory" data-a0="true">刷新</button>
                 </div>
             {% include 'components/page-header-end.html' %}
 
@@ -22,12 +20,12 @@
                                 支持 .apk 和 .jar 文件格式，选择文件或直接拖拽上传后自动开始分析。
                             </div>
                         </div>
-                        <button class="btn-xs" data-click="_actClickById" data-a0="apk-file-input">
+                        <button class="btn-xs" data-click="_actClickById" data-a0="apk-file-input" data-busy-size="long">
                             选择 APK/JAR 文件
                         </button>
                     </div>
-                    <div class="apk-upload-progress analysis-upload-progress" id="apk-upload-progress">
-                        <div class="apk-upload-progress-bar analysis-upload-progress-fill" id="apk-progress-fill" style="width: 0%"></div>
+                    <div class="ui-upload-progress progress-bar analysis-upload-progress" id="apk-upload-progress" aria-hidden="true">
+                        <div class="progress-fill" id="apk-progress-fill" style="width: 0%"></div>
                     </div>
                 </div>
             </div>
@@ -41,10 +39,10 @@
                             <div id="apk-file-name" class="analysis-status-name">-</div>
                             <div id="apk-analysis-state" class="analysis-status-text" aria-live="polite">准备分析...</div>
                         </div>
-                        <div class="apk-status-actions">
+                        <div class="apk-status-actions ui-action-group">
                             <button class="btn-xs" data-busy-size="plain" id="apk-btn-analyze" data-click="startApkAnalysis" style="display: none;">开始分析</button>
-                            <button class="btn-xs" id="apk-btn-download" data-click="downloadApkSource" style="display: none;">下载源码</button>
-                            <button class="btn-xs" data-click="resetApkAnalysis">关闭</button>
+                            <button class="btn-xs" id="apk-btn-download" data-click="downloadApkSource" style="display: none;" data-busy-size="plain">下载源码</button>
+                            <button class="btn-xs" data-click="resetApkAnalysis" data-busy-size="short">关闭</button>
                         </div>
                     </div>
                     <div id="apk-analysis-progress-container" class="analysis-status-progress" style="display: none;">
@@ -58,68 +56,62 @@
             </div>
 
             <!-- 分析结果区域 -->
-            <div id="apk-analysis-result" style="display: none;">
+            <div id="apk-analysis-result" class="ui-workspace-stack ui-workspace-content" style="display: none;">
                 <!-- 标签页导航 + 搜索框 -->
                 <div class="apk-tab-actions workspace-header workspace-header--content">
                     <div class="workspace-tabs workspace-tabs--content" role="tablist" aria-label="APK 分析视图">
-                        <button class="filter-btn workspace-tab active" data-apk-tab="manifest" role="tab" aria-controls="apk-tab-manifest" aria-selected="true" data-click="switchApkTab" data-a0="manifest"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> AndroidManifest</button>
-                        <button class="filter-btn workspace-tab" data-apk-tab="permissions" role="tab" aria-controls="apk-tab-permissions" aria-selected="false" data-click="switchApkTab" data-a0="permissions"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg> 权限列表</button>
-                        <button class="filter-btn workspace-tab" data-apk-tab="source" role="tab" aria-controls="apk-tab-source" aria-selected="false" data-click="switchApkTab" data-a0="source"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#terminal"></use></svg> 源码浏览</button>
+                        <button class="workspace-tab active" data-apk-tab="manifest" title="AndroidManifest.xml" role="tab" aria-controls="apk-tab-manifest" aria-selected="true" data-click="switchApkTab" data-a0="manifest"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> Manifest</button>
+                        <button class="workspace-tab" data-apk-tab="permissions" role="tab" aria-controls="apk-tab-permissions" aria-selected="false" data-click="switchApkTab" data-a0="permissions"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg> 权限列表</button>
+                        <button class="workspace-tab" data-apk-tab="source" role="tab" aria-controls="apk-tab-source" aria-selected="false" data-click="switchApkTab" data-a0="source"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#terminal"></use></svg> 源码浏览</button>
                     </div>
-                    <div class="apk-search-container workspace-actions">
-                        <input type="text" id="apk-file-search" class="apk-search-input" placeholder="🔍 搜索文件名..."
+                    <div class="apk-search-container workspace-actions ui-workspace-search">
+                        <input type="text" id="apk-file-search" class="entry-field apk-search-input" placeholder="🔍 搜索文件名..."
                                data-input="debounceFilterApkFiles"
                                data-keydown="jumpToApkFile" data-key="13">
-                        <button class="btn-xs" data-click="jumpToApkFile" title="打开文件">打开</button>
-                        <button class="btn-xs" data-click="clearApkSearch" title="清除搜索">清除</button>
+                        <button class="btn-xs" data-click="jumpToApkFile" title="打开文件" data-busy-size="short">打开</button>
+                        <button class="btn-xs" data-click="clearApkSearch" title="清除搜索" data-busy-size="short">清除</button>
+                        <div id="apk-search-results" class="apk-search-results ui-workspace-search-results"></div>
                     </div>
                 </div>
 
-                <!-- 搜索结果下拉 -->
-                <div id="apk-search-results" class="apk-search-results"></div>
-
                 <!-- Manifest信息 -->
-                <div id="apk-tab-manifest" class="apk-tab-panel" role="tabpanel">
+                <div id="apk-tab-manifest" class="apk-tab-panel ui-workspace-stack ui-workspace-content" role="tabpanel">
                     <div id="apk-manifest-info">
                         <!-- 动态生成 -->
                     </div>
-                    <details open>
-                        <summary>AndroidManifest.xml</summary>
-                        <pre id="apk-raw-xml"></pre>
+                    <details open class="ui-workspace-panel ui-workspace-content ui-workspace-disclosure ui-workspace-flush-heading">
+                        <summary class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">AndroidManifest.xml</summary>
+                        <pre id="apk-raw-xml" class="ui-file-preview ui-workspace-scroll"></pre>
                     </details>
                 </div>
 
                 <!-- 权限列表 -->
-                <div id="apk-tab-permissions" class="apk-tab-panel" role="tabpanel" style="display: none;">
-                    <div class="apk-section-title">🔐 权限列表 (<span id="apk-perm-count">0</span>)</div>
-                    <div id="apk-permissions-list">
+                <div id="apk-tab-permissions" class="apk-tab-panel ui-workspace-panel ui-workspace-content ui-workspace-flush-heading" role="tabpanel" style="display: none;">
+                    <div class="apk-section-title ui-workspace-toolbar ui-workspace-divider ui-workspace-heading">🔐 权限列表 (<span id="apk-perm-count">0</span>)</div>
+                    <div id="apk-permissions-list" class="ui-workspace-scroll">
                         <!-- 动态生成 -->
                     </div>
                 </div>
 
                 <!-- 源码浏览 -->
-                <div id="apk-tab-source" class="apk-tab-panel" role="tabpanel" style="display: none;">
-                    <div class="apk-source-frame">
-                        <div class="apk-source-layout fill">
-                            <div class="apk-source-tree-pane">
-                                <div class="apk-source-tree-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg><span>源码文件树</span></div>
-                                <div id="apk-source-tree" class="apk-source-tree" aria-label="APK 源码文件树">
+                <div id="apk-tab-source" class="apk-tab-panel ui-workspace-grid ui-workspace-grid--navigation ui-workspace-content ui-workspace-resizable ui-workspace-resizable--stack-900" role="tabpanel" style="display: none;">
+                            <div class="apk-source-tree-pane ui-workspace-panel ui-sidebar-list">
+                                <div class="apk-source-tree-heading ui-workspace-toolbar ui-workspace-divider ui-workspace-heading ui-sidebar-heading"><span class="ui-sidebar-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg>源码文件树</span></div>
+                                <div id="apk-source-tree" class="apk-source-tree ui-workspace-scroll ui-sidebar-body" aria-label="APK 源码文件树">
                                     <!-- 动态生成文件树 -->
                                 </div>
                             </div>
-                            <div id="apk-source-resizer" class="apk-source-resizer" title="拖拽调整源码树宽度" role="separator" aria-label="拖动调整源码树宽度" aria-orientation="vertical"></div>
-                            <div id="apk-file-viewer" style="display: none;">
-                                <div id="apk-file-tabs" class="apk-file-tabs"></div>
-                                <div id="apk-file-path" class="apk-file-path"></div>
-                                <pre id="apk-file-content" class="ui-file-preview"></pre>
+                            {% include 'components/workspace-resizer.html' %}
+                            <div id="apk-file-viewer" class="ui-workspace-panel ui-workspace-flush-heading" style="display: none;">
+                                <div id="apk-file-tabs" class="apk-file-tabs workspace-tabs workspace-tabs--files" role="tablist" aria-label="已打开源码文件"></div>
+                                <div id="apk-file-path" class="apk-file-path ui-workspace-toolbar ui-workspace-divider ui-workspace-heading ui-workspace-path"></div>
+                                <pre id="apk-file-content" class="ui-file-preview ui-workspace-scroll" role="tabpanel"></pre>
                             </div>
-                            <div id="apk-source-placeholder" class="apk-source-placeholder">
+                            <div id="apk-source-placeholder" class="apk-source-placeholder ui-workspace-panel ui-empty-state ui-empty-state--center">
                                 <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#book"></use></svg>
                                 <strong>选择源码文件</strong>
                                 <span>从左侧文件树打开 Java、XML 或其他反编译文件</span>
                             </div>
-                        </div>
-                    </div>
                 </div>
             </div>
         </div>

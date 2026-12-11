@@ -18,7 +18,8 @@
     min-width: 0;
     min-height: var(--ui-tab-height);
     margin: 0;
-    padding: 0 var(--ui-page-edge);
+    padding-block: 0;
+    padding-inline: 0 var(--ui-page-edge);
     border: 0;
     border-radius: 0;
     background: var(--card-bg);
@@ -80,7 +81,7 @@
     outline: none;
     color: var(--text-primary);
 }
-.workspace-tabs > .workspace-tab.active { color: var(--primary-color); }
+.workspace-tabs > .workspace-tab.active { color: var(--primary-light); }
 .workspace-tabs > .workspace-tab.active::after {
     content: "";
     position: absolute;
@@ -90,7 +91,7 @@
     height: 2px;
     background: var(--primary-color);
 }
-.workspace-tabs > .workspace-tab:disabled { opacity: .4; cursor: not-allowed; }
+.workspace-tabs > .workspace-tab:disabled { opacity: var(--ui-disabled-opacity); cursor: not-allowed; }
 .workspace-tab > .ui-icon { width: 15px; height: 15px; margin: 0; }
 .workspace-header > .workspace-actions {
     display: flex;
@@ -121,3 +122,29 @@
     .workspace-header--content > .workspace-tabs { width: 100%; flex: 1 1 100%; }
     .workspace-header--content > .workspace-actions { width: 100%; flex: 1 1 100%; }
 }
+
+/* Open document tabs share the 36px tab row; only the label-driven width
+   differs from fixed navigation tabs. Long file names scroll horizontally. */
+.workspace-tabs--files {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: stretch;
+    height: var(--ui-tab-height);
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    box-shadow: inset 0 -1px var(--border-color);
+    scrollbar-width: none;
+}
+.workspace-tabs--files > .workspace-tab {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: var(--workspace-tab-width);
+    max-width: 220px;
+    gap: var(--ui-control-icon-gap);
+}
+
+/* Closable document tabs retain the shared active underline and focus behavior. */
+.workspace-file-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.workspace-file-tab-close { flex: 0 0 16px; width: 16px; height: 16px; display: grid; place-items: center; border-radius: var(--ui-radius-control); color: var(--text-secondary); }
+.workspace-file-tab-close:hover { background: var(--lighter-bg); color: var(--danger-color); }

@@ -3,11 +3,15 @@ from __future__ import annotations
 
 from foundation.aoa_profile import parse_profile_commands, required_hid_channels
 from foundation.error_model import ApiError
+from foundation.remote_execution import request_remote_stop_by_id
 
 from ..api import _require_cluster_enabled, service
 
 
-async def control_aoa_playback(control_id: str, worker_id: str, owner_id: str, action: str) -> dict:
+async def control_aoa_playback(
+    control_id: str, worker_id: str, owner_id: str, actor_id: str, action: str,
+) -> dict:
+    """Control an owner-bound playback; the actor stays the invoking principal."""
     cluster = service()
     _require_cluster_enabled(remote=worker_id != cluster.config.local_worker_id)
     command, revision = cluster.repository.request_aoa_playback_control(
@@ -15,16 +19,34 @@ async def control_aoa_playback(control_id: str, worker_id: str, owner_id: str, a
     if not command:
         raise ApiError.not_found("playback operation not found or already finished")
     action = command["payload"]["aoa_control_action"]
+    execution_id = str(command["payload"].get("remote_execution_id") or "")
+    if action == "cancel" and execution_id:
+        request_remote_stop_by_id(execution_id)
     if worker_id != cluster.config.local_worker_id:
         cluster.repository.create_command({
             "worker_id": worker_id, "command_type": "aoa_playback_control",
+            "actor_id": actor_id,
             "operation_id": f"{command['id']}:control:{revision}",
             "payload": {"control_id": control_id, "action": action,
                         "revision": revision, "owner_id": owner_id,
-                        "target_command_id": command["id"]},
+                        "target_command_id": command["id"],
+                        "stop_requested": action == "cancel",
+                        **({"remote_execution_id": execution_id} if execution_id else {})},
         })
-    return {"success": True, "accepted": True, "action": action,
-            "command_id": command["id"], "control_revision": revision}
+    response = {
+        "success": True,
+        "accepted": True,
+        "action": action,
+        "command_id": command["id"],
+        "control_revision": revision,
+    }
+    if action == "cancel":
+        # Stop request is queued; do not confirm stopped or release device lock until exit is observed.
+        response["stop_requested"] = True
+        response["remote_confirmation"] = "unconfirmed"
+        if execution_id:
+            response["execution_id"] = execution_id
+    return response
 
 
 def prepare_debug_request(repository, body, payload, devices, owner_id, *, is_local):

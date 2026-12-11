@@ -77,6 +77,15 @@ export GMS_CONTROLLER_CA=/path/to/controller-ca.crt   # 使用经可信渠道确
 
 集群页面的 CPU 百分比按相邻两次 Linux 采样之间的忙碌时间计算，首个心跳填 `0`。一分钟平均负载通过 `load_1m` 单独上报。磁盘容量和使用率取 `data_root` 所在的文件系统。
 
+### data_root 的默认落点
+
+远程 Worker 应显式配置 `data_root`（如上例 `/home/operator/gms-worker-data`），也
+可用 `GMS_WORKER_DATA_ROOT` 环境变量覆盖。**与 Controller 同机部署的 Worker**
+（本地 Worker Agent）默认不使用 `$HOME` 下的独立目录，而是落在 Controller 数据
+树内的 `<data_root>/worker/`（jobs、report-copies、firmware、tasks、
+worker.sqlite3 都在其中）—— 运维只需盯住 Controller 的 data 目录即可掌握全部
+运行时落盘并整体清理。
+
 ### Worker Token 的 0600 要求
 
 Token 从 `GMS_WORKER_TOKEN` 或 `worker_token_file` 读取。使用 Token 文件时权限必须为 `0600`，否则 Worker 会拒绝启动：

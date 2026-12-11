@@ -1611,6 +1611,12 @@
     "methods": [
       "POST"
     ],
+    "path": "/api/devices/review-release"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
     "path": "/api/devices/scrcpy"
   },
   {

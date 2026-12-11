@@ -89,38 +89,170 @@
     mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24'/%3E%3Cpath d='M1 1l22 22'/%3E%3C/svg%3E");
 }
 
-/* Common button chrome; role-specific density and colors stay independent. */
-.btn-xxs, .btn-xs, .btn-small,
-:where(.ui-standalone-controls) :where(button:not(.workspace-tab,.modal-close,.password-visibility-toggle)),
-:where(.ui-dashboard,.ui-data-table-controls) button {
+/* One ordinary desktop action geometry and chrome, independent of page or dialog.
+   A width role reserves space; it is not a clipping boundary. Long labels and
+   intentional line breaks may grow the button instead of hiding its content. */
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)) {
     box-sizing: border-box;
-    cursor: pointer;
-    border-radius: var(--ui-radius-control);
-}
-.btn-xxs, .btn-xs, .btn-small {
-    padding: 0 var(--ui-button-inset);
+    display: inline-block;
+    vertical-align: middle;
+    min-height: var(--ui-filter-control-height, var(--ui-control-height-dense));
+    height: auto;
+    min-width: var(--ui-action-reserved-width, var(--ui-action-width-short));
+    max-width: 100%;
+    padding: 0 var(--ui-action-padding-inline, var(--ui-button-inset));
     border: 1px solid var(--border-light);
+    border-radius: var(--ui-radius-control);
     background: var(--light-bg);
     color: var(--text-primary);
+    line-height: var(--ui-control-line-height);
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
     transition: color .15s ease, border-color .15s ease, background-color .15s ease;
     box-shadow: none;
+}
+/* Icon-and-label actions retain alignment without forcing a text-only button
+   into flex layout (which would suppress intentional line breaks). */
+button:not([hidden]):where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-primary,.btn-danger,.primary,.secondary,.ka-btn,[data-busy-size]):has(> svg.ui-icon):not(:where(.ui-icon-button,.ui-sidebar-entry,.ui-segmented button)):not(:has(br)) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    line-height: var(--ui-control-line-height);
-    white-space: nowrap;
-    flex-shrink: 0;
 }
-/* Neutral controls for standalone workspaces. */
-:where(.ui-standalone-controls) button:not(:where(.workspace-tab,.modal-close,.password-visibility-toggle)) {
-    height: var(--ui-control-height); white-space: nowrap;
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)):hover:not(:disabled) {
+    background: var(--lighter-bg);
+    border-color: var(--primary-light);
+    box-shadow: none;
+    transform: none;
+}
+button:is(.btn-primary,.primary),
+:where(.modal-content,.tech-dialog) button[type="submit"]:not(:where(.btn-danger,.danger,.warn)),
+:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.trend-start-btn,.ui-more-dropdown button,.ui-multi-select-trigger,select > button)) {
+    background: var(--primary-strong);
+    border-color: var(--primary-color);
+    color: var(--text-on-accent);
+}
+:is(button:is(.btn-primary,.primary),
+:where(.modal-content,.tech-dialog) button[type="submit"]:not(:where(.btn-danger,.danger,.warn)),
+:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.trend-start-btn,.ui-more-dropdown button,.ui-multi-select-trigger,select > button))):hover:not(:disabled) {
+    background: var(--ui-primary-hover-bg);
+    border-color: var(--primary-light);
+}
+button:is(.btn-danger,.danger,.warn) {
+    background: var(--ui-danger-bg);
+    border-color: var(--ui-danger-border);
+    color: var(--danger-color);
+}
+button:is(.btn-danger,.danger,.warn):hover:not(:disabled) { background: var(--ui-danger-hover-bg); }
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)):disabled {
+    opacity: var(--ui-disabled-opacity);
+    cursor: not-allowed;
+    transform: none;
+}
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)):focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+@media (max-width: 560px) and (pointer: coarse) {
+    button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)) { min-height: var(--ui-touch-target-height); }
+    button:is(.btn-danger,.danger,.warn) { min-height: var(--ui-touch-target-danger-height); }
+}
+
+/* Single owner for normal field borders; upload layout and text remain role-specific. */
+:where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+:is(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+:where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+.suite-browser-filter, .suite-file-search, .apk-search-input, .entry-field, .combo-box, .drop-zone {
     border: 1px solid var(--border-color);
-    background: var(--ui-button-bg, var(--lighter-bg)); color: var(--text-primary); padding: 0 var(--ui-button-inset);
+    border-radius: var(--ui-radius-control);
 }
 :where(.modal-form-row,.ui-standalone-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
 .entry-field, .combo-box {
-    box-sizing: border-box; min-width: 0; padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset))); border: 1px solid var(--border-color);
-    border-radius: var(--ui-radius-control); background: var(--ui-field-bg, var(--darker-bg)); color: var(--text-primary);
+    box-sizing: border-box; min-width: 0; padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset)));
+    background: var(--darker-bg); color: var(--text-primary);
 }
 :where(.ui-standalone-controls,.modal-form-row) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:where(:not([multiple]):is(:not([size]),[size="1"]))) { height: var(--ui-control-height); }
 /* Visible single selects use the test workspace's leading inset, regardless
@@ -136,50 +268,70 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
     height: auto;
     padding-block: var(--ui-field-multiline-padding-block);
 }
-:where(.ui-standalone-controls) :where(button:not(.workspace-tab,.modal-close):hover:not(:disabled)) { border-color: var(--primary-light); }
-:where(.ui-standalone-controls) :where(input,select,textarea):focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
-:where(.ui-standalone-controls) button.primary { background: var(--primary-strong); color: var(--text-on-accent); }
-:where(.ui-standalone-controls) button:disabled { opacity: .55; cursor: not-allowed; }
-
-/* Standalone dashboard controls. Component-specific widths and states stay local. */
-:where(.ui-dashboard,.ui-data-table-controls) button {
-    height: var(--ui-control-height);
-    border: 1px solid var(--primary-color);
-    padding: 0 var(--ui-button-inset);
-    color: var(--text-on-accent, #fff);
-    background: var(--primary-strong);
+:where(.ui-standalone-controls) :where(input:is([type=checkbox],[type=radio],[type=file],[type=range],[type=color])):focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+:where(input[type=checkbox], input[type=radio]) { accent-color: var(--primary-color); }
+:where(input, textarea)::placeholder { color: var(--text-muted); }
+/* Editable fields show their hint only before focus or after an empty blur. */
+:is(input, textarea):focus:not([readonly])::placeholder { opacity: 0; }
+:is(
+    :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    .suite-browser-filter, .suite-file-search, .apk-search-input,
+    .entry-field, .combo-box, .drop-zone
+):not(:disabled,[aria-disabled="true"],.drag-over):hover {
+    border-color: var(--border-light);
 }
-:where(.ui-dashboard,.ui-data-table-controls) button:is(.secondary, .ka-btn:not(.primary)) { background: var(--light-bg); border-color: var(--border-light); color: var(--text-primary); }
-:where(.ui-dashboard,.ui-data-table-controls) button:is(.secondary, .ka-btn:not(.primary)):hover:not(:disabled) { background: var(--lighter-bg); border-color: var(--primary-light); }
-:where(.ui-dashboard) button.danger { background: color-mix(in srgb, var(--danger-color) 12%, var(--card-bg)); border-color: var(--danger-color); color: var(--danger-color); }
-:where(.ui-dashboard) button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-color) 22%, var(--card-bg)); }
-:where(.ui-dashboard) button.ka-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-strong) 80%, var(--primary-color)); }
-:where(.ui-dashboard) button:disabled { opacity: .55; cursor: not-allowed; }
+/* Respect the operating system's contrast preference without adding idle glow. */
+@media (prefers-contrast: more) {
+:is(
+    :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    .suite-browser-filter, .suite-file-search, .apk-search-input,
+    .entry-field, .combo-box, .drop-zone
+):not(:disabled,[aria-disabled="true"],.drag-over):not(:focus) {
+    border-color: var(--ui-field-border-visible);
+}
+}
+:is(
+    :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    .suite-browser-filter, .suite-file-search, .apk-search-input,
+    .entry-field, .combo-box, .drop-zone
+):not(:disabled,[aria-disabled="true"]):focus { border-color: var(--primary-color); }
+:is(
+    :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    .suite-browser-filter, .suite-file-search, .apk-search-input,
+    .entry-field, .combo-box, .drop-zone
+):not(:disabled,[aria-disabled="true"]):focus-visible { outline: 1px solid var(--primary-color); outline-offset: -1px; }
+
+:is(
+    :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    .suite-browser-filter, .suite-file-search, .apk-search-input,
+    .entry-field, .combo-box, .drop-zone
+):not(:disabled,[aria-disabled="true"])[aria-invalid="true"] { border-color: var(--danger-color); }
+
+/* Standalone dashboard fields retain their form geometry. */
 :where(.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])), select) {
     box-sizing: border-box;
     height: var(--ui-control-height);
-    background: var(--ui-dashboard-field-bg, var(--light-bg));
+    background: var(--darker-bg);
     color: var(--text-primary);
-    border: 1px solid var(--border-color);
-    border-radius: var(--ui-radius-control);
     padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset)));
 }
-.ui-data-table-controls {
-    --ui-dashboard-field-bg: var(--card-bg);
-}
 :where(.ui-dashboard) .filter-bar :is(input, select:where(:not([multiple]):is(:not([size]),[size="1"]))) { height: var(--ui-control-height-dense); }
-:where(.ui-dashboard) .header-toolbar :is(input, select:where(:not([multiple]):is(:not([size]),[size="1"])), .btn-group > button) {
+:where(.ui-dashboard) .header-toolbar :is(input, select:where(:not([multiple]):is(:not([size]),[size="1"]))) {
     height: var(--ui-control-height-dense);
     white-space: nowrap;
 }
 :where(.ui-dashboard) .filter-bar input::placeholder { color: var(--text-muted); }
-:where(.ui-dashboard) .filter-bar :is(input,select):focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: -2px;
-}
 @media (max-width: 560px) {
-    :where(.ui-dashboard) button { min-height: var(--ui-touch-target-height); }
-    :where(.ui-dashboard) button.danger { min-height: var(--ui-touch-target-danger-height); }
     :where(.ui-dashboard) :is(.filter-bar,.header-toolbar) :is(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select:where(:not([multiple]):is(:not([size]),[size="1"]))) {
         height: var(--ui-touch-target-height);
     }
@@ -263,6 +415,12 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 .settings-field-row > label { display: flex; align-items: center; gap: var(--ui-spacing-xs); }
 .settings-field-row > .settings-field-help { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .settings-field-row > .settings-action-row { margin: 0; }
+/* Inline field actions share the available field column, not a full toolbar's
+   preferred input basis. On narrow layouts the row can still wrap. */
+.settings-field-row > .settings-action-row > :is(input, select, .select-with-add) {
+    flex-basis: 0;
+}
+.settings-field-row > .settings-action-row > button { max-width: 100%; }
 .settings-field-row > .password-input-wrap { width: 100%; }
 .settings-field-row > :is(input,select):not([type=checkbox]) { width: 100%; }
 .settings-field-row > :is(input[type=number],input[type=time]) { max-width: 180px; }
@@ -307,6 +465,13 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         max-block-size: min(320px, 60dvh);
         overflow: auto;
     }
+    /* Long-label menus may grow independently of the closed trigger. Ordinary
+       filters retain their exact trigger-width picker; cap long menus to the viewport. */
+    select.ui-select--wide-picker:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select)::picker(select) {
+        inline-size: max-content;
+        min-inline-size: anchor-size(width);
+        max-inline-size: min(560px, calc(100dvw - 2 * var(--ui-spacing-sm)));
+    }
     select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option {
         box-sizing: border-box;
         min-block-size: var(--ui-select-option-height);
@@ -325,7 +490,53 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         color: var(--primary-light);
     }
     select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option:is(:checked,:hover,:focus-visible) {
-        background: color-mix(in srgb, var(--primary-color) 20%, var(--darker-bg));
+        background: var(--ui-option-selected-bg);
         color: var(--text-primary);
+    }
+}
+
+/* Shared explicit selected-value trigger: constrain long closed labels without
+   clipping the picker icon or wrapping the open menu options. The select owns
+   the border and padding; its button only lays out selectedcontent. */
+@supports (appearance: base-select) and selector(::picker(select)) {
+    select > button:has(> selectedcontent) {
+        display: flex;
+        align-items: center;
+        flex: 1 1 auto;
+        min-inline-size: 0;
+        min-block-size: 0;
+        block-size: auto;
+        margin: 0;
+        border: 0;
+        padding: 0;
+        background: transparent;
+        color: inherit;
+        line-height: inherit;
+        text-align: start;
+    }
+    /* Panel button padding would inset this trigger a second time. */
+    #aoa-panel select.ui-device-select > button {
+        min-height: 0;
+        padding: 0;
+    }
+    select > button > selectedcontent {
+        display: block;
+        flex: 1 1 auto;
+        min-inline-size: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    /* Device SNs stay single-line in both the picker and the closed value. */
+    select.ui-device-select option {
+        white-space: nowrap;
+        overflow-wrap: normal;
+    }
+    select.ui-device-select .ui-device-option-label {
+        display: block;
+        min-inline-size: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 }

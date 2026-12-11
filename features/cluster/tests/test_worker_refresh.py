@@ -74,7 +74,10 @@ class RefreshWorkerInventoryTests(unittest.TestCase):
         """等待窗耗尽仍未注册则维持 404（远端 worker 不存在场景）。"""
         with tempfile.TemporaryDirectory() as tmp:
             repo = ClusterRepository(Path(tmp) / "cluster.sqlite3")
+            from foundation.error_model import register_api_error_handler
+
             app = FastAPI()
+            register_api_error_handler(app)
             app.include_router(devices_api.router, prefix="/api/cluster")
 
             class Svc:
@@ -97,7 +100,7 @@ class RefreshWorkerInventoryTests(unittest.TestCase):
             client = TestClient(app)
             response = client.post("/api/cluster/workers/ghost/refresh")
             self.assertEqual(response.status_code, 404)
-            self.assertEqual(response.json()["detail"], "worker not found")
+            self.assertEqual(response.json()["error"], "worker not found")
 
     def test_refresh_response_hides_offline_history_devices(self):
         """刷新响应只含当前可用设备，不回显 offline 历史记录。

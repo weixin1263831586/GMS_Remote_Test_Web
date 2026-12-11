@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
 
 from features.auth import CurrentUser
 from features.devices.adb.proxy_service import ADBProxyService
@@ -17,6 +16,7 @@ from features.devices.usbip.operations import (
     serialize_usbip_operation,
 )
 from foundation.cache import TTLCache
+from foundation.error_model import ApiError
 
 
 def _request() -> SimpleNamespace:
@@ -93,8 +93,7 @@ def test_adb_proxy_disconnect_fails_closed_when_claim_inventory_is_unavailable()
     cluster = SimpleNamespace(repository=repository)
 
     with patch("features.cluster.get_cluster_service", return_value=cluster), pytest.raises(
-        HTTPException,
-        match="设备占用状态",
+        ApiError,
     ) as raised:
         ADBProxyService._require_proxy_devices_not_claimed(
             "worker-target",
@@ -102,6 +101,9 @@ def test_adb_proxy_disconnect_fails_closed_when_claim_inventory_is_unavailable()
         )
 
     assert raised.value.status_code == 503
+    assert raised.value.code == "DEPENDENCY_UNAVAILABLE"
+    assert "设备占用状态" in raised.value.message
+    assert "database unavailable" not in raised.value.message
 
 
 @pytest.mark.asyncio
@@ -127,7 +129,7 @@ async def test_adb_proxy_empty_device_values_are_rejected_as_empty_selection():
     ), patch.object(
         service,
         "_require_idle_target",
-    ), pytest.raises(HTTPException, match="至少选择一个ADB设备") as raised:
+    ), pytest.raises(ApiError, match="至少选择一个ADB设备") as raised:
         await service.connect("source", "target", ["", "  "])
 
     assert raised.value.status_code == 400

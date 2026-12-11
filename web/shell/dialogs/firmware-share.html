@@ -7,17 +7,17 @@
             {% include 'components/modal-header-rule.html' %}</div>
             <div class="modal-body firmware-share-body">
 <p class="tech-intro">选择远端固件并设置共享名称和有效期。</p>
-                <div class="firmware-share-form-grid">
-                    <div class="modal-form-row tech-field-card"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
+                <div class="firmware-share-form-grid tech-form-grid">
+                    <div class="modal-form-row tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
                         <label for="firmware-share-remote">远端固件:</label>
                         <div class="input-with-btn">
                             <input type="text" id="firmware-share-remote" placeholder="user@host:/absolute/path" />
-                            <button class="btn-small" data-click="browseRemoteFileForFirmwareShare">编译服务器</button>
+                            <button class="btn-small" data-click="browseRemoteFileForFirmwareShare" data-busy-size="long">编译服务器</button>
                         </div>
                     </div>
                     <div class="modal-form-row tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span>
                         <label for="firmware-share-expire-days">有效期:</label>
-                        <select id="firmware-share-expire-days">
+                        <select id="firmware-share-expire-days" class="ui-control ui-control--dense">
                             <option value="0">长期有效</option>
                             <option value="1">1 天</option>
                             <option value="7">7 天</option>
@@ -50,9 +50,9 @@
             </div>
 
 <div class="modal-buttons tech-dialog-actions firmware-share-footer"><span class="tech-footer-decoration" aria-hidden="true"></span>
-                    <button class="btn-xxs" data-click="validateFirmwareShare">校验</button>
-                    <button class="btn-xxs btn-primary" data-click="createFirmwareShare">创建分享</button>
+                    <button class="btn-xxs" data-click="validateFirmwareShare" data-busy-size="short">校验</button>
                     <button class="btn-xxs" data-click="loadFirmwareShares" data-busy-size="plain">刷新列表</button>
+                    <button class="btn-xxs btn-primary" data-click="createFirmwareShare" data-busy-size="plain">创建分享</button>
                 </div>
 </div>
     </div>

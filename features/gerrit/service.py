@@ -15,6 +15,7 @@ import aiohttp
 from features.gerrit.config import MAX_QUERY_PAGE_SIZE
 from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURL, resolve_outbound_target
 from foundation.outbound_aiohttp import pinned_http_session
+from foundation.runtime_env import env_get
 
 
 def resolve_gerrit_target(url: str) -> ResolvedOutboundTarget:
@@ -23,7 +24,7 @@ def resolve_gerrit_target(url: str) -> ResolvedOutboundTarget:
         url,
         allowed_private_hosts={
             host.strip().lower().rstrip('.')
-            for host in os.getenv('GMS_GERRIT_ALLOWED_HOSTS', '').split(',')
+            for host in env_get('GMS_GERRIT_ALLOWED_HOSTS', '').split(',')
             if host.strip()
         },
     )

@@ -83,9 +83,9 @@
             if (!granted) return;
             if (btn) { btn.disabled = true; btn.textContent = '...'; }
             try {
-                await apiCall('/api/users/remove', 'DELETE', { ip });
+                await apiCall('/api/users/remove', 'DELETE', { ip }, {signal: window.GmsPageLifecycle.signalFor('users')});
                 showToast(`已移除用户 ${ip}`, 'success');
-                loadUsersList();
+                loadUsersList(false, {signal: window.GmsPageLifecycle.signalFor('users')});
             } catch (e) {
                 showToast(`移除失败: ${e.message}`, 'error');
                 if (btn) { btn.disabled = false; btn.textContent = '移除'; }
@@ -108,7 +108,7 @@
             usersPolling?.stop();
             usersPolling = null;
             if (usersLocalDevicesReloadTimer) {
-                clearTimeout(usersLocalDevicesReloadTimer);
+                usersLocalDevicesReloadTimer();
                 usersLocalDevicesReloadTimer = null;
             }
         }
@@ -166,12 +166,13 @@
             if (currentPage === 'users'
                 && !window.agentAccessPanelIsOpen?.()
                 && usersListCache.some(user => user.local_devices === null)) {
-                clearTimeout(usersLocalDevicesReloadTimer);
-                usersLocalDevicesReloadTimer = setTimeout(() => {
+                usersLocalDevicesReloadTimer?.();
+                const scope = window.GmsPageLifecycle.scopeFor('users');
+                usersLocalDevicesReloadTimer = scope.timeout(() => {
                     if (currentPage === 'users' && !document.hidden
                         && !window.agentAccessPanelIsOpen?.()
                         && !window.sdkConfigPanelIsOpen?.()) {
-                        loadUsersList();
+                        loadUsersList(false, {signal: scope.signal});
                     }
                 }, 3000);
             }
@@ -222,7 +223,7 @@
                 const removeCell = renderUserRemoveCell(user, normalizedStatus);
                 const clusterCell = activeClusterJob
                     ? `<button class="btn-xxs" data-cluster-job="${escapeHtml(activeClusterJob.id)}" data-worker-id="${escapeHtml(activeClusterJob.worker_id || '')}" data-attempt-id="${escapeHtml(activeClusterJob.attempt_id || '')}">任务</button>`
-                    : '<span class="user-action-placeholder" aria-hidden="true">-</span>';
+                    : '';
 
                 return `
                     <tr>
@@ -251,7 +252,7 @@
                             ${lastSeen}
                         </td>
                         <td style="text-align: center;">
-                            <div class="user-actions-grid">
+                            <div class="ui-table-actions ui-table-actions--end">
                                 ${clusterCell}${removeCell}
                             </div>
                         </td>

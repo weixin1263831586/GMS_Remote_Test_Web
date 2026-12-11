@@ -6,9 +6,10 @@ import secrets
 from datetime import timedelta
 from typing import Any
 
+from foundation.timestamps import parse_utc, utc_iso_stored, utc_now
+
 from .agent_tokens import coerce_expires_days
 from .constants import DEFAULT_AGENT_TOKEN_DAYS, CurrentUser
-from .timestamps import from_utc_iso, to_utc_iso, utc_now
 
 
 class AgentTokenEnrollmentMixin:
@@ -57,7 +58,7 @@ class AgentTokenEnrollmentMixin:
         with self._lock, self._connect() as conn:
             conn.execute(
                 "DELETE FROM platform_agent_enrollments WHERE expires_at <= ? OR used_at IS NOT NULL",
-                (to_utc_iso(now),),
+                (utc_iso_stored(now),),
             )
             conn.execute(
                 """
@@ -74,15 +75,15 @@ class AgentTokenEnrollmentMixin:
                     self._normalize_acl(allowed_workers),
                     self._normalize_acl(allowed_devices),
                     token_days,
-                    to_utc_iso(now),
-                    to_utc_iso(expires_at),
+                    utc_iso_stored(now),
+                    utc_iso_stored(expires_at),
                 ),
             )
             conn.commit()
         return {
             "code": code,
             "name": str(name or "").strip() or "agent",
-            "expires_at": to_utc_iso(expires_at),
+            "expires_at": utc_iso_stored(expires_at),
             "ttl_minutes": ttl_minutes,
         }
 
@@ -120,7 +121,7 @@ class AgentTokenEnrollmentMixin:
             if row["used_at"]:
                 return None, {"reason": "used", "used_at": str(row["used_at"])}
             try:
-                if from_utc_iso(row["expires_at"]) <= now:
+                if parse_utc(row["expires_at"]) <= now:
                     return None, {
                         "reason": "expired",
                         "expires_at": str(row["expires_at"]),
@@ -130,10 +131,10 @@ class AgentTokenEnrollmentMixin:
             cursor = conn.execute(
                 "UPDATE platform_agent_enrollments SET used_at = ? "
                 "WHERE code_hash = ? AND used_at IS NULL",
-                (to_utc_iso(now), code_hash),
+                (utc_iso_stored(now), code_hash),
             )
             if cursor.rowcount != 1:
-                return None, {"reason": "used", "used_at": to_utc_iso(now)}
+                return None, {"reason": "used", "used_at": utc_iso_stored(now)}
             token = secrets.token_urlsafe(32)
             token_id = f"agt_{secrets.token_hex(8)}"
             try:
@@ -157,8 +158,8 @@ class AgentTokenEnrollmentMixin:
                     row["scopes"],
                     row["allowed_workers"],
                     row["allowed_devices"],
-                    to_utc_iso(now),
-                    to_utc_iso(token_expires_at),
+                    utc_iso_stored(now),
+                    utc_iso_stored(token_expires_at),
                 ),
             )
             conn.commit()
@@ -169,5 +170,5 @@ class AgentTokenEnrollmentMixin:
             "scopes": [s for s in str(row["scopes"] or "").split(",") if s],
             "allowed_workers": str(row["allowed_workers"] or "*"),
             "allowed_devices": str(row["allowed_devices"] or "*"),
-            "expires_at": to_utc_iso(token_expires_at),
+            "expires_at": utc_iso_stored(token_expires_at),
         }, {}

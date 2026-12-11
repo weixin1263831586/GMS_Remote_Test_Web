@@ -176,8 +176,8 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                     }""")
                     self.assertEqual(metrics["whiteSpace"], "normal", metrics)
                     self.assertLessEqual(metrics["gap"], 8, metrics)
-                    self.assertAlmostEqual(metrics["selectHeight"], 28, delta=1, msg=metrics)
-                    self.assertAlmostEqual(metrics["buttonHeight"], 28, delta=1, msg=metrics)
+                    self.assertAlmostEqual(metrics["selectHeight"], 24, delta=1, msg=metrics)
+                    self.assertAlmostEqual(metrics["buttonHeight"], 24, delta=1, msg=metrics)
                     self.assertLessEqual(metrics["height"], 64, metrics)
                     self.assertFalse(metrics["overflow"], metrics)
                     if width >= 1280:
@@ -361,7 +361,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             }""")
             self.assertEqual([round(h) for h in geometry["heights"]], [36, 36, 36])
             self.assertLessEqual(max(geometry["bottoms"]) - min(geometry["bottoms"]), 1)
-            self.assertEqual([round(h) for h in geometry["controls"]], [28, 28])
+            self.assertEqual([round(h) for h in geometry["controls"]], [24, 24])
             expect(page.locator(".agent-sessions-heading")).to_have_text("会话列表")
         finally:
             page.close()

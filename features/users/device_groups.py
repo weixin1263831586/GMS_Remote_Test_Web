@@ -10,12 +10,13 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, Request
 
-from foundation.cluster_port import ClusterServiceContract
+from foundation import cluster_port
+from foundation.cluster_port import ClusterServiceContract, worker_devices
 from foundation.error_model import ApiError
 from foundation.private_config import atomic_write_json
-from foundation.responses import error_response, success_response
+from foundation.responses import success_response
 
 from . import runtime
 from .clients import owner_id_from_request
@@ -46,10 +47,34 @@ def _default_group_color(index: int) -> str:
     return _DEVICE_GROUP_COLORS[index % len(_DEVICE_GROUP_COLORS)]
 
 
+def automatic_group_name(dimension: str, value: str) -> str:
+    """Friendly label for an automatic group; never encode its rule in the label."""
+    if value in {'未知', 'unknown'}:
+        return '未知'
+    if dimension == 'android_version':
+        return value if re.match(r'^Android\b', value, re.IGNORECASE) else f'Android {value}'
+    return value
+
+
+def _automatic_group_rule(item: dict[str, Any], group_id: str, name: str) -> tuple[str, str] | None:
+    """Read explicit rule metadata, or decode an existing generated name once."""
+    dimension = str(item.get('auto_dimension') or '').strip()
+    value = str(item.get('auto_value') or '').strip()
+    if dimension in _AUTO_DIM_TO_PROP and value and group_id.startswith(f'auto_{dimension}_'):
+        return dimension, value
+    # Old custom-renamed groups that no longer encode a rule keep their
+    # existing name and membership; never infer a rule from a sanitized ID.
+    dimension, separator, value = name.partition(': ')
+    if (separator and value.strip() and dimension in _AUTO_DIM_TO_PROP
+            and group_id.startswith(f'auto_{dimension}_')):
+        return dimension, value.strip()
+    return None
+
+
 def normalize_device_groups(raw: Any) -> list[dict[str, Any]]:
     """Validate and normalize device group definitions."""
     if not isinstance(raw, list):
-        raise HTTPException(status_code=400, detail='groups 必须是数组')
+        raise ApiError.malformed_request('groups 必须是数组')
 
     normalized = []
     seen_ids = set()
@@ -63,16 +88,21 @@ def normalize_device_groups(raw: Any) -> list[dict[str, Any]]:
         seen_ids.add(group_id)
 
         device_ids = _coerce_device_ids(item.get('device_ids'))
-        normalized.append(
-            {
-                'id': group_id,
-                'name': name,
-                'color': str(item.get('color') or '').strip()
-                or _default_group_color(index),
-                'device_ids': device_ids,
-                'followed': bool(item.get('followed', False)),
-            }
-        )
+        group = {
+            'id': group_id,
+            'name': name,
+            'color': str(item.get('color') or '').strip()
+            or _default_group_color(index),
+            'device_ids': device_ids,
+            'followed': bool(item.get('followed', False)),
+        }
+        rule = _automatic_group_rule(item, group_id, name)
+        if rule is not None:
+            dimension, value = rule
+            group.update(auto_dimension=dimension, auto_value=value)
+            if name == f'{dimension}: {value}':
+                group['name'] = automatic_group_name(dimension, value)
+        normalized.append(group)
     return normalized
 
 
@@ -96,6 +126,17 @@ def _automatic_group_id(dimension: str, value: str) -> str:
     return f'auto_{dimension}_{suffix}'
 
 
+def build_automatic_device_group(dimension: str, value: str, device_ids: list[str]) -> dict[str, Any]:
+    """Single definition factory for explicit grouping and later device arrivals."""
+    return {
+        'id': _automatic_group_id(dimension, value),
+        'name': automatic_group_name(dimension, value),
+        'auto_dimension': dimension,
+        'auto_value': value,
+        'device_ids': device_ids,
+    }
+
+
 def auto_assign_new_devices(
     username: str | None,
     device_props: dict[str, dict[str, str]],
@@ -113,8 +154,9 @@ def auto_assign_new_devices(
         for group in groups:
             if not str(group.get('id', '')).startswith('auto_'):
                 continue
-            dimension, separator, value = str(group.get('name', '')).partition(': ')
-            if separator and dimension in _AUTO_DIM_TO_PROP:
+            dimension = group.get('auto_dimension')
+            value = group.get('auto_value')
+            if dimension in _AUTO_DIM_TO_PROP and value:
                 auto_rules[(dimension, value)] = group
                 active_dimensions.add(dimension)
         if not auto_rules:
@@ -131,19 +173,14 @@ def auto_assign_new_devices(
                 rule_key = (dimension, current)
                 group = auto_rules.get(rule_key)
                 if group is None:
-                    group_id = _automatic_group_id(dimension, current)
+                    group = build_automatic_device_group(dimension, current, [])
+                    group_id = group['id']
                     if group_id in known_ids:
                         digest = hashlib.sha256(
                             f'{dimension}:{current}'.encode()
                         ).hexdigest()[:8]
                         group_id = f'{group_id}_{digest}'
-                    group = {
-                        'id': group_id,
-                        'name': f'{dimension}: {current}',
-                        'color': _default_group_color(len(groups)),
-                        'device_ids': [],
-                        'followed': False,
-                    }
+                    group.update(id=group_id, color=_default_group_color(len(groups)), followed=False)
                     groups.append(group)
                     known_ids.add(group_id)
                     auto_rules[rule_key] = group
@@ -163,11 +200,8 @@ def auto_assign_new_devices(
 def cluster_device_properties(service: ClusterServiceContract | None = None) -> dict[str, dict[str, str]]:
     """Return online remote Worker devices in the management/grouping shape."""
     try:
-        if service is None:
-            from foundation.cluster_port import get_cluster_service
-
-            service = get_cluster_service()
-        if service is None or not service.effective_enabled:
+        service = service if service is not None else cluster_port.get_cluster_service()
+        if not service.effective_enabled:
             return {}
         local_worker_id = service.config.local_worker_id
         worker_names = {
@@ -175,7 +209,7 @@ def cluster_device_properties(service: ClusterServiceContract | None = None) -> 
             for worker in service.list_workers()
         }
         devices: dict[str, dict[str, str]] = {}
-        for device in service.repository.list_devices():
+        for device in worker_devices(service):
             worker_id = str(device.get('worker_id') or '')
             if (
                 not worker_id
@@ -228,7 +262,7 @@ def load_device_groups(username: str | None) -> list[dict[str, Any]]:
             return normalize_device_groups(
                 data.get('groups', []) if isinstance(data, dict) else data
             )
-        except (OSError, json.JSONDecodeError, HTTPException):
+        except (OSError, json.JSONDecodeError, ApiError):
             return []
 
 
@@ -245,7 +279,6 @@ def save_device_groups(
             atomic_write_json(path, {'groups': groups})
             return True
         except OSError:
-            pass
             return False
 
 
@@ -273,10 +306,9 @@ async def mutate_device_groups(
     """
     action = str(req.get('action') or '').strip()
     if action not in {'create', 'update', 'delete', 'reorder', 'assign'}:
-        return error_response(
+        return ApiError.malformed_request(
             'action 必须是 create/update/delete/reorder/assign',
-            status_code=400,
-        )
+        ).to_response()
 
     username = current_username_for_request(request)
     # 串行执行完整读改写事务，避免并发覆盖。
@@ -302,7 +334,7 @@ def _mutate_device_groups_locked(
     if action == 'create':
         name = str(req.get('name') or '').strip()
         if not name:
-            return error_response('分组名称不能为空', status_code=400)
+            return ApiError.malformed_request('分组名称不能为空').to_response()
         group_id = _gen_group_id(groups)
         device_ids = _coerce_device_ids(req.get('device_ids'))
         groups.append(
@@ -319,7 +351,7 @@ def _mutate_device_groups_locked(
     elif action == 'update':
         group = _find_group(groups, req.get('id'))
         if not group:
-            return error_response('分组不存在', status_code=404)
+            return ApiError.not_found('分组不存在').to_response()
         invalid = _update_group(groups, group, req)
         if invalid:
             return invalid
@@ -327,11 +359,12 @@ def _mutate_device_groups_locked(
         group_id = str(req.get('id') or '').strip()
         groups = [group for group in groups if group['id'] != group_id]
     elif action == 'reorder':
-        group_ids = [
-            item.strip()
-            for item in (req.get('ids') or [])
-            if isinstance(item, str)
-        ]
+        raw_ids = req.get('ids')
+        if not isinstance(raw_ids, list):
+            return ApiError.malformed_request('ids 必须是数组').to_response()
+        group_ids = list(dict.fromkeys(
+            item.strip() for item in raw_ids if isinstance(item, str) and item.strip()
+        ))
         by_id = {group['id']: group for group in groups}
         groups = [by_id[item] for item in group_ids if item in by_id] + [
             group for group in groups if group['id'] not in group_ids
@@ -354,7 +387,7 @@ def _update_group(
     if 'name' in request:
         name = str(request.get('name') or '').strip()
         if not name:
-            return error_response('分组名称不能为空', status_code=400)
+            return ApiError.malformed_request('分组名称不能为空').to_response()
         group['name'] = name
     if 'color' in request:
         color = str(request.get('color') or '').strip()
@@ -371,7 +404,7 @@ def _update_group(
 def _assign_devices(groups: list[dict[str, Any]], request: dict[str, Any]):
     group = _find_group(groups, request.get('id'))
     if not group:
-        return error_response('分组不存在', status_code=404)
+        return ApiError.not_found('分组不存在').to_response()
     mode = str(request.get('mode') or 'set').strip()
     incoming = _coerce_device_ids(request.get('device_ids'))
     incoming_set = set(incoming)
@@ -392,7 +425,7 @@ def _assign_devices(groups: list[dict[str, Any]], request: dict[str, Any]):
         ]
         return None
     else:
-        return error_response('mode 必须是 set/add/remove', status_code=400)
+        return ApiError.malformed_request('mode 必须是 set/add/remove').to_response()
     enforce_exclusive_device_group(groups, group['id'], exclusive_ids)
     return None
 

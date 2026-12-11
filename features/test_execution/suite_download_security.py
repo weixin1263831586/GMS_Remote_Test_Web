@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from urllib.parse import urlparse
 
 from foundation.outbound import ResolvedOutboundTarget, resolve_outbound_target
+from foundation.runtime_env import env_get
 
 
 def validate_suite_download_url(url: str) -> str:
@@ -23,7 +23,7 @@ def validate_suite_download_url(url: str) -> str:
 def allowed_suite_download_hosts() -> set[str]:
     return {
         item.strip().lower().rstrip(".")
-        for item in os.getenv("GMS_SUITE_DOWNLOAD_ALLOWED_HOSTS", "").split(",")
+        for item in env_get("GMS_SUITE_DOWNLOAD_ALLOWED_HOSTS", "").split(",")
         if item.strip()
     }
 

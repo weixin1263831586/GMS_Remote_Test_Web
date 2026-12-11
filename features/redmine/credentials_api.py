@@ -8,7 +8,6 @@ human-only 保存（agent token 不得写凭据，写入记
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
 
 from features.redmine import api as redmine_api
 from features.redmine.api import (
@@ -16,6 +15,7 @@ from features.redmine.api import (
     get_redmine_config_for_request,
 )
 from foundation.error_model import ApiError
+from foundation.responses import error_response
 
 
 router = APIRouter(prefix="/api/redmine-agent")
@@ -53,20 +53,15 @@ async def save_credentials(request: Request):
         if isinstance(detail, dict) and detail.get("agent_forbidden"):
             # 依赖层只报“被拒”；这里补上自助修复路径：
             # agent 与 enroll 账号共享 owner 存储，人在 Web UI 配置即可。
-            return JSONResponse(
+            return error_response(
+                "凭据写入只允许人工会话（Agent token 被拒绝）。请由 enroll 该 agent 的账号"
+                "在 Web UI『设置』页配置 Redmine 凭据；agent 与该账号共享 owner 存储，"
+                "配置后即可读取。可用 gms-rt-redmine-credentials-status 验证。",
                 status_code=403,
-                content={
-                    "success": False,
-                    "error": (
-                        "凭据写入只允许人工会话（Agent token 被拒绝）。请由 enroll 该 agent 的账号"
-                        "在 Web UI『设置』页配置 Redmine 凭据；agent 与该账号共享 owner 存储，"
-                        "配置后即可读取。可用 gms-rt-redmine-credentials-status 验证。"
-                    ),
-                    "detail": {
-                        "message": "Redmine credentials are managed by human sessions only",
-                        "agent_forbidden": True,
-                        "remediation": "configure credentials via the Web UI settings page of the enrolling account",
-                    },
+                detail={
+                    "message": "Redmine credentials are managed by human sessions only",
+                    "agent_forbidden": True,
+                    "remediation": "configure credentials via the Web UI settings page of the enrolling account",
                 },
             )
         raise
@@ -75,7 +70,7 @@ async def save_credentials(request: Request):
     password = str(body.get("password") or "")
     api_key = str(body.get("api_key") or "").strip()
     if not (username and password) and not api_key:
-        return JSONResponse(status_code=400, content={"success": False, "error": "需要用户名/密码或 API Key"})
+        return error_response("需要用户名/密码或 API Key", status_code=400)
     manager = get_redmine_config_for_request(request)
     if username and password and not manager.save_redmine_credentials(username, password):
         return ApiError.dependency_unavailable("保存凭据失败").to_response()

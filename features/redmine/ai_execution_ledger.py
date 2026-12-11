@@ -50,9 +50,12 @@ import logging
 import threading
 import uuid
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from foundation.database import connect_sqlite
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
+from foundation.task_mirror import ensure_task_outbox, flush_task_outbox, require_task_identity, stage_task_mirror
 from foundation.tasks import renew_lease_until_lost
 from foundation.timestamps import (
     elapsed_seconds,
@@ -74,6 +77,27 @@ STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"
 STATUS_UNKNOWN = "unknown"
 
+# The receipt row stays the domain record. The same vocabulary is projected
+# into the shared registry only after this database transaction commits.
+AI_EXECUTION = register_task_kind(TaskKindContract(
+    kind="ai_execution",
+    scope=TaskScope.ACCOUNT,
+    transitions={
+        "pending": {"received", "completed", "failed", "unknown"},
+        "received": {"completed", "failed", "unknown"},
+    },
+    phases={
+        "pending": TaskPhase.QUEUED,
+        "received": TaskPhase.RUNNING,
+        "completed": TaskPhase.SUCCEEDED,
+        "failed": TaskPhase.FAILED,
+        "unknown": TaskPhase.FAILED,
+    },
+    terminal=frozenset({"completed", "failed", "unknown"}),
+    resumable=frozenset({"pending", "received"}),
+    cancellable=frozenset({"pending", "received"}),
+))
+
 _ACTIVE_STATUSES = (STATUS_PENDING, STATUS_RECEIVED)
 
 _SCHEMA = (
@@ -81,6 +105,7 @@ _SCHEMA = (
     " receipt_id TEXT PRIMARY KEY,"
     " logical_key TEXT NOT NULL,"
     " owner_id TEXT NOT NULL,"
+    " actor_id TEXT NOT NULL DEFAULT '',"
     " purpose TEXT NOT NULL,"
     " subject TEXT NOT NULL DEFAULT '',"
     " issue_id INTEGER NOT NULL DEFAULT 0,"
@@ -178,6 +203,7 @@ class AIExecutionLedger:
         self,
         *,
         owner_id: str,
+        actor_id: str,
         purpose: str,
         issue_id: int,
         subject: str = "",
@@ -192,6 +218,7 @@ class AIExecutionLedger:
         返回的 dict 含 ``duplicate`` 布尔位：True 时调用方**不得**再次
         发送 AI 请求（防重复发送），并应把 ``receipt_id`` 记入日志。
         """
+        owner_id, actor_id = require_task_identity("ai_execution", owner_id=owner_id, actor_id=actor_id)
         digest = input_digest(input_hash)
         key = logical_key(
             owner_id=owner_id,
@@ -204,63 +231,80 @@ class AIExecutionLedger:
             model=model,
         )
         now = utc_iso()
-        with self._lock, self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            for statement in _SCHEMA:
-                conn.execute(statement)
-            active = conn.execute(
-                "SELECT * FROM redmine_ai_execution_receipts "
-                "WHERE owner_id=? AND logical_key=? AND status IN (?, ?) "
-                "ORDER BY instant_key(created_at) DESC LIMIT 1",
-                (owner_id, key, STATUS_PENDING, STATUS_RECEIVED),
-            ).fetchone()
-            if active is not None:
-                row = dict(active)
-                if _lease_expired(row, now):
-                    # 租约过期：持有进程已死。置 unknown（不确定态）并
-                    # 继续新建，绝不复用僵尸 receipt。
-                    self._transition(
-                        conn, str(row["receipt_id"]), STATUS_UNKNOWN,
-                        error=f"lease expired after {RECEIPT_LEASE_SECONDS}s",
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                for statement in _SCHEMA:
+                    conn.execute(statement)
+                if "actor_id" not in {
+                    row[1] for row in conn.execute(
+                        "PRAGMA table_info(redmine_ai_execution_receipts)"
                     )
-                else:
-                    row["duplicate"] = True
-                    return row
-            attempt_row = conn.execute(
-                "SELECT COALESCE(MAX(attempt), 0) AS n FROM redmine_ai_execution_receipts "
-                "WHERE owner_id=? AND logical_key=?",
-                (owner_id, key),
-            ).fetchone()
-            attempt = int(attempt_row["n"]) + 1 if attempt_row is not None else 1
-            receipt_id = "receipt_" + uuid.uuid4().hex
-            conn.execute(
-                "INSERT INTO redmine_ai_execution_receipts "
-                "(receipt_id, logical_key, owner_id, purpose, subject, issue_id, "
-                " provider, model, prompt_version, analyzer_version, input_hash, "
-                " status, attempt, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    receipt_id, key, owner_id, purpose, subject, int(issue_id),
-                    provider, model, prompt_version, analyzer_version, digest,
-                    STATUS_PENDING, attempt, now, now,
-                ),
-            )
-            row = conn.execute(
-                "SELECT * FROM redmine_ai_execution_receipts WHERE receipt_id=?",
-                (receipt_id,),
-            ).fetchone()
-            result = dict(row) if row is not None else {"receipt_id": receipt_id}
-            result["duplicate"] = False
-            return result
+                }:
+                    conn.execute(
+                        "ALTER TABLE redmine_ai_execution_receipts "
+                        "ADD COLUMN actor_id TEXT NOT NULL DEFAULT ''"
+                    )
+                ensure_task_outbox(conn)
+                active = conn.execute(
+                    "SELECT * FROM redmine_ai_execution_receipts "
+                    "WHERE owner_id=? AND logical_key=? AND status IN (?, ?) "
+                    "ORDER BY instant_key(created_at) DESC LIMIT 1",
+                    (owner_id, key, STATUS_PENDING, STATUS_RECEIVED),
+                ).fetchone()
+                if active is not None:
+                    row = dict(active)
+                    if _lease_expired(row, now):
+                        # 租约过期：持有进程已死。置 unknown（不确定态）并
+                        # 继续新建，绝不复用僵尸 receipt。
+                        self._transition(
+                            conn, str(row["receipt_id"]), STATUS_UNKNOWN,
+                            error=f"lease expired after {RECEIPT_LEASE_SECONDS}s",
+                        )
+                    else:
+                        row["duplicate"] = True
+                        return row
+                attempt_row = conn.execute(
+                    "SELECT COALESCE(MAX(attempt), 0) AS n FROM redmine_ai_execution_receipts "
+                    "WHERE owner_id=? AND logical_key=?",
+                    (owner_id, key),
+                ).fetchone()
+                attempt = int(attempt_row["n"]) + 1 if attempt_row is not None else 1
+                receipt_id = "receipt_" + uuid.uuid4().hex
+                conn.execute(
+                    "INSERT INTO redmine_ai_execution_receipts "
+                    "(receipt_id, logical_key, owner_id, actor_id, purpose, subject, issue_id, "
+                    " provider, model, prompt_version, analyzer_version, input_hash, "
+                    " status, attempt, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        receipt_id, key, owner_id, actor_id, purpose, subject, int(issue_id),
+                        provider, model, prompt_version, analyzer_version, digest,
+                        STATUS_PENDING, attempt, now, now,
+                    ),
+                )
+                row = conn.execute(
+                    "SELECT * FROM redmine_ai_execution_receipts WHERE receipt_id=?",
+                    (receipt_id,),
+                ).fetchone()
+                result = dict(row) if row is not None else {"receipt_id": receipt_id}
+                result["duplicate"] = False
+                self._stage_receipt(conn, receipt_id, STATUS_PENDING)
+                return result
+        finally:
+            flush_task_outbox(Path(self.db_path))
 
     def touch(self, receipt_id: str) -> bool:
-        """Refresh only an active receipt; terminal receipts remain immutable."""
+        """Refresh only a live active receipt; a lost lease cannot renew itself."""
+        now = utc_iso()
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if self._live_receipt(conn, receipt_id, now) is None:
+                return False
             cursor = conn.execute(
                 "UPDATE redmine_ai_execution_receipts SET updated_at=? "
                 "WHERE receipt_id=? AND status IN (?, ?)",
-                (utc_iso(), receipt_id, *_ACTIVE_STATUSES),
+                (now, receipt_id, *_ACTIVE_STATUSES),
             )
             return cursor.rowcount == 1
 
@@ -277,17 +321,23 @@ class AIExecutionLedger:
     ) -> None:
         """provider 已接受请求（pending → received）。终态后调用是 no-op 日志。"""
         now = utc_iso()
-        with self._lock, self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            changed = self._transition(
-                conn, receipt_id, STATUS_RECEIVED,
-                session_id=session_id,
-                provider_request_id=provider_request_id,
-                received_at=now,
-                allowed_from=(STATUS_PENDING,),
-            )
-            if not changed:
-                logger.info("receipt %s cannot move to received (terminal or missing)", receipt_id)
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if self._live_receipt(conn, receipt_id, now) is None:
+                    logger.info("receipt %s lost its lease; received write refused", receipt_id)
+                    return
+                changed = self._transition(
+                    conn, receipt_id, STATUS_RECEIVED,
+                    session_id=session_id,
+                    provider_request_id=provider_request_id,
+                    received_at=now,
+                    allowed_from=(STATUS_PENDING,),
+                )
+                if not changed:
+                    logger.info("receipt %s cannot move to received (terminal or missing)", receipt_id)
+        finally:
+            flush_task_outbox(Path(self.db_path))
 
     def finish(
         self,
@@ -301,19 +351,25 @@ class AIExecutionLedger:
     ) -> None:
         """确定终态（completed / failed）。unknown/completed/failed 不可改写。"""
         now = utc_iso()
-        with self._lock, self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            changed = self._transition(
-                conn, receipt_id,
-                STATUS_COMPLETED if ok else STATUS_FAILED,
-                error=str(error or ""),
-                usage_json=json.dumps(usage or {}, ensure_ascii=False, sort_keys=True),
-                latency_ms=int(latency_ms) if latency_ms is not None else None,
-                session_id=session_id,
-                finished_at=now,
-            )
-            if not changed:
-                logger.info("receipt %s already terminal; keeping first outcome", receipt_id)
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if self._live_receipt(conn, receipt_id, now) is None:
+                    logger.info("receipt %s lost its lease; terminal write refused", receipt_id)
+                    return
+                changed = self._transition(
+                    conn, receipt_id,
+                    STATUS_COMPLETED if ok else STATUS_FAILED,
+                    error=str(error or ""),
+                    usage_json=json.dumps(usage or {}, ensure_ascii=False, sort_keys=True),
+                    latency_ms=int(latency_ms) if latency_ms is not None else None,
+                    session_id=session_id,
+                    finished_at=now,
+                )
+                if not changed:
+                    logger.info("receipt %s already terminal; keeping first outcome", receipt_id)
+        finally:
+            flush_task_outbox(Path(self.db_path))
 
     def fail_early(self, receipt_id: str, *, error: str) -> None:
         """AI 请求发出前的确定性失败（pending → failed）。
@@ -324,32 +380,44 @@ class AIExecutionLedger:
         （``mark_received`` 之后），异常路径必须走 ``mark_unknown``。
         """
         now = utc_iso()
-        with self._lock, self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            changed = self._transition(
-                conn, receipt_id, STATUS_FAILED,
-                error=str(error or "")[:1000],
-                finished_at=now,
-                allowed_from=(STATUS_PENDING,),
-            )
-            if not changed:
-                logger.info(
-                    "receipt %s cannot fail_early (already submitted or terminal)",
-                    receipt_id,
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if self._live_receipt(conn, receipt_id, now) is None:
+                    logger.info("receipt %s lost its lease; early failure refused", receipt_id)
+                    return
+                changed = self._transition(
+                    conn, receipt_id, STATUS_FAILED,
+                    error=str(error or "")[:1000],
+                    finished_at=now,
+                    allowed_from=(STATUS_PENDING,),
                 )
+                if not changed:
+                    logger.info(
+                        "receipt %s cannot fail_early (already submitted or terminal)",
+                        receipt_id,
+                    )
+        finally:
+            flush_task_outbox(Path(self.db_path))
 
     def mark_unknown(self, receipt_id: str, *, reason: str) -> None:
         """调用结果不确定（崩溃/取消/断电）时的终态。不可改写为其他终态。"""
         now = utc_iso()
-        with self._lock, self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            changed = self._transition(
-                conn, receipt_id, STATUS_UNKNOWN,
-                error=str(reason or "")[:1000],
-                finished_at=now,
-            )
-            if not changed:
-                logger.info("receipt %s already terminal; unknown not applied", receipt_id)
+        try:
+            with self._lock, self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if self._live_receipt(conn, receipt_id, now) is None:
+                    logger.info("receipt %s lost its lease; unknown write refused", receipt_id)
+                    return
+                changed = self._transition(
+                    conn, receipt_id, STATUS_UNKNOWN,
+                    error=str(reason or "")[:1000],
+                    finished_at=now,
+                )
+                if not changed:
+                    logger.info("receipt %s already terminal; unknown not applied", receipt_id)
+        finally:
+            flush_task_outbox(Path(self.db_path))
 
     def get(self, receipt_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
@@ -374,6 +442,19 @@ class AIExecutionLedger:
             "unknown": by_status.get(STATUS_UNKNOWN, 0),
         }
 
+    def _live_receipt(self, conn: Any, receipt_id: str, now: str) -> dict[str, Any] | None:
+        """Active receipt whose lease has not expired. Terminal and lost rows are absent."""
+        row = conn.execute(
+            "SELECT * FROM redmine_ai_execution_receipts WHERE receipt_id=?",
+            (receipt_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        payload = dict(row)
+        if payload.get("status") not in _ACTIVE_STATUSES or _lease_expired(payload, now):
+            return None
+        return payload
+
     def _transition(
         self,
         conn: Any,
@@ -396,4 +477,22 @@ class AIExecutionLedger:
             f"WHERE receipt_id=? AND status IN ({', '.join('?' * len(allowed_from))})",
             [*columns.values(), receipt_id, *allowed_from],
         )
-        return cursor.rowcount == 1
+        changed = cursor.rowcount == 1
+        if changed:
+            self._stage_receipt(conn, receipt_id, to_status)
+        return changed
+
+    def _stage_receipt(self, conn: Any, receipt_id: str, status: str) -> None:
+        ensure_task_outbox(conn)
+        row = conn.execute(
+            "SELECT owner_id, actor_id FROM redmine_ai_execution_receipts WHERE receipt_id=?",
+            (receipt_id,),
+        ).fetchone()
+        # Creation records the requesting Actor, so every stored receipt can be
+        # projected under the identity it recorded.
+        stage_task_mirror(
+            conn, "ai_execution", receipt_id,
+            owner_id=str(row["owner_id"] if row is not None else "").strip(),
+            actor_id=str(row["actor_id"] if row is not None else "").strip(),
+            status=status,
+        )

@@ -441,3 +441,99 @@ def test_wal_status_reads_during_independent_source_write(tmp_path, monkeypatch)
             assert service.get_run(run_id)['sources'][0]['state'] == 'running'
     finally:
         release_sources(descriptors)
+
+
+def test_lost_scan_cannot_publish_catalog_or_ready_source(tmp_path):
+    """A run that has left ``running`` must not commit a newer catalog."""
+    path = tmp_path / 'gms_update.sqlite3'
+    kept = 'android-cts-kept.zip'
+    first, _ = scan(path, {CTS: (200, cts(kept))}, ['cts_downloads'])
+    assert first['state'] == 'completed', first
+
+    class InterruptDuringFetch(Session):
+        def get(self, url, **kwargs):
+            with closing(connect(path)) as conn:
+                run_id = conn.execute(
+                    "SELECT id FROM gms_update_scan_runs WHERE state='running'"
+                ).fetchone()[0]
+                with conn:
+                    scanner.interrupt_run(conn, run_id, 'stopped')
+            return super().get(url, **kwargs)
+
+    result = scanner.run_scan(
+        path, 'full', ['cts_downloads'],
+        session_factory=lambda _args: InterruptDuringFetch({CTS: (200, cts('android-cts-new.zip'))}),
+    )
+    assert result['state'] == 'interrupted'
+    with closing(connect(path)) as conn:
+        names = {row[0] for row in conn.execute('SELECT file_name FROM gms_update_artifacts')}
+        source_states = {
+            row[0] for row in conn.execute(
+                "SELECT state FROM gms_update_source_results WHERE run_id!=?",
+                (conn.execute(
+                    "SELECT id FROM gms_update_scan_runs WHERE state='completed'"
+                ).fetchone()[0],),
+            )
+        }
+        projected = [
+            row[0] for row in conn.execute(
+                """SELECT status FROM task_status_outbox
+                   WHERE kind='gms_update_scan' AND task_id!=?
+                   ORDER BY seq""",
+                (str(conn.execute(
+                    "SELECT id FROM gms_update_scan_runs WHERE state='completed'"
+                ).fetchone()[0]),),
+            )
+        ]
+    assert names == {kept}
+    assert source_states == {'interrupted'}
+    assert projected[-1] == 'interrupted'
+    assert 'completed' not in projected
+
+
+def test_scan_finish_does_not_overwrite_an_interrupted_run(tmp_path):
+    path = tmp_path / 'gms_update.sqlite3'
+    source = next(item for item in SOURCES if item.key == 'cts_downloads')
+    seen = {}
+
+    class InterruptOnEnter:
+        def __enter__(self):
+            with closing(connect(path)) as conn:
+                run_id = conn.execute('SELECT id FROM gms_update_scan_runs').fetchone()[0]
+                seen['id'] = run_id
+                with conn:
+                    scanner.interrupt_run(conn, run_id, 'stopped')
+            return Session({source.url: (200, cts())})
+
+        def __exit__(self, *_args):
+            return False
+
+    result = scanner.run_scan(path, 'full', ['cts_downloads'], session_factory=lambda _args: InterruptOnEnter())
+    assert result['state'] == 'interrupted'
+    with closing(connect(path)) as conn:
+        state = conn.execute(
+            'SELECT state FROM gms_update_scan_runs WHERE id=?', (seen['id'],),
+        ).fetchone()[0]
+    assert state == 'interrupted'
+
+
+def test_failed_process_does_not_rewrite_a_completed_scan(tmp_path, monkeypatch):
+    from foundation.command_result import CommandResult
+
+    path = tmp_path / 'gms_update.sqlite3'
+    monkeypatch.setattr(service, 'DB_PATH', path)
+    source = next(item for item in SOURCES if item.key == 'cts_downloads')
+    with closing(connect(path)) as conn:
+        run_id = scanner.begin_run(conn, 'full', [source], 'manual')
+        conn.execute(
+            "UPDATE gms_update_scan_runs SET state='completed',success=1 WHERE id=?",
+            (run_id,),
+        )
+        conn.commit()
+    monkeypatch.setattr(
+        service, 'run_local_command',
+        lambda *_args, **_kwargs: CommandResult(code=1, stderr='scanner exited'),
+    )
+    with pytest.raises(RuntimeError, match='批次状态不一致'):
+        service.execute_reserved('full', ['cts_downloads'], descriptors={source.key: 1}, run_id=run_id)
+    assert service.get_run(run_id)['state'] == 'completed'

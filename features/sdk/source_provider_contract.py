@@ -29,13 +29,13 @@ import hmac
 import html as html_module
 import json
 import logging
-import os
 import re
 import subprocess
 from dataclasses import dataclass
 from typing import Any
 
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 
 
 logger = logging.getLogger(__name__)
@@ -135,7 +135,7 @@ def _codesearch_token(item: dict[str, Any]) -> str:
             raise SourceProviderError(
                 f"source '{item.get('source_id')}' 的 token_env 非法", status_code=422
             )
-        return os.environ.get(token_env, "").strip()
+        return str(env_get(token_env, "") or "").strip()
     return str(item.get("token") or "").strip()
 
 
@@ -148,7 +148,7 @@ def _ssh_password(item: dict[str, Any]) -> str:
                 f"source '{item.get('source_id')}' 的 ssh_password_env 非法",
                 status_code=422,
             )
-        return os.environ.get(password_env, "").strip()
+        return str(env_get(password_env, "") or "").strip()
     return str(item.get("ssh_password") or "").strip()
 
 

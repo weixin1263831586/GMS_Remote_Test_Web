@@ -69,9 +69,15 @@ class ApkImportApiTests(unittest.TestCase):
 
         # 构造一个 ready 的 APK artifact。
         from features.redmine.evidence.store import owner_evidence_store
+        from foundation import task_mirror
+        from foundation.task_registry import TaskRegistry
 
+        self._previous_registry = task_mirror._registry
+        task_mirror._registry = TaskRegistry(self.root / "task-registry.sqlite3")
         store = owner_evidence_store("owner-a")
-        snapshot = store.create_snapshot(issue_id=648526, download_policy="all")
+        snapshot = store.create_snapshot(
+            issue_id=648526, download_policy="all", actor_id="owner-a",
+        )
         store.update_snapshot(
             snapshot["snapshot_id"],
             status="ready",
@@ -128,6 +134,9 @@ class ApkImportApiTests(unittest.TestCase):
         self.client = TestClient(app)
 
     def tearDown(self):
+        from foundation import task_mirror
+
+        task_mirror._registry = self._previous_registry
         self.client.close()
         self.users_patch.stop()
         import features.redmine.evidence.store as evidence_store
@@ -155,6 +164,21 @@ class ApkImportApiTests(unittest.TestCase):
                     "output_dir": str(task_dir / "jadx_output"),
                 }
             )
+
+    def test_import_rejects_a_copy_that_does_not_match_the_recorded_digest(self):
+        from features.redmine.evidence.store import owner_evidence_store
+
+        owner_evidence_store("owner-a").update_artifact(self.artifact_id, sha256="b" * 64)
+        response = self.client.post(
+            f"/api/redmine-agent/artifacts/{self.artifact_id}/apk-analysis",
+            headers={"x-test-owner": "owner-a"},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.apk_runtime.global_state.apk_analysis_tasks, {})
+        copied = [
+            path for path in Path(self.apk_runtime.apk_upload_dir).iterdir() if path.is_dir()
+        ]
+        self.assertEqual(copied, [])
 
     def test_import_creates_task_with_source_ref(self):
         response = self.client.post(
@@ -186,7 +210,7 @@ class ApkImportApiTests(unittest.TestCase):
         apk_dir.mkdir(parents=True, exist_ok=True)
         apk_file = apk_dir / "test_app.apk"
         _tiny_apk(apk_file)
-        create_apk_task(task_id, str(apk_file), "test_app.apk", "owner-a")
+        create_apk_task(task_id, str(apk_file), "test_app.apk", "owner-a", actor_id="owner-a")
         self._complete_task(task_id)
 
         search = self.client.get(
@@ -220,7 +244,7 @@ class ApkImportApiTests(unittest.TestCase):
         apk_dir.mkdir(parents=True, exist_ok=True)
         apk_file = apk_dir / "test_app.apk"
         _tiny_apk(apk_file)
-        create_apk_task(task_id, str(apk_file), "test_app.apk", "owner-a")
+        create_apk_task(task_id, str(apk_file), "test_app.apk", "owner-a", actor_id="owner-a")
         self._complete_task(task_id)
 
         read = self.client.get(
@@ -238,7 +262,7 @@ class ApkImportApiTests(unittest.TestCase):
         apk_dir.mkdir(parents=True, exist_ok=True)
         apk_file = apk_dir / "test_app.apk"
         _tiny_apk(apk_file)
-        create_apk_task(task_id, str(apk_file), "test_app.apk", "owner-a")
+        create_apk_task(task_id, str(apk_file), "test_app.apk", "owner-a", actor_id="owner-a")
         self._complete_task(task_id)
 
         read = self.client.get(

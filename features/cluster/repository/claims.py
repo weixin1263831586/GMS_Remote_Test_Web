@@ -5,7 +5,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from foundation.task_lifecycle import validate_transition
 from foundation.timestamps import utc_iso
+
+
+# Force-release cancels only a command the device-command contract already
+# allows to reach cancelled. The SQL predicate uses the same set.
+_FORCE_CANCEL_FROM = ("queued", "delivered", "accepted", "running")
 
 
 class ClusterClaimRepositoryMixin:
@@ -47,15 +53,24 @@ class ClusterClaimRepositoryMixin:
             now = utc_iso()
             payload.update(aoa_control_action="cancel",
                            aoa_control_revision=int(payload.get("aoa_control_revision") or 0) + 1)
+            for status in _FORCE_CANCEL_FROM:
+                if not validate_transition("device_command", status, "cancelled"):
+                    raise ValueError(f"invalid device command transition: {status} -> cancelled")
             with self._lock, self.connect() as conn:
-                conn.execute(
-                    """UPDATE cluster_commands SET status='cancelled',payload_json=?,result_json=?,
+                changed = conn.execute(
+                    f"""UPDATE cluster_commands SET status='cancelled',payload_json=?,result_json=?,
                        error=?,updated_at=?,acknowledged_at=? WHERE id=? AND status IN
-                       ('queued','delivered','accepted','running')""",
+                       ({",".join("?" for _ in _FORCE_CANCEL_FROM)})
+                       AND delivered_at='' AND acknowledged_at=''""",
                     (json.dumps(payload, separators=(",", ":")),
                      json.dumps({"success": False, "forced_release": True, "reconcile_required": True}),
-                     "管理员强制终止 AOA 回放；请核对设备当前页面后再操作", now, now, command["id"]),
-                )
+                     "管理员强制终止 AOA 回放；请核对设备当前页面后再操作", now, now, command["id"],
+                     *_FORCE_CANCEL_FROM),
+                ).rowcount
+                if changed != 1:
+                    return False, "原操作状态已变化，请刷新后重试"
+                self._stage_command_status_conn(conn, command["id"], "cancelled")
+            self.flush_task_status_events()
         released = self.claims.release_operation_if_current(
             device_key, claim["id"], claim["generation"], source)
         if not released:

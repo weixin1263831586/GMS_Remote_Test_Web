@@ -10,7 +10,7 @@ import threading
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 
 from features.auth import require_authenticated_user
 from features.email import send_email
@@ -45,6 +45,7 @@ from features.users import owner_id_from_request
 from foundation.cache import TTLCache
 from foundation.config import settings
 from foundation.error_model import record_internal_error
+from foundation.responses import error_response
 from foundation.secrets import encrypt_secret
 
 
@@ -313,7 +314,7 @@ async def get_run(run_id: str, request: Request):
     service = get_redmine_service_for_request(request)
     run = service.repository.get_run(run_id)
     if not run:
-        return JSONResponse(status_code=404, content={"success": False, "error": "run not found"})
+        return error_response("run not found", status_code=404)
     return {"success": True, "data": {"run": run, "issues": service.repository.list_run_issues(run_id)}}
 
 
@@ -428,7 +429,7 @@ async def get_issue(issue_id: int, request: Request):
     service = get_redmine_service_for_request(request)
     issue = service.repository.get_issue(issue_id)
     if not issue:
-        return JSONResponse(status_code=404, content={"success": False, "error": "issue not found"})
+        return error_response("issue not found", status_code=404)
     enriched = _enrich_issue_for_display(service, issue, base_url=_get_redmine_base_url(request))
     return {"success": True, "data": enriched}
 
@@ -438,7 +439,7 @@ async def get_issue_document(issue_id: int, request: Request):
     service = get_redmine_service_for_request(request)
     issue = service.repository.get_issue(issue_id)
     if not issue:
-        return JSONResponse({"success": False, "error": "issue not found"}, status_code=404)
+        return error_response("issue not found", status_code=404)
     enriched = _enrich_issue_for_display(service, issue, base_url=_get_redmine_base_url(request))
     return {"success": True, "doc_content": enriched.get("doc_content") or ""}
 
@@ -480,7 +481,7 @@ async def download_issue_attachment(issue_id: int, attachment_id: int, request: 
             os.remove(tmp_name)
         except OSError:
             pass
-        return JSONResponse(status_code=502, content={"success": False, "error": message})
+        return error_response(message, status_code=502)
     finally:
         await client.close()
 
@@ -682,9 +683,9 @@ async def create_dashboard_profile(request: Request):
     try:
         dashboard_cfg = add_department_profile(manager.get_redmine_dashboard_config(), name, profile_id)
     except ValueError as exc:
-        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+        return error_response(str(exc), status_code=400)
     if not manager.save_redmine_dashboard_config(denormalize_redmine_dashboard_config(dashboard_cfg)):
-        return JSONResponse(status_code=503, content={"success": False, "error": "failed to save dashboard profile"})
+        return error_response("failed to save dashboard profile", status_code=503)
     _clear_stats_caches()
     return {"success": True, "data": {
         "dashboard": _public_dashboard_config(dashboard_cfg),
@@ -702,9 +703,9 @@ async def create_project_profile(request: Request):
     try:
         dashboard_cfg = add_project_profile(manager.get_redmine_dashboard_config(), name, project_id, profile_id)
     except ValueError as exc:
-        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+        return error_response(str(exc), status_code=400)
     if not manager.save_redmine_dashboard_config(denormalize_redmine_dashboard_config(dashboard_cfg)):
-        return JSONResponse(status_code=503, content={"success": False, "error": "failed to save project profile"})
+        return error_response("failed to save project profile", status_code=503)
     _clear_stats_caches()
     return {"success": True, "data": {
         "dashboard": _public_dashboard_config(dashboard_cfg),
@@ -726,28 +727,28 @@ def _effective_stale_days(request: Request) -> int:
 async def send_department_reminder_email(request: Request):
     user = require_authenticated_user(request)
     if not user.has_permission("email.send"):
-        return JSONResponse(
+        return error_response(
+            "没有发送邮件的权限 (email.send)",
             status_code=403,
-            content={"success": False, "error": "没有发送邮件的权限 (email.send)"},
         )
     body = await request.json()
     user_id = str(body.get("user_id") or "").strip()
     issue_ids = [str(item or "").strip() for item in body.get("issue_ids") or [] if str(item or "").strip()]
     if not user_id:
-        return JSONResponse(status_code=400, content={"success": False, "error": "user_id is required"})
+        return error_response("user_id is required", status_code=400)
     if not issue_ids:
-        return JSONResponse(status_code=400, content={"success": False, "error": "issue_ids are required"})
+        return error_response("issue_ids are required", status_code=400)
     user = next((item for item in _load_user_map_for_request(request) if str(item.get("id") or "").strip() == user_id), None)
     if not user:
-        return JSONResponse(status_code=404, content={"success": False, "error": "user not found"})
+        return error_response("user not found", status_code=404)
     to_addr = str(user.get("email") or "").strip()
     if not to_addr:
-        return JSONResponse(status_code=400, content={"success": False, "error": "user email is not configured"})
+        return error_response("user email is not configured", status_code=400)
 
     try:
         stale_days = int(body.get("stale_days") or _effective_stale_days(request) or 3)
     except (TypeError, ValueError):
-        return JSONResponse(status_code=400, content={"success": False, "error": "stale_days 必须是整数"})
+        return error_response("stale_days 必须是整数", status_code=400)
     stale_days = max(1, min(30, stale_days))
     base_url = _get_redmine_base_url(request)
     issues = [{"issue_id": issue_id} for issue_id in issue_ids]
@@ -768,9 +769,9 @@ async def send_department_reminder_email(request: Request):
         message = record_internal_error(
             logger, "发送提醒邮件", "_send_reminder_email failed"
         )
-        return JSONResponse(status_code=500, content={"success": False, "error": message})
+        return error_response(message, status_code=500)
     if not result.get("sent"):
-        return JSONResponse(status_code=503, content={"success": False, "error": result.get("error", "邮件发送失败"), "data": result})
+        return error_response(result.get("error", "邮件发送失败"), status_code=503, data=result)
     return {"success": True, "data": {"to": to_addr, "subject": subject, "body": body_text, **result}}
 
 
@@ -793,7 +794,7 @@ async def get_latest_report(request: Request):
     service = get_redmine_service_for_request(request)
     run = service.repository.get_latest_run()
     if not run:
-        return JSONResponse(status_code=404, content={"success": False, "error": "no completed runs"})
+        return error_response("no completed runs", status_code=404)
     return {"success": True, "data": {"run": run, "issues": service.repository.list_run_issues(run.get("run_id", ""))}}
 
 
@@ -849,7 +850,7 @@ async def update_stats_config(request: Request):
         if "freshness_days" in body:
             new_freshness = max(1, min(3650, int(body["freshness_days"])))
     except (TypeError, ValueError, OverflowError):
-        return JSONResponse(status_code=400, content={"success": False, "error": "统计配置包含非法数字"})
+        return error_response("统计配置包含非法数字", status_code=400)
     if new_freshness is not None:
         if stats.get("freshness_days") != new_freshness:
             freshness_changed = True
@@ -874,11 +875,11 @@ async def update_stats_config(request: Request):
     if "base_url" in body:
         try:
             if not manager.save_redmine_base_url(str(body.get("base_url") or "")):
-                return JSONResponse(status_code=503, content={"success": False, "error": "保存 Redmine 地址失败"})
+                return error_response("保存 Redmine 地址失败", status_code=503)
         except ValueError as exc:
-            return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+            return error_response(str(exc), status_code=400)
     if not manager.save_redmine_stats_config(stats):
-        return JSONResponse(status_code=503, content={"success": False, "error": "failed to save stats config"})
+        return error_response("failed to save stats config", status_code=503)
     _clear_stats_caches()
     if freshness_changed:
         # 数据新鲜度边界变化后重建缓存分桶。
@@ -900,7 +901,7 @@ async def update_email_config(request: Request):
         try:
             email["smtp_port"] = int(body["smtp_port"] or 465)
         except (TypeError, ValueError):
-            return JSONResponse(status_code=400, content={"success": False, "error": "smtp_port 必须是整数"})
+            return error_response("smtp_port 必须是整数", status_code=400)
     if "from_addr" in body:
         email["from_addr"] = str(body["from_addr"] or "").strip()
     if "username" in body:
@@ -923,7 +924,7 @@ async def update_email_config(request: Request):
         email.pop("use_ssl", None)
     dashboard["email"] = email
     if not manager.save_redmine_dashboard_config(dashboard):
-        return JSONResponse(status_code=503, content={"success": False, "error": "failed to save email config"})
+        return error_response("failed to save email config", status_code=503)
     public_email = {
         key: value
         for key, value in email.items()

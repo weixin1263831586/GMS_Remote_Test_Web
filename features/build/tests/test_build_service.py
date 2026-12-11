@@ -527,16 +527,25 @@ __GMS_LUNCH_END__
     assert backend.calls == 2
 
 
+
+def make_job(store, job: dict) -> dict:
+    """Create a build job under the identity every stored job now carries."""
+    return store.create_job({"owner": "owner-a", "actor_id": "actor-a", **job})
+
+
 def test_delete_build_history_only_allows_terminal_jobs(tmp_path: Path):
     store = BuildStore(tmp_path / "build.sqlite3")
     config_path = tmp_path / "build_servers.json"
     config_path.write_text('{"servers": [], "templates": []}', encoding="utf-8")
     service = BuildService(store=store, config_path=config_path)
     base = {column: "" for column in JOB_COLUMNS}
-    base.update({"id": "done", "server_id": "s", "template_id": "t", "status": "completed"})
-    store.create_job(base)
+    base.update({
+        "id": "done", "server_id": "s", "template_id": "t", "status": "completed",
+        "owner": "owner-a", "actor_id": "actor-a",
+    })
+    make_job(store, base)
     running = dict(base, id="running", status="running")
-    store.create_job(running)
+    make_job(store, running)
 
     service.delete_job("done")
     assert store.get_job("done") is None
@@ -581,7 +590,7 @@ def test_build_job_list_applies_owner_filter_before_limit(tmp_path):
         ("owner-b", "running"), ("owner-b", "failed"),
         ("owner-a", "running"), ("owner-b", "running"),
     )):
-        store.create_job({
+        make_job(store, {
             "id": f"job-{index}", "owner": owner, "status": status,
             "created_at": f"2026-11-17T00:00:{index:02d}Z",
         })
@@ -606,7 +615,7 @@ def test_queue_promotion_isolates_removed_servers_and_counts_running_jobs(tmp_pa
     for index, (job_id, server_id) in enumerate((
         ("removed", "deleted-server"), ("still-queued", "available"), ("running-next", "available"),
     )):
-        store.create_job({"id": job_id, "server_id": server_id, "status": "queued",
+        make_job(store, {"id": job_id, "server_id": server_id, "status": "queued",
                           "created_at": f"2026-11-17T00:00:0{index}Z"})
     calls = []
 
@@ -624,7 +633,7 @@ def test_queue_promotion_isolates_removed_servers_and_counts_running_jobs(tmp_pa
 def test_scheduler_uses_fifo_without_recent_job_limit(tmp_path):
     store = BuildStore(tmp_path / "build.sqlite3")
     for index in range(101):
-        store.create_job({
+        make_job(store, {
             "id": f"queued-{index:03d}", "server_id": "server", "status": "queued",
             "created_at": f"2026-11-17T00:{index // 60:02d}:{index % 60:02d}Z",
         })
@@ -636,12 +645,12 @@ def test_scheduler_uses_fifo_without_recent_job_limit(tmp_path):
 
 def test_capacity_precheck_counts_running_jobs_beyond_history_limit(tmp_path):
     store = BuildStore(tmp_path / "build.sqlite3")
-    store.create_job({
+    make_job(store, {
         "id": "target", "server_id": "target-server", "status": "running",
         "created_at": "2026-11-16T00:00:00Z",
     })
     for index in range(500):
-        store.create_job({
+        make_job(store, {
             "id": f"other-{index}", "server_id": "other-server", "status": "running",
             "created_at": "2026-11-17T00:00:00Z",
         })
@@ -663,14 +672,14 @@ def test_capacity_precheck_counts_running_jobs_beyond_history_limit(tmp_path):
 def test_cancel_queued_job_without_configured_server(tmp_path):
     store = BuildStore(tmp_path / "build.sqlite3")
     service = BuildService(store=store, config_path=tmp_path / "servers.json")
-    store.create_job({"id": "queued", "server_id": "removed", "status": "queued"})
+    make_job(store, {"id": "queued", "server_id": "removed", "status": "queued"})
     assert service.cancel_job("queued")["status"] == "cancelled"
 
 
 def test_claimed_build_without_remote_session_cannot_be_falsely_cancelled(tmp_path):
     store = BuildStore(tmp_path / "build.sqlite3")
     service = BuildService(store=store, config_path=tmp_path / "servers.json")
-    store.create_job({"id": "starting", "status": "running"})
+    make_job(store, {"id": "starting", "status": "running"})
     assert service.poll_job("starting")["status"] == "running"
     with pytest.raises(BuildExecutionError, match="远端会话尚未就绪"):
         service.cancel_job("starting")
@@ -681,7 +690,7 @@ def test_claimed_build_without_remote_session_cannot_be_falsely_cancelled(tmp_pa
 def test_recover_interrupted_build_launch_without_reexecuting_it(tmp_path, monkeypatch, launch_exists):
     store = BuildStore(tmp_path / "build.sqlite3")
     service = BuildService(store=store, config_path=tmp_path / "servers.json")
-    store.create_job({
+    make_job(store, {
         "id": "starting", "server_id": "server", "template_id": "template", "status": "running",
         "started_at": "2026-01-01T00:00:00Z", "remote_workspace": "/build/workspace",
     })
@@ -709,7 +718,7 @@ def test_recover_interrupted_build_launch_without_reexecuting_it(tmp_path, monke
 def test_stale_build_poll_cannot_overwrite_cancelled_state(tmp_path, monkeypatch):
     store = BuildStore(tmp_path / "build.sqlite3")
     service = BuildService(store=store, config_path=tmp_path / "servers.json")
-    store.create_job({
+    make_job(store, {
         "id": "running", "server_id": "server", "template_id": "template",
         "status": "running", "remote_session": "session", "remote_log_path": "/tmp/build.log",
     })
@@ -725,10 +734,46 @@ def test_stale_build_poll_cannot_overwrite_cancelled_state(tmp_path, monkeypatch
     assert store.get_job("running")["status"] == "cancelled"
 
 
+def test_unconfirmed_build_stop_stays_running(tmp_path, monkeypatch):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    make_job(store, {
+        "id": "running", "server_id": "server", "template_id": "template",
+        "status": "running", "remote_session": "session", "remote_log_path": "/tmp/build.log",
+    })
+    monkeypatch.setattr(service, "_get_server", lambda _id: {"id": "server", "backend": "local"})
+    monkeypatch.setattr(service, "_get_template", lambda _id: {})
+    monkeypatch.setattr(service.backends["local"], "cancel", lambda **_: None)
+    monkeypatch.setattr(service.backends["local"], "poll", lambda **_: {"status": "running"})
+    result = service.cancel_job("running")
+    assert result["status"] == "running"
+    assert store.get_job("running")["status"] == "running"
+    assert store.get_job("running")["cancel_requested"]
+
+
+def test_confirmed_build_stop_becomes_cancelled(tmp_path, monkeypatch):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    make_job(store, {
+        "id": "running", "server_id": "server", "template_id": "template",
+        "status": "running", "remote_session": "session", "remote_log_path": "/tmp/build.log",
+    })
+    monkeypatch.setattr(service, "_get_server", lambda _id: {"id": "server", "backend": "local"})
+    monkeypatch.setattr(service, "_get_template", lambda _id: {})
+    monkeypatch.setattr(service.backends["local"], "cancel", lambda **_: None)
+    observed = {"status": "running"}
+    monkeypatch.setattr(service.backends["local"], "poll", lambda **_: observed)
+    assert service.cancel_job("running")["status"] == "running"
+    observed["status"] = "failed"
+    observed["error"] = "build exited with code 130"
+    assert service.poll_job("running")["status"] == "cancelled"
+    assert store.get_job("running")["status"] == "cancelled"
+
+
 def test_build_cancel_preserves_concurrent_completion(tmp_path, monkeypatch):
     store = BuildStore(tmp_path / "build.sqlite3")
     service = BuildService(store=store, config_path=tmp_path / "servers.json")
-    store.create_job({
+    make_job(store, {
         "id": "running", "server_id": "server",
         "status": "running", "remote_session": "session",
     })
@@ -739,3 +784,88 @@ def test_build_cancel_preserves_concurrent_completion(tmp_path, monkeypatch):
 
     monkeypatch.setattr(service.backends["local"], "cancel", cancel)
     assert service.cancel_job("running")["status"] == "completed"
+
+
+def test_build_execution_fence_rejects_stale_generation_updates(tmp_path):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    make_job(store, {
+        "id": "fenced-job", "server_id": "srv-1", "template_id": "tpl-1",
+        "owner": "owner-a", "actor_id": "actor-a", "status": "queued",
+    })
+    claimed = store.claim_queued_job("fenced-job", server_id="srv-1", max_concurrent=1)
+    assert claimed is not None
+    assert claimed["attempt_generation"] == 1
+    assert claimed["execution_token"]
+
+    unchanged = store.update_job(
+        "fenced-job",
+        expected_status="running",
+        expected_generation=0,
+        status="completed",
+    )
+    assert unchanged["status"] == "running"
+
+    wrong_token = store.update_job(
+        "fenced-job",
+        expected_status="running",
+        expected_generation=1,
+        expected_token="wrong-token",
+        status="completed",
+    )
+    assert wrong_token["status"] == "running"
+
+    updated = store.update_job(
+        "fenced-job",
+        expected_status="running",
+        expected_generation=1,
+        expected_token=claimed["execution_token"],
+        status="completed",
+    )
+    assert updated["status"] == "completed"
+
+
+def test_unfenced_status_write_cannot_complete_a_claimed_build_or_project_it(tmp_path):
+    from foundation import task_mirror
+    from foundation.task_registry import TaskRegistry
+
+    store = BuildStore(tmp_path / "build.sqlite3")
+    make_job(store, {
+        "id": "live-job", "server_id": "srv-1", "template_id": "tpl-1",
+        "owner": "owner-a", "actor_id": "actor-a", "status": "queued",
+    })
+    registry = TaskRegistry(tmp_path / "registry.sqlite3")
+    task_mirror.bind_task_registry(registry)
+    try:
+        claimed = store.claim_queued_job("live-job", server_id="srv-1", max_concurrent=1)
+        assert claimed is not None
+        omitted = store.update_job("live-job", status="completed")
+        generation_only = store.update_job(
+            "live-job",
+            expected_status="running",
+            expected_generation=claimed["attempt_generation"],
+            status="failed",
+        )
+        assert omitted["status"] == "running"
+        assert generation_only["status"] == "running"
+        completed = store.update_job(
+            "live-job",
+            expected_status="running",
+            expected_generation=claimed["attempt_generation"],
+            expected_token=claimed["execution_token"],
+            status="completed",
+        )
+        assert completed["status"] == "completed"
+        late = store.update_job(
+            "live-job",
+            expected_status="running",
+            expected_generation=claimed["attempt_generation"],
+            expected_token=claimed["execution_token"],
+            status="failed",
+        )
+        assert late["status"] == "completed"
+        assert store.get_job("live-job")["status"] == "completed"
+        task_mirror.flush_task_outbox(store.db_path)
+        record, = registry.list_tasks(owner_id="owner-a", kind="build_job")
+        assert record.status == "completed"
+    finally:
+        task_mirror.bind_task_registry(None)

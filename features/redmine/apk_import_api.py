@@ -18,15 +18,17 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from features.apk import (
-    persist_apk_task_locked,
+    claim_apk_analysis_locked,
     run_jadx_analysis,
     safe_join,
 )
 from features.apk import runtime as apk_runtime
-from features.auth import require_agent_scope
+from features.auth import principal_actor_id, require_agent_scope
 from features.redmine.evidence.service import EvidenceError
 from features.redmine.evidence.store import owner_evidence_store
 from features.users import owner_id_from_request
+from foundation.files import sha256_file
+from foundation.responses import error_response
 
 
 router = APIRouter(prefix="/api/redmine-agent")
@@ -83,8 +85,9 @@ def _owner(request: Request) -> str:
 
 
 def _error(exc: EvidenceError) -> JSONResponse:
-    return JSONResponse(
-        status_code=exc.status_code, content={"success": False, "error": str(exc)}
+    return error_response(
+        str(exc),
+        status_code=exc.status_code,
     )
 
 
@@ -148,34 +151,38 @@ async def create_apk_analysis_from_artifact(artifact_id: str, request: Request):
     except ValueError as exc:
         return _error(EvidenceError(str(exc), status_code=422))
     os.makedirs(task_dir, exist_ok=True)
-    shutil.copyfile(source_path, target_path)
+    try:
+        shutil.copyfile(source_path, target_path)
+        copied_digest = sha256_file(target_path)
+    except OSError:
+        shutil.rmtree(task_dir, ignore_errors=True)
+        return _error(EvidenceError("APK 副本未能回读", status_code=409))
+    expected_digest = str(artifact.get("sha256") or "").strip().lower()
+    if not expected_digest or copied_digest != expected_digest:
+        shutil.rmtree(task_dir, ignore_errors=True)
+        return _error(EvidenceError("APK 副本与证据摘要不一致", status_code=409))
     snapshot_id = str(artifact.get("snapshot_id") or "")
     try:
-        create_apk_task(task_id, target_path, display_name, owner_id)
+        create_apk_task(task_id, target_path, display_name, owner_id,
+                        actor_id=principal_actor_id(request))
     except ValueError as exc:
         shutil.rmtree(task_dir, ignore_errors=True)
         return _error(EvidenceError(str(exc), status_code=429))
-    # source_ref：让分析结论可追溯到原附件。
-    with apk_runtime.global_state.apk_analysis_tasks_lock:
-        task = apk_runtime.global_state.apk_analysis_tasks.get(task_id)
-        if task is not None:
-            task["source_ref"] = {
-                "kind": "redmine_evidence",
-                "issue_id": _issue_id_for_snapshot(owner_id, snapshot_id),
-                "snapshot_id": snapshot_id,
-                "artifact_id": str(artifact.get("artifact_id")),
-                "attachment_id": str(artifact.get("attachment_id")),
-                "sha256": str(artifact.get("sha256") or ""),
-            }
-            persist_apk_task_locked(task_id)
-
+    # Publish source attribution and claim the generation in one transition.
+    source_ref = {
+        "kind": "redmine_evidence",
+        "issue_id": _issue_id_for_snapshot(owner_id, snapshot_id),
+        "snapshot_id": snapshot_id,
+        "artifact_id": str(artifact.get("artifact_id")),
+        "attachment_id": str(artifact.get("attachment_id")),
+        "sha256": copied_digest,
+    }
     output_dir = safe_join(str(apk_runtime.apk_upload_dir), task_id, "jadx_output")
     with apk_runtime.global_state.apk_analysis_tasks_lock:
-        current = apk_runtime.global_state.apk_analysis_tasks.get(task_id)
-        if current is not None:
-            current.update({"status": "analyzing", "progress": 5, "error": None})
-            persist_apk_task_locked(task_id)
-    background = asyncio.create_task(run_jadx_analysis(task_id, target_path, output_dir))
+        execution = claim_apk_analysis_locked(task_id, output_dir, source_ref=source_ref)
+        if execution is None:
+            return _error(EvidenceError("APK 分析执行权领取失败", status_code=409))
+    background = asyncio.create_task(run_jadx_analysis(task_id, target_path, output_dir, execution=execution))
     apk_runtime.global_state.background_tasks.add(background)
     background.add_done_callback(apk_runtime.global_state.background_tasks.discard)
 
@@ -190,7 +197,7 @@ async def create_apk_analysis_from_artifact(artifact_id: str, request: Request):
                     "issue_id": _issue_id_for_snapshot(owner_id, snapshot_id),
                     "snapshot_id": snapshot_id,
                     "artifact_id": str(artifact.get("artifact_id")),
-                    "sha256": str(artifact.get("sha256") or ""),
+                    "sha256": copied_digest,
                 },
             },
         },

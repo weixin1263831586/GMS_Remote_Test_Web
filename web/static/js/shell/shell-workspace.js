@@ -1,14 +1,7 @@
         // ==================== 多主机工作区 ====================
-        const HOST_WORKSPACE_COUNTS = {single: 1, horizontal: 2, vertical: 2, quad: 4};
         let hostWorkspaceClusterEnabled = false;
         let hostWorkspaceScopeModeInitialized = false;
         const hostWorkspace = {layout: 'single', panes: [], instances: new Map(), paneGenerations: new Map(), maximized: null, renderGeneration: 0, clusterState: null};
-
-        function setHostWorkspaceSurfaceReady(pageName, ready) {
-            document.getElementById(`page-${pageName}`)?.classList.toggle(
-                'host-workspace-ready', Boolean(ready)
-            );
-        }
 
         function snapshotHostClusterState() {
             return {
@@ -29,7 +22,7 @@
 
         function loadHostWorkspaceState() {
             try {
-                const saved = JSON.parse(window.gmsReadPrivateStorage('gms_host_workspace') || '{}');
+                const saved = window.GmsPageRefresh.tabs.readState('gms_host_workspace', {reset: {layout: 'single'}});
                 if (HOST_WORKSPACE_COUNTS[saved.layout]) hostWorkspace.layout = saved.layout;
                 if (Array.isArray(saved.panes)) hostWorkspace.panes = saved.panes.slice(0, 4);
             } catch (error) {
@@ -56,13 +49,20 @@
             }
             const assigned = new Set();
             hostWorkspace.panes = hostWorkspace.panes.slice(0, count).map(pane => {
-                let hostId = pane?.type === 'empty' ? '' : pane?.hostId;
+                // Closing a pane must not immediately assign another available host.
+                if (pane?.type === 'empty') {
+                    return {type: 'empty', hostId: desktopHosts.some(host => host.id === pane.hostId) ? pane.hostId : ''};
+                }
+                let hostId = pane?.hostId;
                 if (!desktopHosts.some(host => host.id === hostId) || assigned.has(hostId)) {
                     hostId = desktopHosts.find(host => !host.offline && !assigned.has(host.id))?.id || '';
                 }
                 if (hostId) assigned.add(hostId);
                 return {type: hostId ? 'desktop' : 'empty', hostId};
             });
+            if (hostWorkspace.maximized !== null && hostWorkspace.maximized >= count) {
+                hostWorkspace.maximized = null;
+            }
         }
 
         function saveHostWorkspaceState() {
@@ -70,10 +70,10 @@
                 hostWorkspace.clusterState = snapshotHostClusterState();
             }
             const stateToSave = hostWorkspace.clusterState || snapshotHostClusterState();
-            window.gmsWritePrivateStorage('gms_host_workspace', JSON.stringify({
+            window.GmsPageRefresh.tabs.writeState('gms_host_workspace', {
                 layout: stateToSave.layout,
                 panes: stateToSave.panes
-            }));
+            });
         }
 
         function ensureHostWorkspaceInitialized() {
@@ -86,25 +86,26 @@
 
         function disposeHostWorkspaceInstance(index) {
             const instance = hostWorkspace.instances.get(index);
+            // Invalidate pending authorization/grant requests even if no frame exists yet.
+            GmsHostWorkspace.invalidatePane(hostWorkspace, index);
             if (!instance) return;
             instance.disposed = true;
-            if (instance.frame) {
-                instance.frame.onload = null;
-                instance.frame.src = 'about:blank';
-                instance.frame.remove();
-            }
+            instance.scope?.dispose();
             hostWorkspace.instances.delete(index);
         }
 
         function disposeAllHostWorkspaceInstances() {
+            hostWorkspace.renderGeneration++;
             Array.from(hostWorkspace.instances.keys()).forEach(disposeHostWorkspaceInstance);
+            // A later render must not reuse a pane whose resources were explicitly reset.
+            GmsHostWorkspace.resetMarkup('host-workspace-grid', hostWorkspace);
         }
 
         function hostWorkspaceHostOptions(selectedId, panes = [], paneIndex = -1) {
             const emptyOption = selectedId ? '' : '<option value="" selected>请选择主机</option>';
             return emptyOption + desktopHosts.map(host => {
                 const assignedElsewhere = panes.some((pane, index) =>
-                    index !== paneIndex && pane?.hostId === host.id
+                    index !== paneIndex && pane?.type !== 'empty' && pane?.hostId === host.id
                 );
                 const disabled = host.offline || assignedElsewhere ? ' disabled' : '';
                 const selected = host.id === selectedId ? ' selected' : '';
@@ -124,14 +125,12 @@
                     index
                 );
                 select.disabled = pane.type === 'empty';
-            });
-        }
-
-        function hostWorkspaceRenderSignature() {
-            return JSON.stringify({
-                layout: hostWorkspace.layout,
-                panes: hostWorkspace.panes,
-                maximized: hostWorkspace.maximized,
+                const name = select.parentElement.querySelector('.host-desktop-single-name');
+                if (name) {
+                    const host = desktopHosts.find(item => item.id === pane.hostId);
+                    name.textContent = pane.type === 'empty' ? '桌面未打开' : host?.name || '请选择主机';
+                    name.title = name.textContent;
+                }
             });
         }
 
@@ -155,9 +154,9 @@
             // Explicit action bindings remain discoverable by the UI contract
             // scanner and by the event delegation bridge.
             const action = view.action === 'refreshHostWorkspacePane'
-                ? `<button class="btn-xs host-desktop-connect-button host-pane-connect-button" type="button" data-click="refreshHostWorkspacePane" data-a0="${index}">${icon}${view.button}</button>`
+                ? `<button class="btn-xs btn-primary host-desktop-connect-button host-pane-connect-button" data-busy-size="long" type="button" data-click="refreshHostWorkspacePane" data-a0="${index}">${icon}${view.button}</button>`
                 : view.action === 'reopenHostWorkspacePane'
-                    ? `<button class="btn-xs host-desktop-connect-button host-pane-connect-button" type="button" data-click="reopenHostWorkspacePane" data-a0="${index}">${icon}${view.button}</button>`
+                    ? `<button class="btn-xs btn-primary host-desktop-connect-button host-pane-connect-button" data-busy-size="long" type="button" data-click="reopenHostWorkspacePane" data-a0="${index}">${icon}${view.button}</button>`
                     : '<span class="host-desktop-waiting" aria-hidden="true"></span>';
             return `<div class="host-workspace-empty host-pane-placeholder host-desktop-placeholder host-desktop-placeholder-${kind}${kind === 'connecting' ? ' host-pane-placeholder-busy' : ''}">
                 <div class="host-desktop-placeholder-content host-pane-placeholder-content">
@@ -169,50 +168,10 @@
             </div>`;
         }
 
-        function renderHostWorkspace() {
-            const grid = document.getElementById('host-workspace-grid');
-            if (!grid) return;
-            normalizeHostWorkspacePanes();
-            // If the pane layout hasn't changed since the last render and the
-            // DOM still has children, keep existing VNC connections alive and
-            // skip the dispose + remount cycle.
-            const signature = hostWorkspaceRenderSignature();
-            if (hostWorkspace.renderedSignature === signature && grid.children.length) {
-                // The grid may have been rendered while this page was hidden.
-                // In that case the delayed mount is intentionally skipped and
-                // the pane is left at "准备中". Resume only those never-started
-                // panes; preserve existing VNC frames.
-                if (currentPage === 'desktop') {
-                    const pendingPanes = hostWorkspace.panes
-                        .map((pane, index) => ({pane, index}))
-                        .filter(({index}) => {
-                            const status = document.getElementById(`host-workspace-status-${index}`);
-                            return !hostWorkspace.instances.has(index) && status?.textContent === '准备中';
-                        });
-                    if (pendingPanes.length) {
-                        const generation = ++hostWorkspace.renderGeneration;
-                        pendingPanes.forEach(({pane, index}) => {
-                            mountHostWorkspacePane(index, pane, generation);
-                        });
-                    }
-                }
-                setHostWorkspaceSurfaceReady('desktop', true);
-                return;
-            }
-            hostWorkspace.renderedSignature = signature;
-            const generation = ++hostWorkspace.renderGeneration;
-            saveHostWorkspaceState();
-            const reconnectDelay = hostWorkspace.instances.size ? 350 : 0;
-            disposeAllHostWorkspaceInstances();
-            grid.className = `host-workspace-grid layout-${hostWorkspace.layout}`;
-            document.querySelectorAll('[data-workspace-layout]').forEach(button => {
-                button.classList.toggle('active', button.dataset.workspaceLayout === hostWorkspace.layout);
-            });
-            grid.classList.toggle('pane-maximized', hostWorkspace.maximized !== null);
-            grid.innerHTML = hostWorkspace.panes.map((pane, index) => {
-                const host = desktopHosts.find(item => item.id === pane.hostId);
-                const hostName = pane.type === 'empty' ? '桌面未打开' : host?.name || '请选择主机';
-                return `
+        function hostWorkspacePaneMarkup(pane, index) {
+            const host = desktopHosts.find(item => item.id === pane.hostId);
+            const hostName = pane.type === 'empty' ? '桌面未打开' : host?.name || '请选择主机';
+            return `
                 <section class="host-workspace-pane ui-workspace-panel${hostWorkspace.maximized === index ? ' maximized' : ''}" data-workspace-pane="${index}" aria-label="桌面 ${index + 1}">
                     <div class="host-workspace-pane-header ui-workspace-toolbar ui-workspace-divider">
                         <div class="host-desktop-identity host-pane-identity">
@@ -233,24 +192,26 @@
                         ${hostWorkspaceEmptyView(index, pane.type === 'empty' ? 'closed' : 'connecting')}
                     </div>
                 </section>`;
-            }).join('');
-            // Give remote single-session VNC servers time to release the old
-            // iframe socket. The generation guard also cancels mounts from a
-            // superseded render, preventing duplicate connections.
-            // A multi-host layout is intended to show all selected desktops
-            // simultaneously. Each pane has its own host identity, so lazily
-            // suppressing panes 1-3 silently changed the previous workflow.
-            // When the desktop page is hidden, the generation/currentPage
-            // guard still defers every connection until the page is shown.
-            hostWorkspace.panes.forEach((pane, index) => {
-                const paneGeneration = hostWorkspace.paneGenerations.get(index) || 0;
-                setTimeout(() => {
-                    if (generation === hostWorkspace.renderGeneration && currentPage === 'desktop') {
-                        mountHostWorkspacePane(index, pane, generation, paneGeneration);
-                    }
-                }, reconnectDelay);
+        }
+
+        function renderHostWorkspace() {
+            normalizeHostWorkspacePanes();
+            GmsHostWorkspace.reconcile({
+                page: 'desktop', gridId: 'host-workspace-grid', tabsId: 'host-layout-tabs',
+                paneAttribute: 'data-workspace-pane', state: hostWorkspace, focusLabel: '桌面',
+                keyFor(pane) {
+                    const host = desktopHosts.find(item => item.id === pane.hostId);
+                    return JSON.stringify([pane.type, pane.hostId, host?.worker_id || '']);
+                },
+                markup: hostWorkspacePaneMarkup, dispose: disposeHostWorkspaceInstance,
+                refreshSelectors: refreshHostWorkspaceHostSelectors, save: saveHostWorkspaceState,
+                syncPane({pane, index, section}) {
+                    const status = section.querySelector('.host-workspace-pane-status');
+                    if (currentPage === 'desktop' && !hostWorkspace.instances.has(index)
+                            && status.textContent === '准备中') mountHostWorkspacePane(index, pane);
+                },
+                afterRender: syncHostWorkspaceVisibility,
             });
-            setHostWorkspaceSurfaceReady('desktop', true);
         }
 
         function setHostWorkspaceStatus(index, text, connected = false) {
@@ -298,11 +259,40 @@
             );
         }
 
+        function hostWorkspaceActiveDesktopCount() {
+            return hostWorkspace.panes.filter(pane => pane?.type === 'desktop' && pane.hostId).length;
+        }
+
+        function postHostWorkspaceFrameVisibility(index, visible) {
+            const instance = hostWorkspace.instances.get(index);
+            if (!instance || instance.disposed || !instance.frame?.contentWindow) return;
+            try {
+                instance.frame.contentWindow.postMessage(
+                    {type: 'gms-novnc-visibility', visible: Boolean(visible)},
+                    window.location.origin
+                );
+            } catch (_) {
+                // Ignore cross-origin or detached iframe transitions.
+            }
+        }
+
+        function syncHostWorkspaceVisibility() {
+            const pageVisible = currentPage === 'desktop' && !document.hidden;
+            hostWorkspace.instances.forEach((_instance, index) => {
+                const paneVisible = pageVisible
+                    && (hostWorkspace.maximized === null || hostWorkspace.maximized === index);
+                postHostWorkspaceFrameVisibility(index, paneVisible);
+            });
+        }
+        document.addEventListener('visibilitychange', syncHostWorkspaceVisibility);
+
         async function resolveWorkspaceVncUrl(host, elevationRetried = false) {
             const workerId = host.worker_id || (host.id === 'default' ? workspaceLocalWorkerId() : '');
             if (!workerId) {
                 throw new Error('该主机不在服务端授权目录中');
             }
+            const multiPane = hostWorkspaceActiveDesktopCount() > 1;
+            const accessOptions = multiPane ? {quality: 4, compression: 1} : {compression: 1};
             if (isLocalWorkspaceWorker(workerId)) {
                 try {
                     // Grant issuance only validates the authorized Worker and
@@ -311,7 +301,7 @@
                     // from the common already-running path.
                     const [status, url] = await Promise.all([
                         apiCall('/api/desktop/vnc/status'),
-                        requestNovncAccess(workerId),
+                        requestNovncAccess(workerId, accessOptions),
                     ]);
                     if (!status.running) {
                         await apiCall('/api/desktop/vnc/start', 'POST', {worker_id: workerId});
@@ -329,7 +319,7 @@
                     throw error;
                 }
             }
-            return requestNovncAccess(workerId);
+            return requestNovncAccess(workerId, accessOptions);
         }
 
         async function mountHostWorkspaceDesktop(index, host, body, generation, expectedHostId, paneGeneration) {
@@ -359,11 +349,21 @@
                             index, body, generation, expectedHostId, paneGeneration
                         )) {
                         setHostWorkspaceStatus(index, '桌面已连接', true);
+                        syncHostWorkspaceVisibility();
                     }
                 };
                 body.replaceChildren(frame);
+                const instanceScope = window.GmsResources.scope('desktop-pane:' + index);
+                instanceScope.iframe(frame);
+                // Resource scopes release in reverse registration order: ask
+                // the same-origin noVNC client to disconnect before removing its frame.
+                instanceScope.onDispose(() => {
+                    frame.onload = null;
+                    try { frame.contentWindow?.__gmsDisposeNovnc?.(); }
+                    catch (_) { /* Detached or not yet loaded; frame removal closes the transport. */ }
+                });
                 hostWorkspace.instances.set(index, {
-                    type: 'desktop', hostId: expectedHostId, frame, disposed: false
+                    type: 'desktop', hostId: expectedHostId, frame, scope: instanceScope, disposed: false
                 });
             } catch (error) {
                 if (!hostWorkspaceMountIsCurrent(
@@ -380,6 +380,7 @@
         function setHostWorkspaceLayout(layout) {
             if (!HOST_WORKSPACE_COUNTS[layout]) return;
             if (!hostWorkspaceClusterEnabled && layout !== 'single') return;
+            if (layout !== hostWorkspace.layout) hostWorkspace.maximized = null;
             hostWorkspace.layout = layout;
             renderHostWorkspace();
         }
@@ -391,7 +392,7 @@
                 if (select && pane) select.value = pane.hostId;
                 return;
             }
-            if (hostWorkspace.panes.some((item, paneIndex) => paneIndex !== index && item.hostId === hostId)) {
+            if (hostWorkspace.panes.some((item, paneIndex) => paneIndex !== index && item.type !== 'empty' && item.hostId === hostId)) {
                 if (select) select.value = pane.hostId;
                 showToast('该主机已在其他桌面窗格中显示', 'warning');
                 return;
@@ -403,21 +404,14 @@
                 currentHost = host;
                 updateWorkspaceForHost(host, 'desktop');
             }
-            saveHostWorkspaceState();
-            hostWorkspace.renderedSignature = hostWorkspaceRenderSignature();
-            hostWorkspace.panes.forEach((item, paneIndex) => {
-                const paneSelect = document.querySelector(`[data-workspace-pane="${paneIndex}"] select[aria-label="主机"]`);
-                if (paneSelect) paneSelect.innerHTML = hostWorkspaceHostOptions(item.hostId, hostWorkspace.panes, paneIndex);
-            });
-            refreshHostWorkspacePane(index);
+            renderHostWorkspace();
         }
         function refreshHostWorkspacePane(index) {
             const pane = hostWorkspace.panes[index];
             const body = document.getElementById(`host-workspace-body-${index}`);
             if (!pane || !body) return;
             disposeHostWorkspaceInstance(index);
-            const paneGeneration = (hostWorkspace.paneGenerations.get(index) || 0) + 1;
-            hostWorkspace.paneGenerations.set(index, paneGeneration);
+            const paneGeneration = hostWorkspace.paneGenerations.get(index);
             body.innerHTML = hostWorkspaceEmptyView(index, 'connecting');
             setHostWorkspaceStatus(index, '正在连接桌面…');
             mountHostWorkspacePane(index, pane, hostWorkspace.renderGeneration, paneGeneration);
@@ -432,4 +426,5 @@
         window.closeHostWorkspacePane = closeHostWorkspacePane;
         window.reopenHostWorkspacePane = reopenHostWorkspacePane;
         window.maximizeHostWorkspacePane = maximizeHostWorkspacePane;
+        window.syncHostWorkspaceVisibility = syncHostWorkspaceVisibility;
 

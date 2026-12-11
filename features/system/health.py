@@ -5,14 +5,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import os
 import shutil
 import time
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse, Response
 
 from features.auth import CurrentUser, require_role
@@ -21,8 +20,11 @@ from foundation.automation_port import get_worker_status
 from foundation.cache import TTLCache
 from foundation.config import settings
 from foundation.database import connect_sqlite
+from foundation.error_model import ApiError
+from foundation.errors import handle_api_errors
 from foundation.processes import run_local_command
 from foundation.product import APPLICATION_VERSION, SERVICE_NAME
+from foundation.runtime_env import env_get
 from foundation.security import bearer_token
 from foundation.timestamps import utc_iso
 
@@ -47,7 +49,7 @@ def _check_storage(root: Path) -> dict[str, Any]:
     root.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(root)
     used_percent = round((usage.used / max(usage.total, 1)) * 100, 2)
-    maximum = float(os.getenv("GMS_DISK_MAX_USED_PERCENT", "90"))
+    maximum = float(env_get("GMS_DISK_MAX_USED_PERCENT", "90"))
     return {
         "ok": used_percent < maximum,
         "used_percent": used_percent,
@@ -97,7 +99,7 @@ def _check_adb() -> dict[str, Any]:
 
 def _check_ssh() -> dict[str, Any]:
     executable = shutil.which("ssh")
-    configured = os.getenv("GMS_SSH_KNOWN_HOSTS", "").strip()
+    configured = env_get("GMS_SSH_KNOWN_HOSTS", "").strip()
     candidates = [
         Path(configured) if configured else None,
         Path.home() / ".ssh/known_hosts",
@@ -153,7 +155,7 @@ def _check_runtime_queues(app: Any) -> dict[str, Any]:
     queue = getattr(state, "usb_event_queue", None)
     dispatcher = getattr(state, "usb_dispatch_task", None)
     backlog = int(queue.qsize()) if queue is not None else 0
-    maximum = int(os.getenv("GMS_HEALTH_MAX_USB_QUEUE", "1000"))
+    maximum = int(env_get("GMS_HEALTH_MAX_USB_QUEUE", "1000"))
     dispatcher_running = bool(dispatcher is not None and not dispatcher.done())
     return {
         "ok": bool(queue is not None and dispatcher_running and backlog <= maximum),
@@ -168,7 +170,7 @@ def readiness(app: Any, *, force: bool = False) -> dict[str, Any]:
     """Return cached dependency checks without exposing their details publicly."""
     # TTLCache exposes ttl_seconds as a plain attribute; the env override is
     # read on every call so tests and operators can retune it without restart.
-    _CACHE.ttl_seconds = float(max(1, int(os.getenv("GMS_HEALTH_CACHE_SECONDS", "10"))))
+    _CACHE.ttl_seconds = float(max(1, int(env_get("GMS_HEALTH_CACHE_SECONDS", "10"))))
     data_root = _runtime_data_root(app)
     cache_key = (id(app), str(data_root))
     if force:
@@ -266,12 +268,13 @@ async def health_details(
 
 
 @router.get('/metrics', include_in_schema=False)
+@handle_api_errors
 async def prometheus_metrics(
     authorization: str = Header(default='', alias='Authorization'),
 ):
     expected = metrics_token()
     if not expected:
-        raise HTTPException(status_code=503, detail='GMS_METRICS_TOKEN is required')
+        raise ApiError.dependency_unavailable('GMS_METRICS_TOKEN is required')
     token = bearer_token(authorization)
     if (
         token is None
@@ -282,7 +285,7 @@ async def prometheus_metrics(
             hashlib.sha256(expected.encode()).digest(),
         )
     ):
-        raise HTTPException(status_code=401, detail='Invalid metrics credential')
+        raise ApiError.unauthenticated('Invalid metrics credential')
     return Response(
         content=await asyncio.to_thread(render_metrics),
         media_type='text/plain; version=0.0.4; charset=utf-8',

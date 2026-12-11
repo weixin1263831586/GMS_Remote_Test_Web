@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 import logging
-import os
 import re
 import sys
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
+
+from foundation.runtime_env import env_get
 
 
 _ALIASES = {
@@ -17,6 +19,16 @@ _ALIASES = {
 
 request_correlation: ContextVar[tuple[str, str] | None] = ContextVar('request_correlation', default=None)
 _LOG_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
+
+
+def call_in_context(func, /, *args):
+    """Bind the caller's contextvars for one ``run_in_executor`` job.
+
+    ``asyncio.to_thread`` already copies the context. ``run_in_executor`` does
+    not, so only those call sites use this wrapper.
+    """
+    context = copy_context()
+    return functools.partial(context.run, func, *args)
 
 
 @contextmanager
@@ -79,7 +91,7 @@ def configure_stderr_logging(raw: str | None = None) -> int:
     """
 
     if raw is None:
-        raw = os.environ.get('GMS_LOG_LEVEL', 'INFO')
+        raw = env_get('GMS_LOG_LEVEL', 'INFO')
     level = resolve_log_level(raw)
     logging.basicConfig(
         level=level,

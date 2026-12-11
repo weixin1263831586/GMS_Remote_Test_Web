@@ -17,9 +17,11 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from foundation.runtime_env import env_get, env_require
+
 
 def release_root() -> Path:
-    return Path(os.environ.get("GMS_PROJECT_ROOT") or Path(sys.argv[0]).resolve().parent).resolve()
+    return Path(env_get("GMS_PROJECT_ROOT") or Path(sys.argv[0]).resolve().parent).resolve()
 
 # HTML/JS pages are read from disk by compiled routers, not imported by Nuitka.
 # Doctor and production smoke must enforce the same resources as the release
@@ -211,7 +213,7 @@ def _bootstrap(root: Path, host: str, port: int) -> None:
     local, private = (configs / "local").resolve(), (configs / "secrets").resolve()
     local.mkdir(parents=True, exist_ok=True, mode=0o700)
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
-    data_root = Path(os.environ["GMS_DATA_ROOT"])
+    data_root = Path(env_require("GMS_DATA_ROOT"))
     data_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     (data_root / "local-worker").mkdir(parents=True, exist_ok=True, mode=0o700)
     _certificates(root, host)
@@ -374,7 +376,7 @@ def controller() -> int:
     from bootstrap.application import create_app
     from bootstrap.http_protocol import ShutdownHttpProtocol
     app = create_app()
-    port = int(os.environ.get("GMS_PORT", "5001"))
+    port = int(env_get("GMS_PORT", "5001"))
     tls = root / "configs/secrets/certs"
     uvicorn.run(app, host="0.0.0.0", port=port, workers=1, http=ShutdownHttpProtocol,
                 backlog=2048, limit_concurrency=512, timeout_keep_alive=120,
@@ -388,7 +390,7 @@ def worker() -> int:
     _set_env(root)
     from bootstrap.env_loader import load_runtime_env
     load_runtime_env()
-    os.environ.setdefault("GMS_WORKER_CONFIG", str(Path(os.environ["GMS_DATA_ROOT"]) / "local-worker/config.json"))
+    os.environ.setdefault("GMS_WORKER_CONFIG", str(Path(env_require("GMS_DATA_ROOT")) / "local-worker/config.json"))
     from worker.entrypoint import main
     main()
     return 0
@@ -430,7 +432,7 @@ def smoke() -> int:
     validate_production_security_configuration()
     app = create_app()
     routes = _validate_smoke_routes(app)
-    os.environ.setdefault("GMS_WORKER_CONFIG", str(Path(os.environ["GMS_DATA_ROOT"]) / "local-worker/config.json"))
+    os.environ.setdefault("GMS_WORKER_CONFIG", str(Path(env_require("GMS_DATA_ROOT")) / "local-worker/config.json"))
     WorkerConfig.load()
     _load_key(root / "configs/secrets/backup.key")
     import asyncio
@@ -470,7 +472,7 @@ def main() -> int:
     if action == "worker":
         return worker()
     if action == "remote-worker":
-        if not os.environ.get("GMS_WORKER_CONFIG"):
+        if not env_get("GMS_WORKER_CONFIG"):
             raise RuntimeError("GMS_WORKER_CONFIG is required for a remote Worker")
         if sys.argv[2:] == ["--check"]:
             from worker.config import WorkerConfig
@@ -502,7 +504,7 @@ def main() -> int:
         args = sys.argv[2:]
         if args and args[0] in {"create", "restore"}:
             if not any(arg == "--data-root" or arg.startswith("--data-root=") for arg in args):
-                args += ["--data-root", os.environ["GMS_DATA_ROOT"]]
+                args += ["--data-root", env_require("GMS_DATA_ROOT")]
             if not any(arg == "--config-root" or arg.startswith("--config-root=") for arg in args):
                 args += ["--config-root", str((root / "configs").resolve())]
         return backup_main(args)

@@ -37,7 +37,6 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +44,7 @@ from features.retrieval import fuse_rankings
 from foundation.config import settings
 from foundation.database import open_sqlite, open_write_sqlite, sqlite_transaction
 from foundation.processes import run_local_command
+from foundation.timestamps import utc_iso
 
 from .base import (
     EXTERNAL_KNOWLEDGE_LICENSE,
@@ -620,7 +620,7 @@ class AndroidInternalsProvider:
                     approved_revision = revision
                 updated, removed = self._apply_pages(conn, pages)
                 meta: dict[str, str] = {
-                    "last_sync_at": datetime.now().isoformat(timespec="seconds"),
+                    "last_sync_at": utc_iso(),
                     "source_revision": revision,
                     "approved_revision": approved_revision,
                     "policy_state": json.dumps(
@@ -692,7 +692,7 @@ class AndroidInternalsProvider:
                 conn.execute(
                     "INSERT INTO wiki_meta(key, value) VALUES('approved_at', ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (datetime.now().isoformat(timespec="seconds"),),
+                    (utc_iso(),),
                 )
         except sqlite3.Error as exc:
             raise ExternalKnowledgeError(f"批准 revision 失败: {exc}") from exc

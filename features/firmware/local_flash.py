@@ -6,16 +6,23 @@ import asyncio
 import contextlib
 import re
 import shlex
+from collections.abc import Callable
 
-from features.devices import parse_adb_device_states
+from features.devices import device_lock_manager, parse_adb_device_states
 from foundation.cluster_port import (
     FirmwareRecoveryResult,
     PreparedFirmwareRecovery,
     prepare_local_firmware_recovery,
     run_local_firmware_recovery,
 )
+from foundation.command_result import remote_work_unconfirmed
 from foundation.error_model import ApiError
 from foundation.networking import is_local_host
+from foundation.remote_execution import (
+    begin_remote_execution,
+    observe_remote_execution,
+    public_remote_execution,
+)
 from foundation.ssh_executor import ssh_executor
 from foundation.websocket_registry import has_notification_target
 
@@ -36,6 +43,9 @@ def _strip_ansi(text: str) -> str:
 async def run_local_firmware_batch(
     *, ssh, devices: list[str], protocols: dict[str, str], suite_dir: str,
     remote_tool: str, remote_firmware: str, client_id: str,
+    authorize: Callable[[], None],
+    task_id: str = "",
+    task_generation: int | None = None,
 ) -> tuple[list[dict], str | None]:
     """Flash local devices safely as a verified batch.
 
@@ -46,16 +56,37 @@ async def run_local_firmware_batch(
     command_prefix = f"cd {shlex.quote(suite_dir)} && {shlex.quote(remote_tool)} uf "
     results: list[dict] = []
     for device in devices:
+        try:
+            authorize()
+        except ApiError as exc:
+            results.append({"device": device, "success": False, "stage": "EXECUTION_LEASE", "error": exc.message})
+            break
+        lock_status = device_lock_manager.get_lock_status(device) or {}
+        claim_id = str(lock_status.get("lease_id") or "")
+        claim_gen = lock_status.get("generation")
+        source_id = str(lock_status.get("source_id") or "")
         if protocols.get(device) != "rockusb-loader":
+            loader_execution = begin_remote_execution(
+                "firmware_enter_loader",
+                claim_id=claim_id,
+                claim_generation=claim_gen,
+                task_id=task_id,
+                task_generation=task_generation,
+                source_id=source_id,
+            )
             reboot = await asyncio.to_thread(
                 runtime.ssh_manager.execute_command, ssh,
                 f"adb -s {shlex.quote(device)} reboot loader", timeout=10,
             )
-            if not reboot.ok:
+            loader_execution = observe_remote_execution(loader_execution, reboot)
+            if remote_work_unconfirmed(reboot) or not reboot.ok:
                 results.append({
                     "device": device, "success": False,
                     "stage": "ENTER_LOADER", "exit_code": reboot.code,
                     "error": (reboot.stderr or reboot.stdout or "").strip(),
+                    "retain_lock": remote_work_unconfirmed(reboot),
+                    "timed_out": bool(reboot.timed_out),
+                    **public_remote_execution(loader_execution),
                 })
                 break
         ready, detail = await wait_for_single_rockusb_loader(ssh, device)
@@ -114,16 +145,33 @@ async def run_local_firmware_batch(
                         "log_type": log_type,
                     })
 
+        try:
+            authorize()
+        except ApiError as exc:
+            results.append({"device": device, "success": False, "stage": "EXECUTION_LEASE", "error": exc.message})
+            break
+        burn_execution = begin_remote_execution(
+            "firmware_burn",
+            claim_id=claim_id,
+            claim_generation=claim_gen,
+            task_id=task_id,
+            task_generation=task_generation,
+            source_id=source_id,
+        )
         burn = await ssh_executor.run_stream(
             ssh, command_prefix + shlex.quote(remote_firmware), on_line,
             timeout=1800, get_pty=True,
         )
+        burn_execution = observe_remote_execution(burn_execution, burn)
         output = "\n".join(output_buffer)
-        if burn.code != 0:
+        if remote_work_unconfirmed(burn) or burn.code != 0:
             results.append({
                 "device": device, "success": False, "stage": "FLASHING",
                 "exit_code": burn.code,
                 "error": (output or burn.stderr or "")[-20000:],
+                "retain_lock": remote_work_unconfirmed(burn),
+                "timed_out": bool(burn.timed_out),
+                **public_remote_execution(burn_execution),
             })
             break
         exited_loader, loader_detail = await wait_for_rockusb_loader_exit(
@@ -141,6 +189,7 @@ async def run_local_firmware_batch(
         results.append({
             "device": device, "success": True, "stage": "SUCCEEDED",
             "exit_code": burn.code, "output": output[-20000:],
+            **public_remote_execution(burn_execution),
         })
 
     completed = {str(item.get("device")) for item in results}

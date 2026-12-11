@@ -17,7 +17,7 @@ from foundation.networking import split_host_port
 from foundation.ssh import SSHD_INSTALL_GUIDE
 from foundation.ssh_connection import acquire_ssh_async, open_ssh_connection
 from foundation.ssh_executor import ssh_executor
-from foundation.ssh_pool import SSHConnectionPool, close_ssh, connection_pool_key
+from foundation.ssh_pool import SSHConnectionPool, SSHLease, close_ssh, connection_pool_key
 
 
 logger = logging.getLogger(__name__)
@@ -212,6 +212,9 @@ class SSHManager:
             )
 
     def return_connection(self, ssh: paramiko.SSHClient):
+        if isinstance(ssh, SSHLease):
+            object.__getattribute__(ssh, "_pool").release(ssh)
+            return
         origin = getattr(ssh, "_gms_lease_pool", None)
         (origin if isinstance(origin, SSHConnectionPool) else self.pool).release(ssh)
 

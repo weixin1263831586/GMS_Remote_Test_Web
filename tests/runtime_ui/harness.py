@@ -41,6 +41,7 @@ class RuntimeUiHarness(unittest.TestCase):
         env = os.environ.copy()
         env["GMS_PORT"] = str(cls.port)
         env["GMS_DATA_ROOT"] = cls.runtime_dir.name
+        env["GMS_CONFIG_ROOT"] = str(Path(cls.runtime_dir.name) / "configs")
         env["GMS_ENV"] = "development"
         env["GMS_SKIP_RUNTIME_ENV"] = "1"
         env["ATS_WORKER_ENABLED"] = "0"

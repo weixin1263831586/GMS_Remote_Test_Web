@@ -25,8 +25,7 @@ async function aoaRefreshScreen({force = false, signal} = {}) {
     // 会被浏览器资源错误刷屏），只等设备清单刷新（ADB 就绪）后由同步链路
     // 复位标记再恢复截图。
     if (aoaPanelState.adbUnavailable) {
-        const waiting = aoaEl('aoa-screen-status');
-        if (waiting) waiting.textContent = `${target.device} 无 ADB 连接（仅 AOA 恢复可用），等待设备就绪…`;
+        aoaSetScreenStatus(`${target.device} 无 ADB 连接（仅 AOA 恢复可用），等待设备就绪…`);
         return;
     }
     // 后台轮询（实时流回退）在故障窗口的两道闸，手动刷新（force）不受限：
@@ -36,15 +35,13 @@ async function aoaRefreshScreen({force = false, signal} = {}) {
     //    6s、第 6 次起 12s，成功即复位——1.2s 驱动定时器保持不动。
     if (!force) {
         if (aoaPanelState.screenBusyPaused) {
-            const busyStatus = aoaEl('aoa-screen-status');
-            if (busyStatus) busyStatus.textContent = `${target.device} 正被其他操作占用（如烧写/回放），等待释放…`;
+            aoaSetScreenStatus(`${target.device} 正被其他操作占用（如烧写/回放），等待释放…`);
             return;
         }
         if (Date.now() < (aoaPanelState.screenNextAttemptAt || 0)) return;
     }
     const refreshId = ++aoaPanelState.screenRefreshId;
-    const status = aoaEl('aoa-screen-status');
-    if (status) status.textContent = '正在获取设备截图…';
+    aoaSetScreenStatus('正在获取设备截图…');
     try {
         const result = await executeClusterCommandAndWait({
             worker_id: target.workerId, devices: [target.device], action: 'screenshot',
@@ -56,7 +53,7 @@ async function aoaRefreshScreen({force = false, signal} = {}) {
         aoaPanelState.screenNextAttemptAt = 0;
         const image = aoaEl('aoa-screen-image'); image.src = result.image; image.hidden = false;
         aoaEl('aoa-screen-empty').hidden = true;
-        if (status) status.textContent = `已连接 ${target.device} · 单击、长按或拖动操作`;
+        aoaSetScreenStatus(`已连接 ${target.device} · 单击、长按或拖动操作`);
     } catch (error) {
         if (signal?.aborted || error.name === 'AbortError' || refreshId !== aoaPanelState.screenRefreshId) return;
         aoaEl('aoa-screen-image').hidden = true;
@@ -65,20 +62,20 @@ async function aoaRefreshScreen({force = false, signal} = {}) {
         if (error?.status === 409 && /no ADB connection|only AOA recovery/i.test(message)) {
             aoaPanelState.adbUnavailable = true;
             empty.textContent = '设备当前无 ADB 连接（仅 AOA 恢复可用）；ADB 就绪后画面自动恢复。';
-            if (status) status.textContent = `${target.device} 无 ADB 连接（仅 AOA 恢复可用），等待设备就绪…`;
+            aoaSetScreenStatus(`${target.device} 无 ADB 连接（仅 AOA 恢复可用），等待设备就绪…`);
             return;
         }
         if (error?.status === 409 && /占用|busy|fenc|claim|已选择|其他操作|烧写/i.test(message)) {
             aoaPanelState.screenBusyPaused = true;
             empty.textContent = '设备正被其他操作（如烧写/GSI 烧写）占用，释放后画面自动恢复。';
-            if (status) status.textContent = `${target.device} 正被其他操作占用（如烧写/回放），等待释放…`;
+            aoaSetScreenStatus(`${target.device} 正被其他操作占用（如烧写/回放），等待释放…`);
             return;
         }
         const failures = (aoaPanelState.screenFailures || 0) + 1;
         aoaPanelState.screenFailures = failures;
         aoaPanelState.screenNextAttemptAt = Date.now() + (failures >= 6 ? 12000 : failures >= 3 ? 6000 : 0);
         empty.textContent = '无法获取画面。AOA 回放或 USB 调试关闭后，ADB 截图会暂时不可用。';
-        if (status) status.textContent = `截图失败：${message}（连续 ${failures} 次，已退避重试）`;
+        aoaSetScreenStatus(`截图失败：${message}（连续 ${failures} 次，已退避重试）`);
     }
 }
 

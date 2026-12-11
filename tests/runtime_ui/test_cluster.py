@@ -123,6 +123,14 @@ class RuntimeClusterTests(RuntimeUiHarness):
                                 box(button).left >= box(actionCell).left &&
                                 box(button).right <= box(actionCell).right),
                             jobActionCount: actionCell.querySelectorAll('button').length,
+                            jobActionBudget: 2 * parseFloat(getComputedStyle(actionCell).getPropertyValue('--ui-action-width-short'))
+                                + parseFloat(getComputedStyle(actionCell).getPropertyValue('--ui-spacing-xs'))
+                                + parseFloat(getComputedStyle(actionCell).paddingLeft)
+                                + parseFloat(getComputedStyle(actionCell).paddingRight) + 2,
+                            jobActionGeometry: [...actionCell.querySelectorAll('button')].every(button =>
+                                getComputedStyle(button).whiteSpace === 'nowrap' &&
+                                box(button).width >= parseFloat(getComputedStyle(button).getPropertyValue('--ui-action-width-short')) - 1 &&
+                                button.scrollWidth <= button.clientWidth + 1),
                             jobTimeFits: timeCell.scrollWidth <= timeCell.clientWidth + 1 &&
                                 timeRange.getBoundingClientRect().right <=
                                     box(timeCell).right - parseFloat(timeStyle.paddingRight) + 1,
@@ -152,7 +160,8 @@ class RuntimeClusterTests(RuntimeUiHarness):
                     self.assertAlmostEqual(dimensions["jobWidths"][1], 134, delta=1, msg=str(dimensions))
                     self.assertAlmostEqual(dimensions["jobWidths"][4], 104, delta=1, msg=str(dimensions))
                     self.assertAlmostEqual(dimensions["jobWidths"][5], 148, delta=1, msg=str(dimensions))
-                    self.assertAlmostEqual(dimensions["jobWidths"][6], 120, delta=1, msg=str(dimensions))
+                    self.assertAlmostEqual(dimensions["jobWidths"][6], dimensions["jobActionBudget"], delta=1, msg=str(dimensions))
+                    self.assertTrue(dimensions["jobActionGeometry"], dimensions)
                     self.assertTrue(dimensions["jobTimeFits"], dimensions)
                     self.assertEqual(dimensions["jobTimeLines"], 1, dimensions)
                     if width == 1792:
@@ -253,7 +262,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
             expect(cluster.locator("#tab-dashboard")).to_be_hidden()
             self.assertEqual(
                 cluster.evaluate(
-                    "window.sessionStorage.getItem('gms_cluster_active_tab')"
+                    "window.gmsPrivateSessionStorage.getItem('gms_cluster_active_tab')"
                 ),
                 "management",
             )
@@ -265,7 +274,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
         try:
             page.goto(f"{self.base_url}/cluster", wait_until="domcontentloaded")
             page.evaluate(
-                "sessionStorage.setItem('gms_cluster_active_tab', 'management')"
+                "gmsPrivateSessionStorage.setItem('gms_cluster_active_tab', 'management')"
             )
             # Remove the final controller script so this assertion covers the
             # browser's initial CSS-only paint, not the later hydration.
@@ -309,7 +318,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
                 new KeyboardEvent('keydown', {key:'r',ctrlKey:true,bubbles:true})
             )""")
             self.assertEqual(cluster.evaluate(
-                "sessionStorage.getItem('gms_cluster_active_tab')"
+                "gmsPrivateSessionStorage.getItem('gms_cluster_active_tab')"
             ), "management")
             cluster.locator("#refresh").click()
             expect(cluster.locator("#tab-management")).to_be_visible()
@@ -321,9 +330,8 @@ class RuntimeClusterTests(RuntimeUiHarness):
                     key:'R',ctrlKey:true,shiftKey:true,bubbles:true
                 })
             )""")
-            self.assertEqual(cluster.evaluate(
-                "gmsPrivateSessionStorage.getItem('gms_workspace_first_tab')"
-            ), "cluster")
+            generation = cluster.evaluate("GmsPageRefresh.generation()")
+            self.assertTrue(generation)
             page.reload(wait_until="domcontentloaded")
             self.close_initial_modals(page)
             cluster = self.frame_for(page, "#cluster-frame")
@@ -333,8 +341,8 @@ class RuntimeClusterTests(RuntimeUiHarness):
             expect(cluster.locator("#tab-dashboard")).to_be_visible()
             expect(cluster.locator("#tab-management")).to_be_hidden()
             self.assertEqual(cluster.evaluate(
-                "gmsPrivateSessionStorage.getItem('gms_workspace_first_tab')"
-            ), None)
+                "gmsPrivateSessionStorage.getItem('gms_page_refresh_seen:cluster')"
+            ), generation)
             self.assertNotIn("tab=management", cluster.evaluate("location.search"))
 
             # The shell shortcut also resets the cluster iframe on reload.
@@ -508,6 +516,20 @@ class RuntimeClusterTests(RuntimeUiHarness):
             expect(page.locator("#dash-gauges-chart .dash-resource-table tbody tr")).to_have_count(2)
             expect(page.locator("#dash-device-pie .dist-row")).to_have_count(2)
             expect(page.locator("#dash-device-pie .dist-track .dist-segment")).to_have_count(2)
+            for width in (1792, 1440, 1280):
+                page.set_viewport_size({"width": width, "height": 900})
+                headings = page.locator("#dashboard .dash-panel-title")
+                expect(headings).to_have_count(4)
+                geometry = headings.evaluate_all("""nodes => nodes.map(el => {
+                    const css = getComputedStyle(el), icon = el.querySelector('.ui-icon');
+                    return {height: el.getBoundingClientRect().height,
+                        shared: el.classList.contains('ui-panel-heading'),
+                        padding: css.paddingInlineStart, border: css.borderBottomWidth,
+                        icon: icon ? icon.getBoundingClientRect().width : 16};
+                })""")
+                for item in geometry:
+                    self.assertEqual(item, {"height": 36, "shared": True,
+                                           "padding": "8px", "border": "0px", "icon": 16})
             page.locator("#dash-gauges-host-tabs button[data-a0='ats-worker-244']").click()
             expect(page.locator("#dash-gauges-chart .dash-resource-table tbody tr")).to_have_count(1)
             expect(page.locator("#dash-gauges-chart")).to_contain_text("4.1%")
@@ -1004,8 +1026,18 @@ class RuntimeClusterTests(RuntimeUiHarness):
                             libraryMinWidth: getComputedStyle(library).minWidth,
                             libraryRight: rect(library).right,
                             sectionRight: rect(section).right,
+                            sectionHeight: rect(section).height,
+                            libraryHeight: rect(library).height,
+                            sharedToolbar: section.classList.contains('ui-workspace-toolbar--filter'),
                         };
                     }""")
+                    self.assertTrue(layout["sharedToolbar"], layout)
+                    if width > 560:
+                        self.assertEqual(layout["sectionHeight"], 36, layout)
+                        self.assertEqual(layout["libraryHeight"], 28, layout)
+                    else:
+                        self.assertGreaterEqual(layout["sectionHeight"], 48, layout)
+                        self.assertEqual(layout["libraryHeight"], 40, layout)
                     self.assertLess(layout["topWidth"], 70, layout)
                     self.assertLess(layout["libraryWidth"], 70, layout)
                     self.assertAlmostEqual(

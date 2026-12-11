@@ -1,36 +1,35 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-ui-type-root="devices">
+<html lang="zh-CN" data-ui-type-root="devices" data-refresh-workspace="devices-console">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>设备串口</title>
     <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
-    <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
-    <link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
+    <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
+    <link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
     <style>{{CONSOLE_CSS}}</style>
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=167b1470836d">
-<link rel="stylesheet" href="/static/css/modal.css?v=5198d36d6b52">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=ad791225362c">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
-<script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
-    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
+<link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
+    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
 </head>
 <body class="ui-standalone-controls">
 <main class="page-shell">
     <header class="toolbar workspace-header">
-        <nav id="console-view-tabs" class="view-tabs workspace-tabs" role="tablist" aria-label="设备串口视图">
+        <nav id="console-view-tabs" class="view-tabs workspace-tabs" role="tablist" aria-label="设备串口视图" data-collection-state-key="gms_serial_console_workspace_v1" data-collection-keys-field="portKeys" data-collection-key-attribute="portKey" data-collection-view-field="activeView" data-collection-active-field="activeKey" data-collection-default-view="ports" data-collection-item-view="console" data-collection-limit="12" data-collection-label="控制台">
             <button id="ports-tab" class="view-tab active workspace-tab" type="button" role="tab" aria-selected="true" aria-controls="ports-section">本机串口</button>
-            <!-- 控制台 tab 由 page.js 依据打开的会话动态渲染（支持多个控制台并存）。 -->
+            <template><button class="view-tab console-tab workspace-tab" type="button" role="tab" aria-controls="console-section"><span class="workspace-file-tab-label"></span><span class="workspace-file-tab-close tab-close" aria-hidden="true">×</span></button></template>
         </nav>
-        <div class="toolbar-actions workspace-actions">
+        <div class="toolbar-actions workspace-actions" data-collection-view="ports" data-collection-actions>
             <span id="refresh-status" class="muted">准备中</span>
             <button id="refresh-ports" type="button" data-busy-size="short">刷新</button>
         </div>
         <!-- 控制台操作区（Redmine 同构）：会话打开后填充，随激活 Tab 切换内容。 -->
-        <div id="console-toolbar" class="header-toolbar workspace-actions" hidden>
+        <div id="console-toolbar" class="header-toolbar workspace-actions" data-collection-view="console" data-collection-actions hidden>
             <span id="console-socket-status" class="socket-status status-pill ui-status is-danger offline">未连接</span>
             <div class="btn-group">
                 <button id="console-reconnect" type="button" data-console-action="reconnect">重连</button>
@@ -41,46 +40,50 @@
             </div>
         </div>
     </header>
-<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" data-embedded-header></script>
-<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
-<script src="/static/js/dialog-prompts.js?v=ff25eeb0b9ed"></script>
-<script src="/static/js/dialog-frame.js?v=f1ae96eaf2ee"></script>
+
 
     <div id="page-notice" class="notice" hidden></div>
-    <section id="ports-section" class="view-panel ui-page-edge" role="tabpanel" aria-labelledby="ports-tab">
+    <section id="ports-section" class="view-panel ui-page-edge" data-collection-view="ports" role="tabpanel" aria-labelledby="ports-tab">
         <div id="ports-list" class="ports-grid"><div class="empty ui-empty-state">正在扫描串口…</div></div>
     </section>
 
-    <!-- 控制台面板与 tab 由 page.js 依据打开的会话动态渲染（支持多个控制台并存）。 -->
-    <section id="console-section" class="view-panel console-panel ui-page-edge" hidden></section>
+    <!-- 已保存的 Tab 先绘制，真实控制台面板在串口权限及绑定确认后恢复。 -->
+    <section id="console-section" class="view-panel console-panel ui-page-edge" data-collection-view="console" hidden><div id="console-restore-status" class="empty ui-empty-state" role="status">正在恢复控制台…</div></section>
 </main>
+<script src="/static/js/embedded-ui/resource-registry.js"></script>
+<script src="/static/js/workspace-tabs.js?v=fe73bbc69f40"></script>
+<script src="/static/js/embedded-workspace.js?v=51f19fe7e869" data-embedded-header></script>
+<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
+<script src="/static/js/dialog-prompts.js?v=d30e54c4b4c9"></script>
+<script src="/static/js/dialog-frame.js?v=75098fde466a"></script>
 
 <div id="binding-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="binding-title">
     <form id="binding-form" class="modal-content modal-s tech-dialog tech-dialog--serial-binding" autocomplete="off"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
         <div class="modal-head modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plug"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="binding-title" class="modal-title">串口绑定</h2></div><span class="tech-header-ticks" aria-hidden="true"></span><button id="close-binding" class="modal-close" type="button" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-        <div class="modal-body">
+        <div class="modal-body modal-grid">
         <p id="binding-port" class="mono"></p>
-        <label>绑定设备<select id="binding-label"><option value="">正在加载本机设备…</option></select></label>
+        <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#device"></use></svg></span><label for="binding-label">绑定设备</label><select id="binding-label" class="ui-device-select"><option value="">正在加载本机设备…</option></select></div>
         <p class="modal-hint">设备无法开机或未枚举时可不选，直接填备注后保存即可用串口。</p>
-        <label>备注<textarea id="binding-note" maxlength="500" rows="3" placeholder="串口线连接位置、板卡或故障说明"></textarea></label>
-        <div class="tech-form-grid serial-binding-settings"><label>波特率<input id="binding-baudrate" type="number" min="300" max="4000000" list="baudrate-options" required value="1500000"></label>
+        <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#edit"></use></svg></span><label for="binding-note">备注</label><textarea id="binding-note" maxlength="500" rows="3" placeholder="串口线连接位置、板卡或故障说明"></textarea></div>
+        <div class="tech-form-grid serial-binding-settings"><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="binding-baudrate">波特率</label><input id="binding-baudrate" type="number" min="300" max="4000000" list="baudrate-options" required value="1500000"></div>
         <datalist id="baudrate-options"><option value="115200"></option><option value="921600"></option><option value="1500000"></option></datalist>
-        <label>回车发送<select id="binding-newline"><option value="cr">CR (\r)</option><option value="lf">LF (\n)</option><option value="crlf">CRLF</option><option value="none">不追加</option></select></label></div>
+        <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#terminal"></use></svg></span><label for="binding-newline">回车发送</label><select id="binding-newline"><option value="cr">CR (\r)</option><option value="lf">LF (\n)</option><option value="crlf">CRLF</option><option value="none">不追加</option></select></div></div>
         <label class="switch-row"><input id="binding-capture" type="checkbox"><span>开启常驻日志采集</span></label>
         </div>
         <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-            <button id="delete-binding" class="danger btn-danger" type="button">删除绑定</button>
+            <button id="delete-binding" class="danger btn-danger" type="button" data-busy-size="plain">删除绑定</button>
             <span class="spacer"></span>
             <button id="cancel-binding" type="button">取消</button>
-            <button class="primary" type="submit">保存</button>
+            <button class="primary" type="submit" data-busy-size="short">保存</button>
         </div>
     </form>
 </div>
 
-<script src="/static/js/shell/ui-primitives.js?v=882fa078025d"></script>
+<script src="/static/js/shell/ui-primitives.js?v=2c1370e00712"></script>
 <script src="/static/vendor/xterm/xterm.min.js"></script>
 <script src="/static/vendor/xterm/xterm-addon-fit.min.js"></script>
-<script src="/static/js/utils.js?v=21d0f4ebab7a"></script>
-<script src="/devices-console/page.js?v=20261205-terminal-fit"></script>
+<script src="/static/js/utils.js?v=c899c8346ef7"></script>
+<script src="/static/js/terminal-runtime.js?v=3881639f6257"></script>
+<script src="/devices-console/page.js?v=809f553a35c4"></script>
 </body>
 </html>

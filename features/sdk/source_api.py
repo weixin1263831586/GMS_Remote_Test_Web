@@ -33,9 +33,10 @@ router = APIRouter(prefix="/api/sdk")
 
 
 def _error(exc: SourceProviderError) -> JSONResponse:
-    for code, status in API_ERROR_CODES.items():
-        if status == exc.status_code and status != 500:
-            return ApiError(code, str(exc)).to_response()
+    # 500 and any status outside the shared table stay generic: provider text
+    # can carry paths or command fragments.
+    if exc.status_code != 500 and exc.status_code in API_ERROR_CODES.values():
+        return ApiError.from_status(str(exc), exc.status_code).to_response()
     logger.error("Unexpected SDK provider error", exc_info=exc)
     return ApiError.internal("SDK 源码服务发生内部错误").to_response()
 

@@ -298,9 +298,9 @@ async function showIssueFullSession(runId, issueId, subject) {
     + '<div class="muted">⏳ 正在加载会话…</div></div>'
     + '<div id="' + modalId + '-raw" class="issue-session-raw-stream" hidden></div></div>'
     + '<div class="modal-buttons daily-brief-modal-footer">'
-    + '<button class="secondary" id="' + modalId + '-view-toggle" data-click="toggleIssueSessionView" data-a0="' + modalId + '">查看未裁剪原文</button>'
-    + '<button class="secondary" id="' + modalId + '-more" data-click="loadMoreIssueSession" data-a0="' + modalId + '" disabled>加载更多</button>'
-    + '<button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '">'
+    + '<button class="secondary" data-busy-size="long" id="' + modalId + '-view-toggle" data-click="toggleIssueSessionView" data-a0="' + modalId + '">查看未裁剪原文</button>'
+    + '<button class="secondary" data-busy-size="long" id="' + modalId + '-more" data-click="loadMoreIssueSession" data-a0="' + modalId + '" disabled>加载更多</button>'
+    + '<button class="secondary" data-busy-size="plain" data-click="removeDynamicModal" data-a0="' + modalId + '">'
     + (returnModalId ? '返回 AI 分析' : '关闭') + '</button></div></div>';
   window.EmbeddedModalController.registerDynamic(modal, {
     group: 'redmine-session-reader',

@@ -175,10 +175,10 @@ async def check_ssh_route(request: Request):
     client_ip = get_client_ip(request)
 
     if not ubuntu_host or client_ip == 'unknown':
-        return JSONResponse(content={
-            'success': False,
-            'error': '无法获取主机IP地址'
-        }, status_code=400)
+        return error_response(
+            '无法获取主机IP地址',
+            status_code=400,
+        )
 
     ubuntu_ip = CommonUtils.extract_ip_from_host(ubuntu_host)
     device_ip = CommonUtils.extract_ip_from_host(client_ip)
@@ -281,9 +281,9 @@ async def ping_route_test(request: Request):
 
         # 验证IP格式
         if not _validate_ip_address(test_host_ip) or not _validate_ip_address(client_ip):
-            return JSONResponse(
-                content={'success': False, 'error': 'IP地址格式不正确'},
-                status_code=400
+            return error_response(
+                'IP地址格式不正确',
+                status_code=400,
             )
 
         # 检查是否在同一网段
@@ -348,7 +348,7 @@ async def ping_route_test(request: Request):
     except Exception:
         # str(e) 可能内嵌 SSH 命令/主机名/网络路径，只进日志不回显。
         message = record_internal_error(logger, "Ping 路由测试", "Error in ping route test")
-        return JSONResponse(content={'success': False, 'error': message}, status_code=500)
+        return error_response(message, status_code=500)
 
 
 @router.get("/api/vpn/connections", dependencies=_HUMAN_ONLY)
@@ -480,12 +480,9 @@ async def connect_vpn(
             if not vpn_name:
                 if ssh:
                     ssh_manager.return_connection(ssh)
-                return JSONResponse(
-                    content={
-                        "success": False,
-                        "error": "未发现 VPN 连接。请在 Ubuntu 主机 NetworkManager 中配置 VPN 账号。"
-                    },
-                    status_code=400
+                return error_response(
+                    "未发现 VPN 连接。请在 Ubuntu 主机 NetworkManager 中配置 VPN 账号。",
+                    status_code=400,
                 )
 
             # The web process runs with NoNewPrivileges and must never invoke
@@ -521,12 +518,9 @@ async def connect_vpn(
             elif 'unknown connection' in detail.lower():
                 if ssh:
                     ssh_manager.return_connection(ssh)
-                return JSONResponse(
-                    content={
-                        "success": False,
-                        "error": f"VPN 连接 {vpn_name} 不存在，请先在 NetworkManager 中配置"
-                    },
-                    status_code=404
+                return error_response(
+                    f"VPN 连接 {vpn_name} 不存在，请先在 NetworkManager 中配置",
+                    status_code=404,
                 )
             else:
                 if 'not authorized' in detail.lower() or 'permission' in detail.lower():

@@ -29,7 +29,8 @@ from foundation.document_progress import (
     emit_document_progress,
 )
 from foundation.error_model import ApiError
-from foundation.processes import _kill_process_group
+from foundation.processes import _kill_process_group, open_process_group
+from foundation.runtime_env import pdf_python
 
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
 STANDARD_CONVERSION_TIMEOUT = 600
 LONG_CONVERSION_TIMEOUT = 1800
 LONG_DOCUMENT_PAGES = 40
-PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v8"
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v12"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
@@ -255,11 +256,45 @@ def _convert(
     return result.document
 
 
+_MARKDOWN_FENCE = re.compile(r"^( {0,3})(\x60{3,}|~{3,})([^\r\n]*)(\r?\n|$)")
+
+
+def _pdf_code_fence_languages(markdown):
+    """Project a proven diff type when Docling cannot represent it as an enum.
+
+    Only the opening fence language changes. The original code body, line
+    endings, indentation, signs, closing fence and prose remain byte-identical.
+    Both native and image-aware PDF exports use this same projection.
+    """
+    from foundation.pdf_native_fidelity import _boxed_code_kind
+
+    lines = markdown.splitlines(keepends=True)
+    opening = None
+    for index, line in enumerate(lines):
+        match = _MARKDOWN_FENCE.fullmatch(line)
+        if opening is None:
+            if match:
+                opening = (index, match)
+            continue
+        start, first = opening
+        if not (match and match[2][0] == first[2][0]
+                and len(match[2]) >= len(first[2]) and not match[3].strip()):
+            continue
+        opening = None
+        info = first[3].strip().casefold()
+        if info not in {"", "text", "unknown", "none", "plain", "plaintext"}:
+            continue
+        body = "".join(lines[start+1:index])
+        if _boxed_code_kind(body) == "diff":
+            lines[start] = first[1] + first[2] + "diff" + first[4]
+    return "".join(lines)
+
+
 def _markdown(document, number: int) -> str:
     # Preserve original identifiers, e.g. PRODUCT_SHIPPING_API_LEVEL.
-    return document.export_to_markdown(
+    return _pdf_code_fence_languages(document.export_to_markdown(
         page_no=number, escape_underscores=False, traverse_pictures=True,
-    ).strip()
+    )).strip()
 
 
 _EMBEDDED_PICTURE = re.compile(
@@ -284,7 +319,7 @@ def _picture_markdown(document, number, assets):
         assets[name] = encoded
         return f"![{alt}]({name})"
 
-    return _EMBEDDED_PICTURE.sub(replace, markdown)
+    return _pdf_code_fence_languages(_EMBEDDED_PICTURE.sub(replace, markdown))
 
 
 def _document_dict(document):
@@ -312,7 +347,7 @@ def parse_pdf_markdown(path: str | Path) -> str:
 def parse_pdf(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
     """Honor the configured decoder on every controller Python version."""
     root = Path(__file__).resolve().parents[1]
-    configured = os.environ.get("GMS_PDF_PYTHON")
+    configured = pdf_python()
     executable = Path(configured) if configured else root / ".venv-pdf/bin/python"
     if configured or executable.is_file():
         if not executable.is_absolute() or not executable.is_file() or not os.access(executable, os.X_OK):
@@ -363,10 +398,10 @@ def _parse_isolated(root, executable, path, include_structure):
             emit_document_progress("preflight")
             deadline = monotonic() + 3600
             previous = None
-            with subprocess.Popen(
+            with open_process_group(
                 [str(executable), "-m", "foundation.document_parser", str(path.resolve()),
                  str(output), "1" if include_structure else "0"],
-                cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             ) as process:
                 try:
                     while True:
@@ -424,10 +459,15 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
             check_document_cancelled()
             if set(document.pages) != set(range(1, count + 1)):
                 raise PdfParseError("PDF 解析页码不完整")
-            from foundation.pdf_native_fidelity import reconcile_native_document
+            from foundation.pdf_native_fidelity import NativeCodeFidelityError, reconcile_native_document
 
             emit_document_progress("reconciling", completed=0, total=count)
-            reconcile_native_document(path, document)
+            try:
+                reconcile_native_document(path, document)
+            except NativeCodeFidelityError as exc:
+                # A visibly complete native technical block must not become a
+                # successful import with missing parameters or false headings.
+                raise PdfParseError(str(exc)) from exc
             emit_document_progress("reconciling", completed=count, total=count)
             emit_document_progress("serializing")
             parts = []

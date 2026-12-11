@@ -97,6 +97,24 @@ class BuildService:
 
     def create_job(self, request: dict[str, Any], *, start: bool = True) -> dict[str, Any]:
         req = BuildJobCreateRequest(**(request or {}))
+        if not req.owner.strip():
+            raise ValueError("Build owner id is required")
+        if not req.actor_id.strip():
+            raise ValueError("Build job requires an explicit acting principal")
+        identity = {
+            "owner": req.owner, "actor_id": req.actor_id,
+            "automation_run_id": req.automation_run_id, "source_key": req.source_key,
+            "server_id": req.server_id, "template_id": req.template_id,
+            "parameters_json": json.dumps(req.parameters, ensure_ascii=False, separators=(",", ":")),
+        }
+        existing = self.store.find_automated_job(identity)
+        if existing is not None:
+            if existing["status"] == JOB_QUEUED:
+                if req.server_password:
+                    self._runtime_passwords.set(existing["id"], req.server_password)
+                if start:
+                    existing = self.start_job(existing["id"], server_password=req.server_password)
+            return self._decorate_job(existing)
         server = self._with_runtime_password(self._get_server(req.server_id), req.server_password)
         template = self._get_template(req.template_id)
         if template.get("server_id") and template["server_id"] != server["id"]:
@@ -114,6 +132,7 @@ class BuildService:
             "source_type": req.source_type,
             "source_key": req.source_key,
             "owner": req.owner,
+            "actor_id": req.actor_id,
             "automation_run_id": req.automation_run_id,
             "status": JOB_QUEUED,
             "remote_session": "",
@@ -205,13 +224,21 @@ class BuildService:
                 )
             except Exception as exc:
                 failed = self.store.update_job(
-                    job_id, expected_status=JOB_RUNNING, status=JOB_FAILED,
+                    job_id,
+                    expected_status=JOB_RUNNING,
+                    expected_generation=claimed.get("attempt_generation"),
+                    expected_token=claimed.get("execution_token"),
+                    status=JOB_FAILED,
                     error=str(exc), finished_at=utc_now_iso(),
                 )
                 self._runtime_passwords.pop(job_id)
                 return failed
             return self.store.update_job(
-                job_id, expected_status=JOB_RUNNING, remote_session=started["session"],
+                job_id,
+                expected_status=JOB_RUNNING,
+                expected_generation=claimed.get("attempt_generation"),
+                expected_token=claimed.get("execution_token"),
+                remote_session=started["session"],
                 remote_log_path=started["log_path"],
             )
 
@@ -242,11 +269,19 @@ class BuildService:
             launch = self._backend(server).recover_start(server=server, job=job)
             if launch:
                 job = self.store.update_job(
-                    job_id, expected_status=JOB_RUNNING, remote_session=launch["session"], remote_log_path=launch["log_path"],
+                    job_id,
+                    expected_status=JOB_RUNNING,
+                    expected_generation=job.get("attempt_generation"),
+                    expected_token=job.get("execution_token"),
+                    remote_session=launch["session"], remote_log_path=launch["log_path"],
                 )
             else:
                 job = self.store.update_job(
-                    job_id, expected_status=JOB_RUNNING, status=JOB_FAILED,
+                    job_id,
+                    expected_status=JOB_RUNNING,
+                    expected_generation=job.get("attempt_generation"),
+                    expected_token=job.get("execution_token"),
+                    status=JOB_FAILED,
                     error="构建启动中断，未找到构建会话或完成记录", finished_at=utc_now_iso(),
                 )
                 self._runtime_passwords.pop(job_id)
@@ -278,6 +313,8 @@ class BuildService:
         status = result.get("status")
         if status == JOB_RUNNING:
             return self.get_job(job_id)
+        if status == JOB_FAILED and job.get("cancel_requested"):
+            status = JOB_CANCELLED
         updates: dict[str, Any] = {}
         if status == JOB_COMPLETED:
             updates = {
@@ -292,8 +329,21 @@ class BuildService:
                 "artifact_json": json.dumps(result.get("artifacts") or [], ensure_ascii=False, separators=(",", ":")),
                 "finished_at": utc_now_iso(),
             }
+        elif status == JOB_CANCELLED:
+            updates = {
+                "status": JOB_CANCELLED,
+                "error": result.get("error") or "build stop confirmed",
+                "artifact_json": json.dumps(result.get("artifacts") or [], ensure_ascii=False, separators=(",", ":")),
+                "finished_at": utc_now_iso(),
+            }
         if updates:
-            job = self.store.update_job(job_id, expected_status=JOB_RUNNING, **updates)
+            job = self.store.update_job(
+                job_id,
+                expected_status=JOB_RUNNING,
+                expected_generation=job.get("attempt_generation"),
+                expected_token=job.get("execution_token"),
+                **updates,
+            )
             if job and job["status"] in TERMINAL_JOB_STATUSES:
                 self._runtime_passwords.pop(job_id)
         if not job:
@@ -335,17 +385,14 @@ class BuildService:
                 raise BuildExecutionError("构建任务正在启动，远端会话尚未就绪，请稍后重试取消")
         server = self._with_runtime_password(self._get_server(job["server_id"]), self._runtime_passwords.get(job_id))
         self._backend(server).cancel(server=server, session=job["remote_session"])
-        cancelled = self.store.update_job(
-            job_id,
-            expected_status=JOB_RUNNING,
-            status=JOB_CANCELLED,
-            finished_at=utc_now_iso(),
-        )
-        if not cancelled:
+        current = self.store.get_job(job_id)
+        if not current:
             raise BuildNotFoundError("Build job not found")
-        if cancelled["status"] in TERMINAL_JOB_STATUSES:
+        if current["status"] in TERMINAL_JOB_STATUSES:
             self._runtime_passwords.pop(job_id)
-        return self._decorate_job(cancelled)
+            return self._decorate_job(current)
+        self.store.mark_cancel_requested(job_id)
+        return self.poll_job(job_id)
 
     def set_job_password(self, job_id: str, server_password: str) -> dict[str, Any]:
         job = self.store.get_job(job_id)

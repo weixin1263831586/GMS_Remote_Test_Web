@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 import shutil
 import tempfile
+from pathlib import Path
+from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
@@ -18,6 +21,7 @@ from features.auth import (
 from features.diagnosis import RequiredEvidenceUnavailableError
 from features.reports.access import can_access_report, get_accessible_report_by_timestamp
 from foundation.config import settings
+from foundation.config_paths import runtime_tmp_root
 from foundation.error_model import ApiError, sqlite_dependency_error
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response, success_response
@@ -40,6 +44,7 @@ from .archive import ReportAnalyzer
 from .display import report_display_name
 from .repository import test_report_db
 from .service import test_report_manager
+from .task_contract import ReportParseTracker, _manifest_sha256, compute_report_input_digests
 
 
 router = APIRouter()
@@ -133,18 +138,25 @@ async def analyze_reports(
                 return error_response("Report directory not found", 404)
 
             report_timestamp = str(report.get("timestamp") or report_timestamp or "")
-            result = await asyncio.to_thread(
+            actor_id = principal_actor_id(request)
+            task_owner_id = str(report.get("owner_id") or principal.resource_owner_id or "")
+            query_owner = None if principal.role == "admin" else principal.resource_owner_id
+            result = await run_owned_thread(
                 test_report_manager.analyze_report_by_id,
                 str(report.get("report_id") or report_id),
-                owner_id=None if principal.role == "admin" else principal.resource_owner_id,
+                owner_id=query_owner,
                 include_all=principal.role == "admin",
+                actor_id=actor_id,
+                task_owner_id=task_owner_id,
             ) if report.get("report_id") and hasattr(
                 test_report_manager, "analyze_report_by_id"
-            ) else await asyncio.to_thread(
+            ) else await run_owned_thread(
                 test_report_manager.analyze_report,
                 report_timestamp,
-                owner_id=None if principal.role == "admin" else principal.resource_owner_id,
+                owner_id=query_owner,
                 include_all=principal.role == "admin",
+                actor_id=actor_id,
+                task_owner_id=task_owner_id,
             )
             if not result:
                 return error_response("Report analysis failed", 500)
@@ -205,59 +217,72 @@ async def analyze_reports(
             if len(all_files) == 1 and all_files[0].filename == "":
                 return error_response("Empty filename", 400)
 
-            with tempfile.TemporaryDirectory() as temp_dir:
-                if len(all_files) == 1:
-                    uploaded_file = all_files[0]
-                    try:
-                        staged = await stage_report_uploads(
-                            [uploaded_file], temp_dir, allow_nested=False
+            actor_id = principal_actor_id(request)
+            owner_id = str(principal.resource_owner_id or "")
+            scratch_root = runtime_tmp_root()
+            try:
+                scratch_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                workspace = tempfile.TemporaryDirectory(dir=scratch_root)
+            except OSError as exc:
+                raise ApiError.dependency_unavailable("Report upload staging is unavailable") from exc
+            with workspace as temp_dir:
+                tracker: ReportParseTracker | None = None
+                try:
+                    if len(all_files) == 1:
+                        uploaded_file = all_files[0]
+                        try:
+                            staged = await stage_report_uploads(
+                                [uploaded_file], temp_dir, allow_nested=False
+                            )
+                        except ReportUploadTooLargeError as e:
+                            return error_response(str(e), 413)
+                        except ValueError as e:
+                            return error_response(str(e), 400)
+                        temp_file_path, bytes_written = staged[0]
+                        temp_file_path, detected_filename = _ensure_uploaded_report_extension(
+                            temp_file_path,
+                            uploaded_file.filename or "uploaded_report",
+                            uploaded_file.content_type or "",
                         )
-                    except ReportUploadTooLargeError as e:
-                        return error_response(str(e), 413)
-                    except ValueError as e:
-                        return error_response(str(e), 400)
-                    temp_file_path, bytes_written = staged[0]
-                    temp_file_path, detected_filename = _ensure_uploaded_report_extension(
-                        temp_file_path,
-                        uploaded_file.filename or "uploaded_report",
-                        uploaded_file.content_type or "",
-                    )
-                    logger.info(
-                        "[Report Analysis] Uploaded report: extension=%s content_type=%s size=%s",
-                        os.path.splitext(detected_filename)[1].lower(),
-                        uploaded_file.content_type,
-                        bytes_written,
-                    )
+                        tracker = _begin_upload_parse(owner_id, actor_id, temp_dir)
+                        logger.info(
+                            "[Report Analysis] Uploaded report: extension=%s content_type=%s size=%s",
+                            os.path.splitext(detected_filename)[1].lower(),
+                            uploaded_file.content_type,
+                            bytes_written,
+                        )
 
-                    analyzer = ReportAnalyzer(temp_dir=temp_dir)
-                    result = await run_owned_thread(analyzer.analyze_file, temp_file_path)
+                        analyzer = ReportAnalyzer(temp_dir=temp_dir)
+                        result = await run_owned_thread(analyzer.analyze_file, temp_file_path)
 
-                    if result:
-                        result["report_name"] = extract_report_name_from_upload([uploaded_file])
-                        return JSONResponse(content={"success": True, "data": result, "mode": "upload"})
+                        if result:
+                            result["report_name"] = extract_report_name_from_upload([uploaded_file])
+                            tracker.complete()
+                            _release_upload_checkpoint(tracker)
+                            return JSONResponse(content={"success": True, "data": result, "mode": "upload"})
 
-                    fallback_result = await run_owned_thread(analyzer.analyze_log_dir, temp_dir)
-                    if fallback_result:
-                        fallback_result["report_type"] = "log"
-                        fallback_result["report_name"] = extract_report_name_from_upload([uploaded_file])
-                        return JSONResponse(content={"success": True, "data": fallback_result, "mode": "upload"})
+                        fallback_result = await run_owned_thread(analyzer.analyze_log_dir, temp_dir)
+                        if fallback_result:
+                            fallback_result["report_type"] = "log"
+                            fallback_result["report_name"] = extract_report_name_from_upload([uploaded_file])
+                            tracker.complete()
+                            _release_upload_checkpoint(tracker)
+                            return JSONResponse(content={"success": True, "data": fallback_result, "mode": "upload"})
 
-                    logger.warning(
-                        "[Report Analysis] Cannot parse uploaded report: extension=%s content_type=%s size=%s",
-                        os.path.splitext(detected_filename)[1].lower(),
-                        uploaded_file.content_type,
-                        bytes_written,
-                    )
-                    return JSONResponse(
-                        status_code=400,
-                        content={
-                            "success": False,
-                            "error": "Cannot parse report file",
-                            "message": f"无法解析上传文件：{uploaded_file.filename or 'unknown'}。请确认文件是 test_result.xml、包含 test_result.xml/host_log 的 ZIP/TAR/RAR 报告包，或选择报告文件夹上传。",
-                        },
-                    )
+                        logger.warning(
+                            "[Report Analysis] Cannot parse uploaded report: extension=%s content_type=%s size=%s",
+                            os.path.splitext(detected_filename)[1].lower(),
+                            uploaded_file.content_type,
+                            bytes_written,
+                        )
+                        tracker.fail("unparsed")
+                        _release_upload_checkpoint(tracker)
+                        return error_response(
+                            "Cannot parse report file",
+                            status_code=400,
+                            message=f"无法解析上传文件：{uploaded_file.filename or 'unknown'}。请确认文件是 test_result.xml、包含 test_result.xml/host_log 的 ZIP/TAR/RAR 报告包，或选择报告文件夹上传。",
+                        )
 
-                else:
                     try:
                         staged = await stage_report_uploads(
                             all_files, temp_dir, allow_nested=True
@@ -270,6 +295,7 @@ async def analyze_reports(
                     # Analyze the *whole* uploaded bundle. The previous XML-only
                     # path discarded accompanying host_log files, so original
                     # ModuleListener timestamps could never reach the UI.
+                    tracker = _begin_upload_parse(owner_id, actor_id, temp_dir)
                     paths = [path for path, _size in staged]
                     result = await run_owned_thread(
                         ReportAnalysisAgent(temp_dir=temp_dir).analyze_paths, paths
@@ -278,16 +304,34 @@ async def analyze_reports(
                         result["report_name"] = extract_report_name_from_upload(all_files)
                         if not result.get("analysis_sources", {}).get("test_result_xml"):
                             result["report_type"] = "log"
+                        tracker.complete()
+                        _release_upload_checkpoint(tracker)
                         return JSONResponse(content={"success": True, "data": result, "mode": "upload"})
 
-                    return JSONResponse(status_code=400, content={
-                        "success": False,
-                        "error": "No valid test_result.xml or host_log",
-                        "message": f"收到 {len(all_files)} 个文件，未找到可解析的测试报告或主机日志",
-                    })
+                    tracker.fail("unparsed")
+                    _release_upload_checkpoint(tracker)
+                    return error_response(
+                        "No valid test_result.xml or host_log",
+                        status_code=400,
+                        message=f"收到 {len(all_files)} 个文件，未找到可解析的测试报告或主机日志",
+                    )
+                except asyncio.CancelledError:
+                    # Both upload staging and parse workers drain before this
+                    # handler, so no worker still owns the temporary directory.
+                    if tracker is not None:
+                        tracker.cancel_after_exit()
+                        _release_upload_checkpoint(tracker)
+                    raise
+                except Exception:
+                    if tracker is not None:
+                        tracker.fail("parse_failed")
+                        _release_upload_checkpoint(tracker)
+                    raise
 
     except ReportScanIncompleteError as exc:
         return error_response(str(exc), 413)
+    except ApiError as exc:
+        return exc.to_response()
     except Exception as e:
         logger.error("Report analysis failed: %s", redact_sensitive_text(e))
         return error_response("Report analysis failed", 500)
@@ -353,6 +397,101 @@ def _suite_result_dir_for_log_dir(suite_path: str, log_dir: str) -> str | None:
     return candidate if os.path.isfile(xml_path) else None
 
 
+def _upload_tree_matches(directory: Path, digests: dict[str, str]) -> bool:
+    return (
+        directory.is_dir()
+        and not directory.is_symlink()
+        and compute_report_input_digests(directory) == digests
+    )
+
+
+def stage_upload_checkpoint(owner_id: str, temp_dir: str) -> tuple[str, str] | None:
+    """Copy one upload into a directory that outlives the request scratch space.
+
+    The request directory is deleted when the handler returns, so a checkpoint
+    stored against it can never be reclaimed. The same bytes land in the same
+    directory and use the same parse identity. An empty upload has no identity.
+    """
+    digests = compute_report_input_digests(temp_dir)
+    if not digests:
+        return None
+    manifest = _manifest_sha256(digests)
+    owner_key = hashlib.sha256(str(owner_id).encode("utf-8")).hexdigest()
+    root = runtime_tmp_root() / "report-upload-checkpoints" / owner_key
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    durable = root / manifest
+    if _upload_tree_matches(durable, digests):
+        return f"upload:{manifest}", str(durable)
+    incoming = root / f".{manifest}.incoming"
+    if incoming.exists():
+        shutil.rmtree(incoming)
+    shutil.copytree(temp_dir, incoming)
+    if durable.exists():
+        shutil.rmtree(durable)
+    incoming.rename(durable)
+    return f"upload:{manifest}", str(durable)
+
+
+def open_upload_parse(
+    owner_id: str, actor_id: str, report_id: str, result_dir: str,
+) -> ReportParseTracker:
+    """Open an upload parse that the same bytes can reclaim after a crash.
+
+    The checkpoint is recorded before parsing. The next upload of those bytes
+    reclaims it and parses again.
+    """
+    tracker = ReportParseTracker(owner_id, actor_id, report_id, result_dir)
+    tracker.open()
+    if tracker.execution is not None and tracker.execution.status == "parsing":
+        tracker.checkpoint(None, artifact_metadata={"upload_dir": result_dir})
+    return tracker
+
+
+def _begin_upload_parse(owner_id: str, actor_id: str, temp_dir: str) -> ReportParseTracker:
+    staged = stage_upload_checkpoint(owner_id, temp_dir)
+    if staged is None:
+        tracker = ReportParseTracker(
+            owner_id, actor_id, uuid4().hex, temp_dir, resumable_checkpoint=False,
+        )
+        tracker.open()
+        return tracker
+    report_id, durable = staged
+    return open_upload_parse(owner_id, actor_id, report_id, durable)
+
+
+def _release_upload_checkpoint(tracker: ReportParseTracker | None) -> None:
+    """Drop a durable upload copy once its parse has reached a terminal state."""
+    if tracker is None or not str(tracker.report_id).startswith("upload:"):
+        return
+    directory = Path(tracker.result_dir)
+    root = runtime_tmp_root() / "report-upload-checkpoints"
+    try:
+        if directory.is_dir() and not directory.is_symlink() and root in directory.parents:
+            shutil.rmtree(directory)
+    except OSError:
+        logger.exception("Unable to remove upload parse checkpoint")
+
+
+def suite_log_report_id(abs_path: str) -> str:
+    """Stable parse identity for one durable suite log directory."""
+    digest = hashlib.sha256(os.path.realpath(abs_path).encode("utf-8")).hexdigest()
+    return f"suite-log:{digest}"
+
+
+def open_suite_log_parse(owner_id: str, actor_id: str, abs_path: str) -> ReportParseTracker:
+    """Open the parse for a suite log directory that outlives this request.
+
+    A fresh id cannot reclaim an interrupted read of the same directory.
+    The checkpoint is recorded before the logs are read. The next analysis
+    of this directory reclaims that checkpoint and reads the logs again.
+    """
+    tracker = ReportParseTracker(owner_id, actor_id, suite_log_report_id(abs_path), abs_path)
+    tracker.open()
+    if tracker.execution is not None and tracker.execution.status == "parsing":
+        tracker.checkpoint(None, artifact_metadata={"suite_log_dir": abs_path})
+    return tracker
+
+
 @router.post("/api/reports/analyze-log-dir")
 async def analyze_suite_log_dir(
     request: Request,
@@ -366,7 +505,9 @@ async def analyze_suite_log_dir(
     试机上跑的 tradefed run 不会注册报告记录，因此这里不做报告库可见性
     校验（报告账号分区仍然约束报告列表/详情/下载/删除，见 ADR 0010）。
     """
-    require_authenticated_user_when_auth_required(request)
+    principal = require_authenticated_user_when_auth_required(request)
+    if principal is not None and not require_permission_reports_read(principal):
+        return error_response("reports.read required", 403)
     config = config_manager.load_config()
     abs_path, err = _resolve_suite_log_dir(suite_path, path, config)
     if err:
@@ -382,11 +523,18 @@ async def analyze_suite_log_dir(
             ),
         )
 
+    tracker = ReportParseTracker.inactive()
     try:
+        if principal is not None:
+            tracker = open_suite_log_parse(
+                str(principal.resource_owner_id or ""),
+                principal_actor_id(request),
+                abs_path,
+            )
         analyzer = ReportAnalyzer()
         result_dir = _suite_result_dir_for_log_dir(suite_path, abs_path)
         if result_dir:
-            result = await asyncio.to_thread(
+            result = await run_owned_thread(
                 analyzer.analyze_file,
                 os.path.join(result_dir, "test_result.xml"),
             )
@@ -395,12 +543,20 @@ async def analyze_suite_log_dir(
                 result["report_name"] = os.path.basename(result_dir.rstrip("/")) or "suite result"
                 result["result_dir"] = result_dir
         else:
-            result = await asyncio.to_thread(analyzer.analyze_log_dir, abs_path)
+            result = await run_owned_thread(analyzer.analyze_log_dir, abs_path)
+    except asyncio.CancelledError:
+        tracker.cancel_after_exit()
+        raise
+    except ApiError as exc:
+        tracker.fail("parse_failed")
+        return exc.to_response()
     except Exception as e:
+        tracker.fail("parse_failed")
         logger.error("[Report Analysis] Suite log-dir analysis failed: %s", redact_sensitive_text(e))
         return error_response("Report analysis failed", 500)
 
     if not result:
+        tracker.fail("unparsed")
         return error_response(
             "未找到可分析的日志",
             400,
@@ -409,6 +565,11 @@ async def analyze_suite_log_dir(
 
     result.setdefault("report_type", "log")
     result.setdefault("report_name", os.path.basename(abs_path.rstrip("/")) or "suite log")
+    try:
+        tracker.complete()
+    except ApiError as exc:
+        tracker.fail("parse_failed")
+        return exc.to_response()
     return JSONResponse(content={"success": True, "data": result, "mode": "suite_log_dir"})
 
 
@@ -456,6 +617,8 @@ async def get_report_diagnosis_receipt(diagnosis_id: str, request: Request):
 
     try:
         return success_response(await get_diagnosis_receipt(diagnosis_id, request))
+    except ApiError as exc:
+        return exc.to_response()
     except HTTPException as exc:
         return error_response(str(exc.detail), status_code=exc.status_code)
     except ReportDiagnosisPermissionError:
@@ -509,7 +672,7 @@ async def delete_report(
                 logger.warning("[DELETE] Refusing unsafe report directory deletion")
                 return error_response("Unsafe report directory, refusing to delete files", 400)
             try:
-                shutil.rmtree(result_dir)
+                await asyncio.to_thread(shutil.rmtree, result_dir)
                 logger.info("Deleted report directory")
             except Exception as e:
                 logger.error("Failed to delete report directory: %s", redact_sensitive_text(e))

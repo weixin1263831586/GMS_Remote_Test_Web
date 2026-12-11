@@ -1469,3 +1469,17 @@ class RuntimeDevicesTests(RuntimeUiHarness):
                 """
             )
             page.close()
+
+    def test_vanished_selected_device_is_rejected_before_dispatch(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                state.devices = [{device_id: 'ADB-1', status: 'online', protocol: 'adb', locked: false}];
+                state.selectedDevices = new Set(['ADB-1', 'STALE-GONE-1']);
+            }""")
+            self.assertFalse(page.evaluate("validateDeviceSelection()"))
+            self.assertFalse(page.evaluate("validateRebootDeviceSelection()"))
+            self.assertFalse(page.evaluate("validateBootloaderDeviceSelection()"))
+        finally:
+            page.close()

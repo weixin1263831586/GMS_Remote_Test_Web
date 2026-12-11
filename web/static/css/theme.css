@@ -4,9 +4,8 @@
     --primary-color: #8b74e8;
     --primary-light: #c4b5fd;
     --primary-strong: #5b3d91;
-    --primary-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    --primary-gradient-hover: linear-gradient(135deg, #7b8ef2 0%, #8a5cb8 100%);
-    --text-on-accent: #fff;
+    --primary-gradient: linear-gradient(135deg, #5264b6 0%, #5b3d91 100%);
+    --text-on-accent: #ffffff;
     --ui-table-header-bg: #2b2637;
     --ui-table-header-text: var(--text-on-accent);
 
@@ -15,18 +14,114 @@
     --warning-color: #e7b854;
     --info-color: #6aa6ff;
     --cluster-accent: var(--primary-color);
-    --skill-accent: var(--primary-light);
 
     --dark-bg: #15151b;
     --darker-bg: #101015;
     --light-bg: #202027;
     --lighter-bg: #2a2a34;
     --card-bg: #1b1b23;
-    --page-background: linear-gradient(135deg, #191920 0%, var(--dark-bg) 60%, #131319 100%);
+    --page-background: #000000;
 
     --border-color: #353540;
     --border-light: #4a4a58;
     --text-primary: #ededf2;
     --text-secondary: #b2b2c1;
     --text-muted: #878796;
+
+    /* Text-bearing and unlabelled progress use separate semantic fills. */
+    --ui-progress-track-bg: var(--border-color);
+    --ui-progress-fill-bg: var(--primary-color);
+    --ui-progress-label: var(--text-primary);
+    --ui-progress-overlay-track: var(--darker-bg);
+    --ui-progress-overlay-fill: color-mix(in srgb, var(--primary-color) 72%, var(--darker-bg));
+    --ui-progress-overlay-success: color-mix(in srgb, var(--success-color) 53%, var(--darker-bg));
+    --ui-progress-overlay-warning: color-mix(in srgb, var(--warning-color) 49%, var(--darker-bg));
+    --ui-progress-overlay-danger: color-mix(in srgb, var(--danger-color) 63%, var(--darker-bg));
+
+    /* Shared semantic interaction roles, independent of geometry. */
+    --ui-hover-bg: var(--lighter-bg);
+    --ui-row-hover-bg: color-mix(in srgb, var(--primary-color) 5%, var(--card-bg));
+    --ui-row-selected-bg: color-mix(in srgb, var(--primary-color) 8%, var(--card-bg));
+    --ui-nav-selected-bg: color-mix(in srgb, var(--primary-color) 16%, var(--card-bg));
+    --ui-filter-selected-bg: color-mix(in srgb, var(--primary-color) 20%, var(--card-bg));
+    --ui-option-selected-bg: color-mix(in srgb, var(--primary-color) 20%, var(--darker-bg));
+    --ui-primary-hover-bg: color-mix(in srgb, var(--primary-strong) 80%, var(--primary-color));
+    --ui-disabled-opacity: .55;
+    /* High-contrast preference: full field boundary, >= 3:1 on standard
+       surfaces. Default decorative outlines use --border-color on all sides. */
+    --ui-field-border-visible: #6b6b73;
+    --ui-status-bg-percent: 9%;
+    --ui-status-border-percent: 25%;
+    --ui-danger-bg: color-mix(in srgb, var(--danger-color) 12%, var(--card-bg));
+    --ui-danger-hover-bg: color-mix(in srgb, var(--danger-color) 16%, var(--card-bg));
+    --ui-danger-border: color-mix(in srgb, var(--danger-color) 65%, var(--border-color));
+
+    /* Modal chrome: one palette for the shell and embedded documents. */
+    --ui-modal-bg: var(--light-bg);
+    --ui-modal-border: color-mix(in srgb, var(--primary-color) 28%, var(--border-color));
+    --ui-modal-divider: color-mix(in srgb, var(--primary-color) 44%, var(--border-color));
+    --ui-modal-backdrop: rgb(0 0 0 / 55%);
+    --ui-scrim-strong: rgb(0 0 0 / 78%);
+    --ui-modal-shadow: 0 18px 50px rgb(0 0 0 / 50%);
+    --ui-modal-glow: color-mix(in srgb, var(--primary-color) 12%, transparent);
+    --ui-focus-glow: color-mix(in srgb, var(--primary-color) 34%, transparent);
+    --ui-action-glow: color-mix(in srgb, var(--primary-color) 16%, transparent);
+    --ui-drop-shadow-sm: drop-shadow(0 1px 2px rgb(0 0 0 / 30%));
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 28%);
+    --shadow-md: 0 6px 16px rgb(0 0 0 / 28%);
+    --shadow-lg: 0 16px 36px rgb(0 0 0 / 38%);
+    --shadow-glow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 28%, transparent);
+    --ui-icon-blue: #7cbaff;
+    --ui-icon-cyan: #69d3e3;
+    --ui-icon-violet: #b9a2ff;
+    --ui-icon-green: #67d5aa;
+    --ui-icon-amber: #f2c36d;
+    --ui-icon-red: #f28f9a;
+    --ui-code-keyword: #ff9d9d;
+    --ui-code-string: #a8d8a0;
+    --ui-code-number: #91c7ff;
+    --ui-code-function: #d3b5ff;
+    --ui-code-comment: var(--text-muted);
+    --ui-diff-add: var(--success-color);
+    --ui-diff-remove: var(--danger-color);
+    --ui-search-mark-bg: #d4b54e;
+    --ui-search-mark-text: #211b0a;
+
+    /* Terminal & serial console ANSI palette. */
+    --ui-term-bg: var(--darker-bg);
+    --ui-term-fg: var(--text-primary);
+    --ui-term-cursor: var(--primary-light);
+    --ui-term-selection-fg: var(--text-on-accent);
+    --ui-term-selection-bg: color-mix(in srgb, var(--primary-color) 42%, transparent);
+    --ui-term-selection-inactive-bg: color-mix(in srgb, var(--primary-color) 26%, transparent);
+    --ui-ansi-black: var(--border-color);
+    --ui-ansi-bright-black: var(--text-muted);
+    --ui-ansi-red: var(--danger-color);
+    --ui-ansi-bright-red: var(--ui-icon-red);
+    --ui-ansi-green: var(--success-color);
+    --ui-ansi-bright-green: var(--ui-icon-green);
+    --ui-ansi-yellow: var(--warning-color);
+    --ui-ansi-bright-yellow: var(--ui-icon-amber);
+    --ui-ansi-blue: var(--info-color);
+    --ui-ansi-bright-blue: var(--ui-icon-blue);
+    --ui-ansi-magenta: var(--primary-color);
+    --ui-ansi-bright-magenta: var(--primary-light);
+    --ui-ansi-cyan: var(--ui-icon-cyan);
+    --ui-ansi-bright-cyan: #91dce9;
+    --ui-ansi-white: var(--text-secondary);
+    --ui-ansi-bright-white: var(--text-on-accent);
+
+    /* Architecture diagrams & statistics chart categories. */
+    --ui-chart-app: var(--primary-color);
+    --ui-chart-capability: var(--info-color);
+    --ui-chart-infra: var(--success-color);
+    --ui-chart-quality: var(--warning-color);
+    --ui-chart-comms: var(--ui-icon-cyan);
+    --ui-chart-ai: var(--primary-light);
+    --ui-chart-risk: var(--danger-color);
+    --ui-chart-aux: var(--text-secondary);
+    --ui-arch-canvas-bg: var(--darker-bg);
+    --ui-arch-node-bg: var(--dark-bg);
+    --ui-arch-panel-bg: var(--card-bg);
 }
+

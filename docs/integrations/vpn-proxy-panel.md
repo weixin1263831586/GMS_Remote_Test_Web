@@ -18,3 +18,5 @@ Controller 安装器在检测到同机已部署的代理和防火墙时，自动
 系统服务必须已由上游 `sudo bash install.sh` 完整部署。本适配器不会安装 Squid、修改 VPN 路由、开放端口或更改白名单。
 
 客户端统计使用项目已有的 `client-stats.sh json` / Web `/api/stats` 设计；本版优先复用只读 Web API，避免在 GMS HTTP 请求内执行 root Python 脚本。若需远程主机管理，后续应通过 Worker 安全能力或专门认证桥接服务，不能让 GMS 后端直连未经认证的任意 URL。
+
+统一客户端列表以 IP 聚合 TCP 与最近访问记录，并保留离线授权、共享 CIDR 与禁用记录。新增/移除授权通过已部署新版固定 helper 的 allow-add / allow-remove 动作执行；具体权限和重启影响见 [部署说明](../deployment/vpn-proxy-management.md)。

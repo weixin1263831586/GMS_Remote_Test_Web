@@ -12,7 +12,7 @@ function renderSuiteBreadcrumb(path) {
         .filter(Boolean).join('/');
 
     const rootBtn = document.createElement('button');
-    rootBtn.className = 'btn-xs';
+    rootBtn.className = 'btn-xs ui-control ui-control--dense';
     rootBtn.textContent = '根目录';
     rootBtn.addEventListener('click', () => runSuiteBrowserAction(() => loadSuiteBrowserDirectory('')));
     breadcrumb.appendChild(rootBtn);
@@ -26,7 +26,7 @@ function renderSuiteBreadcrumb(path) {
     if (runKind) {
         const sibling = runKind === 'results' ? 'logs' : 'results';
         const sibBtn = document.createElement('button');
-        sibBtn.className = 'btn-xs';
+        sibBtn.className = 'btn-xs ui-control ui-control--dense';
         sibBtn.textContent = `跳到 ${sibling}`;
         sibBtn.title = `跳转到 ${sibling}/${parts[1]}`;
         sibBtn.classList.add('suite-run-action');
@@ -43,7 +43,7 @@ function renderSuiteBreadcrumb(path) {
 
         // retry 会预填测试页运行信息；与互跳同处操作区，不占据目录导航。
         const retryBtn = document.createElement('button');
-        retryBtn.className = 'btn-xs';
+        retryBtn.className = 'btn-xs ui-control ui-control--dense';
         retryBtn.classList.add('suite-run-action', 'suite-retry-action');
         retryBtn.textContent = 'retry报告';
         retryBtn.title = '跳到测试页并预填该运行信息';
@@ -72,7 +72,7 @@ function renderSuiteBreadcrumb(path) {
         current = current ? `${current}/${part}` : part;
         const separator = document.createTextNode(' / ');
         const btn = document.createElement('button');
-        btn.className = 'btn-xs';
+        btn.className = 'btn-xs ui-control ui-control--dense';
         btn.textContent = part;
         const targetPath = current;
         btn.addEventListener('click', () => runSuiteBrowserAction(() => loadSuiteBrowserDirectory(targetPath)));
@@ -257,7 +257,7 @@ function createSuiteFileRow(item) {
     description.title = description.textContent;
 
     const type = document.createElement('span');
-    type.className = 'suite-file-type';
+    type.className = 'suite-file-type ui-status';
     type.textContent = item.type === 'directory' ? '目录'
         : item.is_apk ? 'APK' : item.is_jar ? 'JAR' : (extension || '文件').toUpperCase();
     type.dataset.type = item.type === 'directory' ? 'directory'
@@ -268,7 +268,7 @@ function createSuiteFileRow(item) {
     size.textContent = item.type === 'directory' ? '—' : formatBytes(item.size || 0, true);
 
     const actions = document.createElement('div');
-    actions.className = 'suite-file-actions';
+    actions.className = 'suite-file-actions ui-table-actions ui-table-actions--end';
 
     if (item.type === 'directory') {
         // 下载 + 互跳 只对真正的运行文件夹 results/<ts>、logs/<ts> 显示（按 item 自身
@@ -282,7 +282,8 @@ function createSuiteFileRow(item) {
         const inLogsTree = !item.isParent && isSuiteLogsFolderPath(state.suiteBrowser.currentPath);
 
         const openBtn = document.createElement('button');
-        openBtn.className = 'btn-xs';
+        openBtn.className = 'btn-xs ui-control ui-control--dense';
+        openBtn.dataset.busySize = 'short';
         // results/logs 目录内的时间戳运行文件夹：首按钮为「下载」(打包整个文件夹)。
         // 其余目录（含 .. 返回行）保持「打开」。
         openBtn.textContent = isRunnableFolder ? '下载' : (item.isParent ? '返回' : '打开');
@@ -309,7 +310,8 @@ function createSuiteFileRow(item) {
             if (isRunnableFolder) {
                 const sibling = inResults ? 'logs' : 'results';
                 const sibBtn = document.createElement('button');
-                sibBtn.className = 'btn-xs';
+                sibBtn.className = 'btn-xs ui-control ui-control--dense';
+                sibBtn.dataset.busySize = 'short';
                 sibBtn.textContent = sibling;
                 sibBtn.addEventListener('click', (event) => {
                     event.stopPropagation();
@@ -320,7 +322,8 @@ function createSuiteFileRow(item) {
 
             if (inLogsTree) {
                 const analyzeLogBtn = document.createElement('button');
-                analyzeLogBtn.className = 'btn-xs';
+                analyzeLogBtn.className = 'btn-xs ui-control ui-control--dense';
+                analyzeLogBtn.dataset.busySize = 'plain';
                 analyzeLogBtn.textContent = '报告分析';
                 analyzeLogBtn.addEventListener('click', (event) => {
                     event.stopPropagation();
@@ -331,7 +334,8 @@ function createSuiteFileRow(item) {
             }
 
             const copyBtn = document.createElement('button');
-            copyBtn.className = 'btn-xs';
+            copyBtn.className = 'btn-xs ui-control ui-control--dense';
+            copyBtn.dataset.busySize = 'plain';
             copyBtn.textContent = '分享链接';
             copyBtn.addEventListener('click', (event) => {
                 event.stopPropagation();
@@ -345,7 +349,8 @@ function createSuiteFileRow(item) {
     } else {
         if (item.is_apk || item.is_jar) {
             const analyzeBtn = document.createElement('button');
-            analyzeBtn.className = 'btn-xs';
+            analyzeBtn.className = 'btn-xs ui-control ui-control--dense';
+            analyzeBtn.dataset.busySize = 'plain';
             analyzeBtn.textContent = '反编译';
             analyzeBtn.addEventListener('click', (event) => {
                 event.stopPropagation();
@@ -355,7 +360,8 @@ function createSuiteFileRow(item) {
         }
 
         const downloadBtn = document.createElement('button');
-        downloadBtn.className = 'btn-xs';
+        downloadBtn.className = 'btn-xs ui-control ui-control--dense';
+        downloadBtn.dataset.busySize = 'short';
         downloadBtn.textContent = '下载';
         downloadBtn.addEventListener('click', (event) => {
             event.stopPropagation();
@@ -364,7 +370,8 @@ function createSuiteFileRow(item) {
         actions.appendChild(downloadBtn);
 
         const copyBtn = document.createElement('button');
-        copyBtn.className = 'btn-xs';
+        copyBtn.className = 'btn-xs ui-control ui-control--dense';
+        copyBtn.dataset.busySize = 'plain';
         copyBtn.textContent = '分享链接';
         copyBtn.addEventListener('click', (event) => {
             event.stopPropagation();
@@ -396,7 +403,7 @@ function copySuiteBrowserLink(path, type = 'file') {
 
 if (!window.__suiteBrowserHashListenerInstalled) {
     window.__suiteBrowserHashListenerInstalled = true;
-    window.addEventListener('hashchange', () => {
+    window.GmsResources.listen(window, 'hashchange', () => {
         if (!getSuiteBrowserRouteParams()) {
             return;
         }
@@ -447,15 +454,24 @@ function openSuiteFileInline(path) {
     if (preview) preview.opener = null;
 }
 
+function ensureSuiteDownloadFrame() {
+    let frame = document.getElementById('suite-download-frame');
+    if (!frame) {
+        frame = Object.assign(document.createElement('iframe'), {
+            id: 'suite-download-frame', name: 'suite-download-frame'
+        });
+        frame.hidden = true;
+        document.body.appendChild(frame);
+        window.GmsResources.document.iframe(frame);
+    }
+    return frame;
+}
+
 async function startRemoteSuiteExport(path, directory = false) {
     const suite = _browserSuitesCache.find(item => item.tools_path === state.suiteBrowser.selectedSuitePath);
     if (!suite?.worker_id || isLocalWorkspaceWorker(suite.worker_id)) return false;
     const transferId = await createRemoteSuiteTransfer(path, directory, suite);
-    const frame = document.getElementById('suite-download-frame') || Object.assign(document.createElement('iframe'), {
-        id: 'suite-download-frame', name: 'suite-download-frame'
-    });
-    frame.style.display = 'none';
-    if (!frame.parentNode) document.body.appendChild(frame);
+    const frame = ensureSuiteDownloadFrame();
     window.open(`/api/cluster/transfers/${encodeURIComponent(transferId)}/download`, frame.name);
     return true;
 }
@@ -477,7 +493,7 @@ async function createRemoteSuiteTransfer(path, directory = false, suite = null) 
         artifact_id: transferId
     }, {source: 'suite-export'});
     while (true) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        await window.GmsResources.sleep(1000);
         const status = await apiCall(`/api/cluster/transfers/${encodeURIComponent(transferId)}`);
         if (status.transfer.status === 'completed') break;
         if (status.transfer.status === 'failed') throw new Error(status.transfer.error || '远端导出失败');
@@ -497,32 +513,18 @@ async function downloadSuiteFile(path, filename = '') {
         suite_path: state.suiteBrowser.selectedSuitePath,
         path
     });
-    let frame = document.getElementById('suite-download-frame');
-    if (!frame) {
-        frame = document.createElement('iframe');
-        frame.id = 'suite-download-frame';
-        frame.name = 'suite-download-frame';
-        frame.style.display = 'none';
-        document.body.appendChild(frame);
-    }
-
-    const link = document.createElement('a');
     const suite = _browserSuitesCache.find(item => item.tools_path === state.suiteBrowser.selectedSuitePath);
     if (suite?.worker_id && !isLocalWorkspaceWorker(suite.worker_id)) params.set('worker_id', suite.worker_id);
     const endpoint = suite?.worker_id && !isLocalWorkspaceWorker(suite.worker_id)
         ? '/api/cluster/suites/download' : '/api/test/suites/download';
-    link.href = `${endpoint}?${buildReadablePathQuery(params)}`;
-    link.download = filename || path.split('/').pop() || 'download';
-    link.target = frame.name;
-    link.style.display = 'none';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    window.GmsResources.download(`${endpoint}?${buildReadablePathQuery(params)}`, {
+        id: 'suite-download-frame',
+        filename: filename || path.split('/').pop() || 'download'
+    });
 }
 
 async function downloadSuiteDir(path, name = '') {
-    // 后端把整个文件夹打包成 zip 流式回传（保持目录树）。复用 downloadSuiteFile
-    // 的隐藏 iframe 模式，避免浏览器把流响应当作页面跳转。
+    // 后端把整个文件夹打包成 zip 流式回传（保持目录树）。复用隐藏 iframe 模式，避免页面跳转。
     if (!state.suiteBrowser.selectedSuitePath || !path) return;
     try {
         if (await startRemoteSuiteExport(path, true)) return;
@@ -534,24 +536,12 @@ async function downloadSuiteDir(path, name = '') {
         suite_path: state.suiteBrowser.selectedSuitePath,
         path
     });
-    let frame = document.getElementById('suite-download-frame');
-    if (!frame) {
-        frame = document.createElement('iframe');
-        frame.id = 'suite-download-frame';
-        frame.name = 'suite-download-frame';
-        frame.style.display = 'none';
-        document.body.appendChild(frame);
-    }
-    const link = document.createElement('a');
-    link.href = `/api/test/suites/download-dir?${buildReadablePathQuery(params)}`;
     const dirSuffix = getSuiteRunFolderKind(path) ? `-${getSuiteRunFolderKind(path)}` : '';
-    link.download = `${name || path.split('/').pop() || 'download'}${dirSuffix}.zip`;
-    link.target = frame.name;
-    link.style.display = 'none';
-    document.body.appendChild(link);
     showToast(`正在打包下载 ${name || path} ...`, 'info');
-    link.click();
-    link.remove();
+    window.GmsResources.download(`/api/test/suites/download-dir?${buildReadablePathQuery(params)}`, {
+        id: 'suite-download-frame',
+        filename: `${name || path.split('/').pop() || 'download'}${dirSuffix}.zip`
+    });
 }
 
 function jumpSuiteSiblingFolder(itemPath, sibling) {

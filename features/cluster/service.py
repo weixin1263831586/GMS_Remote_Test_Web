@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
+from foundation.device_claims import DeviceClaimRegistry
 from foundation.timestamps import parse_utc, utc_now
 
 from .admission import (
@@ -35,6 +37,16 @@ class ClusterService:
         self._watchdog_stop = threading.Event()
         self._watchdog_thread: threading.Thread | None = None
 
+    @property
+    def data_root(self) -> Path:
+        """Directory for cluster transfers and artifacts. Callers do not see the database file."""
+        return self.repository.db_path.parent
+
+    @property
+    def claims(self) -> DeviceClaimRegistry:
+        """Device ownership registry owned by the cluster service."""
+        return self.repository.claims
+
     def start_watchdog(self) -> None:
         if self._watchdog_thread and self._watchdog_thread.is_alive():
             return
@@ -45,6 +57,7 @@ class ClusterService:
             last_error_log: float | None = None
             while not self._watchdog_stop.wait(interval):
                 try:
+                    self.repository.flush_task_status_events()
                     self.list_workers()
                     self.repository.fail_abandoned_worker_lost_jobs(
                         self.config.worker_lost_fail_seconds

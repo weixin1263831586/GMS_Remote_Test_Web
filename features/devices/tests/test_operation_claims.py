@@ -1,7 +1,10 @@
+import asyncio
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
 from starlette.requests import Request
 
 from features.auth import CurrentUser
@@ -67,7 +70,7 @@ def test_dynamic_operation_claim_is_atomic_and_fenced():
             assert conflict.status_code == 409
             assert conflicting_records[0]["id"] == records[0]["id"]
 
-            assert support.release_device_operation_claim(source_id) == 1
+            assert support.release_device_operation_claim(source_id, records) == 1
             _, next_records, next_conflict = (
                 support.acquire_device_operation_claim(
                     bob,
@@ -112,7 +115,7 @@ def test_plain_user_can_operate_free_device():
             assert conflict is None
             assert source_id.startswith("operation:wifi:")
             assert records[0]["owner_id"] == "user-alice"
-            assert support.release_device_operation_claim(source_id) == 1
+            assert support.release_device_operation_claim(source_id, records) == 1
 
 
 def test_agent_token_without_use_leased_scope_is_rejected():
@@ -156,7 +159,7 @@ def test_agent_token_with_use_leased_scope_can_operate():
             )
             assert conflict is None
             assert records[0]["owner_id"] == "agent-1"
-            assert support.release_device_operation_claim(source_id) == 1
+            assert support.release_device_operation_claim(source_id, records) == 1
 
 
 def test_lock_status_resolves_internal_owner_to_user_management_identity():
@@ -206,7 +209,7 @@ def test_operation_claim_borrows_existing_claim_for_same_owner():
             # The existing claim is borrowed, not re-acquired under a new
             # source_id; nothing is released by the operation source_id.
             assert records[0]["source_id"] == "reservation:res-1"
-            assert support.release_device_operation_claim(source_id) == 0
+            assert support.release_device_operation_claim(source_id, records) == 0
             # The original reservation claim survives the operation.
             active = manager.registry.list_active(worker_id="ats-worker-controller")
             assert any(
@@ -261,7 +264,7 @@ def test_machine_principal_reuses_its_owner_reservation():
             )
             assert conflict is None
             assert records[0]["source_id"] == "reservation:res-1"
-            assert support.release_device_operation_claim(source_id) == 0
+            assert support.release_device_operation_claim(source_id, records) == 0
 
 
 def test_machine_principal_from_another_owner_still_conflicts():
@@ -402,3 +405,113 @@ def test_machine_principal_borrows_only_its_run_reservation():
     assert conflict is None
     assert source_id == ""
     assert records[0]["source_id"] == "reservation:res-run-1"
+
+
+def test_unconfirmed_borrowed_operation_isolates_only_its_device(tmp_path):
+    manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
+    alice = authenticated_request("user-alice", "alice")
+    ok, records = manager.lock_devices(
+        ["SERIAL-1", "SERIAL-2"], "user-alice", "alice",
+        source_id="reservation:res-1", source_type="cluster-reservation",
+        ttl_seconds=3600, allow_existing_source=True,
+    )
+    assert ok
+
+    @support.device_mutation_guard("remount", device_argument="serial")
+    async def operation(request, serial):
+        request.state.retain_device_lock = True
+
+    with patch.object(operation_claims, "device_lock_manager", manager), patch.object(
+        support, "device_lock_manager", manager
+    ), patch.object(support, "audit_device_operation"):
+        asyncio.run(operation(alice, "SERIAL-1"))
+
+    first = manager.registry.held_claim("ats-worker-controller:SERIAL-1")
+    second = manager.registry.held_claim("ats-worker-controller:SERIAL-2")
+    assert first["id"] == records[0]["id"]
+    assert first["status"] == "review_required"
+    assert second["status"] == "active"
+
+
+def test_cancelled_device_operation_does_not_release_unconfirmed_claim(tmp_path):
+    manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
+    alice = authenticated_request("user-alice", "alice")
+
+    @support.device_mutation_guard("reboot", device_argument="serial")
+    async def operation(request, serial):
+        raise asyncio.CancelledError
+
+    with patch.object(operation_claims, "device_lock_manager", manager), patch.object(
+        support, "device_lock_manager", manager
+    ), pytest.raises(asyncio.CancelledError):
+        asyncio.run(operation(alice, "SERIAL-1"))
+
+    held = manager.registry.held_claim("ats-worker-controller:SERIAL-1")
+    assert held["status"] == "review_required"
+
+
+def test_guard_releases_the_lease_it_still_holds(tmp_path):
+    manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
+    alice = authenticated_request("user-alice", "alice")
+
+    @support.device_mutation_guard("reboot", device_argument="serial")
+    async def operation(request, serial):
+        return SimpleNamespace(status_code=200)
+
+    with patch.object(operation_claims, "device_lock_manager", manager), patch.object(
+        support, "device_lock_manager", manager
+    ), patch.object(support, "audit_device_operation"):
+        asyncio.run(operation(alice, "SERIAL-1"))
+
+    assert manager.registry.active_claim("ats-worker-controller:SERIAL-1") is None
+
+
+def test_guard_release_keeps_a_reused_operation_source(tmp_path):
+    manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
+    alice = authenticated_request("user-alice", "alice")
+    device_key = "ats-worker-controller:SERIAL-1"
+
+    @support.device_mutation_guard("reboot", device_argument="serial")
+    async def operation(request, serial):
+        source = request.state.device_claim_source_id
+        manager.registry.force_release(device_key)
+        acquired, rows = manager.registry.acquire(
+            [{
+                "device_key": device_key,
+                "worker_id": "ats-worker-controller",
+                "serial": serial,
+            }],
+            owner_id="user-bob",
+            username="bob",
+            source_type="local-reboot",
+            source_id=source,
+            ttl_seconds=3600,
+            allow_existing_source=False,
+        )
+        assert acquired
+        request.state.successor_id = rows[0]["id"]
+        return SimpleNamespace(status_code=200)
+
+    with patch.object(operation_claims, "device_lock_manager", manager), patch.object(
+        support, "device_lock_manager", manager
+    ), patch.object(support, "audit_device_operation"):
+        asyncio.run(operation(alice, "SERIAL-1"))
+
+    active = manager.registry.active_claim(device_key)
+    assert active is not None
+    assert active["id"] == alice.state.successor_id
+
+
+def test_mutation_guard_does_not_run_handler_when_no_device_resolves():
+    called = []
+
+    @support.device_mutation_guard("reboot", device_argument="serial")
+    async def operation(request, serial):
+        called.append(serial)
+        return "ran"
+
+    for serial in ("", "   ", None):
+        response = asyncio.run(operation(authenticated_request("user-alice", "alice"), serial))
+        assert response.status_code == 400
+        assert response.body
+    assert called == []

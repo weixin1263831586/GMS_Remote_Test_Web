@@ -3,7 +3,7 @@
 body { margin: 0; background: var(--page-background); color: var(--text);  }
 
 .arch-pane { min-width: 0; }
-section { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(145deg, color-mix(in srgb, var(--card-bg) 98%, transparent), color-mix(in srgb, var(--card-bg) 78%, transparent)); }
+section { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-bg); }
 h2 { margin: 0 0 12px;  color: var(--blue); }
 code { color: var(--green); }
 

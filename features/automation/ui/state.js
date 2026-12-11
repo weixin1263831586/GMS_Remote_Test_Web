@@ -43,9 +43,11 @@ let connectedDevices = [];
 let selectedBuildJobId = '';
 // tab-boot.js resolved the same URL/storage precedence on the parsed header;
 // keep the expression as the fallback when that script did not run.
-let activeWorkflowPane = window.__automationInitialPane || (window.gmsForceFirstTab ? 'runs' : restoreAutomationViewValue(
-    'tab', AUTOMATION_WORKFLOW_STORAGE_KEY, AUTOMATION_WORKFLOW_PANES, 'runs'
-));
+const requestedWorkflowPane = new URLSearchParams(location.search).get('tab');
+const savedWorkflowPane = window.GmsPageRefresh.tabs.read(AUTOMATION_WORKFLOW_STORAGE_KEY, 'runs');
+let activeWorkflowPane = window.__automationInitialPane
+    || (AUTOMATION_WORKFLOW_PANES.has(requestedWorkflowPane) ? requestedWorkflowPane
+        : AUTOMATION_WORKFLOW_PANES.has(savedWorkflowPane) ? savedWorkflowPane : 'runs');
 if (activeWorkflowPane === 'events') activeWorkflowPane = 'runs';
 let toastTimer = null;
 let atsWorkspaceContext = {};

@@ -114,3 +114,18 @@ def test_locked_fastboot_output_has_actionable_diagnosis() -> None:
 
     assert "自动解锁未成功" in message
     assert "OEM 解锁" in message
+
+
+def test_gsi_script_rejects_unapproved_partition_before_fastboot(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    command_log = tmp_path / "fastboot.log"
+    _write_executable(bin_dir / "fastboot", '#!/bin/bash\necho invoked >> "$FASTBOOT_LOG"\n')
+    result = subprocess.run(
+        ["bash", str(GSI_SCRIPT), "DEVICE", "unlock", "", "/images/misc.img", "userdata", "/images/boot.img"],
+        capture_output=True, text=True, timeout=5,
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FASTBOOT_LOG": str(command_log)},
+        check=False,
+    )
+    assert result.returncode != 0
+    assert not command_log.exists()

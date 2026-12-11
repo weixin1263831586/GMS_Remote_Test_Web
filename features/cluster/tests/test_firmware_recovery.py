@@ -235,6 +235,26 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
         assert self.repo.claims.active_claim("worker-246:@usb:1-6") is None
         assert self.repo.claims.active_claim("worker-246:ABC") is not None
 
+    def test_stale_recovery_release_keeps_a_reused_extra_source(self):
+        prepared = self.prepare_local()
+        extra = prepared["extra_claim_source_id"]
+        usb = "worker-246:@usb:1-6"
+        self.repo.claims.release(extra)
+        acquired, records = self.repo.claims.acquire(
+            [{"device_key": usb, "worker_id": "worker-246", "serial": "@usb:1-6"}],
+            owner_id="bob", username="bob", source_id=extra, source_type="firmware",
+            ttl_seconds=3600,
+        )
+        assert acquired, records
+        successor = self.repo.claims.active_claim(usb)
+        release_local_firmware_recovery(prepared)
+        active = self.repo.claims.active_claim(usb)
+        assert active is not None
+        assert active["id"] == successor["id"]
+        assert int(active["generation"]) == int(successor["generation"])
+        assert active["owner_id"] == "bob"
+        assert self.repo.claims.active_claim("worker-246:ABC")["source_id"] == "firmware:browser-client"
+
     def test_lost_burn_claim_never_sends_hid(self):
         prepared = self.prepare_local()
         self.repo.claims.release("firmware:browser-client")

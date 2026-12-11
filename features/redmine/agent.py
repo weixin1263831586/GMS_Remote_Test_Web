@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -26,6 +25,7 @@ from features.redmine.repository import (
 )
 from features.redmine.utils import detect_android_version, detect_soc_platform, to_iso8601
 from foundation.config import settings
+from foundation.runtime_env import env_get
 from foundation.timestamps import as_utc, local_clock, utc_iso
 
 
@@ -36,9 +36,9 @@ def _load_agent_config() -> dict[str, Any]:
     """Load redmine_agent section from config.json, with env overrides."""
     cfg = config_manager.load_config().get("redmine_agent", {})
     return {
-        "max_issues_per_run": int(os.getenv("REDMINE_AGENT_MAX_ISSUES", cfg.get("max_issues_per_run", 50))),
-        "sync_max_issues": int(os.getenv("REDMINE_AGENT_SYNC_MAX_ISSUES", cfg.get("sync_max_issues", 5000))),
-        "detail_sync_limit": int(os.getenv("REDMINE_AGENT_DETAIL_SYNC_LIMIT", cfg.get("detail_sync_limit", 5000))),
+        "max_issues_per_run": int(env_get("REDMINE_AGENT_MAX_ISSUES", cfg.get("max_issues_per_run", 50))),
+        "sync_max_issues": int(env_get("REDMINE_AGENT_SYNC_MAX_ISSUES", cfg.get("sync_max_issues", 5000))),
+        "detail_sync_limit": int(env_get("REDMINE_AGENT_DETAIL_SYNC_LIMIT", cfg.get("detail_sync_limit", 5000))),
     }
 
 

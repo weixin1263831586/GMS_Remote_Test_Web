@@ -15,6 +15,7 @@ _WORKSPACES = (
     "/", "/cluster", "/automation", "/devices-console",
     "/gerrit-dashboard", "/gms-update-center", "/gms-update-radar",
     "/redmine-agent", "/redmine-agent?settings=1", "/redmine-agent?analysis_view=1",
+    "/gms-assistant/",
 )
 _PROVIDERS = {
     "GmsApi": "/static/js/browser-session.js",

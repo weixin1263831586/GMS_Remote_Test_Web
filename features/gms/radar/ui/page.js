@@ -135,8 +135,8 @@ async function refresh() {
     $('runs-next').disabled = radar.offset + 30 >= history.total;
     $('runs-page').textContent = history.total ? `${radar.offset + 1}–${Math.min(radar.offset + 30, history.total)} / ${history.total}` : '0 条记录';
     if (radar.run) await loadDetail(radar.run);
-    clearTimeout(radar.timer);
-    radar.timer = setTimeout(() => { if (!document.hidden) refresh().catch(error => message(error.message, true)); }, running ? 3000 : 30000);
+    radar.timer?.();
+    radar.timer = window.GmsResources.timeout(() => { if (!document.hidden) refresh().catch(error => message(error.message, true)); }, running ? 3000 : 30000);
 }
 async function loadDetail(id) {
     const data = await request(`/runs/${id}?limit=100&offset=${radar.changeOffset}`);
@@ -227,15 +227,12 @@ async function loadDetail(id) {
 }
 function action(id, fn) { $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(error => message(error.message, true))); }
 document.querySelector('.workspace-tabs').addEventListener('click', event => { const tab = event.target.closest('[data-view]'); if (tab) showView(tab.dataset.view); });
-document.querySelector('.workspace-tabs').addEventListener('keydown', event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    const tabs = [...document.querySelectorAll('[data-view]')];
-    const index = tabs.indexOf(document.activeElement);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-    event.preventDefault(); tabs[next].focus(); showView(tabs[next].dataset.view);
-});
+window.GmsWorkspaceTabs.bind(document.querySelector('.workspace-tabs'));
 action('modify', () => window.GmsUpdateRadarSettings.open());
-window.addEventListener('gms:radar-settings-saved', () => { message('计划与邮件设置已保存。'); refresh().catch(error => message(error.message, true)); });
+window.GmsResources.listen(window, 'gms:radar-settings-saved', () => {
+    message('计划与邮件设置已保存。');
+    refresh().catch(error => message(error.message, true));
+});
 action('refresh', () => withActionButtonBusy($('refresh'), '刷新中', refresh));
 $('radar-history-kind').addEventListener('change', () => {
     radar.kind = $('radar-history-kind').value; radar.offset = 0; radar.run = null;
@@ -271,8 +268,8 @@ action('retry-mail', async () => {
     try { await request(`/runs/${radar.run}/email`, {method: 'POST'}); await loadDetail(radar.run); }
     finally { $('retry-mail').disabled = false; }
 });
-document.addEventListener('visibilitychange', () => { clearTimeout(radar.timer); if (!document.hidden) refresh().catch(error => message(error.message, true)); });
-window.addEventListener('pagehide', () => clearTimeout(radar.timer));
+window.GmsResources.listen(document, 'visibilitychange', () => { radar.timer?.(); radar.timer = null; if (!document.hidden) refresh().catch(error => message(error.message, true)); });
+window.GmsResources.listen(window, 'pagehide', () => { radar.timer?.(); radar.timer = null; });
 (async () => {
     await refresh();
     const id = Number(new URLSearchParams(location.search).get('run'));

@@ -23,7 +23,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from features.auth import require_agent_scope
+from features.auth import principal_actor_id, require_agent_scope
 from features.redmine.evidence.fetch import EvidenceFetcher, start_evidence_fetch
 from features.redmine.evidence.service import (
     DOWNLOAD_POLICIES,
@@ -36,6 +36,7 @@ from features.redmine.evidence.store import owner_evidence_store
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.responses import error_response
 from foundation.timestamps import elapsed_seconds
 
 
@@ -100,9 +101,9 @@ def _get_artifact(owner_id: str, artifact_id: str) -> dict[str, Any]:
 
 
 def _error_response(exc: EvidenceError) -> JSONResponse:
-    return JSONResponse(
+    return error_response(
+        str(exc),
         status_code=exc.status_code,
-        content={"success": False, "error": str(exc)},
     )
 
 
@@ -165,7 +166,7 @@ async def create_evidence_snapshot(
     except EvidenceError as exc:
         return _error_response(exc)
 
-    fetcher = EvidenceFetcher(owner_id, store=store)
+    fetcher = EvidenceFetcher(owner_id, store=store, actor_id=principal_actor_id(request))
     if bool(body.get("dry_run", False)):
         try:
             await fetcher.probe_issue(numeric_id)
@@ -185,7 +186,7 @@ async def create_evidence_snapshot(
         }
 
     snapshot = fetcher.create_snapshot(numeric_id, download=download)
-    start_evidence_fetch(owner_id, snapshot)
+    start_evidence_fetch(owner_id, snapshot, actor_id=principal_actor_id(request))
     return JSONResponse(
         status_code=202,
         content={

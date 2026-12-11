@@ -7,12 +7,12 @@
 # these endpoints are the authoritative way for agents to follow completion.
 gms-rt-jobs-list() {
     local limit="${1:-100}"
-    if ! [[ "$limit" =~ ^[1-9][0-9]*$ ]] || [ "$limit" -gt 500 ]; then
+    if ! [[ "$limit" =~ ^[1-9][0-9]{0,2}$ ]] || [ "$limit" -gt 500 ]; then
         error "Usage: gms-rt-jobs-list [limit: 1-500]"
         return "$GMS_RT_EXIT_USAGE"
     fi
     check_jq || return "$GMS_RT_EXIT_OPERATION"
-    api_call "/cluster/jobs?limit=${limit}" | jq '.'
+    api_call "/cluster/jobs?limit=${limit}"
 }
 
 gms-rt-jobs-status() {
@@ -22,7 +22,11 @@ gms-rt-jobs-status() {
         return "$GMS_RT_EXIT_USAGE"
     }
     check_jq || return "$GMS_RT_EXIT_OPERATION"
-    api_call "/cluster/jobs/$(_urlencode "$job_id")" | jq '.'
+    api_call "/cluster/jobs/$(_urlencode "$job_id")"
+}
+
+_gms_rt_validate_job_event_window() {
+    [[ "$1" =~ ^(-1|0|[1-9][0-9]{0,14})$ && "$2" =~ ^[1-9][0-9]{0,3}$ ]] && [ "$2" -le 2000 ]
 }
 
 gms-rt-jobs-events() {
@@ -33,12 +37,12 @@ gms-rt-jobs-events() {
         error "Usage: gms-rt-jobs-events <job_id> [after_sequence] [limit]"
         return "$GMS_RT_EXIT_USAGE"
     }
-    if ! [[ "$after" =~ ^-?[0-9]+$ ]] || ! [[ "$limit" =~ ^[1-9][0-9]*$ ]] || [ "$limit" -gt 2000 ]; then
-        error "after_sequence must be an integer and limit must be between 1 and 2000"
+    if ! _gms_rt_validate_job_event_window "$after" "$limit"; then
+        error "after_sequence must be -1 or a nonnegative sequence and limit must be 1-2000"
         return "$GMS_RT_EXIT_USAGE"
     fi
     check_jq || return "$GMS_RT_EXIT_OPERATION"
-    api_call "/cluster/jobs/$(_urlencode "$job_id")/events?after=${after}&limit=${limit}" | jq '.'
+    api_call "/cluster/jobs/$(_urlencode "$job_id")/events?after=${after}&limit=${limit}"
 }
 
 gms-rt-jobs-cancel() {
@@ -48,7 +52,7 @@ gms-rt-jobs-cancel() {
         return "$GMS_RT_EXIT_USAGE"
     }
     check_jq || return "$GMS_RT_EXIT_OPERATION"
-    api_call "/cluster/jobs/$(_urlencode "$job_id")/cancel" "POST" "{}" | jq '.'
+    api_call "/cluster/jobs/$(_urlencode "$job_id")/cancel" "POST" "{}"
 }
 
 gms-rt-jobs-follow() {
@@ -74,34 +78,58 @@ gms-rt-jobs-follow() {
         esac
         shift
     done
-    if ! [[ "$after" =~ ^-?[0-9]+$ ]] || ! [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
-        error "--after must be an integer and --limit a positive integer"
+    if ! _gms_rt_validate_job_event_window "$after" "$limit"; then
+        error "--after must be -1 or a nonnegative sequence and --limit must be 1-2000"
         return "$GMS_RT_EXIT_USAGE"
     fi
     check_jq || return "$GMS_RT_EXIT_OPERATION"
-    local status_json events_json next_cursor
+    local status_json events_json next_cursor status attempt_id reports_json report_id
     status_json=$(api_call "/cluster/jobs/$(_urlencode "$job_id")")
     local call_status=$?
     if [ "$call_status" -ne 0 ]; then
         printf '%s\n' "$status_json"
         return "$call_status"
     fi
+    status=$(printf '%s\n' "$status_json" | jq -er '.job.status | strings | select(length > 0)') || {
+        printf '%s\n' "$status_json"
+        diagnostic "Job response has no valid status"
+        return "$GMS_RT_EXIT_OPERATION"
+    }
     events_json=$(api_call "/cluster/jobs/$(_urlencode "$job_id")/events?after=${after}&limit=${limit}")
     call_status=$?
     if [ "$call_status" -ne 0 ]; then
-        events_json='{"events":[]}'
+        printf '%s\n' "$events_json"
+        return "$call_status"
     fi
-    next_cursor=$(echo "$events_json" | jq -r '.next_cursor // (.events | if length > 0 then (map(.sequence // .seq) | max) else "'"$after"'" end) // "'"$after"'"' 2>/dev/null)
-    local status
-    status=$(echo "$status_json" | jq -r '.job.status // empty')
+    next_cursor=$(printf '%s\n' "$events_json" | jq -er --argjson after "$after" '
+        select(.success == true and (.events | type == "array"))
+        | [.events[] | (.sequence // .seq) | select(type == "number" and floor == .)] as $sequences
+        | select(($sequences | length) == (.events | length))
+        | ([$after] + $sequences | max)
+    ') || {
+        printf '%s\n' "$events_json"
+        diagnostic "Invalid job event stream; cursor has not advanced"
+        return "$GMS_RT_EXIT_OPERATION"
+    }
     local summary_json='null'
     case "$status" in
         completed|failed|cancelled)
-            # Terminal state: attach the failed-case summary (server parses
-            # test_result.xml). Errors degrade to null, never fail the call.
-            summary_json=$(api_call "/reports/failure-summary?cluster_job_id=$(_urlencode "$job_id")" 2>/dev/null \
-                | jq '{failed: (.failed // null), cases: (.cases // null)}' 2>/dev/null) \
-                || summary_json='null'
+            # A Cluster Job ID is not a Report ID. Bind the optional report
+            # to the current attempt, never to a previous retry or another owner.
+            attempt_id=$(printf '%s\n' "$status_json" | jq -r '.job.current_attempt_id // empty')
+            if [ -n "$attempt_id" ]; then
+                reports_json=$(GMS_RT_STATUS_FILE="" api_call "/reports/list?cluster_job_id=$(_urlencode "$job_id")&attempt_id=$(_urlencode "$attempt_id")&limit=2" 2>/dev/null) || reports_json='{}'
+                report_id=$(printf '%s\n' "$reports_json" | jq -r --arg job "$job_id" --arg attempt "$attempt_id" '
+                    select(.has_more == false and (.reports | length) == 1)
+                    | .reports[0] | select(.cluster_job_id == $job and .attempt_id == $attempt)
+                    | .report_id | strings | select(length > 0)
+                ' 2>/dev/null) || report_id=""
+                if [ -n "$report_id" ]; then
+                    summary_json=$(GMS_RT_STATUS_FILE="" api_call "/reports/failure-summary?report_id=$(_urlencode "$report_id")" 2>/dev/null \
+                        | jq -ce 'select(.success == true) | {failed: (.failed // null), cases: (.cases // null), truncated: (.truncated // false)}' 2>/dev/null) \
+                        || summary_json='null'
+                fi
+            fi
             ;;
     esac
     jq -n \
@@ -118,93 +146,91 @@ gms-rt-jobs-follow() {
         }'
 }
 
-gms-rt-jobs-wait() {
-    local job_id="${1:-}"
-    [ -n "$job_id" ] || {
-        error "Usage: gms-rt-jobs-wait <job_id> [--interval SECONDS] [--max-wait SECONDS]"
-        return "$GMS_RT_EXIT_USAGE"
-    }
-    shift
-    local interval=5
-    local max_wait=21600
+# Both durable Job and Worker command receipts are polled through this bounded
+# waiter. A timeout does not cancel the operation or authorize another submit.
+_gms_rt_wait_for_record() {
+    local kind="$1" id="$2"
+    shift 2
+    local interval=5 max_wait=21600 endpoint label
+    case "$kind" in
+        job) endpoint="/cluster/jobs/$(_urlencode "$id")"; label=Job ;;
+        command) endpoint="/cluster/commands/$(_urlencode "$id")"; label=Command ;;
+        *) return "$GMS_RT_EXIT_USAGE" ;;
+    esac
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            --interval)
-                shift
-                [ "$#" -gt 0 ] || {
-                    error "--interval requires a positive integer"
-                    return "$GMS_RT_EXIT_USAGE"
-                }
-                interval="$1"
-                ;;
+            --interval) [ "$#" -ge 2 ] || return "$GMS_RT_EXIT_USAGE"; interval="$2"; shift ;;
             --interval=*) interval="${1#*=}" ;;
-            --max-wait)
-                shift
-                [ "$#" -gt 0 ] || {
-                    error "--max-wait requires a positive integer"
-                    return "$GMS_RT_EXIT_USAGE"
-                }
-                max_wait="$1"
-                ;;
+            --max-wait) [ "$#" -ge 2 ] || return "$GMS_RT_EXIT_USAGE"; max_wait="$2"; shift ;;
             --max-wait=*) max_wait="${1#*=}" ;;
-            *)
-                error "Unexpected argument: $1"
-                return "$GMS_RT_EXIT_USAGE"
-                ;;
+            *) error "Unexpected argument: $1"; return "$GMS_RT_EXIT_USAGE" ;;
         esac
         shift
     done
-    if ! [[ "$interval" =~ ^[1-9][0-9]*$ ]] || [ "$interval" -gt 60 ] \
-            || ! [[ "$max_wait" =~ ^[1-9][0-9]*$ ]]; then
-        error "--interval must be 1-60 seconds and --max-wait must be a positive integer"
+    if ! [[ "$interval" =~ ^[1-9][0-9]?$ && "$max_wait" =~ ^[1-9][0-9]{0,5}$ ]] ||
+            [ "$interval" -gt 60 ] || [ "$max_wait" -gt 604800 ]; then
+        error "--interval must be 1-60 seconds and --max-wait must be 1-604800 seconds"
         return "$GMS_RT_EXIT_USAGE"
     fi
-
     check_jq || return "$GMS_RT_EXIT_OPERATION"
-    local response status started_at elapsed call_status
-    started_at=$(date +%s)
+    local deadline=$((SECONDS + max_wait)) remaining timeout response="" status="" rc delay
     while true; do
-        # api_call prints the error body on stdout and returns non-zero for
-        # HTTP failures (404 not found, 401, ...); propagate that body so the
-        # JSON envelope carries the reason instead of an empty output.
-        response=$(api_call "/cluster/jobs/$(_urlencode "$job_id")")
-        call_status=$?
-        if [ "$call_status" -ne 0 ]; then
-            printf '%s\n' "$response"
-            error "Failed to fetch job $job_id: $(printf '%s' "$response" | jq -r '.error // .detail // empty' 2>/dev/null || printf '%s' "$response" | head -c 200)" || true
-            # Preserve api_call's semantic exit code (3 auth / 4 permission /
-            # 5 conflict / 6 network / 7 operation). Calling error() changes
-            # $? to GMS_RT_EXIT_OPERATION, so never return $? here.
-            return "$call_status"
+        remaining=$((deadline - SECONDS))
+        if [ "$remaining" -le 0 ]; then
+            [ -z "$response" ] || printf '%s\n' "$response"
+            diagnostic "Timed out waiting for $label $id (last status: $status); the operation was not cancelled."
+            return "$GMS_RT_EXIT_NETWORK"
         fi
-        status=$(echo "$response" | jq -r '.job.status // empty')
-        [ -n "$status" ] || {
-            # Surface the server's error (e.g. 404 job not found) instead of
-            # an empty envelope, so agents see *why* the wait failed.
-            error "Job $job_id not found or response missing job.status: $(echo "$response" | jq -r '.error // .detail // empty' 2>/dev/null || printf '%s' "$response" | head -c 200)"
-            echo "$response" | jq '.' 2>/dev/null || printf '%s\n' "$response"
+        timeout="$remaining"
+        if [[ "$CURL_TIMEOUT" =~ ^[1-9][0-9]{0,5}$ ]] && [ "$CURL_TIMEOUT" -lt "$remaining" ]; then
+            timeout="$CURL_TIMEOUT"
+        fi
+        response=$(CURL_TIMEOUT="$timeout" api_call "$endpoint")
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            printf '%s\n' "$response"
+            diagnostic "Failed to fetch $label $id; use the same identifier to resume polling."
+            return "$rc"
+        fi
+        status=$(printf '%s\n' "$response" | jq -er --arg kind "$kind" '.[$kind].status | strings | select(length > 0)') || {
+            printf '%s\n' "$response"
+            diagnostic "$label $id response has no valid status"
             return "$GMS_RT_EXIT_OPERATION"
         }
         case "$status" in
             completed)
-                echo "$response" | jq '.'
-                return 0
-                ;;
+                printf '%s\n' "$response"
+                # A successful delivery/ACK alone does not prove all device
+                # operations succeeded or remote exit was confirmed.
+                if [ "$kind" = command ]; then
+                    printf '%s\n' "$response" | jq -e '
+                        .command.result as $r |
+                        ($r.success != false and ($r.summary.failed // 0) == 0 and
+                         $r.remote_confirmation != "unconfirmed" and
+                         $r.retain_device_lock != true and
+                         (($r.results // []) | all(.success != false and .retain_lock != true)))
+                    ' >/dev/null || return "$GMS_RT_EXIT_OPERATION"
+                fi
+                return 0 ;;
             failed|cancelled)
-                echo "$response" | jq '.'
-                diagnostic "Job $job_id finished with status: $status"
-                return "$GMS_RT_EXIT_OPERATION"
-                ;;
+                printf '%s\n' "$response"
+                diagnostic "$label $id finished with status: $status"
+                return "$GMS_RT_EXIT_OPERATION" ;;
         esac
-        elapsed=$(( $(date +%s) - started_at ))
-        if [ "$elapsed" -ge "$max_wait" ]; then
-            echo "$response" | jq '.'
-            diagnostic "Timed out waiting for job $job_id (last status: $status)"
-            return "$GMS_RT_EXIT_OPERATION"
+        remaining=$((deadline - SECONDS))
+        if [ "$remaining" -gt 0 ]; then
+            delay="$interval"
+            [ "$delay" -le "$remaining" ] || delay="$remaining"
+            info "$label $id: $status ($remaining seconds remaining)"
+            sleep "$delay"
         fi
-        info "Job $job_id: $status (${elapsed}s/${max_wait}s)"
-        sleep "$interval"
     done
+}
+
+gms-rt-jobs-wait() {
+    [ "$#" -ge 1 ] && [ -n "$1" ] || return "$GMS_RT_EXIT_USAGE"
+    local id="$1"; shift
+    _gms_rt_wait_for_record job "$id" "$@"
 }
 
 gms-rt-test-clean() {
@@ -223,7 +249,7 @@ gms-rt-test-logs-stream() {
 }
 
 gms-rt-test-start() {
-    check_jq
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
 
     local args=()
     local wait_for_job=0
@@ -244,6 +270,7 @@ gms-rt-test-start() {
             --wait=*)
                 wait_for_job=1
                 wait_max="${1#*=}"
+                [ -n "$wait_max" ] || return "$GMS_RT_EXIT_USAGE"
                 ;;
             --max-wait)
                 shift
@@ -255,6 +282,7 @@ gms-rt-test-start() {
             --max-wait=*)
                 wait_for_job=1
                 wait_max="${1#*=}"
+                [ -n "$wait_max" ] || return "$GMS_RT_EXIT_USAGE"
                 ;;
             --worker)
                 shift
@@ -270,8 +298,8 @@ gms-rt-test-start() {
         esac
         shift
     done
-    if [ -n "$wait_max" ] && ! [[ "$wait_max" =~ ^[1-9][0-9]*$ ]]; then
-        error "--max-wait requires a positive integer"
+    if [ -n "$wait_max" ] && { ! [[ "$wait_max" =~ ^[1-9][0-9]{0,5}$ ]] || [ "$wait_max" -gt 604800 ]; }; then
+        error "--max-wait must be 1-604800 seconds"
         return "$GMS_RT_EXIT_USAGE"
     fi
     first_param="${args[0]:-}"
@@ -301,9 +329,14 @@ gms-rt-test-start() {
     args=("${positional[@]}")
 
     local params_json=$(printf '%s\n' "${args[@]}" | jq -R . | jq -s .)
-    local parse_response=$(api_call "/test/parse-args" "POST" "{\"params\":$params_json}")
+    local parse_response parse_rc
+    parse_response=$(api_call "/test/parse-args" "POST" "{\"params\":$params_json}") || {
+        parse_rc=$?
+        [ -z "$parse_response" ] || printf '%s\n' "$parse_response"
+        return "$parse_rc"
+    }
 
-    if ! echo "$parse_response" | jq -e '.success' > /dev/null 2>/dev/null; then
+    if ! echo "$parse_response" | jq -e '.success == true' > /dev/null 2>/dev/null; then
         local error_msg=$(extract_api_error "$parse_response")
         error "Failed to parse arguments: $error_msg"
         echo ""
@@ -363,13 +396,21 @@ gms-rt-test-start() {
         }
         + (if $wid == "" then {} else {worker_id: $wid} end)')
 
-    local response=$(api_call "/test/start" "POST" "$data")
+    local response rc
+    response=$(api_call "/test/start" "POST" "$data") || {
+        rc=$?; [ -z "$response" ] || printf '%s\n' "$response"; return "$rc"
+    }
 
-    if echo "$response" | jq -e '.success' > /dev/null; then
-        success "Test started successfully"
+    if echo "$response" | jq -e '.success == true' > /dev/null; then
         local job_id
-        job_id=$(echo "$response" | jq -r '.data.cluster_job_id // .cluster_job_id // .data.job_id // .job_id // empty')
-        if [ "$wait_for_job" = "1" ] && [ -n "$job_id" ]; then
+        job_id=$(printf '%s\n' "$response" | jq -r '[.data.cluster_job_id, .cluster_job_id, .data.job_id, .job_id] | map(select(type == "string" and length > 0)) | first // empty') || return "$GMS_RT_EXIT_OPERATION"
+        if [ -z "$job_id" ]; then
+            printf '%s\n' "$response"
+            diagnostic "Test submission acknowledged without a durable job identifier; reconcile with jobs-list before retrying."
+            return "$GMS_RT_EXIT_CONFLICT"
+        fi
+        success "Test started successfully"
+        if [ "$wait_for_job" = "1" ]; then
             local wait_args=("$job_id")
             [ -n "$wait_max" ] && wait_args+=(--max-wait "$wait_max")
             gms-rt-jobs-wait "${wait_args[@]}"
@@ -428,27 +469,9 @@ EOF
 }
 
 
-gms-rt-test-status() {
-    check_jq
-    echo "📊 Checking test status..."
-    api_call "/test/status" | jq '.'
-}
 
-gms-rt-test-stop() {
-    local job_id="${1:-}"
-    check_jq
-    echo "🛑 Stopping test..."
-    local endpoint="/test/stop"
-    [ -n "$job_id" ] && endpoint="${endpoint}?job_id=$(_urlencode "$job_id")"
-    local response=$(api_call "$endpoint" "POST")
-    if echo "$response" | jq -e '.success' > /dev/null; then
-        success "Test stopped successfully"
-        echo "$response" | jq '.'
-    else
-        warning "Failed to stop test or no test was running"
-        return "$GMS_RT_EXIT_OPERATION"
-    fi
-}
+
+
 
 gms-rt-test-suites() {
     local base_path="${1:-}"
@@ -669,4 +692,9 @@ gms-rt-test-modules() {
     success "Found $count module(s)$( [ -n "$filter_pattern" ] && echo " matching '$filter_pattern'" )"
     echo "$modules"
     return 0
+}
+
+gms-rt-test-logs-list() {
+    [ "$#" -eq 0 ] || return "$GMS_RT_EXIT_USAGE"
+    api_call "/test/logs/list"
 }

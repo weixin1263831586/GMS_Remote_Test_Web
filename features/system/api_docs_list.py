@@ -76,8 +76,7 @@ API_DOCS_LIST = [
             {"name": "username", "type": "string", "required": False, "desc": "用户名（可选）"},
             {"name": "password", "type": "string", "required": False, "desc": "密码（可选）"}
         ],
-        "category": "users",
-        "skill": "gms-rt-users-detect"
+        "category": "users"
     },
     {
         "method": "POST",
@@ -87,8 +86,7 @@ API_DOCS_LIST = [
             {"name": "username", "type": "string", "required": True, "desc": "用户名（不能为unknown）"},
             {"name": "ip", "type": "string", "required": False, "desc": "客户端IP地址（可选，默认自动获取）"}
         ],
-        "category": "users",
-        "skill": "gms-rt-users-set-username"
+        "category": "users"
     },
     {
         "method": "GET",
@@ -177,6 +175,16 @@ API_DOCS_LIST = [
     },
     {
         "method": "POST",
+        "path": "/api/devices/factory-reset",
+        "description": "恢复出厂设置（不可逆清除用户数据并重启，需要管理员提权）",
+        "params": [
+            {"name": "devices", "type": "array", "required": True, "desc": "设备序列号数组"}
+        ],
+        "category": "device",
+        "skill": "gms-rt-devices-factory-reset"
+    },
+    {
+        "method": "POST",
         "path": "/api/devices/remount",
         "description": "将设备重新挂载为读写模式",
         "params": [
@@ -238,8 +246,7 @@ API_DOCS_LIST = [
         "path": "/api/test/stop",
         "description": "停止测试",
         "params": [],
-        "category": "test",
-        "skill": "gms-rt-test-stop"
+        "category": "test"
     },
     {
         "method": "GET",
@@ -275,8 +282,7 @@ API_DOCS_LIST = [
             {"name": "since", "type": "integer", "required": False, "desc": "从指定日志偏移读取，单页最多 1000 条"},
             {"name": "logs", "type": "boolean", "required": False, "desc": "是否返回日志正文，默认 true"},
         ],
-        "category": "test",
-        "skill": "gms-rt-test-status"
+        "category": "test"
     },
     {
         "method": "POST",

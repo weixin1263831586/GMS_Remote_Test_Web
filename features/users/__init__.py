@@ -18,6 +18,7 @@ from .clients import (
 )
 from .device_groups import (
     auto_assign_new_devices,
+    build_automatic_device_group,
     build_device_group_map,
     cluster_device_properties,
     current_username_for_request,
@@ -36,6 +37,7 @@ __all__ = [
     "ClientInfoRequest",
     "audit_request_identity",
     "auto_assign_new_devices",
+    "build_automatic_device_group",
     "build_device_group_map",
     "client_manager",
     "cluster_device_properties",

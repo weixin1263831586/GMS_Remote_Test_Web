@@ -223,6 +223,81 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_user_management_table_actions_use_shared_sizes_at_all_widths(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                const original = window.apiCall;
+                const source = {source_id:'action-fixture', provider:'ssh_git',
+                    ssh_username:'fixture', ssh_host:'fixture.invalid', android_version:'Android17'};
+                window.apiCall = async (path, ...args) => {
+                    if (path === '/api/auth/agent-tokens') return {tokens:[{
+                        id:'agt_action_fixture', name:'action-fixture', scopes:['devices.read'],
+                        allowed_workers:'*', allowed_devices:'*', owner_user_id:'ui-admin',
+                        expires_at:'2099-01-01T00:00:00Z'
+                    }]};
+                    if (path === '/api/sdk/sources') return {data:{sources:[source]}};
+                    if (path.startsWith('/api/sdk/manage/sources?')) return {data:{sources:[{
+                        ...source, verify_state:'pending'
+                    }]}};
+                    return original(path, ...args);
+                };
+            }""")
+            page.evaluate("switchPage('users', null)")
+            for tab, selector, count in (
+                ('#agent-access-tab', '#agent-access-tokens .ui-table-actions button', 1),
+                ('#sdk-config-tab', '#agent-sdk-sources-tbody .ui-table-actions button', 2),
+            ):
+                page.set_viewport_size({'width': 1920, 'height': 1080})
+                page.locator(tab).click()
+                buttons = page.locator(selector)
+                expect(buttons).to_have_count(count)
+                for width, height in ((1920,1080), (1280,720), (390,844)):
+                    with self.subTest(tab=tab, width=width):
+                        page.set_viewport_size({'width':width, 'height':height})
+                        samples = buttons.evaluate_all("""nodes => nodes.map(button => {
+                            const group = button.parentElement;
+                            const cell = button.closest('td');
+                            const style = getComputedStyle(button);
+                            const measure = () => {
+                                const rect = button.getBoundingClientRect();
+                                const bounds = cell.getBoundingClientRect();
+                                const range = document.createRange();
+                                range.selectNodeContents(button);
+                                return {width:rect.width,height:rect.height,
+                                    fits:rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+                                        && button.scrollWidth <= button.clientWidth + 1,
+                                    singleLine:range.getClientRects().length === 1};
+                            };
+                            const label = button.textContent;
+                            const before = measure();
+                            setActionButtonBusy(button, true, label + '中');
+                            const during = measure();
+                            const busy = button.disabled;
+                            setActionButtonBusy(button, false);
+                            const after = measure();
+                            return {before,during,after,busy,
+                                restored:button.textContent === label && !button.disabled,
+                                expectedWidth:parseFloat(style.getPropertyValue('--ui-action-width-short')),
+                                expectedHeight:parseFloat(style.getPropertyValue('--ui-control-height-dense')),
+                                gap:parseFloat(getComputedStyle(group).columnGap),
+                                expectedGap:parseFloat(style.getPropertyValue('--ui-spacing-xs')),
+                                nowrap:style.whiteSpace === 'nowrap',
+                                danger:button.classList.contains('btn-danger')};
+                        })""")
+                        for item in samples:
+                            self.assertTrue(item['busy'] and item['restored'] and item['nowrap'], item)
+                            self.assertAlmostEqual(item['gap'], item['expectedGap'], delta=1)
+                            for state in ('before', 'during', 'after'):
+                                self.assertAlmostEqual(item[state]['width'], item['expectedWidth'], delta=1)
+                                self.assertAlmostEqual(item[state]['height'], item['expectedHeight'], delta=1)
+                                self.assertTrue(item[state]['fits'] and item[state]['singleLine'], item)
+                        self.assertEqual([item['danger'] for item in samples],
+                                         [True] if count == 1 else [False, True])
+        finally:
+            page.close()
+
     def test_shared_action_busy_state_preserves_compact_geometry(self):
         page = self.new_page()
         try:
@@ -480,8 +555,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                             progressDisplay: getComputedStyle(progress).display,
                         };
                     }""")
-                    self.assertTrue(all(0 < x <= 34 for x in metrics['headers']), metrics)
-                    self.assertAlmostEqual(metrics['canvasHeight'], 102, delta=.5, msg=str(metrics))
+                    self.assertEqual(metrics['headers'], [24, 24, 24], metrics)
+                    self.assertAlmostEqual(metrics['canvasHeight'], 90, delta=.5, msg=str(metrics))
                     self.assertEqual(metrics['deviceButtons'], 11, metrics)
                     self.assertEqual(metrics['progressDisplay'], 'none', metrics)
                     self.assertLess(metrics['logTop'] - metrics['middleTop'], 275, metrics)
@@ -492,12 +567,126 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertLessEqual(metrics['logContentTop'] - metrics['logHeaderBottom'], 4, metrics)
                     if width == 1792:
                         self.capture(page, 'test-console-compact-logs')
-            progress = page.locator('#page-test .upload-frame .progress-container')
+            progress = page.locator('#drop-zone .progress-container')
             info = page.locator('#progress-info')
-            page.evaluate("document.getElementById('progress-info').textContent = '上传中 20%'")
-            self.assertNotEqual(progress.evaluate("e => getComputedStyle(e).display"), 'none')
-            info.evaluate("e => { e.textContent = ''; }")
-            self.assertEqual(progress.evaluate("e => getComputedStyle(e).display"), 'none')
+            for width, height in ((1920, 1080), (1792, 856), (1280, 720)):
+                page.set_viewport_size({'width': width, 'height': height})
+                geometry = """() => [
+                    document.querySelector('#drop-zone'),
+                    document.querySelector('#upload-test-host-btn'),
+                    ...document.querySelectorAll('#page-test .test-btn-frame button'),
+                    document.querySelector('#page-test .log-frame')
+                ].map(node => {
+                    const {x, y, width, height} = node.getBoundingClientRect();
+                    return [x, y, width, height];
+                })"""
+                baseline = page.evaluate(geometry)
+                self.assertEqual(baseline[0][3], 24, baseline)
+                self.assertEqual(baseline[1][3], 24, baseline)
+                self.assertEqual(baseline[0][1], baseline[1][1], baseline)
+                self.assertFalse(progress.is_visible())
+                for percent, tone, label in (
+                    (0, 'active', '准备上传'),
+                    (1, 'active', '上传中... 1.0% (51.4 MB/5.02 GB) 9.2 MB/s'),
+                    (13, 'active', '上传中... 13.0% (673.42 MB/5.02 GB) 63.72 MB/s'),
+                    (50, 'active', '上传中 50.0%'),
+                    (68, 'active', '上传中... 68.0% (3.39 GB/5.02 GB) 56.8 MB/s'),
+                    (65, 'warning', '上传中断于 65.0%'),
+                    (99, 'active', '固件下载 99.0%'),
+                    (100, 'success', '上传完成 (5.02 GB)'),
+                    (0, 'danger', '上传失败：' + 'long-firmware-filename-' * 20),
+                ):
+                    with self.subTest(width=width, percent=percent, tone=tone):
+                        page.evaluate("args => setFileProgress(...args)", [percent, label, tone])
+                        self.assertTrue(progress.is_visible())
+                        self.assertEqual(page.evaluate(geometry), baseline)
+                        self.assertTrue(progress.evaluate("""e => {
+                            const track = e.querySelector('.progress-bar');
+                            const fill = e.querySelector('.progress-fill');
+                            const label = e.querySelector('.progress-info');
+                            const zone = e.closest('.drop-zone');
+                            const bar = track.getBoundingClientRect();
+                            const text = label.getBoundingClientRect();
+                            const style = getComputedStyle(label);
+                            const canvas = document.createElement('canvas');
+                            canvas.width = canvas.height = 1;
+                            const ctx = canvas.getContext('2d');
+                            const luminance = color => {
+                                ctx.clearRect(0, 0, 1, 1);
+                                ctx.fillStyle = color;
+                                ctx.fillRect(0, 0, 1, 1);
+                                return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3)
+                                    .map(value => value / 255)
+                                    .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+                                    .reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0);
+                            };
+                            const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+                            const fg = luminance(style.color);
+                            const bg = luminance(getComputedStyle(track).backgroundColor);
+                            const active = luminance(getComputedStyle(fill).backgroundColor);
+                            return zone.contains(track) && !track.contains(label)
+                                && text.left >= bar.left && text.right <= bar.right
+                                && style.whiteSpace === 'nowrap' && style.textOverflow === 'ellipsis'
+                                && label.title === label.textContent && Number(style.zIndex) > 0
+                                && getComputedStyle(zone.querySelector('.drop-zone-text')).visibility === 'hidden'
+                                && ratio(fg, bg) >= 4.5 && ratio(fg, active) >= 4.5
+                                && ratio(active, bg) >= 3
+                                && (zone.getAttribute('aria-disabled') === 'true') === (fill.dataset.tone === 'active');
+                        }"""))
+                page.evaluate("clearFileProgress()")
+                self.assertFalse(progress.is_visible())
+                self.assertEqual(page.evaluate(geometry), baseline)
+            page.evaluate("updateProgressBar(65, '', '固件下载')")
+            self.assertTrue(page.locator('#upload-progress').is_visible())
+            self.assertEqual(info.get_attribute('title'), '固件下载 65.0%')
+            self.assertTrue(page.evaluate("""() => {
+                const old = setFileProgress(100, '上传完成', 'success');
+                setFileProgress(25, '固件下载 25%');
+                return !clearFileProgress(old) && isFileProgressBusy();
+            }"""))
+            page.evaluate("clearFileProgress()")
+        finally:
+            page.close()
+
+    def test_analysis_embedded_upload_tracks_use_dense_control_height(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1920, 1080), (1280, 720), (1024, 768)):
+                page.set_viewport_size({'width': width, 'height': height})
+                for name, track_id in (('apk-analysis', 'apk-upload-progress'),
+                                       ('report-analysis', 'report-upload-progress')):
+                    with self.subTest(width=width, page=name):
+                        page.evaluate("(name) => switchPage(name, null)", name)
+                        track = page.locator('#' + track_id)
+                        track.wait_for(state='attached')
+                        metrics = track.evaluate("""track => {
+                            const zone = track.closest('.analysis-upload-surface');
+                            const fill = track.querySelector('.progress-fill');
+                            const before = zone.getBoundingClientRect();
+                            const priorOpacity = track.style.opacity;
+                            const priorWidth = fill.style.width;
+                            const priorHidden = track.getAttribute('aria-hidden');
+                            track.style.opacity = '1';
+                            track.setAttribute('aria-hidden', 'false');
+                            fill.style.width = '50%';
+                            const active = zone.getBoundingClientRect();
+                            const bar = track.getBoundingClientRect();
+                            const result = {
+                                height: bar.height,
+                                fillHeight: fill.getBoundingClientRect().height,
+                                stable: before.height === active.height && before.width === active.width,
+                                contained: bar.top >= active.top && bar.bottom <= active.bottom
+                            };
+                            track.style.opacity = priorOpacity;
+                            fill.style.width = priorWidth;
+                            track.setAttribute('aria-hidden', priorHidden);
+                            return result;
+                        }""")
+                        self.assertEqual(metrics['height'], 24, metrics)
+                        self.assertEqual(metrics['fillHeight'], 24, metrics)
+                        self.assertTrue(metrics['stable'], metrics)
+                        self.assertTrue(metrics['contained'], metrics)
         finally:
             page.close()
 
@@ -564,10 +753,12 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     }""")
                     if width == 1792:
                         self.assertEqual(result['columns'], 3, result)
+                    # The viewport is three dense (24px) rows plus the canvas
+                    # insets and the two 1px borders.
                     for key in ('fixed', 'fiveHeight', 'threeRowsHeight'):
-                        self.assertAlmostEqual(result[key], 102, delta=.5, msg=str(result))
-                    self.assertEqual(result['threeRowsScroll'], 0, result)
-                    self.assertTrue(all(abs(h - 28) < .5 for h in result['heights']), result)
+                        self.assertAlmostEqual(result[key], 90, delta=.5, msg=str(result))
+                    self.assertLessEqual(result['threeRowsScroll'], 2, result)
+                    self.assertTrue(all(abs(h - 24) < .5 for h in result['heights']), result)
                     self.assertTrue(result['contentFits'], result)
                     self.assertLessEqual(result['thirdBottom'], result['viewportBottom'] + .5, result)
                     self.assertGreaterEqual(result['fourthTop'], result['viewportBottom'] + 3, result)
@@ -613,8 +804,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertEqual(result['icons'], 0, result)
                     self.assertEqual(result['disabled'], disabled, result)
                     self.assertIn(css_class, result['className'])
-                    self.assertAlmostEqual(result['width'], 90, delta=1, msg=str(result))
-                    self.assertGreaterEqual(result['height'], 34, result)
+                    self.assertAlmostEqual(result['width'], 92, delta=1, msg=str(result))
+                    self.assertAlmostEqual(result['height'], 24, delta=1, msg=str(result))
             page.evaluate("""() => {
                 state.testStarting = false;
                 state.testStopping = false;
@@ -663,7 +854,9 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     geometry = page.evaluate("""() => {
                         const panel = document.querySelector('#aoa-panel');
                         panel.scrollTop = 0;
-                        const header = panel.querySelector('.aoa-workbench-header').getBoundingClientRect();
+                        // Each AOA column owns a shared 36px workspace title bar.
+                        const headerNode = panel.querySelector('.aoa-config-column > .aoa-column-heading');
+                        const header = headerNode.getBoundingClientRect();
                         const badge = panel.querySelector('#aoa-run-status').getBoundingClientRect();
                         const columns = [...panel.querySelectorAll('.aoa-column')].map(n => n.getBoundingClientRect().width);
                         const grid = panel.querySelector('.aoa-workbench-grid');
@@ -674,13 +867,13 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                             columns, previous, top: badge.top - header.top, bottom: header.bottom - badge.bottom,
                             overflow: document.documentElement.scrollWidth - innerWidth,
                             headerHeight: header.height,
-                            headerMinHeight: getComputedStyle(panel.querySelector('.aoa-workbench-header')).minHeight,
-                            headerPaddingTop: getComputedStyle(panel.querySelector('.aoa-workbench-header')).paddingTop,
-                            headerPaddingBottom: getComputedStyle(panel.querySelector('.aoa-workbench-header')).paddingBottom,
-                            gridTopGap: grid.getBoundingClientRect().top - header.bottom,
+                            headerMinHeight: getComputedStyle(headerNode).minHeight,
+                            headerPaddingTop: getComputedStyle(headerNode).paddingTop,
+                            headerPaddingBottom: getComputedStyle(headerNode).paddingBottom,
+                            headingIsColumnTop: headerNode.parentElement.firstElementChild === headerNode,
                             statusHeight: badge.height,
-                            headerGap: getComputedStyle(panel.querySelector('.aoa-workbench-header')).gap,
-                            headerBottomMargin: getComputedStyle(panel.querySelector('.aoa-workbench-header')).marginBottom,
+                            headerGap: getComputedStyle(headerNode).gap,
+                            headerBottomMargin: getComputedStyle(headerNode).marginBottom,
                             statusTopPadding: getComputedStyle(panel.querySelector('#aoa-run-status')).paddingTop,
                             statusBottomPadding: getComputedStyle(panel.querySelector('#aoa-run-status')).paddingBottom,
                         };
@@ -688,16 +881,22 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertGreaterEqual(geometry['top'], 0)
                     self.assertGreaterEqual(geometry['bottom'], 0)
                     self.assertLessEqual(geometry['overflow'], 1)
-                    self.assertEqual(geometry['headerBottomMargin'], '4px')
-                    self.assertEqual(geometry['headerMinHeight'], '28px')
-                    self.assertEqual(geometry['headerPaddingTop'], '0px')
-                    self.assertEqual(geometry['headerPaddingBottom'], '0px')
+                    # Column spacing comes from the column gap; the title bar
+                    # itself carries no extra bottom margin.
+                    self.assertEqual(geometry['headerBottomMargin'], '0px')
+                    self.assertEqual(geometry['headerMinHeight'], '36px')
                     self.assertEqual(geometry['statusTopPadding'], '2px')
                     self.assertEqual(geometry['statusBottomPadding'], '2px')
-                    self.assertAlmostEqual(geometry['statusHeight'], 22, delta=0.5)
-                    self.assertAlmostEqual(geometry['gridTopGap'], 4, delta=0.5)
-                    self.assertEqual(geometry['headerGap'], '4px' if width <= 760 else '8px')
-                    self.assertLessEqual(geometry['headerHeight'], 60 if width <= 760 else 28)
+                    # Status chips share the 24px status role everywhere.
+                    self.assertAlmostEqual(geometry['statusHeight'], 24, delta=0.5)
+                    # The column title bar is the first row of its column.
+                    self.assertTrue(geometry['headingIsColumnTop'])
+                    # The title bar is a shared workspace toolbar: one 8px gap
+                    # at every width, matching the toolbar role.
+                    self.assertEqual(geometry['headerGap'], '8px')
+                    # A single row above the touch breakpoint; on a phone the
+                    # toolbar wraps its action group onto a second row.
+                    self.assertLessEqual(geometry['headerHeight'], 72 if width <= 560 else 36)
                     if width >= 1181:
                         self.assertLess(geometry['columns'][0], geometry['previous'][0])
                         self.assertGreater(geometry['columns'][1], geometry['previous'][1])
@@ -717,6 +916,9 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         const panel = document.querySelector('#aoa-panel');
                         const failures = [];
                         for (const node of panel.querySelectorAll('button, input, select, textarea, summary')) {
+                            // A customizable <select> carries a synthetic trigger
+                            // button; the select itself is the control under test.
+                            if (node.closest('select')) continue;
                             if (!node.checkVisibility({visibilityProperty: true})) continue;
                             node.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
                             const r = node.getBoundingClientRect();
@@ -821,5 +1023,98 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             expect(page.locator('#aoa-record-start')).to_have_count(1)
             expect(page.locator('#aoa-record-stop')).to_have_count(1)
             self.capture(page, 'aoa')
+        finally:
+            page.close()
+
+    def test_shared_theme_color_helper_and_computed_contrast_across_pages(self):
+        page = self.new_page()
+        page_errors = []
+        page.on('pageerror', lambda err: page_errors.append(str(err)))
+        try:
+            self.goto_shell(page)
+            theme_probe = page.evaluate("""() => {
+                const helper = window.GmsThemeColor;
+                const resolved = {
+                    primary: helper.resolve('--primary-color'),
+                    rowHover: helper.resolve('--ui-row-hover-bg'),
+                    primaryHover: helper.resolve('--ui-primary-hover-bg'),
+                    termSel: helper.resolve('--ui-term-selection-bg'),
+                };
+                const alphas = [
+                    '#8b74e8', '#abc', '#8b74e880',
+                    'rgb(139 116 232 / 0.5)', 'rgb(54.5% 45.5% 91%)',
+                    'oklch(65% 0.15 290)',
+                ].map(sample => helper.withAlpha(sample, 0.4));
+
+                const errors = {};
+                try { helper.resolve('--definitely-missing-token'); } catch (e) { errors.missing = e.message; }
+                try {
+                    document.documentElement.style.setProperty('--bad-iacvt', '12px');
+                    helper.resolve('--bad-iacvt');
+                } catch (e) { errors.iacvt = e.message; }
+                finally { document.documentElement.style.removeProperty('--bad-iacvt'); }
+                try { helper.withAlpha('not-a-color', 0.5); } catch (e) { errors.badColor = e.message; }
+
+                // Verify cache invalidates automatically when root palette changes.
+                const before = helper.resolve('--ui-row-hover-bg');
+                document.documentElement.style.setProperty('--primary-color', '#39c994');
+                const after = helper.resolve('--ui-row-hover-bg');
+                document.documentElement.style.removeProperty('--primary-color');
+                helper.invalidate();
+                return {resolved, alphas, errors, invalidated: before !== after};
+            }""")
+            self.assertTrue(all(theme_probe['resolved'].values()), theme_probe)
+            for value in theme_probe['alphas']:
+                self.assertRegex(value, r'^rgba\(\d+,\s*\d+,\s*\d+,\s*0\.4\)$')
+            self.assertIn('Missing CSS theme token', theme_probe['errors'].get('missing', ''))
+            self.assertIn('Invalid CSS theme', theme_probe['errors'].get('iacvt', ''))
+            self.assertIn('Unsupported CSS color', theme_probe['errors'].get('badColor', ''))
+            self.assertTrue(theme_probe['invalidated'])
+
+            # Audit all 22 shell pages across desktop, 720p and narrow viewports.
+            page_ids = page.evaluate("""() => Array.from(
+                document.querySelectorAll('[data-page]')
+            ).map(el => el.dataset.page).filter(Boolean)""")
+            unique_pages = list(dict.fromkeys(page_ids))
+            self.assertEqual(len(unique_pages), 22, unique_pages)
+            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+                page.set_viewport_size({'width': width, 'height': height})
+                self.assertEqual(
+                    page.evaluate("getComputedStyle(document.body).backgroundColor"),
+                    'rgb(0, 0, 0)',
+                )
+            page.set_viewport_size({'width': 1280, 'height': 720})
+            for page_id in unique_pages:
+                with self.subTest(shell_page=page_id):
+                    page.evaluate("name => switchPage(name, null)", page_id)
+                    state_info = page.evaluate("""name => {
+                        const el = document.getElementById(`page-${name}`);
+                        return {
+                            active: Boolean(el && el.classList.contains('active')),
+                            visible: Boolean(el && getComputedStyle(el).display !== 'none'),
+                        };
+                    }""", page_id)
+                    self.assertTrue(state_info['active'] and state_info['visible'], (page_id, state_info))
+            # Verify live rendered cluster capabilities card contrast >= 4.5:1 (.cap fix).
+            page.goto(f'{self.base_url}/cluster', wait_until='domcontentloaded')
+            page.wait_for_function('Boolean(window.GmsThemeColor)')
+            contrast = page.evaluate("""() => {
+                const cap = document.createElement('span');
+                cap.className = 'cap';
+                cap.textContent = 'capability';
+                document.body.appendChild(cap);
+                const st = getComputedStyle(cap);
+                const fg = st.color, bg = st.backgroundColor;
+                cap.remove();
+                const parse = c => c.match(/\\d+/g).slice(0, 3).map(Number);
+                const lum = ([r, g, b]) => [r, g, b].map(v => {
+                    const s = v / 255;
+                    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+                }).reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+                const l1 = lum(parse(fg)), l2 = lum(parse(bg));
+                return {fg, bg, ratio: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)};
+            }""")
+            self.assertGreaterEqual(contrast['ratio'], 4.5, contrast)
+            self.assertEqual(page_errors, [])
         finally:
             page.close()

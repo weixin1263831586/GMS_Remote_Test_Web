@@ -13,7 +13,7 @@ from features.redmine.analysis.kkagent import KkAgentAnalysisResult
 from features.redmine.daily_brief.models import DailyBriefIssue, DailyBriefRun
 from features.redmine.daily_brief.repository import DailyBriefRepository
 from features.redmine.daily_brief.service import DailyBriefService
-from features.redmine.daily_brief.worker import run_claimed_job
+from features.redmine.daily_brief.worker import SCHEDULER_ACTOR, run_claimed_job
 
 
 def patch_preflight_ok():
@@ -69,6 +69,7 @@ SNAPSHOT = {
 def make_service(repository: DailyBriefRepository) -> DailyBriefService:
     service = DailyBriefService.__new__(DailyBriefService)
     service.owner_id = "u1"
+    service.actor_id = SCHEDULER_ACTOR
     service.config_manager = None
     service.repository = repository
     return service
@@ -136,7 +137,7 @@ class DailyBriefWorkerTests(unittest.TestCase):
         job = self._claim()
         entered = asyncio.Event()
 
-        async def execute_run(_run_id):
+        async def execute_run(_run_id, **_kwargs):
             entered.set()
             await asyncio.Event().wait()
 
@@ -285,7 +286,7 @@ class DailyBriefWorkerTests(unittest.TestCase):
         ))
         job = self._claim()
 
-        async def execute_run(_run_id):
+        async def execute_run(_run_id, **_kwargs):
             self.assertTrue(self.repository.requeue_job(
                 job["job_id"], self.worker_id, job["lease_token"],
                 reason="simulated lease handoff",
@@ -380,7 +381,7 @@ class UnexpectedExitConvergenceTests(unittest.TestCase):
         self.assertEqual(claimed["job_id"], job["job_id"])
 
         def factory(_owner):
-            async def execute_run(_run_id):
+            async def execute_run(_run_id, **_kwargs):
                 await asyncio.Event().wait()
             return SimpleNamespace(execute_run=execute_run)
 

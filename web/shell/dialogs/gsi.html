@@ -6,28 +6,28 @@
                 <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="closeGsiModal">&times;</button>
             {% include 'components/modal-header-rule.html' %}</div>
             <div class="modal-body">
-<p class="tech-intro">确认烧写脚本、System 镜像与可选的 Vendor Boot 镜像。</p>
-                <section class="tech-form-section tech-form-section--gsi" aria-label="镜像与脚本"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chip"></use></svg>镜像与脚本</h3><div class="modal-form-row tech-field-card"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
+<p class="tech-intro">确认烧写脚本、System 镜像与可选的 Boot / Vendor Boot 镜像。</p>
+                <section class="tech-form-section tech-form-section--gsi" aria-label="镜像与脚本"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chip"></use></svg>镜像与脚本</h3><div class="modal-form-row tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
                     <label for="gsi-script">GSI烧写脚本:</label>
                     <div class="input-with-btn">
                         <input type="text" id="gsi-script" placeholder="请选择GSI烧写脚本" />
                         <button class="btn-small" data-click="browseLocalFileForGsiScript" aria-label="选择 GSI 烧写脚本"><span aria-hidden="true">📁</span></button>
                     </div>
                 </div>
-                <div class="modal-form-row tech-field-card"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
+                <div class="modal-form-row tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
                     <label for="gsi-system">System 镜像:</label>
                     <div class="input-with-btn">
                         <input type="text" id="gsi-system" placeholder="请选择System镜像" />
                         <button class="btn-small" data-click="browseLocalFileForGsiSystem" aria-label="选择 System 镜像"><span aria-hidden="true">📁</span></button>
-                        <button class="btn-small" data-click="pickLocalGsiSystemFile">本机</button>
+                        <button class="btn-small" data-click="pickLocalGsiSystemFile" data-busy-size="short">本机</button>
                     </div>
                 </div>
-                <div class="modal-form-row tech-field-card"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
-                    <label for="gsi-vendor">Vendor Boot 镜像:</label>
+                <div class="modal-form-row tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
+                    <label class="ui-choice-row" for="gsi-gki"><span id="gsi-boot-label">Vendor Boot 镜像:</span><input type="checkbox" id="gsi-gki" checked aria-label="GKI" data-change="syncGsiBootMode" /> GKI</label>
                     <div class="input-with-btn">
-                        <input type="text" id="gsi-vendor" placeholder="选择本机文件或输入服务器Vendor Boot路径(可选)" />
-                        <button class="btn-small" data-click="browseLocalFileForGsiVendor">本机</button>
-                        <button class="btn-small" data-click="browseRemoteFileForGsiVendor">服务器</button>
+                        <input type="text" id="gsi-vendor" aria-labelledby="gsi-boot-label" placeholder="选择 Vendor Boot 镜像（可选）" />
+                        <button class="btn-small" data-click="browseLocalFileForGsiVendor" data-busy-size="short">本机</button>
+                        <button class="btn-small" data-click="browseRemoteFileForGsiVendor" data-busy-size="plain">服务器</button>
                     </div>
                 </div></section>
                 <div class="modal-info-text">
@@ -37,8 +37,8 @@
             </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-                    <button class="btn-xxs" data-click="closeGsiModal">取消</button>
-                    <button class="btn-xxs btn-primary" data-click="submitGsiBurn">开始烧写</button>
+                    <button class="btn-xxs" data-click="closeGsiModal" data-busy-size="short">取消</button>
+                    <button class="btn-xxs btn-primary" data-click="submitGsiBurn" data-busy-size="plain">开始烧写</button>
                 </div>
 </div>
     </div>

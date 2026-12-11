@@ -13,9 +13,10 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
+from features.auth import principal_actor_id
 from features.users import owner_id_from_request
 from foundation.config import APK_MAX_FILE_SIZE, APK_UPLOAD_DIR
 from foundation.error_model import ApiError, record_internal_error
@@ -27,6 +28,7 @@ from ..support import device_fencing_owner_id
 from .config_explorer import (
     device_file_size,
     explore,
+    installed_package_detail,
     list_all_packages,
     list_devices,
     list_features,
@@ -42,7 +44,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _generate_help_or_continue: Callable[[bool, str, str], Any] | None = None
-_create_apk_task_fn: Callable[[str, str, str, str], Any] | None = None
+_create_apk_task_fn: Callable[..., Any] | None = None
 _normalize_apk_filename_fn: Callable[[str], str] | None = None
 _safe_join_fn: Callable[[str, str], str] | None = None
 _cleanup_files_fn: Callable[[list[str]], Any] | None = None
@@ -51,7 +53,7 @@ _cleanup_files_fn: Callable[[list[str]], Any] | None = None
 def configure_config_explorer_dependencies(
     *,
     generate_help_or_continue: Callable[[bool, str, str], Any],
-    create_apk_task: Callable[[str, str, str, str], Any],
+    create_apk_task: Callable[..., Any],
     normalize_apk_filename: Callable[[str], str],
     safe_join: Callable[[str, str], str],
     cleanup_files: Callable[[list[str]], Any],
@@ -96,8 +98,9 @@ def _readable_device(request: Request, device_id: str) -> str:
             if item.get("state") == "device" and item.get("serial")
         ]
         if len(online) != 1:
-            raise HTTPException(
-                400, "device_id is required when zero or multiple devices are online"
+            raise ApiError.malformed_request(
+                "device_id is required when zero or multiple devices are online",
+                next_actions=({"action": "Pass an explicit device_id parameter"},),
             )
         selected = online[0]
     claim = device_lock_manager.get_lock_status(selected)
@@ -105,7 +108,10 @@ def _readable_device(request: Request, device_id: str) -> str:
     # 用 actor id 比较会把自己持有的设备判成他人占用。
     owner_id = device_fencing_owner_id(request)
     if claim and claim.get("client_id") != owner_id:
-        raise HTTPException(409, "device is reserved by another active operation")
+        raise ApiError.conflict(
+            "device is reserved by another active operation",
+            next_actions=({"action": "Wait for the current owner's lock to release before querying config"},),
+        )
     return selected
 
 
@@ -161,14 +167,29 @@ async def api_list_all_packages(
 async def api_list_packages_with_path(
     request: Request,
     device_id: str = Query("", description="adb serial; empty = default device"),
+    package: str = Query("", description="Exact installed package name; empty = list paths"),
     help: bool = Query(False),
 ):
-    """``pm list packages -f`` → [{path, package}] (device info: packages tab)."""
+    """List installed package paths or inspect one exact installed package."""
     resp = _help_or_continue(
         help, "GET", "/api/config-explorer/packages-with-path"
     )
     if resp:
         return resp
+    if package:
+        if not device_id.strip():
+            raise ApiError.malformed_request('device_id is required for package detail')
+        try:
+            detail = await asyncio.to_thread(
+                lambda: installed_package_detail(_readable_device(request, device_id), package)
+            )
+        except ValueError as exc:
+            raise ApiError.malformed_request(str(exc)) from exc
+        except LookupError as exc:
+            raise ApiError.not_found('Installed package not found') from exc
+        except RuntimeError as exc:
+            raise ApiError.upstream_failure('Android package inspection failed', service='adb') from exc
+        return success_response(data=detail, message='Success')
     rows = await asyncio.to_thread(
         lambda: list_packages_with_path(_readable_device(request, device_id))
     )
@@ -330,7 +351,9 @@ async def decompile_device_apk(req: DecompileRequest, request: Request):
             return error_response(f"文件过大，上限 {APK_MAX_FILE_SIZE // (1024 * 1024)}MB", status_code=400)
 
         try:
-            _create_apk_task_fn(task_id, apk_path, filename, owner_id)
+            _create_apk_task_fn(
+                task_id, apk_path, filename, owner_id, actor_id=principal_actor_id(request),
+            )
         except ValueError as exc:
             return error_response(str(exc), status_code=429)
         registered = True

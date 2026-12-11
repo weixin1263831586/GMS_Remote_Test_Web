@@ -22,9 +22,9 @@ BLOCKING = {"ERROR", "HIGH", "CRITICAL"}
 # Exact file identity, line and rule bind each exception to its reviewed implementation.
 # Any source edit requires renewed review; findings remain visible in the raw report.
 APPROVED_EXECUTION = {
-    ("features/system/host/terminal/output.py", 55,
+    ("features/system/host/terminal/output.py", 56,
      "python.lang.security.audit.dangerous-os-exec-tainted-env-args.dangerous-os-exec-tainted-env-args"):
-        ("3cccd79da7cc340cc3c3fbc71bf4c3c5e70a2833",
+        ("d7db5103330775cc4ee78a8cdef404385b753ed1",
          "Authorized interactive PTY uses an argv list and a local environment."),
     ("tools/scripts/agent/dev.py", 84,
      "python.lang.security.audit.dangerous-os-exec-tainted-env-args.dangerous-os-exec-tainted-env-args"):

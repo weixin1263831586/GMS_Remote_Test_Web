@@ -164,10 +164,20 @@ class TaskLeaseScope:
             self.lost_reason = self.lost_reason or "task lease lost"
             self._lost.set()
 
-        self._heartbeat = asyncio.create_task(
-            renew_lease_until_lost(self.renew, interval=self.interval, on_lost=mark_lost,
-                                   on_error=self.on_error),
-        )
+        async def heartbeat() -> None:
+            try:
+                await renew_lease_until_lost(
+                    self.renew, interval=self.interval, on_lost=mark_lost,
+                )
+            except Exception:
+                # A failed renewal cannot prove continued execution ownership.
+                mark_lost()
+                if self.on_error is not None:
+                    self.on_error()
+                else:
+                    logging.getLogger(__name__).exception("Task lease renewal failed")
+
+        self._heartbeat = asyncio.create_task(heartbeat())
         return self
 
     async def __aexit__(self, exc_type, exc, traceback) -> None:

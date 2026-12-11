@@ -283,7 +283,7 @@ async function submitFirmwareBurn() {
             persistUploadState(Date.now(), 0, 0);
 
             // 添加beforeunload事件监听，警告用户不要刷新
-            window.addEventListener('beforeunload', warnBeforeRefresh);
+            window.GmsResources.listen(window, 'beforeunload', warnBeforeRefresh);
         } else {
             addLogEntry(`使用服务器固件路径，跳过本机上传: ${firmwarePath}`, 'info');
         }
@@ -392,7 +392,7 @@ async function submitFirmwareBurn() {
             // 之间存在分钟级窗口：完成瞬间的库存快照可能仍是 accessory 窗口
             // 的 usb_only（徽标停在「USB-HID / AOA（待验证）」）。延迟补一次
             // 刷新兜住心跳尾巴；refreshDevicesAfterBurn 幂等，重复调用安全。
-            setTimeout(() => { void refreshDevicesAfterBurn(); }, 6000);
+            window.GmsResources.timeout(() => { void refreshDevicesAfterBurn(); }, 6000);
         }
     } catch (error) {
         if (!burnStarted) {

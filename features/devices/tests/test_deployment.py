@@ -41,13 +41,22 @@ def environment(tmp_path, monkeypatch):
     repository.claims.list_active.side_effect = claims_repository.claims.list_active
     repository.claims.active_claim.side_effect = claims_repository.claims.active_claim
     repository.claims.release.side_effect = claims_repository.claims.release
+    repository.claims.release_operation_if_current.side_effect = (
+        claims_repository.claims.release_operation_if_current
+    )
     repository.claims.renew.side_effect = claims_repository.claims.renew
     repository.acquire_device_operation_claim = MagicMock(
         side_effect=claims_repository.acquire_device_operation_claim,
     )
     repository.claim_fencing_tokens = MagicMock(side_effect=claims_repository.claim_fencing_tokens)
-    cluster = SimpleNamespace(repository=repository, config=SimpleNamespace(local_worker_id="worker"))
-    monkeypatch.setattr(service, "get_cluster_service", lambda: cluster)
+    cluster = SimpleNamespace(
+        repository=repository,
+        config=SimpleNamespace(local_worker_id="worker"),
+        data_root=repository.db_path.parent,
+        claims=repository.claims,
+    )
+    # One seam: the cluster port is what every consumer resolves through.
+    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
     auth = AuthService(tmp_path / "auth.sqlite3")
     auth.initialize()
     # The approval store enforces the actual platform-user foreign key.
@@ -381,19 +390,58 @@ def test_interrupted_deployment_eventually_has_actionable_terminal_status(tmp_pa
     assert result["result"]["code"] == "DEPENDENCY_TIMEOUT"
 
 
+def test_stale_or_omitted_token_cannot_renew_or_finish_a_claimed_deployment(tmp_path):
+    repository = DeploymentStore(tmp_path)
+    request_id = "a" * 32
+    repository.create({"id": request_id, "owner_id": "owner", "expires_at": time.time() + 300})
+    repository.start(request_id, "owner", "human")
+    assert repository.begin_execution(request_id, "live-token") is True
+    with pytest.raises(ApiError):
+        repository.heartbeat(request_id)
+    with pytest.raises(ApiError):
+        repository.heartbeat(request_id, "stale-token")
+    repository.finish(request_id, "completed", {"installed": True})
+    repository.finish(request_id, "completed", {"installed": True}, "stale-token")
+    assert repository.get(request_id, "owner")["status"] == "running"
+    repository.heartbeat(request_id, "live-token")
+    repository.finish(request_id, "completed", {"installed": True}, "live-token")
+    assert repository.get(request_id, "owner")["status"] == "completed"
+
+
+def test_empty_execution_token_cannot_claim_or_finish_a_deployment(tmp_path):
+    repository = DeploymentStore(tmp_path)
+    request_id = "a" * 32
+    repository.create({"id": request_id, "owner_id": "owner", "expires_at": time.time() + 300})
+    repository.start(request_id, "owner", "human")
+    repository.finish(request_id, "completed", {"installed": True})
+    repository.finish(request_id, "completed", {"installed": True}, "")
+    assert repository.get(request_id, "owner")["status"] == "queued"
+    with pytest.raises(ApiError):
+        repository.begin_execution(request_id)
+    with pytest.raises(ApiError):
+        repository.begin_execution(request_id, "")
+    assert repository.fail_start(request_id, "", {"error": "unfenced"}) is False
+    assert repository.get(request_id, "owner")["status"] == "queued"
+    assert repository.begin_execution(request_id, "live-token") is True
+    with pytest.raises(ApiError):
+        repository.heartbeat(request_id, "")
+    repository.finish(request_id, "completed", {"installed": True}, "")
+    assert repository.get(request_id, "owner")["status"] == "running"
+
+
 def test_heartbeat_preserves_live_deployment_beyond_original_deadline(tmp_path):
     repository = DeploymentStore(tmp_path)
     start = time.time()
     repository.create({"id": "a" * 32, "owner_id": "owner", "expires_at": start + 300})
     repository.start("a" * 32, "owner", "human")
-    repository.begin_execution("a" * 32)
+    repository.begin_execution("a" * 32, "lease")
     for elapsed in range(60, 1801, 60):
         with patch("features.devices.deployment.store.time.time", return_value=start + elapsed):
-            repository.heartbeat("a" * 32)
+            repository.heartbeat("a" * 32, "lease")
             assert DeploymentStore(tmp_path).get("a" * 32, "owner")["status"] == "running"
     with pytest.raises(ApiError):
-        repository.begin_execution("a" * 32)
-    repository.finish("a" * 32, "completed", {"installed": True})
+        repository.begin_execution("a" * 32, "other")
+    repository.finish("a" * 32, "completed", {"installed": True}, "lease")
     assert repository.get("a" * 32, "owner")["status"] == "completed"
 
 
@@ -430,18 +478,24 @@ def test_begin_execution_exception_fails_task_and_releases_owned_resources(envir
     _client, cluster_repository, _auth = environment
     repository = service.store()
     request_id = "d" * 32
+    source = "operation:apk-deploy:" + request_id
     repository.create({"id": request_id, "owner_id": "owner", "expires_at": time.time() + 300})
     repository.start(request_id, "owner", "human")
+    record = ClusterRepository(cluster_repository.db_path).acquire_device_operation_claim(
+        "worker", ["worker:SERIAL"], owner_id="owner", source_type="apk-deploy",
+        source_id=source, ttl_seconds=1200, username="owner",
+    )[0]
     artifact_directory = repository.root / request_id
     artifact_directory.mkdir()
     payload = {"id": request_id, "owner_id": "owner", "worker_id": "worker", "serial": "SERIAL",
-               "package": "com.example.app", "_ssh_config": {}}
+               "package": "com.example.app", "_ssh_config": {},
+               "_lease_tokens": [_deployment_lease(record, source)]}
     with patch.object(service, "store", return_value=repository), \
             patch.object(repository, "begin_execution", side_effect=RuntimeError("injected startup failure")), \
             patch.object(service.execution, "install") as install:
-        service.execute(payload, "operation:apk-deploy:" + request_id)
+        service.execute(payload, source)
     assert repository.get(request_id, "owner")["status"] == "failed"
-    cluster_repository.claims.release.assert_called_once_with("operation:apk-deploy:" + request_id)
+    assert ClusterRepository(cluster_repository.db_path).claims.active_claim("worker:SERIAL") is None
     assert not artifact_directory.exists()
     install.assert_not_called()
 
@@ -450,16 +504,22 @@ def test_expired_queued_execution_releases_its_claim_without_replaying(environme
     _client, cluster_repository, _auth = environment
     repository = service.store()
     request_id = "e" * 32
+    source = "operation:apk-deploy:" + request_id
     repository.create({"id": request_id, "owner_id": "owner", "expires_at": time.time() + 300})
     repository.start(request_id, "owner", "human")
+    record = ClusterRepository(cluster_repository.db_path).acquire_device_operation_claim(
+        "worker", ["worker:SERIAL"], owner_id="owner", source_type="apk-deploy",
+        source_id=source, ttl_seconds=1200, username="owner",
+    )[0]
     with repository.connect() as conn:
         conn.execute("UPDATE deployments SET expires_at=? WHERE id=?", (time.time() - 1, request_id))
     payload = {"id": request_id, "owner_id": "owner", "worker_id": "worker", "serial": "SERIAL",
-               "package": "com.example.app", "_ssh_config": {}}
+               "package": "com.example.app", "_ssh_config": {},
+               "_lease_tokens": [_deployment_lease(record, source)]}
     with patch.object(service, "store", return_value=repository), patch.object(service.execution, "install") as install:
-        service.execute(payload, "operation:apk-deploy:" + request_id)
+        service.execute(payload, source)
     assert repository.get(request_id, "owner")["status"] == "interrupted"
-    assert cluster_repository.claims.release.call_args.args[0] == "operation:apk-deploy:" + request_id
+    assert ClusterRepository(cluster_repository.db_path).claims.active_claim("worker:SERIAL") is None
     install.assert_not_called()
 
 
@@ -484,6 +544,125 @@ def test_status_reaps_expired_queued_request_before_delayed_worker_can_start(env
     with patch.object(service.execution, "install") as install:
         service.execute(payload, source)
     install.assert_not_called()
+
+
+def test_expired_queue_cleanup_keeps_a_reused_deployment_source(environment):
+    """A claim reused under the same source must survive queue cleanup."""
+    client, cluster_repository, _auth = environment
+    item = upload(client)
+    with patch.object(service, "execute"):
+        assert client.post("/api/devices/deployments/" + item["id"] + "/approve",
+                           headers={"x-test-principal": "session"}).status_code == 200
+    with service.store().connect() as conn:
+        conn.execute("UPDATE deployments SET expires_at=? WHERE id=?", (time.time() - 1, item["id"]))
+    registry = ClusterRepository(cluster_repository.db_path).claims
+    successor: dict = {}
+
+    def stale_snapshot(device_key):
+        current = registry.active_claim(device_key)
+        assert current["source_id"] == "operation:apk-deploy:" + item["id"]
+        assert registry.release_operation_if_current(
+            current["device_key"], current["id"], int(current["generation"]), current["source_id"],
+            status="released",
+        )
+        acquired = ClusterRepository(cluster_repository.db_path).acquire_device_operation_claim(
+            "worker", [device_key], owner_id=current["owner_id"], source_type="apk-deploy",
+            source_id=current["source_id"], ttl_seconds=1200, username="owner",
+        )
+        successor.update(acquired[0])
+        return current
+
+    cluster_repository.claims.active_claim.side_effect = stale_snapshot
+    response = client.get("/api/devices/deployments/" + item["id"])
+    assert response.status_code == 200, response.text
+    assert response.json()["deployment"]["status"] == "interrupted"
+    assert not (service.store().root / item["id"]).exists()
+    active = registry.active_claim("worker:SERIAL")
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert int(active["generation"]) == int(successor["generation"])
+    assert active["source_id"] == "operation:apk-deploy:" + item["id"]
+
+
+def _deployment_lease(record, source):
+    return {
+        "lease_id": record["id"], "device_id": record["device_key"],
+        "generation": record["generation"], "source_id": source, "source_type": "apk-deploy",
+    }
+
+
+def _replace_deployment_claim(db_path, source):
+    registry = ClusterRepository(db_path).claims
+    current = registry.active_claim("worker:SERIAL")
+    assert current["source_id"] == source
+    assert registry.release_operation_if_current(
+        current["device_key"], current["id"], int(current["generation"]), source, status="released",
+    )
+    successor = ClusterRepository(db_path).acquire_device_operation_claim(
+        "worker", ["worker:SERIAL"], owner_id=current["owner_id"], source_type="apk-deploy",
+        source_id=source, ttl_seconds=1200, username="owner",
+    )[0]
+    return current, successor
+
+
+def test_execution_release_keeps_a_reused_deployment_source(environment):
+    _client, cluster_repository, _auth = environment
+    repository = service.store()
+    request_id = "f" * 32
+    source = "operation:apk-deploy:" + request_id
+    repository.create({"id": request_id, "owner_id": "owner", "worker_id": "worker", "serial": "SERIAL",
+                       "package": "com.example.app", "expires_at": time.time() + 300})
+    repository.start(request_id, "owner", "human")
+    with repository.connect() as conn:
+        conn.execute("UPDATE deployments SET expires_at=? WHERE id=?", (time.time() - 1, request_id))
+    original = ClusterRepository(cluster_repository.db_path).acquire_device_operation_claim(
+        "worker", ["worker:SERIAL"], owner_id="owner", source_type="apk-deploy",
+        source_id=source, ttl_seconds=1200, username="owner",
+    )[0]
+    _previous, successor = _replace_deployment_claim(cluster_repository.db_path, source)
+    payload = {"id": request_id, "owner_id": "owner", "worker_id": "worker", "serial": "SERIAL",
+               "package": "com.example.app", "_ssh_config": {},
+               "_lease_tokens": [_deployment_lease(original, source)]}
+    with patch.object(service, "store", return_value=repository), patch.object(service.execution, "install") as install:
+        service.execute(payload, source)
+    install.assert_not_called()
+    active = ClusterRepository(cluster_repository.db_path).claims.active_claim("worker:SERIAL")
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert int(active["generation"]) == int(successor["generation"])
+
+
+def test_failed_approval_keeps_a_reused_deployment_source(environment):
+    client, cluster_repository, _auth = environment
+    item = upload(client)
+    source = "operation:apk-deploy:" + item["id"]
+    successor: dict = {}
+
+    def reuse_then_fail(*_args, **_kwargs):
+        _previous, acquired = _replace_deployment_claim(cluster_repository.db_path, source)
+        successor.update(acquired)
+        raise RuntimeError("approval token store failed")
+
+    with patch.object(service.auth_service, "create_approval_token", side_effect=reuse_then_fail), \
+            pytest.raises(RuntimeError, match="approval token store failed"):
+        client.post("/api/devices/deployments/" + item["id"] + "/approve",
+                    headers={"x-test-principal": "session"})
+    active = ClusterRepository(cluster_repository.db_path).claims.active_claim("worker:SERIAL")
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert int(active["generation"]) == int(successor["generation"])
+    assert service.store().get(item["id"], "owner")["status"] == "pending"
+
+
+def test_failed_approval_releases_the_claim_it_still_holds(environment):
+    client, cluster_repository, _auth = environment
+    item = upload(client)
+    with patch.object(service.auth_service, "create_approval_token", side_effect=RuntimeError("approval token store failed")), \
+            pytest.raises(RuntimeError, match="approval token store failed"):
+        client.post("/api/devices/deployments/" + item["id"] + "/approve",
+                    headers={"x-test-principal": "session"})
+    assert ClusterRepository(cluster_repository.db_path).claims.active_claim("worker:SERIAL") is None
+    assert service.store().get(item["id"], "owner")["status"] == "pending"
 
 
 @pytest.mark.parametrize("fault,expected_code", [("worker_disconnect", "UPSTREAM_FAILURE"),

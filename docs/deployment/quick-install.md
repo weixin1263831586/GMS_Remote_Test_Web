@@ -128,6 +128,15 @@ HTTPS 端口: 5001
 - 同机已安装代理和防火墙时，配置 [vpn-proxy 的 Web 启停授权](vpn-proxy-management.md#2-授权受限的服务启停)
 - 配置 noVNC / Worker 所需运行环境
 
+如果 Controller 已启用 `external_knowledge.providers.android_internals`，且
+`repo_root` 指向 `${PROJECT_ROOT}/tools/android-internals-wiki`，安装器会在目标
+主机用 Git 准备独立克隆，并在升级时保留已有克隆及其修订。新克隆需要 Git 和
+GitHub 连通性。开发部署可在源码根目录运行
+`bash tools/scripts/maintenance/update_android_internals_wiki.sh`。
+安装包不携带 Wiki 克隆。使用自定义路径时，在 Controller 上准备对应的 Git 克隆。
+首次建索引由提升权限后的管理员调用 `POST /api/knowledge/external/reindex`。
+已有索引切换修订时，先调用 `POST /api/knowledge/external/approve-revision`，再重建。
+
 > `install.sh` 需要完整的项目目录（含 `app.py` 和 `requirements.txt`）。它不再提供在线直装式打包；跨机分发请使用 `package` 子命令生成签名安装包，详见[生产部署](production.md)。
 
 ## 安装后确认
@@ -192,4 +201,5 @@ systemctl status gms-web-app-local-worker.service
 - [生产部署](production.md)
 - [配置体系](configuration.md)
 - [Worker 部署](worker.md)
+- [运行时落盘路径](runtime-data-layout.md)
 - [常见部署问题](troubleshooting.md)

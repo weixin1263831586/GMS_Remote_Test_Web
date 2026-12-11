@@ -32,6 +32,7 @@ from features.email.message import (
 )
 from features.email.store import get_email_outbox_store
 from features.email.transport import SmtpSettings, smtp_deliver
+from foundation.runtime_env import env_get
 
 
 logger = logging.getLogger(__name__)
@@ -129,7 +130,7 @@ def _send_pipeline(
     # 全局总开关：`email.enabled=false`（或 GMS_EMAIL_ENABLED=0）关闭全部
     # 出站邮件——Redmine 提醒、ATS 运行通知、运维告警、通用发送 API 都
     # 走这个单一收口；默认开启（缺配置 ≠ 关闭）。
-    env_enabled = os.getenv("GMS_EMAIL_ENABLED")
+    env_enabled = env_get("GMS_EMAIL_ENABLED")
     if env_enabled is not None:
         enabled = env_enabled.strip().lower() not in ("0", "false", "no", "off")
     else:

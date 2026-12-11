@@ -92,6 +92,84 @@ class DeviceLockManagerTests(unittest.TestCase):
         self.assertIsNone(locks.get_lock_status("SERIAL-1"))
 
 
+    def test_stale_unlock_keeps_a_reused_local_source(self):
+        from features.devices.locks import DeviceLockManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            locks = DeviceLockManager(Path(directory) / "claims.sqlite3")
+            self.assertTrue(locks.lock_device("SERIAL-1", "alice", "Alice")[0])
+            device_key = f"{locks.local_worker_id}:SERIAL-1"
+            observed = locks.registry.held_claim(device_key)
+            self.assertIsNotNone(observed)
+            source = observed["source_id"]
+            locks.registry.release(source)
+            acquired, rows = locks.registry.acquire(
+                [{
+                    "device_key": device_key,
+                    "worker_id": locks.local_worker_id,
+                    "serial": "SERIAL-1",
+                }],
+                owner_id="bob",
+                username="Bob",
+                source_type="local",
+                source_id=source,
+                ttl_seconds=600,
+            )
+            self.assertTrue(acquired)
+            successor_id = rows[0]["id"]
+
+            with patch.object(locks.registry, "held_claim", return_value=observed):
+                locks.unlock_device("SERIAL-1", "alice")
+
+            active = locks.registry.active_claim(device_key)
+            self.assertIsNotNone(active)
+            self.assertEqual(active["id"], successor_id)
+
+    def test_unlock_releases_the_lease_it_still_holds(self):
+        from features.devices.locks import DeviceLockManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            locks = DeviceLockManager(Path(directory) / "claims.sqlite3")
+            self.assertTrue(locks.lock_device("SERIAL-1", "alice", "Alice")[0])
+            device_key = f"{locks.local_worker_id}:SERIAL-1"
+            unlocked, message = locks.unlock_device("SERIAL-1", "alice")
+            self.assertTrue(unlocked, message)
+            self.assertIsNone(locks.registry.active_claim(device_key))
+
+    def test_stale_unlock_all_keeps_a_reused_local_source(self):
+        from features.devices.locks import DeviceLockManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            locks = DeviceLockManager(Path(directory) / "claims.sqlite3")
+            self.assertTrue(locks.lock_device("SERIAL-1", "alice", "Alice")[0])
+            device_key = f"{locks.local_worker_id}:SERIAL-1"
+            observed = locks.registry.list_active(
+                worker_id=locks.local_worker_id, owner_id="alice",
+            )
+            source = observed[0]["source_id"]
+            locks.registry.release(source)
+            acquired, rows = locks.registry.acquire(
+                [{
+                    "device_key": device_key,
+                    "worker_id": locks.local_worker_id,
+                    "serial": "SERIAL-1",
+                }],
+                owner_id="bob",
+                username="Bob",
+                source_type="local",
+                source_id=source,
+                ttl_seconds=600,
+            )
+            self.assertTrue(acquired)
+            successor_id = rows[0]["id"]
+
+            with patch.object(locks.registry, "list_active", return_value=observed):
+                locks.unlock_all("alice")
+
+            active = locks.registry.active_claim(device_key)
+            self.assertIsNotNone(active)
+            self.assertEqual(active["id"], successor_id)
+
     def test_force_unlock_cannot_release_successor_or_transferred_claim(self):
         from features.devices.locks import DeviceLockManager
 

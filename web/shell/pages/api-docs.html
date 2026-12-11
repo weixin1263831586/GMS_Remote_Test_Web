@@ -15,56 +15,56 @@
       <button class="btn-xs api-action" type="button" data-click="loadApiDocs" data-a0="true" data-busy-size="short">刷新</button>
       <button class="btn-xs api-action" type="button" data-click="exportApiDocsCsv" data-busy-size="short">导出</button>
     </div>
-    <div class="api-category-toolbar ui-panel-frame ui-toolbar">
-      <div class="api-category-chips" aria-label="业务分类">
-        <button class="filter-btn active" data-category="all" data-click="filterByCategory" data-a0="all">
+    <div class="api-category-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter">
+      <div class="api-category-chips ui-toolbar-fields" aria-label="业务分类">
+        <button class="btn-xs ui-filter-button active" type="button" aria-pressed="true" data-category="all" data-click="filterByCategory" data-a0="all">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg> 全部分类
                     </button>
-                    <button class="filter-btn" data-category="test" data-click="filterByCategory" data-a0="test">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="test" data-click="filterByCategory" data-a0="test">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#test"></use></svg> 测试管理
                     </button>
-                    <button class="filter-btn" data-category="desktop" data-click="filterByCategory" data-a0="desktop">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="desktop" data-click="filterByCategory" data-a0="desktop">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg> 主机桌面
                     </button>
-                    <button class="filter-btn" data-category="terminal" data-click="filterByCategory" data-a0="terminal">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="terminal" data-click="filterByCategory" data-a0="terminal">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#terminal"></use></svg> 主机终端
                     </button>
-                    <button class="filter-btn" data-category="device" data-click="filterByCategory" data-a0="device">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="device" data-click="filterByCategory" data-a0="device">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#device"></use></svg> 设备管理
                     </button>
-                    <button class="filter-btn" data-category="users" data-click="filterByCategory" data-a0="users">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="users" data-click="filterByCategory" data-a0="users">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#users"></use></svg> 用户管理
                     </button>
-                    <button class="filter-btn" data-category="report" data-click="filterByCategory" data-a0="report">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="report" data-click="filterByCategory" data-a0="report">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg> 报告管理
                     </button>
-                    <button class="filter-btn" data-category="burn" data-click="filterByCategory" data-a0="burn">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="burn" data-click="filterByCategory" data-a0="burn">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#bolt"></use></svg> 固件烧写
                     </button>
-                    <button class="filter-btn" data-category="file" data-click="filterByCategory" data-a0="file">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="file" data-click="filterByCategory" data-a0="file">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg> 文件管理
                     </button>
-                    <button class="filter-btn" data-category="config" data-click="filterByCategory" data-a0="config">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="config" data-click="filterByCategory" data-a0="config">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg> 配置管理
                     </button>
-                    <button class="filter-btn" data-category="system" data-click="filterByCategory" data-a0="system">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="system" data-click="filterByCategory" data-a0="system">
                         💚 系统管理
                     </button>
-                    <button class="filter-btn" data-category="ssh" data-click="filterByCategory" data-a0="ssh">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="ssh" data-click="filterByCategory" data-a0="ssh">
                         🔑 SSH管理
                     </button>
-                    <button class="filter-btn" data-category="vpn" data-click="filterByCategory" data-a0="vpn">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="vpn" data-click="filterByCategory" data-a0="vpn">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg> VPN管理
                     </button>
-                    <button class="filter-btn" data-category="usbip" data-click="filterByCategory" data-a0="usbip">
+                    <button class="btn-xs ui-filter-button" type="button" aria-pressed="false" data-category="usbip" data-click="filterByCategory" data-a0="usbip">
                         <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#network"></use></svg> USB/IP
                     </button>
 
       </div>
-      <div class="api-category-actions">
-        <button class="btn-small api-action" type="button" data-click="showUsageExamples">使用实例</button>
-        <button class="btn-small api-action" type="button" data-click="copySkillInstallCommand" title="复制 Skill 一键安装或更新命令">安装/更新命令</button>
-        <button class="btn-small api-action" type="button" data-click="downloadSkillsZip" title="下载离线部署 ZIP">离线包</button>
+      <div class="api-category-actions ui-toolbar-actions">
+        <button class="btn-small api-action" type="button" data-click="showUsageExamples" data-busy-size="plain">使用实例</button>
+        <button class="btn-small api-action" type="button" data-click="copySkillInstallCommand" title="复制 Skill 一键安装或更新命令" data-busy-size="long">安装/更新命令</button>
+        <button class="btn-small api-action" type="button" data-click="downloadSkillsZip" title="下载离线部署 ZIP" data-busy-size="plain">离线包</button>
       </div>
     </div>
     <div class="api-body-grid ui-workspace-grid ui-workspace-grid--aside">
@@ -95,11 +95,11 @@
         </section>
         <section class="api-side-card ui-panel-frame ui-aside-card">
           <div class="api-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#bolt"></use></svg> <strong>快捷筛选</strong></div>
-          <div class="api-method-buttons" id="api-docs-method-actions">
-            <button class="btn-xs active" type="button" data-method="all" data-click="filterApiDocsMethod" data-a0="all" aria-pressed="true">全部方法</button>
-            <button class="btn-xs" type="button" data-method="GET" data-click="filterApiDocsMethod" data-a0="GET" aria-pressed="false">GET</button>
-            <button class="btn-xs" type="button" data-method="POST" data-click="filterApiDocsMethod" data-a0="POST" aria-pressed="false">POST</button>
-            <button class="btn-xs" type="button" data-method="DELETE" data-click="filterApiDocsMethod" data-a0="DELETE" aria-pressed="false">DELETE</button>
+          <div class="api-method-buttons ui-workspace-toolbar ui-workspace-toolbar--filter" id="api-docs-method-actions">
+            <button class="btn-xs ui-filter-button active" type="button" data-method="all" data-click="filterApiDocsMethod" data-a0="all" aria-pressed="true">全部方法</button>
+            <button class="btn-xs ui-filter-button" type="button" data-method="GET" data-click="filterApiDocsMethod" data-a0="GET" aria-pressed="false">GET</button>
+            <button class="btn-xs ui-filter-button" type="button" data-method="POST" data-click="filterApiDocsMethod" data-a0="POST" aria-pressed="false">POST</button>
+            <button class="btn-xs ui-filter-button" type="button" data-method="DELETE" data-click="filterApiDocsMethod" data-a0="DELETE" aria-pressed="false">DELETE</button>
           </div>
         </section>
         <section class="api-side-card ui-panel-frame ui-aside-card ui-aside-card--fill api-side-notes">

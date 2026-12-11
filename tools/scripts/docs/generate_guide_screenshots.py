@@ -18,17 +18,16 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from urllib.request import urlopen
 
 from playwright.sync_api import sync_playwright
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _common import find_repo_root
+from _common import import_repository_modules, local_health_status
 from guide_fixtures import DEVICES, REPORTS, SUITE, install_guide_fixtures
 
 
-ROOT = find_repo_root()
+ROOT = import_repository_modules()
 OUTPUT = ROOT / "web/static/images/guide"
 VIEWPORT = {"width": 1912, "height": 914}
 CAPTION_HEIGHT = 144
@@ -302,7 +301,7 @@ def capture_apk(page) -> None:
     page.evaluate("""
         () => {
           document.querySelector('#apk-analysis-status').style.display = 'block';
-          document.querySelector('#apk-analysis-result').style.display = 'block';
+          document.querySelector('#apk-analysis-result').style.display = 'flex';
           document.querySelector('#apk-btn-download').style.display = 'inline-flex';
         }
     """)
@@ -683,7 +682,7 @@ def main() -> None:
             if server.poll() is not None:
                 raise RuntimeError("guide server exited early:\n" + "".join(output[-80:]))
             try:
-                if urlopen(f"{base_url}/api/system/health", timeout=1).status == 200:
+                if local_health_status(f"{base_url}/api/system/health") == 200:
                     break
             except Exception:
                 time.sleep(0.2)

@@ -15,7 +15,7 @@ def runtime_and_command(tmp_path, monkeypatch):
                                         data_root=tmp_path / 'runtime', suite_roots=[suites]))
     monkeypatch.setattr(runtime, '_ensure_test_script', lambda _: None)
     monkeypatch.setattr(runtime, '_validate_requested_module', lambda _: None)
-    monkeypatch.setattr('worker.runtime.subprocess.Popen', lambda *_a, **_kw: pytest.fail('must not launch'))
+    monkeypatch.setattr('worker.runtime.open_process_group', lambda *_a, **_kw: pytest.fail('must not launch'))
     command = {'id': 'command', 'job_id': 'job', 'attempt_id': 'attempt', 'payload': {
         'devices': ['w:SERIAL'], 'execution_spec': {'test_type': 'cts', 'suite_path': str(suites / 'android-cts' / 'tools'),
                                                  'devices': ['SERIAL'], 'preparations': ['wifi_on']}}}

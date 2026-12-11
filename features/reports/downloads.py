@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from foundation import cluster_port
+from foundation.cluster_port import worker_record
+
 from .display import report_display_name, tradefed_result_folder_name
 
 
@@ -201,16 +204,23 @@ async def create_remote_report_bundle(
     report: dict[str, Any],
     *,
     owner_id: str,
+    actor_id: str,
     timeout_seconds: float = 300,
 ) -> ReportBundle | None:
-    """Export results/logs through the existing authenticated Worker channel."""
-    from foundation.cluster_port import get_cluster_service
+    """Export results/logs through the existing authenticated Worker channel.
 
-    cluster = get_cluster_service()
+    The Worker command carries the acting principal, so a bundle export is
+    attributable without deriving it from the report owner.
+    """
+    if not str(actor_id or "").strip():
+        raise ValueError("Report bundle export requires an explicit acting principal")
+    from foundation.cluster_port import cluster_data_root
+
+    cluster = cluster_port.get_cluster_service()
     worker_id = str(report.get("worker_id") or "")
     if not worker_id or worker_id == cluster.config.local_worker_id:
         return None
-    worker = cluster.repository.get_worker(worker_id)
+    worker = worker_record(cluster, worker_id)
     if not worker or worker.get("status") not in {"online", "busy"}:
         raise RuntimeError("Report Worker is not online")
     if not cluster.has_command_agent(worker_id):
@@ -233,8 +243,10 @@ async def create_remote_report_bundle(
         command = cluster.repository.create_command({
             "worker_id": worker_id,
             "command_type": "suite_export",
+            "actor_id": actor_id,
             "payload": {
                 "transfer_id": transfer["id"],
+                "owner_id": owner_id,
                 "suite_path": str(report.get("suite_path") or ""),
                 "path": relative_path,
                 "directory": True,
@@ -251,11 +263,11 @@ async def create_remote_report_bundle(
             command = cluster.repository.get_command(command_id) or {}
             if transfer.get("status") == "completed":
                 path = (
-                    cluster.repository.db_path.parent
+                    cluster_data_root(cluster)
                     / "transfers"
                     / str(transfer.get("relative_path") or "")
                 ).resolve()
-                transfer_root = (cluster.repository.db_path.parent / "transfers").resolve()
+                transfer_root = (cluster_data_root(cluster) / "transfers").resolve()
                 if not path.is_relative_to(transfer_root) or not path.is_file():
                     errors.append(f"{kind}: transferred archive is missing")
                 else:

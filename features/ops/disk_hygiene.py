@@ -185,6 +185,46 @@ def _rmtree_stale_dirs(directory: Path, *, max_age_seconds: float) -> tuple[int,
     _sweep(directory)
     return freed, removed
 
+def _rmtree_stale_scratch_dirs(directory: Path, *, max_age_seconds: float) -> tuple[int, int]:
+    """Reclaim stale scratch directories directly under ``directory``.
+
+    Runtime scratch (``<data_root>/tmp``) holds one directory per workspace —
+    report analysis, suite archive staging, saved-log downloads — with no
+    deeper session levels. A directory is removed only when it and everything
+    inside it stayed untouched past the cutoff, so live work is never taken.
+    """
+    if not directory.is_dir() or directory.is_symlink():
+        return 0, 0
+    cutoff = time.time() - max_age_seconds
+    freed = removed = 0
+    try:
+        entries = [item for item in directory.iterdir() if item.is_dir() and not item.is_symlink()]
+    except OSError:
+        return 0, 0
+    for entry in entries:
+        try:
+            newest = entry.stat(follow_symlinks=False).st_mtime
+            for item in entry.rglob("*"):
+                try:
+                    newest = max(newest, item.stat(follow_symlinks=False).st_mtime)
+                except OSError:
+                    continue
+        except OSError:
+            continue
+        if newest >= cutoff:
+            continue
+        try:
+            size = sum(
+                item.stat().st_size for item in entry.rglob("*") if item.is_file()
+            )
+            shutil.rmtree(entry)
+            freed += size
+            removed += 1
+        except OSError:
+            continue
+    return freed, removed
+
+
 def _prune_empty_stage_dirs(stage_root: Path) -> None:
     if not stage_root.is_dir() or stage_root.is_symlink():
         return
@@ -269,10 +309,15 @@ def _stage_candidates(
 def preview_cleanup(
     *, stage_max_age_days: int = DEFAULT_STAGE_MAX_AGE_DAYS
 ) -> DiskCleanupPreview:
+    from foundation.ops_port import sweep_upload_staging
+
     stage_root = settings.data_root / STAGE_SUBDIR
     staged = _stage_candidates(stage_root, stage_max_age_days=stage_max_age_days)
     staged.sort(key=lambda item: item["size_gb"], reverse=True)
     deletable = [item for item in staged if item["deletable"]]
+    # Dry run: the owning feature reports what it would reclaim without
+    # touching the filesystem, so the preview stays read-only.
+    uploading = sweep_upload_staging(dry_run=True)
     free = disk_free_gb()
     return {
         "disk_free_gb": round(free, 2) if free is not None else None,
@@ -282,6 +327,8 @@ def preview_cleanup(
         "deletable_count": len(deletable),
         "protected_count": len(staged) - len(deletable),
         "largest_dirs": largest_dirs_under(settings.data_root),
+        "uploading_staging_gb": round(int(uploading.get("freed_bytes", 0)) / 1024 ** 3, 3),
+        "uploading_staging_sessions": int(uploading.get("removed_sessions", 0)),
     }
 
 
@@ -339,6 +386,28 @@ def run_cleanup(
     )
     freed += amount
     removed += count
+
+    # 运行期临时目录（报告解析 workspace、suite 打包暂存、日志下载）都在
+    # data/tmp 下；它们的布局是 <tmp>/<scratch>，与上传会话的
+    # <root>/<group>/<session> 不同，按顶层目录的 mtime 单独回收。
+    from foundation.config_paths import runtime_tmp_root
+
+    amount, count = _rmtree_stale_scratch_dirs(
+        runtime_tmp_root(),
+        max_age_seconds=upload_temp_max_age_days * 86400,
+    )
+    freed += amount
+    removed += count
+
+    # Firmware staging lives outside upload_temp_root()'s default namespace,
+    # so the sweep above cannot see merged images left behind by a failed or
+    # interrupted burn. The owning feature decides what is reclaimable; this
+    # pass only triggers it and books the result.
+    from foundation.ops_port import sweep_upload_staging
+
+    staging = sweep_upload_staging()
+    freed += int(staging.get("freed_bytes", 0))
+    removed += int(staging.get("removed_sessions", 0))
 
     free = disk_free_gb()
     return {

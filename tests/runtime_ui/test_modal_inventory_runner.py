@@ -21,7 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SHELL_ROOT = ROOT / "web/shell/dialogs"
 OUTPUT = Path(os.environ.get("GMS_MODAL_MATRIX_OUT", "/tmp/gms-modal-matrix"))
 VIEWPORTS = (
+    {"width": 1920, "height": 1080},
     {"width": 1440, "height": 900},
+    {"width": 1280, "height": 720},
+    {"width": 768, "height": 720},
     {"width": 390, "height": 844},
     {"width": 844, "height": 390},
 )
@@ -385,6 +388,14 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                     rect = controls.nth(i).bounding_box()
                     self.assertAlmostEqual(rect["width"], 30, delta=1, msg=key)
                     self.assertAlmostEqual(rect["height"], 30, delta=1, msg=key)
+            if modal_id == "gsi-modal":
+                self.assertEqual(content.locator(".tech-field-card.tech-field-stack").count(), 3, key)
+            if modal_id == "firmware-share-modal":
+                self.assertEqual(content.locator(".firmware-share-form-grid > .tech-field-card.tech-field-stack").count(), 2, key)
+                self.assertEqual(content.locator(".firmware-share-footer button").all_text_contents(),
+                                 ["校验", "刷新列表", "创建分享"], key)
+            if modal_id == "device-group-modal":
+                self.assertEqual(content.locator(".tech-field-card.tech-field-stack > .group-picklist").count(), 1, key)
             if modal_id == "worker-config-modal":
                 self.assertEqual(content.locator(".tech-field-card .tech-field-card").count(), 0, key)
                 self.assertEqual(content.locator(":scope > .modal-actions #save-worker-config").count(), 1, key)
@@ -393,6 +404,17 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                 self.assertEqual(content.locator("#resetConfirm").count(), 1, key)
             if modal_id == "onboarding":
                 self.assertEqual(content.locator(":scope > .modal-actions #auto-deploy").count(), 1, key)
+                self.assertEqual(content.locator(".onboarding-grid > .tech-field-card.tech-field-stack").count(), 6, key)
+            if modal_id == "binding-modal":
+                self.assertEqual(content.locator(".tech-field-card.tech-field-stack").count(), 4, key)
+                self.assertEqual(content.locator("label[for=binding-label]").count(), 1, key)
+            if modal_id == "workflow-pane-plan-editor":
+                self.assertEqual(content.locator(".ats-plan-fields > .tech-field-card.tech-field-stack").count(), 6, key)
+                self.assertEqual(content.locator("#test-plan-interval-field input#test-plan-interval").count(), 1, key)
+                self.assertEqual(content.locator("#test-plan-time-field input#test-plan-time").count(), 1, key)
+            if modal_id == "workflow-pane-plan-import":
+                self.assertEqual(content.locator(":scope > .modal-buttons button").all_text_contents(), ["取消", "导入为新计划"], key)
+                self.assertEqual(content.locator(".modal-body .history-filter-actions").count(), 0, key)
             for table in metrics["tables"]:
                 self.assertEqual(table["blankVisible"], 0, f"{key}: {table}")
                 self.assertLessEqual(table["maxColumnDelta"], 2, f"{key}: {table}")
@@ -520,6 +542,123 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
         finally:
             page.close()
         self.assertEqual(failures, [], "\n".join(failures))
+
+    def test_shared_modal_long_text_and_wrapped_actions(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for viewport in VIEWPORTS:
+                page.set_viewport_size(viewport)
+                page.evaluate("""() => {
+                    ModalManager.closeAll();
+                    ModalManager.open('confirm-modal');
+                    const title = document.getElementById('confirm-title');
+                    title.textContent = '需要确认的长标题 / ' + 'LongOperationName'.repeat(8);
+                    document.getElementById('confirm-message').textContent =
+                        ('需要完整显示的多行内容 / ' + '/long/path/'.repeat(32) + '\\n').repeat(15);
+                    document.getElementById('confirm-cancel-btn').textContent = '取消并返回上一页面';
+                    document.getElementById('confirm-ok-btn').textContent =
+                        '确认继续执行并保留完整操作记录';
+                }""")
+                content = page.locator('#confirm-modal .modal-content')
+                expect(content).to_be_visible()
+                expect(content.locator('.tech-frame')).to_have_attribute('data-frame-ready', 'true')
+                expect(content.locator('.tech-header-rule')).to_have_attribute('data-frame-ready', 'true')
+                metrics = content.evaluate(GEOMETRY)
+                self.assertEqual(metrics["headerControlIssues"], [], metrics)
+                self.assertEqual(metrics["leaked"], [], metrics)
+                self.assertGreater(metrics["bodyScroll"]["height"], 0, metrics)
+                self.assertGreater(metrics["bodyScroll"]["content"], metrics["bodyScroll"]["height"], metrics)
+                stress = content.evaluate("""el => {
+                    const footer = el.querySelector(':scope > .modal-buttons');
+                    const buttons = [...footer.querySelectorAll('button')];
+                    const decoration = footer.querySelector('.tech-footer-decoration');
+                    const bounds = footer.getBoundingClientRect();
+                    const outer = el.getBoundingClientRect();
+                    const trace = decoration.getBoundingClientRect();
+                    const header = el.querySelector('.modal-header').getBoundingClientRect();
+                    const rail = el.querySelector('.tech-header-rule').getBoundingClientRect();
+                    const title = el.querySelector('.modal-title').getBoundingClientRect();
+                    const issues = [];
+                    for (const button of buttons) {
+                        const b = button.getBoundingClientRect();
+                        const range = document.createRange();
+                        range.selectNodeContents(button);
+                        if ([...range.getClientRects()].some(r =>
+                            r.left < b.left - 1 || r.right > b.right + 1 ||
+                            r.top < b.top - 1 || r.bottom > b.bottom + 1)) issues.push('button text clipped');
+                        if (b.left < bounds.left - 1 || b.right > bounds.right + 1 ||
+                            b.top < bounds.top - 1 || b.bottom > bounds.bottom + 1) issues.push('button outside footer');
+                        if (Math.min(b.right,trace.right) - Math.max(b.left,trace.left) > 1 &&
+                            Math.min(b.bottom,trace.bottom) - Math.max(b.top,trace.top) > 1) issues.push('footer decoration overlap');
+                    }
+                    if (title.bottom > rail.top + 1) issues.push('title overlaps header rail');
+                    if (rail.bottom > header.bottom + 2 || trace.bottom > bounds.bottom + 1 ||
+                        bounds.bottom > outer.bottom + 1) issues.push('decoration or footer outside owner');
+                    if (innerWidth <= 700 && trace.top < Math.max(...buttons.map(b => b.getBoundingClientRect().bottom)) - 1)
+                        issues.push('decoration not below wrapped actions');
+                    return issues;
+                }""")
+                self.assertEqual(stress, [], (viewport, stress))
+                target = OUTPUT / "stress"
+                target.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(target / f"confirm-long-text-{viewport['width']}x{viewport['height']}.png"),
+                                animations="disabled")
+        finally:
+            page.close()
+
+    def test_dynamic_prompt_long_action_and_busy_label_stay_inside_footer(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for viewport in VIEWPORTS:
+                page.set_viewport_size(viewport)
+                page.evaluate("""() => {
+                    ModalManager.closeAll();
+                    void GmsDialogs.form('动态操作确认', [], {
+                        submitLabel: '确认继续执行并保留完整记录 ' + 'LongAction'.repeat(8),
+                        danger: true,
+                    });
+                }""")
+                prompt = page.locator('[id^="gms-input-dialog-"].modal.show')
+                expect(prompt).to_be_visible()
+                button = prompt.locator('button[type="submit"]')
+                original = button.inner_html()
+                for busy in (False, True, False):
+                    button.evaluate("""(el, busy) => {
+                        setActionButtonBusy(el, busy, '处理中…' + 'LongAction'.repeat(8));
+                    }""", busy)
+                    if busy:
+                        expect(button).to_be_disabled()
+                        expect(button).to_have_attribute("aria-busy", "true")
+                    else:
+                        expect(button).to_be_enabled()
+                        self.assertEqual(button.inner_html(), original)
+                        self.assertIsNone(button.get_attribute("aria-busy"))
+                    metrics = button.evaluate("""el => {
+                        const b = el.getBoundingClientRect();
+                        const f = el.closest('.modal-buttons').getBoundingClientRect();
+                        const range = document.createRange();
+                        range.selectNodeContents(el);
+                        return {
+                            inside: b.left >= f.left - 1 && b.right <= f.right + 1 &&
+                                b.top >= f.top - 1 && b.bottom <= f.bottom + 1,
+                            textInside: [...range.getClientRects()].every(r =>
+                                r.left >= b.left - 1 && r.right <= b.right + 1 &&
+                                r.top >= b.top - 1 && r.bottom <= b.bottom + 1),
+                            minWidth: parseFloat(getComputedStyle(el).minWidth),
+                            width: b.width,
+                            wrap: getComputedStyle(el).whiteSpace,
+                        };
+                    }""")
+                    self.assertTrue(metrics["inside"], (viewport, busy, metrics))
+                    self.assertTrue(metrics["textInside"], (viewport, busy, metrics))
+                    self.assertGreaterEqual(metrics["width"] + 1, metrics["minWidth"], metrics)
+                    self.assertEqual(metrics["wrap"], "normal")
+                prompt.locator('[data-cancel]').click()
+                expect(prompt).to_have_count(0)
+        finally:
+            page.close()
 
     def test_opening_failure_is_preserved_in_evidence(self):
         page = self.new_page()

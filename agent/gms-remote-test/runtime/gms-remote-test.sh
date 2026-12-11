@@ -6,7 +6,7 @@ set -o pipefail
 # propagated here (GMS_RT_VERSION) by tools/scripts/agent/release.py.
 # ==============================================================================
 
-GMS_RT_VERSION="0.22.99"
+GMS_RT_VERSION="0.22.105"
 GMS_RT_OUTPUT="${GMS_RT_OUTPUT:-human}"
 GMS_RT_QUIET="${GMS_RT_QUIET:-0}"
 GMS_RT_NON_INTERACTIVE="${GMS_RT_NON_INTERACTIVE:-0}"
@@ -685,7 +685,12 @@ api_call() {
                     elif [ -n "$_scope_required" ]; then
                         diagnostic "当前 token 缺少 scope '$_scope_required'。scope 目录: GET /api/auth/agent-scopes；请在 Web UI 重新注册并勾选该 scope。"
                     elif [ -n "$_elevation_required" ] && [ "$_elevation_required" != "false" ]; then
-                        diagnostic "需要管理员提权（step-up）：先运行 gms-rt-auth-elevate [用户名] 并输入管理员密码，提权成功后重新运行原命令。"
+                        if [ -n "${GMS_AUTH_TOKEN_FILE:-}" ] && [ "${_gms_human_session:-0}" != "1" ]; then
+                            diagnostic "需要管理员提权（step-up）：当前命令使用了 Agent Service Token，服务端只认人工登录会话（cookie）持有的提权，无法通过 Bearer token 提权。"
+                            diagnostic "人工操作请先运行 gms-rt-auth-elevate [用户名]，再在交互终端去掉 --json/--non-interactive 执行，或加上 GMS_RT_HUMAN_SESSION=1；agent 自动化调用请停止重试并交还人工。"
+                        else
+                            diagnostic "需要管理员提权（step-up）：先运行 gms-rt-auth-elevate [用户名] 并输入管理员密码，提权成功后重新运行原命令。"
+                        fi
                     else
                         diagnostic "权限不足。若该操作需要管理员提权，请运行: gms-rt-auth-elevate [用户名]；否则确认当前账号角色/scope 是否覆盖该操作。"
                     fi
@@ -710,6 +715,7 @@ source "$_gms_runtime_dir/cli/apk.sh" || { echo "Error: incomplete Agent CLI run
 source "$_gms_runtime_dir/cli/deployment.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 source "$_gms_runtime_dir/cli/debug.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 source "$_gms_runtime_dir/cli/system.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
+source "$_gms_runtime_dir/cli/resource-queries.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 source "$_gms_runtime_dir/cli/dispatch.sh" || { echo "Error: incomplete Agent CLI runtime" >&2; return 7 2>/dev/null || exit 7; }
 
 _is_sourced() {

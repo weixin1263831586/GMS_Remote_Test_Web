@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import time
 from pathlib import Path
@@ -14,6 +13,7 @@ from foundation.native_tools import (
     resolve_native_tool,
 )
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 
 
 PROCESS_INVENTORY_SCHEMA_VERSION = 1
@@ -98,7 +98,7 @@ def discover_tradefed_processes(
         "GMS_PROCESS_INVENTORY_BIN", "gms-process-inventory"
     )
     effective_now = time.time() if now is None else now
-    effective_stall = stall_seconds or int(os.getenv("GMS_TF_STALL_SECONDS", "3600"))
+    effective_stall = stall_seconds or int(env_get("GMS_TF_STALL_SECONDS", "3600"))
     request = {
         "schema_version": PROCESS_INVENTORY_SCHEMA_VERSION,
         "action": "scan",
@@ -115,7 +115,7 @@ def discover_tradefed_processes(
     }
     timeout = max(
         1,
-        min(int(os.getenv("GMS_PROCESS_INVENTORY_TIMEOUT_SECONDS", "10")), 60),
+        min(int(env_get("GMS_PROCESS_INVENTORY_TIMEOUT_SECONDS", "10")), 60),
     )
     completed = run_checked_command(
         shlex.split(command),

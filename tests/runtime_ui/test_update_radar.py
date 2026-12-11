@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from features.gms.radar.repository import RadarStore
+from features.gms.radar.repository import ACCOUNT_SCOPE, RadarStore
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
@@ -17,18 +17,32 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
 
         def status(route):
             if restricted['enabled']:
-                route.fulfill(content_type='application/json', body=json.dumps({
-                    'success': True,
-                    'data': {'enabled': False, 'scan_time': '04:00',
-                             'timezone': 'Asia/Shanghai', 'next_run_at': None,
-                             'tasks': ['packages'], 'can_manage': False},
-                }))
+                route.fulfill(
+                    content_type='application/json',
+                    body=json.dumps(
+                        {
+                            'success': True,
+                            'data': {
+                                'enabled': False,
+                                'scan_time': '04:00',
+                                'timezone': 'Asia/Shanghai',
+                                'next_run_at': None,
+                                'tasks': ['packages'],
+                                'can_manage': False,
+                            },
+                        }
+                    ),
+                )
             else:
                 route.continue_()
 
         try:
-            page.on('request', lambda request: requested_settings.append(request.url)
-                    if '/api/gms-update-radar/settings' in request.url else None)
+            page.on(
+                'request',
+                lambda request: (
+                    requested_settings.append(request.url) if '/api/gms-update-radar/settings' in request.url else None
+                ),
+            )
             page.route('**/api/gms-update-radar/status', status)
             page.goto(self.base_url + '/gms-update-radar', wait_until='domcontentloaded')
             expect(page.locator('#scan')).to_be_disabled()
@@ -47,13 +61,12 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
 
             # An active server-side scan still disables manual triggering.
             store = RadarStore(Path(self.runtime_dir.name) / 'gms_update_radar_v2.sqlite3')
-            run_id = store.claim('manual', owner_id='ui-test')
+            run_id = store.claim('manual', owner_id='ui-test', actor_id='ui-test', scope=ACCOUNT_SCOPE)
             self.assertIsNotNone(run_id)
             page.locator('#refresh').click()
             expect(page.locator('#scan')).to_be_disabled()
             self.assertIn('正在运行', page.locator('#scan').get_attribute('title'))
-            store.finish(run_id, 'completed',
-                         {'categories': {}, 'errors': {}, 'changes_total': 0, 'tasks': []}, [])
+            store.finish(run_id, 'completed', {'categories': {}, 'errors': {}, 'changes_total': 0, 'tasks': []}, [])
             page.locator('#refresh').click()
             expect(page.locator('#scan')).to_be_enabled()
         finally:
@@ -63,8 +76,14 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
         page = self.new_page()
         popup = None
         writes = []
-        page.context.on('request', lambda request: writes.append((request.method, request.url))
-                        if '/api/gms-update-radar' in request.url and request.method not in ('GET', 'HEAD') else None)
+        page.context.on(
+            'request',
+            lambda request: (
+                writes.append((request.method, request.url))
+                if '/api/gms-update-radar' in request.url and request.method not in ('GET', 'HEAD')
+                else None
+            ),
+        )
         try:
             self.goto_shell(page)
             for _ in range(2):
@@ -97,7 +116,11 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
             popup.locator('[name="radar-task"][value="exemptions"]').check()
             expect(popup.locator('#radar-task-count')).to_have_text('已选择 2 / 7 项')
             self.assertTrue(popup.locator('#radar-all-tasks').evaluate('node => node.indeterminate'))
-            future = (datetime.now(timezone.utc) + timedelta(hours=12)).astimezone(ZoneInfo('Asia/Shanghai')).strftime('%H:%M')
+            future = (
+                (datetime.now(timezone.utc) + timedelta(hours=12))
+                .astimezone(ZoneInfo('Asia/Shanghai'))
+                .strftime('%H:%M')
+            )
             popup.locator('#radar-time').fill(future)
             popup.locator('#radar-enabled').check()
             popup.get_by_role('button', name='保存修改').click()
@@ -116,27 +139,50 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
             self.assertEqual([method for method, _ in writes], ['PUT'])
 
             store = RadarStore(Path(self.runtime_dir.name) / 'gms_update_radar_v2.sqlite3')
-            run_id = store.claim('manual', owner_id='ui-test')
-            summary = {'categories': {key: {'before': 1, 'after': 1, 'added': 0, 'modified': 0, 'removed': 0}
-                                      for key in ('packages', 'exemptions')}, 'errors': {}, 'changes_total': 1,
-                       'tasks': ['packages', 'exemptions']}
+            run_id = store.claim('manual', owner_id='ui-test', actor_id='ui-test', scope=ACCOUNT_SCOPE)
+            summary = {
+                'categories': {
+                    key: {'before': 1, 'after': 1, 'added': 0, 'modified': 0, 'removed': 0}
+                    for key in ('packages', 'exemptions')
+                },
+                'errors': {},
+                'changes_total': 1,
+                'tasks': ['packages', 'exemptions'],
+            }
             summary['categories']['packages']['modified'] = 1
             evidence = '<script>window.radarEvidenceExecuted=true</script>'
-            store.finish(run_id, 'completed', summary, [{'category': 'packages', 'key': 'demo', 'type': 'modified',
-                                                       'before': {'file_name': 'old-demo.zip'}, 'after': {'file_name': evidence}}])
+            store.finish(
+                run_id,
+                'completed',
+                summary,
+                [
+                    {
+                        'category': 'packages',
+                        'key': 'demo',
+                        'type': 'modified',
+                        'before': {'file_name': 'old-demo.zip'},
+                        'after': {'file_name': evidence},
+                    }
+                ],
+            )
             store.mark_email(run_id, 'failed', 'SMTP 测试失败，记录已保留')
 
             def scan(route):
-                route.fulfill(content_type='application/json', body=json.dumps({'success': True, 'data': {'run_id': run_id}}))
+                route.fulfill(
+                    content_type='application/json', body=json.dumps({'success': True, 'data': {'run_id': run_id}})
+                )
 
             popup.route('**/api/gms-update-radar/scan', scan)
             popup.locator('#scan').click()
             expect(popup.locator('#detail-title')).to_contain_text(f'扫描 #{run_id}')
             expect(popup.locator('#mail-error')).to_contain_text('记录已保留')
             expect(popup.locator('#counts tbody tr')).to_have_count(2)
-            self.assertEqual(popup.locator('#counts thead th').evaluate_all(
-                "headers => headers.map(cell => getComputedStyle(cell).textAlign)"
-            ), ["left", "right", "right", "right", "right", "right", "left"])
+            self.assertEqual(
+                popup.locator('#counts thead th').evaluate_all(
+                    'headers => headers.map(cell => getComputedStyle(cell).textAlign)'
+                ),
+                ['left', 'right', 'right', 'right', 'right', 'right', 'left'],
+            )
             expect(popup.locator('#changes .radar-pill')).to_have_text('修改')
             popup.locator('#changes details summary').click()
             expect(popup.locator('#changes pre').first).to_contain_text('old-demo.zip')
@@ -151,7 +197,9 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
             def mail(route):
                 if route.request.method == 'POST':
                     store.mark_email(run_id, 'sent')
-                    route.fulfill(content_type='application/json', body='{"success":true,"data":{"email_status":"sent"}}')
+                    route.fulfill(
+                        content_type='application/json', body='{"success":true,"data":{"email_status":"sent"}}'
+                    )
                 else:
                     route.continue_()
 
@@ -165,9 +213,11 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
             popup.locator('#modify').focus()
             popup.keyboard.press('Enter')
             expect(popup.locator('#radar-settings-modal')).to_be_visible()
-            self.assertTrue(popup.locator('#radar-settings-modal .modal-content').evaluate(
-                'node => node.getBoundingClientRect().right <= innerWidth'
-            ))
+            self.assertTrue(
+                popup.locator('#radar-settings-modal .modal-content').evaluate(
+                    'node => node.getBoundingClientRect().right <= innerWidth'
+                )
+            )
             popup.keyboard.press('Escape')
             expect(popup.locator('#modify')).to_be_focused()
         finally:

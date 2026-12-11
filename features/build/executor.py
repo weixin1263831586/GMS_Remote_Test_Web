@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from foundation.processes import run_local_shell_command
+from foundation.runtime_env import env_get
 from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
 
 
@@ -169,7 +170,7 @@ class SshTmuxBuildBackend:
             env_name = str(auth.get("env") or "").strip()
             if not env_name:
                 raise BuildExecutionError("构建服务器未配置 SSH 密码环境变量")
-            password = os.getenv(env_name)
+            password = env_get(env_name)
             if not password:
                 raise BuildExecutionError(f"构建服务器 SSH 密码未配置：请设置环境变量 {env_name}")
             kwargs["password"] = password

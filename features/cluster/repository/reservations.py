@@ -9,6 +9,8 @@ from typing import Any
 
 from foundation.timestamps import utc_iso, utc_now
 
+from ..device_operations.execution import release_current_operation_claim, release_source_for_owner
+
 
 def _expires(seconds: int) -> str:
     return utc_iso(utc_now() + timedelta(seconds=max(60, seconds)))
@@ -40,18 +42,17 @@ class ClusterReservationRepositoryMixin:
                                     WHERE device_id=? AND status='active')""",
                 (now, row["device_id"], row["device_id"], row["device_id"]),
             )
-        reservation_ids = {
-            row["reservation_id"]
-            for row in conn.execute(
-                """SELECT DISTINCT reservation_id
-                   FROM cluster_device_reservations
-                   WHERE status='expired' AND released_at=?""",
-                (now,),
-            ).fetchall()
-        }
-        for reservation_id in reservation_ids:
-            self.claims.release(
-                f"reservation:{reservation_id}",
+        expired = conn.execute(
+            """SELECT DISTINCT reservation_id, owner_id
+               FROM cluster_device_reservations
+               WHERE status='expired' AND released_at=?""",
+            (now,),
+        ).fetchall()
+        for row in expired:
+            release_source_for_owner(
+                self,
+                f"reservation:{row['reservation_id']}",
+                str(row["owner_id"] or ""),
                 status="expired",
             )
         return len(rows)
@@ -134,17 +135,29 @@ class ClusterReservationRepositoryMixin:
             claim_devices = self._claim_devices(
                 worker_id, [row["id"] for row in rows]
             )
-            acquired, conflicts = self.claims.acquire(
+            claim_source = f"reservation:{reservation_id}"
+            acquired, records = self.claims.acquire(
                 claim_devices,
                 owner_id=owner_id,
                 username=username or owner_id,
                 source_type="cluster-reservation",
-                source_id=f"reservation:{reservation_id}",
+                source_id=claim_source,
                 ttl_seconds=ttl_seconds,
             )
             if not acquired:
-                owner = conflicts[0].get("username") or conflicts[0].get("owner_id")
+                owner = records[0].get("username") or records[0].get("owner_id")
                 raise ValueError(f"device is already claimed by {owner}")
+            claim_payload = {
+                "claim_source_id": claim_source,
+                "lease_tokens": [
+                    {
+                        "lease_id": item.get("id"),
+                        "device_id": item.get("device_key"),
+                        "generation": item.get("generation"),
+                    }
+                    for item in records
+                ],
+            }
             try:
                 for device in rows:
                     conn.execute(
@@ -164,9 +177,7 @@ class ClusterReservationRepositoryMixin:
                     )
                 return self._reservation_payload(conn, reservation_id)
             except Exception:
-                self.claims.release(
-                    f"reservation:{reservation_id}", status="failed"
-                )
+                release_current_operation_claim(self, claim_payload, status="failed")
                 raise
 
     @staticmethod
@@ -268,7 +279,7 @@ class ClusterReservationRepositoryMixin:
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                """SELECT device_id,source_id,status FROM cluster_device_reservations
+                """SELECT device_id,source_id,status,owner_id FROM cluster_device_reservations
                    WHERE reservation_id=?""",
                 (reservation_id,),
             ).fetchall()
@@ -276,7 +287,7 @@ class ClusterReservationRepositoryMixin:
                 return False
             if expected_source_id and any(row["source_id"] != expected_source_id for row in rows):
                 raise ValueError("设备预约不属于当前 Run，已保留占用")
-            if expected_source_id and status == "released":
+            if expected_source_id and status in {"released", "cancelled"}:
                 for row in rows:
                     if conn.execute("SELECT 1 FROM device_leases WHERE device_id=? AND status='active' LIMIT 1",
                                     (row["device_id"],)).fetchone():
@@ -308,8 +319,10 @@ class ClusterReservationRepositoryMixin:
                                         WHERE device_id=? AND status='active')""",
                     (now, row["device_id"], row["device_id"], row["device_id"]),
                 )
-        self.claims.release(
+        release_source_for_owner(
+            self,
             f"reservation:{reservation_id}",
+            str(rows[0]["owner_id"] or ""),
             status=claim_status,
         )
         # Retry claim cleanup if a prior call stopped between the two databases.

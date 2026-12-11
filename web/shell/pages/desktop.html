@@ -1,6 +1,6 @@
 <div class="container page-content page-ui-rework host-workspace-surface" id="page-desktop">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">🖥️</span> 主机桌面{% include 'components/page-header-actions.html' %}
-                <div class="host-workspace-layouts ui-segmented" role="group" aria-label="桌面布局">
+                <div class="host-workspace-layouts ui-segmented" id="host-layout-tabs" role="group" aria-label="桌面布局" data-tab-state-key="gms_host_workspace" data-tab-state-default="single" data-tab-state-value="workspaceLayout" data-tab-state-field="layout" inert>
                     <button class="btn-xs" data-workspace-layout="single" data-click="setHostWorkspaceLayout" data-a0="single">单屏</button>
                     <button class="btn-xs" data-workspace-layout="horizontal" data-click="setHostWorkspaceLayout" data-a0="horizontal">左右</button>
                     <button class="btn-xs" data-workspace-layout="vertical" data-click="setHostWorkspaceLayout" data-a0="vertical">上下</button>
@@ -14,5 +14,5 @@
                     <span class="host-workspace-pane-status">正在准备工作区…</span>
                 </div>
             {% include 'components/page-header-end.html' %}
-            <div id="host-workspace-grid" class="host-workspace-grid layout-single"></div>
+            <div id="host-workspace-grid" class="host-workspace-grid layout-single" inert></div>
         </div>

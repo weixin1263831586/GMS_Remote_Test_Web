@@ -177,7 +177,7 @@ function switchTab(tab, force) {
   currentTab = target;
   updateRedmineToolbar();
   if (target === 'daily-brief') syncDailyBriefStickyTop();
-  try { window.gmsPrivateSessionStorage.setItem('redmineLastTab', target); } catch(_) {}
+  try { window.GmsPageRefresh.tabs.write('redmineLastTab', target); } catch(_) {}
   var url = new URL(window.location.href);
   if (target === 'stats') url.searchParams.delete('tab');
   else url.searchParams.set('tab', target);
@@ -188,6 +188,7 @@ function switchTab(tab, force) {
     t.setAttribute('aria-selected', active ? 'true' : 'false');
   });
   document.querySelectorAll('.tab-content').forEach(t => t.classList.toggle('active', t.id === 'tab-' + target));
+  window.GmsWorkspaceTabs.reconcileSelection(document.querySelector('.workspace-header .workspace-tabs'));
   if (target === 'issues') return loadIssues();
   if (target === 'cases') return loadCases();
   if (target === 'runs') return loadRuns();
@@ -198,24 +199,6 @@ function switchTab(tab, force) {
     return loadDailyBrief();
   }  if (target === 'stats') return loadStatistics(force === true);
   return Promise.resolve();
-}
-
-// ARIA tablist 方向键导航：Home/End 跳转，←/→ 移动焦点并激活目标页签
-// （roving tabindex 简化版：页签是真实 <button>，Tab 键天然可达）。
-function redmineTabKeydown(event) {
-  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
-  if (!tabs.length) return;
-  var index = tabs.indexOf(document.activeElement);
-  if (index === -1) return;
-  var next = null;
-  if (event.key === 'ArrowLeft') next = tabs[(index - 1 + tabs.length) % tabs.length];
-  else if (event.key === 'ArrowRight') next = tabs[(index + 1) % tabs.length];
-  else if (event.key === 'Home') next = tabs[0];
-  else if (event.key === 'End') next = tabs[tabs.length - 1];
-  if (!next) return;
-  event.preventDefault();
-  next.focus();
-  if (next.dataset.tab !== currentTab) switchTab(next.dataset.tab);
 }
 
 function updateRedmineToolbar() {
@@ -432,8 +415,8 @@ function openRedmineReplyModal(issueId, replyText, meta) {
           <div id="${fileListId}" class="redmine-reply-file-list"></div>
         </div>
         <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-          <button class="secondary" data-click="removeDynamicModal" data-a0="${modalId}">取消</button>
-          <button data-click="confirmAndSendRedmineReply" data-a0="${modalId}">确认并发送</button>
+          <button class="secondary" data-click="removeDynamicModal" data-a0="${modalId}" data-busy-size="short">取消</button>
+          <button data-click="confirmAndSendRedmineReply" data-a0="${modalId}" data-busy-size="long">确认并发送</button>
         </div>
       </div>
     </div>`;
@@ -465,7 +448,7 @@ function updateRedmineReplyFileList(fileInputId, fileListId) {
   const files = Array.from(input.files || []);
   if (!files.length) { box.innerHTML = ''; return; }
   box.innerHTML = files.map(function(file, idx) {
-    return `<div class="redmine-reply-file"><span>📎 ${esc(file.name)} <span class="muted">(${formatBytes(file.size) || '0 B'})</span></span><button type="button" data-click="removeRedmineReplyFile" data-a0="${fileInputId}" data-a1="${fileListId}" data-a2="${idx}">移除</button></div>`;
+    return `<div class="redmine-reply-file"><span>📎 ${esc(file.name)} <span class="muted">(${formatBytes(file.size) || '0 B'})</span></span><button type="button" class="ui-control ui-control--dense" data-click="removeRedmineReplyFile" data-a0="${fileInputId}" data-a1="${fileListId}" data-a2="${idx}">移除</button></div>`;
   }).join('');
 }
 
@@ -757,7 +740,7 @@ function renderDiffBlock(code) {
     if (line.startsWith('-')) return '<span class="diff-remove">' + e + '</span>';
     return e;
   }).join(_NL);
-  return '<div class="code-block diff-block"><div class="code-block-lang">diff</div><pre><code>' + lines + '</code></pre><button class="copy-btn" data-click="copyCode" data-r0="el">复制</button></div>';
+  return '<div class="code-block diff-block"><div class="code-block-lang">diff</div><pre><code>' + lines + '</code></pre><button class="copy-btn" data-click="copyCode" data-r0="el" data-busy-size="short">复制</button></div>';
 }
 function renderShellBlock(code) {
   var lines = code.split(_NL).map(function(line) {
@@ -765,11 +748,11 @@ function renderShellBlock(code) {
     if (/^\$\s/.test(line)) return '<span class="shell-cmd">' + e + '</span>';
     return e;
   }).join(_NL);
-  return '<div class="code-block shell-block"><div class="code-block-lang">shell</div><pre><code>' + lines + '</code></pre><button class="copy-btn" data-click="copyCode" data-r0="el">复制</button></div>';
+  return '<div class="code-block shell-block"><div class="code-block-lang">shell</div><pre><code>' + lines + '</code></pre><button class="copy-btn" data-click="copyCode" data-r0="el" data-busy-size="short">复制</button></div>';
 }
 function renderGenericCodeBlock(code, lang) {
   var langLabel = lang || 'code';
-  return '<div class="code-block"><div class="code-block-lang">' + esc(langLabel) + '</div><pre><code>' + esc(code) + '</code></pre><button class="copy-btn" data-click="copyCode" data-r0="el">复制</button></div>';
+  return '<div class="code-block"><div class="code-block-lang">' + esc(langLabel) + '</div><pre><code>' + esc(code) + '</code></pre><button class="copy-btn" data-click="copyCode" data-r0="el" data-busy-size="short">复制</button></div>';
 }
 function copyCode(btn) {
   var code = btn.previousElementSibling.querySelector('code');

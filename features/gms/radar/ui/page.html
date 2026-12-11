@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GMS更新雷达</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
-  <link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
-  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=167b1470836d">
-  <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
+  <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
+  <link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
+  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
+  <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
   <style>
     *{box-sizing:border-box}body{margin:0;background:var(--page-background);color:var(--text-primary);}
     main{min-width:0}h1{margin:0 0 6px}h2{margin:0 0 12px}p{margin:6px 0}.muted{color:var(--text-secondary)}
@@ -15,27 +15,28 @@
     .status{white-space:pre-wrap;color:var(--primary-light)}#message{min-height:24px;white-space:pre-wrap}#message[data-error=true],.error{color:var(--danger-color)}
     .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:left;border-bottom:1px solid var(--border-color)}.pagination{margin-top:var(--ui-spacing-md)}
     main label{display:grid;gap:var(--ui-spacing-xs)}main select{width:100%}small{color:var(--text-secondary)}
-    .radar-section{margin:var(--ui-spacing-md) 0;overflow:auto}.radar-subtitle{margin:18px 0 9px}.radar-section table{font-variant-numeric:tabular-nums}.radar-num{text-align:right}.radar-added{color:#4fd5a0!important;}.radar-modified{color:#ffc46e!important;}.radar-removed{color:#ff8796!important;}.radar-warning{color:#ffc46e!important;}.radar-description{white-space:normal;overflow-wrap:anywhere;min-width:220px;max-width:610px;line-height:1.6}.radar-evidence summary{color:var(--primary-light);cursor:pointer}.radar-evidence .diff{margin-top:6px}.radar-record-title{white-space:normal;overflow-wrap:anywhere}.radar-note{margin:10px 0;color:var(--text-secondary)}#email-preview-html{display:block;width:100%;height:620px;border:1px solid var(--border-color);border-radius:var(--ui-radius-control);background:white;margin:12px 0}
+    .radar-section{margin:var(--ui-spacing-md) 0;overflow:auto}.radar-subtitle{margin:18px 0 9px}.radar-section table{font-variant-numeric:tabular-nums}.radar-num{text-align:right}.radar-added{color:var(--success-color)!important;}.radar-modified{color:var(--warning-color)!important;}.radar-removed{color:var(--danger-color)!important;}.radar-warning{color:var(--warning-color)!important;}.radar-description{white-space:normal;overflow-wrap:anywhere;min-width:220px;max-width:610px;line-height:1.6}.radar-evidence summary{color:var(--primary-light);cursor:pointer}.radar-evidence .diff{margin-top:6px}.radar-record-title{white-space:normal;overflow-wrap:anywhere}.radar-note{margin:10px 0;color:var(--text-secondary)}#email-preview-html{display:block;width:100%;height:620px;border:1px solid var(--border-color);border-radius:var(--ui-radius-control);background:var(--text-on-accent);margin:12px 0}
     #counts thead th:not(:first-child, :last-child) { text-align: right; }
     details{border:1px solid var(--border-color);border-radius:var(--ui-radius-control);margin-top:8px;padding:10px}summary{cursor:pointer;overflow-wrap:anywhere}.diff{display:grid;grid-template-columns:1fr 1fr;gap:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--dark-bg);border-radius:var(--ui-radius-control);padding:12px;max-height:440px;overflow:auto}a{color:var(--primary-light)}[hidden]{display:none!important}
     @media(max-width:700px){.diff{grid-template-columns:1fr}.workspace-actions{overflow-x:auto}.workspace-actions button{flex:none}button,input,select{min-height:var(--ui-touch-target-height)}}
   </style>
   <!-- .modal/.modal-content/.modal-header 基础档位在 modal.css（shell 同源）；
        缺它时关闭弹框移除 .show 后元素仍按默认 display 可见。 -->
-  <link rel="stylesheet" href="/static/css/modal.css?v=5198d36d6b52">
-  <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=69395a4a9f1a">
-  <link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=ad791225362c">
-  <script src="/static/js/utils.js?v=21d0f4ebab7a" defer></script>
+  <link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
+  <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=84181d808b91">
+  <link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c">
+  <script src="/static/js/embedded-ui/resource-registry.js?v=956bdf6c55c1" defer></script>
+  <script src="/static/js/utils.js?v=c899c8346ef7" defer></script>
   <script src="/static/js/modal-lifecycle.js?v=661d0d988030" defer></script>
-  <script src="/static/js/embedded-ui/modal-controller.js?v=c8e02319321d" defer></script>
-  <script src="/static/js/update-radar-settings.js?v=3fb8e84eee3e" defer></script>
-  <script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
-  <script src="/gms-update-radar/page.js?v=20261203" defer></script>
-<script src="/static/js/dialog-frame.js?v=f1ae96eaf2ee" defer></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
-    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
+  <script src="/static/js/embedded-ui/modal-controller.js?v=a984388c9a04" defer></script>
+  <script src="/static/js/update-radar-settings.js?v=4f2f4d86c91e" defer></script>
+  <script src="/static/js/workspace-tabs.js?v=fe73bbc69f40" defer></script>
+  <script src="/gms-update-radar/page.js?v=20261207-shared-tabs" defer></script>
+<script src="/static/js/dialog-frame.js?v=75098fde466a" defer></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
+    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
 </head>
 <body class="ui-standalone-controls">
 <header class="workspace-header">
@@ -45,7 +46,7 @@
   <div class="workspace-actions">
     <button id="modify" class="ui-icon-button ui-icon-button--dense" type="button" disabled title="修改" aria-label="修改"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#edit"></use></svg></button>
     <button id="refresh" type="button" data-busy-size="short">刷新</button>
-    <button id="scan" class="primary" type="button" title="全量扫描当前选择的监听任务" disabled>立即全量扫描</button>
+    <button id="scan" class="primary" type="button" title="全量扫描当前选择的监听任务" disabled data-busy-size="long">立即全量扫描</button>
   </div>
 </header>
 <main class="ui-page-edge">

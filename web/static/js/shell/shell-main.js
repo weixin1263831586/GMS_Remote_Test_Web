@@ -11,9 +11,7 @@
             ) {
         console.error('[Boot] 核心脚本未加载完成，页面初始化中止');
         const bootBanner = document.createElement('div');
-        bootBanner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;'
-            + 'background:#b3261e;color:#fff;padding:10px 16px;font-size:var(--ui-type-size-card);'
-            + 'text-align:center;line-height:1.6;';
+        bootBanner.className = 'boot-error-banner';
         bootBanner.textContent = '页面核心脚本加载失败（网络错误），功能暂不可用。'
             + '请刷新重试；若反复出现，请关闭本站多余标签页并检查本机网络代理/端口占用后重启浏览器。';
         document.body.appendChild(bootBanner);
@@ -58,7 +56,7 @@
     });
 
     // Listen for embedded dashboard notifications from iframes
-    window.addEventListener('message', function(e) {
+    window.GmsResources.listen(window, 'message', function(e) {
         if (e.origin !== window.location.origin) return;
         if (e.data?.type === 'redmine-settings-saved') {
             const settingsFrame = document.getElementById('system-redmine-settings-frame');

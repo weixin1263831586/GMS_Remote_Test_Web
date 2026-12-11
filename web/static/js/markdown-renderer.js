@@ -318,7 +318,7 @@
         container.replaceChildren(createRoot(content, profile, options));
     }
 
-    document.addEventListener('click', async event => {
+    window.GmsResources.listen(document, 'click', async event => {
         const fold = event.target.closest?.('button[data-markdown-fold]');
         if (fold && fold.closest('.markdown-code-toolbar')) {
             const block = fold.closest('.markdown-code');
@@ -338,7 +338,7 @@
             await navigator.clipboard.writeText(code.textContent);
             button.textContent = '已复制';
         } catch (_) { button.textContent = '复制失败'; }
-        window.setTimeout(() => { if (button.isConnected) button.textContent = '复制'; }, 1500);
+        window.GmsResources.timeout(() => { if (button.isConnected) button.textContent = '复制'; }, 1500);
     });
 
     window.GmsMarkdown = Object.freeze({render, mount, fragment, serialize, safeHref, available: () => Boolean(getEngine())});

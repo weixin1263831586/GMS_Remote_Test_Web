@@ -2,7 +2,7 @@ from contextlib import AbstractContextManager
 from typing import Any
 
 from features.build.executor import BuildExecutionError
-from features.build.models import JOB_FAILED, JOB_QUEUED, JOB_RUNNING
+from features.build.models import JOB_CANCELLED, JOB_FAILED, JOB_QUEUED, JOB_RUNNING
 from features.build.repository import BuildStore
 from features.build.service import BuildService
 
@@ -31,6 +31,7 @@ def open_build_artifact(
 
 
 __all__ = [
+    "JOB_CANCELLED",
     "JOB_FAILED",
     "JOB_QUEUED",
     "JOB_RUNNING",

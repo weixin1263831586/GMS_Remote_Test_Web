@@ -20,8 +20,8 @@
                     <strong>代理服务</strong>
                     <div class="vpn-proxy-actions">
                         <button type="button" class="btn-xxs" data-click="refreshVpnProxyPanel" data-busy-size="plain">刷新状态</button>
-                        <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-start" disabled data-click="startVpnProxyService">启动代理</button>
-                        <button type="button" class="btn-xxs" id="vpn-proxy-stop" disabled data-click="stopVpnProxyService">停止代理</button>
+                        <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-start" disabled data-click="startVpnProxyService" data-busy-size="plain">启动代理</button>
+                        <button type="button" class="btn-xxs" id="vpn-proxy-stop" disabled data-click="stopVpnProxyService" data-busy-size="plain">停止代理</button>
                     </div>
                 </div>
                 <div class="vpn-proxy-status-grid">
@@ -30,15 +30,17 @@
                     <div class="vpn-proxy-stat"><span>统计服务</span><strong id="vpn-proxy-stats">检测中…</strong></div>
                     <div class="vpn-proxy-stat"><span>客户端安装服务</span><strong id="vpn-proxy-installer">检测中…</strong></div>
                 </div>
-                <p id="vpn-proxy-endpoint" class="vpn-proxy-hint"></p>
-                <p class="vpn-proxy-hint">启停需要管理员二次验证和服务器授权。停止代理后防火墙继续运行。</p>
+                <p class="vpn-proxy-hint"><span id="vpn-proxy-endpoint">代理地址：检测中…</span> ｜ 启停需管理员二次验证及服务器授权，停止代理后防火墙仍运行。</p>
             </section>
-            <section class="vpn-proxy-panel-section" aria-label="接入客户端">
-                <div class="vpn-proxy-panel-heading"><strong>当前接入客户端</strong><span class="vpn-proxy-hint" id="vpn-proxy-connected-note">等待统计服务…</span></div>
-                <div class="vpn-proxy-table-wrap"><table><thead><tr><th>客户端 IP</th><th>TCP 连接数</th><th>匹配网段</th><th>访问状态</th><th>操作</th></tr></thead><tbody id="vpn-proxy-connected"><tr><td colspan="5">检测中…</td></tr></tbody></table></div>
-                <div class="vpn-proxy-panel-heading"><strong>最近活跃客户端</strong><span class="vpn-proxy-hint" id="vpn-proxy-recent-note">默认统计最近 300 秒</span></div>
-                <div class="vpn-proxy-table-wrap"><table><thead><tr><th>客户端</th><th>请求数</th><th>流量</th><th>错误</th><th>最后活跃</th></tr></thead><tbody id="vpn-proxy-recent"><tr><td colspan="5">检测中…</td></tr></tbody></table></div>
-                <p id="vpn-proxy-allowlist" class="vpn-proxy-hint"></p>
+            <section class="vpn-proxy-panel-section" aria-label="客户端列表">
+                <div class="vpn-proxy-panel-heading"><strong>客户端列表</strong><span class="vpn-proxy-hint" id="vpn-proxy-client-note">等待统计服务…</span></div>
+                <div class="vpn-proxy-table-wrap"><table aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th>TCP 连接</th><th>匹配网段</th><th>访问状态</th><th>请求数</th><th>流量</th><th>错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="9">检测中…</td></tr></tbody></table></div>
+                <div class="vpn-proxy-allow-form input-with-btn">
+                    <label for="vpn-proxy-allow-input">新增授权</label>
+                    <input type="text" id="vpn-proxy-allow-input" placeholder="客户端 IP 或内网网段" autocomplete="off" />
+                    <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-allow-add" data-click="addVpnProxyClientNetwork" disabled>添加</button>
+                </div>
+                <p class="vpn-proxy-hint" id="vpn-proxy-allow-note">移除仅删除对应授权规则；共享网段单独成行。修改授权将重启防火墙和代理，短暂中断现有连接。</p>
             </section>
             <section class="vpn-proxy-panel-section vpn-proxy-install-section" aria-label="新客户端接入">
                 <div class="vpn-proxy-panel-heading"><strong>新客户端部署</strong><span class="vpn-proxy-hint">复制完整安装命令到目标设备运行</span></div>
@@ -47,13 +49,13 @@
                         <span class="vpn-proxy-install-glyph" aria-hidden="true">🐧</span>
                         <label for="vpn-proxy-linux-command">Ubuntu</label>
                         <input type="text" id="vpn-proxy-linux-command" readonly placeholder="安装服务不可用" title="单行完整部署命令" />
-                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyLinux">复制</button>
+                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyLinux" data-busy-size="short">复制</button>
                     </div>
                     <div class="vpn-proxy-install-row">
                         <span class="vpn-proxy-install-glyph" aria-hidden="true"><svg class="tech-brand-icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3 6.5 14.1 5v10H3zM16 4.7 29 3v12H16zM3 17h11.1v10L3 25.5zM16 17h13v12l-13-1.7z"/></svg></span>
                         <label for="vpn-proxy-windows-command">Windows</label>
                         <input type="text" id="vpn-proxy-windows-command" readonly placeholder="安装服务不可用" title="单行完整部署命令" />
-                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyWindows">复制</button>
+                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyWindows" data-busy-size="short">复制</button>
                     </div>
                 </div>
                 <p class="vpn-proxy-hint">安装命令会复制完整脚本；服务端尚未提供自动注册时，未授权设备不会自动获准使用代理。</p>
@@ -61,8 +63,7 @@
         </div>
         <div class="modal-buttons tech-dialog-actions">
             <span class="tech-footer-decoration" aria-hidden="true"></span>
-            <button type="button" class="btn-xxs" data-click="closeVpnProxyPanel">关闭</button>
-            <button type="button" class="btn-xxs" data-click="refreshVpnProxyPanel" data-busy-size="short">刷新</button>
+            <button type="button" class="btn-xxs" data-click="closeVpnProxyPanel" data-busy-size="short">关闭</button>
         </div>
     </div>
 </div>

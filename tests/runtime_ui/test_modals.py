@@ -7,6 +7,63 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeModalsTests(RuntimeUiHarness):
+
+    def test_vpn_proxy_unified_clients_and_exact_row_actions(self):
+        page = self.new_page()
+        posted = []
+        snapshot = {
+            "installed": True,
+            "services": {"proxy": "active", "firewall": "active", "stats": "active"},
+            "config": {"allowed_clients": ["172.16.14.66/32", "10.1.0.0/24", "172.16.14.129/32"]},
+            "clients": {"sources": {"connections": True, "access_log": True},
+                        "connected": [{"client": "172.16.14.66"}],
+                        "recent": [{"client": "172.16.14.66"}, {"client": "127.0.0.1"}]},
+            "client_access": {"available": True, "allowlist_available": True, "disabled": ["172.16.14.129"]},
+            "client_rows": [
+                {"client": "172.16.14.66", "kind": "ip", "networks": ["172.16.14.66/32"],
+                 "rule": "172.16.14.66/32", "connections": 21, "requests": 141, "bytes": 2048,
+                 "errors": 3, "access": "allowed", "can_toggle": True},
+                {"client": "127.0.0.1", "kind": "ip", "networks": [], "access": "local", "can_toggle": False},
+                {"client": "172.16.14.129", "kind": "ip", "networks": ["172.16.14.129/32"],
+                 "rule": "172.16.14.129/32", "access": "disabled", "can_toggle": True},
+                {"client": "10.1.0.0/24", "kind": "network", "networks": ["10.1.0.0/24"],
+                 "rule": "10.1.0.0/24", "access": "network", "can_toggle": False},
+            ],
+        }
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.route("**/api/tools/vpn-proxy/status", lambda route:
+                       route.fulfill(json={"success": True, "data": snapshot}))
+            def control(route):
+                posted.append(route.request.post_data_json)
+                route.fulfill(json={"success": True})
+            page.route("**/api/tools/vpn-proxy/client-control", control)
+            page.evaluate("openVpnProxyPanel()")
+            table = page.locator("#vpn-proxy-modal table")
+            expect(table).to_have_count(1)
+            rows = table.locator("tbody tr")
+            expect(rows).to_have_count(4)
+            row = rows.filter(has_text="172.16.14.66")
+            expect(row).to_contain_text("141")
+            expect(row.get_by_role("button", name="禁用", exact=True)).to_be_enabled()
+            expect(row.get_by_role("button", name="移除", exact=True)).to_be_enabled()
+            expect(rows.filter(has_text="127.0.0.1").get_by_role("button")).to_have_count(0)
+            expect(rows.filter(has_text="172.16.14.129").get_by_role("button", name="启用")).to_be_enabled()
+            subnet = rows.filter(has_text="10.1.0.0/24")
+            expect(subnet.get_by_role("button")).to_have_count(1)
+            page.evaluate("""async () => {
+                window.__vpnRow = document.querySelector('#vpn-proxy-clients tr');
+                await refreshVpnProxyPanel();
+            }""")
+            self.assertTrue(page.evaluate("window.__vpnRow === document.querySelector('#vpn-proxy-clients tr')"))
+            row.get_by_role("button", name="移除", exact=True).click()
+            page.locator("#confirm-ok-btn").click()
+            page.wait_for_function("!vpnProxyBusy")
+            self.assertEqual(posted, [{"client": "172.16.14.66/32", "action": "allow-remove"}])
+        finally:
+            page.close()
+
     def test_one_hundred_confirm_dialog_cycles_release_stack_and_callbacks(self):
         page = self.new_page()
         try:
@@ -904,7 +961,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
             ):
                 self.assertEqual(report[key], value, report)
             self.assertEqual(report["brands"], 4)
-            self.assertEqual(report["backdropColor"], "rgba(18, 18, 24, 0.4)")
+            self.assertEqual(report["backdropColor"], "rgba(0, 0, 0, 0.55)")
             self.assertIn("blur(3px)", report["backdropBlur"])
         finally:
             page.close()
@@ -1285,10 +1342,11 @@ class RuntimeModalsTests(RuntimeUiHarness):
                           const bounds = container.getBoundingClientRect();
                           const isVisible = node => {
                             const style = getComputedStyle(node);
+                            const rect = node.getBoundingClientRect();
                             return style.display !== 'none'
                               && style.visibility !== 'hidden'
                               && !node.closest('[aria-hidden="true"]')
-                              && node.getClientRects().length > 0;
+                              && rect.width > 0 && rect.height > 0;
                           };
                           const hasHorizontalContainer = node => {
                             for (let parent = node.parentElement;

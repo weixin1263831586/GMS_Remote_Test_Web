@@ -17,7 +17,7 @@ var analysisTimelineState = {
 
 function stopAnalysisTimelinePolling() {
   var state = analysisTimelineState;
-  clearTimeout(state.timer);
+  state.timer?.();
   if (state.controller) { try { state.controller.abort(); } catch (_) {} }
   state.requestToken += 1;
   if (state.sessionController) { try { state.sessionController.abort(); } catch (_) {} }
@@ -34,7 +34,7 @@ function haltAnalysisTimelineLoop() {
   // 终态收尾：只停调度与在途请求，保留 run/事件快照，供「报告 ↔ 执行
   // 过程」原地切换；下一次 showAnalysisTimelineModal 会整体重置。
   var state = analysisTimelineState;
-  clearTimeout(state.timer);
+  state.timer?.();
   if (state.controller) { try { state.controller.abort(); } catch (_) {} }
   state.timer = null; state.controller = null;
   state.terminal = true;
@@ -256,7 +256,8 @@ function analysisTimelineEnsureToggleButton() {
     toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'ka-btn';
-    toggle.setAttribute('data-analysis-timeline-toggle', '1');
+    toggle.dataset.busySize = 'plain';
+        toggle.setAttribute('data-analysis-timeline-toggle', '1');
     var close = footer.querySelector('[data-analysis-timeline-close]');
     if (close) footer.insertBefore(toggle, close); else footer.appendChild(toggle);
   }
@@ -349,8 +350,8 @@ function showAnalysisTimelineModal(runId, issueId, options) {
     + renderAnalysisTimelineBody() + '</div></div>'
     + '<div class="modal-buttons daily-brief-modal-footer"><div class="analysis-timeline-meta" id="' + modalId + '-meta">'
     + analysisTimelineMetaHtml(state.history ? '' : 'pending') + '</div>'
-    + (state.history ? '' : '<button class="ka-btn" data-analysis-timeline-stop data-a0="' + esc(state.runId) + '">停止分析</button>')
-    + '<button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '" data-analysis-timeline-close>关闭</button></div></div>';
+    + (state.history ? '' : '<button class="ka-btn" data-busy-size="plain" data-analysis-timeline-stop data-a0="' + esc(state.runId) + '">停止分析</button>')
+    + '<button class="secondary" data-busy-size="short" data-click="removeDynamicModal" data-a0="' + modalId + '" data-analysis-timeline-close>关闭</button></div></div>';
   showDailyBriefAnalysisModal(modal);
   if (state.history) loadAnalysisTimelineHistory(); else pollAnalysisTimeline();
 }
@@ -434,16 +435,16 @@ async function pollAnalysisTimeline() {
   if (token !== state.requestToken || state.modalId !== modalId
       || state.runId !== runId || state.issueId !== issueId) return;
   var interval = document.hidden ? 12000 : 2500;
-  analysisTimelineState.timer = setTimeout(pollAnalysisTimeline, interval);
+  analysisTimelineState.timer = window.GmsResources.timeout(pollAnalysisTimeline, interval);
 }
 
 function analysisTimelineFinalBody(issue, run) {
   var banner = '';
   var status = String((issue || {}).status || run.status || '');
   if (status === 'failed') {
-    banner = '<div style="color:var(--bad,#ef4444)"><b>分析失败'
+    banner = '<div class="tech-danger-message"><b>分析失败'
       + (issue.error_type ? '（' + esc(issue.error_type) + '）' : '') + '</b>'
-      + '<div style="white-space:pre-wrap;margin-top:4px">' + esc(issue.error || run.error || '未知错误') + '</div></div>';
+      + '<div>' + esc(issue.error || run.error || '未知错误') + '</div></div>';
   } else if (status === 'cancelled' || run.status === 'cancelled') {
     banner = '<div class="daily-brief-warning">分析已停止。已完成的结果会保留，可稍后重新分析。</div>';
   }
@@ -533,7 +534,7 @@ async function stopAnalysisTimelineRun(runId, button) {
   }
 }
 
-document.addEventListener('click', function (event) {
+window.GmsResources.listen(document, 'click', function (event) {
   var stop = event.target.closest('[data-analysis-timeline-stop]');
   if (stop) stopAnalysisTimelineRun(stop.dataset.a0, stop);
   // 报告 ↔ 执行过程单按钮切换：点按钮即去另一个视图，按钮自身不移动。

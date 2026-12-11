@@ -29,10 +29,22 @@ import logging
 import os
 import re
 import time
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from foundation.command_result import CommandResult
 from foundation.networking import parse_host_address, split_host_port
+from foundation.remote_execution import (
+    begin_remote_execution,
+    observe_remote_execution,
+    public_remote_execution,
+    reconcile_remote_execution,
+    remote_confirmation,
+)
 from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
+from foundation.ssh_pool import close_ssh
+from foundation.tasks import run_owned_thread
 
 from . import runtime
 
@@ -83,10 +95,14 @@ class SourceFlashError(RuntimeError):
     """
 
     def __init__(self, message: str, *, status_code: int = 502,
-                 stage: str = "") -> None:
+                 stage: str = "", retain_device_lock: bool = False,
+                 execution_id: str = "", remote_confirmation: str = "") -> None:
         super().__init__(message)
         self.status_code = status_code
         self.stage = stage
+        self.retain_device_lock = retain_device_lock
+        self.execution_id = execution_id
+        self.remote_confirmation = remote_confirmation
 
 
 @dataclass
@@ -98,6 +114,8 @@ class SourceFlashReport:
     log_tail: str = ""
     error: str = ""
     elapsed_seconds: float = 0.0
+    execution_id: str = ""
+    remote_confirmation: str = ""
 
 
 def open_windows_ssh(device_host: str):
@@ -176,8 +194,12 @@ def enqueue_task(ssh, queue_dir: str, task_id: str, firmware: str,
         # 任务必须携带目标设备：Agent 端用 adb -s <device> reboot loader，
         # 多设备在线时才能烧对目标。
         task_spec = {"firmware": firmware, "device": device}
-        with sftp.open(f"{queue_dir}\\{task_id}.json", "w") as f:
+        target = f"{queue_dir}\\{task_id}.json"
+        temporary = target + ".tmp"
+        # The Agent scans only .json; never expose a partially written job.
+        with sftp.open(temporary, "w") as f:
             f.write(json.dumps(task_spec, ensure_ascii=False))
+        sftp.rename(temporary, target)
     finally:
         sftp.close()
 
@@ -204,6 +226,7 @@ def wait_result(ssh, queue_dir: str, task_id: str, keepalive=None) -> dict:
     raise SourceFlashError(
         f"Source Agent 烧写超时（{RESULT_TIMEOUT_SECONDS}s）",
         stage="FLASHING",
+        retain_device_lock=True,
     )
 
 
@@ -214,7 +237,13 @@ def _sync_flash_flow(
     firmware_path: str,
     loop: asyncio.AbstractEventLoop,
     on_log,
+    authorize: Callable[[], None],
     keepalive=None,
+    claim_id: str = "",
+    claim_generation: int | None = None,
+    task_id: str = "",
+    task_generation: int | None = None,
+    source_id: str = "",
 ) -> SourceFlashReport:
     started = time.time()
 
@@ -229,41 +258,86 @@ def _sync_flash_flow(
 
     ssh = open_windows_ssh(device_host)
     try:
-        task_id = f"flash-{device}-{int(time.time())}"
-        remote_dir = f"{WINDOWS_FIRMWARE_DIR}\\{task_id}"
+        generated_task_id = f"flash-{device}-{uuid.uuid4().hex}"
+        remote_dir = f"{WINDOWS_FIRMWARE_DIR}\\{generated_task_id}"
         remote_firmware = f"{remote_dir}\\{os.path.basename(firmware_path)}"
         queue_dir = windows_queue_dir(device_host)
 
         log(f"上传固件到 Windows 源主机: {remote_firmware}")
         sftp_upload(ssh, firmware_path, remote_firmware, remote_dir)
 
-        log(f"投递烧写任务 {task_id} 到 Source Agent（目标设备 {device}）")
-        enqueue_task(ssh, queue_dir, task_id, remote_firmware, device=device)
-
-        result = wait_result(ssh, queue_dir, task_id, keepalive=keepalive)
+        log(f"投递烧写任务 {generated_task_id} 到 Source Agent（目标设备 {device}）")
+        # Upload may take longer than a lease: authorize at the actual queue boundary.
+        authorize()
+        burn_execution = begin_remote_execution(
+            "source_flash",
+            claim_id=claim_id,
+            claim_generation=claim_generation,
+            task_id=task_id or generated_task_id,
+            task_generation=task_generation,
+            source_id=source_id,
+        )
+        try:
+            enqueue_task(ssh, queue_dir, generated_task_id, remote_firmware, device=device)
+            result = wait_result(ssh, queue_dir, generated_task_id, keepalive=keepalive)
+        except Exception as exc:
+            burn_execution = reconcile_remote_execution(burn_execution)
+            exec_fields = public_remote_execution(burn_execution)
+            # Once publication is attempted, even an SSH failure can mean
+            # the Agent has accepted the job. Never infer a remote stop.
+            raise SourceFlashError(
+                "Source Agent execution outcome is unconfirmed",
+                stage="FLASHING",
+                retain_device_lock=True,
+                execution_id=str(exec_fields["execution_id"]),
+                remote_confirmation=str(exec_fields["remote_confirmation"]),
+            ) from exc
+        if not isinstance(result, dict) or result.get("status") not in {"SUCCESS", "FAILED", "TIMEOUT"}:
+            burn_execution = reconcile_remote_execution(burn_execution)
+            exec_fields = public_remote_execution(burn_execution)
+            raise SourceFlashError(
+                "Source Agent returned no valid terminal result",
+                stage="FLASHING",
+                retain_device_lock=True,
+                execution_id=str(exec_fields["execution_id"]),
+                remote_confirmation=str(exec_fields["remote_confirmation"]),
+            )
+        agent_status = str(result.get("status") or "")
+        if agent_status == "TIMEOUT":
+            burn_execution = observe_remote_execution(
+                burn_execution,
+                CommandResult(code=-1, timed_out=True, remote_exit_confirmed=False),
+            )
+        else:
+            burn_execution = observe_remote_execution(
+                burn_execution,
+                CommandResult(code=0 if agent_status == "SUCCESS" else 1, remote_exit_confirmed=True),
+            )
+        conf_state = remote_confirmation(burn_execution)
         report = SourceFlashReport(
             device=device,
-            success=result.get("status") == "SUCCESS",
-            stage="SUCCEEDED" if result.get("status") == "SUCCESS"
-            else "FLASHING",
-            status=result.get("status", ""),
+            success=agent_status == "SUCCESS",
+            stage="SUCCEEDED" if agent_status == "SUCCESS" else "FLASHING",
+            status=agent_status,
             log_tail=result.get("log_tail", "")[-1500:],
             error=result.get("error", ""),
             elapsed_seconds=time.time() - started,
+            execution_id=burn_execution.execution_id,
+            remote_confirmation=conf_state,
         )
         if not report.success:
             raise SourceFlashError(
                 f"Source Agent 烧写失败（{report.status}）: "
                 f"{report.error or report.log_tail[-300:]}",
                 stage="FLASHING",
+                retain_device_lock=conf_state == "unconfirmed" or bool(report.error),
+                execution_id=burn_execution.execution_id,
+                remote_confirmation=conf_state,
             )
         log("源端烧写完成，等待 Controller 重新导出 USB/IP")
         return report
     finally:
-        try:
-            ssh.close()
-        except Exception:
-            pass
+        close_ssh(ssh)
 
 
 async def run_source_flash(
@@ -271,8 +345,14 @@ async def run_source_flash(
     device: str,
     device_host: str,
     firmware_path: str,
+    authorize: Callable[[], None],
     on_log=None,
     keepalive=None,
+    claim_id: str = "",
+    claim_generation: int | None = None,
+    task_id: str = "",
+    task_generation: int | None = None,
+    source_id: str = "",
 ) -> SourceFlashReport:
     """Dispatch a complete-firmware flash to the Windows source agent.
 
@@ -284,12 +364,18 @@ async def run_source_flash(
     result polling loop so callers can refresh long-held locks.
     """
     loop = asyncio.get_running_loop()
-    return await asyncio.to_thread(
+    return await run_owned_thread(
         _sync_flash_flow,
         device=device,
         device_host=device_host,
         firmware_path=firmware_path,
         loop=loop,
         on_log=on_log,
+        authorize=authorize,
         keepalive=keepalive,
+        claim_id=claim_id,
+        claim_generation=claim_generation,
+        task_id=task_id,
+        task_generation=task_generation,
+        source_id=source_id,
     )

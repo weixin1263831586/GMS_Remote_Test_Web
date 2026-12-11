@@ -10,14 +10,40 @@ from datetime import timedelta
 from typing import Any, TypedDict
 
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
+from foundation.error_model import ApiError
 from foundation.log_setup import request_correlation
-from foundation.task_lifecycle import is_terminal
+from foundation.task_mirror import stage_task_mirror
 from foundation.timestamps import utc_iso, utc_now
 
-from ..state_machine import InvalidJobTransitionError
+from ..device_operations.execution import release_current_operation_claim
+from ..state_machine import (
+    DEVICE_COMMAND,
+    HOST_COMMANDS,
+    WORKER_HOST_COMMAND,
+    InvalidJobTransitionError,
+    command_ack_applies,
+    command_owner_id,
+    require_command_transition,
+)
 
 
 logger = logging.getLogger(__name__)
+
+
+def _stop_exit_confirmed(result: Any) -> bool:
+    """A stop receipt confirms exit only when the process result says so."""
+    if not isinstance(result, dict):
+        return False
+    if result.get("remote_confirmation") == "unconfirmed" or result.get("remote_exit_confirmed") is False:
+        return False
+    if result.get("stop_confirmed") is False:
+        return False
+    return (
+        result.get("remote_confirmation") == "stop_confirmed"
+        or result.get("stop_confirmed") is True
+        or result.get("remote_exit_confirmed") is True
+        or result.get("exit_code") is not None
+    )
 
 # A legal durable-local AOA/device operation finishes well inside the AOA
 # budget (sequence ≤ MAX_TOTAL_RUNTIME_MS + wait_adb). A local row still
@@ -48,6 +74,70 @@ class ClusterCommandRepositoryMixin:
                    WHERE worker_id=? AND operation_id=?""",
                 (worker_id, operation_id),
             ).fetchone())
+
+    def command_owner(self, command_id: str) -> str:
+        """Resource owner of one command, for its shared task record."""
+        with self.connect() as conn:
+            owner_id, _actor_id = self._command_identity_conn(conn, command_id)
+            return owner_id
+
+    def _command_identity_conn(self, conn, command_id: str) -> tuple[str, str]:
+        row = conn.execute(
+            """SELECT c.payload_json, c.job_id, c.actor_id, j.owner_id AS job_owner
+               FROM cluster_commands c LEFT JOIN cluster_jobs j ON j.id=c.job_id
+               WHERE c.id=?""",
+            (command_id,),
+        ).fetchone()
+        if row is None:
+            return "", ""
+        return self._command_identity(row)
+
+    def _stage_command_status_conn(self, conn, command_id: str, status: str) -> None:
+        """Journal the command state while its domain transaction is still open.
+
+        Creation already refuses a command that names no identity, so this reads
+        the persisted row and projects it under the contract that row belongs to.
+        A Worker host command carries no account identity and is projected as a
+        deployment task instead.
+        """
+        row = conn.execute(
+            """SELECT c.payload_json, c.job_id, c.actor_id, c.command_type,
+                      j.owner_id AS job_owner
+               FROM cluster_commands c LEFT JOIN cluster_jobs j ON j.id=c.job_id
+               WHERE c.id=?""",
+            (command_id,),
+        ).fetchone()
+        if row is None:
+            return
+        owner_id, actor_id = self._command_identity(row)
+        if owner_id or actor_id:
+            # Creation refused every incomplete identity, so a half-identified
+            # row can only pre-date that rule. Projecting it would invent the
+            # missing half; refusing keeps the corrupt row visible and rolls the
+            # status change back for an operator to clean up.
+            stage_task_mirror(
+                conn, DEVICE_COMMAND.kind, command_id,
+                owner_id=owner_id, actor_id=actor_id, status=status,
+            )
+            return
+        if row["command_type"] in HOST_COMMANDS and not row["job_id"]:
+            stage_task_mirror(
+                conn, WORKER_HOST_COMMAND.kind, command_id,
+                owner_id="", actor_id="", status=status,
+            )
+
+    @staticmethod
+    def _command_identity(row) -> tuple[str, str]:
+        """Owner and acting principal of one persisted command row."""
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except (TypeError, ValueError):
+            payload = {}
+        # Match command API authorization: a job-linked command belongs only
+        # to its owning job, even if its payload claims a different account.
+        owner_id = (str(row["job_owner"] or "").strip() if row["job_id"]
+                    else command_owner_id(payload))
+        return owner_id, str(row["actor_id"] or "").strip()
 
     def prune_terminal_command_events(
         self, retention_hours: int = 24, limit: int = 500
@@ -123,6 +213,7 @@ class ClusterCommandRepositoryMixin:
             "worker_id": job["assigned_worker_id"],
             "command_type": "start_test",
             "job_id": job["id"],
+            "actor_id": job["actor_id"],
             "attempt_id": job["current_attempt_id"],
             "operation_id": f"{job['current_attempt_id']}:start_test",
             "payload": {
@@ -156,6 +247,7 @@ class ClusterCommandRepositoryMixin:
         """
         now = utc_iso()
         error = f"dispatch command failed: {exc}"
+        release_tokens: list[tuple[str, str, int]] = []
         try:
             with self._lock, self.connect() as conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -190,12 +282,21 @@ class ClusterCommandRepositoryMixin:
                     "UPDATE cluster_job_attempts SET status='failed',finished_at=?,error=? WHERE id=?",
                     (now, error, job["current_attempt_id"]),
                 )
+                require_command_transition("queued", "cancelled")
+                cancelled_ids = [row[0] for row in conn.execute(
+                    """SELECT id FROM cluster_commands
+                       WHERE job_id=? AND attempt_id=? AND command_type='start_test'
+                       AND status='queued' AND delivered_at='' AND acknowledged_at=''""",
+                    (job_id, job["current_attempt_id"]),
+                )]
                 conn.execute(
                     """UPDATE cluster_commands SET status='cancelled',error=?,updated_at=?
                        WHERE job_id=? AND attempt_id=? AND command_type='start_test'
                        AND status='queued' AND delivered_at='' AND acknowledged_at=''""",
                     (error, now, job_id, job["current_attempt_id"]),
                 )
+                for command_id in cancelled_ids:
+                    self._stage_command_status_conn(conn, command_id, "cancelled")
                 leases = conn.execute(
                     "SELECT device_id FROM device_leases WHERE job_id=? AND status='active'", (job_id,),
                 ).fetchall()
@@ -207,16 +308,25 @@ class ClusterCommandRepositoryMixin:
                     "UPDATE cluster_worker_devices SET state='available',updated_at=? WHERE id=? AND state='allocated'",
                     [(now, lease["device_id"]) for lease in leases],
                 )
+                release_tokens = [
+                    (str(item.get("device_key") or ""), str(item.get("id") or ""), int(item["generation"]))
+                    for item in self.claims.list_by_source(f"job:{job_id}")
+                    if item.get("device_key") and item.get("id") and item.get("generation") is not None
+                ]
         except Exception:
             logger.warning(
                 "failed to transition job %s to failed after dispatch error", job_id,
                 exc_info=True,
             )
             return False
-        try:
-            self.claims.release(f"job:{job_id}", status="failed")
-        except Exception:
-            logger.warning("failed to release claim for job %s", job_id, exc_info=True)
+        self.flush_task_status_events()
+        if release_tokens:
+            try:
+                self.claims.release_source_if_current(
+                    f"job:{job_id}", release_tokens, status="failed",
+                )
+            except Exception:
+                logger.warning("failed to release claim for job %s", job_id, exc_info=True)
         from foundation.events import EVENT_JOB_TRANSITION, event_bus
 
         if job["owner_id"]:
@@ -225,6 +335,33 @@ class ClusterCommandRepositoryMixin:
                 "_target_client_id": job["owner_id"],
             })
         return True
+
+    @staticmethod
+    def _require_command_identity(
+        *, command_type: str, job, actor_id: str, payload: dict[str, Any],
+    ) -> None:
+        """Refuse a command whose audit identity is incomplete.
+
+        A job-linked command inherits the job's identity: the job owns the work
+        and recorded who started it. Every other device command must name the
+        resource owner and the acting principal itself. Worker host commands act
+        on the Worker, so they carry no account identity at all.
+        """
+        owner_id = command_owner_id(payload, job["owner_id"] if job else "")
+        if job is not None:
+            if not (owner_id and actor_id):
+                raise ApiError.forbidden("任务缺少发起人身份，无法创建关联命令")
+            return
+        if owner_id and actor_id:
+            return
+        if owner_id or actor_id:
+            # Half an identity is an audit gap in either direction: an Owner
+            # without an Actor would become an owner-owned task, and an Actor
+            # without an Owner has no resource to attribute the work to.
+            raise ApiError.forbidden(f"{command_type} 的资源归属与发起人必须同时提供")
+        if command_type in HOST_COMMANDS:
+            return
+        raise ApiError.forbidden(f"{command_type} 缺少资源归属或发起人身份")
 
     def create_command(self, data: dict[str, Any], *, attach_to_job: bool = False) -> dict[str, Any]:
         now = utc_iso()
@@ -260,12 +397,28 @@ class ClusterCommandRepositoryMixin:
                     (data["worker_id"], playback_id),
                 ).fetchone()
                 if bound:
-                    from foundation.error_model import ApiError
-
                     raise ApiError.conflict("playback control handle is already bound to an operation")
             job = conn.execute(
-                "SELECT trace_id FROM cluster_jobs WHERE id=?", (job_id,)
+                "SELECT trace_id,actor_id,owner_id FROM cluster_jobs WHERE id=?", (job_id,)
             ).fetchone() if job_id else None
+            payload = data.get("payload") or {}
+            # Implicitly inheriting job actor identity is restricted to
+            # lifecycle-derived job dispatches (attach_to_job=True). Direct
+            # callers targeting a job must carry an explicit acting principal.
+            actor_id = str(
+                data.get("actor_id")
+                or (
+                    job["actor_id"]
+                    if (job is not None and (attach_to_job or data.get("inherit_job_identity")))
+                    else ""
+                )
+            ).strip()
+            self._require_command_identity(
+                command_type=data["command_type"],
+                job=job,
+                actor_id=actor_id,
+                payload=payload,
+            )
             correlation = request_correlation.get()
             trace_id = str(
                 data.get("trace_id")
@@ -277,14 +430,15 @@ class ClusterCommandRepositoryMixin:
             conn.execute("""
                 INSERT INTO cluster_commands
                     (id,worker_id,command_type,job_id,attempt_id,dispatch_token,
-                     payload_json,operation_id,trace_id,status,result_json,error,created_at,
+                     payload_json,operation_id,trace_id,actor_id,status,result_json,error,created_at,
                      delivered_at,acknowledged_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,'{}','',?,'','',?)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,'{}','',?,'','',?)
             """, (
                 command_id, data["worker_id"], data["command_type"], job_id,
                 attempt_id, token,
                 json.dumps(data.get("payload", {}), separators=(",", ":")),
-                operation_id, trace_id, data.get("initial_status", "queued"), now, now,
+                operation_id, trace_id, actor_id,
+                data.get("initial_status", "queued"), now, now,
             ))
             self._append_timeline_conn(
                 conn,
@@ -305,13 +459,13 @@ class ClusterCommandRepositoryMixin:
                     "SELECT * FROM cluster_commands WHERE id=?", (command_id,),
                 ).fetchone()) or {}
                 self._attach_command_to_job_conn(conn, job_id, command, newly_created=True)
+            self._stage_command_status_conn(conn, command_id, data.get("initial_status", "queued"))
+        self.flush_task_status_events()
         return self.get_command(command_id) or {}
 
     def enqueue_aoa_debug_command(
         self, command_id: str, owner_id: str, request_id: str, text: str,
     ) -> int:
-        from foundation.error_model import ApiError
-
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM cluster_commands WHERE id=?", (command_id,)).fetchone()
@@ -377,6 +531,8 @@ class ClusterCommandRepositoryMixin:
                 action = "cancel"
             revision = int(payload.get("aoa_control_revision") or 0) + 1
             payload.update(aoa_control_action=action, aoa_control_revision=revision)
+            if action == "cancel":
+                payload["stop_requested"] = True
             conn.execute("UPDATE cluster_commands SET payload_json=?,updated_at=? WHERE id=?",
                          (json.dumps(payload, separators=(",", ":")), utc_iso(), row["id"]))
             command = self._decode(row)
@@ -424,6 +580,7 @@ class ClusterCommandRepositoryMixin:
                     "local device_action interrupted by a Controller restart; "
                     "fencing claim released, replay the operation if needed"
                 )
+                require_command_transition(row["status"], "failed")
                 claimed = conn.execute(
                     """UPDATE cluster_commands SET status='failed',error=?,
                        updated_at=? WHERE id=? AND status IN ('accepted','running')""",
@@ -433,14 +590,20 @@ class ClusterCommandRepositoryMixin:
                     # 另一进程（Web/Worker/CLI watchdog 同库并发）已处置：
                     # 不重复记账、不重复释放 claim，避免重复告警与失真返回。
                     continue
+                self._stage_command_status_conn(conn, row["id"], "failed")
                 failed.append({
                     "command_id": row["id"],
-                    "claim_source_id": str(payload.get("claim_source_id") or ""),
+                    "owner_id": command_owner_id(payload),
+                    "payload": payload,
                     "operation_id": str(row["operation_id"] or ""),
                 })
+        if failed:
+            self.flush_task_status_events()
+        from ..device_operations.execution import release_current_operation_claim
+
         for item in failed:
-            if item["claim_source_id"]:
-                self.claims.release(item["claim_source_id"], status="failed")
+            if item["payload"].get("claim_source_id"):
+                release_current_operation_claim(self, item["payload"], status="failed")
             logger.warning(
                 "failed stale local device_action %s (operation %s)",
                 item["command_id"], item["operation_id"],
@@ -448,24 +611,40 @@ class ClusterCommandRepositoryMixin:
         return failed
 
     def start_local_command(self, command_id: str) -> bool:
+        require_command_transition("accepted", "running")
         with self._lock, self.connect() as conn:
-            return conn.execute(
+            changed = conn.execute(
                 "UPDATE cluster_commands SET status='running',updated_at=? WHERE id=? AND status='accepted'",
                 (utc_iso(), command_id),
             ).rowcount == 1
+            if changed:
+                self._stage_command_status_conn(conn, command_id, "running")
+        if changed:
+            self.flush_task_status_events()
+        return changed
 
     def append_command_events(
-        self, worker_id: str, command_id: str, events: list[dict[str, Any]]
+        self, worker_id: str, command_id: str, events: list[dict[str, Any]], *,
+        expected_generation: int | None = None,
     ) -> int:
         """Worker 命令过程日志（实时日志通道）。
 
         与 job events 平行：烧写/device_action 等长命令把 fastboot/
         upgrade_tool 逐行输出上报到这里；sequence 由 Worker 维护，
-        UNIQUE(command_id, sequence) 幂等去重。
+        UNIQUE(command_id, sequence) 幂等去重。调用方给出连接世代时，
+        旧会话不能在重新注册之后继续写入。省略世代的本机进度上报保持原行为。
         """
         inserted = 0
         now = utc_iso()
-        with self.connect() as conn:
+        with self._lock, self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if (
+                expected_generation is not None
+                and not self._connection_generation_matches(
+                    conn, worker_id, expected_generation,
+                )
+            ):
+                return 0
             owner = conn.execute(
                 "SELECT worker_id FROM cluster_commands WHERE id=?", (command_id,)
             ).fetchone()
@@ -509,31 +688,49 @@ class ClusterCommandRepositoryMixin:
         return result
 
     def poll_commands(
-        self, worker_id: str, limit: int = 5, redelivery_seconds: int = 120
+        self, worker_id: str, limit: int = 5, redelivery_seconds: int = 120, *,
+        expected_generation: int | None = None,
     ) -> list[dict[str, Any]]:
         now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if (
+                expected_generation is not None
+                and not self._connection_generation_matches(conn, worker_id, expected_generation)
+            ):
+                return []
+            require_command_transition("delivered", "queued")
+            stale_ids = [row[0] for row in conn.execute(
+                """SELECT id FROM cluster_commands
+                   WHERE worker_id=? AND status='delivered'
+                     AND datetime(delivered_at) <= datetime('now', ?)""",
+                (worker_id, f"-{max(1, redelivery_seconds)} seconds"),
+            )]
             conn.execute(
                 """UPDATE cluster_commands SET status='queued',updated_at=?
                    WHERE worker_id=? AND status='delivered'
                      AND datetime(delivered_at) <= datetime('now', ?)""",
                 (now, worker_id, f"-{max(1, redelivery_seconds)} seconds"),
             )
+            for command_id in stale_ids:
+                self._stage_command_status_conn(conn, command_id, "queued")
             rows = conn.execute(
-                """SELECT * FROM cluster_commands
-                   WHERE worker_id=? AND status='queued'
-                   ORDER BY created_at LIMIT ?""",
+                """SELECT c.*, j.owner_id AS job_owner FROM cluster_commands c
+                   LEFT JOIN cluster_jobs j ON j.id=c.job_id
+                   WHERE c.worker_id=? AND c.status='queued'
+                   ORDER BY c.created_at LIMIT ?""",
                 (worker_id, limit),
             ).fetchall()
             ids = [row["id"] for row in rows]
             if ids:
+                require_command_transition("queued", "delivered")
                 conn.executemany(
                     """UPDATE cluster_commands SET status='delivered',
                        delivered_at=?,updated_at=? WHERE id=?""",
                     [(now, now, item) for item in ids],
                 )
                 for row in rows:
+                    self._stage_command_status_conn(conn, row["id"], "delivered")
                     self._append_timeline_conn(
                         conn,
                         job_id=row["job_id"],
@@ -548,29 +745,34 @@ class ClusterCommandRepositoryMixin:
                         message=f"Delivered Worker command {row['command_type']}",
                         payload={"command_id": row["id"]},
                     )
-            return [self._decode(row) or {} for row in rows]
+            commands = [self._decode(row) or {} for row in rows]
+        if stale_ids or commands:
+            self.flush_task_status_events()
+        return commands
 
     def ack_command(
-        self, worker_id: str, command_id: str, data: dict[str, Any]
+        self, worker_id: str, command_id: str, data: dict[str, Any], *,
+        expected_generation: int | None = None,
     ) -> dict[str, Any] | None:
         now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = conn.execute(
-                "SELECT * FROM cluster_commands WHERE id=? AND worker_id=?",
+                """SELECT c.*, j.owner_id AS job_owner FROM cluster_commands c
+                   LEFT JOIN cluster_jobs j ON j.id=c.job_id
+                   WHERE c.id=? AND c.worker_id=?""",
                 (command_id, worker_id),
             ).fetchone()
             if current is None:
                 return None
+            if (
+                expected_generation is not None
+                and not self._connection_generation_matches(conn, worker_id, expected_generation)
+            ):
+                return self._decode(current)
             current_status = current["status"]
             incoming_status = data["status"]
-            terminal_status = is_terminal("device_command", current_status)
-            progress_rank = {"queued": 0, "delivered": 1, "accepted": 2, "running": 3}
-            if (
-                terminal_status
-                or progress_rank.get(incoming_status, 4)
-                < progress_rank.get(current_status, 0)
-            ):
+            if not command_ack_applies(current_status, incoming_status):
                 return self._decode(current)
             conn.execute("""
                 UPDATE cluster_commands SET status=?,result_json=?,error=?,
@@ -595,7 +797,20 @@ class ClusterCommandRepositoryMixin:
                 message=f"Worker command {current['command_type']} is {incoming_status}",
                 payload={"command_id": command_id, "error": data.get("error", "")},
             )
+            self._stage_command_status_conn(conn, command_id, incoming_status)
+        self.flush_task_status_events()
         return self.get_command(command_id)
+
+    @staticmethod
+    def _connection_generation_matches(
+        conn: sqlite3.Connection, worker_id: str, generation: int,
+    ) -> bool:
+        """The ack or poll generation must still be the worker's current session."""
+        row = conn.execute(
+            "SELECT connection_generation FROM cluster_workers WHERE id=?",
+            (worker_id,),
+        ).fetchone()
+        return row is not None and int(row["connection_generation"] or 0) == int(generation)
 
     def claim_terminal_notification(self, command_id: str) -> bool:
         """Atomically reserve the one terminal notification for a command."""
@@ -675,14 +890,41 @@ class ClusterCommandRepositoryMixin:
         result = command.get("result", {})
         job_status = "running" if status == "running" else status
         if command.get("command_type") == "stop_test":
-            # A failed stop says nothing about whether the job has exited.
-            # Keep the lease until the Worker confirms a terminal job state.
+            # A failed stop, or a terminal status without an observed exit,
+            # says nothing about whether the process has left. Keep the lease.
             job_status = result.get("status")
-            if status != "completed" or job_status not in {"cancelled", "completed", "failed"}:
+            exit_confirmed = _stop_exit_confirmed(result)
+            exec_id = str((command.get("payload") or {}).get("remote_execution_id") or "")
+            if exec_id:
+                from foundation.command_result import CommandResult
+                from foundation.remote_execution import (
+                    load_remote_execution,
+                    observe_remote_execution,
+                    reconcile_remote_execution,
+                    request_remote_stop,
+                )
+
+                loaded = load_remote_execution(exec_id)
+                if loaded is not None:
+                    loaded = request_remote_stop(loaded)
+                    if (
+                        status == "completed"
+                        and exit_confirmed
+                        and job_status in {"cancelled", "completed", "failed"}
+                    ):
+                        observe_remote_execution(loaded, CommandResult(code=0, remote_exit_confirmed=True))
+                    else:
+                        reconcile_remote_execution(loaded)
+            if (
+                status != "completed"
+                or not exit_confirmed
+                or job_status not in {"cancelled", "completed", "failed"}
+            ):
                 return
             status = job_status
         now = utc_iso()
         release_claim = False
+        release_tokens: list[dict[str, Any]] = []
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             job = conn.execute(
@@ -734,6 +976,15 @@ class ClusterCommandRepositoryMixin:
             ))
             if status in {"completed", "failed", "cancelled"}:
                 release_claim = True
+                release_tokens = [
+                    {
+                        "lease_id": item.get("id"),
+                        "device_id": item.get("device_key"),
+                        "generation": item.get("generation"),
+                    }
+                    for item in self.claims.list_by_source(f"job:{job_id}")
+                    if isinstance(item, dict)
+                ]
                 leases = conn.execute(
                     """SELECT device_id FROM device_leases
                        WHERE job_id=? AND status='active'""",
@@ -749,8 +1000,13 @@ class ClusterCommandRepositoryMixin:
                        SET state='available',updated_at=? WHERE id=?""",
                     [(now, item["device_id"]) for item in leases],
                 )
-        if release_claim:
-            self.claims.release(
-                f"job:{job_id}",
+        if release_claim and release_tokens:
+            release_current_operation_claim(
+                self,
+                {
+                    "claim_source_id": f"job:{job_id}",
+                    "lease_tokens": release_tokens,
+                },
                 status="cancelled" if status == "cancelled" else "released",
+                whole_source=True,
             )

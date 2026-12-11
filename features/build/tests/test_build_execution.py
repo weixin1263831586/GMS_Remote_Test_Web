@@ -49,7 +49,7 @@ def test_local_build_job_completes_and_discovers_artifact(tmp_path: Path):
         config_path=config_path,
     )
 
-    job = service.create_job({"server_id": "local", "template_id": "demo"})
+    job = service.create_job({"server_id": "local", "template_id": "demo", "owner": "tester", "actor_id": "tester"})
     for _ in range(20):
         job = service.poll_job(job["id"])
         if job["status"] != "running":
@@ -86,7 +86,7 @@ def test_separate_workers_start_a_queued_job_only_once(tmp_path: Path):
     db_path = tmp_path / 'build.sqlite3'
     creator = BuildService(store=BuildStore(db_path), config_path=config_path)
     job = creator.create_job(
-        {'server_id': 'local', 'template_id': 'demo'},
+        {'server_id': 'local', 'template_id': 'demo', 'owner': 'tester', 'actor_id': 'tester'},
         start=False,
     )
 
@@ -144,7 +144,7 @@ def test_concurrent_workers_respect_server_capacity(tmp_path: Path):
     db_path = tmp_path / 'build.sqlite3'
     creator = BuildService(store=BuildStore(db_path), config_path=config_path)
     jobs = [
-        creator.create_job({'server_id': 'local', 'template_id': 'demo'}, start=False)
+        creator.create_job({'server_id': 'local', 'template_id': 'demo', 'owner': 'tester', 'actor_id': 'tester'}, start=False)
         for _ in range(2)
     ]
 
@@ -218,6 +218,7 @@ def test_runtime_password_is_removed_when_start_fails(tmp_path: Path):
         'server_id': 'local',
         'template_id': 'demo',
         'server_password': 'secret',
+        'owner': 'tester', 'actor_id': 'tester',
     })
 
     assert job['status'] == 'failed'
@@ -290,7 +291,8 @@ def _completed_local_job(tmp_path: Path, **request_extra) -> tuple[BuildService,
         config_path=config_path,
     )
     job = service.create_job(
-        {"server_id": "local", "template_id": "demo", **request_extra}
+        {"server_id": "local", "template_id": "demo", "owner": "tester", "actor_id": "tester",
+         "source_key": "test-build", **request_extra}
     )
     for _ in range(20):
         job = service.poll_job(job["id"])
@@ -339,7 +341,7 @@ def test_open_build_artifact_enforces_completion_ownership_and_allowlist(tmp_pat
 
     # Incomplete jobs expose nothing.
     queued = service.create_job(
-        {"server_id": "local", "template_id": "demo"}, start=False
+        {"server_id": "local", "template_id": "demo", "owner": "tester", "actor_id": "tester"}, start=False
     )
     with pytest.raises(BuildExecutionError, match="not completed"), service.open_build_artifact(
         queued["id"], artifact_path

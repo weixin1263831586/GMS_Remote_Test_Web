@@ -363,6 +363,27 @@ async def test_old_monitor_cannot_finish_replacement_run(environment):
 
 
 @pytest.mark.asyncio
+async def test_cancel_keeps_a_replacement_registered_after_the_observed_token(environment, monkeypatch):
+    from features.assistant import api
+
+    current = session()
+    current["status"] = "monitoring"
+    current["active_run"] = {
+        "monitor_token": "old", "cluster_job_id": "old-job", "redmine_run_id": "run-1",
+    }
+    replacement = {"monitor_token": "new", "cluster_job_id": "new-job"}
+
+    def swap(_session_id):
+        current["active_run"] = replacement
+
+    monkeypatch.setattr(api, "get_client_id_from_request", lambda req: "browser")
+    monkeypatch.setattr(api, "cancel_monitor_task", swap)
+    await api.cancel_agent_session(current["session_id"], request())
+    assert current["active_run"] is replacement
+    assert current["status"] == "monitoring"
+
+
+@pytest.mark.asyncio
 async def test_cancel_only_stops_tracking_and_retains_run_for_followup(environment, monkeypatch):
     from features.assistant import api
 

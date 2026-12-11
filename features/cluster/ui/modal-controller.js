@@ -115,7 +115,7 @@
         syncClusterModalState();
     }
 
-    document.addEventListener('keydown', event => {
+    window.GmsResources.listen(document, 'keydown', event => {
         if (!stack.length) return;
         if (event.key === 'Escape') {
             event.preventDefault();
@@ -126,7 +126,7 @@
         const modal = document.getElementById(stack[stack.length - 1]);
         ModalLifecycle.trapFocus(event, modal, FOCUSABLE_SELECTOR, () => focusInitial(modal.id));
     });
-    document.addEventListener('click', event => {
+    window.GmsResources.listen(document, 'click', event => {
         const modal = event.target?.classList?.contains('modal-backdrop')
             ? event.target : null;
         if (modal && stack[stack.length - 1] === modal.id) {
@@ -134,7 +134,7 @@
             syncClusterModalState();
         }
     });
-    new MutationObserver(syncClusterModalState).observe(
+    window.GmsResources.document.mutationObserver(syncClusterModalState,
         document.body,
         {subtree: true, attributes: true, attributeFilter: ['hidden']}
     );

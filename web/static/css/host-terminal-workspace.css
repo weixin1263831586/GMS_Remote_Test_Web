@@ -5,7 +5,7 @@
 /* Use the in-pane toolbar on single-host pages as well. The legacy title-bar
    controls remain in the DOM for compatibility but are not duplicated visually. */
 body.workspace-scope-single #page-terminal.page-ui-rework .host-workspace-single-bar {
-    display: none !important;
+    display: none;
 }
 #page-terminal.page-ui-rework .host-terminal-status {
     flex: 0 1 auto;
@@ -17,25 +17,7 @@ body.workspace-scope-single #page-terminal.page-ui-rework .host-workspace-single
     flex: 0 0 6px;
 }
 
-#page-terminal.page-ui-rework .host-terminal-return-button:hover:not(:disabled) {
-    color: var(--primary-light);
-    border-color: var(--primary-color);
-    background: color-mix(in srgb, var(--primary-color) 10%, var(--card-bg));
-}
-body.workspace-scope-cluster #page-terminal.page-ui-rework .host-workspace-pane-header .host-terminal-return-button,
-#page-terminal.page-ui-rework .host-workspace-pane-header .host-terminal-return-button {
-    align-items: center;
-    gap: var(--ui-control-icon-gap);
-    box-sizing: border-box;
-    height: var(--ui-control-height-dense);
-    padding: 0 var(--ui-button-inset);
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    color: var(--text-primary);
-    background: var(--light-bg);
-    white-space: nowrap;
-    cursor: pointer;
-}
+/* Return is a shared ordinary action; this surface owns only placement. */
 #page-terminal.page-ui-rework .host-terminal-return-button:not([style*="none"]) {
     display: inline-flex;
 }
@@ -55,5 +37,4 @@ body.workspace-scope-cluster #page-terminal.page-ui-rework .host-workspace-pane-
 }
 @media (max-width: 760px) {
     #page-terminal.page-ui-rework .host-terminal-status { max-width: 90px; }
-    #page-terminal.page-ui-rework .host-terminal-return-button { padding-inline: var(--ui-button-inset-compact); }
-}
+    }

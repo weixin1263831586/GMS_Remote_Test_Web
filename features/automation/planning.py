@@ -120,12 +120,13 @@ class AutomationPlanner:
 
     def _materialize(self, template: dict, *, plan_id: str, batch_id: str, index: int) -> dict:
         base = template['run']
-        self._authorize(base)
+        principal = self._authorize(base)
         body = {key: base[key] for key in AutomationRunCreateRequest.model_fields if key in base}
         body.update(test_plan=json_object(base['test_plan_json']), devices=json.loads(base['devices_json']))
         self.service._prepare_cluster_plan(body, body['test_plan'])
         run = AutomationRunCreateRequest(**body).to_run_dict(self.service.new_run_id())
-        run.update(created_by=base['created_by'], created_by_username=base['created_by_username'],
+        run.update(created_by=base['created_by'], actor_id=principal.actor_id,
+                   created_by_username=base['created_by_username'],
                    granted_capabilities=base['granted_capabilities'], retry_limit=base['retry_limit'],
                    plan_id=plan_id, plan_batch_id=batch_id, source_type='schedule',
                    source_key=f'plan:{batch_id}:{index}')
@@ -170,7 +171,8 @@ class AutomationPlanner:
             artifact_path=run['artifact_path'], devices=json.loads(run['devices_json']), test_plan=plan,
         ).to_run_dict(self.service.new_run_id())
         root = run.get('retry_root_run_id') or run['id']
-        child.update(created_by=run['created_by'], created_by_username=run['created_by_username'],
+        child.update(created_by=run['created_by'], actor_id=principal.actor_id,
+                     created_by_username=run['created_by_username'],
                      granted_capabilities=','.join(retry_capabilities), worker_id=run['worker_id'],
                      retry_of_run_id=run['id'], retry_root_run_id=root, retry_index=str(index + 1),
                      retry_limit=str(limit), source_type='auto_retry', source_key=f'retry:{root}:{index + 1}',

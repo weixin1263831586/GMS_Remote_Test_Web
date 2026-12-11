@@ -432,8 +432,12 @@ def wiki_insight_index():
 
 
 
-def local_document_model(analyzer_factory, *, catalog_hash=""):
-    """Select the local route once and reject mid-run catalog changes."""
+def local_document_model(analyzer_factory, *, catalog_hash="", stop=None):
+    """Select the local route once and reject mid-run catalog changes.
+
+    ``stop`` is the caller's cancellation predicate; it is forwarded to the
+    model gateway so a disconnected request does not keep the inference alive.
+    """
     try:
         config = (config_manager.load_config() or {}).get("retrieval", {})
         analyzer = analyzer_factory()
@@ -447,6 +451,8 @@ def local_document_model(analyzer_factory, *, catalog_hash=""):
     def invoke(prompt, **kwargs):
         if not name or not fingerprint:
             return {"success": False}
+        if stop is not None:
+            kwargs.setdefault("stop", stop)
         fresh = analyzer_factory()
         current_config = (config_manager.load_config() or {}).get("retrieval", {})
         if (model_catalog_fingerprint(fresh.config) != fingerprint
@@ -457,8 +463,10 @@ def local_document_model(analyzer_factory, *, catalog_hash=""):
     return invoke, name, fingerprint
 
 
-def local_document_rag(question, sources, analyzer_factory, *, limit=8, catalog_hash="", recall_only=False):
-    invoke, name, _ = local_document_model(analyzer_factory, catalog_hash=catalog_hash)
+def local_document_rag(
+    question, sources, analyzer_factory, *, limit=8, catalog_hash="", recall_only=False, stop=None,
+):
+    invoke, name, _ = local_document_model(analyzer_factory, catalog_hash=catalog_hash, stop=stop)
     result = IntelligentRAG(sources, invoke, limit=limit).run(redact_sensitive_text(question), recall_only=recall_only)
     result["provider"] = name or ""
     return result

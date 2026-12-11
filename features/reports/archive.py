@@ -5,9 +5,7 @@ import os
 import shutil
 import stat
 import tarfile
-import tempfile
 import zipfile
-from pathlib import Path
 
 from foundation.archives import (
     UPLOAD_ARCHIVE_EXTENSIONS,
@@ -17,6 +15,7 @@ from foundation.archives import (
     safe_extract_member_path,
 )
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 
 from .host_parser import HostLogParser
 from .models import TestReport
@@ -27,7 +26,9 @@ logger = logging.getLogger(__name__)
 
 
 def default_report_temp_dir() -> str:
-    return os.environ.get('GMS_REPORT_TEMP_DIR') or str(Path(tempfile.gettempdir()) / 'gms_report')
+    from foundation.config_paths import runtime_tmp_root
+
+    return env_get('GMS_REPORT_TEMP_DIR') or str(runtime_tmp_root() / 'gms_report')
 
 
 # Archive security helpers moved to foundation.archives (single shared

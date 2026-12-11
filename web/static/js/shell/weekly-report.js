@@ -167,7 +167,7 @@ function renderWeeklyReportAiError(msg) {
         box.id = 'weekly-report-ai';
         content.insertBefore(box, content.firstChild);
     }
-    box.innerHTML = `<div data-ui-type-size="body" style="background: var(--card-bg); border:1px dashed var(--border-color); border-radius:8px; padding:10px 14px; margin-bottom:12px; color: var(--text-secondary); ">✨ AI 总结未生成：${_esc(msg || '未知原因')}。可点击「✨ 重新总结」重试。</div>`;
+    box.innerHTML = `<div data-ui-type-size="body" style="background: var(--card-bg); border:1px solid var(--border-color); border-radius:8px; padding:10px 14px; margin-bottom:12px; color: var(--text-secondary); ">✨ AI 总结未生成：${_esc(msg || '未知原因')}。可点击「✨ 重新总结」重试。</div>`;
 }
 
 // 把 AI 总结渲染/插入到报告顶部（#weekly-report-ai 区块）
@@ -182,9 +182,9 @@ function renderWeeklyReportAi(d) {
     }
     const html = GmsMarkdown.render(d.aiSummary, 'weekly');
     box.innerHTML = `
-        <div style="background: linear-gradient(135deg, var(--primary-color, #2563eb), #7c3aed); color: white; border-radius:10px; padding:12px 16px; margin-bottom:14px;">
-            <div data-ui-type-size="card" data-ui-type-weight="bold" style="margin-bottom:8px; display:flex; align-items:center; gap:6px; ">✨ AI 周报总结 ${d.aiProvider ? `<span data-ui-type-size="small" data-ui-type-weight="regular" style="opacity:0.8; ">· ${_esc(d.aiProvider)}</span>` : ''}</div>
-            <div data-ui-type-size="body" style="background: rgba(255,255,255,0.14); border-radius:8px; padding:12px 14px; line-height:1.75; ">${html}</div>
+        <div style="background: var(--card-bg); border: 1px solid var(--ui-modal-border); border-left: 3px solid var(--primary-color); color: var(--text-primary); border-radius:10px; padding:12px 16px; margin-bottom:14px;">
+            <div data-ui-type-size="card" data-ui-type-weight="bold" style="margin-bottom:8px; display:flex; align-items:center; gap:6px; ">✨ AI 周报总结 ${d.aiProvider ? `<span data-ui-type-size="small" data-ui-type-weight="regular" style="color: var(--text-secondary);">· ${_esc(d.aiProvider)}</span>` : ''}</div>
+            <div data-ui-type-size="body" style="background: var(--light-bg); border-radius:8px; padding:12px 14px; line-height:1.75; ">${html}</div>
         </div>`;
 }
 
@@ -404,7 +404,7 @@ function renderWeeklyReportHtml(data) {
             ${statCard('本周关闭', rm.resolved_this_period || 0, 'var(--success-color)')}
             ${statCard('名下工单', rm.total_owned || 0)}
             ${statCard('开放', rm.open_count || 0)}
-            ${statCard('待我回复', rm.waiting_my_reply || 0, 'var(--warning-color, #f59e0b)')}
+            ${statCard('待我回复', rm.waiting_my_reply || 0, 'var(--warning-color)')}
             ${statCard('超3天未回复', rm.no_reply_3_days || 0, 'var(--danger-color)')}
         </div>`;
     }
@@ -414,7 +414,7 @@ function renderWeeklyReportHtml(data) {
         gerritStats = `<div style="display:flex; flex-wrap:wrap; gap:8px; margin:6px 0;">
             ${statCard('本周合并', gr.merged_this_period || 0, 'var(--success-color)')}
             ${statCard('本周新增/进行中', gr.new_this_period || 0)}
-            ${statCard('待我评审', (gr.review_queue_count == null ? '-' : gr.review_queue_count), 'var(--warning-color, #f59e0b)')}
+            ${statCard('待我评审', (gr.review_queue_count == null ? '-' : gr.review_queue_count), 'var(--warning-color)')}
             ${statCard('当前开放变更', gr.open_count || 0)}
         </div>`;
     }
@@ -470,7 +470,7 @@ function renderWeeklyReportHtml(data) {
             rParts.push(`<div style="margin-top:6px; color: var(--text-secondary);">本周关闭/解决 <b style="color: var(--success-color);">${rm.resolved_this_period}</b> 个工单。</div>`);
         }
         if (waitingItems.length) {
-            rParts.push(`<div style="margin-top:6px;"><b style="color: var(--warning-color, #f59e0b);">跟进中的工单（${waitingItems.length}）</b><ul style="margin:4px 0 0 0; padding:0;">${issueBlock(waitingItems, 6)}</ul></div>`);
+            rParts.push(`<div style="margin-top:6px;"><b style="color: var(--warning-color);">跟进中的工单（${waitingItems.length}）</b><ul style="margin:4px 0 0 0; padding:0;">${issueBlock(waitingItems, 6)}</ul></div>`);
         }
         if (staleItems.length) {
             rParts.push(`<div style="margin-top:6px;"><b style="color: var(--danger-color);">超3天未回复 · 需关注（${staleItems.length}）</b><ul style="margin:4px 0 0 0; padding:0;">${issueBlock(staleItems, 6)}</ul></div>`);
@@ -504,7 +504,7 @@ function renderWeeklyReportHtml(data) {
                     ${cells}
                 </div>`;
             }).join('');
-            parts.push(sectionCard('🟠 GMS 认证测试进展（平台 × 模块）', 'var(--orange-color, #f97316)', platCards));
+            parts.push(sectionCard('🟠 GMS 认证测试进展（平台 × 模块）', 'var(--warning-color)', platCards));
         }
         // —— Android17 移植 ——
         if (a17Ok && (a17.tasks || []).length) {
@@ -512,7 +512,7 @@ function renderWeeklyReportHtml(data) {
                 const head = `[${_esc(t.category || '')}] ${_esc(t.task || '')}`;
                 return `<li style="margin:4px 0;"><b>${head.trim() || '任务'}</b>${t.progress ? `<div data-ui-type-size="small" style="margin:2px 0 4px 0; padding:2px 6px; background: var(--card-bg); border-left:2px solid var(--border-color); color: var(--text-secondary);">${_esc(t.progress.slice(0, 200))}</div>` : ''}</li>`;
             }).join('');
-            parts.push(sectionCard('🟣 Android17 SDK 移植适配', 'var(--purple-color, #7c3aed)', `<ul style="margin:4px 0 0 0; padding:0; color: var(--text-secondary);">${rows}</ul>`));
+            parts.push(sectionCard('🟣 Android17 SDK 移植适配', 'var(--primary-color)', `<ul style="margin:4px 0 0 0; padding:0; color: var(--text-secondary);">${rows}</ul>`));
         }
         if (!parts.length) return '<div style="color: var(--text-muted); padding:6px 0;">本周暂无合并/新增提交或待处理工单。</div>';
         return parts.join('');
@@ -546,15 +546,15 @@ function renderWeeklyReportHtml(data) {
             gtDetail += listBlock(`${p.platform}（总 ${p.total_cases || 0}，失败 ${p.total_fail || 0}）`, p.modules || [],
                 m => `${_esc(m.module)} — 总 ${m.total || 0}，通过 ${m.pass || 0}，失败 ${m.fail || 0}，通过率 ${_esc(m.pass_rate || '-')}（${_esc(m.latest_ts || '')}）`);
         });
-        if (gtDetail) detailInner += sectionCard('🟠 GMS 认证测试进展（平台 × 模块）', 'var(--orange-color, #f97316)', gtDetail);
+        if (gtDetail) detailInner += sectionCard('🟠 GMS 认证测试进展（平台 × 模块）', 'var(--warning-color)', gtDetail);
     }
     // Android17 移植明细
     if (a17Ok && (a17.tasks || []).length) {
         const a17Detail = listBlock('已完成任务', a17.tasks, t => `[${_esc(t.category || '')}] ${_esc(t.task || '')}`);
-        if (a17Detail) detailInner += sectionCard('🟣 Android17 SDK 移植适配', 'var(--purple-color, #7c3aed)', a17Detail);
+        if (a17Detail) detailInner += sectionCard('🟣 Android17 SDK 移植适配', 'var(--primary-color)', a17Detail);
     }
     const detailHtml = detailInner
-        ? `<details style="margin-top:12px; border-top:1px dashed var(--border-color); padding-top:8px;"><summary data-ui-type-weight="semibold" style="cursor:pointer; color: var(--text-secondary); ">完整明细（点击展开）</summary><div style="margin-top:6px;">${detailInner}</div></details>`
+        ? `<details style="margin-top:12px; border-top:1px solid var(--border-color); padding-top:8px;"><summary data-ui-type-weight="semibold" style="cursor:pointer; color: var(--text-secondary); ">完整明细（点击展开）</summary><div style="margin-top:6px;">${detailInner}</div></details>`
         : '';
 
     const themesHtml = hasThemes ? `

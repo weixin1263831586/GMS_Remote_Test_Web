@@ -22,14 +22,14 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 for name, selector in (
                     ("security-audit", ".audit-filter-bar .audit-toolbar-button"),
                     ("test-suites", ".suite-search-field > .btn-xs"),
-                    ("apk-analysis", ".filter-btn[data-apk-tab]"),
+                    ("apk-analysis", ".workspace-tab[data-apk-tab]"),
                 ):
                     page.evaluate("(name) => switchPage(name, null)", name)
                     if name == "apk-analysis":
                         # Reuse the existing UI fixture setup, no APK processing.
                         page.evaluate("""() => {
                           setApkUploadEmpty(false);
-                          document.getElementById('apk-analysis-result').style.display = 'block';
+                          document.getElementById('apk-analysis-result').style.display = 'flex';
                           document.getElementById('apk-analysis-status').style.display = 'block';
                         }""")
                     page.wait_for_timeout(120)
@@ -59,7 +59,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         elif item["height"] > 44:
                             failures.append(f"{width}px {name}: unexpectedly tall {item}")
                     # Inputs and their adjacent submit actions must stay aligned;
-                    # a single row must not mix 28px and 32px controls.
+                    # a single row must not mix 24px and 36px controls.
                     pair = page.evaluate("""name => {
                       const selectors = {
                         'security-audit': ['#audit-search-input', '.audit-log-filters .audit-toolbar-button'],
@@ -99,7 +99,6 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             self.goto_shell(page)
             result = page.evaluate("""() => {
                 const selectors = [
-                    '#apk-task-history-refresh',
                     '#users-list-refresh',
                     '#refresh-suites-btn',
                     '#page-api-docs .api-search-toolbar .api-action',
@@ -109,7 +108,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 const controls = selectors.flatMap(selector => [...document.querySelectorAll(selector)]);
                 const bad = controls.filter(el => el.querySelector('svg, .test-action-icon') ||
                     /[↻🔄]/u.test(el.textContent)).map(el => el.id || el.textContent.trim());
-                const original = document.getElementById('apk-task-history-refresh');
+                const original = document.getElementById('users-list-refresh');
                 const probe = original.cloneNode(true);
                 probe.removeAttribute('id');
                 probe.disabled = false;
@@ -375,7 +374,6 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             page.set_viewport_size({"width": 1792, "height": 900})
             targets = (
                 ("users", "#users-list-refresh"),
-                ("apk-analysis", "#apk-task-history-refresh"),
                 ("api-docs", "#page-api-docs .api-search-toolbar .api-action"),
                 ("devices", "#page-devices .inventory-refresh"),
                 ("test-suites", '#page-test-suites button[data-click="refreshTestSuiteBrowser"]'),
@@ -414,7 +412,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         self.assertTrue(record["fits"], record)
                         if record["role"] == "short":
                             self.assertEqual(record["width"], 56, msg=record)
-                            self.assertIn(record["height"], (28, 32), record)
+                            self.assertIn(record["height"], (24, 36), record)
         finally:
             page.close()
 
@@ -520,7 +518,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     return result;
                 }""")
                 with self.subTest(route=route):
-                    self.assertEqual(result["panelPadding"], "8px", result)
+                    # The panel owns no padding; the title row and trend body
+                    # carry the shared 8px inset so the chart scrolls inside.
+                    self.assertEqual(result["panelPadding"], "0px", result)
                     self.assertEqual(result["panelMinHeight"], "0px", result)
                     self.assertEqual(result["trendRows"], "12", result)
                     self.assertEqual(result["panelRadius"], "6px", result)
@@ -610,14 +610,14 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         self.assertTrue(result["shared"], result)
                         self.assertTrue(result["controls"], result)
                         self.assertTrue(result["contained"], result)
-                        control_height = 40 if width <= 560 else 28
+                        control_height = 40 if width <= 560 else 24
                         self.assertTrue(all(h == control_height for h in result["controls"]), result)
                         if width >= 1440:
                             self.assertTrue(result["oneRow"], result)
                             self.assertEqual(result["outerHeight"], 36, result)
                             self.assertEqual(result["height"], 34 if name in ("notes", "test-suites") else 36, result)
                             for inset in result["insets"]:
-                                self.assertEqual(inset, {"top": 4, "bottom": 4}, result)
+                                self.assertEqual(inset, {"top": 6, "bottom": 6}, result)
                             if name in {"users", "devices", "security-audit", "api-docs"}:
                                 self.assertIsNotNone(result["spacing"], result)
                                 self.assertEqual(result["spacing"]["before"], 8)

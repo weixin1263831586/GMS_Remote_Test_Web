@@ -13,6 +13,7 @@ from foundation.aoa_recovery_policy import (
     require_verified_recovery,
     target_firmware_context,
 )
+from foundation.cluster_port import worker_record
 from foundation.error_model import ApiError
 from foundation.timestamps import parse_utc, utc_now
 
@@ -105,7 +106,7 @@ class RecoveryExecutorMixin:
         devices = json.loads(run.get("devices_json") or "[]")
         if not devices or any(not item.get("usb_port_path") for item in devices):
             return "AOA recovery requires a frozen physical USB identity before flashing"
-        worker = cluster.repository.get_worker(worker_id) or {}
+        worker = worker_record(cluster, worker_id) or {}
         capabilities = worker.get("capabilities") or {}
         if capabilities.get("aoa_identity_fencing_v1") is not True:
             return "Worker AOA safety contract is outdated; update the Worker before flashing"

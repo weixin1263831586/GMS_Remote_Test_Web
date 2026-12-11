@@ -4,8 +4,23 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
+from features.devices import device_lock_manager
 from features.firmware import firmware_api, runtime
 from foundation.command_result import CommandResult
+from foundation.error_model import ApiError
+
+
+@pytest.fixture(autouse=True)
+def _hold_local_flash_device_locks():
+    ok, _ = device_lock_manager.lock_devices(
+        ["D1", "D2"],
+        "client",
+        source_id="local-flash-test",
+        source_type="firmware",
+    )
+    assert ok
 
 
 def test_local_batch_flashes_each_device_and_returns_per_device_results():
@@ -32,7 +47,7 @@ def test_local_batch_flashes_each_device_and_returns_per_device_results():
             ssh=object(), devices=["D1", "D2"],
             protocols={"D1": "adb", "D2": "adb"},
             suite_dir="/suite", remote_tool="/suite/.tool",
-            remote_firmware="/suite/update.img", client_id="client",
+            remote_firmware="/suite/update.img", client_id="client", authorize=lambda: None,
         ))
 
     assert error is None
@@ -65,16 +80,44 @@ def test_local_batch_marks_remaining_devices_skipped_after_failure():
             ssh=object(), devices=["D1", "D2"],
             protocols={"D1": "adb", "D2": "adb"},
             suite_dir="/suite", remote_tool="/suite/.tool",
-            remote_firmware="/suite/update.img", client_id="client",
+            remote_firmware="/suite/update.img", client_id="client", authorize=lambda: None,
         ))
 
     assert calls == 1
     assert error == "tool failed"
     assert results[0]["stage"] == "FLASHING"
+    assert results[0]["retain_lock"] is False
     assert results[1] == {
         "device": "D2", "success": False, "stage": "SKIPPED",
         "error": "previous device failed",
     }
+
+
+def test_local_batch_keeps_the_lock_when_remote_exit_is_unconfirmed():
+    async def run_stream(*_args, **_kwargs):
+        return CommandResult(code=-1, stderr="timed out", timed_out=True, remote_exit_confirmed=False)
+
+    with patch.object(runtime, "ssh_manager", SimpleNamespace(
+        execute_command=lambda *_args, **_kwargs: CommandResult(code=0),
+    )), patch(
+        "features.firmware.local_flash.wait_for_single_rockusb_loader",
+        new=AsyncMock(return_value=(True, "")),
+    ), patch(
+        "foundation.ssh_executor.ssh_executor.run_stream",
+        new=run_stream,
+    ):
+        results, error = asyncio.run(firmware_api._run_local_firmware_batch(
+            ssh=object(), devices=["D1", "D2"],
+            protocols={"D1": "adb", "D2": "adb"},
+            suite_dir="/suite", remote_tool="/suite/.tool",
+            remote_firmware="/suite/update.img", client_id="client", authorize=lambda: None,
+        ))
+
+    assert results[0]["retain_lock"] is True
+    assert results[0]["timed_out"] is True
+    assert results[0]["stage"] == "FLASHING"
+    assert results[1]["stage"] == "SKIPPED"
+    assert error
 
 
 def test_local_batch_wait_loader_failure_distinguishes_returned_adb():
@@ -94,7 +137,7 @@ def test_local_batch_wait_loader_failure_distinguishes_returned_adb():
             ssh=object(), devices=["D1", "D2"],
             protocols={"D1": "rockusb-loader", "D2": "rockusb-loader"},
             suite_dir="/suite", remote_tool="/suite/.tool",
-            remote_firmware="/suite/update.img", client_id="client",
+            remote_firmware="/suite/update.img", client_id="client", authorize=lambda: None,
         ))
 
     assert results[0]["stage"] == "WAIT_LOADER"
@@ -124,10 +167,37 @@ def test_local_batch_aborts_when_loader_uniqueness_reverify_fails():
             ssh=object(), devices=["D1"],
             protocols={"D1": "rockusb-loader"},
             suite_dir="/suite", remote_tool="/suite/.tool",
-            remote_firmware="/suite/update.img", client_id="client",
+            remote_firmware="/suite/update.img", client_id="client", authorize=lambda: None,
         ))
 
     assert results[0]["stage"] == "RECONFIRM_LOADER"
     assert not results[0]["success"]
     assert "其他设备同时处于 Loader" in results[0]["error"]
     assert error is not None
+
+def test_local_batch_rechecks_lease_after_loader_verification():
+    checks = 0
+
+    def authorize():
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise ApiError.dependency_unavailable("lease lost")
+
+    with (
+        patch.object(runtime, "ssh_manager", SimpleNamespace(
+            execute_command=lambda *_args, **_kwargs: CommandResult(code=0),
+        )),
+        patch("features.firmware.local_flash.wait_for_single_rockusb_loader",
+              new=AsyncMock(return_value=(True, ""))),
+        patch("foundation.ssh_executor.ssh_executor.run_stream", new_callable=AsyncMock) as flash,
+    ):
+        results, error = asyncio.run(firmware_api._run_local_firmware_batch(
+            ssh=object(), devices=["D1", "D2"], protocols={"D1": "adb", "D2": "adb"},
+            suite_dir="/suite", remote_tool="/suite/.tool",
+            remote_firmware="/suite/update.img", client_id="client", authorize=authorize,
+        ))
+    flash.assert_not_awaited()
+    assert error == "lease lost"
+    assert results[0]["stage"] == "EXECUTION_LEASE"
+    assert results[1]["stage"] == "SKIPPED"

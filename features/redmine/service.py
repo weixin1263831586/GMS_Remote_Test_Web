@@ -45,10 +45,11 @@ class RedmineService:
             if repo_path is not None:
                 self.knowledge_db = RedmineKnowledgeDB(repo_path.parent / "knowledge.sqlite3")
             else:
-                import tempfile
-                from pathlib import Path
+                # 无持久化仓库时知识库降级为磁盘临时库；仍留在 data 树内，
+                # 便于统一清理。
+                from foundation.config_paths import runtime_tmp_root
 
-                self.knowledge_db = RedmineKnowledgeDB(Path(tempfile.gettempdir()) / "redmine_knowledge.sqlite3")
+                self.knowledge_db = RedmineKnowledgeDB(runtime_tmp_root() / "redmine_knowledge.sqlite3")
         self.knowledge = RedmineKnowledgeService(
             knowledge_db=self.knowledge_db,
             issue_repository=repository,

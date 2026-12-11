@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import open_write_sqlite, sqlite_transaction
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind, validate_transition
+from foundation.task_mirror import (
+    ensure_task_outbox,
+    flush_task_outbox,
+    register_task_outbox_glob,
+    register_task_outbox_path,
+    stage_task_mirror,
+)
 from foundation.timestamps import local_clock, register_sqlite_time_functions, utc_iso
 
 from ..users import (
@@ -17,9 +24,13 @@ from ..users import (
 
 
 logger = logging.getLogger(__name__)
+register_task_outbox_path("redmine/redmine.sqlite3")
+register_task_outbox_glob("redmine/by_user/*/redmine.sqlite3")
+
 
 REDMINE_SCAN = register_task_kind(TaskKindContract(
     kind="redmine_scan",
+    scope=TaskScope.SYSTEM,
     transitions={"running": {"done", "failed", "interrupted"}},
     phases={
         "running": TaskPhase.RUNNING,
@@ -39,12 +50,13 @@ class RepositorySchemaMixin:
         "redmine_agent_references",
         "redmine_agent_issue_status_history",
         "redmine_agent_schedule_attempts",
+        "task_status_outbox",
     })
 
     # 当前 schema 版本（PRAGMA user_version）。改动 DDL 后 +1：旧库在下一次
     # 启动时重放迁移。迁移整体在 BEGIN IMMEDIATE 写事务内完成、并在同一事务
     # 内盖章，崩溃回滚后自然重放（见 init_db）。
-    _SCHEMA_VERSION = 2
+    _SCHEMA_VERSION = 3
 
     def __init__(self, db_path: Path = DB_PATH, docs_dir: Path = DOCS_DIR):
         self.db_path = Path(db_path)
@@ -229,6 +241,7 @@ class RepositorySchemaMixin:
             # --- safe migrations for columns added after initial schema ---
             self._migrate_columns(conn)
             self._migrate_indexes(conn)
+            ensure_task_outbox(conn)
             # 全部迁移完成后盖章：后续启动走快路径，不再重复 DDL。user_version
             # 在同一写事务内设置，崩溃回滚后自然重放迁移。
             conn.execute(f"PRAGMA user_version = {self._SCHEMA_VERSION}")
@@ -382,7 +395,9 @@ class RepositorySchemaMixin:
                 """,
                 (run_id, mode, window_start, window_end, max_issues, started_at),
             )
-            return True
+            stage_task_mirror(conn, "redmine_scan", run_id, owner_id="", status="running")
+        flush_task_outbox(self.db_path)
+        return True
 
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
@@ -398,12 +413,21 @@ class RepositorySchemaMixin:
                 if current is None or not validate_transition("redmine_scan", current["status"], fields["status"]):
                     return
             conn.execute(f"UPDATE redmine_agent_runs SET {columns} WHERE run_id=?", [*values, run_id])
+            if "status" in fields:
+                stage_task_mirror(conn, "redmine_scan", run_id, owner_id="", status=str(fields["status"]))
+        if "status" in fields:
+            flush_task_outbox(self.db_path)
 
     def mark_stale_running_runs(self) -> int:
         eligible = tuple(status for status in REDMINE_SCAN.transitions
                          if validate_transition("redmine_scan", status, "interrupted"))
         placeholders = ", ".join("?" for _ in eligible)
         with sqlite_transaction(self.connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            stale_ids = [row[0] for row in conn.execute(
+                f"SELECT run_id FROM redmine_agent_runs WHERE status IN ({placeholders})",
+                eligible,
+            )]
             cursor = conn.execute(
                 f"""
                 UPDATE redmine_agent_runs
@@ -414,7 +438,10 @@ class RepositorySchemaMixin:
                 """,
                 (utc_iso(), *eligible),
             )
-            return cursor.rowcount
+            for run_id in stale_ids:
+                stage_task_mirror(conn, "redmine_scan", run_id, owner_id="", status="interrupted")
+        flush_task_outbox(self.db_path)
+        return cursor.rowcount
 
     def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
         with sqlite_transaction(self.connect()) as conn:

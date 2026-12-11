@@ -16,9 +16,19 @@ from features.apk import runtime
 from features.apk import service as apk
 from features.apk.store import ORPHAN_UPLOAD_COOLDOWN_SECONDS, ApkTaskStore
 from foundation.database import connect_sqlite
+from foundation.task_registry import TaskExecution
 
 
-def _task(root, task_id: str, owner_id: str = "alice"):
+def _bind_registry(tmp_path, monkeypatch):
+    from foundation import task_mirror
+    from foundation.task_registry import TaskRegistry
+
+    registry = TaskRegistry(tmp_path / "task-registry.sqlite3")
+    monkeypatch.setattr(task_mirror, "_registry", registry)
+    return registry
+
+
+def _task(root, task_id: str, owner_id: str = "alice", actor_id: str = "actor-alice"):
     task_root = root / task_id
     task_root.mkdir()
     apk_path = task_root / "app.apk"
@@ -32,6 +42,7 @@ def _task(root, task_id: str, owner_id: str = "alice"):
         "timestamp": 1,
         "error": None,
         "owner_id": owner_id,
+        "actor_id": actor_id,
     }
 
 
@@ -47,6 +58,27 @@ def test_apk_task_metadata_survives_store_restart(tmp_path):
     assert restarted.list()[task_id]["status"] == "analyzing"
 
 
+def test_apk_outbox_replays_after_registry_unavailable(tmp_path, monkeypatch):
+    from foundation import task_mirror
+    from foundation.task_registry import TaskRegistry
+
+    monkeypatch.setattr(task_mirror, "_registry", None)
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    task_id = str(uuid.uuid4())
+    task = {**_task(tmp_path, task_id), "actor_id": "agent-1", "status": "uploaded", "progress": 0}
+    store.upsert(task_id, task)
+    store.upsert(task_id, {**task, "status": "analyzing", "progress": 10})
+    store.upsert(task_id, {**task, "status": "completed", "progress": 100})
+    with pytest.raises(ValueError, match="identity is immutable"):
+        store.upsert(task_id, {**task, "owner_id": "bob"})
+    registry = TaskRegistry(tmp_path / "registry.sqlite3")
+    monkeypatch.setattr(task_mirror, "_registry", registry)
+    assert task_mirror.flush_task_outbox(store.db_path) == 3
+    record, = registry.list_tasks(owner_id="alice", kind="apk_analysis")
+    assert (record.status, record.progress, record.actor_id) == ("completed", 100, "agent-1")
+    assert task_mirror.flush_task_outbox(store.db_path) == 0
+
+
 def test_apk_store_recovers_after_runtime_data_directory_deletion(tmp_path):
     data_dir = tmp_path / "apk_uploads"
     store = ApkTaskStore(data_dir / "tasks.sqlite3")
@@ -58,7 +90,7 @@ def test_apk_store_recovers_after_runtime_data_directory_deletion(tmp_path):
 
 def test_capacity_replacement_keeps_prior_task_when_commit_fails(tmp_path, monkeypatch):
     prior_id, new_id = str(uuid.uuid4()), str(uuid.uuid4())
-    prior = {**_task(tmp_path, prior_id), "status": "completed"}
+    prior = {**_task(tmp_path, prior_id), "actor_id": "agent-prior", "status": "completed"}
     store = ApkTaskStore(tmp_path / "tasks.sqlite3")
     store.upsert(prior_id, prior)
     with connect_sqlite(store.db_path) as connection:
@@ -73,7 +105,9 @@ def test_capacity_replacement_keeps_prior_task_when_commit_fails(tmp_path, monke
     monkeypatch.setattr(runtime, "apk_max_tasks", 1)
 
     with pytest.raises(sqlite3.IntegrityError, match="eviction failed"):
-        apk.create_apk_task(new_id, str(tmp_path / "new.apk"), "new.apk", "alice")
+        apk.create_apk_task(
+        new_id, str(tmp_path / "new.apk"), "new.apk", "alice", actor_id="actor-alice",
+    )
 
     assert tasks == {prior_id: prior}
     assert store.list() == {prior_id: prior}
@@ -94,6 +128,7 @@ def test_interrupted_analysis_is_rescheduled_only_from_valid_task_paths(tmp_path
         background_tasks=set(),
     )
     store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    _bind_registry(tmp_path, monkeypatch)
     store.upsert(valid_id, valid)
     store.upsert(invalid_id, invalid)
     monkeypatch.setattr(runtime, "global_state", state)
@@ -111,8 +146,71 @@ def test_interrupted_analysis_is_rescheduled_only_from_valid_task_paths(tmp_path
 
     assert len(recovered) == 1
     runner.assert_awaited_once()
+    execution = runner.call_args.kwargs["execution"]
+    assert execution.generation == 1
+    assert store.get(valid_id)["fence_token"] == execution.token
     assert state.apk_analysis_tasks[invalid_id]["status"] == "error"
     assert store.get(invalid_id)["status"] == "error"
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_restart_restores_previous_tree_before_new_generation(tmp_path, monkeypatch, published):
+    task_id = str(uuid.uuid4())
+    task = _task(tmp_path, task_id)
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    _bind_registry(tmp_path, monkeypatch)
+    store.upsert(task_id, task)
+    state = SimpleNamespace(
+        apk_analysis_tasks={task_id: task}, apk_analysis_tasks_lock=threading.RLock(),
+        background_tasks=set(),
+    )
+    monkeypatch.setattr(runtime, "global_state", state)
+    monkeypatch.setattr(runtime, "apk_task_store", store)
+    monkeypatch.setattr(runtime, "apk_upload_dir", str(tmp_path))
+    prior = apk.claim_apk_analysis_locked(task_id, task["output_dir"], recovery=True)
+    output = tmp_path / task_id / "jadx_output"
+    staged = apk._jadx_tmp_output_dir(str(output), prior)
+    backup = staged + ".previous"
+    os.mkdir(backup)
+    with open(os.path.join(backup, "Old.java"), "w") as stream:
+        stream.write("old")
+    interrupted_tree = str(output) if published else staged
+    os.mkdir(interrupted_tree)
+    with open(os.path.join(interrupted_tree, "New.java"), "w") as stream:
+        stream.write("new")
+
+    async def exercise():
+        with patch.object(apk, "run_jadx_analysis", new=AsyncMock()) as runner:
+            await asyncio.gather(*apk.recover_apk_analysis_tasks())
+            runner.assert_awaited_once()
+            assert runner.call_args.kwargs["execution"].generation == prior.generation + 1
+
+    asyncio.run(exercise())
+    assert (output / "Old.java").read_text() == "old"
+    assert not (output / "New.java").exists()
+    assert os.path.isfile(os.path.join(staged, "New.java"))
+    assert not os.path.exists(backup)
+
+
+def test_restart_does_not_take_over_ambiguous_publication(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    task = _task(tmp_path, task_id)
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    _bind_registry(tmp_path, monkeypatch)
+    store.upsert(task_id, task)
+    monkeypatch.setattr(runtime, "global_state", SimpleNamespace(
+        apk_analysis_tasks={task_id: task}, apk_analysis_tasks_lock=threading.RLock(),
+        background_tasks=set(),
+    ))
+    monkeypatch.setattr(runtime, "apk_task_store", store)
+    monkeypatch.setattr(runtime, "apk_upload_dir", str(tmp_path))
+    prior = apk.claim_apk_analysis_locked(task_id, task["output_dir"], recovery=True)
+    staged = apk._jadx_tmp_output_dir(task["output_dir"], prior)
+    for path in (task["output_dir"], staged, staged + ".previous"):
+        os.mkdir(path)
+    assert apk.recover_apk_analysis_tasks() == []
+    assert store.get(task_id)["generation"] == prior.generation
+    assert all(os.path.isdir(path) for path in (task["output_dir"], staged, staged + ".previous"))
 
 
 def test_resolve_jadx_path_prefers_config_override(monkeypatch):
@@ -251,6 +349,9 @@ def _analysis_state(tmp_path, task_id: str):
         "timestamp": 1,
         "error": None,
         "owner_id": "alice",
+        "actor_id": "actor-alice",
+        "generation": 1,
+        "fence_token": "test-fence",
     }
     state = SimpleNamespace(
         apk_analysis_tasks={task_id: task},
@@ -289,7 +390,8 @@ def _run_analysis(task_id, output_dir, fake_process, monkeypatch, tmp_path, seed
     async def exercise():
         with patch("asyncio.create_subprocess_exec", new=fake_exec):
             await apk.run_jadx_analysis(
-                task_id, str(tmp_path / "app.apk"), output_dir
+                task_id, str(tmp_path / "app.apk"), output_dir,
+                execution=TaskExecution(task_id, 1, "test-fence"),
             )
 
     asyncio.run(exercise())
@@ -305,7 +407,7 @@ def test_jadx_partial_errors_with_sources_still_complete(tmp_path, monkeypatch):
     """
     task_id = "00000000-0000-0000-0000-000000000020"
     output_dir = tmp_path / "out"
-    tmp_output = tmp_path / "out.tmp"  # run_jadx_analysis 实际写入的目录
+    tmp_output = tmp_path / "out.tmp-test-fence"  # run_jadx_analysis 实际写入的目录
 
     def seed_jadx_output():
         (tmp_output / "sources" / "a").mkdir(parents=True)
@@ -359,7 +461,7 @@ def test_jadx_success_replaces_stale_output(tmp_path, monkeypatch):
     stale = output_dir / "sources" / "old"
     stale.mkdir(parents=True)
     (stale / "Stale.java").write_text("class Stale {}")
-    tmp_output = tmp_path / "out.tmp"
+    tmp_output = tmp_path / "out.tmp-test-fence"
 
     def seed_fresh_output():
         fresh = tmp_output / "sources" / "new"
@@ -381,6 +483,44 @@ def test_jadx_success_replaces_stale_output(tmp_path, monkeypatch):
     assert (output_dir / "sources" / "new" / "Fresh.java").is_file()
     assert not (output_dir / "sources" / "old").exists()
     assert not tmp_output.exists()
+
+
+def test_jadx_success_without_readable_sources_stays_incomplete(tmp_path, monkeypatch):
+    """退出码 0 但切换后读不到 .java，不能把任务写成完成。"""
+    task_id = "00000000-0000-0000-0000-000000000024"
+    output_dir = tmp_path / "out"
+    tmp_output = tmp_path / "out.tmp-test-fence"
+
+    def seed_empty_output():
+        (tmp_output / "sources").mkdir(parents=True)
+
+    task = _run_analysis(
+        task_id,
+        str(output_dir),
+        _FakeJadxProcess(returncode=0, stderr=b""),
+        monkeypatch,
+        tmp_path,
+        seed=seed_empty_output,
+    )
+    assert task["status"] == "error"
+    assert "产物未能回读" in task["error"]
+
+
+def test_apk_receipt_is_stored_for_the_same_actor(tmp_path):
+    from features.apk.service import _record_apk_receipt
+    from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
+
+    repository = DiagnosisRepository(tmp_path / "diagnosis.sqlite3")
+    bind_diagnosis_repository(repository)
+    try:
+        _record_apk_receipt("alice", "actor-a", "task-1", 2, str(tmp_path / "out"))
+        found = repository.find_reusable(
+            "alice", "actor-a", "task-1", "2",
+            subject_type="apk_analysis", subject_id="task-1",
+        )
+        assert found["result"]["read_model"]["kind"] == "apk_analysis"
+    finally:
+        bind_diagnosis_repository(None)
 
 
 def test_jadx_failure_without_sources_marks_error(tmp_path, monkeypatch):
@@ -424,3 +564,148 @@ def test_stop_jadx_kills_a_process_that_ignores_terminate():
     process.terminate.assert_called_once()
     process.kill.assert_called_once()
     assert process.returncode == -9
+
+
+def test_claim_does_not_mint_a_fence_without_the_registry(tmp_path, monkeypatch):
+    from foundation import task_mirror
+
+    task_id = str(uuid.uuid4())
+    task = _task(tmp_path, task_id)
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    monkeypatch.setattr(task_mirror, "_registry", None)
+    store.upsert(task_id, task)
+    monkeypatch.setattr(runtime, "apk_task_store", store)
+    monkeypatch.setattr(runtime, "global_state", SimpleNamespace(
+        apk_analysis_tasks={task_id: task}, apk_analysis_tasks_lock=threading.RLock(),
+    ))
+
+    assert apk.claim_apk_analysis_locked(task_id, task["output_dir"], recovery=True) is None
+    assert store.get(task_id).get("generation", 0) == 0
+    assert store.get(task_id)["status"] == "analyzing"
+
+
+def test_generation_step_rejects_a_token_the_registry_did_not_issue(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    task = {**_task(tmp_path, task_id), "status": "uploaded", "progress": 0, "generation": 0, "fence_token": ""}
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    _bind_registry(tmp_path, monkeypatch)
+    store.upsert(task_id, task)
+    prior = TaskExecution(task_id, 0, "")
+
+    with pytest.raises(ValueError, match="not issued by the task registry"):
+        store.upsert(
+            task_id,
+            {**task, "status": "analyzing", "generation": 1, "fence_token": "forged-token-value"},
+            expected_execution=prior,
+        )
+    assert store.get(task_id)["status"] == "uploaded"
+
+
+def test_apk_recovery_generation_rejects_stale_persisted_writes(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    task = _task(tmp_path, task_id)
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    _bind_registry(tmp_path, monkeypatch)
+    store.upsert(task_id, task)
+    monkeypatch.setattr(runtime, "apk_task_store", store)
+    monkeypatch.setattr(runtime, "global_state", SimpleNamespace(
+        apk_analysis_tasks={task_id: task}, apk_analysis_tasks_lock=threading.RLock(),
+    ))
+    first = apk.claim_apk_analysis_locked(task_id, task["output_dir"], recovery=True)
+    stale = dict(task)
+    second = apk.claim_apk_analysis_locked(task_id, task["output_dir"], recovery=True)
+    assert (first.generation, second.generation) == (1, 2)
+    assert first.token != second.token
+    with pytest.raises(ValueError, match="execution generation"):
+        store.upsert(task_id, {**stale, "status": "completed"}, expected_execution=first)
+    assert not apk.transition_apk_task_locked(task_id, "error", execution=first)
+    assert store.get(task_id)["generation"] == 2
+    assert store.get(task_id)["status"] == "analyzing"
+
+
+def test_rejected_jadx_execution_transition_prevents_process_launch(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    state, task = _analysis_state(tmp_path, task_id)
+    monkeypatch.setattr(runtime, "global_state", state)
+    monkeypatch.setattr(runtime, "apk_task_store", None)
+    execution = TaskExecution(task_id, 1, "test-fence")
+    output_dir = str(tmp_path / "out")
+    staged = tmp_path / "out.tmp-test-fence"
+    staged.mkdir()
+    (staged / "retained.txt").write_text("retained")
+
+    async def exercise():
+        with (
+            patch.object(apk, "transition_apk_task_locked", return_value=False),
+            patch("asyncio.create_subprocess_exec") as launch,
+        ):
+            await apk.run_jadx_analysis(
+                task_id, str(tmp_path / "app.apk"), output_dir, execution=execution,
+            )
+            launch.assert_not_called()
+
+    asyncio.run(exercise())
+    assert task["status"] == "analyzing"
+    assert (staged / "retained.txt").read_text() == "retained"
+
+
+def test_old_jadx_result_cannot_replace_new_attempt_output(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    output_dir = tmp_path / "out"
+    state, task = _analysis_state(tmp_path, task_id)
+    monkeypatch.setattr(runtime, "global_state", state)
+    monkeypatch.setattr(runtime, "apk_task_store", None)
+    monkeypatch.setattr(runtime, "jadx_timeout", 10)
+    monkeypatch.setattr(runtime, "config_manager", None)
+    monkeypatch.setattr(runtime, "jadx_path", "jadx")
+    execution = TaskExecution(task_id, 1, "test-fence")
+
+    async def fake_exec(*args, **kwargs):
+        (tmp_path / "out.tmp-test-fence" / "sources").mkdir(parents=True)
+        (tmp_path / "out.tmp-test-fence" / "sources" / "Old.java").write_text("class Old {}")
+        task.update(generation=2, fence_token="new-fence", status="analyzing")
+        output_dir.mkdir()
+        (output_dir / "New.java").write_text("class New {}")
+        return _FakeJadxProcess(returncode=0)
+
+    async def exercise():
+        with patch("asyncio.create_subprocess_exec", new=fake_exec):
+            await apk.run_jadx_analysis(task_id, str(tmp_path / "app.apk"), str(output_dir), execution=execution)
+
+    asyncio.run(exercise())
+    assert task["generation"] == 2 and task["status"] == "analyzing"
+    assert (output_dir / "New.java").is_file()
+    assert not (output_dir / "sources" / "Old.java").exists()
+    assert not (tmp_path / "out.tmp-test-fence").exists()
+
+
+def test_jadx_publication_restores_prior_tree_on_failed_commit(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    task = _task(tmp_path, task_id)
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    _bind_registry(tmp_path, monkeypatch)
+    store.upsert(task_id, task)
+    monkeypatch.setattr(runtime, "apk_task_store", store)
+    monkeypatch.setattr(runtime, "global_state", SimpleNamespace(
+        apk_analysis_tasks={task_id: task}, apk_analysis_tasks_lock=threading.RLock(),
+    ))
+    execution = apk.claim_apk_analysis_locked(task_id, task["output_dir"], recovery=True)
+    output = tmp_path / task_id / "jadx_output"
+    output.mkdir()
+    (output / "Old.java").write_text("old")
+    staged = apk._jadx_tmp_output_dir(str(output), execution)
+    os.makedirs(os.path.join(staged, "sources"))
+    with open(os.path.join(staged, "sources", "New.java"), "w") as file:
+        file.write("new")
+    with connect_sqlite(store.db_path) as conn:
+        conn.execute("""CREATE TRIGGER deny_completion BEFORE UPDATE ON apk_analysis_tasks
+                         WHEN NEW.status='completed'
+                         BEGIN SELECT RAISE(ABORT, 'completion failed'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="completion failed"):
+        apk._publish_jadx_output_locked(task_id, staged, str(output), execution, progress=100)
+    assert (output / "Old.java").read_text() == "old"
+    assert not (output / "sources" / "New.java").exists()
+    assert os.path.isfile(os.path.join(staged, "sources", "New.java"))
+    assert not os.path.exists(staged + ".previous")
+    assert store.get(task_id)["status"] == "analyzing"
+    assert task["status"] == "analyzing"

@@ -10,6 +10,8 @@ import shlex
 import shutil
 from pathlib import Path, PurePosixPath
 
+from foundation.runtime_env import env_get
+
 
 class NativeToolUnavailableError(RuntimeError):
     pass
@@ -30,7 +32,7 @@ def _command_available(command: str) -> bool:
 
 def resolve_native_tool(env_name: str, binary_name: str) -> str:
     """Return an executable command or fail; there is no Python fallback."""
-    override = os.getenv(env_name, "").strip()
+    override = str(env_get(env_name, "") or "").strip()
     if override:
         if _command_available(override):
             return override

@@ -9,7 +9,7 @@ from typing import Any
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
-from features.auth import principal_owner_id, require_human_principal
+from features.auth import principal_actor_id, principal_owner_id, require_human_principal
 from features.devices import profile_store, usbip_source_host_for_device
 from foundation.aoa_hid_mode import profile_hid_options
 from foundation.aoa_profile import commands_digest, parse_profile_commands
@@ -175,17 +175,37 @@ def prepare_local_firmware_recovery(
         raise ApiError.conflict("目标 USB 端口已被其他操作占用")
     records = [claim, *extra]
     return {"worker_id": worker_id, "device_id": device["id"], "snapshot": snapshot,
-            "owner_id": principal_owner_id(request), "claim_source_id": source,
+            "owner_id": principal_owner_id(request),
+            "actor_id": principal_actor_id(request), "claim_source_id": source,
             "extra_claim_source_id": extra_source,
             "lease_tokens": repository.claim_fencing_tokens(records, claim["id"]),
             "operation_id": f"firmware-aoa:{claim['id']}"}
 
 
 def release_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -> None:
-    if prepared:
-        from .api import service
+    """Release this burn's port aliases only while those leases are still current.
 
-        service().repository.claims.release(prepared["extra_claim_source_id"])
+    The original firmware claim stays. A later claim that reused the alias
+    source keeps the port. Payloads that never recorded an alias token do
+    not fall back to releasing every active row of that source.
+    """
+    if not prepared:
+        return
+    from .api import service
+    from .device_operations.execution import release_current_operation_claim
+
+    source = str(prepared.get("extra_claim_source_id") or "")
+    device_id = str(prepared.get("device_id") or "")
+    tokens = [
+        token for token in (prepared.get("lease_tokens") or [])
+        if isinstance(token, dict) and str(token.get("device_id") or "") != device_id
+    ]
+    if not source or not tokens:
+        return
+    release_current_operation_claim(
+        service().repository,
+        {"claim_source_id": source, "lease_tokens": tokens},
+    )
 
 
 def validate_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -> None:
@@ -249,7 +269,8 @@ async def run_local_firmware_recovery(
         prepared["worker_id"], payload["devices"], payload, prepared["owner_id"])
     command = repository.create_command({
         "worker_id": prepared["worker_id"], "command_type": "device_action",
-        "operation_id": prepared["operation_id"], "initial_status": "accepted", "payload": payload})
+        "operation_id": prepared["operation_id"], "initial_status": "accepted",
+        "actor_id": prepared["actor_id"], "payload": payload})
     try:
         started = repository.start_local_command(command["id"])
     except Exception:

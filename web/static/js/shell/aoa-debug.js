@@ -42,6 +42,7 @@ function aoaDebugReset() {
 
 function aoaDebugWatch() {
     if (aoaDebugState.polling) return;
+    const scope = window.GmsPageLifecycle?.viewScopeFor('devices', 'aoa');
     aoaDebugState.polling = window.gmsStartPolling(async signal => {
         const id = aoaDebugState.commandId;
         if (!id || aoaDebugState.ending) return;
@@ -56,7 +57,7 @@ function aoaDebugWatch() {
             aoaSetStatus(clean ? '调试空闲超时，HID 连接已结束'
                 : `调试连接已结束，请检查 USB 状态：${command.error || '清理异常'}`, clean ? '' : 'warning');
         } catch (error) { /* 网络恢复后继续跟随原会话，不重新发送输入。 */ }
-    }, {interval: 2000});
+    }, {interval: 2000, scope, signal: scope?.signal});
 }
 
 async function aoaDebugExecute(command, worker, device, onProgress) {

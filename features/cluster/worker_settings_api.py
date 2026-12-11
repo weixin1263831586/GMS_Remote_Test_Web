@@ -28,9 +28,9 @@ async def get_worker_config(
     """Return the configurable parameters of a Worker."""
     worker = service().repository.get_worker(worker_id)
     if worker is None:
-        raise HTTPException(404, "worker not found")
+        raise ApiError.not_found("worker not found")
     if worker_id == service().config.local_worker_id and not service().has_command_agent(worker_id):
-        raise HTTPException(503, "local Worker Agent is offline")
+        raise ApiError.dependency_unavailable("local Worker Agent is offline")
     result = await _run_worker_command(worker_id, "get_config", {}, timeout=15)
     return {"success": True, "config": result}
 
@@ -44,22 +44,28 @@ async def update_worker_config(
     """Update configurable Worker parameters and restart the agent to apply."""
     worker = service().repository.get_worker(worker_id)
     if worker is None:
-        raise HTTPException(404, "worker not found")
+        raise ApiError.not_found("worker not found")
     if worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "worker is not online")
+        raise ApiError.conflict(
+            "worker is not online",
+            next_actions=({"action": "Wait for the Worker Agent to reconnect before editing config"},),
+        )
     if int(worker.get("running_jobs") or 0) > 0:
-        raise HTTPException(409, "Worker configuration cannot change while tests are running")
+        raise ApiError.conflict(
+            "Worker configuration cannot change while tests are running",
+            next_actions=({"action": "Stop or wait for active Worker tests to finish before changing max_jobs"},),
+        )
     max_jobs = body.get("max_jobs")
     if max_jobs is not None:
         try:
             max_jobs = int(max_jobs)
         except (TypeError, ValueError):
-            raise HTTPException(400, "max_jobs must be an integer") from None
+            raise ApiError.malformed_request("max_jobs must be an integer") from None
         if not 1 <= max_jobs <= 32:
-            raise HTTPException(400, "max_jobs must be between 1 and 32")
+            raise ApiError.malformed_request("max_jobs must be between 1 and 32") from None
         body["max_jobs"] = max_jobs
     if worker_id == service().config.local_worker_id and not service().has_command_agent(worker_id):
-        raise HTTPException(503, "local Worker Agent is offline")
+        raise ApiError.dependency_unavailable("local Worker Agent is offline")
     result = await _run_worker_command(worker_id, "update_config", body, timeout=15)
     return {"success": True, **result}
 
@@ -78,7 +84,7 @@ async def _manage_worker_vnc(worker_id: str, request: Request, *, force_restart:
     command = "restart_vnc" if force_restart else "ensure_vnc"
     try:
         result = await _run_worker_command(worker_id, command, {}, timeout=65)
-    except HTTPException:
+    except (HTTPException, ApiError):
         raise
     except Exception as exc:
         message = record_internal_error(logger, "启动或恢复 VNC", "Worker VNC command failed")
@@ -126,13 +132,13 @@ async def check_worker_vpn(
     """
     worker = service().repository.get_worker(worker_id)
     if worker is None:
-        raise HTTPException(404, "worker not found")
+        raise ApiError.not_found("worker not found")
     if worker.get("status") not in {"online", "busy"}:
         return {"connected": None}
     try:
         result = await _run_worker_command(worker_id, "check_vpn", {}, timeout=10)
         return {"connected": result.get("connected")}
-    except HTTPException:
+    except (HTTPException, ApiError):
         return {"connected": None}
 
 
@@ -144,13 +150,15 @@ async def list_worker_vpn_connections(
     """List VPN connections preconfigured in the worker host's NetworkManager."""
     worker = service().repository.get_worker(worker_id)
     if worker is None:
-        raise HTTPException(404, "worker not found")
+        raise ApiError.not_found("worker not found")
     if worker.get("status") not in {"online", "busy"}:
         return {"success": False, "connections": [], "error": "worker is not online"}
     try:
         result = await _run_worker_command(
             worker_id, "list_vpn_connections", {}, timeout=10,
         )
+    except ApiError as exc:
+        return {"success": False, "connections": [], "error": exc.message}
     except HTTPException as exc:
         return {"success": False, "connections": [], "error": str(exc.detail)}
     return {"success": True, "connections": result.get("connections") or []}
@@ -165,17 +173,20 @@ async def connect_worker_vpn(
     """Activate a preconfigured VPN connection on the worker host."""
     vpn_name = str(payload.get("vpn_name") or "").strip()
     if not vpn_name:
-        raise HTTPException(400, "vpn_name is required")
+        raise ApiError.malformed_request("vpn_name is required")
     worker = service().repository.get_worker(worker_id)
     if worker is None:
-        raise HTTPException(404, "worker not found")
+        raise ApiError.not_found("worker not found")
     if worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "worker is not online")
+        raise ApiError.conflict(
+            "worker is not online",
+            next_actions=({"action": "Verify the Worker is online before connecting VPN"},),
+        )
     try:
         result = await _run_worker_command(
             worker_id, "connect_vpn", {"vpn_name": vpn_name}, timeout=70,
         )
-    except HTTPException:
+    except (HTTPException, ApiError):
         raise
     return {
         "success": True,

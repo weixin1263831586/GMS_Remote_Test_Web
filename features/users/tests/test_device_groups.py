@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from features.users import device_groups
+from foundation.error_model import ApiError
 
 
 class DeviceGroupPersistenceTests(unittest.TestCase):
@@ -74,6 +75,25 @@ class DeviceGroupPersistenceTests(unittest.TestCase):
         path.write_text('{"groups": {"not": "a list"}}', encoding='utf-8')
 
         self.assertEqual(device_groups.load_device_groups('alice'), [])
+
+    def test_invalid_group_shape_uses_shared_api_error(self):
+        with self.assertRaises(ApiError) as error:
+            device_groups.normalize_device_groups({"not": "an array"})
+        self.assertEqual(error.exception.code, "MALFORMED_REQUEST")
+        self.assertEqual(error.exception.status_code, 400)
+
+    def test_reorder_deduplicates_ids_and_rejects_invalid_shape(self):
+        groups = [
+            {"id": "a", "name": "A", "device_ids": []},
+            {"id": "b", "name": "B", "device_ids": []},
+        ]
+        self.assertTrue(device_groups.save_device_groups("alice", groups))
+        response = device_groups._mutate_device_groups("alice", {"ids": 5}, "reorder")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.body)["code"], "MALFORMED_REQUEST")
+        self.assertEqual([g["id"] for g in device_groups.load_device_groups("alice")], ["a", "b"])
+        device_groups._mutate_device_groups("alice", {"ids": ["b", "b", "a"]}, "reorder")
+        self.assertEqual([g["id"] for g in device_groups.load_device_groups("alice")], ["b", "a"])
 
     def test_legacy_owner_groups_are_not_imported_implicitly(self):
         old_owner = 'account.1'
@@ -152,6 +172,52 @@ class DeviceGroupPersistenceTests(unittest.TestCase):
         self.assertEqual(properties['worker-a:ABC']['model'], 'rk')
         self.assertEqual(properties['worker-a:ABC']['source_host'], 'Lab A')
 
+    def test_automatic_group_labels_preserve_rule_identity_and_membership(self):
+        cases = [
+            ('android_version', '16', 'Android 16'),
+            ('android_version', 'Android 17', 'Android 17'),
+            ('soc', 'RK3588', 'RK3588'),
+            ('worker', 'ats-worker-244', 'ats-worker-244'),
+            ('model', 'SSI 16 on ARM64', 'SSI 16 on ARM64'),
+            ('android_version', '未知', '未知'),
+        ]
+        for dimension, value, expected in cases:
+            with self.subTest(dimension=dimension, value=value):
+                new = device_groups.build_automatic_device_group(dimension, value, ['SERIAL1'])
+                self.assertEqual(new['name'], expected)
+                legacy = {'id': new['id'], 'name': f'{dimension}: {value}',
+                          'color': '#123456', 'device_ids': ['SERIAL1'], 'followed': True}
+                normalized, = device_groups.normalize_device_groups([legacy])
+                self.assertEqual(normalized, {
+                    **legacy, 'name': expected, 'auto_dimension': dimension, 'auto_value': value,
+                })
+                self.assertEqual(device_groups.normalize_device_groups([normalized]), [normalized])
+        manual = {'id': 'g_abc', 'name': 'android_version: 16', 'device_ids': ['SERIAL2']}
+        self.assertEqual(device_groups.normalize_device_groups([manual])[0]['name'], manual['name'])
+        old_renamed = {'id': 'auto_model_rk', 'name': 'Lab custom', 'device_ids': ['SERIAL3']}
+        self.assertNotIn('auto_dimension', device_groups.normalize_device_groups([old_renamed])[0])
+
+    def test_friendly_legacy_groups_keep_auto_assignment_after_reload_and_rename(self):
+        original = {'id': 'auto_android_version_16', 'name': 'android_version: 16',
+                    'color': '#123456', 'device_ids': ['OLD'], 'followed': True}
+        self.assertTrue(device_groups.save_device_groups('alice', [original]))
+        loaded, = device_groups.load_device_groups('alice')
+        self.assertEqual(loaded['name'], 'Android 16')
+        self.assertEqual(loaded['id'], original['id'])
+        self.assertEqual(loaded['device_ids'], ['OLD'])
+        self.assertTrue(loaded['followed'])
+        device_groups._mutate_device_groups('alice', {'id': original['id'], 'name': 'Lab 16'}, 'update')
+        updated = device_groups.auto_assign_new_devices('alice', {
+            'NEW': {'android_version': '16'},
+            'OTHER': {'android_version': '17'},
+        })
+        by_id = {group['id']: group for group in updated}
+        self.assertEqual(by_id[original['id']]['name'], 'Lab 16')
+        self.assertEqual(by_id[original['id']]['device_ids'], ['OLD', 'NEW'])
+        self.assertEqual(by_id['auto_android_version_17']['name'], 'Android 17')
+        self.assertEqual(by_id['auto_android_version_17']['device_ids'], ['OTHER'])
+        self.assertEqual(device_groups.load_device_groups('alice'), updated)
+
     def test_remote_devices_are_continuously_added_to_automatic_groups(self):
         groups = [{
             'id': 'auto_model_rk',
@@ -182,7 +248,7 @@ class DeviceGroupPersistenceTests(unittest.TestCase):
             'alice', {'worker-b:XYZ': {'source_host': 'Lab B'}}
         )
 
-        lab_b = next(group for group in updated if group['name'] == 'worker: Lab B')
+        lab_b = next(group for group in updated if group['name'] == 'Lab B')
         self.assertEqual(lab_b['device_ids'], ['worker-b:XYZ'])
 
     def test_auto_assign_concurrent_with_manual_create_keeps_both(self):

@@ -240,7 +240,14 @@ def test_background_slow_command_reports_completion(tmp_path):
     assert request_correlation.get() is None
     saved = agent.runtime.previous_command("cmd-dev")
     assert saved["status"] == "completed"
-    agent.client.ack.assert_called_once_with("cmd-dev", "completed", result, "")
+    agent.client.ack.assert_called_once()
+    ack_args = agent.client.ack.call_args.args
+    assert ack_args[:2] == ("cmd-dev", "completed")
+    assert ack_args[2]["rebooted"] == ["serial-1"]
+    assert ack_args[2]["remote_confirmation"] == "completed"
+    assert ack_args[2]["task_id"] == "cmd-dev"
+    assert ack_args[2]["execution_id"]
+    assert ack_args[3] == ""
 
 
 def test_background_slow_command_reports_failure(tmp_path):
@@ -995,7 +1002,7 @@ def test_start_process_closes_parent_log_descriptors(tmp_path):
     runtime = WorkerRuntime(config)
     process = MagicMock(pid=1234)
 
-    with patch("worker.runtime.subprocess.Popen", return_value=process) as popen, patch(
+    with patch("worker.runtime.open_process_group", return_value=process) as popen, patch(
         "worker.runtime.os.getpgid", return_value=1234
     ):
         runtime.start_process({
@@ -1019,7 +1026,7 @@ def test_start_process_kills_child_when_job_persistence_fails(tmp_path):
     process.wait.return_value = -signal.SIGKILL
 
     with patch(
-        "worker.runtime.subprocess.Popen", return_value=process
+        "worker.runtime.open_process_group", return_value=process
     ), patch(
         "worker.runtime.os.getpgid", return_value=1234
     ), patch(
@@ -1233,7 +1240,7 @@ def test_start_process_rebuilds_argv_from_execution_spec_not_payload(tmp_path):
     }
     tampered = [str(script), "cts", "CtsEvilTestCases"]
 
-    with patch("worker.runtime.subprocess.Popen", return_value=process) as popen, patch(
+    with patch("worker.runtime.open_process_group", return_value=process) as popen, patch(
         "worker.runtime.os.getpgid", return_value=1234
     ):
         runtime.start_process({

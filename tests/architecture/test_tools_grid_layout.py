@@ -48,14 +48,19 @@ def test_vpn_proxy_card_uses_existing_builtin_link_contract():
 
 def test_tools_grid_columns_have_single_source_of_truth():
     css = _CSS.read_text(encoding="utf-8")
-    match = re.search(
-        r"\.tools-grid\s*\{[^}]*grid-template-columns:\s*([^;}]+)", css, re.DOTALL
+    rules = [
+        rule for rule in re.findall(r"\.tools-grid\s*\{([^}]*)\}", css)
+        if re.search(r"\b(?:grid-template-columns|gap)\s*:", rule)
+    ]
+    assert len(rules) == 1, "工具网格只允许一个布局定义，不按视口覆盖列宽"
+    assert re.search(
+        r"grid-template-columns:\s*repeat\(auto-fill, min\(100%, 120px\)\);",
+        rules[0],
     )
-    assert match, "common-layout.css 必须定义 .tools-grid 的 grid-template-columns"
-    # 桌面端固定 12 列（历史 auto-fill 写法曾受系统缩放/窗口宽度影响，
-    # 无法稳定达到预期列数）。
-    assert match.group(1).strip() == "repeat(12, 1fr)", (
-        f".tools-grid 应固定 12 列，实际是: {match.group(1).strip()}"
+    assert re.search(r"gap:\s*var\(--ui-spacing-sm\);", rules[0])
+    card = re.search(r"\.tool-card\s*\{([^}]*)\}", css)
+    assert card and not re.search(r"\b(?:max-)?width\s*:", card.group(1)), (
+        "卡片宽度由网格列统一决定，禁止卡片缩窄后产生额外间距"
     )
 
 
@@ -75,7 +80,7 @@ def test_no_inline_grid_styles_on_tools_grid_elements():
 
 
 
-def test_shared_tools_and_websites_cards_keep_original_square_dimensions():
+def test_shared_tools_and_websites_cards_use_square_dimensions():
     renderer = (WEB / "static" / "js" / "shell" / "tools-render.js").read_text(
         encoding="utf-8"
     )
@@ -90,9 +95,26 @@ def test_shared_tools_and_websites_cards_keep_original_square_dimensions():
     assert 'class="tools-footer"' in page_body
     assert 'data-tools-add' in page_body
     css = _CSS.read_text(encoding="utf-8")
-    assert re.search(r"\.tool-card\s*\{[^}]*min-height:\s*118px;", css)
+    card = re.search(r"\.tool-card\s*\{([^}]*)\}", css)
+    assert card and re.search(r"aspect-ratio:\s*1 / 1;", card.group(1))
+    assert re.search(r"min-height:\s*0;", card.group(1))
+    actions = re.search(r"\.tool-card > \.tool-actions\s*\{([^}]*)\}", css)
+    assert actions and re.search(r"flex-wrap:\s*nowrap;", actions.group(1))
+    assert re.search(r"justify-content:\s*center;", actions.group(1))
+    assert re.search(r"gap:\s*var\(--ui-spacing-xs\);", actions.group(1))
+    assert re.search(
+        r"\.tool-card > \.tool-actions:has\(> \.act-edit:first-child "
+        r"\+ \.act-danger:last-child\)\s*\{\s*gap:\s*6px;\s*\}",
+        css,
+    )
+    assert "grid-template-columns" not in actions.group(1)
+    assert re.search(
+        r"\.tool-actions :is\(\.act-edit, \.act-danger\)\s*\{[^}]*"
+        r"width:\s*var\(--ui-control-height-dense\);", css,
+    )
     assert re.search(r"\.tool-icon\s*\{[^}]*width:\s*40px;[^}]*height:\s*40px;", css)
     assert "tool-card ui-card" in renderer
+    assert "aspect-ratio:" not in renderer
     assert "min-height: 118px;" not in renderer
 
 

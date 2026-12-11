@@ -30,7 +30,10 @@ function setReportAnalysisActivityPhase(token, title, detail, uploadedPercent = 
     const progress = $('report-upload-progress');
     // Only show actual transfer progress.
     if (fill) fill.style.width = uploadedPercent === null ? '0%' : Math.round(uploadedPercent) + '%';
-    if (progress) progress.style.opacity = uploadedPercent === null ? '0' : '1';
+    if (progress) {
+        progress.style.opacity = uploadedPercent === null ? '0' : '1';
+        progress.setAttribute('aria-hidden', String(uploadedPercent === null));
+    }
 }
 
 function beginReportAnalysisActivity(title, detail) {
@@ -67,7 +70,10 @@ function beginReportAnalysisActivity(title, detail) {
         cancel.title = '停止等待并清除当前分析；已经在服务端运行的任务可能继续';
     }
     const progress = $('report-upload-progress');
-    if (progress) progress.style.opacity = '0';
+    if (progress) {
+        progress.style.opacity = '0';
+        progress.setAttribute('aria-hidden', 'true');
+    }
     reportAnalysisActivityStarted = Date.now();
     setReportAnalysisActivityPhase(token, title, detail);
     updateReportAnalysisElapsed();
@@ -76,7 +82,7 @@ function beginReportAnalysisActivity(title, detail) {
 }
 
 function pauseReportAnalysisClock() {
-    if (reportAnalysisActivityTimer !== null) clearInterval(reportAnalysisActivityTimer);
+    reportAnalysisActivityTimer?.();
     reportAnalysisActivityTimer = null;
 }
 
@@ -84,13 +90,14 @@ function resumeReportAnalysisClock() {
     if (currentPage !== 'report-analysis' || !$('report-upload-zone')?.classList.contains('report-analysis-busy')) return;
     if (reportAnalysisActivityTimer !== null) return;
     updateReportAnalysisElapsed();
-    reportAnalysisActivityTimer = setInterval(updateReportAnalysisElapsed, 1000);
+    const scope = window.GmsPageLifecycle?.scopeFor('report-analysis');
+    const owner = scope && !scope.disposed ? scope : window.GmsResources.document;
+    reportAnalysisActivityTimer = owner.interval(updateReportAnalysisElapsed, 1000);
 }
 
 function finishReportAnalysisActivity(token, error = '') {
     if (!isReportAnalysisActivityCurrent(token)) return false;
-    if (reportAnalysisActivityTimer !== null) clearInterval(reportAnalysisActivityTimer);
-    reportAnalysisActivityTimer = null;
+    pauseReportAnalysisClock();
     const zone = $('report-upload-zone');
     const status = $('report-analysis-activity');
     if (zone) zone.classList.remove('report-analysis-busy');
@@ -119,8 +126,7 @@ function clearReportAnalysisActivity() {
         currentReportAnalysisFetch.abort();
         currentReportAnalysisFetch = null;
     }
-    if (reportAnalysisActivityTimer !== null) clearInterval(reportAnalysisActivityTimer);
-    reportAnalysisActivityTimer = null;
+    pauseReportAnalysisClock();
     const zone = $('report-upload-zone');
     if (zone) zone.classList.remove('report-analysis-busy', 'report-analysis-error');
     const status = $('report-analysis-activity');

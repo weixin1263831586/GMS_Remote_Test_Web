@@ -1,0 +1,63 @@
+/* Shared multi-select dropdown; rows remain full-width touch targets. */
+button.ui-multi-select-trigger {
+    position: relative;
+    text-align: start;
+    padding-inline-end: var(--ui-control-height-icon);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: var(--darker-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+}
+.ui-multi-select-trigger::after {
+    content: "";
+    position: absolute;
+    inset-inline-end: var(--ui-button-inset);
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    border-inline-end: 1px solid currentColor;
+    border-bottom: 1px solid currentColor;
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+}
+.ui-multi-select-trigger[aria-expanded="true"]::after { transform: translateY(-25%) rotate(225deg); }
+.ui-multi-select-panel {
+    position: fixed;
+    z-index: 100;
+    box-sizing: border-box;
+    max-height: min(320px, calc(100vh - 16px));
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 2px;
+    background: var(--darker-bg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-control);
+    box-shadow: var(--shadow-md);
+}
+.ui-multi-select-panel[hidden] { display: none; }
+.ui-multi-select-panel :is(.ui-multi-select-option,.ui-multi-select-clear) {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-spacing-xs);
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: var(--ui-choice-target-height);
+    padding: var(--ui-spacing-xs);
+    text-align: start;
+    cursor: pointer;
+    color: var(--text-primary);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.ui-multi-select-panel :is(.ui-multi-select-option,.ui-multi-select-clear):hover { background: var(--light-bg); }
+.ui-multi-select-panel .ui-multi-select-clear {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+}
+.ui-multi-select-panel .ui-multi-select-clear[aria-pressed="true"] { color: var(--primary-color); }
+.ui-multi-select-option span { min-width: 0; overflow-wrap: anywhere; }

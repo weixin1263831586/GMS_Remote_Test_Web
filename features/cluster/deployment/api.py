@@ -32,7 +32,9 @@ from foundation.error_model import ApiError, record_internal_error
 from foundation.native_tools import compiled_worker_members
 from foundation.networking import split_host_port
 from foundation.processes import run_checked_command, run_local_command
+from foundation.runtime_env import env_get
 from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_pool import close_ssh
 from foundation.ssh_security import (
     scan_ssh_host_keys,
     trust_scanned_ssh_host_keys,
@@ -49,7 +51,7 @@ def _controller_cert_for_bundle(project_root: Path) -> Path:
 
     叶子证书当 CA 会重新触发 leaf-as-CA 验证失败; GMS_CERT_CRT 覆盖路径必须存在。
     """
-    env_path = os.getenv("GMS_CERT_CRT", "").strip()
+    env_path = env_get("GMS_CERT_CRT", "").strip()
     if env_path:
         override = Path(env_path).expanduser()
         if not override.is_file():
@@ -96,7 +98,7 @@ WORKER_HOST_TOOL_FILES = (
 
 def _host_tools_cache(project_root: Path) -> Path:
     if (project_root / "gms-runtime").is_file():
-        return Path(os.environ.get("GMS_DATA_ROOT") or project_root / "data") / "host-tools"
+        return Path(env_get("GMS_DATA_ROOT") or project_root / "data") / "host-tools"
     return project_root / "tools/GMS-Host-Tools"
 
 
@@ -112,7 +114,7 @@ def _prepare_gms_host_tools(project_root: Path) -> None:
 
 
 def _local_software_service_name() -> str:
-    base = os.getenv("GMS_SERVICE_NAME", "gms-web-app").strip()
+    base = env_get("GMS_SERVICE_NAME", "gms-web-app").strip()
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*", base):
         raise RuntimeError("invalid GMS service name")
     return f"{base}-local-software.service"
@@ -127,7 +129,7 @@ def _reconfigure_local_software() -> str:
     if unit_state.ok and unit_state.stdout.strip() == 'loaded':
         command = ["sudo", systemctl, "start", unit]
     else:
-        project_root = Path(os.environ.get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parents[3]).resolve()
+        project_root = Path(env_get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parents[3]).resolve()
         script = project_root / "scripts/deployment/worker/configure_worker_software.sh"
         if not script.is_file():
             raise RuntimeError(f"local Software script is missing: {script}")
@@ -176,7 +178,10 @@ async def reconfigure_local_worker_software(
     svc = service()
     worker = svc.repository.get_worker(svc.config.local_worker_id) or {}
     if _local_worker_has_active_tests(worker):
-        raise HTTPException(409, "Local Worker has running jobs")
+        raise ApiError.conflict(
+            "Local Worker has running jobs",
+            next_actions=({"action": "Wait for running local Worker jobs to finish before reconfiguring"},),
+        )
     global _LOCAL_SOFTWARE_ACTIVE_TASK
     with _LOCAL_SOFTWARE_LOCK:
         if _LOCAL_SOFTWARE_ACTIVE_TASK:
@@ -214,7 +219,7 @@ def local_worker_software_reconfiguration_status(
     with _LOCAL_SOFTWARE_LOCK:
         task = _LOCAL_SOFTWARE_TASKS.get(task_id)
         if task is None:
-            raise HTTPException(404, "local Software task not found")
+            raise ApiError.not_found("local Software task not found")
         return {"success": True, "task": dict(task)}
 
 
@@ -279,7 +284,7 @@ def _resolve_gts_credential() -> Path:
     must point GMS_GTS_CREDENTIAL_FILE at a repository-external 0600 JSON.
     """
 
-    configured = os.getenv("GMS_GTS_CREDENTIAL_FILE", "").strip()
+    configured = env_get("GMS_GTS_CREDENTIAL_FILE", "").strip()
     if not configured:
         raise ValueError(
             "GMS_GTS_CREDENTIAL_FILE is required; repository-bundled "
@@ -290,7 +295,10 @@ def _resolve_gts_credential() -> Path:
 
 def _deployment_host(connection: str) -> tuple[str, str, int]:
     if "@" not in connection:
-        raise HTTPException(400, "SSH host must use user@host format")
+        raise ApiError.malformed_request(
+            "SSH host must use user@host format",
+            next_actions=({"action": "Provide ssh_host formatted as username@hostname"},),
+        )
     username, raw_host = connection.split("@", 1)
     hostname, port = split_host_port(raw_host)
     if (
@@ -299,42 +307,43 @@ def _deployment_host(connection: str) -> tuple[str, str, int]:
         or not hostname
         or not (1 <= port <= 65535)
     ):
-        raise HTTPException(400, "invalid SSH host")
+        raise ApiError.malformed_request("invalid SSH host")
     return username, hostname, port
 
 
 def _ssh_connect_error(
     exc: BaseException, *, username: str, hostname: str, ssh_port: int,
-) -> HTTPException:
+) -> ApiError:
     logger.warning(
         "SSH connect failed for %s@%s:%s (%s)",
         username, hostname, ssh_port, type(exc).__name__,
     )
     if isinstance(exc, paramiko.AuthenticationException):
-        return HTTPException(
-            502,
+        return ApiError.upstream_failure(
             f"SSH authentication failed for {username}@{hostname}; "
             "please verify the SSH username and password",
+            service="ssh",
         )
     if isinstance(exc, TimeoutError):
-        return HTTPException(504, f"cannot connect to {hostname}:{ssh_port}")
+        return ApiError.dependency_timeout(f"cannot connect to {hostname}:{ssh_port}")
     if isinstance(exc, OSError):
-        return HTTPException(502, f"cannot connect to {hostname}:{ssh_port}")
-    if isinstance(exc, paramiko.SSHException):
-        return HTTPException(
-            502, f"SSH negotiation failed for {username}@{hostname}",
+        return ApiError.upstream_failure(
+            f"cannot connect to {hostname}:{ssh_port}", service="ssh",
         )
-    return HTTPException(502, "SSH connection failed")
+    if isinstance(exc, paramiko.SSHException):
+        return ApiError.upstream_failure(
+            f"SSH negotiation failed for {username}@{hostname}", service="ssh",
+        )
+    return ApiError.upstream_failure("SSH connection failed", service="ssh")
 
 
-def _host_key_scan_error(exc: BaseException) -> HTTPException:
+def _host_key_scan_error(exc: BaseException) -> ApiError:
     if isinstance(exc, ValueError):
-        return HTTPException(400, str(exc))
+        return ApiError.malformed_request(str(exc))
     timed_out = isinstance(exc.__cause__, subprocess.TimeoutExpired)
-    return HTTPException(
-        504 if timed_out else 502,
-        "SSH host-key scan timed out" if timed_out else "SSH host-key scan failed",
-    )
+    if timed_out:
+        return ApiError.dependency_timeout("SSH host-key scan timed out")
+    return ApiError.upstream_failure("SSH host-key scan failed", service="ssh")
 
 
 def _installer_failure(result: CommandResult) -> ApiError | None:
@@ -380,7 +389,10 @@ async def trust_worker_ssh_host_key(
     _username, hostname, port = _deployment_host(connection)
     keys = body.get("keys")
     if not isinstance(keys, list) or not keys:
-        raise HTTPException(400, "verified SSH host keys are required")
+        raise ApiError.malformed_request(
+            "verified SSH host keys are required",
+            next_actions=({"action": "Scan host keys and submit verified fingerprints"},),
+        )
     try:
         trusted = await asyncio.to_thread(
             trust_scanned_ssh_host_keys,
@@ -390,7 +402,7 @@ async def trust_worker_ssh_host_key(
             replace=bool(body.get("replace", False)),
         )
     except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise ApiError.conflict(str(exc)) from exc
     except RuntimeError as exc:
         logger.warning(
             "SSH host-key trust failed for %s:%s", hostname, port, exc_info=True,
@@ -449,7 +461,10 @@ async def deploy_adb_proxy_source(
     password = str(body.get("password") or "")
     controller_url = str(body.get("controller_url") or "").strip().rstrip("/")
     if not controller_url.startswith("https://"):
-        raise HTTPException(400, "Controller URL must use HTTPS")
+        raise ApiError.malformed_request(
+            "Controller URL must use HTTPS",
+            next_actions=({"action": "Specify an https:// Controller URL"},),
+        )
     username, hostname, ssh_port = _deployment_host(connection)
     worker_id = _adb_proxy_source_worker_id(connection, hostname)
     token = secrets.token_urlsafe(36)
@@ -472,7 +487,7 @@ async def deploy_adb_proxy_source(
                 exc, username=username, hostname=hostname, ssh_port=ssh_port,
             ) from exc
         if ssh is None:
-            raise HTTPException(502, "SSH connection failed")
+            raise ApiError.upstream_failure("SSH connection failed", service="ssh")
 
         archive_path: Path | None = None
         remote_archive = _staged_credential_path(
@@ -481,7 +496,7 @@ async def deploy_adb_proxy_source(
         # Token 暂存名随机化（同 _staged_credential_path 注释）。
         remote_token = _staged_credential_path(f"gms-adb-source-{worker_id}.token")
         try:
-            project_root = Path(os.environ.get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parents[3]).resolve()
+            project_root = Path(env_get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parents[3]).resolve()
             with tempfile.NamedTemporaryFile(
                 suffix=".tar.gz", delete=False
             ) as temporary:
@@ -550,7 +565,7 @@ async def deploy_adb_proxy_source(
                 "output": output,
             }
         finally:
-            ssh.close()
+            close_ssh(ssh)
             if archive_path:
                 archive_path.unlink(missing_ok=True)
 
@@ -573,18 +588,20 @@ async def deploy_adb_proxy_source(
                     "last_heartbeat_at": heartbeat_at,
                 }
             await asyncio.sleep(1)
-        raise HTTPException(
-            502,
+        raise ApiError.upstream_failure(
             f"adbproxy-rs已安装，但来源 Agent 在 {timeout} 秒内未产生有效心跳。"
             "请在目标主机检查 systemctl --user status gms-worker-agent",
+            service="worker",
         )
     except (HTTPException, ApiError):
         raise
     except RuntimeError as exc:
         logger.warning("ADB Proxy source dependency unavailable: %s", exc)
-        raise HTTPException(503, "部署依赖不可用") from exc
+        raise ApiError.dependency_unavailable("部署依赖不可用") from exc
     except Exception as exc:
-        raise HTTPException(500, record_internal_error(logger, "ADB Proxy 来源部署", "deploy failed")) from exc
+        raise ApiError.internal(record_internal_error(
+            logger, "ADB Proxy 来源部署", "deploy failed",
+        )) from exc
 
 
 @router.post("/workers/deploy")
@@ -603,20 +620,20 @@ async def deploy_worker(
     suite_root = str(body.get("suite_root") or "~/GMS-Suite").strip()
     save_password = body.get("save_password") is True
     if not re.fullmatch(r"[A-Za-z0-9._-]+", worker_id):
-        raise HTTPException(400, "invalid worker ID")
+        raise ApiError.malformed_request("invalid worker ID")
     if (
         not re.fullmatch(r"[A-Za-z0-9._~-]{8,256}", token)
         or not controller_url.startswith("https://")
     ):
-        raise HTTPException(
-            400,
+        raise ApiError.malformed_request(
             "SSH host, Worker Token and Controller URL are required",
+            next_actions=({"action": "Provide valid ssh_host, bearer token, and https:// controller_url"},),
         )
     username, hostname, ssh_port = _deployment_host(connection)
     try:
         gts_credential = _resolve_gts_credential()
     except ValueError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        raise ApiError.dependency_unavailable(str(exc)) from exc
 
     def _deploy() -> dict:
         from features.system import ssh_manager
@@ -636,14 +653,14 @@ async def deploy_worker(
                 exc, username=username, hostname=hostname, ssh_port=ssh_port,
             ) from exc
         if ssh is None:
-            raise HTTPException(502, "SSH connection failed")
+            raise ApiError.upstream_failure("SSH connection failed", service="ssh")
         archive_path = None
         try:
             if save_password and password and not config_manager.upsert_device_host_password(
                 connection, password
             ):
                 raise RuntimeError("saving the host credential failed")
-            project_root = Path(os.environ.get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parents[3]).resolve()
+            project_root = Path(env_get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parents[3]).resolve()
             with tempfile.NamedTemporaryFile(
                 suffix=".tar.gz", delete=False
             ) as temporary:
@@ -708,7 +725,7 @@ async def deploy_worker(
                 raise
             return {"success": True, "worker_id": worker_id, "output": output}
         finally:
-            ssh.close()
+            close_ssh(ssh)
             if archive_path:
                 archive_path.unlink(missing_ok=True)
 
@@ -730,19 +747,21 @@ async def deploy_worker(
                     "last_heartbeat_at": heartbeat_at,
                 }
             await asyncio.sleep(1)
-        raise HTTPException(
-            502,
+        raise ApiError.upstream_failure(
             f"安装脚本已完成，但 Worker 在 {timeout} 秒内未产生新心跳。请在目标主机执行 "
             "systemctl --user status gms-worker-agent 和 "
             "journalctl --user -u gms-worker-agent -n 50 --no-pager",
+            service="worker",
         )
     except (HTTPException, ApiError):
         raise
     except RuntimeError as exc:
         logger.warning("worker deployment dependency unavailable: %s", exc)
-        raise HTTPException(503, "部署依赖不可用") from exc
+        raise ApiError.dependency_unavailable("部署依赖不可用") from exc
     except Exception as exc:
-        raise HTTPException(500, record_internal_error(logger, "Worker 自动部署", "deploy failed")) from exc
+        raise ApiError.internal(record_internal_error(
+            logger, "Worker 自动部署", "deploy failed",
+        )) from exc
 
 
 def write_remote_private_file(sftp, remote_path: str, payload: bytes) -> None:

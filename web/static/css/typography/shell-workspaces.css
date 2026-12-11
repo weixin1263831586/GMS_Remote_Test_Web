@@ -1,6 +1,5 @@
 /* web/static/css/other-workspaces.css */
 html[data-ui-type-root="shell"] .page-ui-rework .page-header-row > .section-title { font-weight: var(--ui-type-weight-medium); }
-html[data-ui-type-root="shell"] .page-ui-rework :is(.pane-title, .suite-browser-title, .report-section-head) { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .page-ui-rework .workbench-stat .page-stat-value { font-size: var(--ui-type-size-stat); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .page-ui-rework .workbench-stat .page-stat-label { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .page-ui-rework :is(.table-placeholder, .suite-empty) { font-size: var(--ui-type-size-small); }
@@ -69,10 +68,8 @@ html[data-ui-type-root="shell"] #page-report-analysis #report-summary .summary-v
 html[data-ui-type-root="shell"] #page-report-analysis #report-summary .report-summary-context .summary-value { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #page-report-analysis #report-failures-title { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #page-report-analysis #report-details .report-provenance-chip { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #page-report-analysis #report-details .report-provenance-link { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-report-analysis .report-failure-module { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #page-report-analysis .report-failure-case { font: var(--ui-type-size-compact)/1.5 var(--ui-type-font-mono); }
-html[data-ui-type-root="shell"] #page-report-analysis .report-failure-preview { font: var(--ui-type-size-compact)/1.45 var(--ui-type-font-mono); }
 html[data-ui-type-root="shell"] #page-report-analysis .report-failure-status { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #page-report-analysis .report-detail-heading { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #page-report-analysis .report-stack { font: var(--ui-type-size-compact)/1.55 var(--ui-type-font-mono); }
@@ -112,9 +109,7 @@ html[data-ui-type-root="shell"] .agent-sdk-path-kind { font-size: var(--ui-type-
 html[data-ui-type-root="shell"] .agent-sdk-path-value { font-size: var(--ui-type-size-small); }
 
 /* web/static/css/aoa-workbench.css */
-html[data-ui-type-root="shell"] .aoa-workbench-title { font-size: var(--ui-type-size-section); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="shell"] .aoa-muted { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] .aoa-column-heading strong { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .aoa-column-heading > div:first-child > span { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #aoa-panel button { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #aoa-panel input[type="text"],
@@ -155,7 +150,6 @@ html[data-ui-type-root="shell"] #devices-main-view .device-management-table .ui-
 html[data-ui-type-root="shell"] #devices-main-view .device-management-table [data-device-field="model"] .ui-name { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-regular); }
 html[data-ui-type-root="shell"] #devices-main-view .device-management-table [data-device-field="soc"] .ui-name { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-regular); }
 html[data-ui-type-root="shell"] #devices-main-view .device-sort { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="shell"] #devices-main-view .device-row-actions .btn-xxs { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .inventory-footer { font-size: var(--ui-type-size-small); }
 
 /* web/static/css/workspace-panels.css */
@@ -187,7 +181,6 @@ html[data-ui-type-root="shell"] #auth-sshd-guide-content { font: var(--ui-type-s
 /* API catalog typography moved from other-workspaces.css. */
 html[data-ui-type-root="shell"] #page-api-docs .api-stat .page-stat-value { font-size: var(--ui-type-size-stat); }
 html[data-ui-type-root="shell"] #page-api-docs .api-stat-hint { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="shell"] #page-api-docs .api-category-toolbar .filter-btn { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-api-docs .api-docs-table thead th { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-api-docs.page-ui-rework .api-docs-table tbody td { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-api-docs .api-path { font-family: var(--ui-type-font-mono); }
@@ -207,7 +200,7 @@ html[data-ui-type-root="shell"] #page-api-docs .api-notes li { font-size: var(--
 html[data-ui-type-root="shell"] #page-test-suites .suite-download-label strong { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-download-label small { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-suite-name { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #page-test-suites .suite-browser-title { font-size: var(--ui-type-size-card) !important; }
+html[data-ui-type-root="shell"] #page-test-suites .suite-browser-title { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-browser-path { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-browser-actions .btn-xs { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-file-table-head { font-size: var(--ui-type-size-small); }
@@ -241,6 +234,7 @@ html[data-ui-type-root="shell"] #page-api-docs .api-param-row { font-size: var(-
 
 /* Dynamically rendered audit evidence uses standard title and code roles. */
 html[data-ui-type-root="shell"] .audit-detail-field { font-size: var(--ui-type-size-small); }
+html[data-ui-type-root="shell"] .audit-detail-value code { font: inherit; }
 html[data-ui-type-root="shell"] .audit-detail-block-title { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .audit-detail-block-code { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); }
 

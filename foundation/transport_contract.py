@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 
 
 TRANSPORT_SCHEMA_VERSION = 1
@@ -193,7 +194,7 @@ def execute_transport(
     builtin: Callable[[], dict[str, Any]],
 ) -> dict[str, Any]:
     """Use a configured binary executor, otherwise the built-in adapter."""
-    command = os.getenv(env_name, "").strip()
+    command = str(env_get(env_name, "") or "").strip()
     if command:
         return execute_external_transport(
             command,

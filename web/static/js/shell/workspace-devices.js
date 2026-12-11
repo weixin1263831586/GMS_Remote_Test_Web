@@ -186,6 +186,9 @@ function applyClusterMode(enabled) {
             'workspace-scope-cluster'
         );
         body.classList.add(enabled ? 'workspace-scope-cluster' : 'workspace-scope-single');
+        const paintScope = enabled ? 'cluster' : 'single';
+        document.documentElement.dataset.workspacePaintScope = paintScope;
+        window.gmsWritePrivateStorage('gms_workspace_paint_scope', paintScope, true);
     }
     document.querySelectorAll('.sidebar-item[data-page="cluster"]').forEach(item => {
         // 集群管理页也是启用集群模式和接入 Worker 的入口，单机模式下也必须可见。
@@ -201,14 +204,8 @@ function applyClusterMode(enabled) {
                 : '正在加载测试主机列表')
             : '当前为单机模式；切换到集群模式后可选择远端测试主机';
     }
-    const suiteWorkerSelect = document.getElementById('suite-worker-select');
-    if (suiteWorkerSelect?.closest('label')) suiteWorkerSelect.closest('label').style.display = enabled ? '' : 'none';
     const reportsWorkerSelect = document.getElementById('reports-worker-filter');
-    const reportsHostFilter = reportsWorkerSelect?.closest('label');
-    if (reportsHostFilter) {
-        reportsHostFilter.style.visibility = enabled ? 'visible' : 'hidden';
-        reportsHostFilter.style.pointerEvents = enabled ? '' : 'none';
-    }
+    if (reportsWorkerSelect) reportsWorkerSelect.disabled = !enabled;
     const terminalControl = document.getElementById('terminal-worker-control');
     if (terminalControl) terminalControl.style.display = enabled ? 'contents' : 'none';
     if (!enabled) {
@@ -320,7 +317,7 @@ async function initializeClusterMode() {
     return _initializeClusterModeInFlight;
 }
 
-window.addEventListener('gms:workspace-context-ready', event => {
+window.GmsResources.listen(window, 'gms:workspace-context-ready', event => {
     if (event.detail?.clusterStatus) state.clusterStatus = event.detail.clusterStatus;
     applyClusterMode(event.detail?.context?.scope_mode === 'cluster');
     if (typeof currentPage !== 'undefined' && currentPage === 'devices') {
@@ -328,7 +325,7 @@ window.addEventListener('gms:workspace-context-ready', event => {
     }
 });
 
-window.addEventListener('gms:workspace-context', event => {
+window.GmsResources.listen(window, 'gms:workspace-context', event => {
     const context = event.detail?.context || {};
     const previous = event.detail?.previous || {};
     const enabled = context.scope_mode === 'cluster';
@@ -340,7 +337,7 @@ window.addEventListener('gms:workspace-context', event => {
             && typeof currentPage !== 'undefined' && currentPage === 'devices'
             && typeof loadDevicesManagement === 'function') {
         // 模式切换后立即刷新对应设备清单。
-        setTimeout(() => loadDevicesManagement().catch(error =>
+        window.GmsResources.timeout(() => loadDevicesManagement().catch(error =>
             debugLog('[Devices] Scope refresh failed:', error)), 0);
     }
     const contextJobId = String(context.cluster_job_id || '');

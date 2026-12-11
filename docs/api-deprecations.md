@@ -62,7 +62,7 @@
 
 `POST /api/burn/serial` 已移除。该入口没有对应的设备烧写实现，旧版只返回占位结果。
 Web 页面和私人助理 已移除对应的控件和工具。查询当前设备序列号可使用设备列表
-或 `gms-rt-devices-list --json`。
+或 `gms-rt-devices-list --json`。旧 `gms-rt-burn-serial` CLI 同步移除。
 
 ## 维护
 

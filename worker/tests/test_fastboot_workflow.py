@@ -260,3 +260,5 @@ def test_mode_probe_shares_one_deadline_across_fastboot_commands() -> None:
 def test_vendor_partition_is_decided_in_python() -> None:
     assert vendor_partition("/images/vendor_boot-debug.img") == "vendor_boot"
     assert vendor_partition("/images/boot-debug.img") == "boot"
+    assert vendor_partition("/staging/vendor.img", gki=False) == "boot"
+    assert vendor_partition("/images/boot-debug.img", gki=True) == "vendor_boot"

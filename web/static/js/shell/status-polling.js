@@ -3,30 +3,14 @@ function startStatusPolling() {
     let shownPyudevWarning = false;
     let pollInterval = 2000;
     const maxPollInterval = 30000;
-    let pollTimer = null;
-    let pollRunning = false;
     let pollRequested = false;
     let stopped = false;
     // 服务重启/断网时轮询会连续失败；用一次提示告知用户，恢复后清除，
     // 而不是把每次 fetch 失败都当作程序错误打到控制台。
     let networkOutage = false;
-    const schedulePoll = delay => {
-        if (stopped) return;
-        if (pollTimer) clearTimeout(pollTimer);
-        pollTimer = setTimeout(() => {
-            pollTimer = null;
-            void pollStatus();
-        }, delay);
-    };
 
-    const pollStatus = async () => {
-        if (stopped) return;
-        if (pollRunning) {
-            pollRequested = true;
-            return;
-        }
-        pollRunning = true;
-        const documentSignal = window.GmsDocumentAbort.signal;
+    const pollStatus = async documentSignal => {
+        if (stopped || documentSignal.aborted) return;
         try {
             if (state.clusterJobId) {
                 const jobId = encodeURIComponent(state.clusterJobId);
@@ -215,27 +199,28 @@ function startStatusPolling() {
                 Math.max(pollInterval, 2000) * (authLost ? 5 : 1.5),
                 maxPollInterval
             );
-        } finally {
-            pollRunning = false;
-            const nextDelay = pollRequested ? 0 : pollInterval;
-            pollRequested = false;
-            schedulePoll(nextDelay);
         }
     };
+    const polling = window.gmsStartPolling(pollStatus, {
+        interval: () => {
+            const delay = pollRequested ? 0 : pollInterval;
+            pollRequested = false;
+            return delay;
+        },
+        signal: window.GmsDocumentAbort?.signal,
+        scope: window.GmsResources?.document,
+        immediate: false,
+    });
 
     stopTestStatusPolling = () => {
         stopped = true;
-        if (pollTimer) clearTimeout(pollTimer);
-        pollTimer = null;
+        polling.stop();
     };
     wakeTestStatusPolling = () => {
         if (stopped) return;
         pollInterval = 250;
-        if (pollRunning) {
-            pollRequested = true;
-            return;
-        }
-        schedulePoll(0);
+        pollRequested = true;
+        polling.wake();
     };
 
     wakeTestStatusPolling();

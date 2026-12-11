@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from foundation.cluster_port import get_cluster_service
+from foundation import cluster_port
+from foundation.cluster_port import worker_devices, worker_record
 from foundation.networking import is_local_host
 from foundation.timestamps import elapsed_seconds
 
@@ -17,16 +18,16 @@ def local_management_inventory() -> tuple[list[str], dict, dict, str] | None:
     返回 None 让调用方回退本机实时探针。
     """
     try:
-        cluster = get_cluster_service()
+        cluster = cluster_port.get_cluster_service()
         worker_id = cluster.config.local_worker_id
-        worker = cluster.repository.get_worker(worker_id)
+        worker = worker_record(cluster, worker_id)
         if not worker or worker.get('status') not in {'online', 'busy', 'draining'}:
             return None
         observed_at = worker.get('last_heartbeat_at') or ''
         age = elapsed_seconds(observed_at)
         if age is None or not 0 <= age <= cluster.offline_seconds:
             return None
-        inventory = cluster.repository.list_devices(worker_id)
+        inventory = worker_devices(cluster, worker_id)
     except (RuntimeError, AttributeError, TypeError, ValueError):
         return None
 

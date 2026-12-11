@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import uuid
 from typing import Any
@@ -48,6 +47,7 @@ from features.retrieval import (
     summarize_evidence,
 )
 from foundation.redaction import redact_sensitive_data
+from foundation.runtime_env import env_get
 from foundation.tasks import cancel_keyed_task, finish_keyed_task, start_keyed_task
 
 
@@ -210,7 +210,7 @@ def _context(session: dict, observations: list) -> str:
 
 async def start_project_turn(session: dict, request, req) -> bool:
     """Return immediately; session polling observes the model's bounded tool loop."""
-    if os.getenv("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() in {"0", "false", "off"}:
+    if env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() in {"0", "false", "off"}:
         session["agent_backend"] = {"mode": "rules", "state": "disabled", "detail": "kkagent 已禁用，使用规则路由"}
         return False
     if not kkagent_bridge.availability()["available"]:
@@ -260,13 +260,36 @@ async def start_project_turn(session: dict, request, req) -> bool:
         finally:
             finish_keyed_task(_project_tasks, sid, asyncio.current_task())
             restore_status()
+            from features.assistant.turn_task import release_assistant_turn
+
+            if session.get("status") == "cancelled":
+                outcome = "cancelled"
+            elif (session.get("agent_backend") or {}).get("state") == "failed":
+                outcome = "failed"
+            else:
+                outcome = "completed"
+            release_assistant_turn(sid, outcome, owner="background")
 
     def before_start_cancelled(done):
         if not started and done.cancelled() and sid not in _project_tasks:
             restore_status()
 
-    start_keyed_task(_project_tasks, sid, run(), on_done=before_start_cancelled)
+    from features.assistant.turn_task import handoff_assistant_turn
+    from features.assistant.turn_task import release_assistant_turn as release_turn
+
+    handoff_assistant_turn(sid)
+    try:
+        start_keyed_task(_project_tasks, sid, run(), on_done=before_start_cancelled)
+    except Exception:
+        release_turn(sid, "failed", owner="background")
+        raise
     return True
+
+
+def project_turn_running(session_id: str) -> bool:
+    """Whether the model loop for this session has not exited."""
+    task = _project_tasks.get(session_id)
+    return task is not None and not task.done()
 
 
 def cancel_project_turn(session_id: str) -> None:
@@ -322,7 +345,7 @@ async def execute_confirmed_tool(session, request, tool_name, params):
 
 async def handle_project_turn(session: dict, request, req) -> bool:
     """Use rules only when disabled/uninstalled, never after a runtime failure."""
-    if os.getenv("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() in {"0", "false", "off"}:
+    if env_get("GMS_ASSISTANT_KKAGENT_ENABLED", "1").lower() in {"0", "false", "off"}:
         return False
     if not kkagent_bridge.availability()["available"]:
         session["agent_backend"] = {"mode": "rules", "state": "unavailable", "detail": "kkagent 未安装"}

@@ -63,5 +63,5 @@ def test_svg_framed_and_dynamic_dialogs_both_keep_borders():
     css = (CSS / "modal-tech-dialogs.css").read_text(encoding="utf-8")
     assert ".modal-content.tech-dialog:not(:has(> .tech-frame))" in css
     assert ".modal-content.tech-dialog:has(> .tech-frame)" in css
-    assert "border: 1px solid #9867bd !important" in css
+    assert "border: 1px solid var(--ui-modal-border);" in css
     assert "prefers-reduced-motion" in css

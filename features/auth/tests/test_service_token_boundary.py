@@ -55,7 +55,7 @@ class ServiceTokenBoundaryTests(SecurityBoundaryFixtureTests):
             cluster_api.cluster_service = previous_service
 
         self.assertEqual(invalid.status_code, 401)
-        self.assertEqual(invalid.json()["detail"], "invalid worker token")
+        self.assertEqual(invalid.json()["error"], "invalid worker token")
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(accepted.json()["worker"]["id"], "worker-246")
 
@@ -104,7 +104,7 @@ class ServiceTokenBoundaryTests(SecurityBoundaryFixtureTests):
             cluster_api.cluster_service = previous_service
 
         self.assertEqual(invalid.status_code, 401)
-        self.assertEqual(invalid.json()["detail"], "invalid worker token")
+        self.assertEqual(invalid.json()["error"], "invalid worker token")
         self.assertEqual(accepted.status_code, 200)
         self.assertRegex(accepted.json()["access_token"], r"^[A-Z2-7]{8}$")
         self.assertIn("no-store", accepted.headers["cache-control"])
@@ -195,7 +195,7 @@ class ServiceTokenBoundaryTests(SecurityBoundaryFixtureTests):
             cluster_api.cluster_service = previous_service
 
         self.assertEqual(invalid.status_code, 401)
-        self.assertEqual(invalid.json()["detail"], "invalid worker token")
+        self.assertEqual(invalid.json()["error"], "invalid worker token")
         self.assertEqual(authenticated.status_code, 404)
 
 

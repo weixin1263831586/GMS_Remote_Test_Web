@@ -317,15 +317,35 @@ def require_role_when_auth_required(*roles: str):
     return dependency
 
 
+def has_permission(
+    request: HTTPConnection,
+    user: CurrentUser,
+    permission: str,
+    *,
+    revalidate_session: bool = False,
+) -> bool:
+    """Resolve permanent permission or live temporary human administrator authority."""
+    if user.has_permission(permission):
+        return True
+    if _identity_auth_method(request, user) != "session":
+        return False
+    if revalidate_session:
+        return is_elevated(request, revalidate_session=True)
+    return is_elevated(request)
+
+
 def require_permission(permission: str):
     def dependency(request: Request) -> CurrentUser:
         user = require_authenticated_user(request)
-        if user.has_permission(permission):
+        if has_permission(request, user, permission):
             return user
-        # 与 require_role 一致：临时管理员验证（elevation）也满足权限检查，
-        # 否则 UI 在成功二次验证后仍会收到 Permission denied。
-        if is_elevated(request):
-            return user
+        # Only browser sessions can acquire temporary administrator authority.
+        # Machine/agent scope denials must remain terminal, not step-up requests.
+        if _identity_auth_method(request, user) == "session":
+            raise HTTPException(
+                status_code=403,
+                detail={"message": "Elevation required", "elevation_required": True},
+            )
         raise HTTPException(status_code=403, detail="Permission denied")
 
     return dependency

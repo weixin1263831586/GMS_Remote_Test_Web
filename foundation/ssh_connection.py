@@ -8,6 +8,7 @@ from contextlib import contextmanager, suppress
 import paramiko
 
 from foundation.ssh_pool import close_ssh as close_ssh_resources
+from foundation.ssh_pool import remember_derived_channel
 from foundation.ssh_security import configure_strict_host_keys
 
 
@@ -73,6 +74,7 @@ def open_ssh_terminal(client, *, term="xterm-256color", resize=True):
         channel.setblocking(0)
         if resize:
             channel.resize_pty(width=80, height=24)
+        remember_derived_channel(client, channel)
         return channel
     except BaseException:
         if channel is not None:
@@ -99,6 +101,7 @@ def open_sftp_channel(ssh, *, timeout=None):
     try:
         if timeout is not None:
             sftp.get_channel().settimeout(timeout)
+        remember_derived_channel(ssh, sftp)
         return sftp
     except BaseException:
         close_ssh_resources(sftp)

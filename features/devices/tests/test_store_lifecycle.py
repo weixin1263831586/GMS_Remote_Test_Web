@@ -13,8 +13,11 @@ from foundation.error_model import ApiError
 
 
 def test_polling_reuses_initialized_stores(tmp_path, monkeypatch):
-    cluster = SimpleNamespace(repository=SimpleNamespace(db_path=tmp_path / 'cluster.sqlite3'))
-    monkeypatch.setattr(deployment_service, 'get_cluster_service', lambda: cluster)
+    cluster = SimpleNamespace(
+        repository=SimpleNamespace(db_path=tmp_path / 'cluster.sqlite3'),
+        data_root=tmp_path,
+    )
+    monkeypatch.setattr('foundation.cluster_port.get_cluster_service', lambda: cluster)
     deployments = deployment_service.store()
     debug = debug_service.store()
     # Reads and factory lookups must proceed while another process owns a write lock.
@@ -31,8 +34,11 @@ def test_polling_reuses_initialized_stores(tmp_path, monkeypatch):
 ])
 @pytest.mark.parametrize('rebuild', ['replace', 'truncate', 'legacy'])
 def test_cached_stores_reinitialize_rebuilt_databases(tmp_path, monkeypatch, service, table, rebuild):
-    cluster = SimpleNamespace(repository=SimpleNamespace(db_path=tmp_path / 'cluster.sqlite3'))
-    monkeypatch.setattr(deployment_service, 'get_cluster_service', lambda: cluster)
+    cluster = SimpleNamespace(
+        repository=SimpleNamespace(db_path=tmp_path / 'cluster.sqlite3'),
+        data_root=tmp_path,
+    )
+    monkeypatch.setattr('foundation.cluster_port.get_cluster_service', lambda: cluster)
     cached = service.store()
     if rebuild == 'replace':
         replacement = tmp_path / 'replacement.db'

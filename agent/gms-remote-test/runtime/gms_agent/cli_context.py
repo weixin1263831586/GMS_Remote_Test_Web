@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import functools
+import json
 import os
 import shlex
 import sys
+from pathlib import Path
 
 from . import profile_store
 
@@ -19,6 +22,22 @@ HUMAN_COMMANDS = {
     "gms-rt-auth-login", "gms-rt-auth-logout", "gms-rt-auth-elevate",
     "gms-rt-auth-elevation-reset", "gms-rt-approval-create",
 }
+REGISTRY_PATH = Path(__file__).resolve().parent.parent / "cli" / "command-registry.json"
+
+
+@functools.lru_cache(maxsize=1)
+def human_command_names():
+    """Return commands that use the interactive human cookie session."""
+    commands = set(HUMAN_COMMANDS)
+    if REGISTRY_PATH.is_file():
+        try:
+            entries = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            entries = []
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("human_session_required") and entry.get("name"):
+                commands.add(entry["name"])
+    return frozenset(commands)
 
 
 def local_invocation(argv):
@@ -100,7 +119,7 @@ def resolve_cli_context(profile, server, argv=None):
         or os.environ.get("GMS_RT_OUTPUT") == "json"
         or os.environ.get("GMS_RT_NON_INTERACTIVE") == "1"
     )
-    human = bool(not unattended and argv[0] in HUMAN_COMMANDS and interactive_allowed())
+    human = bool(not unattended and argv[0] in human_command_names() and interactive_allowed())
     context = (profile_store.resolve_direct_cli_context(profile, server, human_session=True)
                if human else profile_store.resolve_direct_cli_context(profile, server))
     if context["mode"] == "error" and not profile:

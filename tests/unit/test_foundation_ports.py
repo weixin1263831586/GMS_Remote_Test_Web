@@ -274,6 +274,17 @@ class CrossFeatureWiringTests(unittest.TestCase):
         self.assertIsNotNone(cluster_port._worker_tokens)
         self.assertIsNotNone(automation_port._worker_status_provider)
 
+    def test_wire_cross_feature_services_registers_upload_staging_janitor(self):
+        """固件暂存（gms_firmware_uploads）经 port 暴露给无人值守磁盘清扫。"""
+        from foundation import ops_port
+
+        self.addCleanup(ops_port.configure_upload_staging_janitor, None)
+        ops_port.configure_upload_staging_janitor(None)
+
+        dependencies._wire_cross_feature_services()
+
+        self.assertIsNotNone(ops_port._upload_staging_janitor)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -469,7 +469,7 @@ class EvidencePipelineTests(EvidencePipelineFixture, unittest.TestCase):
             snapshot_id = snapshot["snapshot_id"]
 
             class _CrashingFetcher:
-                def __init__(self, owner_id, store=None):
+                def __init__(self, owner_id, store=None, *, actor_id=""):
                     self.store = fetcher.store
 
                 async def run(self, snap):
@@ -477,7 +477,9 @@ class EvidencePipelineTests(EvidencePipelineFixture, unittest.TestCase):
 
             async def scenario():
                 with patch.object(evidence, "EvidenceFetcher", _CrashingFetcher):
-                    task = evidence.start_evidence_fetch("owner-a", snapshot)
+                    task = evidence.start_evidence_fetch(
+                        "owner-a", snapshot, actor_id="actor-a",
+                    )
                     await asyncio.wait_for(asyncio.shield(task), timeout=5)
 
             asyncio.run(scenario())

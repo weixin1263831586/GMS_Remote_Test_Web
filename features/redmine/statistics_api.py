@@ -5,10 +5,10 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse
 
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError, record_internal_error
+from foundation.responses import error_response
 from foundation.tasks import run_owned_thread
 from foundation.timestamps import local_calendar_date, utc_iso
 
@@ -564,7 +564,7 @@ async def get_project_statistics(
     dashboard_cfg = manager.get_redmine_dashboard_config()
     profiles = dashboard_cfg.get("project_profiles") or []
     if not profiles:
-        return JSONResponse(status_code=404, content={"success": False, "error": "project dashboard is not configured"})
+        return error_response("project dashboard is not configured", status_code=404)
     requested = str(profile_id or "").strip()
     profile = next((item for item in profiles if item.get("id") == requested or item.get("project_id") == requested), profiles[0])
     project_id = str(profile.get("project_id") or profile.get("id") or "").strip()

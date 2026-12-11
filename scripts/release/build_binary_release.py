@@ -23,6 +23,8 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from foundation.runtime_env import env_get
+
 
 # Direct execution (python scripts/release/build_binary_release.py) puts only
 # scripts/release on sys.path. Add the checkout root before importing the
@@ -322,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dist-dir", type=Path, default=ROOT / "dist")
     parser.add_argument("--compiled-dist", type=Path,
                         help="previously built Nuitka .dist (still checked for leaks)")
-    parser.add_argument("--signing-key", default=os.environ.get("GMS_RELEASE_SIGNING_KEY", ""))
+    parser.add_argument("--signing-key", default=env_get("GMS_RELEASE_SIGNING_KEY", ""))
     args = parser.parse_args(argv)
     try:
         build(args)

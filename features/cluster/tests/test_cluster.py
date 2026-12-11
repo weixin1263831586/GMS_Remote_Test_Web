@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -172,6 +173,8 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch(
                 "features.users.resolve_client_display_id",
@@ -247,6 +250,8 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch.object(
                 cluster_api.cluster_service,
@@ -280,6 +285,8 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with TestClient(app) as client:
                 response = client.get("/api/cluster/suites?worker_id=worker-246")
@@ -327,6 +334,8 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
             app.include_router(cluster_api.router)
             tokens_path = Path(self.temp.name) / "cluster.json"
             tokens_path.write_text(
@@ -356,6 +365,8 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with patch.dict(
                 "os.environ",
@@ -398,12 +409,14 @@ class ClusterRepositoryTests(unittest.TestCase):
         })
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["ABC"], "suite_key": "CTS:17_r1",
             "automation_run_id": "ats-trace-1",
         })
         request = {
             "worker_id": "worker-246", "command_type": "start_test",
             "job_id": job["id"], "attempt_id": job["current_attempt_id"],
+            "actor_id": "tester",
             "operation_id": f"{job['current_attempt_id']}:start_test",
             "payload": {},
         }
@@ -452,6 +465,331 @@ class ClusterRepositoryTests(unittest.TestCase):
                 "session_id": "session-a", "connection_generation": 1,
                 "running_jobs": [], "devices": [], "suites": None,
             })
+
+    def test_stale_connection_generation_cannot_ack_or_poll_a_command(self):
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-a", "capabilities": {},
+        })
+        command = self.repo.create_command({
+            "worker_id": "worker-246", "command_type": "refresh_devices",
+            "payload": {},
+        })
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-b", "capabilities": {},
+        })
+        self.assertEqual(
+            self.repo.poll_commands("worker-246", expected_generation=1), [],
+        )
+        self.assertEqual(self.repo.get_command(command["id"])["status"], "queued")
+        stale = self.repo.ack_command(
+            "worker-246", command["id"],
+            {"status": "completed", "result": {"count": 1}, "error": ""},
+            expected_generation=1,
+        )
+        self.assertEqual(stale["status"], "queued")
+        self.assertEqual(self.repo.get_command(command["id"])["status"], "queued")
+        delivered = self.repo.poll_commands("worker-246", expected_generation=2)
+        self.assertEqual([item["id"] for item in delivered], [command["id"]])
+        completed = self.repo.ack_command(
+            "worker-246", command["id"],
+            {"status": "completed", "result": {"count": 1}, "error": ""},
+            expected_generation=2,
+        )
+        self.assertEqual(completed["status"], "completed")
+
+    def test_stale_connection_generation_cannot_append_command_events(self):
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-a", "capabilities": {},
+        })
+        command = self.repo.create_command({
+            "worker_id": "worker-246", "command_type": "refresh_devices",
+            "payload": {},
+        })
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-b", "capabilities": {},
+        })
+        stale = self.repo.append_command_events(
+            "worker-246", command["id"],
+            [{"sequence": 0, "message": "stale"}],
+            expected_generation=1,
+        )
+        self.assertEqual(stale, 0)
+        self.assertEqual(self.repo.list_command_events(command["id"]), [])
+        inserted = self.repo.append_command_events(
+            "worker-246", command["id"],
+            [{"sequence": 0, "message": "live"}],
+            expected_generation=2,
+        )
+        self.assertEqual(inserted, 1)
+        self.assertEqual(
+            [item["message"] for item in self.repo.list_command_events(command["id"])],
+            ["live"],
+        )
+
+    def test_stale_connection_generation_cannot_append_job_events(self):
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-a", "capabilities": {},
+        })
+        self.repo.heartbeat("worker-246", {
+            "session_id": "session-a", "connection_generation": 1,
+            "agent_version": "1", "running_jobs": [], "suites": [],
+            "devices": [{"serial": "ABC", "state": "available"}],
+        })
+        job = self.repo.create_job_with_leases({
+            "worker_id": "worker-246", "owner_id": "tester", "actor_id": "tester",
+            "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
+        })
+        attempt_id = job["current_attempt_id"]
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-b", "capabilities": {},
+        })
+        stale = self.repo.add_events(
+            job["id"], attempt_id, [{"sequence": 0, "message": "stale"}],
+            expected_generation=1, worker_id="worker-246",
+        )
+        self.assertEqual(stale, 0)
+        wrong_attempt = self.repo.add_events(
+            job["id"], "attempt-old", [{"sequence": 0, "message": "old-attempt"}],
+            expected_generation=2, worker_id="worker-246",
+        )
+        self.assertEqual(wrong_attempt, 0)
+        self.assertEqual(self.repo.list_events(job["id"]), [])
+        inserted = self.repo.add_events(
+            job["id"], attempt_id, [{"sequence": 0, "message": "live"}],
+            expected_generation=2, worker_id="worker-246",
+        )
+        self.assertEqual(inserted, 1)
+        self.assertEqual(
+            [item["message"] for item in self.repo.list_events(job["id"])],
+            ["live"],
+        )
+
+    def test_job_event_route_accepts_only_the_current_worker_generation(self):
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-a", "capabilities": {},
+        })
+        self.repo.heartbeat("worker-246", {
+            "session_id": "session-a", "connection_generation": 1,
+            "agent_version": "1", "running_jobs": [], "suites": [],
+            "devices": [{"serial": "ABC", "state": "available"}],
+        })
+        job = self.repo.create_job_with_leases({
+            "worker_id": "worker-246", "owner_id": "tester", "actor_id": "tester",
+            "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
+        })
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-b", "capabilities": {},
+        })
+        previous = cluster_api.cluster_service
+        cluster_api.cluster_service = ClusterService(self.repo)
+        try:
+            app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
+            app.include_router(cluster_api.router)
+            with patch("features.cluster.jobs.api._authenticate", return_value=None), TestClient(app) as client:
+                stale = client.post(
+                    f"/api/cluster/jobs/{job['id']}/events",
+                    headers={
+                        "Authorization": "Bearer token",
+                        "X-GMS-Worker-ID": "worker-246",
+                        "X-GMS-Worker-Session": "session-a",
+                        "X-GMS-Worker-Generation": "1",
+                    },
+                    json={
+                        "attempt_id": job["current_attempt_id"],
+                        "events": [{"sequence": 0, "message": "stale"}],
+                    },
+                )
+                self.assertEqual(stale.status_code, 409, stale.text)
+                current = client.post(
+                    f"/api/cluster/jobs/{job['id']}/events",
+                    headers={
+                        "Authorization": "Bearer token",
+                        "X-GMS-Worker-ID": "worker-246",
+                        "X-GMS-Worker-Session": "session-b",
+                        "X-GMS-Worker-Generation": "2",
+                    },
+                    json={
+                        "attempt_id": job["current_attempt_id"],
+                        "events": [{"sequence": 0, "message": "live"}],
+                    },
+                )
+        finally:
+            cluster_api.cluster_service = previous
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.json()["inserted"], 1)
+        self.assertEqual(
+            [item["message"] for item in self.repo.list_events(job["id"])],
+            ["live"],
+        )
+
+    def test_stale_connection_generation_cannot_publish_job_artifact(self):
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-a", "capabilities": {},
+        })
+        self.repo.heartbeat("worker-246", {
+            "session_id": "session-a", "connection_generation": 1,
+            "agent_version": "1", "running_jobs": [], "suites": [],
+            "devices": [{"serial": "ABC", "state": "available"}],
+        })
+        job = self.repo.create_job_with_leases({
+            "worker_id": "worker-246", "owner_id": "tester", "actor_id": "tester",
+            "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
+        })
+        content = b"one"
+        digest = hashlib.sha256(content).hexdigest()
+        previous = cluster_api.cluster_service
+        cluster_api.cluster_service = ClusterService(self.repo)
+        try:
+            app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
+            app.include_router(cluster_api.router)
+            with patch("features.cluster.artifacts_api._authenticate", return_value=None), TestClient(app) as client:
+                live = {
+                    "Authorization": "Bearer token",
+                    "X-GMS-Worker-ID": "worker-246",
+                    "X-GMS-Worker-Session": "session-a",
+                    "X-GMS-Worker-Generation": "1",
+                }
+                base = f"/api/cluster/jobs/{job['id']}/artifacts/uploads"
+                initialized = client.post(base, headers=live, json={
+                    "attempt_id": job["current_attempt_id"],
+                    "filename": "result.zip",
+                    "artifact_type": "file",
+                    "size_bytes": len(content),
+                    "sha256": digest,
+                    "chunk_size": 65536,
+                    "chunk_count": 1,
+                })
+                self.assertEqual(initialized.status_code, 200, initialized.text)
+                upload_id = initialized.json()["upload"]["id"]
+                chunk = client.put(
+                    f"{base}/{upload_id}/chunks/0",
+                    headers={**live, "X-Chunk-SHA256": digest},
+                    content=content,
+                )
+                self.assertEqual(chunk.status_code, 200, chunk.text)
+                self.repo.register_worker({
+                    "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+                    "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+                    "session_id": "session-b", "capabilities": {},
+                })
+                stale = {
+                    **live,
+                    "X-GMS-Worker-Session": "session-a",
+                    "X-GMS-Worker-Generation": "1",
+                }
+                current = {**live, "X-GMS-Worker-Session": "session-b", "X-GMS-Worker-Generation": "2"}
+                stale_chunk = client.put(
+                    f"{base}/{upload_id}/chunks/0",
+                    headers={**stale, "X-Chunk-SHA256": digest},
+                    content=content,
+                )
+                self.assertEqual(stale_chunk.status_code, 409, stale_chunk.text)
+                stale_complete = client.post(
+                    f"{base}/{upload_id}/complete",
+                    headers=stale,
+                    json={"chunk_count": 1},
+                )
+                self.assertEqual(stale_complete.status_code, 409, stale_complete.text)
+                stale_put = client.put(
+                    f"/api/cluster/jobs/{job['id']}/artifacts/stdout.log"
+                    f"?attempt_id={job['current_attempt_id']}",
+                    headers=stale,
+                    content=content,
+                )
+                self.assertEqual(stale_put.status_code, 409, stale_put.text)
+                self.assertEqual(self.repo.list_artifacts(job["id"]), [])
+                with self.repo.connect() as conn:
+                    upload_status = conn.execute(
+                        "SELECT status FROM cluster_artifact_uploads WHERE id=?",
+                        (upload_id,),
+                    ).fetchone()[0]
+                self.assertEqual(upload_status, "uploading")
+                published = client.post(
+                    f"{base}/{upload_id}/complete",
+                    headers=current,
+                    json={"chunk_count": 1},
+                )
+        finally:
+            cluster_api.cluster_service = previous
+        self.assertEqual(published.status_code, 200, published.text)
+        self.assertEqual(self.repo.list_artifacts(job["id"])[0]["sha256"], digest)
+
+    def test_stale_connection_generation_cannot_complete_transfer(self):
+        self.repo.register_worker({
+            "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+            "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+            "session_id": "session-a", "capabilities": {},
+        })
+        transfer = self.repo.create_transfer("worker-246", owner_id="tester")
+        content = b"one"
+        digest = hashlib.sha256(content).hexdigest()
+        previous = cluster_api.cluster_service
+        cluster_api.cluster_service = ClusterService(self.repo)
+        try:
+            app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
+            app.include_router(cluster_api.router)
+            with patch(
+                "features.cluster.transfers.ingest._authenticate", return_value=None,
+            ), TestClient(app) as client:
+                live = {
+                    "Authorization": "Bearer token",
+                    "X-GMS-Worker-ID": "worker-246",
+                    "X-GMS-Worker-Session": "session-a",
+                    "X-GMS-Worker-Generation": "1",
+                }
+                endpoint = f"/api/cluster/transfers/{transfer['id']}"
+                uploaded = client.put(f"{endpoint}/chunks/0", headers=live, content=content)
+                self.assertEqual(uploaded.status_code, 200, uploaded.text)
+                self.repo.register_worker({
+                    "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+                    "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+                    "session_id": "session-b", "capabilities": {},
+                })
+                stale = {**live, "X-GMS-Worker-Generation": "1"}
+                current = {**live, "X-GMS-Worker-Session": "session-b", "X-GMS-Worker-Generation": "2"}
+                stale_chunk = client.put(f"{endpoint}/chunks/1", headers=stale, content=b"x")
+                self.assertEqual(stale_chunk.status_code, 409, stale_chunk.text)
+                chunk_dir = self.repo.db_path.parent / "transfers" / transfer["id"] / "chunks"
+                self.assertEqual([path.name for path in chunk_dir.glob("*.part")], ["00000000.part"])
+                payload = {
+                    "filename": "report.zip",
+                    "size_bytes": len(content),
+                    "sha256": digest,
+                    "chunk_count": 1,
+                }
+                stale_complete = client.post(f"{endpoint}/complete", headers=stale, json=payload)
+                self.assertEqual(stale_complete.status_code, 409, stale_complete.text)
+                self.assertEqual(self.repo.get_transfer(transfer["id"])["status"], "uploading")
+                published = client.post(f"{endpoint}/complete", headers=current, json=payload)
+        finally:
+            cluster_api.cluster_service = previous
+        self.assertEqual(published.status_code, 200, published.text)
+        self.assertEqual(self.repo.get_transfer(transfer["id"])["status"], "completed")
+        self.assertEqual(self.repo.get_transfer(transfer["id"])["sha256"], digest)
 
     def test_unacknowledged_command_is_redelivered_after_delivery_lease(self):
         self.register()
@@ -523,6 +861,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         })
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
         })
         artifacts_root = self.repo.db_path.parent / "artifacts"
@@ -534,6 +873,7 @@ class ClusterRepositoryTests(unittest.TestCase):
         # 另一任务使用独立设备：验证 delete_job 只清理目标任务目录。
         other = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:DEF"], "suite_key": "CTS:17_r1",
         })
         other_dir = artifacts_root / other["id"]
@@ -619,6 +959,8 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = ClusterService(self.repo)
         try:
             app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
             app.include_router(cluster_api.router)
             tokens_path = Path(self.temp.name) / "cluster.json"
             tokens_path.write_text(
@@ -660,6 +1002,8 @@ class ClusterRepositoryTests(unittest.TestCase):
         cluster_api.cluster_service = svc
         try:
             app = FastAPI()
+            from foundation.error_model import register_api_error_handler
+            register_api_error_handler(app)
             app.include_router(cluster_api.router)
             with TestClient(app) as client:
                 self.assertFalse(client.get("/api/cluster/status").json()["enabled"])

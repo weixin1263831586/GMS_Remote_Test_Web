@@ -132,6 +132,11 @@ class BindingStore:
             "updated_at": utc_now(),
             "binding_version": 2,
         }
+        capture_task_id = str(value.get("capture_task_id") or "").strip()[:80]
+        if capture_task_id:
+            binding["capture_task_id"] = capture_task_id
+            binding["capture_owner_id"] = str(value.get("capture_owner_id") or "").strip()[:120]
+            binding["capture_actor_id"] = str(value.get("capture_actor_id") or "").strip()[:120]
         binding["identity_verified"] = bool(device_id and worker_id)
         with self._lock:
             self._bindings[key] = binding

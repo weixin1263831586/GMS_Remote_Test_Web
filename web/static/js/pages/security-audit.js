@@ -398,7 +398,7 @@ function renderAuditDetailBlock(title, content, options = {}) {
     const isJson = options.json !== false;
     const text = isJson ? formatAuditJson(content) : String(content || '-');
     return `
-        <div class="audit-detail-block">
+        <div class="audit-detail-block modal-result-card">
             <div class="audit-detail-block-title">${escapeHtml(title)}</div>
             <pre class="audit-detail-block-code ui-log-content">${escapeHtml(text)}</pre>
         </div>
@@ -418,7 +418,7 @@ function ensureSecurityAuditDetailModal() {
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">安全审计详情</span></div>
                 <button type="button" class="modal-close" aria-label="关闭" data-action="close-security-audit-detail">&times;</button>
             </div>
-            <div class="modal-body" id="security-audit-detail-body" style="overflow: auto; padding-right: 4px;">
+            <div class="modal-body modal-grid" id="security-audit-detail-body">
                 加载中...
             </div>
         </div>
@@ -553,6 +553,7 @@ const AUDIT_OUTBOX_CHANNEL_LABELS = {
 
 async function switchSecurityAuditView(view) {
     const selected = ['logs', 'outbox', 'disk'].includes(view) ? view : 'logs';
+    window.GmsPageLifecycle?.activateView('security-audit', selected);
     const views = {
         logs: document.getElementById('audit-main-view'),
         outbox: document.getElementById('audit-outbox-panel'),
@@ -562,14 +563,8 @@ async function switchSecurityAuditView(view) {
     for (const [name, element] of Object.entries(views)) {
         element.style.display = name === selected ? 'flex' : 'none';
     }
-    for (const [name, id] of [
-        ['logs', 'audit-logs-tab'], ['outbox', 'audit-outbox-tab'], ['disk', 'audit-disk-tab']
-    ]) {
-        const tab = document.getElementById(id);
-        tab?.classList.toggle('active', name === selected);
-        tab?.setAttribute('aria-selected', String(name === selected));
-    }
-    try { window.gmsPrivateSessionStorage.setItem('gms_audit_view', selected); } catch (_error) {}
+    window.GmsPageRefresh.tabs.commitMarkup(document.getElementById('audit-view-tabs'), selected);
+    try { window.GmsPageRefresh.tabs.write('gms_audit_view', selected); } catch (_error) {}
     const allUsersLabel = document.getElementById('email-outbox-all-users-label');
     if (allUsersLabel) {
         allUsersLabel.style.display = state.currentUser?.role === 'admin' ? 'inline-flex' : 'none';
@@ -670,7 +665,7 @@ function ensureOutboxDetailModal() {
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">历史邮件详情</span></div>
                 <button type="button" class="modal-close" aria-label="关闭" data-action="close-outbox-detail">&times;</button>
             </div>
-            <div class="modal-body" id="outbox-detail-body" style="overflow: auto; padding-right: 4px;">
+            <div class="modal-body modal-grid" id="outbox-detail-body">
                 加载中...
             </div>
         </div>
@@ -710,17 +705,17 @@ async function showOutboxDetail(emailId) {
         if (generation !== outboxDetailRequestGeneration) return;
         const entry = result.data || {};
         const sentBadge = entry.sent
-            ? '<span style="color: var(--success-color);">✓ 成功</span>'
-            : `<span style="color: var(--danger-color);">✗ 失败</span>`;
+            ? '<span class="modal-state-success">✓ 成功</span>'
+            : `<span class="modal-state-error">✗ 失败</span>`;
         const backlink = entry.ref_type && entry.ref_id
-            ? `${escapeHtml(entry.ref_type)}:<span style="user-select: all;">${escapeHtml(entry.ref_id)}</span>`
+            ? `${escapeHtml(entry.ref_type)}:<code>${escapeHtml(entry.ref_id)}</code>`
             : '-';
         const errorBlock = entry.error
             ? renderAuditDetailBlock('失败原因', entry.error, { json: false })
             : '';
         body.innerHTML = `
-            <div class="audit-detail-block">
-                ${renderOutboxDetailField('记录 ID', `<span style="user-select: all;">${escapeHtml(entry.id || '')}</span>`)}
+            <div class="audit-detail-block modal-result-card">
+                ${renderOutboxDetailField('记录 ID', `<code>${escapeHtml(entry.id || '')}</code>`)}
                 ${renderOutboxDetailField('时间', escapeHtml(formatOutboxTime(entry.created_at)))}
                 ${renderOutboxDetailField('通道', escapeHtml(AUDIT_OUTBOX_CHANNEL_LABELS[entry.channel] || entry.channel || '-'))}
                 ${renderOutboxDetailField('发送者', escapeHtml(entry.username || '系统'))}
@@ -901,16 +896,8 @@ async function loadAuditOutboxMore() {
 
 window.exportAuditOutbox = exportAuditOutbox;
 
-// 页签容器随登录就绪显示（模板与 users-view-tabs 一致）。
-function auditViewTabsEnsureVisible() {
-    if (!state.authReady) return;
-    const tabs = document.getElementById('audit-view-tabs');
-    if (tabs) tabs.style.display = 'flex';
-    bindAuditIntegrityCheck();
-}
-
-runAfterAuthReady(auditViewTabsEnsureVisible);
-window.addEventListener('gms:auth-ready', auditViewTabsEnsureVisible);
+// Bind the business action after authentication, independently of header paint.
+runAfterAuthReady(bindAuditIntegrityCheck);
 
 
 window.loadAuditOutbox = loadAuditOutbox;

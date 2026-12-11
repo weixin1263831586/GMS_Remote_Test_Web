@@ -2,35 +2,9 @@
 .tech-form-section { min-width: 0; }
 .tech-form-section > .tech-section-title { color: var(--text-secondary);  }
 /* Identity: connection summary first, then editable credentials. */
-.tech-dialog--username-detect .tech-field-card { min-height: 54px; }
-.tech-dialog--username-detect .modal-ssh-info { margin-top: 18px; color: var(--text-secondary); padding: 12px 0 0; border: 0; background: transparent;  }
-.tech-dialog--username-detect .tech-field-card:has(#username-detect-ip) { background: var(--tech-panel); border-color: var(--tech-edge-soft); }
 .tech-dialog--device-password #device-host-display,
 .tech-dialog--firmware-share-password #firmware-share-password-host {  color: var(--primary-light); }
-.tech-dialog--elevate #elevate-action-label { border-color: #997148; background: #2a2226; }
-.tech-dialog--vpn-credential .tech-field-card { min-height: 60px; }
-.tech-dialog--wifi .tech-form-section { display: grid; gap: 4px; }
-/* Creation forms: paired metadata in tool editors; simple categories stay stacked. */
-.tech-dialog--category .tech-field-card,
-.tech-dialog--ut-category .tech-field-card { min-height: 54px; }
-.tech-dialog--tool .tech-form-section:not(.tech-aligned-fields),
-.tech-dialog--ut-tool .tech-form-section:not(.tech-aligned-fields) { display: block; }
-.tech-dialog--tool .tech-section-title,
-.tech-dialog--ut-tool .tech-section-title { grid-column: 1 / -1; margin-bottom: 0; }
-.tech-dialog--tool .tech-field-card,
-.tech-dialog--ut-tool .tech-field-card { flex-wrap: nowrap; margin-bottom: 8px; }
-.tech-dialog--tool .tech-field-card > :is(input,select),
-.tech-dialog--ut-tool .tech-field-card > :is(input,textarea,select,.input-with-btn) { width: auto; flex: 1 1 0; min-width: 0; }
-.tech-dialog--tool .tech-field-card:has(#tool-url),
-.tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath),
-.tech-dialog--ut-tool .tech-field-card:has(#ut-tool-desc) { grid-column: 1 / -1; }
-/* The path row wraps an input and a nowrap browse button. Let that row shrink
-   and, on a narrow viewport, take the full card so the button stays inside. */
-.tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath) > div {
-  flex: 1 1 0; min-width: 0; max-width: 100%;
-}
-.tech-dialog--ut-tool #ut-tool-filepath { min-width: 0; }
-.tech-dialog--device-group .tech-field-card:has(.group-picklist) { display: grid; grid-template-columns: 38px minmax(0,1fr); }
+.tech-dialog--elevate #elevate-action-label { border-color: color-mix(in srgb, var(--warning-color) 25%, transparent); background: color-mix(in srgb, var(--warning-color) 9%, var(--card-bg)); }
 .tech-dialog--device-group .group-picklist { grid-column: 1 / -1; width: 100%; min-width: 0; max-height: 240px; overflow-y: auto; box-sizing: border-box; padding: var(--ui-spacing-md); background: var(--tech-input); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 /* Account choices first; keep help below as a quiet two-line note, not warning cards. */
 .tech-dialog--client-account-switch .client-account-switch-help {
@@ -43,21 +17,15 @@
 .tech-dialog--client-account-switch .client-account-switch-help strong {
   color: var(--text-primary); overflow-wrap: anywhere;
 }
-.tech-dialog--add-local-suite .tech-field-card .input-with-btn { display: flex; align-items: center; gap: var(--ui-spacing-sm); min-width: 0; }
-.tech-dialog--add-local-suite .input-with-btn > input { flex: 1 1 0; min-width: 0; }
-.tech-dialog--add-local-suite .input-with-btn > button { flex: 0 0 auto; }
-.tech-dialog--extract-suite .tech-field-card { margin-bottom: 12px; }
 /* Firmware: source and targets across the top; AOA configuration spans the width. */
-.firmware-preflight-grid { display: grid; grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); gap: 12px; }
+.tech-dialog .firmware-preflight-grid { grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); }
 .firmware-preflight-grid .modal-fieldset { margin: 0; }
 .firmware-preflight-grid .firmware-recovery-card { grid-column: 1 / -1; }
 .tech-dialog--firmware .firmware-target-card .modal-form-row { display: block; }
 .tech-dialog--firmware .firmware-target-card .modal-form-row > label,
 .tech-dialog--firmware .firmware-artifact-card .tech-field-glyph,
 .tech-dialog--firmware .firmware-artifact-card .modal-form-row > label { display: none; }
-.tech-dialog--firmware .firmware-target-list { padding: 6px 9px; border: 1px solid var(--tech-edge-soft); background: var(--tech-control); border-radius: 7px; color: var(--primary-light); min-height: var(--ui-control-height); max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
-.tech-dialog--firmware .firmware-artifact-card .tech-field-card { display: block; padding: 0; border: 0; background: transparent; }
-.tech-dialog--firmware .input-with-btn { display: flex; flex-wrap: nowrap; gap: 6px; }
+.tech-dialog--firmware .firmware-target-list { color: var(--primary-light); max-height: 90px; overflow: auto; align-content: safe center; }
 .tech-dialog--firmware #firmware-path { flex: 1 1 0; width: 0; }
 .tech-dialog--firmware .firmware-aoa-options { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px 12px; align-items: center; padding: 6px 0; }
 .tech-dialog--firmware .firmware-aoa-options .tech-field-card { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; padding: 0; margin: 0; border: 0; background: transparent; }
@@ -65,21 +33,15 @@
 .tech-dialog--firmware .firmware-aoa-options .tech-field-glyph { display: none; }
 .tech-dialog--firmware .firmware-aoa-options select { width: auto; flex: 1 1 0; }
 .tech-dialog--firmware .firmware-aoa-options input { width: 72px; flex: 0 0 72px; }
-.tech-dialog--firmware .modal-info-text { color: #e6be70; background: #352923; border-color: #efc45c; }
-.tech-dialog--gsi .tech-field-card { flex-wrap: wrap; }
 .tech-dialog--gsi .input-with-btn { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; }
 .tech-dialog--gsi .input-with-btn > input { flex: 1 1 240px; }
 /* Report transfer has a directional center rail, each side owns three fields. */
 .tech-dialog--report-copy .report-transfer-grid { display: grid; grid-template-columns: minmax(0,1fr) 30px minmax(0,1fr); gap: 10px; align-items: stretch; }
 .tech-dialog--report-copy .report-transfer-panel { padding: 14px; }
-.tech-dialog--report-copy .tech-field-card { margin-bottom: 8px; padding: 8px; }
 .tech-dialog--report-copy .tech-field-glyph { display: none; }
 .tech-dialog--report-copy .tech-field-stack { grid-template-columns: minmax(0,1fr); }
 .tech-dialog--report-copy .report-transfer-direction { display: grid; place-items: center; color: var(--primary-color); }
-.tech-dialog--report-copy .tech-field-card:last-child { margin-bottom: 0; }
-.tech-dialog--report-copy .tech-field-card > label { padding-left: 10px; }
-.tech-dialog--report-copy .tech-section-title { margin-bottom: 10px; }
-.tech-dialog--report-copy .modal-body > .modal-info-text { margin-top: 0; padding: 10px 14px;  }
+.tech-dialog--report-copy .modal-body > .modal-info-text { margin-top: 0; }
 /* ADB / USB-IP connection dialogs share a color emoji plug title glyph.
    Keep the established 28px title box and unchanged modal interaction. */
 .device-routing-modal-content.tech-dialog .tech-title-glyph {
@@ -141,20 +103,14 @@
 .tech-dialog--report-diagnosis .dx-section-head { padding-bottom: 10px; border-bottom: 1px solid var(--tech-edge-soft); }
 .tech-dialog--device-config .dcfg-tabs { margin: var(--ui-spacing-sm) var(--ui-spacing-md) 0; padding: 0; border-bottom: 1px solid var(--tech-edge-soft); background: var(--tech-panel); }
 .tech-dialog--device-config .dcfg-body { background: var(--tech-input); }
-.tech-dialog--device-config :is(.dcfg-tree,.dcfg-section,.dcfg-panel) { border-color: var(--tech-edge-soft); }
 .tech-dialog--weekly-report .weekly-report-toolbar { padding: var(--ui-spacing-sm); margin: 0; }
 .tech-dialog--weekly-report #weekly-report-member { max-width: 220px; }
 .tech-dialog--weekly-report .weekly-report-scopes { margin-inline-start: auto; }
 .tech-dialog--weekly-report .tech-intro { margin: 0; }
 .tech-dialog--weekly-report #weekly-report-content { border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); padding: var(--ui-spacing-lg); background: var(--tech-input); line-height: 1.6; }
-.tech-dialog--test-results .test-results-toolbar { display: flex; justify-content: space-between; align-items: center; gap: var(--ui-spacing-sm); min-height: var(--ui-control-height); color: var(--text-secondary); flex: 0 0 auto; }
 .tech-dialog--test-results #test-results-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  margin: 0;
-  border-color: var(--tech-edge-soft) !important;
+  border-color: var(--tech-edge-soft);
   background: var(--tech-input);
-  overflow-y: auto;
   scrollbar-gutter: stable;
 }
 /* Keep every Tradefed column in the viewport. Wrap long identifiers only
@@ -175,8 +131,7 @@
 .tech-dialog--ui-control .modal-body { background: var(--tech-input); }
 .tech-dialog--usage-examples .modal-body { line-height: 1.6; }
 .tech-dialog--usage-examples .usage-command-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-control); background: var(--tech-input); }
-.tech-dialog--usage-examples .usage-command-row > code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #4ec9b0; }
-.tech-dialog--usage-examples .usage-copy-button { min-width: var(--ui-action-width-plain); }
+.tech-dialog--usage-examples .usage-command-row > code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--success-color); }
 .tech-dialog--guide-image .modal-body { background: var(--tech-input); }
 
 .tech-dialog--firmware-share table { background: var(--tech-input); }
@@ -203,11 +158,10 @@
     font-variant-numeric: tabular-nums;
 }
 .tech-dialog--kb-upload .upload-emblem { width: 56px; height: 56px; margin: 0 auto 14px; color: var(--primary-light); }
-.tech-dialog--mainline-sync .modal-body .modal-info-text { padding: 20px; border: 1px solid var(--tech-edge-soft); border-radius: 10px; }
+.tech-dialog--mainline-sync .modal-body .modal-info-text { border: 1px solid var(--tech-edge-soft); }
 .tech-dialog--install-guide :is(pre,code),
 .tech-dialog--sshd-install-guide :is(pre,code),
 .tech-dialog--usage-examples :is(pre,code) { background: var(--tech-input); color: var(--primary-light); border-color: var(--tech-edge-soft); }
-.tech-dialog--redmine-reset .modal-body { display: grid; align-content: start; gap: var(--ui-spacing-sm); }
 .tech-dialog--redmine-reset .modal-body > label { display: flex; align-items: center; gap: var(--ui-spacing-sm); }
 .tech-dialog--redmine-reset .modal-body > label input { margin: 0; }
 /* Agent enrollment separates identity, permissions, and Worker/device limits. */
@@ -215,50 +169,32 @@
 .tech-dialog--sdk-source .sdk-source-section { margin-bottom: var(--ui-spacing-sm); }
 .tech-dialog--sdk-source .agent-access-form-grid { margin: 0; }
 .tech-dialog--sdk-source .agent-sdk-path-list { background: var(--tech-input); border-color: var(--tech-edge-soft); }
-.tech-dialog--agent-scopes .modal-body { display: grid; gap: var(--ui-spacing-sm); }
 .tech-dialog--update-radar-settings .radar-task-fieldset { background: var(--tech-panel); border-color: var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 /* Embedded workspaces: metadata cards, connection form, date-range pair, detail table. */
 .tech-dialog:is([class*='tech-dialog--redmine-'],[class*='tech-dialog--gerrit-']) .form-grid:not(.tech-form-grid) { gap: var(--ui-spacing-md); }
-.tech-dialog--redmine-department .tech-field-card { margin-bottom: 12px; }
 .tech-dialog--redmine-trend-detail .modal-body,
 .tech-dialog--gerrit-trend-detail .modal-body { background: var(--tech-input); }
 .tech-dialog--redmine-batch-import textarea { min-height: 160px; }
 .tech-dialog--redmine-knowledge .modal-body { background: var(--tech-input); }
-.tech-dialog--redmine-internal-create .tech-field-card { margin-bottom: 12px; }
-.tech-dialog--gerrit-personal .tech-field-card,
-.tech-dialog--gerrit-department .tech-field-card,
-.tech-dialog--gerrit-owner .tech-field-card { min-height: 54px; }
-.tech-dialog--gerrit-route .form-group { padding: 14px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); margin-bottom: 12px; }
-.tech-dialog--cluster-onboarding .onboarding-grid { gap: var(--ui-spacing-sm); align-items: stretch; }
-.tech-dialog--cluster-onboarding .onboarding-grid > :is(label,.password-field) { padding: 8px 10px; border: 1px solid var(--tech-edge-soft); background: var(--tech-panel); border-radius: var(--ui-radius-card); align-content: start; }
-.tech-dialog--cluster-onboarding .onboarding-grid .inline-checkbox { display: flex; align-items: center; white-space: nowrap; }
 .tech-dialog--cluster-onboarding .command-box { margin-top: 18px; border-color: var(--tech-edge-soft); background: var(--tech-input); }
-.tech-dialog--serial-binding :is(.modal-body > label:not(.switch-row),.serial-binding-settings > label) { display: flex; flex-direction: column; gap: var(--ui-spacing-xs); padding: 8px 10px; margin: 0; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); min-width: 0; }
-.tech-dialog--serial-binding .modal-body { display: grid; align-content: start; gap: var(--ui-spacing-sm); }
 .tech-dialog--serial-binding #binding-port { overflow-wrap: anywhere; margin: 0; }
 .tech-dialog--serial-binding .modal-hint { margin: 0; }
 @media(max-width: 800px) {
-  .tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath) { flex-wrap: wrap; }
-  .tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath) > div { flex: 1 1 100%; width: 100%; }
-  .firmware-preflight-grid { grid-template-columns: 1fr; }
+  .tech-dialog .firmware-preflight-grid { grid-template-columns: 1fr; }
   .tech-dialog--report-diagnosis .report-diagnosis-body { grid-template-columns: 1fr; overflow-y: auto; }
   .tech-dialog--report-diagnosis :is(.report-diagnosis-summary,.report-diagnosis-result) { overflow: visible; }
   .tech-dialog--sidebar-visibility .sidebar-visibility-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media(max-width: 520px) {
-  .tech-dialog--tool .tech-form-section,
-  .tech-dialog--ut-tool .tech-form-section,
-
   .tech-dialog--report-copy .report-transfer-grid,
   .tech-dialog--sidebar-visibility .sidebar-visibility-list { grid-template-columns: 1fr; }
-  .tech-dialog--report-copy .report-transfer-grid > div[aria-hidden] { padding: 0 !important; transform: rotate(90deg); }
+  .tech-dialog--report-copy .report-transfer-grid > div[aria-hidden] { padding: 0; transform: rotate(90deg); }
   .tech-dialog--report-copy .report-transfer-panel { padding: 12px; }
-  .tech-dialog--report-copy .tech-field-stack { display: grid !important; }
-  .tech-dialog--report-diagnosis .modal-header { flex-wrap: wrap; }
+    .tech-dialog--report-diagnosis .modal-header { flex-wrap: wrap; }
 }
 /* Runtime-created dialogs have their own content composition. */
 .report-import-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
-.report-import-choice { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; min-height: 160px; padding: 20px 16px; border: 1px dashed var(--primary-light); border-radius: 12px; background: var(--tech-panel); color: var(--text-primary); cursor: pointer; }
+.report-import-choice { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; min-height: 160px; padding: 20px 16px; border: 1px solid var(--primary-light); border-radius: 12px; background: var(--tech-panel); color: var(--text-primary); cursor: pointer; }
 .report-import-choice:hover { background: var(--tech-control); border-color: var(--primary-light); }
 .report-import-choice > .ui-icon { width: 38px; height: 38px; color: var(--primary-light); }
 .report-import-choice > span { color: var(--text-secondary);  }
@@ -267,8 +203,6 @@
   width: 38px; height: 38px; line-height: 1;  color: inherit;
 
 }
-.tech-dialog--redmine-auth .modal-form-row { gap: 12px; padding: 12px; background: var(--tech-panel); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
-.tech-dialog--redmine-auth .modal-form-row > label { min-width: 72px; color: var(--primary-light); }
 .tech-dialog--report-reply .modal-body,
 .tech-dialog--redmine-reply .modal-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(200px,.6fr); gap: 12px; align-content: start; }
 .tech-dialog--report-reply .modal-body > div:has(textarea),
@@ -277,68 +211,40 @@
 .tech-dialog--redmine-reply .modal-body > div:has([type=file]) { grid-column: 2; grid-row: 2; }
 .tech-dialog--redmine-reply .modal-body > .modal-buttons { grid-column: 1 / -1; }
 
-.tech-dialog--audit-detail .modal-body,
-.tech-dialog--outbox-detail .modal-body { padding: 16px 18px !important; }
-.tech-dialog--audit-detail .modal-body > div,
-.tech-dialog--outbox-detail .modal-body > div { border-color: var(--tech-edge-soft) !important; background: var(--tech-panel) !important; border-radius: 9px !important; }
 .tech-dialog--build-password #build-password-input { width: 100%; }
-.tech-dialog--build-password .modal-body { padding: 28px; }
-.tech-dialog--brief-history .daily-brief-modal-body { padding: 16px; }
-.tech-dialog--analysis-hint textarea { width: 100%; min-height: 220px; margin: 14px 0; }
 :is(.tech-dialog--brief-statistics,.tech-dialog--analysis-timeline,.tech-dialog--single-issue,.tech-dialog--brief-session) .daily-brief-modal-body { background: var(--tech-input); }
-/* Only the probe's IP rows and live result panel are route-specific. */
-.tech-dialog--route-check .route-probe-row {
-  display: grid; grid-template-columns: 108px minmax(0,1fr); gap: var(--ui-spacing-xs) var(--ui-spacing-sm);
-  margin: 0; padding: var(--ui-spacing-sm); background: var(--tech-panel);
-  border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card);
-}
-.tech-dialog--route-check .route-probe-row > label { align-self: center; margin: 0; }
-.tech-dialog--route-check .route-check-field { display: flex; align-items: center; min-width: 0; gap: var(--ui-spacing-sm); }
-.tech-dialog--route-check .route-check-field-icon { display: inline-flex; flex: none; align-items: center; color: var(--primary-light); }
-.tech-dialog--route-check .route-check-field > input { flex: 1; min-width: 0; }
-.tech-dialog--route-check .route-probe-row > small { grid-column: 2; margin: 0; color: var(--text-secondary); }
-.tech-dialog--route-check .route-probe-results { margin-top: var(--ui-spacing-xs); }
-.tech-dialog--route-check .ping-result { margin: 0; padding: var(--ui-spacing-sm) 0; border: 0; background: transparent; }
+/* Route probe status notice is a semantic business variant. */
 .tech-dialog--route-check .tech-notice { margin: 0; padding: var(--ui-spacing-xs); border: 0; background: transparent; }
 @media(max-width: 700px) {
  .report-import-choices { grid-template-columns: 1fr; gap: 14px; }
  .report-import-choice { min-height: 150px; }
  .tech-dialog--report-reply .modal-body,
  .tech-dialog--redmine-reply .modal-body { display: block; }
- .tech-dialog--route-check .route-probe-row { grid-template-columns: minmax(0,1fr); }
- .tech-dialog--route-check .route-probe-row > small { grid-column: 1; }
 }
 /* Content-sized information and transfer dialogs reveal primary fields. */
 #tailscale-info-modal [data-modal-initial-focus]:focus { outline: none; }
-.tech-dialog--firmware .btn-small { border-color: var(--tech-edge-soft); background: var(--tech-control); }
-.tech-dialog--firmware .btn-small:not(.input-with-btn .btn-small) { min-height: var(--ui-control-height-dialog); }
 .tech-dialog--firmware .firmware-artifact-card .tech-section-title .ui-icon { display: block; }
 /* Native top-layer fallback for standalone pages without a modal stack owner. */
 dialog.gms-native-dialog { margin: 0; padding: 16px; border: 0; max-width: none; max-height: none; background: transparent; }
 dialog.gms-native-dialog:not([open]) { display: none; }
-dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-filter: blur(3px); }
-.tech-dialog--input .tech-field-stack { display: grid; }
-.tech-dialog--input .tech-field-stack > :is(input,textarea) { width: 100%; }
+dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backdrop-filter: blur(3px); }
 .tech-dialog--input textarea { min-height: 160px; resize: vertical; }
-.gms-danger-prompt .tech-intro { padding: 18px; background: #33232e; color: #f2c0cf; border: 1px solid #a15c73; border-radius: var(--ui-radius-card); }
-.gms-danger-prompt button[type=submit] { background: #93314e !important; border-color: #ed9bb1 !important; }
 .dx-summary-cards { display: grid; gap: 12px; margin-bottom: 18px; }
 .dx-summary-card { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 2px 12px; align-items: center; padding: 10px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); }
 .dx-summary-card > .ui-icon { grid-row: 1 / span 2; width: 28px; height: 28px; color: var(--primary-light); }
 .dx-summary-card > span {  color: var(--text-secondary); }
 .dx-summary-card > strong {  color: var(--text-primary); overflow-wrap: anywhere; }
-.dx-summary-card.success { background: #203332; border-color: #38625b; }
-.dx-summary-card.success > :is(strong,.ui-icon) { color: #69d4a1; }
-.dx-summary-card.danger { background: #37202e; border-color: #874357; }
-.dx-summary-card.danger > :is(strong,.ui-icon) { color: #ed8299; }
+.dx-summary-card.success { background: color-mix(in srgb, var(--success-color) 9%, var(--card-bg)); border-color: color-mix(in srgb, var(--success-color) 25%, transparent); }
+.dx-summary-card.success > :is(strong,.ui-icon) { color: var(--success-color); }
+.dx-summary-card.danger { background: var(--ui-danger-bg); border-color: var(--ui-danger-border); }
+.dx-summary-card.danger > :is(strong,.ui-icon) { color: var(--danger-color); }
 .tech-dialog--report-diagnosis .dx-workflow-step { padding: 16px; border: 1px solid var(--tech-edge-soft); border-radius: 10px; background: var(--tech-panel); }
 .tech-dialog--report-diagnosis .dx-section { background: var(--tech-input); border-color: var(--tech-edge-soft); }
 @media(max-width: 800px) {
  .dx-summary-cards { grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); }
 }
 #report-copy-modal select.combo-box { min-height: var(--ui-control-height-dialog-field); }
-.firmware-share-form-grid { display: grid; grid-template-columns: minmax(0,1fr) 200px; gap: var(--ui-spacing-sm); align-items: start; }
-.firmware-share-form-grid > .tech-field-card { margin: 0; }
+.tech-dialog .firmware-share-form-grid { grid-template-columns: minmax(0,1fr) 200px; }
 /* Shared-firmware uses modal-workspace geometry; keep its footer outside the scrolling grid. */
 #firmware-share-modal .firmware-share-body {
   display: flex; flex-direction: column; flex: 1 1 auto;
@@ -359,6 +265,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   outline: 2px solid var(--tech-bright); outline-offset: -2px;
 }
 #firmware-share-modal .firmware-share-table {
+  --firmware-share-action-column-width: calc(3 * var(--ui-action-width-short) + 2 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
   width: 100%; min-width: 0; max-width: 100%;
   border-collapse: separate; border-spacing: 0; table-layout: fixed;
 }
@@ -372,11 +279,13 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   text-align: left;
 }
 /* Desktop: all five fields remain visible. Full paths and names stay available in title tooltips. */
-#firmware-share-modal .firmware-share-col-name { width: 19%; min-width: 0; }
-#firmware-share-modal .firmware-share-col-path { width: 35%; min-width: 0; }
-#firmware-share-modal .firmware-share-col-size { width: 11%; min-width: 0; }
-#firmware-share-modal .firmware-share-col-downloads { width: 12%; min-width: 0; }
-#firmware-share-modal .firmware-share-col-actions { width: 23%; min-width: 0; }
+#firmware-share-modal .firmware-share-col-name { width: calc((100% - var(--firmware-share-action-column-width)) * 19 / 77); min-width: 0; }
+#firmware-share-modal .firmware-share-col-path { width: calc((100% - var(--firmware-share-action-column-width)) * 35 / 77); min-width: 0; }
+#firmware-share-modal .firmware-share-col-size { width: calc((100% - var(--firmware-share-action-column-width)) * 11 / 77); min-width: 0; }
+#firmware-share-modal .firmware-share-col-downloads { width: calc((100% - var(--firmware-share-action-column-width)) * 12 / 77); min-width: 0; }
+#firmware-share-modal .firmware-share-col-actions {
+  width: var(--firmware-share-action-column-width);
+}
 #firmware-share-modal .firmware-share-table :is(.firmware-share-name,.firmware-share-path) {
   max-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
@@ -393,12 +302,10 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 @media (max-height: 560px) {
     #firmware-share-modal .firmware-share-table-scroll { min-height: 130px; }
 }
-.tech-dialog--file-browser .modal-buttons > div { flex-wrap: wrap; }
 
 @media(max-width: 700px) {
- .firmware-share-form-grid { grid-template-columns: 1fr; }
+ .tech-dialog .firmware-share-form-grid { grid-template-columns: 1fr; }
  .tech-dialog--device-config .dcfg-header { flex-wrap: wrap; }
- .tech-dialog--file-browser .modal-buttons { gap: 10px; }
 }
 
 
@@ -411,90 +318,61 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 .tech-dialog--tool #emoji-picker-row { grid-column: 1 / -1; display: block; min-width: 0; }
 .tech-dialog--tool #emoji-picker-row > .tech-field-glyph { display: none; }
 .tech-dialog--tool #emoji-picker-row > label { display: block; min-width: 0; margin: 0 0 6px;  color: var(--text-secondary); }
-.tech-dialog--tool #emoji-picker { width: 100%; box-sizing: border-box; grid-template-columns: repeat(auto-fill,minmax(28px,1fr)) !important; max-height: 88px; overflow-y: auto; }
-.tech-dialog--firmware-share .tech-field-card:has(#firmware-share-expire-days) { display: flex; flex-wrap: nowrap; gap: 8px; }
-.tech-dialog--firmware-share .tech-field-card:has(#firmware-share-expire-days) > .tech-field-glyph { display: none; }
-.tech-dialog--firmware-share .tech-field-card:has(#firmware-share-expire-days) > label { min-width: 0; padding: 0; border: 0; white-space: nowrap; }
-.tech-dialog--firmware-share #firmware-share-expire-days { width: auto; flex: 1 1 0; }
+.tech-dialog--tool #emoji-picker { width: 100%; box-sizing: border-box; grid-template-columns: repeat(auto-fill,minmax(28px,1fr)); max-height: 88px; overflow-y: auto; }
 .tech-dialog--firmware-share #firmware-share-validation:empty { display: none; }
 
 .tech-dialog--firmware .firmware-aoa-options #firmware-aoa-boot-wait { width: 72px; min-width: 72px; flex: 0 0 72px; }
 
 
 /* Reference composition refinements — preserve real controls and API behaviors. */
-#username-detect-modal .modal-body { padding: 20px 22px 12px; }
-#username-detect-modal .tech-form-section--username-detect {
-  display: grid; gap: 8px; padding: 10px;
-  border: 1px solid #503c69; border-radius: 10px; background: #211c2c;
-}
-#username-detect-modal .tech-form-section--username-detect .tech-field-card {
-  margin: 0; row-gap: 12px; min-height: 65px; background: #252033;
-}
-#username-detect-modal .tech-form-section--username-detect .tech-field-card > input {
-  min-width: 0; flex: 1; width: 100%;
-}
-#username-detect-modal .modal-ssh-info {
+.tech-dialog--username-detect .modal-ssh-info {
   padding: 12px 13px; margin-top: 12px;
-  border: 1px solid #55406f; border-left: 3px solid #b278ee;
-  border-radius: 7px; background: #282137; color: #d2c3e4;
+  border: 1px solid var(--ui-modal-border); border-left: 3px solid var(--primary-color);
+  border-radius: 7px; background: var(--ui-filter-selected-bg); color: var(--text-primary);
 }
 /* Tailscale has one layout owner. Preserve the five platform rows and the
    final responsive column allocation; shared theme owns the outer chrome. */
 #tailscale-info-modal .tech-tailscale-body { padding: 8px 12px 6px; }
 #tailscale-info-modal .tech-tailscale-rows { display: grid; gap: 5px; }
 #tailscale-info-modal .tech-tailscale-row {
-  display: grid; grid-template-columns: 28px 112px minmax(0,1fr) 68px;
+  display: grid; grid-template-columns: 28px 112px minmax(0,1fr) var(--ui-action-width-icon);
   align-items: center; gap: 7px; min-height: 46px; margin: 0;
-  padding: 5px 8px; border: 1px solid #5b4475;
-  background: #241e32; border-radius: var(--ui-radius-card);
+  padding: 5px 8px; border: 1px solid var(--border-light);
+  background: var(--card-bg); border-radius: var(--ui-radius-card);
 }
-#tailscale-info-modal .tech-field-glyph { width: 28px; height: 28px; }
 #tailscale-info-modal .tech-field-glyph :is(.ui-icon,.tech-brand-icon) { width: 20px; height: 20px; }
 #tailscale-info-modal .tech-tailscale-row > label { display: flex; align-items: center; min-width: 0; gap: 12px; margin: 0; color: var(--text-primary); white-space: nowrap; }
 #tailscale-info-modal .tech-tailscale-row > label::before { content: ''; width: 1px; height: 20px; background: var(--tech-edge); flex: none; }
 #tailscale-info-modal .tech-tailscale-row > input { width: 100%; min-width: 0; height: var(--ui-control-height); }
-#tailscale-info-modal .tech-row-action { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 6px 8px; height: var(--ui-control-height); }
-#tailscale-info-modal .tech-row-action .ui-icon { width: 20px; height: 20px; }
+#tailscale-info-modal .tech-row-action { justify-self: end; gap: var(--ui-control-icon-gap); }
+#tailscale-info-modal .tech-row-action .ui-icon { width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); }
 #tailscale-info-modal .tech-tailscale-help { display: flex; align-items: flex-start; min-height: 0; gap: 7px; margin: 5px 0 0; padding: 3px 2px; line-height: 1.35; background: transparent; border: 0; color: var(--text-secondary); }
 #tailscale-info-modal .tech-hint-icon { color: var(--tech-bright); flex: none; }
 #tailscale-info-modal .tech-hint-icon .ui-icon { width: 16px; height: 16px; }
-#tailscale-info-modal .tech-dialog-footer > button { min-width: 82px; }
 #tailscale-info-modal :is(.tech-footer-ticks,.tech-footer-trace) { display: none; }
-#tailscale-info-modal .tech-dialog--tailscale > .tech-dialog-footer { padding: 6px 26px 22px; min-height: 54px; box-sizing: border-box; }
 @media (max-width: 800px) {
-  #tailscale-info-modal .tech-tailscale-row { grid-template-columns: 28px 100px minmax(0,1fr) 68px; gap: 6px; padding: 6px; }
+  #tailscale-info-modal .tech-tailscale-row { grid-template-columns: 28px 100px minmax(0,1fr) var(--ui-action-width-icon); gap: 6px; padding: 6px; }
 }
 @media (max-width: 570px) {
-  #tailscale-info-modal .tech-tailscale-row { grid-template-columns: 28px minmax(0,1fr) 68px; grid-template-areas: 'icon label label' 'input input action'; }
+  #tailscale-info-modal .tech-tailscale-row { grid-template-columns: 28px minmax(0,1fr) var(--ui-action-width-icon); grid-template-areas: 'icon label label' 'input input action'; }
   #tailscale-info-modal .tech-tailscale-row > .tech-field-glyph { grid-area: icon; }
   #tailscale-info-modal .tech-tailscale-row > label { grid-area: label; }
   #tailscale-info-modal .tech-tailscale-row > input { grid-area: input; }
   #tailscale-info-modal .tech-tailscale-row > .tech-row-action { grid-area: action; }
-  #tailscale-info-modal .tech-dialog--tailscale > .tech-dialog-footer { padding: 6px 20px 18px; }
 }
-#firmware-modal .firmware-preflight-grid { grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); align-items: start; gap: 10px; }
-#firmware-modal .firmware-preflight-grid > .tech-section,
-#firmware-modal .firmware-preflight-grid > .firmware-recovery-card {
-  border: 1px solid #61487e; border-radius: 10px; background: #252032; padding: 10px;
-}
-#firmware-modal .tech-dialog--firmware .firmware-target-list {
-  min-height: var(--ui-control-height); background: #181522; border-color: #775899;
-}
+#firmware-modal .firmware-preflight-grid > .tech-section { border-color: var(--ui-modal-border); }
 #firmware-modal .tech-dialog--firmware .firmware-artifact-card .tech-field-card {
   display: flex; flex-wrap: wrap; gap: 8px; border: none; padding: 0; background: transparent;
 }
 #firmware-modal .tech-dialog--firmware .input-with-btn { width: 100%; }
 #firmware-modal .firmware-recovery-card .modal-hint-text {
-  border-left: 3px solid #9d6adc; background: #2b2338; padding: 7px 9px;
+  border-left: 3px solid var(--primary-color); background: var(--ui-nav-selected-bg); padding: 7px 9px;
 }
 #firmware-modal .modal-info-text.tech-notice {
-  background: #38281f; border-color: #e3a64d; color: #f7d09a;
+  background: color-mix(in srgb, var(--warning-color) 9%, var(--card-bg)); border-color: var(--warning-color); color: var(--warning-color);
 }
 #report-copy-modal .report-transfer-panel {
-  border: 1px solid #624b7e; border-radius: var(--ui-radius-card); background: #251f33;
-}
-#report-copy-modal .tech-dialog--report-copy .tech-field-card {
-  background: #211a2e; border: 1px solid #54406b; padding: 9px;
+  border: 1px solid var(--ui-modal-border); border-radius: var(--ui-radius-card); background: var(--card-bg);
 }
 #report-diagnosis-modal .report-diagnosis-body {
   grid-template-columns: minmax(240px,27%) minmax(0,1fr);
@@ -502,67 +380,31 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 }
 #report-diagnosis-modal .report-diagnosis-body > :is(.report-diagnosis-summary,.report-diagnosis-result) {
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
-  padding: 0; border: 1px solid #664b86; border-radius: 10px; background: #211c30;
+  padding: 0; border: 1px solid var(--ui-modal-border); border-radius: 10px; background: var(--card-bg);
 }
 #report-diagnosis-modal .tech-diagnosis-panel-title {
   flex-shrink: 0; margin: 0; padding: 12px 16px;
-   color: #f1dcff; border-bottom: 1px solid #634b81;
-  background: #302340;
+   color: var(--primary-light); border-bottom: 1px solid var(--ui-modal-divider);
+  background: var(--ui-filter-selected-bg);
 }
 #report-diagnosis-modal .tech-diagnosis-scroll {
   flex: 1; min-height: 0; overflow: auto; padding: 14px;
 }
-#report-diagnosis-modal .report-diagnosis-result > .tech-diagnosis-scroll { background: #1c1828; }
+#report-diagnosis-modal .report-diagnosis-result > .tech-diagnosis-scroll { background: var(--darker-bg); }
 @media (max-width: 800px) {
-  #firmware-modal .firmware-preflight-grid { grid-template-columns: 1fr; }
   #report-diagnosis-modal .report-diagnosis-body { grid-template-columns: 1fr; grid-auto-rows: max-content; align-content: start; overflow: auto; }
   #report-diagnosis-modal .report-diagnosis-body > :is(.report-diagnosis-summary,.report-diagnosis-result) { overflow: visible; min-height: 140px; }
   #report-diagnosis-modal .tech-diagnosis-scroll { flex: none; overflow: visible; }
 }
-@media (max-width: 600px) {
-  #username-detect-modal .modal-body { padding: 12px; }
-  #username-detect-modal .tech-form-section--username-detect { padding: 6px; }
-  #username-detect-modal .tech-form-section--username-detect .tech-field-card { flex-wrap: wrap; gap: 8px; }
-  #username-detect-modal .tech-form-section--username-detect .tech-field-card > input { flex-basis: 100%; }
-  #firmware-modal .firmware-preflight-grid > .tech-section { padding: 10px; }
-}
 
-/* Tool path editor: a real two-column input/action row on narrow displays.
-   Do not let the browse button shrink beneath its own label. */
-@media (max-width: 600px) {
-  .tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath) > div {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) max-content;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-  }
-  .tech-dialog--ut-tool #ut-tool-filepath {
-    width: 100% !important;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-  }
-  .tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath) > div > button {
-    width: auto !important;
-    min-width: 64px;
-    max-width: none;
-    white-space: nowrap;
-    box-sizing: border-box;
-  }
-}
+
+
 
 /* Compact preflight cards follow the input height. */
 #firmware-modal .firmware-preflight-grid .modal-form-row { margin-bottom: 0; }
 #firmware-modal .firmware-artifact-card .tech-field-card { min-height: 0; }
 #firmware-modal .input-with-btn > button { flex: none; }
-#firmware-modal .firmware-target-list {  line-height: 1.4; }
-#firmware-modal .tech-section-title { margin-bottom: 7px; padding-bottom: 6px; }
-#firmware-modal .firmware-target-chip { white-space: normal; overflow-wrap: anywhere; }
 #firmware-modal #firmware-aoa-hint { margin: 6px 0; }
-#firmware-modal .tech-notice { margin-top: 10px; }
 
 /* Stable workspace shell during capture and refresh. */
 .tech-dialog--ui-control .ui-control-body { display: flex; flex-direction: column; gap: 8px; }
@@ -618,13 +460,6 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 
 /* The file inventory is the primary content. Keep directory actions compact
    and let the file list claim all height not used by the modal chrome. */
-#file-browser-modal .tech-dialog--file-browser .modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px 10px;
-  overflow: hidden;
-}
 #file-browser-modal .file-browser-location-toolbar {
   display: flex;
   align-items: center;
@@ -698,7 +533,6 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   #file-browser-modal .file-browser-location-toolbar { gap: 5px; }
   #file-browser-modal .file-browser-nav-actions { gap: 3px; }
 }
-#sidebar-visibility-modal .sidebar-settings-footer[hidden] { display: none !important; }
 /* System settings has one scroll owner below the primary tabs. */
 #sidebar-visibility-modal .modal-body:has(> #sidebar-settings-panel-system:not([hidden])) {
   display: flex;
@@ -728,30 +562,28 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 /* In unusually short landscape windows, scroll the body if the navigation,
    Worker selector and the file list cannot all fit without clipping. */
 @media (max-height: 560px) {
-  #file-browser-modal .modal-body {
-    overflow-y: auto !important;
-    overflow-x: hidden !important;
+  #file-browser-modal .tech-dialog--file-browser .modal-body {
+    overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
   }
   #file-browser-modal .file-browser-list {
-    flex: 0 0 auto !important;
-    min-height: 128px !important;
+    flex: 0 0 auto;
+    min-height: 128px;
     max-height: 180px;
     overflow-y: auto;
   }
 }
 
-@media (min-width: 801px) {
-  .tech-dialog--ut-tool .tech-aligned-fields > .tech-field-card:has(#ut-tool-filepath) > div { width: 100%; }
-}
 
 /* Shared audit and mail evidence detail layout. */
-.audit-detail-block { background: var(--light-bg); border: 1px solid var(--border-color); border-radius: var(--ui-radius-control); padding: 10px; margin-bottom: 10px; }
+.audit-detail-block { background: var(--tech-panel); border: 1px solid var(--tech-edge-soft); }
 .audit-detail-block-title { margin-bottom: var(--ui-spacing-sm); color: var(--text-primary); }
 .audit-detail-block-code { margin: 0; max-height: 220px; word-break: break-word; line-height: 1.45; color: var(--text-secondary); }
-.audit-detail-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px; padding: 5px 0; border-bottom: 1px dashed var(--border-color); }
+.audit-detail-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--border-color); }
 .audit-detail-label { color: var(--text-secondary); }
-.audit-detail-value { color: var(--text-primary); word-break: break-all; }
+.audit-detail-value { color: var(--text-primary); overflow-wrap: anywhere; }
+.audit-detail-value code { user-select: all; }
 
 /* AI report presentation is a reading surface, not an ordinary data table. */
 
@@ -766,12 +598,12 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 #test-results-list .test-results-table th { text-align: left; }
 #test-results-list .test-results-table :is(th,td).test-results-number { text-align: right; font-variant-numeric: tabular-nums; }
 #test-results-list .test-results-row { border-bottom: 1px solid var(--border-color); cursor: pointer; }
-#test-results-list .test-results-row:hover { background: var(--hover-bg, rgba(0,0,0,0.04)); }
+#test-results-list .test-results-row:hover { background: var(--ui-row-hover-bg); }
 .test-results-project { display: inline-block; padding: 2px 4px; border-radius: var(--ui-radius-control); color: var(--result-project-tone); background: color-mix(in srgb, var(--result-project-tone) 13%, transparent); overflow-wrap: anywhere; }
-.test-results-project[data-tone="0"] { --result-project-tone: #1e88e5; }
-.test-results-project[data-tone="1"] { --result-project-tone: #43a047; }
-.test-results-project[data-tone="2"] { --result-project-tone: #e53935; }
-.test-results-project[data-tone="3"] { --result-project-tone: #8e24aa; }
-.test-results-project[data-tone="4"] { --result-project-tone: #00897b; }
-.test-results-project[data-tone="5"] { --result-project-tone: #f4511e; }
+.test-results-project[data-tone="0"] { --result-project-tone: var(--info-color); }
+.test-results-project[data-tone="1"] { --result-project-tone: var(--success-color); }
+.test-results-project[data-tone="2"] { --result-project-tone: var(--danger-color); }
+.test-results-project[data-tone="3"] { --result-project-tone: var(--primary-color); }
+.test-results-project[data-tone="4"] { --result-project-tone: var(--ui-icon-cyan); }
+.test-results-project[data-tone="5"] { --result-project-tone: var(--warning-color); }
 .tech-dialog--route-check .ping-warning { border: 1px solid var(--warning-color); padding: var(--ui-spacing-md); border-radius: var(--ui-radius-card); }

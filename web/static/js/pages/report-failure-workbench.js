@@ -27,7 +27,7 @@ function selectReportFailure(index) {
     host.replaceChildren();
 
     const title = document.createElement('div');
-    title.className = 'report-detail-heading';
+    title.className = 'report-detail-heading ui-workspace-toolbar ui-workspace-divider';
     const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     icon.classList.add('ui-icon');
     icon.setAttribute('aria-hidden', 'true');
@@ -53,17 +53,17 @@ function selectReportFailure(index) {
     }
 
     const stack = document.createElement('div');
-    stack.className = 'report-stack';
+    stack.className = 'report-stack ui-workspace-scroll';
     stack.setAttribute('role', 'region');
     stack.setAttribute('aria-label', failure.raw_log ? '完整原始失败日志' : '完整报错堆栈');
     displayLog.replace(/\r\n?/g, '\n').split('\n').forEach((line, lineIndex) => {
         const row = document.createElement('div');
-        row.className = 'report-stack-line';
+        row.className = 'report-stack-line ui-source-line';
         const number = document.createElement('span');
-        number.className = 'report-stack-number';
+        number.className = 'report-stack-number ui-source-line-number';
         number.textContent = String(lineIndex + 1);
         const text = document.createElement('span');
-        text.className = 'report-stack-text';
+        text.className = 'report-stack-text ui-source-line-text';
         text.textContent = line || ' ';
         row.append(number, text);
         stack.appendChild(row);
@@ -73,8 +73,9 @@ function selectReportFailure(index) {
     const addAction = (label, kind, handler, args) => {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'report-failure-action ' + kind;
+        button.className = 'report-failure-action ui-workspace-control ' + kind;
         button.textContent = label;
+        button.dataset.busySize = kind === 'reply' ? 'long' : 'plain';
         button.setAttribute('data-click', handler);
         args.forEach((arg, i) => button.setAttribute('data-a' + i, String(arg)));
         actions.appendChild(button);

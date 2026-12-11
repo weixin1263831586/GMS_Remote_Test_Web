@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from foundation.config_paths import runtime_data_root
+from foundation.config_paths import config_root, runtime_data_root
 from foundation.private_config import read_json_object, write_private_json
 from foundation.process_sync import hold_sync_lock
 
@@ -94,14 +94,15 @@ def partition_runtime(payload: dict) -> dict[str, dict]:
 class RuntimeConfigStore:
     def __init__(self, project_root: Path):
         data_root = runtime_data_root(project_root)
+        cfg_root = config_root(project_root)
         self.paths = {
             "preferences": data_root / "settings/preferences.json",
-            "deployment": project_root / "configs/local/deployment.json",
+            "deployment": cfg_root / "local/deployment.json",
             "devices": data_root / "devices/runtime.json",
-            "credentials": project_root / "configs/secrets/runtime_credentials.json",
+            "credentials": cfg_root / "secrets/runtime_credentials.json",
         }
-        self.journal = project_root / "configs/secrets/runtime-transaction.json"
-        self.lock_path = project_root / "configs/secrets/runtime.lock"
+        self.journal = cfg_root / "secrets/runtime-transaction.json"
+        self.lock_path = cfg_root / "secrets/runtime.lock"
         self._lock = threading.RLock()
         self._local = threading.local()
 

@@ -1,5 +1,6 @@
 // ==================== File Upload ====================
 async function handleUploadFile() {
+    if (isFileProgressBusy()) return;
     const fileInput = document.getElementById('local-file');
     const file = fileInput.files[0];
 
@@ -8,14 +9,17 @@ async function handleUploadFile() {
         return;
     }
     const granted = await requestElevatedAccess('上传文件到测试主机');
-    if (!granted) return;
+    if (!granted || isFileProgressBusy() || fileInput.files[0] !== file) return;
+    setFileProgress(0, '准备上传');
+    const failProgress = () => {
+        const revision = setFileProgress(0, '上传失败，请重试', 'danger');
+        window.GmsResources.timeout(() => clearFileProgress(revision), 3000);
+    };
 
     try {
         await apiCall('/api/terminal/open');
         const workerId = workspaceWorkerId();
         addWorkerLog(workerId, `正在上传文件: ${file.name}`, 'info');
-        const progressFill = document.getElementById('upload-progress-fill');
-        const progressInfo = document.getElementById('progress-info');
         const startTime = Date.now();
 
         const formData = new FormData();
@@ -30,10 +34,6 @@ async function handleUploadFile() {
 
         // Use XMLHttpRequest for upload progress
         const xhr = window.gmsCreateXhr();
-        const resetProgress = () => {
-            progressFill.style.width = '0%';
-            progressInfo.textContent = '';
-        };
         try {
             await window.gmsSendXhr(xhr, 'POST', '/api/terminal/push', formData, {
                 onUploadProgress: (e) => {
@@ -44,14 +44,16 @@ async function handleUploadFile() {
                         const elapsed = (Date.now() - startTime) / 1000;
                         const speed = elapsed > 0 ? formatBytes(e.loaded / elapsed) + '/s' : '';
 
-                        progressFill.style.width = percentage + '%';
-                        progressInfo.textContent = `上传中... ${percentage.toFixed(1)}% (${transferred}/${total}) ${speed}`;
+                        setFileProgress(percentage, `上传中... ${percentage.toFixed(1)}% (${transferred}/${total}) ${speed}`);
                     }
                 },
             });
         } catch (error) {
-            if (error?.name !== 'AbortError') addWorkerLog(workerId, '上传失败: ' + error.message, 'error');
-            resetProgress();
+            if (error?.name === 'AbortError') clearFileProgress();
+            else {
+                addWorkerLog(workerId, '上传失败: ' + error.message, 'error');
+                failProgress();
+            }
             return;
         }
 
@@ -60,36 +62,35 @@ async function handleUploadFile() {
             response = JSON.parse(xhr.responseText);
         } catch (e) {
             addWorkerLog(workerId, '上传失败: 服务端返回非 JSON 响应', 'error');
-            resetProgress();
+            failProgress();
             return;
         }
         if (xhr.status !== 200) {
             addWorkerLog(workerId, `上传失败: HTTP ${xhr.status}`, 'error');
-            resetProgress();
+            failProgress();
             return;
         }
         if (!response.success) {
             addWorkerLog(workerId, '上传失败: ' + (response.error || '未知错误'), 'error');
-            resetProgress();
+            failProgress();
             return;
         }
 
-        progressFill.style.width = '100%';
-        progressInfo.textContent = `上传完成 (${formatBytes(file.size)})`;
+        const revision = setFileProgress(100, `上传完成 (${formatBytes(file.size)})`, 'success');
         addWorkerLog(workerId, `文件上传成功: ${response.remote_path || file.name}`, 'success');
         showToast('文件上传成功', 'success');
 
-        setTimeout(() => {
-            progressFill.style.width = '0%';
-            progressInfo.textContent = '';
+        window.GmsResources.timeout(() => {
+            if (!clearFileProgress(revision) || fileInput.files[0] !== file) return;
             fileInput.value = '';
             document.getElementById('drop-zone-text').style.display = 'block';
             document.getElementById('drop-zone-filename').style.display = 'none';
-            document.getElementById('drop-zone-filename').textContent = '';
+            const filename = document.getElementById('drop-zone-filename');
+            filename.title = filename.textContent = '';
         }, 3000);
     } catch (error) {
         addLogEntry('文件上传失败: ' + error.message, 'error');
-        document.getElementById('upload-progress-fill').style.width = '0%';
+        failProgress();
     }
 }
 
@@ -187,27 +188,13 @@ window.clearFirmwareUploadState = clearFirmwareUploadState;
 
 // 通用上传进度更新函数（用于固件上传等）
 function updateUploadProgress(percentage, filename, uploadedSize, totalSize) {
-
-    const progressFill = document.getElementById('upload-progress-fill');
-    const progressInfo = document.getElementById('progress-info');
-
-    if (progressFill && progressInfo) {
-        progressFill.style.width = percentage + '%';
-
-        const transferred = formatBytes(uploadedSize);
-        const total = formatBytes(totalSize);
-
-        if (percentage >= 100) {
-            progressInfo.textContent = `✅ ${filename} 上传完成 (${total})`;
-            setTimeout(() => {
-                progressFill.style.width = '0%';
-                progressInfo.textContent = '';
-            }, 3000);
-        } else {
-            progressInfo.textContent = `📤 ${filename} 上传中... ${percentage.toFixed(1)}% (${transferred}/${total})`;
-        }
+    const transferred = formatBytes(uploadedSize);
+    const total = formatBytes(totalSize);
+    if (percentage >= 100) {
+        const revision = setFileProgress(percentage, `✅ ${filename} 上传完成 (${total})`, 'success');
+        window.GmsResources.timeout(() => clearFileProgress(revision), 3000);
     } else {
-        console.error('[updateUploadProgress] Progress elements not found!');
+        setFileProgress(percentage, `📤 ${filename} 上传中... ${percentage.toFixed(1)}% (${transferred}/${total})`);
     }
 }
 
@@ -401,7 +388,7 @@ function renderFirmwareShareBrowseError(host, message) {
     const list = document.getElementById('file-browser-list');
     if (!list) return;
     const routeBtn = host
-        ? `<button class="btn-xxs file-browser-route-action" data-action="check-routing" data-host="${escapeHtml(host)}">📡 检查路由</button>`
+        ? `<button class="btn-xxs file-browser-route-action" data-action="check-routing" data-host="${escapeHtml(host)}" data-busy-size="icon">📡 检查路由</button>`
         : '';
     list.innerHTML = `
         <div class="file-browser-item file-browser-error">

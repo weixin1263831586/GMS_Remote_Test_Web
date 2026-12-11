@@ -18,5 +18,60 @@ window.GmsUi = (() => {
         footer: total > minimumSize,
         navigation: total > size,
     });
-    return Object.freeze({icon, testEmoji, badge, escape, paginationVisibility});
+    // Presentation never rewrites the submitted identity or Worker metadata.
+    const deviceLabel = (serial, device = {}, extra = []) => [
+        serial, device.model, device.android_version || device.release, ...extra,
+    ].filter(Boolean).map(String).filter((part, index, all) => all.indexOf(part) === index).join(' · ');
+
+    // The picker and its closed value share one SN-only label. Metadata
+    // remains available in the tooltip; explicit availability states may follow the SN.
+    function deviceOption(value, serial, label, status = '') {
+        const sn = String(serial || value || '');
+        const full = String(label || sn);
+        const visible = sn + status;
+        const option = new Option(sn ? visible : full, value);
+        if (!sn) return option;
+        option.dataset.deviceSerial = sn;
+        option.title = full + status;
+        const text = document.createElement('span');
+        text.className = 'ui-device-option-label';
+        text.title = option.title;
+        text.textContent = visible;
+        option.replaceChildren(text);
+        return option;
+    }
+
+    // Chromium clones option elements into <selectedcontent> on a user selection.
+    // Rebuilding options and assigning the same value leaves that slot empty,
+    // so the closed control may temporarily be empty. Copy the selected
+    // option after the caller finishes assigning the value.
+    function mirrorDeviceSelection(select) {
+        const slot = select.querySelector(':scope > button > selectedcontent');
+        if (!slot) return;
+        const option = select.selectedOptions[0];
+        slot.replaceChildren(...(option ? [...option.childNodes].map(node => node.cloneNode(true)) : []));
+    }
+
+    function replaceSelectOptions(select, options) {
+        if (select.matches('.ui-device-select:not([multiple])')
+                && CSS.supports('appearance', 'base-select')
+                && CSS.supports('selector(::picker(select))')) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.append(document.createElement('selectedcontent'));
+            select.replaceChildren(button, ...options);
+            if (select.dataset.deviceSelectionBound !== '1') {
+                select.dataset.deviceSelectionBound = '1';
+                select.addEventListener('change', () => mirrorDeviceSelection(select));
+            }
+            queueMicrotask(() => {
+                if (select.isConnected) mirrorDeviceSelection(select);
+            });
+        } else {
+            select.replaceChildren(...options);
+        }
+    }
+
+    return Object.freeze({icon, testEmoji, badge, escape, paginationVisibility,
+        deviceLabel, deviceOption, replaceSelectOptions});
 })();

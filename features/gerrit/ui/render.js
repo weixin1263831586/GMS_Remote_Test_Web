@@ -56,7 +56,7 @@ function renderTrend(title, rows, key, chartKey) {
   }).join('') || '<div class="ui-empty-state">无数据</div>';
   const range = trendDateRange(chartKey);
   const tip = (range.start || range.end) ? ('范围: ' + (range.start || '不限') + ' 至 ' + (range.end || '不限')) : '设置统计日期范围';
-  return '<section class="trend-panel"><div class="trend-title-row"><h2>' + esc(title) + '</h2><button class="trend-start-btn" data-click="setTrendStartDate" data-a0="' + esc(chartKey) + '" data-a1="' + esc(title) + '" title="' + esc(tip) + '">⚙</button></div><div class="trend-body">' + bars + '</div></section>';
+  return '<section class="trend-panel"><div class="trend-title-row ui-panel-heading"><h2>' + esc(title) + '</h2><button class="trend-start-btn" data-click="setTrendStartDate" data-a0="' + esc(chartKey) + '" data-a1="' + esc(title) + '" title="' + esc(tip) + '">⚙</button></div><div class="trend-body">' + bars + '</div></section>';
 }
 function trendDateRange(chartKey) {
   return ((config.chart_date_ranges || {})[chartKey] || {});
@@ -169,7 +169,7 @@ function renderDepartmentUsers(users) {
       + '<td>' + esc(s.pending_review_count || 0) + '</td>'
       + '<td>' + esc(extra.pending_review_of_me_count ?? '—') + '</td>'
       + '<td>' + esc(user.error || '') + '</td>'
-      + '<td data-click="_actStopPropagation2"><button class="secondary dept-action-btn" data-busy-size="short" data-click="removeDepartmentOwner" data-a0="' + esc(owner) + '" data-r1="el">移出</button></td>'
+      + '<td data-click="_actStopPropagation2"><div class="ui-table-actions ui-table-actions--end"><button class="btn-danger dept-action-btn ui-control ui-control--dense" data-busy-size="short" data-click="removeDepartmentOwner" data-a0="' + esc(owner) + '" data-r1="el">移出</button></div></td>'
       + '</tr>';
   }).join('');
   return '<section class="list-section"><div class="dept-section-head"><h2>成员汇总</h2><span class="muted dept-hint">点击任意成员行可在个人看板查看其详细提交。</span></div><div class="dept-table-wrap"><table class="dept-table"><thead><tr><th>姓名</th><th>邮箱</th><th>历史提交</th><th>已合并</th><th>未合并</th><th>待评审</th><th>待成员评审</th><th>错误</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
@@ -446,9 +446,9 @@ function renderRow(item) {
     window.__changeCache = window.__changeCache || {};
     window.__changeCache[String(id)] = item;
   }
-  return '<tr data-gerrit-change-id="' + esc(id) + '" data-gerrit-patchset="' + esc(patchset) + '"><td><div class="change-title">' + (url ? '<a data-gerrit-select href="' + esc(url) + '" target="_blank">#' + esc(id) + '</a>' : '#' + esc(id)) + '<span title="' + esc(subject) + '">' + esc(subject) + '</span>' + '<button class="gerrit-wiki-btn" title="把该补丁存入 Wiki「Gerrit补丁说明」分类，并建立外链" data-click="saveChangeToWiki" data-a0="' + esc(String(id)) + '" data-prevent data-stop>📥Wiki</button><button class="gerrit-wiki-btn" data-gerrit-nav-page="automation" title="带此 Change 打开 GMS ATS">⚙️ATS</button><button class="gerrit-wiki-btn" data-gerrit-nav-page="reports" title="带此 Change 打开报告页">📊报告</button>' + '</div></td><td>' + esc(item.project || '-') + '</td><td>' + esc(item.branch || '-') + '</td><td>' + esc(item.status || '-') + '</td><td>' + esc((item.owner || {}).name || (item.owner || {}).email || '-') + '</td><td>' + esc(formatLocalTimestamp(item.updated || item.lastUpdated || item.createdOn || item.created, {fallback: '-'})) + '</td></tr>';
+  return '<tr data-gerrit-change-id="' + esc(id) + '" data-gerrit-patchset="' + esc(patchset) + '"><td><div class="change-title change-title--actions">' + (url ? '<a data-gerrit-select href="' + esc(url) + '" target="_blank">#' + esc(id) + '</a>' : '#' + esc(id)) + '<span title="' + esc(subject) + '">' + esc(subject) + '</span><div class="ui-table-actions">' + '<button class="gerrit-wiki-btn btn-xs" data-busy-size="icon" title="把该补丁存入 Wiki「Gerrit补丁说明」分类，并建立外链" data-click="saveChangeToWiki" data-a0="' + esc(String(id)) + '" data-prevent data-stop>📥Wiki</button><button class="gerrit-wiki-btn btn-xs" data-busy-size="icon" data-gerrit-nav-page="automation" title="带此 Change 打开 GMS ATS">⚙️ATS</button><button class="gerrit-wiki-btn btn-xs" data-busy-size="icon" data-gerrit-nav-page="reports" title="带此 Change 打开报告页">📊报告</button>' + '</div></div></td><td>' + esc(item.project || '-') + '</td><td>' + esc(item.branch || '-') + '</td><td>' + esc(item.status || '-') + '</td><td>' + esc((item.owner || {}).name || (item.owner || {}).email || '-') + '</td><td>' + esc(formatLocalTimestamp(item.updated || item.lastUpdated || item.createdOn || item.created, {fallback: '-'})) + '</td></tr>';
 }
-document.addEventListener('click', function(event) {
+window.GmsResources.listen(document, 'click', function(event) {
   const row = event.target.closest('[data-gerrit-change-id]');
   if (!row) return;
   const pageButton = event.target.closest('[data-gerrit-nav-page]');
@@ -467,7 +467,7 @@ let resolveGerritEntryReady;
 const gerritEntryReady = new Promise(function(resolve) {
   resolveGerritEntryReady = resolve;
 });
-window.addEventListener('gms:embedded-workspace', function(event) {
+window.GmsResources.listen(window, 'gms:embedded-workspace', function(event) {
   gerritEntryReady.then(function() {
     return applyGerritWorkspaceContext(
       event.detail && event.detail.context || {},

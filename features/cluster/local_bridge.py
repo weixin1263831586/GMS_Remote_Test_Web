@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import getpass
 import logging
-import os
 import socket
 import threading
 import time
@@ -15,6 +14,7 @@ from typing import Any
 from foundation.config import settings
 from foundation.host_metrics import collect_host_metrics
 from foundation.process_inventory import discover_tradefed_processes
+from foundation.runtime_env import env_get
 from foundation.tasks import run_periodic_sync
 from foundation.timestamps import parse_utc, utc_iso, utc_now
 from worker.device_actions import aoa_capabilities, probe_devices
@@ -95,7 +95,7 @@ class LocalWorkerBridge:
             "address": ubuntu_host,
             "agent_version": AGENT_VERSION,
             "session_id": self.session_id,
-            "max_jobs": normalize_max_jobs(os.getenv("GMS_LOCAL_WORKER_MAX_JOBS", str(self.config.default_max_jobs))),
+            "max_jobs": normalize_max_jobs(env_get("GMS_LOCAL_WORKER_MAX_JOBS", str(self.config.default_max_jobs))),
             "capabilities": {
                 "adb": True, "fastboot": True,
                 **aoa_capabilities(),
@@ -106,7 +106,7 @@ class LocalWorkerBridge:
                 "adb_proxy_version": str(adb_proxy.get("version") or ""),
                 "adb_proxy_logs": True,
                 "ssh_user": ubuntu_user or getpass.getuser(),
-                "novnc_port": int(os.getenv("GMS_NOVNC_PORT", "6080")),
+                "novnc_port": int(env_get("GMS_NOVNC_PORT", "6080")),
             },
         }
 

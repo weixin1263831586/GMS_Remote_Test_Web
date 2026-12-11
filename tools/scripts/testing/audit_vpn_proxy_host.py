@@ -14,6 +14,16 @@ from urllib.parse import urlsplit
 import requests
 
 
+# Support direct script execution from a fresh Runner checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _common import find_repo_root
+
+
+sys.path.insert(0, str(find_repo_root()))
+
+from foundation.outbound import create_http_session
+
+
 UNITS = {"proxy": "rk-vpn-proxy.service",
          "firewall": "rk-vpn-proxy-firewall.service",
          "stats": "rk-vpn-proxy-stats.service",
@@ -99,8 +109,7 @@ def audit(args):
     if not isinstance(port, int) or not (1 <= port <= 65535):
         port = 17898
     try:
-        with requests.Session() as session:
-            session.trust_env = False
+        with create_http_session(trust_env=False) as session:
             response = session.get(f"http://127.0.0.1:{port}/api/stats", timeout=4)
             payload = response.json() if response.status_code == 200 else {}
         sources = payload.get("sources", {}) if isinstance(payload, dict) else {}
@@ -131,8 +140,7 @@ def audit(args):
     if urlsplit(base).hostname not in {"127.0.0.1", "localhost"}:
         add("gms_status_api", False, "refusing to send credentials to non-loopback URL")
     else:
-        session = requests.Session()
-        session.trust_env = False
+        session = create_http_session(trust_env=False)
         # trust_env=False also disables REQUESTS_CA_BUNDLE auto-discovery.
         # Explicitly pin the on-host Controller CA while still bypassing any
         # inherited HTTP_PROXY/HTTPS_PROXY that could exfiltrate credentials.

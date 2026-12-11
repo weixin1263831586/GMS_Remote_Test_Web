@@ -49,7 +49,10 @@ class USBMonitor:
                 import pyudev
                 self._pyudev_context = pyudev.Context()
                 self._pyudev_monitor = pyudev.Monitor.from_netlink(self._pyudev_context)
-                self._pyudev_monitor.filter_by(subsystem='usb')
+                # 只监听整机设备事件：每个 USB 设备的各个 interface 也会触发
+                # subsystem=usb 事件，一次插拔会产生数十个事件，而每个事件都会
+                # 触发一轮 5 次 ADB 枚举（~3.5s）。
+                self._pyudev_monitor.filter_by(subsystem='usb', device_type='usb_device')
                 self._pyudev_available = True
                 logger.info("[USBMonitor] ✓ pyudev可用，将使用udev模式（高性能，事件驱动）")
             except ImportError:
@@ -148,6 +151,10 @@ class USBMonitor:
                     device_info = f"{device.get('ID_VENDOR', 'Unknown')} {device.get('ID_MODEL', 'Unknown')}"
 
                     logger.debug(f"[USBMonitor] USB event: {action} - {device_info}")
+
+                    # 同一次插拔的后续事件合并为一轮检查，避免事件风暴排队。
+                    while self._pyudev_monitor.poll(timeout=0) is not None:
+                        pass
 
                     # ADB枚举通常滞后于udev事件。连续检查几次，避免插入瞬间
                     # adb devices 仍为空导致前端错过刷新。

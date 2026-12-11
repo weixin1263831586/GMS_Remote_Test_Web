@@ -139,7 +139,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -r requirements-dev.txt
           python -m playwright install chromium
-      - name: Run every discovered modal independently on three viewports
+      - name: Run every discovered modal independently on the required viewport matrix
         env:
           GMS_MODAL_MATRIX_OUT: ${{ runner.temp }}/gms-modal-inventory/cases
         run: |

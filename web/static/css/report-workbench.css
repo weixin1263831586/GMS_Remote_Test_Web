@@ -1,13 +1,13 @@
 /* Report analysis / muted-dark workbench.
    Match the APK workbench dimensions without introducing global overrides. */
 #page-report-analysis {
-    --report-accent: #a49acb;
-    --report-accent-line: #7c709f;
-    --report-accent-wash: rgba(138, 126, 182, .11);
+    --report-accent: var(--primary-light);
+    --report-accent-line: var(--primary-color);
+    --report-accent-wash: color-mix(in srgb, var(--primary-color) 9%, transparent);
     --report-stage: var(--analysis-workbench-stage);
     --report-surface: var(--analysis-workbench-surface);
     --report-raised: var(--light-bg);
-    --report-hover: #292933;
+    --report-hover: var(--ui-hover-bg);
     --report-edge: var(--border-color);
     --report-muted: var(--text-secondary);
 }
@@ -16,17 +16,16 @@
     flex: 0 0 auto;
     min-width: 0;
     width: auto;
-    height: var(--ui-control-height);
-    min-height: var(--ui-control-height);
-    padding: 5px 11px;
+    padding-inline: var(--ui-button-inset-compact);
     margin: 0;
     border: 1px solid var(--border-light);
-    border-radius: 6px;
+    border-radius: var(--ui-radius-control);
     background: var(--lighter-bg);
     color: var(--text-primary);
 
 
     white-space: nowrap;
+    cursor: pointer;
     box-shadow: none;
     transform: none;
 }
@@ -115,71 +114,10 @@
     gap: var(--ui-spacing-sm);
     overflow: hidden;
 }
-#page-report-analysis #report-analysis-result > .report-result-card {
-    box-sizing: border-box;
-    min-width: 0;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    border: 1px solid var(--report-edge);
-    border-radius: var(--ui-radius-card);
-    background: var(--report-surface);
-    box-shadow: none;
-}
 #page-report-analysis .report-overview {
     flex: 0 0 auto;
     min-width: 0;
     background: var(--analysis-workbench-surface);
-}
-#page-report-analysis .report-overview-line {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    min-width: 0;
-    height: var(--ui-table-row-height);
-    padding: 0 8px;
-}
-/* Keep metadata in the SAME row as the four metrics.  Narrow layouts
-   scroll the content inside this bar rather than growing its height. */
-#page-report-analysis #report-summary {
-    box-sizing: border-box;
-    flex: 1 1 auto;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    width: 0;
-    min-width: 0;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    white-space: nowrap;
-    scrollbar-width: thin;
-    overscroll-behavior-x: contain;
-    background: transparent;
-    border: 0;
-}
-#page-report-analysis #report-summary > :is(.report-summary-stats, .report-summary-context) {
-    display: contents;
-}
-#page-report-analysis #report-summary :is(.report-summary-stats, .report-summary-context) > div {
-    box-sizing: border-box;
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 4px;
-    min-width: 0;
-    min-height: 30px;
-    height: 30px;
-    margin: 0;
-    padding: 0 3px;
-    border: 1px solid var(--report-edge);
-    border-radius: var(--ui-radius-control);
-    background: var(--report-stage);
 }
 /* Eight semantic summary cells have a stable fixed width. The report name
    alone absorbs remaining space; narrow viewports scroll inside #report-summary.
@@ -207,51 +145,19 @@
 #page-report-analysis #report-summary .report-summary-report > .summary-value {
     flex: 1 1 auto;
 }
-#page-report-analysis #report-summary .summary-label {
-    flex: 0 0 auto;
-    margin: 0;
-    color: var(--report-muted);
-
-    white-space: nowrap;
-}
-#page-report-analysis #report-summary .summary-value {
-    min-width: 0;
-    margin: 0;
-    color: var(--text-primary);
-
-
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
-
+#page-report-analysis #report-summary .summary-label { color: var(--text-secondary); margin-bottom: 0; }
+#page-report-analysis #report-summary .summary-value { color: var(--primary-color); }
 #page-report-analysis #report-summary .summary-value.pass { color: var(--success-color); }
 #page-report-analysis #report-summary .summary-value.fail { color: var(--danger-color); }
 #page-report-analysis #report-summary .summary-value.rate { color: var(--report-accent); }
-#page-report-analysis .report-overview-actions {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    flex: 0 0 auto;
-    gap: 5px;
-    height: 100%;
-    border-left: 1px solid var(--report-edge);
-    padding-left: 8px;
-}
+#page-report-analysis .report-overview-line,
+#page-report-analysis .report-overview-actions { flex-wrap: nowrap; }
 #page-report-analysis .report-overview-actions > button {
     flex: 0 0 auto;
     color: var(--report-accent);
 }
 #page-report-analysis .report-section-head {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
     justify-content: space-between;
-    min-height: var(--ui-card-heading-height);
-    margin: 0;
-    padding: 0 12px;
-    gap: 10px;
-    border-bottom: 1px solid var(--report-edge);
     background: var(--report-raised);
 }
 #page-report-analysis #report-failures-title {
@@ -262,15 +168,11 @@
 
     color: var(--text-primary);
 }
-#page-report-analysis #report-details { margin: 0; padding: 0 12px 9px; }
+#page-report-analysis #report-details { margin: 0; padding: 0 12px 9px; color: var(--text-primary); }
 #page-report-analysis #report-details:empty { display: none; }
 #page-report-analysis #report-details > .report-provenance {
-    display: flex;
-    align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    min-height: 29px;
-    padding-top: 7px;
+    padding-top: var(--ui-spacing-sm);
     border-top: 1px solid var(--report-edge);
 }
 #page-report-analysis #report-details .report-provenance-chip {
@@ -288,46 +190,33 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-#page-report-analysis #report-details .report-provenance-link {
-    box-sizing: border-box;
-    min-height: var(--ui-control-height);
-    height: var(--ui-control-height);
-    padding: 4px 8px;
-    background: var(--lighter-bg);
-    border: 1px solid var(--border-light);
-    border-radius: 6px;
-    color: var(--text-primary);
-
-}
 #page-report-analysis #report-failures {
     flex: 1 1 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
 }
-#page-report-analysis .report-failure-heading { flex: 0 0 var(--ui-card-heading-height); }
-#page-report-analysis .report-failure-layout {
-    flex: 1 1 0;
-    display: grid;
-    grid-template-columns: minmax(205px, 1fr) minmax(0, 4fr);
-    min-width: 0;
-    min-height: 0;
-    overflow: hidden;
+/* Without a selected failure, the list owns the entire workspace. */
+#page-report-analysis .report-failure-layout:has(> .report-failure-detail[hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
 }
-#page-report-analysis .report-failure-layout:has(.report-failure-detail[hidden]) { grid-template-columns: minmax(0, 1fr); }
+#page-report-analysis .report-failure-layout:has(> .report-failure-detail[hidden]) > .ui-workspace-resizer { display: none; }
 #page-report-analysis #report-failure-list {
     box-sizing: border-box;
     min-width: 0;
     min-height: 0;
     max-height: none;
     overflow: auto;
-    padding: 8px;
+    padding: var(--ui-spacing-sm);
     background: var(--report-surface);
-    border-right: 1px solid var(--report-edge);
     scrollbar-width: thin;
     overscroll-behavior: contain;
 }
 #page-report-analysis #report-failure-list > .report-failure-card {
+    display: grid;
+    gap: var(--ui-spacing-sm);
+    flex: 0 0 auto;
     box-sizing: border-box;
     margin: 0 0 5px;
     padding: 0;
@@ -358,7 +247,7 @@
     color: var(--text-primary);
     cursor: pointer;
 }
-#page-report-analysis .report-failure-select:hover { background: rgba(255,255,255,.025); }
+#page-report-analysis .report-failure-select:hover { background: var(--ui-row-hover-bg); }
 #page-report-analysis .report-failure-select:focus-visible { outline: 2px solid var(--report-accent); outline-offset: -2px; }
 #page-report-analysis .report-failure-module {
 
@@ -382,16 +271,7 @@
 }
 #page-report-analysis .report-failure-item-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 #page-report-analysis .report-failure-item-top .report-failure-module { flex: 1 1 auto; }
-#page-report-analysis .report-failure-detail {
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    overflow: hidden;
-    background: var(--report-stage);
-}
-#page-report-analysis .report-failure-detail[hidden] { display: none; }
+#page-report-analysis .report-failure-detail { background: var(--report-stage); }
 #page-report-analysis #report-failure-detail-content {
     display: flex;
     flex-direction: column;
@@ -400,13 +280,6 @@
     overflow: hidden;
 }
 #page-report-analysis .report-detail-heading {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    flex: 0 0 auto;
-    min-height: var(--ui-card-heading-height);
-    padding: 7px 13px;
-    border-bottom: 1px solid var(--report-edge);
     background: var(--report-raised);
     color: var(--text-primary);
 
@@ -421,31 +294,13 @@
     color: var(--report-muted);
 }
 #page-report-analysis .report-stack {
-    flex: 1 1 auto;
-    min-height: 0;
-    margin: 0 13px 10px;
-    border: 1px solid var(--report-edge);
-    border-radius: 6px;
-    overflow: auto;
     scrollbar-width: thin;
-    background: #16161d;
-    color: #d5d4dd;
-
+    background: var(--report-stage);
+    color: var(--text-primary);
 }
-#page-report-analysis .report-stack-line { display: flex; min-width: 0; min-height: 18px; }
-#page-report-analysis .report-stack-line:hover { background: rgba(255,255,255,.035); }
-#page-report-analysis .report-stack-number {
-    display: inline-block;
-    box-sizing: border-box;
-    flex: 0 0 48px;
-    padding: 0 12px 0 5px;
-    margin-right: 14px;
-    text-align: right;
-    color: #858394;
-    border-right: 1px solid rgba(255,255,255,.055);
-    user-select: none;
-}
-#page-report-analysis .report-stack-text { flex: 1 1 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Unlike source code, report logs wrap long lines inside the detail pane. */
+#page-report-analysis .report-stack-line { min-width: 0; }
+#page-report-analysis .report-stack-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep selected-case operations visible at the right of the title rail. */
 #page-report-analysis .report-failure-heading { flex-wrap: nowrap; overflow: hidden; }
 #page-report-analysis .report-failure-header-actions {
@@ -466,11 +321,7 @@
     justify-content: center;
     width: auto;
     min-width: 68px;
-    height: var(--ui-control-height);
-    min-height: var(--ui-control-height);
-    padding: 0 10px;
-    margin: 0;
-    line-height: 1;
+    padding-inline: var(--ui-button-inset-compact);
     white-space: nowrap;
 }
 #page-report-analysis .report-failure-action.reply { color: var(--report-accent); border-color: var(--report-accent-line); }
@@ -485,17 +336,10 @@
     border: 0;
     padding: 24px;
     background: transparent;
+    color: var(--text-secondary);
 }
-@media (max-width: 1120px) {
-    #page-report-analysis .report-failure-layout { grid-template-columns: minmax(190px, 1fr) minmax(0, 4fr); }
-}
-@media (max-width: 850px) {
-    #page-report-analysis .report-failure-layout { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(165px,.34fr) minmax(0,.66fr); }
-    #page-report-analysis #report-failure-list { border-right: 0; border-bottom: 1px solid var(--report-edge); }
-}
+#page-report-analysis .report-empty-success b { color: var(--success-color); }
 @media (max-width: 600px) {
-    #page-report-analysis .report-section-head { flex-wrap: wrap; height: auto; min-height: var(--ui-card-heading-height); padding: 6px 10px; }
-    #page-report-analysis .report-failure-heading { flex-wrap: nowrap; padding: 5px 8px; }
     #page-report-analysis .report-failure-header-actions { gap: 4px; }
     #page-report-analysis .report-failure-header-actions .report-failure-action {
         min-width: 0;

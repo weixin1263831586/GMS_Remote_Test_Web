@@ -12,7 +12,7 @@ from foundation.redaction import redact_sensitive_text
 
 from .repository import DB_PATH, connect
 from .scan_locks import acquire_sources, busy_sources, release_sources
-from .scanner import begin_run, interrupt_run
+from .scanner import begin_run, flush_scan_events, interrupt_run
 from .sources import TASK_SOURCES, select_sources
 
 
@@ -143,17 +143,18 @@ def execute_reserved(mode, keys, *, trigger='manual', cancel_event=None, descrip
             with closing(connect(DB_PATH)) as conn, conn:
                 interrupt_run(conn, run_id, redact_sensitive_text(command.stderr or '扫描进程异常退出')[:1000])
             run = get_run(run_id)
-        if not command.ok and run['state'] == 'completed':
-            with closing(connect(DB_PATH)) as conn, conn:
-                conn.execute("UPDATE gms_update_scan_runs SET state='failed',success=0,error=? WHERE id=?",
-                             ('扫描进程异常退出', run_id))
-            run = get_run(run_id)
-        if command.ok and run['state'] != 'completed':
+        # The CLI is a separate process and need not bind a Controller registry.
+        # Its committed outbox is delivered by the owner before returning.
+        flush_scan_events(DB_PATH)
+        # A finished batch is terminal. A process failure must not rewrite
+        # completed, and a successful process must not leave another state.
+        if (command.ok and run['state'] != 'completed') or (not command.ok and run['state'] == 'completed'):
             raise RuntimeError('扫描进程返回状态与批次状态不一致')
         return run
     except Exception as exc:
         with closing(connect(DB_PATH)) as conn, conn:
             interrupt_run(conn, run_id, redact_sensitive_text(str(exc))[:1000])
+        flush_scan_events(DB_PATH)
         raise
 
 
@@ -163,6 +164,7 @@ def _manual_worker(mode, keys, descriptors, run_id):
     except Exception as exc:
         with closing(connect(DB_PATH)) as conn, conn:
             interrupt_run(conn, run_id, redact_sensitive_text(str(exc))[:1000])
+        flush_scan_events(DB_PATH)
     finally:
         release_sources(descriptors)
 
@@ -190,6 +192,7 @@ def start(mode, keys):
             if run_id is not None:
                 with closing(connect(DB_PATH)) as conn, conn:
                     interrupt_run(conn, run_id, redact_sensitive_text(str(exc))[:1000])
+                flush_scan_events(DB_PATH)
         finally:
             release_sources(descriptors)
         raise

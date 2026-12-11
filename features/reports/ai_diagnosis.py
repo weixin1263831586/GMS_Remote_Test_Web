@@ -110,6 +110,7 @@ def analyze_failure_with_ai(
     retrieval_context=None,
     source_candidates=None,
     evidence_signals=None,
+    stop=None,
 ) -> dict[str, Any]:
     class_names = class_names or []
     failure_location = stack_trace_utils.extract_failure_location(stack_trace)
@@ -135,6 +136,8 @@ def analyze_failure_with_ai(
             options["source_candidates"] = source_candidates
         if evidence_signals:
             options["evidence_signals"] = evidence_signals
+        if stop is not None:
+            options["stop"] = stop
         result = analyzer.analyze_test_failure(
             class_name=failure_info.get('class_name', ''),
             method_name=failure_info.get('method_name'),

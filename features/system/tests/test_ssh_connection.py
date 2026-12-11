@@ -73,3 +73,27 @@ def test_terminal_acquisition_cancel_closes_late_resources():
     asyncio.run(run())
     channel.close.assert_called_once()
     client.close.assert_called_once()
+
+
+def test_closing_the_transport_closes_a_derived_sftp_channel():
+    from foundation.ssh_pool import close_ssh, remember_derived_channel
+
+    class Transport:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    class Channel:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    transport, channel = Transport(), Channel()
+    remember_derived_channel(transport, channel)
+    close_ssh(transport)
+    assert channel.closed is True
+    assert transport.closed is True

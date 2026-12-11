@@ -27,6 +27,7 @@ from typing import Any
 from foundation import aoa_profile
 from foundation.aoa_calibration import TouchMapping
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 
 from .adb_suppression import begin_suppression as _begin_adb_suppression
 from .aoa_calibration import resolve_frame_input
@@ -1271,7 +1272,7 @@ def run_aoa_sequence(
     # （FLAG_TTL_SECONDS 假设最坏会话 ≤ MAX_AOA_OPERATION_SECONDS），
     # 让其他进程把活会话误判为 stale、抑制中途失效。
     action_delay = min(max(float(
-        __import__("os").environ.get("GMS_WORKER_AOA_ACTION_DELAY", str(ACTION_DELAY_SECONDS))), 0.0), 10.0)
+        env_get("GMS_WORKER_AOA_ACTION_DELAY", str(ACTION_DELAY_SECONDS))), 0.0), 10.0)
     deadline = time.monotonic() + aoa_profile.MAX_TOTAL_RUNTIME_MS / 1000 + 30
     hard_deadline = time.monotonic() + 900
     if debug_command_source:

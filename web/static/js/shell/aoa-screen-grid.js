@@ -62,12 +62,37 @@
             top: rect.top - stageRect.top + (rect.height - h) / 2, w, h};
     }
 
-    function label(ctx, text, x, y, maxWidth = Infinity) {
+    function overlayPalette() {
+        const helper = window.GmsThemeColor;
+        if (!helper || typeof helper.resolve !== 'function' || typeof helper.withAlpha !== 'function') {
+            throw new Error('GmsThemeColor is unavailable');
+        }
+        const {resolve, withAlpha} = helper;
+        const onAccent = resolve('--text-on-accent');
+        const darkerBg = resolve('--darker-bg');
+        const cyan = resolve('--ui-icon-cyan');
+        const danger = resolve('--danger-color');
+        const dangerLight = resolve('--ui-icon-red');
+        return {
+            scrim: resolve('--ui-modal-backdrop'),
+            labelText: withAlpha(onAccent, 0.85),
+            gridLine: withAlpha(onAccent, 0.28),
+            hoverStroke: withAlpha(cyan, 0.9),
+            hoverBg: withAlpha(darkerBg, 0.88),
+            hoverText: cyan,
+            markRing: withAlpha(danger, 0.95),
+            markCross: withAlpha(danger, 0.85),
+            markBg: withAlpha(darkerBg, 0.9),
+            markText: dangerLight,
+        };
+    }
+
+    function label(ctx, text, x, y, maxWidth = Infinity, colors = overlayPalette()) {
         const width = Math.min(ctx.measureText(text).width, maxWidth);
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.fillStyle = colors.scrim;
         const left = ctx.textAlign === 'right' ? x - width : ctx.textAlign === 'left' ? x : x - width / 2;
         ctx.fillRect(left - 1, y - 1, width + 3, 12);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.fillStyle = colors.labelText;
         if (Number.isFinite(maxWidth)) ctx.fillText(text, x, y, maxWidth);
         else ctx.fillText(text, x, y);
     }
@@ -102,14 +127,15 @@
         ctx.textBaseline = 'top';
         ctx.lineWidth = 1;
         ctx.textAlign = 'center';
+        const colors = overlayPalette();
         if (showGrid) {
-            drawGridLines(ctx, box, width, height);
+            drawGridLines(ctx, box, width, height, colors);
         }
-        if (showMark) drawCalibrateMark(ctx, box);
+        if (showMark) drawCalibrateMark(ctx, box, colors);
         if (!showGrid && !showMark) overlay.hidden = true;
     }
 
-    function drawGridLines(ctx, box, width, height) {
+    function drawGridLines(ctx, box, width, height, colors = overlayPalette()) {
         const MARGIN = 14;
         const Y_LABEL_MIN_BAR = 20;
         const stepX = maxStep(GRID_MAX_X);
@@ -121,56 +147,56 @@
         const bottomBar = Math.max(0, height - (box.top + box.h));
         for (let x = stepX; x < GRID_MAX_X; x += stepX) {
             const px = box.left + (x / GRID_MAX_X) * box.w;
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+            ctx.strokeStyle = colors.gridLine;
             ctx.beginPath();
             ctx.moveTo(px + 0.5, box.top); ctx.lineTo(px + 0.5, box.top + box.h);
             ctx.stroke();
             if (topBar >= MARGIN - 2) {
-                label(ctx, String(x), px, box.top - 12);
+                label(ctx, String(x), px, box.top - 12, Infinity, colors);
             } else {
                 // 顶部贴边：刻度画在画面内最上沿，配底衬保证可读。
-                label(ctx, String(x), px, 2);
+                label(ctx, String(x), px, 2, Infinity, colors);
             }
         }
         for (let y = stepY; y < GRID_MAX_Y; y += stepY) {
             const py = box.top + (y / GRID_MAX_Y) * box.h;
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+            ctx.strokeStyle = colors.gridLine;
             ctx.beginPath();
             ctx.moveTo(box.left, py + 0.5); ctx.lineTo(box.left + box.w, py + 0.5);
             ctx.stroke();
             if (leftBar >= Y_LABEL_MIN_BAR) {
                 ctx.textAlign = 'right';
-                label(ctx, String(y), box.left - 2, py - 4, leftBar - 3);
+                label(ctx, String(y), box.left - 2, py - 4, leftBar - 3, colors);
                 ctx.textAlign = 'center';
             } else {
                 ctx.textAlign = 'left';
-                label(ctx, String(y), box.left + 2, py - 4);
+                label(ctx, String(y), box.left + 2, py - 4, Infinity, colors);
                 ctx.textAlign = 'center';
             }
         }
         if (leftBar >= Y_LABEL_MIN_BAR) {
             ctx.textAlign = 'right';
-            label(ctx, '0,0', box.left - 2, topBar >= MARGIN - 2 ? box.top - 12 : box.top + 2, leftBar - 3);
+            label(ctx, '0,0', box.left - 2, topBar >= MARGIN - 2 ? box.top - 12 : box.top + 2, leftBar - 3, colors);
             ctx.textAlign = 'center';
         } else {
             ctx.textAlign = 'left';
-            label(ctx, '0,0', box.left + 2, topBar >= MARGIN - 2 ? box.top - 12 : box.top + 2);
+            label(ctx, '0,0', box.left + 2, topBar >= MARGIN - 2 ? box.top - 12 : box.top + 2, Infinity, colors);
             ctx.textAlign = 'center';
         }
         // 终点标注：有底部黑边画在下方，贴边时收进画面右下角。
         const maxX = box.left + box.w;
         const maxY = box.top + box.h;
         label(ctx, `${GRID_MAX_X},${GRID_MAX_Y}`, maxX - 28,
-            bottomBar >= 16 ? maxY + 2 : maxY - 14);
+            bottomBar >= 16 ? maxY + 2 : maxY - 14, Infinity, colors);
 
-        if (state.hover) drawHover(ctx, box, bottomBar);
+        if (state.hover) drawHover(ctx, box, bottomBar, colors);
     }
 
-    function drawHover(ctx, box, bottomBar) {
+    function drawHover(ctx, box, bottomBar, colors = overlayPalette()) {
         const {x, y} = state.hover;
         const px = box.left + (x / GRID_MAX_X) * box.w;
         const py = box.top + (y / GRID_MAX_Y) * box.h;
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+        ctx.strokeStyle = colors.hoverStroke;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.moveTo(px + 0.5, box.top); ctx.lineTo(px + 0.5, box.top + box.h);
@@ -183,9 +209,9 @@
         const inside = bottomBar < 16;
         const bx = Math.min(box.left + 2, box.left + box.w - width - 12);
         const by = inside ? box.top + box.h - 16 : box.top + box.h + 2;
-        ctx.fillStyle = 'rgba(8, 47, 73, 0.85)';
+        ctx.fillStyle = colors.hoverBg;
         ctx.fillRect(bx, by, width + 10, 14);
-        ctx.fillStyle = '#7dd3fc';
+        ctx.fillStyle = colors.hoverText;
         ctx.fillText(text, bx + 5, by + 3);
     }
 
@@ -202,7 +228,7 @@
         return {x: Math.round(x), y: Math.round(y)};
     }
 
-    function drawCalibrateMark(ctx, box) {
+    function drawCalibrateMark(ctx, box, colors = overlayPalette()) {
         const mark = state.calibrate;
         if (!mark) return;
         const px = box.left + (mark.x / GRID_MAX_X) * box.w;
@@ -211,12 +237,12 @@
         // 悬停十字高对比；圆环直径随画面缩放，小画面下仍可辨识。
         const ring = Math.max(9, Math.min(box.w, box.h) * 0.028);
         ctx.save();
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.95)';
+        ctx.strokeStyle = colors.markRing;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(px, py, ring, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+        ctx.strokeStyle = colors.markCross;
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 2]);
         ctx.beginPath();
@@ -230,9 +256,9 @@
         const tx = px + ring + 3 + width > box.left + box.w
             ? px - ring - 3 - width : px + ring + 3;
         const ty = Math.min(Math.max(box.top + 2, py - 7), box.top + box.h - 16);
-        ctx.fillStyle = 'rgba(127, 29, 29, 0.9)';
+        ctx.fillStyle = colors.markBg;
         ctx.fillRect(tx, ty, width, 14);
-        ctx.fillStyle = '#fecaca';
+        ctx.fillStyle = colors.markText;
         ctx.fillText(text, tx + 4, ty + 3);
     }
 
@@ -260,20 +286,17 @@
         if (state.observer || !el('aoa-screen-stage')) {
             if (!el('aoa-screen-stage') && state.initTries < 40) {
                 state.initTries += 1;
-                setTimeout(init, 250);
+                window.GmsResources.timeout(init, 250);
             }
             return;
         }
         try { state.enabled = localStorage.getItem(PREF_KEY) !== '0'; } catch (error) { state.enabled = true; }
         syncButton();
-        state.observer = new ResizeObserver(() => draw());
-        state.observer.observe(el('aoa-screen-stage'));
+        const stage = el('aoa-screen-stage');
         const canvas = el('aoa-screen-canvas');
         const image = el('aoa-screen-image');
-        if (canvas) state.observer.observe(canvas);
-        if (image) state.observer.observe(image);
-        window.addEventListener('resize', draw);
-        const stage = el('aoa-screen-stage');
+        state.observer = window.GmsResources.document.resizeObserver(() => draw(), stage, canvas, image);
+        window.GmsResources.listen(window, 'resize', draw);
         stage.addEventListener('pointermove', event => {
             if (!state.enabled) return;
             state.hover = aoaCoord(event);

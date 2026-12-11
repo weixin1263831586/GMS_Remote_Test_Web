@@ -15,7 +15,7 @@ const REDMINE_CASE_VIEW_STORAGE_KEY = 'redmineCaseView';
 const REDMINE_CASE_VIEWS = new Set(['facts', 'cases']);
 let caseView = new URLSearchParams(window.location.search).get('case_view') || '';
 if (!REDMINE_CASE_VIEWS.has(caseView)) {
-  try { caseView = window.sessionStorage.getItem(REDMINE_CASE_VIEW_STORAGE_KEY) || ''; } catch(_) { caseView = ''; }
+  try { caseView = window.GmsPageRefresh.tabs.read(REDMINE_CASE_VIEW_STORAGE_KEY, 'facts') || ''; } catch(_) { caseView = ''; }
 }
 if (!REDMINE_CASE_VIEWS.has(caseView)) caseView = 'facts';
 
@@ -26,7 +26,7 @@ function switchCaseView(view, {persist = true, load = true} = {}) {
   document.getElementById('viewBtnFacts').classList.toggle('active', caseView === 'facts');
   document.getElementById('viewBtnCases').classList.toggle('active', caseView === 'cases');
   if (persist) {
-    try { window.sessionStorage.setItem(REDMINE_CASE_VIEW_STORAGE_KEY, caseView); } catch(_) {}
+    try { window.GmsPageRefresh.tabs.write(REDMINE_CASE_VIEW_STORAGE_KEY, caseView); } catch(_) {}
     var url = new URL(window.location.href);
     if (caseView === 'facts') url.searchParams.delete('case_view');
     else url.searchParams.set('case_view', caseView);
@@ -117,9 +117,9 @@ async function showCaseDetail(caseId) {
       ${rules.length?`<div class="field"><div class="field-label">经验规则</div><div class="field-content">${rules.map(r=>esc((r.title||'')+(r.content?': '+r.content:''))).join('<br>')}</div></div>`:''}
       <div class="field"><div class="field-label">来源工单</div><div class="field-content">${renderRedmineIssueLinks(sources)}</div></div>
       <div class="case-actions">
-        ${c.status!=='approved'?`<button data-click="approveCase" data-a0="${caseId}">✅ 审核通过</button>`:''}
-        <button class="secondary" data-click="draftReply" data-a0="${sources[0]||0}" data-a1="${caseId}">✉️ 生成回复</button>
-        <button class="secondary" data-click="startCreateInternalCase" data-a0="${caseId}">📝 创建内部单</button>
+        ${c.status!=='approved'?`<button data-click="approveCase" data-a0="${caseId}" data-busy-size="plain">✅ 审核通过</button>`:''}
+        <button class="secondary" data-click="draftReply" data-a0="${sources[0]||0}" data-a1="${caseId}" data-busy-size="plain">✉️ 生成回复</button>
+        <button class="secondary" data-click="startCreateInternalCase" data-a0="${caseId}" data-busy-size="long">📝 创建内部单</button>
       </div>`;
   } catch (e) { box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`; }
 }
@@ -263,7 +263,7 @@ async function draftReply(issueId, matureCaseId) {
     const data = await api(`/api/redmine-agent/issues/${issueId}/draft-reply`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(matureCaseId ? {mature_case_id: matureCaseId} : {})});
     const body = `<div class="muted" style="margin-bottom:6px">Redmine ${renderRedmineIssueLink(issueId, {stopPropagation: false})} · 来源: ${data.source==='mature_case'?'成熟案例 #'+(data.mature_case_id||''):'相似工单'} · 模块 ${esc(data.module||'-')} ${data.error_signature?'/ '+esc(data.error_signature):''}</div>
       <textarea id="replyDraftArea" rows="14" style="width:100%">${esc(data.reply_draft||'')}</textarea>
-      <div style="margin-top:8px"><button data-click="copyReplyDraft" data-r0="el">复制</button></div>`;
+      <div style="margin-top:8px"><button data-click="copyReplyDraft" data-r0="el" data-busy-size="short">复制</button></div>`;
     setKnowledgeBody(body);
   } catch(e){ setKnowledgeBody(`<div class="muted">失败: ${esc(e.message)}</div>`); }
 }
@@ -305,8 +305,8 @@ async function showCaseFact(issueId) {
       <div class="field"><div class="field-label">根因</div><div class="field-content">${esc(f.root_cause||'-')}</div></div>
       <div class="field"><div class="field-label">解决方案</div><div class="field-content">${renderFormattedContent(f.solution||'-','field-content')}</div></div>
       <div class="case-actions">
-        <button data-click="buildMatureFromIssue" data-a0="${issueId}">🏗️ 构建成熟案例</button>
-        <button class="secondary" data-click="draftReply" data-a0="${issueId}">✉️ 生成回复</button>
+        <button data-click="buildMatureFromIssue" data-a0="${issueId}" data-busy-size="long">🏗️ 构建成熟案例</button>
+        <button class="secondary" data-click="draftReply" data-a0="${issueId}" data-busy-size="plain">✉️ 生成回复</button>
       </div>`);
   } catch(e){ setKnowledgeBody(`<div class="muted">失败: ${esc(e.message)}</div>`); }
 }

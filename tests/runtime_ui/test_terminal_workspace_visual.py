@@ -4,10 +4,164 @@ Only renders DOM with stubbed terminal mounts: no SSH, ADB, WebSocket, or
 production host session is opened by these geometry checks.
 """
 
+import json
+
 from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class TerminalWorkspaceVisualTests(RuntimeUiHarness):
+    def test_real_xterm_and_websocket_stay_alive_across_layout_changes(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            sockets, connects = {}, []
+
+            def terminal_socket(ws):
+                def on_message(raw):
+                    if not isinstance(raw, str):
+                        return
+                    message = json.loads(raw)
+                    if message.get("type") == "terminal_connect":
+                        worker = message["worker_id"]
+                        connects.append(worker)
+                        sockets[worker] = ws
+                        ws.send(json.dumps({"type": "terminal_connected"}))
+                        ws.send(json.dumps({"type": "terminal_data", "data": "tester@host:~$ "}))
+                ws.on_message(on_message)
+
+            # Real browser WebSocket and xterm with a deterministic protocol peer.
+            # No production SSH process or device is contacted.
+            page.route_web_socket("**/api/system/websocket/terminal_workspace_*", terminal_socket)
+            page.evaluate("""() => {
+                currentPage = 'reports';
+                disposeTerminalWorkspace();
+                document.getElementById('terminal-workspace-grid').replaceChildren();
+                desktopHosts = ['a', 'b', 'c', 'd'].map(id => ({
+                    id, worker_id: id, name: id, connection: 'tester@host'
+                }));
+                currentHost = desktopHosts[0];
+                hostWorkspaceClusterEnabled = true;
+                terminalWorkspace.layout = 'single';
+                terminalWorkspace.maximized = null;
+                terminalWorkspace.panes = [{hostId: 'a'}];
+                ensureTerminalElevation = async () => true;
+                document.querySelectorAll('.page-content').forEach(node =>
+                    node.classList.toggle('active', node.id === 'page-terminal'));
+                currentPage = 'terminal';
+                renderTerminalWorkspace();
+            }""")
+            page.wait_for_function("terminalWorkspace.instances.get(0)?.shellReady === true")
+            page.evaluate("""() => {
+                const instance = terminalWorkspace.instances.get(0);
+                window.firstTerminal = instance.terminal;
+                window.firstSocket = instance.socket;
+                setTerminalWorkspaceLayout('horizontal');
+                refreshTerminalWorkspacePane(1);
+            }""")
+            page.wait_for_function("terminalWorkspace.instances.get(1)?.shellReady === true")
+            page.evaluate("""() => {
+                window.secondSocket = terminalWorkspace.instances.get(1).socket;
+                setTerminalWorkspaceLayout('vertical');
+                maximizeTerminalWorkspacePane(1);
+                maximizeTerminalWorkspacePane(1);
+                setTerminalWorkspaceLayout('quad');
+            }""")
+            sockets["a"].send(json.dumps({"type": "terminal_data", "data": "\r\nLAYOUT_KEEPALIVE\r\n"}))
+            page.wait_for_function("""() => {
+                const buffer = firstTerminal.buffer.active;
+                return Array.from({length: buffer.length}, (_, i) => buffer.getLine(i)?.translateToString())
+                    .some(line => line?.includes('LAYOUT_KEEPALIVE'));
+            }""")
+            self.assertTrue(page.evaluate("""() =>
+                terminalWorkspace.instances.get(0).terminal === firstTerminal
+                && terminalWorkspace.instances.get(0).socket === firstSocket
+                && terminalWorkspace.instances.get(1).socket === secondSocket
+                && firstSocket.readyState === WebSocket.OPEN
+                && secondSocket.readyState === WebSocket.OPEN
+            """))
+            self.assertEqual(connects, ["a", "b"])
+            page.evaluate("setTerminalWorkspaceLayout('single')")
+            page.wait_for_function("secondSocket.readyState === WebSocket.CLOSED")
+            self.assertTrue(page.evaluate("firstSocket.readyState === WebSocket.OPEN"))
+            self.assertEqual(connects, ["a", "b"])
+        finally:
+            page.close()
+
+    def test_layout_changes_keep_terminal_instances_and_pending_mounts(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const previousPage = currentPage;
+                currentPage = 'reports';
+                disposeTerminalWorkspace();
+                document.getElementById('terminal-workspace-grid').replaceChildren();
+                desktopHosts = ['a', 'b', 'c', 'd'].map(id => ({id, worker_id: id, name: id}));
+                currentHost = desktopHosts[0];
+                hostWorkspaceClusterEnabled = true;
+                terminalWorkspace.layout = 'single';
+                terminalWorkspace.maximized = null;
+                terminalWorkspace.panes = [{hostId: 'a'}];
+                const mounted = [], released = [];
+                mountTerminalWorkspacePane = (index, pane) => {
+                    mounted.push([index, pane.hostId]);
+                    const body = document.getElementById('terminal-workspace-body-' + index);
+                    const element = document.createElement('div');
+                    element.textContent = 'running shell ' + pane.hostId;
+                    body.replaceChildren(element);
+                    terminalWorkspace.instances.set(index, {
+                        hostId: pane.hostId, terminal: {element, dispose() {}},
+                        scope: {dispose() { released.push(pane.hostId); }},
+                        socket: {readyState: 1}, disposed: false
+                    });
+                    terminalWorkspaceStatus(index, 'connected', true);
+                };
+                currentPage = 'terminal';
+                renderTerminalWorkspace();
+                const original = terminalWorkspace.instances.get(0);
+                const originalElement = original.terminal.element;
+                const originalSocket = original.socket;
+                setTerminalWorkspaceLayout('horizontal');
+                refreshTerminalWorkspacePane(1);
+                const second = terminalWorkspace.instances.get(1);
+                setTerminalWorkspaceLayout('vertical');
+                maximizeTerminalWorkspacePane(1);
+                maximizeTerminalWorkspacePane(1);
+                setTerminalWorkspaceLayout('quad');
+                const preserved = terminalWorkspace.instances.get(0) === original
+                    && original.terminal.element === originalElement && originalElement.isConnected
+                    && original.socket === originalSocket && terminalWorkspace.instances.get(1) === second;
+                const beforeShrink = released.slice();
+                setTerminalWorkspaceLayout('single');
+                const afterShrink = released.slice();
+                const retained = terminalWorkspace.instances.get(0) === original;
+                terminalWorkspace.panes[0] = {hostId: 'a', mode: 'adb', workerId: 'a', serialNo: 'SN-1'};
+                renderTerminalWorkspace();
+                const adb = terminalWorkspace.instances.get(0);
+                setTerminalWorkspaceLayout('horizontal');
+                maximizeTerminalWorkspacePane(0);
+                const adbRetained = terminalWorkspace.instances.get(0) === adb;
+                terminalWorkspace.mountingPanes.set(1, {generation: terminalWorkspace.generation});
+                const pending = terminalWorkspace.mountingPanes.get(1);
+                setTerminalWorkspaceLayout('vertical');
+                const pendingRetained = terminalWorkspace.mountingPanes.get(1) === pending;
+                setTerminalWorkspaceLayout('single');
+                const pendingCancelled = !terminalWorkspace.mountingPanes.has(1);
+                currentPage = previousPage;
+                return {preserved, beforeShrink, afterShrink, retained, adbRetained,
+                        pendingRetained, pendingCancelled, mounted};
+            }""")
+            self.assertTrue(result["preserved"])
+            self.assertEqual(result["beforeShrink"], [])
+            self.assertEqual(result["afterShrink"], ["b"])
+            self.assertTrue(result["retained"])
+            self.assertTrue(result["adbRetained"])
+            self.assertTrue(result["pendingRetained"])
+            self.assertTrue(result["pendingCancelled"])
+            self.assertEqual(result["mounted"], [[0, "a"], [1, "b"], [0, "a"]])
+        finally:
+            page.close()
+
     def test_terminal_panes_match_desktop_toolbar_and_frame_geometry(self):
         page = self.new_page()
         try:
@@ -60,7 +214,7 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
                             topPadding: getComputedStyle(grid).paddingTop,
                             leftPadding: getComputedStyle(grid).paddingLeft,
                             rightPadding: getComputedStyle(grid).paddingRight,
-                            headerHeight: getComputedStyle(header).height,
+                            headerHeight: header.getBoundingClientRect().height,
                             labelGeometry: (() => {
                                 const label = grid.querySelector('.host-pane-label');
                                 const icon = getComputedStyle(label.querySelector('.host-pane-label-icon'));
@@ -136,7 +290,7 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
             self.assertEqual(result["quad"]["topPadding"], "0px")
             self.assertEqual(result["quad"]["leftPadding"], "0px")
             self.assertEqual(result["quad"]["rightPadding"], "0px")
-            self.assertEqual(result["quad"]["headerHeight"], "34px")
+            self.assertEqual(result["quad"]["headerHeight"], 36)
             self.assertEqual(result["quad"]["labelGeometry"], {
                 "width": "22px", "height": "22px", "glyph": "17px",
                 "label": "12px", "weight": "500", "gap": "6px",

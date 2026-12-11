@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import asyncio
 import os
 import posixpath
-import tempfile
 from pathlib import Path
 
 from fastapi import UploadFile
 
 from foundation.private_config import atomic_binary_output
+from foundation.runtime_env import env_get
+from foundation.tasks import run_owned_task, run_owned_thread
 
 
 def extract_report_name_from_upload(files: list[UploadFile]) -> str:
@@ -64,7 +64,7 @@ def upload_temp_root(namespace: str = "gms_uploads") -> str:
     safe_namespace = os.path.basename(str(namespace or "gms_uploads").replace("\\", "/").strip())
     if safe_namespace in {"", ".", ".."}:
         safe_namespace = "gms_uploads"
-    override = os.getenv("GMS_UPLOAD_DIR", "").strip()
+    override = env_get("GMS_UPLOAD_DIR", "").strip()
     if override:
         base = Path(override)
     else:
@@ -73,7 +73,8 @@ def upload_temp_root(namespace: str = "gms_uploads") -> str:
 
             base = settings.data_root / "uploads"
         except Exception:
-            base = Path(tempfile.gettempdir())
+            # 无法解析运行根时仍留在 data 树内，避免把上传写到系统临时区。
+            base = Path(__file__).resolve().parent.parent / "data" / "uploads"
     return str(base / safe_namespace)
 
 
@@ -98,15 +99,24 @@ def safe_upload_token(value: str) -> str:
     return cleaned
 
 
+# 终端拖拽上传的默认落点（相对 SSH 用户 home）。保持单个按约定命名、
+# 可整体清理的目录，而不是把每个上传都丢在 home 根目录下。
+TERMINAL_UPLOAD_SUBDIR = "GMS-Suite/tmp"
+
+
 def remote_home_file_path(username: str, filename: str) -> str:
-    """Build a remote SFTP path under an SSH user's home directory."""
+    """Build a remote SFTP path under an SSH user's home directory.
+
+    Uploads land in :data:`TERMINAL_UPLOAD_SUBDIR` so an operator can reclaim
+    them by deleting one directory instead of hunting loose files in ``$HOME``.
+    """
     safe_username = str(username or "").strip()
     if not safe_username or "/" in safe_username or safe_username in {".", ".."}:
         raise ValueError("Invalid remote username")
     safe_filename = os.path.basename(str(filename or "").replace("\\", "/"))
     if not safe_filename or safe_filename in {".", ".."}:
         raise ValueError("Invalid remote filename")
-    return posixpath.join("/home", safe_username, safe_filename)
+    return posixpath.join("/home", safe_username, TERMINAL_UPLOAD_SUBDIR, safe_filename)
 
 
 def copy_fileobj_to_path(
@@ -132,8 +142,10 @@ async def save_upload_to_path(
     destination: str,
     max_size: int | None = None,
 ) -> int:
-    await upload_file.seek(0)
-    return await asyncio.to_thread(
+    # Do not let a cancelled request close the uploaded file or remove its
+    # destination directory while the blocking worker is still using them.
+    await run_owned_task(upload_file.seek(0))
+    return await run_owned_thread(
         copy_fileobj_to_path,
         upload_file.file,
         destination,

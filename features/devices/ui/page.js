@@ -1,7 +1,9 @@
 (() => {
     'use strict';
 
-    const WORKSPACE_STORAGE_KEY = 'gms_serial_console_workspace_v1';
+    const WORKSPACE_STORAGE_KEY = document.getElementById('console-view-tabs').dataset.collectionStateKey;
+    let pendingWorkspace = null;
+    let restoringWorkspace = false;
 
     // 每个控制台 tab 对应一个 session（终端、WebSocket、输入、历史日志各自独立），
     // 同一串口同一时刻只保留一个 session，重复“打开控制台”只会切换到已有 tab。
@@ -16,7 +18,6 @@
         refreshTimer: null,
         noticeTimer: null,
         activeView: 'ports',
-        canManageDevices: false,
         modalReturnFocus: null,
     };
 
@@ -32,7 +33,9 @@
             const payload = await window.GmsApi.requestJson(path, request);
             return payload.data || payload;
         } catch (error) {
-            error.message = friendlyError(error.message);
+            error.message = error.elevationDeclined ? '已取消管理员验证'
+                : error.elevationRequired ? '此操作需要管理员验证，请从系统主页面发起提权'
+                : friendlyError(error.message);
             throw error;
         }
     }
@@ -105,57 +108,19 @@
     }
 
     function readWorkspace() {
-        try {
-            const value = JSON.parse(window.gmsPrivateSessionStorage.getItem(WORKSPACE_STORAGE_KEY) || '{}');
-            const keys = Array.isArray(value.portKeys)
-                ? value.portKeys.filter(key => typeof key === 'string' && key).slice(0, 12)
-                : [];
-            return {
-                portKeys: [...new Set(keys)],
-                activeView: value.activeView === 'console' ? 'console' : 'ports',
-                activeKey: typeof value.activeKey === 'string' ? value.activeKey : '',
-            };
-        } catch {
-            return {portKeys: [], activeView: 'ports', activeKey: ''};
-        }
+        const initial = window.GmsWorkspaceTabs.initialCollection($('console-view-tabs'));
+        return {portKeys: initial?.keys || [], activeView: initial?.view || 'ports', activeKey: initial?.activeKey || ''};
     }
 
     function persistWorkspace() {
         try {
-            window.gmsPrivateSessionStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({
+            window.GmsPageRefresh.tabs.writeState(WORKSPACE_STORAGE_KEY, {
                 portKeys: state.sessions.map(session => session.portKey),
                 activeView: state.activeView,
                 activeKey: state.activeKey,
-            }));
+            }, {session: true});
         } catch {
             // sessionStorage may be unavailable in an opaque embedded context.
-        }
-    }
-
-    function computeManagePermission(status) {
-        // 服务端才是安全边界（无权限请求仍会被 403）；这里只决定点击写操作
-        // 按钮时是否放行。按钮始终渲染：普通 user 点击时给出明确的权限
-        // 提示（requireManagePermission），既不隐藏按钮也不裸抛 403。
-        if (!status?.auth_required) return true;
-        const user = status.user;
-        if (!user) return false;
-        if (status.elevated) return true;
-        const permissions = Array.isArray(user.permissions) ? user.permissions : [];
-        return permissions.includes('*') || permissions.includes('devices.inventory');
-    }
-
-    function requireManagePermission() {
-        if (state.canManageDevices) return true;
-        notice('当前账号无设备管理权限：串口绑定与采集需要 device_operator 或管理员角色（devices.inventory），请联系管理员调整角色', 'error');
-        return false;
-    }
-
-    async function loadAuthStatus() {
-        try {
-            const status = await api('/api/auth/status');
-            state.canManageDevices = computeManagePermission(status);
-        } catch {
-            // 权限状态未确认时不开放管理操作；服务端仍独立校验。
         }
     }
 
@@ -195,16 +160,10 @@
             if (port.error) card.append(element('div', 'port-error', friendlySerialError(port.error)));
 
             const actions = element('div', 'port-actions');
-            actions.append(button(port.binding ? '编辑绑定' : '绑定', () => {
-                if (!requireManagePermission()) return;
-                openBinding(port);
-            }));
+            actions.append(button(port.binding ? '编辑绑定' : '绑定', () => openBinding(port)));
             const captureButton = () => button(
                 port.capture_enabled ? '停止采集' : '启动采集',
-                () => {
-                    if (!requireManagePermission()) return;
-                    toggleCapture(port);
-                },
+                () => toggleCapture(port),
                 port.capture_enabled ? 'capture-on' : ''
             );
             if (session) {
@@ -224,6 +183,7 @@
         if (view === 'console' && !target) return;
         state.activeView = view;
         state.activeKey = target ? target.portKey : '';
+        window.GmsEmbeddedWorkspace?.activateView?.(target ? `console:${target.portKey}` : view);
         const isPorts = view === 'ports';
         $('ports-section').hidden = !isPorts;
         $('console-section').hidden = isPorts;
@@ -259,6 +219,11 @@
             state.ports = data.ports || [];
             renderPorts();
             syncSessionHeadings();
+            if (pendingWorkspace) {
+                const saved = pendingWorkspace;
+                pendingWorkspace = null;
+                restoreWorkspace(saved);
+            }
             $('refresh-status').textContent = `串口更新于 ${formatLocalTimestamp(new Date(), {precision: 'time'})}`;
         } catch (error) {
             if (signal?.aborted || error.name === 'AbortError' || generation !== state.portsRequestGeneration) return;
@@ -282,7 +247,7 @@
         const current = () => state.editingKey === editingKey && ModalLifecycle.isCurrentRequest($('binding-modal'), token);
         const select = $('binding-label');
         select.disabled = true;
-        select.replaceChildren(new Option('正在加载设备…', ''));
+        GmsUi.replaceSelectOptions(select, [new Option('正在加载设备…', '')]);
         try {
             const data = await api('/api/devices/management');
             if (!current()) return;
@@ -291,32 +256,29 @@
             devices.forEach(device => {
                 const value = String(device.device_id || device.serial_no || '').trim();
                 if (!value || options.has(value)) return;
-                const model = String(device.model || '').trim();
-                options.set(value, {
-                    text: model && model !== value ? `${value} · ${model}` : value,
-                    workerId: String(device.worker_id || '').trim(),
-                });
+                const serial = String(device.serial_no || device.serial || value).trim() || value;
+                const option = GmsUi.deviceOption(value, serial,
+                    GmsUi.deviceLabel(serial, device, value === serial ? [] : [value]));
+                option.dataset.workerId = String(device.worker_id || '').trim();
+                options.set(value, option);
             });
-            select.replaceChildren(new Option(
+            const choices = [new Option(
                 options.size ? '不关联设备（无法开机/未枚举的板卡）' : '未发现本机设备，可直接保存绑定',
                 '',
-            ));
-            options.forEach((item, value) => {
-                const option = new Option(item.text, value);
-                option.dataset.workerId = item.workerId;
-                select.add(option);
-            });
+            ), ...options.values()];
             if (selectedDevice && !options.has(selectedDevice)) {
-                select.add(new Option(`${selectedDevice} · 当前绑定`, selectedDevice));
+                choices.push(GmsUi.deviceOption(selectedDevice, selectedDevice, selectedDevice, ' · 当前绑定'));
             }
+            GmsUi.replaceSelectOptions(select, choices);
             select.value = selectedDevice || '';
             if (data.source && data.source !== 'local') {
                 notice('当前设备清单来自远端主机，不能与 Controller 本机串口绑定', 'error');
             }
         } catch (error) {
             if (!current()) return;
-            select.replaceChildren(new Option('设备列表加载失败，可不关联设备直接保存', ''));
-            if (selectedDevice) select.add(new Option(`${selectedDevice} · 当前绑定`, selectedDevice));
+            const choices = [new Option('设备列表加载失败，可不关联设备直接保存', '')];
+            if (selectedDevice) choices.push(GmsUi.deviceOption(selectedDevice, selectedDevice, selectedDevice, ' · 当前绑定'));
+            GmsUi.replaceSelectOptions(select, choices);
             select.value = selectedDevice || '';
             notice(`设备列表加载失败：${error.message}`, 'error');
         } finally {
@@ -357,6 +319,9 @@
         try {
             await api(`/api/devices/console/bindings/${encodeURIComponent(key)}`, {
                 method: 'PUT',
+                elevation: '保存串口绑定',
+                shouldRetry: () => window.GmsEmbeddedWorkspace.isVisible()
+                    && ModalLifecycle.isCurrentRequest($('binding-modal'), token),
                 body: {
                     label: $('binding-label').value,
                     device_id: $('binding-label').value,
@@ -382,7 +347,11 @@
         if (!await GmsDialogs.confirm('删除串口绑定', '删除此串口绑定？历史日志不会自动删除。')) return;
         if (!ModalLifecycle.isCurrentRequest($('binding-modal'), token)) return;
         try {
-            await api(`/api/devices/console/bindings/${encodeURIComponent(key)}`, {method: 'DELETE'});
+            await api(`/api/devices/console/bindings/${encodeURIComponent(key)}`, {method: 'DELETE',
+                elevation: '删除串口绑定',
+                shouldRetry: () => window.GmsEmbeddedWorkspace.isVisible()
+                    && ModalLifecycle.isCurrentRequest($('binding-modal'), token),
+            });
             if (ModalLifecycle.isCurrentRequest($('binding-modal'), token)) closeBinding();
             const session = sessionByKey(key);
             if (session) closeConsole(key);
@@ -396,7 +365,10 @@
     async function toggleCapture(port) {
         const operation = port.capture_enabled ? 'stop' : 'start';
         try {
-            await api(`/api/devices/console/ports/${encodeURIComponent(port.port_key)}/capture/${operation}`, {method: 'POST'});
+            await api(`/api/devices/console/ports/${encodeURIComponent(port.port_key)}/capture/${operation}`, {method: 'POST',
+                elevation: port.capture_enabled ? '停止串口采集' : '启动串口采集',
+                shouldRetry: () => window.GmsEmbeddedWorkspace.isVisible(),
+            });
             notice(port.capture_enabled ? '常驻采集已停止' : '常驻采集已启动', 'success');
             await loadPorts(true);
         } catch (error) {
@@ -428,8 +400,9 @@
             others.append(row);
         });
         if (!others.childElementCount) others.append(element('span', 'muted', '暂无其他已绑定串口'));
-        const tabTitle = session.tab?.querySelector('.tab-title');
-        if (tabTitle) tabTitle.textContent = `控制台${session.id}`;
+        const tabTitle = session.tab?.querySelector('.workspace-file-tab-label');
+        const caption = `控制台${session.id}`;
+        if (tabTitle && tabTitle.textContent !== caption) tabTitle.textContent = caption;
         if (!port.online) setSocketStatus(session, '串口离线', 'offline');
         else if (port.capture_active) setSocketStatus(session, '串口已打开', 'online');
         else if (session.socket?.readyState === WebSocket.OPEN) setSocketStatus(session, '等待串口', 'waiting');
@@ -444,6 +417,7 @@
     }
 
     function syncConsoleToolbar() {
+        if (restoringWorkspace || pendingWorkspace) return;
         const toolbar = $('console-toolbar');
         if (!toolbar) return;
         const session = activeConsoleSession();
@@ -478,8 +452,9 @@
         });
     }
 
-    function setWritable(session, writable) {
+    function setWritable(session, writable, elevationRequired = false) {
         const pane = session.pane;
+        pane.querySelector('.serial-elevate').hidden = !elevationRequired;
         pane.querySelector('.terminal-input').disabled = !writable;
         pane.querySelector('.send-input').disabled = !writable;
         pane.querySelector('.send-ctrl-c').disabled = !writable;
@@ -496,39 +471,33 @@
 
     function ensureTerminal(session) {
         if (session.terminal) return true;
-        if (typeof Terminal === 'undefined' || typeof FitAddon === 'undefined') {
+        if (!window.GmsTerminalRuntime?.isAvailable()) {
             notice('终端渲染组件加载失败，请刷新页面重试', 'error');
             return false;
         }
-        const theme = getComputedStyle(document.documentElement);
-        const terminal = new Terminal({
-            convertEol: true,
-            cursorBlink: false,
-            disableStdin: true,
-            // Shared terminal font; xterm owns cell measurement and row rendering.
-            fontFamily: theme.getPropertyValue('--ui-type-font-terminal').trim(),
-            fontSize: 13,
-            scrollback: 10000,
-            theme: {
-                background: theme.getPropertyValue('--darker-bg').trim(),
-                foreground: theme.getPropertyValue('--text-primary').trim(),
-                cursor: theme.getPropertyValue('--text-primary').trim(),
-            },
-        });
-        const fitAddon = new FitAddon.FitAddon();
-        terminal.loadAddon(fitAddon);
         const output = session.pane.querySelector('.terminal-output');
-        const mount = document.createElement('div');
-        mount.className = 'ui-terminal-mount';
-        output.replaceChildren(mount);
-        terminal.open(mount);
+        let initialized;
+        try {
+            initialized = window.GmsTerminalRuntime.create(output, {
+                convertEol: true,
+                cursorBlink: false,
+                disableStdin: true,
+                scrollback: 10000,
+                theme: window.GmsTerminalRuntime.theme?.(),
+            });
+        } catch (error) {
+            console.error('[Serial console] Terminal initialization failed:', error);
+            notice('终端渲染组件初始化失败，请重试', 'error');
+            return false;
+        }
+        const sessionScope = window.GmsResources.scope('serial:' + session.portKey);
+        session.scope = sessionScope;
+        const {terminal, fitAddon} = initialized;
         session.terminal = terminal;
         session.fitAddon = fitAddon;
-        session.resizeObserver = new ResizeObserver(() => {
+        session.resizeObserver = sessionScope.resizeObserver(() => {
             if (state.activeView === 'console' && state.activeKey === session.portKey) fitAddon.fit();
-        });
-        session.resizeObserver.observe(output);
-        fitAddon.fit();
+        }, output);
         return true;
     }
 
@@ -572,8 +541,9 @@
         setWritable(session, false);
         setSocketStatus(session, '连接中', 'waiting');
         const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const socket = new WebSocket(`${protocol}//${location.host}/api/devices/console/ws/${encodeURIComponent(session.portKey)}`);
+        const socket = window.gmsCreateSocket(`${protocol}//${location.host}/api/devices/console/ws/${encodeURIComponent(session.portKey)}`);
         session.socket = socket;
+        session.scope?.socket(socket);
         socket.onopen = () => {
             if (generation !== session.socketGeneration || session.closed) return;
             setSocketStatus(session, '通道已连接', 'waiting');
@@ -584,13 +554,16 @@
             let message;
             try { message = JSON.parse(event.data); } catch { return; }
             if (message.type === 'data' || message.type === 'backlog') appendOutput(session, message.data || '');
-            if (message.type === 'backlog') setWritable(session, Boolean(message.writable));
+            if (message.type === 'backlog') setWritable(session, Boolean(message.writable), Boolean(message.elevation_required));
             if (message.type === 'backlog') {
                 const status = message.port_status || {};
                 if (!status.device_online) setSocketStatus(session, '串口离线', 'offline');
                 else if (status.capture_active) setSocketStatus(session, '串口已打开', 'online');
             }
-            if (message.type === 'error') notice(friendlySerialError(message.error) || '串口操作失败', 'error');
+            if (message.type === 'error') {
+                if (message.elevation_required) setWritable(session, false, true);
+                notice(friendlySerialError(message.error) || '串口操作失败', 'error');
+            }
         };
         socket.onerror = () => {
             if (generation !== session.socketGeneration || session.closed) return;
@@ -603,9 +576,24 @@
             setWritable(session, false);
             setSocketStatus(session, event.code === 4404 ? '请先绑定' : '已断开', 'offline');
             if (window.gmsSocketCanReconnect(event.code)) {
-                session.reconnectTimer = window.gmsScheduleSocketReconnect(() => connectSocket(session), 2000);
+                session.reconnectTimer = window.gmsScheduleSocketReconnect(() => connectSocket(session), 2000, session.scope);
             }
         };
+    }
+
+    async function elevateSerialInput(session) {
+        if (session.closed || session.elevationPending) return;
+        session.elevationPending = true;
+        try {
+            const granted = await window.GmsApi.requestElevation('串口交互写入');
+            if (granted && !session.closed && window.GmsEmbeddedWorkspace.isVisible()) {
+                connectSocket(session);
+            }
+        } catch (error) {
+            if (error.name !== 'AbortError') notice(error.message, 'error');
+        } finally {
+            session.elevationPending = false;
+        }
     }
 
     function sendInput(session, data, appendNewline) {
@@ -668,7 +656,10 @@
         if (!session || session.closed) return;
         if (!await GmsDialogs.confirm('清空串口日志', `清空控制台${session.id}（${session.title}）的全部历史日志？此操作不可恢复。`)) return;
         try {
-            await api(`/api/devices/console/ports/${encodeURIComponent(session.portKey)}/logs`, {method: 'DELETE'});
+            await api(`/api/devices/console/ports/${encodeURIComponent(session.portKey)}/logs`, {method: 'DELETE',
+                elevation: '清空串口日志',
+                shouldRetry: () => !session.closed && window.GmsEmbeddedWorkspace.isVisible(),
+            });
             notice('串口日志已清空', 'success');
             await loadHistory(session);
         } catch (error) {
@@ -678,10 +669,14 @@
 
     function renderConsoleTabs() {
         const tablist = $('console-view-tabs');
-        tablist.querySelectorAll('.console-tab').forEach(node => node.remove());
+        const keys = new Set(state.sessions.map(session => session.portKey));
+        tablist.querySelectorAll('.console-tab').forEach(node => {
+            if (!keys.has(node.dataset.portKey)) node.remove();
+        });
+        const existing = new Map([...tablist.querySelectorAll('.console-tab')].map(tab => [tab.dataset.portKey, tab]));
         let anchor = $('ports-tab');
         state.sessions.forEach(session => {
-            const tab = element('button', 'view-tab console-tab workspace-tab');
+            const tab = existing.get(session.portKey) || element('button', 'view-tab console-tab workspace-tab');
             tab.type = 'button';
             tab.setAttribute('role', 'tab');
             tab.dataset.portKey = session.portKey;
@@ -690,17 +685,20 @@
             tab.classList.toggle('active', active);
             tab.setAttribute('aria-selected', String(active));
             tab.tabIndex = active ? 0 : -1;
-            tab.append(element('span', 'tab-title', `控制台${session.id}`));
-            const close = element('span', 'tab-close', '×');
-            close.title = '关闭控制台';
-            close.setAttribute('aria-label', `关闭控制台${session.id}`);
-            close.addEventListener('click', event => {
-                event.stopPropagation();
-                closeConsole(session.portKey);
-            });
-            tab.append(close);
-            tab.addEventListener('click', () => switchView('console', session.portKey));
-            anchor.after(tab);
+            if (session.tab !== tab) {
+                const {close} = window.GmsWorkspaceTabs.appendClosable(tab, {
+                    label: `控制台${session.id}`,
+                    title: '关闭控制台',
+                    onClose: () => {
+                        closeConsole(session.portKey);
+                        return tablist.querySelector('[aria-selected="true"]');
+                    },
+                });
+                close.classList.add('tab-close');
+                tab.addEventListener('click', () => switchView('console', session.portKey));
+                delete tab.dataset.collectionPending;
+            }
+            if (anchor.nextElementSibling !== tab) anchor.after(tab);
             anchor = tab;
             session.tab = tab;
             session.pane.hidden = !active;
@@ -720,8 +718,9 @@
                     <div class="input-dock">
                         <div class="input-row">
                             <input class="terminal-input" type="text" autocomplete="off" placeholder="输入命令，按 Enter 发送">
-                            <button class="send-input primary" type="button">${GmsUi.icon('play')}发送</button>
-                            <button class="send-ctrl-c" type="button" title="发送 0x03">Ctrl+C</button>
+                            <button class="send-input primary" type="button" data-busy-size="icon">${GmsUi.icon('play')}发送</button>
+                            <button class="send-ctrl-c" type="button" data-busy-size="plain" title="发送 0x03">Ctrl+C</button>
+                            <button class="serial-elevate" type="button" data-busy-size="plain" hidden>申请提权</button>
                         </div>
                     </div>
                 </div>
@@ -744,8 +743,8 @@
                             <label>尾部行数<select class="log-tail ui-control ui-control--dense"><option>200</option><option selected>500</option><option>2000</option><option>10000</option></select></label>
                             <pre class="history-output ui-log-content">暂无日志</pre>
                             <div class="history-actions ui-log-actions">
-                                <button class="download-log ui-control ui-control--dense" type="button">${GmsUi.icon('download')}下载</button>
-                                <button class="clear-logs danger ui-control ui-control--dense" type="button">${GmsUi.icon('trash')}清空日志</button>
+                                <button class="download-log ui-control ui-control--dense" type="button" data-busy-size="icon">${GmsUi.icon('download')}下载</button>
+                                <button class="clear-logs danger ui-control ui-control--dense" type="button" data-busy-size="icon">${GmsUi.icon('trash')}清空日志</button>
                             </div>
                         </div>
                     </section>
@@ -758,11 +757,6 @@
         $('console-section').append(pane);
         session.pane = pane;
         syncSessionHeading(session, port);
-        if (!state.canManageDevices) {
-            const clearButton = pane.querySelector('.clear-logs');
-            clearButton.disabled = true;
-            clearButton.title = '权限不足：清空日志需要 devices.inventory 权限';
-        }
         bindConsolePaneEvents(session);
     }
 
@@ -770,6 +764,7 @@
         const pane = session.pane;
         // 重连/暂停/清屏/复制/关闭已上移 header 操作区（#console-toolbar），
         // 按 data-console-action 委托绑定，统一作用于当前激活会话。
+        pane.querySelector('.serial-elevate').addEventListener('click', () => elevateSerialInput(session));
         pane.querySelector('.send-input').addEventListener('click', () => sendInputField(session));
         pane.querySelector('.terminal-input').addEventListener('keydown', event => {
             if (event.key === 'Enter') { event.preventDefault(); sendInputField(session); }
@@ -782,7 +777,7 @@
         pane.querySelector('.clear-logs').addEventListener('click', () => clearLogs(session));
     }
 
-    function createSession(port) {
+    function createSession(port, render = true) {
         state.sessionCounter += 1;
         const session = {
             id: state.sessionCounter,
@@ -803,7 +798,7 @@
         };
         state.sessions.push(session);
         buildConsolePane(session, port);
-        renderConsoleTabs();
+        if (render) renderConsoleTabs();
         return session;
     }
 
@@ -833,7 +828,7 @@
         if (session.socket) session.socket.close();
         session.socket = null;
         window.gmsCancelSocketReconnect(session.reconnectTimer);
-        session.resizeObserver?.disconnect();
+        session.scope?.dispose();
         session.terminal?.dispose();
         session.pane.remove();
         const index = state.sessions.indexOf(session);
@@ -850,37 +845,34 @@
     }
 
     function restoreWorkspace(workspace = readWorkspace()) {
-        workspace.portKeys.forEach(portKey => {
-            const port = state.ports.find(item => item.port_key === portKey && item.binding);
-            if (port) openConsole(port);
-        });
-        if (workspace.activeView === 'console' && sessionByKey(workspace.activeKey)) {
-            switchView('console', workspace.activeKey);
-        } else {
-            switchView('ports');
+        restoringWorkspace = true;
+        try {
+            workspace.portKeys.forEach(portKey => {
+                const port = state.ports.find(item => item.port_key === portKey && item.binding);
+                if (port) createSession(port, false);
+            });
+            const target = workspace.activeView === 'console' && sessionByKey(workspace.activeKey);
+            state.activeView = target ? 'console' : 'ports';
+            state.activeKey = target ? target.portKey : '';
+            renderConsoleTabs();
+            $('console-restore-status')?.remove();
+        } finally {
+            restoringWorkspace = false;
         }
-        persistWorkspace();
+        // Commit the final selection once, before opening authorized sessions.
+        switchView(state.activeView, state.activeKey);
+        document.querySelectorAll('[data-collection-actions]').forEach(node => { node.inert = false; });
+        window.GmsEmbeddedWorkspace.commitTabInteraction($('console-view-tabs'));
+        state.sessions.forEach(session => {
+            ensureTerminal(session);
+            if (session === activeConsoleSession()) session.fitAddon?.fit();
+            connectSocket(session);
+            void loadHistory(session);
+        });
     }
 
     function bindEvents() {
         $('ports-tab').addEventListener('click', () => switchView('ports'));
-        $('console-view-tabs').addEventListener('keydown', event => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-            const portsTab = $('ports-tab');
-            const tabs = [portsTab, ...state.sessions.map(session => session.tab)].filter(Boolean);
-            const index = tabs.indexOf(document.activeElement);
-            if (index === -1) return;
-            const nextIndex = event.key === 'Home' ? 0
-                : event.key === 'End' ? tabs.length - 1
-                    : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-            event.preventDefault();
-            const nextTab = tabs[nextIndex];
-            nextTab.focus();
-            // overflow:hidden 的 tab 栏不响应滚轮（避免劫持页面滚动），
-            // 键盘切换到视口外的 tab 时显式滚入可视区。
-            nextTab.scrollIntoView({block: 'nearest', inline: 'nearest'});
-            switchView(nextTab === portsTab ? 'ports' : 'console', nextTab.dataset.portKey || '');
-        });
         $('refresh-ports').addEventListener('click', () => withActionButtonBusy($('refresh-ports'), '刷新中', () => loadPorts()));
         // header 控制台操作区：按钮作用于当前激活会话（data-console-action 分发）。
         const consoleToolbar = $('console-toolbar');
@@ -909,19 +901,18 @@
         $('cancel-binding').addEventListener('click', closeBinding);
         $('delete-binding').addEventListener('click', deleteBinding);
         $('binding-modal').addEventListener('click', event => { if (event.target === $('binding-modal')) closeBinding(); });
-        document.addEventListener('keydown', event => {
+        window.GmsResources.listen(document, 'keydown', event => {
             if (event.key === 'Escape' && !$('binding-modal').hidden) closeBinding();
         });
-        window.addEventListener('gms:embedded-visibility', event => {
+        window.GmsResources.listen(window, 'gms:embedded-visibility', event => {
             syncPortAutoRefresh(event.detail?.visible !== false);
         });
-        window.addEventListener('beforeunload', () => {
+        window.GmsResources.listen(window, 'beforeunload', () => {
             syncPortAutoRefresh(false);
             state.sessions.forEach(session => {
                 session.closed = true;
-                if (session.socket) session.socket.close();
                 window.gmsCancelSocketReconnect(session.reconnectTimer);
-                session.resizeObserver?.disconnect();
+                session.scope?.dispose();
                 session.terminal?.dispose();
             });
         });
@@ -930,13 +921,10 @@
     async function initialize() {
         bindEvents();
         const initialWorkspace = readWorkspace();
-        if (window.gmsForceFirstTab) initialWorkspace.activeView = 'ports';
+        if (initialWorkspace.portKeys.length) pendingWorkspace = initialWorkspace;
+        else $('console-restore-status')?.remove();
         window.GmsEmbeddedWorkspace.markReady();
-        await window.GmsEmbeddedWorkspace.trackInitialData((async () => {
-            await loadAuthStatus();
-            await loadPorts();
-            if (!state.sessions.length) restoreWorkspace(initialWorkspace);
-        })());
+        await window.GmsEmbeddedWorkspace.trackInitialData(loadPorts());
         syncPortAutoRefresh(window.GmsEmbeddedWorkspace.isVisible());
     }
 

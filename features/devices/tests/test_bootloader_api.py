@@ -73,7 +73,10 @@ def test_failed_lock_script_records_failure_and_recovers_device(
     _patch_lock_runtime(monkeypatch, tmp_path, manager)
 
     response = bootloader_api._run_bootloader_lock_block(
-        {}, ["RK3562GMS1"], "lock",
+        {},
+        ["RK3562GMS1"],
+        "lock",
+        tokens=[{"device_id": "RK3562GMS1", "lease_id": "lease-1", "generation": 1}],
     )
     payload = json.loads(response.body)
 

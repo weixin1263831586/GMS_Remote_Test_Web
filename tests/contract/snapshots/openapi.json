@@ -478,6 +478,11 @@
             "title": "Devices",
             "type": "string"
           },
+          "gki": {
+            "default": true,
+            "title": "Gki",
+            "type": "boolean"
+          },
           "transfer_ids": {
             "title": "Transfer Ids",
             "type": "string"
@@ -663,6 +668,11 @@
             "title": "Devices",
             "type": "string"
           },
+          "gki": {
+            "default": true,
+            "title": "Gki",
+            "type": "boolean"
+          },
           "system_file": {
             "anyOf": [
               {
@@ -704,6 +714,11 @@
           "devices": {
             "title": "Devices",
             "type": "string"
+          },
+          "gki": {
+            "default": true,
+            "title": "Gki",
+            "type": "boolean"
           },
           "source_worker_id": {
             "title": "Source Worker Id",
@@ -1893,6 +1908,8 @@
         "enum": [
           "reboot",
           "reboot_bootloader",
+          "reboot_recovery",
+          "reboot_fastbootd",
           "remount",
           "factory_reset",
           "bootloader_lock",
@@ -1943,6 +1960,11 @@
       },
       "DeviceLockRequest": {
         "properties": {
+          "acknowledge_unconfirmed": {
+            "default": false,
+            "title": "Acknowledge Unconfirmed",
+            "type": "boolean"
+          },
           "action": {
             "default": "lock",
             "title": "Action",
@@ -1972,6 +1994,11 @@
               }
             ],
             "title": "Devices"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
           }
         },
         "title": "DeviceLockRequest",
@@ -2210,6 +2237,18 @@
             "title": "Devices",
             "type": "array"
           },
+          "gki": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GKI 模式；true 烧写 vendor_boot，false 烧写 boot，省略兼容旧调用",
+            "title": "Gki"
+          },
           "script_path": {
             "default": "",
             "description": "测试主机上的 GSI 烧写脚本路径",
@@ -2224,7 +2263,7 @@
           },
           "vendor_img": {
             "default": "",
-            "description": "Vendor Boot 镜像路径",
+            "description": "Boot / Vendor Boot 镜像路径",
             "title": "Vendor Img",
             "type": "string"
           }
@@ -8611,6 +8650,26 @@
               ],
               "title": "Authorization"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Gms-Worker-Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Generation",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "X-Gms-Worker-Generation",
+              "type": "integer"
+            }
           }
         ],
         "requestBody": {
@@ -8795,6 +8854,26 @@
               "title": "X-Chunk-Sha256",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Gms-Worker-Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Generation",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "X-Gms-Worker-Generation",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -8867,6 +8946,26 @@
                 }
               ],
               "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Gms-Worker-Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Generation",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "X-Gms-Worker-Generation",
+              "type": "integer"
             }
           }
         ],
@@ -9022,6 +9121,26 @@
                 }
               ],
               "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Gms-Worker-Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Generation",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "X-Gms-Worker-Generation",
+              "type": "integer"
             }
           }
         ],
@@ -9189,6 +9308,26 @@
                 }
               ],
               "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Gms-Worker-Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Generation",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "X-Gms-Worker-Generation",
+              "type": "integer"
             }
           }
         ],
@@ -10186,6 +10325,26 @@
               ],
               "title": "Authorization"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Gms-Worker-Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Generation",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "X-Gms-Worker-Generation",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -10249,6 +10408,26 @@
                 }
               ],
               "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "X-Gms-Worker-Session",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-GMS-Worker-Generation",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "X-Gms-Worker-Generation",
+              "type": "integer"
             }
           }
         ],
@@ -11058,11 +11237,11 @@
           },
           {
             "in": "header",
-            "name": "worker-session",
+            "name": "X-GMS-Worker-Session",
             "required": false,
             "schema": {
               "default": "",
-              "title": "Worker-Session",
+              "title": "X-Gms-Worker-Session",
               "type": "string"
             }
           },
@@ -11987,7 +12166,7 @@
     },
     "/api/config-explorer/packages-with-path": {
       "get": {
-        "description": "``pm list packages -f`` → [{path, package}] (device info: packages tab).",
+        "description": "List installed package paths or inspect one exact installed package.",
         "parameters": [
           {
             "description": "adb serial; empty = default device",
@@ -11998,6 +12177,18 @@
               "default": "",
               "description": "adb serial; empty = default device",
               "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact installed package name; empty = list paths",
+            "in": "query",
+            "name": "package",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Exact installed package name; empty = list paths",
+              "title": "Package",
               "type": "string"
             }
           },
@@ -13127,7 +13318,7 @@
     },
     "/api/device-groups/auto": {
       "post": {
-        "description": "按设备属性（model / android_version / soc / worker）一键生成分组定义（per-user）。\n\n结果写回当前用户的 device_groups（变成可再手动微调的持久分组），并返回新分组列表。\n每个分组名形如 \"model: Pixel 7\"，id 形如 \"auto_<dim>_<sanitized>\"。",
+        "description": "按设备属性（model / android_version / soc / worker）一键生成分组定义（per-user）。\n\n结果写回当前用户的 device_groups（变成可再手动微调的持久分组），并返回新分组列表。\n分组名称由公共工厂生成，自动归组规则单独存储，ID 保持原格式。",
         "requestBody": {
           "content": {
             "application/json": {
@@ -15183,6 +15374,42 @@
           }
         },
         "summary": "Remount Devices"
+      }
+    },
+    "/api/devices/review-release": {
+      "post": {
+        "description": "Release locks isolated after an unconfirmed or expired risky operation.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceLockRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Release Device Locks"
       }
     },
     "/api/devices/scrcpy": {

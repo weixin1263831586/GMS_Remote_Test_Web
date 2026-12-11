@@ -260,7 +260,7 @@ void loadSettingsSection('redmine-credential-fields', loadCredentialSettings);
 void loadSettingsSection('redmine-brief-fields', refreshDailyBriefSettings);
 void loadSettingsSection('redmine-binding-fields', initSelfBindingSelect);
 void loadEmailSenderSummary();
-document.addEventListener('keydown', event => {
+window.GmsResources.listen(document, 'keydown', event => {
   if (event.key === 'Escape' && window.parent !== window) window.parent.closeSidebarVisibilityModal?.();
 });
 
@@ -275,7 +275,7 @@ if (settingsFrame?.id === 'system-redmine-settings-frame') {
       if (settingsFrame.style.height !== height + 'px') settingsFrame.style.height = height + 'px';
     }
   }
-  new ResizeObserver(syncSettingsFrameHeight).observe(form);
-  window.addEventListener('load', syncSettingsFrameHeight, {once:true});
+  window.GmsResources.document.resizeObserver(syncSettingsFrameHeight, form);
+  window.GmsResources.listen(window, 'load', syncSettingsFrameHeight, {once:true});
   syncSettingsFrameHeight();
 }

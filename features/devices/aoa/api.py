@@ -21,11 +21,16 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 
-from features.auth import principal_owner_id, require_human_principal, validate_websocket_request
+from features.auth import (
+    principal_actor_id,
+    principal_owner_id,
+    require_human_principal,
+    validate_websocket_request,
+)
 from foundation import aoa_profile, cluster_port
 from foundation.aoa_calibration import TouchMapping
 from foundation.aoa_hid_mode import profile_hid_options
-from foundation.cluster_port import get_local_worker_id
+from foundation.cluster_port import device_claims, get_local_worker_id
 from foundation.error_model import ApiError
 
 from .. import scrcpy_stream
@@ -413,6 +418,11 @@ def create_profile_from_recording(request: Request, body: dict[str, Any]):
     return {"success": True, "profile": profile}
 
 
+# 投屏保持期间的租约核对间隔。list_active 会打开写连接并提交过期更新，
+# 不能在每一秒的保活醒来时跑在事件循环上。
+_STREAM_ACCESS_RECHECK_SECONDS = 2.0
+
+
 # ==================== scrcpy 实时投屏（AOA 录制器显示通道） ====================
 #
 # 录制器投屏只做显示器：输入必须走 /record/input 生成 AOA 命令，scrcpy
@@ -432,12 +442,17 @@ def _stream_target(request: Request, body: dict[str, Any], serial: str) -> str:
 
 
 def _stream_access(request, serial):
-    """Check session ownership and current device claims on every connection."""
+    """Check session ownership and current device claims.
+
+    The stream socket calls this at handshake and then at
+    ``_STREAM_ACCESS_RECHECK_SECONDS``, from a worker thread.
+    """
+    cluster = cluster_port.get_cluster_service()
     user = require_human_principal(request)
     session = scrcpy_stream.get_stream(serial)
     if session is not None and getattr(session, "owner_id", "") != user.resource_owner_id:
         raise ApiError.forbidden("投屏会话属于其他账号")
-    claims = cluster_port.get_cluster_service().repository.claims.list_active(
+    claims = device_claims(cluster).list_active(
         worker_id=get_local_worker_id())
     key = f"{get_local_worker_id()}:{serial}"
     if any(c["device_key"] == key and (
@@ -452,14 +467,23 @@ def start_record_stream(request: Request, serial: str, body: dict[str, Any]):
     """启动录制机实时投屏会话（复用已有会话）。"""
     _stream_target(request, body, serial)
     owner_id = _stream_access(request, serial)
-    source, _records, error = acquire_device_operation_claim(
+    hello = scrcpy_stream.retire_inactive_stream(serial, owner_id)
+    if hello is not None:
+        return {"success": True, "serial": serial, **hello}
+    source, records, error = acquire_device_operation_claim(
         request, [serial], "aoa-stream-start")
     if error is not None:
         return error
     try:
-        info = scrcpy_stream.start_stream(serial, owner_id=owner_id)
-    finally:
-        release_device_operation_claim(source)
+        info = scrcpy_stream.start_stream(
+            serial, owner_id=owner_id, claim_source_id=source, claim_records=records,
+        )
+    except Exception:
+        release_device_operation_claim(source, records)
+        raise
+    session = scrcpy_stream.get_stream(serial)
+    if session is None or getattr(session, "claim_source_id", "") != source:
+        release_device_operation_claim(source, records)
     return {"success": True, "serial": serial, **info}
 
 
@@ -480,7 +504,7 @@ async def record_stream_ws(websocket: WebSocket, serial: str):
         return
     websocket.state.current_user = _user
     try:
-        _stream_access(websocket, serial)
+        await asyncio.to_thread(_stream_access, websocket, serial)
     except (ApiError, HTTPException):
         await websocket.close(code=4403)
         return
@@ -498,15 +522,20 @@ async def record_stream_ws(websocket: WebSocket, serial: str):
     try:
         await websocket.send_json({"type": "hello", **session.hello()})
         pump_task = asyncio.create_task(session.pump(sub))
+        checked_at = asyncio.get_running_loop().time()
         while True:
             # 客户端仅发 ping 保活；输入一律走 /record/input REST 通道。
-            try:
-                _stream_access(websocket, serial)
-            except (ApiError, HTTPException) as access_error:
-                logger.warning(
-                    "stream ws access denied for %s: %s", serial, access_error)
-                await websocket.close(code=4403)
-                break
+            # 握手时已核对过租约。保活醒来不重复查库，满间隔再在线程里核对。
+            now = asyncio.get_running_loop().time()
+            if now - checked_at >= _STREAM_ACCESS_RECHECK_SECONDS:
+                try:
+                    await asyncio.to_thread(_stream_access, websocket, serial)
+                except (ApiError, HTTPException) as access_error:
+                    logger.warning(
+                        "stream ws access denied for %s: %s", serial, access_error)
+                    await websocket.close(code=4403)
+                    break
+                checked_at = asyncio.get_running_loop().time()
             try:
                 message = await asyncio.wait_for(websocket.receive_text(), timeout=1)
             except asyncio.TimeoutError:
@@ -519,10 +548,16 @@ async def record_stream_ws(websocket: WebSocket, serial: str):
         logger.info("stream ws disconnected for %s (code=%s)", serial,
                     disconnect.code)
     finally:
+        # 先摘订阅再等 pump 退出。handler 被取消时，finally 里的第一个
+        # await 会立刻抛 CancelledError，摘订阅若放在 await 之后就不会执行。
         sub.alive = False
+        session.unsubscribe(sub)
         if pump_task is not None:
             pump_task.cancel()
-        session.unsubscribe(sub)
+            try:
+                await asyncio.gather(pump_task, return_exceptions=True)
+            except asyncio.CancelledError:
+                pass
 
 
 @router.post("/playback/{control_id}/control")
@@ -537,7 +572,9 @@ async def playback_control(request: Request, control_id: str, body: dict[str, An
     worker_id = str(body.get("worker_id") or "").strip()
     if not worker_id:
         raise ApiError.malformed_request("worker_id is required")
-    return await cluster_port.control_aoa_playback(control_id, worker_id, principal_owner_id(request), action)
+    return await cluster_port.control_aoa_playback(
+        control_id, worker_id, principal_owner_id(request), principal_actor_id(request), action,
+    )
 
 
 @router.post("/calibration-app/deploy")

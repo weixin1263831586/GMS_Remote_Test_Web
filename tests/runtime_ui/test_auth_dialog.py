@@ -49,7 +49,8 @@ class AuthDialogTests(RuntimeUiHarness):
             self.assertLessEqual(footer['bottom'], bounds['bottom'], report)
         self.assertTrue(report['cutSurface'], report)
         self.assertTrue(report['headerSingleOwner'], report)
-        expect(panel).to_have_css('background-color', 'rgb(28, 25, 41)')
+        # The current shared palette defines --ui-modal-bg as --light-bg (#202027).
+        expect(panel).to_have_css('background-color', 'rgb(32, 32, 39)')
 
     def test_login_setup_and_ssh_guide_fit_their_content(self):
         page = self.login_page()
@@ -69,6 +70,7 @@ class AuthDialogTests(RuntimeUiHarness):
 
         try:
             for viewport in [
+                {'width': 1920, 'height': 1080}, {'width': 1280, 'height': 720},
                 {'width': 1440, 'height': 960}, {'width': 768, 'height': 720},
                 {'width': 390, 'height': 844}, {'width': 844, 'height': 390},
             ]:
@@ -79,10 +81,38 @@ class AuthDialogTests(RuntimeUiHarness):
                     expect(page.locator('#auth-password-help')).to_be_visible()
                     expect(page.locator('#auth-bootstrap-token-help')).to_be_hidden()
                     capture('login', 'form.auth-panel')
+                    submit = page.locator('#auth-submit')
+                    expect(submit).to_have_css('width', '56px')
+                    expect(submit).to_have_css('height', '24px')
+                    self.assertTrue(submit.evaluate("""button => {
+                        const b = button.getBoundingClientRect();
+                        const panel = button.closest('.modal-content');
+                        const p = panel.getBoundingClientRect();
+                        const corner = parseFloat(getComputedStyle(panel).getPropertyValue('--tech-corner-cut')) || 0;
+                        const style = getComputedStyle(panel);
+                        const inset = parseFloat(style.getPropertyValue('--ui-spacing-md'));
+                        const cornerExtra = parseFloat(style.getPropertyValue('--ui-spacing-xs'));
+                        return p.right - b.right >= corner + cornerExtra - 1
+                            && p.bottom - b.bottom >= inset - 1;
+                    }"""))
                     if viewport['width'] >= 768 and viewport['height'] >= 720:
                         login_box = page.locator('form.auth-panel').bounding_box()
                         self.assertAlmostEqual(login_box['width'], 500, delta=1)
                         self.assertLess(login_box['height'], 420)
+                        metrics = page.locator('form.auth-panel').evaluate("""panel => {
+                            const body = panel.querySelector('.auth-body');
+                            const password = body.querySelector('#auth-password').closest('.auth-field');
+                            const footer = panel.querySelector('.auth-actions');
+                            const s = getComputedStyle(body);
+                            return {
+                                gap: footer.getBoundingClientRect().top - password.getBoundingClientRect().bottom,
+                                padding: parseFloat(s.paddingBottom),
+                                margin: parseFloat(getComputedStyle(password).marginBottom),
+                            };
+                        }""")
+                        self.assertAlmostEqual(metrics['gap'], metrics['padding'], delta=1)
+                        self.assertEqual(metrics['padding'], 12)
+                        self.assertEqual(metrics['margin'], 0)
                 with self.subTest(mode='setup', viewport=viewport):
                     page.evaluate('state.authBootstrapTokenRequired = true; showAuthGate(true)')
                     expect(page.locator('#auth-display-name-row')).to_have_count(0)

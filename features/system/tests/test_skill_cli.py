@@ -125,7 +125,7 @@ class SkillCliTests(unittest.TestCase):
         self.assertFalse(commands["gms-rt-agent-enroll"]["agent_safe_unattended"])
         self.assertFalse(commands["gms-rt-auth-credential-mode"]["requires_auth"])
         self.assertEqual(
-            commands["gms-rt-test-stop"]["required_scope"], "tests.cancel"
+            commands["gms-rt-jobs-cancel"]["required_scope"], "tests.cancel"
         )
         self.assertEqual(
             commands["gms-rt-jobs-list"]["required_scope"], "jobs.read"
@@ -413,6 +413,144 @@ class SkillCliTests(unittest.TestCase):
             _ApiHandler.requests,
         )
 
+    def test_factory_reset_requires_confirmation_and_preserves_devices(self):
+        command = "gms-rt-devices-factory-reset"
+        _ApiHandler.requests.clear()
+        denied = self._run(command, "SERIAL-1", "--json", "--non-interactive")
+        self.assertEqual(denied.returncode, 2, denied.stdout + denied.stderr)
+        self.assertFalse(any(path == "/api/devices/factory-reset"
+                             for path, _ in _ApiHandler.requests))
+        result = self._run(command, "SERIAL-1", "SERIAL-2", "--yes",
+                           "--json", "--non-interactive")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(("/api/devices/factory-reset", {"devices": ["SERIAL-1", "SERIAL-2"]}),
+                      _ApiHandler.requests)
+        catalog = json.loads(self._run("gms-rt-system-commands", "--json").stdout)
+        entry = next(item for item in catalog["data"]["commands"] if item["name"] == command)
+        self.assertEqual(entry["mode"], "mutating")
+        self.assertTrue(entry["requires_elevation"])
+        self.assertTrue(entry["requires_explicit_authorization"])
+        self.assertFalse(entry["agent_safe_unattended"])
+
+    def test_reboot_modes_share_one_command_and_guarded_worker_route(self):
+        for mode, action in (("system", "reboot"), ("bootloader", "reboot_bootloader"),
+                             ("recovery", "reboot_recovery"), ("fastbootd", "reboot_fastbootd")):
+            with self.subTest(mode=mode):
+                _ApiHandler.requests.clear()
+                result = self._run("gms-rt-devices-reboot", "SERIAL-1", "SERIAL-2",
+                                   "--mode", mode, "--worker", "worker-a", "--json")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(("/api/cluster/devices/actions", {
+                    "devices": ["SERIAL-1", "SERIAL-2"], "worker_id": "worker-a",
+                    "action": action,
+                }), _ApiHandler.requests)
+        _ApiHandler.requests.clear()
+        result = self._run("gms-rt-devices-reboot", "SERIAL-1", "--mode", "invalid", "--json")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(_ApiHandler.requests)
+        result = self._run("gms-rt-devices-wake", "SERIAL-1", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(("/api/devices/wake-screen", {"devices": ["SERIAL-1"]}), _ApiHandler.requests)
+
+    def test_new_read_commands_and_removed_serial_burn(self):
+        for args in (("gms-rt-cluster-command-status", "cmd-1"),
+                     ("gms-rt-cluster-command-events", "cmd-1"),
+                     ("gms-rt-test-logs-list",)):
+            result = self._run(*args, "--json")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self._run("gms-rt-burn-serial", "--json")
+        self.assertEqual(result.returncode, 2)
+        inventory = json.loads(self._run("gms-rt-system-commands", "--json").stdout)["data"]["commands"]
+        entries = {entry["name"]: entry for entry in inventory}
+        self.assertNotIn("gms-rt-burn-serial", entries)
+        self.assertFalse(any(name.startswith("gms-rt-devices-reboot-") for name in entries))
+        for name in ("redmine-issue-fetch", "apk-analyze-attachment", "system-skills",
+                     "apk-download", "redmine-attachment-download"):
+            self.assertFalse(entries["gms-rt-" + name]["agent_safe_unattended"])
+
+    def test_domain_queries_and_human_only_contract(self):
+        for args in (
+            ("gms-rt-aoa-profiles",), ("gms-rt-aoa-profile-show", "profile-1"),
+            ("gms-rt-aoa-certifications",), ("gms-rt-knowledge-spaces",),
+            ("gms-rt-knowledge-documents",), ("gms-rt-knowledge-read", "doc-1"),
+            ("gms-rt-knowledge-versions", "doc-1"), ("gms-rt-firmware-shares",),
+            ("gms-rt-reports-diagnosis-show", "diag-1"),
+            ("gms-rt-suites-files", "worker-a", "suite"),
+            ("gms-rt-suites-search", "worker-a", "suite", "apk"),
+            ("gms-rt-gerrit-search", "status:open"), ("gms-rt-gerrit-review-queue",),
+        ):
+            with self.subTest(command=args[0]):
+                result = self._run(*args, "--json")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self._run("gms-rt-aoa-recover", "worker-a", "SERIAL-1", "profile-1", "--json")
+        self.assertEqual(result.returncode, 2)
+        inventory = json.loads(self._run("gms-rt-system-commands", "--json").stdout)["data"]["commands"]
+        entries = {entry["name"]: entry for entry in inventory}
+        for name in ("aoa-profiles", "knowledge-spaces", "firmware-shares", "gerrit-search"):
+            self.assertTrue(entries["gms-rt-" + name]["human_session_required"])
+            self.assertFalse(entries["gms-rt-" + name]["agent_safe_unattended"])
+        self.assertTrue(all(entry["mode"] != "unclassified" for entry in inventory))
+
+    def test_exact_installed_package_detail(self):
+        result = self._run("gms-rt-devices-packages", "SERIAL-1", "detail", "com.example", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(result.stdout)["data"]["data"]["version_code"], 42)
+        invalid = self._run("gms-rt-devices-packages", "SERIAL-1", "detail", "com.example;id", "--json")
+        self.assertEqual(invalid.returncode, 2, invalid.stdout)
+
+    def test_resource_mutations_require_confirmation_before_network(self):
+        for args in (
+            ("gms-rt-suites-download", "worker-a", "https://example.invalid/a.zip", "a" * 64, "a.zip"),
+            ("gms-rt-suites-extract", "worker-a", "/suites/a.zip", "a"),
+            ("gms-rt-knowledge-sync", "source-1"),
+            ("gms-rt-knowledge-ask", "question"),
+            ("gms-rt-devices-review-release", "SERIAL-1", "verified remote exit"),
+        ):
+            with self.subTest(command=args[0]):
+                _ApiHandler.requests.clear()
+                result = self._run(*args, "--json", "--non-interactive")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse(_ApiHandler.requests)
+
+    def test_worker_receipt_wait_and_digest_verification(self):
+        result = self._run("gms-rt-cluster-command-status", "cmd-1", "--wait", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self._run("gms-rt-cluster-command-status", "cmd-partial", "--wait", "--json")
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        for digest, expected in (("a" * 64, 0), ("b" * 64, 7)):
+            result = self._run("gms-rt-suites-verify", "a.zip", digest, "--json")
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)["data"]["verified"], expected == 0)
+
+    def test_typed_resource_preview_and_accepted_submission(self):
+        args = ("gms-rt-suites-download", "worker-a", "https://example.invalid/a.zip", "a" * 64, "a.zip")
+        _ApiHandler.requests.clear()
+        preview = self._run(*args, "--dry-run", "--json")
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        self.assertFalse(json.loads(preview.stdout)["data"]["request_sent"])
+        self.assertFalse(_ApiHandler.requests)
+        submitted = self._run(*args, "--yes", "--json")
+        self.assertEqual(submitted.returncode, 5, submitted.stdout + submitted.stderr)
+        self.assertEqual(json.loads(submitted.stdout)["data"]["command_id"], "cmd-1")
+        self.assertEqual(_ApiHandler.requests, [
+            ("/api/cluster/suites/download", {
+                "worker_id": "worker-a", "url": "https://example.invalid/a.zip",
+                "sha256": "a" * 64, "filename": "a.zip",
+            }),
+        ])
+
+    def test_registry_has_unique_explicit_risk_metadata(self):
+        result = self._run("gms-rt-system-commands", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = json.loads(result.stdout)["data"]["commands"]
+        self.assertEqual(len(commands), len({entry["name"] for entry in commands}))
+        for entry in commands:
+            self.assertIn(entry["mode"], {"read_only", "interactive", "mutating"})
+            if entry["agent_safe_unattended"]:
+                self.assertFalse(entry["external_side_effects"])
+                self.assertFalse(entry["human_session_required"])
+                self.assertFalse(entry["requires_elevation"])
+
     def test_multi_device_commands_do_not_drop_positional_devices(self):
         commands = (
             "gms-rt-devices-bootloader-lock",
@@ -503,6 +641,18 @@ class SkillCliTests(unittest.TestCase):
         )
         self.assertEqual(waited.returncode, 0, waited.stdout)
 
+    def test_job_follow_preserves_event_and_report_contracts(self):
+        result = self._run("gms-rt-jobs-follow", "job-follow", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = json.loads(result.stdout)["data"]
+        self.assertEqual(data["cursor"], {"before": -1, "after": 3})
+        self.assertEqual(data["failure_summary"]["failed"], 1)
+        denied = self._run("gms-rt-jobs-follow", "job-follow-denied", "--json")
+        self.assertEqual(denied.returncode, 4, denied.stdout + denied.stderr)
+        self.assertFalse(json.loads(denied.stdout)["ok"])
+        invalid = self._run("gms-rt-jobs-follow", "job-follow", "--limit=2001", "--json")
+        self.assertEqual(invalid.returncode, 2, invalid.stdout)
+
     def test_job_wait_reports_terminal_failure(self):
         result = self._run(
             "gms-rt-jobs-wait",
@@ -517,24 +667,87 @@ class SkillCliTests(unittest.TestCase):
         self.assertEqual(envelope["data"]["job"]["status"], "failed")
         self.assertIn("finished with status: failed", envelope["diagnostics"])
 
-    def test_job_cancel_and_test_stop_use_explicit_job_id(self):
-        cancelled = self._run(
-            "gms-rt-jobs-cancel",
-            "job-complete",
-            "--json",
-            "--non-interactive",
-        )
-        stopped = self._run(
-            "gms-rt-test-stop",
-            "job-complete",
-            "--json",
-            "--non-interactive",
-        )
+    def test_test_start_validates_wait_budget_before_submission(self):
+        for option in ("--max-wait=604801", "--wait=99999999999999999999",
+                       "--wait=", "--max-wait="):
+            with self.subTest(option=option):
+                _ApiHandler.requests.clear()
+                result = self._run(
+                    "gms-rt-test-start", "SERIAL-1", "CTS", "CtsExample",
+                    "/tmp/suite/tools", option, "--json", "--non-interactive",
+                )
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertFalse(json.loads(result.stdout)["ok"])
+                self.assertFalse(_ApiHandler.requests)
 
+    def test_test_start_wait_requires_trackable_submission(self):
+        for module, expected in (("missing-job-id", 5), ("CtsExample", 0)):
+            with self.subTest(module=module):
+                _ApiHandler.requests.clear()
+                result = self._run(
+                    "gms-rt-test-start", "SERIAL-1", "CTS", module,
+                    "/tmp/suite/tools", "--wait", "--max-wait=5",
+                    "--json", "--non-interactive", "--yes",
+                )
+                self.assertEqual(result.returncode, expected, result.stdout)
+                envelope = json.loads(result.stdout)
+                self.assertEqual(envelope["ok"], expected == 0)
+                submissions = [
+                    payload for path, payload in _ApiHandler.requests
+                    if path == "/api/test/start"
+                ]
+                self.assertEqual(len(submissions), 1)
+                if expected:
+                    self.assertIn("without a durable job identifier", envelope["diagnostics"])
+                else:
+                    self.assertEqual(envelope["data"]["job"]["status"], "completed")
+
+    def test_job_event_windows_reject_invalid_arguments_before_api(self):
+        for args in (
+            ("gms-rt-jobs-list", "999999999999999999999"),
+            ("gms-rt-jobs-events", "job-complete", "-2"),
+            ("gms-rt-jobs-events", "job-complete", "-1", "999999999999999999999"),
+            ("gms-rt-jobs-follow", "job-complete", "--after=-2"),
+        ):
+            with self.subTest(args=args):
+                _ApiHandler.requests.clear()
+                result = self._run(*args, "--json", "--non-interactive")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse(_ApiHandler.requests)
+
+    def test_test_start_requires_trackable_receipt_without_wait(self):
+        _ApiHandler.requests.clear()
+        result = self._run(
+            "gms-rt-test-start", "SERIAL-1", "CTS", "missing-job-id",
+            "/tmp/suite/tools", "--json", "--non-interactive", "--yes",
+        )
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertFalse(json.loads(result.stdout)["ok"])
+        self.assertEqual(sum(path == "/api/test/start" for path, _ in _ApiHandler.requests), 1)
+
+    def test_test_start_propagates_parse_permission_denial(self):
+        _ApiHandler.requests.clear()
+        result = self._run(
+            "gms-rt-test-start", "SERIAL-1", "CTS", "parse-denied",
+            "/tmp/suite/tools", "--json", "--non-interactive", "--yes",
+        )
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertFalse(json.loads(result.stdout)["ok"])
+        self.assertFalse(any(path == "/api/test/start" for path, _ in _ApiHandler.requests))
+
+    def test_job_cancel_is_the_only_cli_cancellation_entry(self):
+        cancelled = self._run(
+            "gms-rt-jobs-cancel", "job-complete", "--json", "--non-interactive"
+        )
         self.assertEqual(cancelled.returncode, 0, cancelled.stdout)
         self.assertTrue(json.loads(cancelled.stdout)["data"]["already_terminal"])
-        self.assertEqual(stopped.returncode, 0, stopped.stdout)
-        self.assertEqual(json.loads(stopped.stdout)["data"]["job_id"], "job-complete")
+        for command in ("gms-rt-test-status", "gms-rt-test-stop",
+                        "gms-rt-users-detect", "gms-rt-users-set-username"):
+            _ApiHandler.requests.clear()
+            removed = self._run(command, "job-complete", "--json", "--non-interactive")
+            self.assertEqual(removed.returncode, 2)
+            self.assertFalse(_ApiHandler.requests)
+            self.assertIn("Unknown command", json.loads(removed.stdout)["error"])
 
     def test_gsi_burn_uses_controller_managed_runner_and_returns_json(self):
         _ApiHandler.requests.clear()

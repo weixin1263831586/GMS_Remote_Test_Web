@@ -1029,6 +1029,13 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
                 expect(row101.get_by_text(label, exact=True)).to_be_visible()
             expect(row101.get_by_text("重新分析", exact=True)).to_be_visible()
             expect(row102.get_by_text("停止分析", exact=True)).to_be_visible()
+            page.set_viewport_size({"width": 1440, "height": 900})
+            for row in (row101, row102):
+                controls = row.locator(".daily-brief-row-actions :is(button, select)")
+                self.assertGreater(controls.count(), 0)
+                self.assertEqual(controls.evaluate_all(
+                    "nodes => nodes.map(node => node.getBoundingClientRect().height)"
+                ), [24] * controls.count())
             # 行内重新分析：POST run 精确入口，行翻转为排队中 + 停止分析。
             row101.get_by_text("重新分析", exact=True).click()
             expect(row101.get_by_text("停止分析", exact=True)).to_be_visible()
@@ -1232,7 +1239,7 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
                 footer_button = modal.locator('.daily-brief-modal-footer button').first
                 self.assertEqual(
                     footer_button.evaluate('(node) => getComputedStyle(node).height'),
-                    '24px' if width < 760 else '28px',
+                    '40px' if width <= 760 else '24px',
                 )
                 action = modal.locator('[data-click="openSingleIssueAnalysisTimeline"]')
                 for control in (close, action):

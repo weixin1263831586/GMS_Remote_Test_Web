@@ -135,7 +135,7 @@ const _modalCloseHandlers = {
     'ui-control-modal': () => closeUiControl()
 };
 
-document.addEventListener('click', function(event) {
+window.GmsResources.listen(document, 'click', function(event) {
     const target = event.target;
     if (target.classList && target.classList.contains('modal') && _modalCloseHandlers[target.id]) {
         _modalCloseHandlers[target.id]();

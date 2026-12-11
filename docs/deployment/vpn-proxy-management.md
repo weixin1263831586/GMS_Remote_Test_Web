@@ -63,13 +63,18 @@ systemctl stop rk-vpn-proxy.service
 的访问权限授予 Controller 运行账号。Web 操作无需输入主机 sudo 密码，
 Controller 仍在 `NoNewPrivileges` 限制下运行。
 
+控制套接字是**唯一**启停路径：套接字不存在时接口直接返回 `DEPENDENCY_UNAVAILABLE`
+并提示重新安装，不会退回 `sudo systemctl`。不要为启停代理下发 `systemctl` 的免密
+sudo 规则——那会让 Controller 账号派生的任何进程都能停掉生产代理及其断网保护。
+
 现有源码部署可由主机管理员运行 `./restart_services.sh` 完成升级。
 检测到代理后，脚本在停止 Web 服务之前检查控制套接字的账号、权限和 systemd 启用状态，
 并按需安装或恢复控制套接字。
 
 编译包解压后的安装器目录也包含该脚本。自定义部署需传入实际的服务账号与服务名，
-后者与 Controller 的 `GMS_SERVICE_NAME` 一致。已有的受限 sudoers 授权仍可供
-未安装控制套接字且允许 sudo 的 Controller 使用。
+后者与 Controller 的 `GMS_SERVICE_NAME` 一致。脚本安装的处理器可以直接复用 vpn-proxy
+随包安装的 `/usr/local/libexec/rk-vpn-proxy-control-handler`（`start` 先启防火墙再启代理，
+`stop` 只停代理），避免控制顺序在两个仓库各维护一份。
 
 ### Ubuntu 主机重启
 
@@ -108,8 +113,10 @@ Ubuntu 重启时，systemd 根据代理的开机设置及其他单元的依赖�
 
 ## 客户端使能 / 禁用（需要升级 vpn-proxy 服务）
 
-GMS 弹框的“当前接入客户端”现显示**源 IP、连接数、访问状态、操作按钮**。
+GMS 弹框的“客户端列表”合并当前接入、最近活跃、已授权网段及禁用记录，现显示**源 IP、连接数、访问状态、操作按钮**。
 单个 IP 的禁用记录会持久化，断开连接后仍在表格中显示，便于重新启用。
+GMS 后端统一按 IPv4、IPv6 地址数值及网段前缀排序，并排除回环和未指定地址的本机检测记录；
+接入、活跃及禁用数量与客户端列表使用同一聚合结果，原始统计快照和本机健康检测不受影响。
 禁用后阻止新的代理请求，但**不保证立即结束已有 TCP CONNECT 长连接**。
 共享 NAT 地址的多个设备可能被一起限制；本功能按 IP 而不是设备身份授权。
 
@@ -123,6 +130,16 @@ GMS 弹框的“当前接入客户端”现显示**源 IP、连接数、访问�
 GMS_SERVICE_USER ALL=(root) NOPASSWD: /usr/local/libexec/rk-vpn-proxy-client-control enable *, /usr/local/libexec/rk-vpn-proxy-client-control disable *
 ```
 
-helper 本身严格校验动作只有 `enable/disable`，客户端必须是授权网段内的准确单个 IP，
+helper 的单 IP 控制严格校验动作 `enable/disable`，客户端必须是授权网段内的准确单个 IP，
 且拒绝回环地址、CIDR、命令拼接和多余参数。所有操作需要 GMS 管理员二次验证；
 失败不显示为成功。仍需在低风险维护窗口实测禁用、恢复和重启后记录保留。
+
+### 新增和移除授权网段
+
+升级 vpn-proxy 到含 `allow-add` / `allow-remove` 的版本（已复核 master acd87842），并重新部署其 helper 和 renderer。为实际 Controller 服务用户经 visudo 增加同一固定 helper 的两个动作授权：
+
+```sudoers
+GMS_SERVICE_USER ALL=(root) NOPASSWD: /usr/local/libexec/rk-vpn-proxy-client-control allow-add *, /usr/local/libexec/rk-vpn-proxy-client-control allow-remove *
+```
+
+授权变更会重启防火墙和代理，包括原先停止的代理；应在维护窗口操作。宽网段单独成行，避免误删共享授权；IP 行仅移除精确主机规则。存在覆盖网段时移除单条规则不等于禁用 IP。至少保留一个授权网段。上游 helper 负责验证、配置更新和回滚，GMS 不直接修改系统配置。

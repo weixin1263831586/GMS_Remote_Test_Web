@@ -137,6 +137,9 @@ async def save_user_tools(request: Request):
         else:
             return ApiError.dependency_unavailable('Failed to save tools data').to_response()
 
+    except OSError:
+        logger.exception("[ToolsData] Storage error in save_user_tools")
+        return ApiError.dependency_unavailable('Tools data storage is unavailable').to_response()
     except Exception:
         logger.exception("[ToolsData] Error in save_user_tools")
         return error_response('Internal server error', status_code=500)
@@ -166,6 +169,9 @@ async def load_user_tools(request: Request):
             'last_updated': last_updated
         })
 
+    except OSError:
+        logger.exception("[ToolsData] Storage error in load_user_tools")
+        return ApiError.dependency_unavailable('Tools data storage is unavailable').to_response()
     except Exception:
         logger.exception("[ToolsData] Error in load_user_tools")
         return error_response('Internal server error', status_code=500)
@@ -240,6 +246,9 @@ async def sync_user_tools(request: Request):
             'last_updated': last_updated
         })
 
+    except OSError:
+        logger.exception("[ToolsData] Storage error in sync_user_tools")
+        return ApiError.dependency_unavailable('Tools data storage is unavailable').to_response()
     except Exception:
         logger.exception("[ToolsData] Error in sync_user_tools")
         return error_response('Internal server error', status_code=500)

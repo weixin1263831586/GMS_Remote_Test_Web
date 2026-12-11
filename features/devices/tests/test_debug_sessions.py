@@ -39,9 +39,13 @@ def environment(tmp_path, monkeypatch):
     repository.claims = real.claims
     repository.acquire_device_operation_claim = real.acquire_device_operation_claim
     repository.claim_fencing_tokens = real.claim_fencing_tokens
-    cluster = SimpleNamespace(repository=repository, config=SimpleNamespace(local_worker_id="worker"))
-    monkeypatch.setattr(deployment_service, "get_cluster_service", lambda: cluster)
-    monkeypatch.setattr(debug_service, "get_cluster_service", lambda: cluster)
+    cluster = SimpleNamespace(
+        repository=repository,
+        config=SimpleNamespace(local_worker_id="worker"),
+        data_root=repository.db_path.parent,
+        claims=repository.claims,
+    )
+    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
     auth = AuthService(tmp_path / "auth.sqlite3")
     auth.initialize()
     owner = auth.create_user("debugger", "test-fixture-password", role="admin")
@@ -93,6 +97,13 @@ def request_session(client, **values):
     return response.json()["session"]
 
 
+def _claim_and_finish_deployment(deployment_id, result=None):
+    token = "fixture-runner"
+    store = deployment_service.store()
+    store.begin_execution(deployment_id, token)
+    store.finish(deployment_id, "completed", result if result is not None else {"installed": True}, token)
+
+
 def approve(client, session):
     with patch.object(debug_service, "execute_install"):
         response = client.post("/api/devices/debug-sessions/" + session["id"] + "/approve",
@@ -100,7 +111,7 @@ def approve(client, session):
     assert response.status_code == 200, response.text
     active = response.json()["session"]
     if active["busy"]:
-        deployment_service.store().finish(active["baseline_deployment_id"], "completed", {"installed": True})
+        _claim_and_finish_deployment(active["baseline_deployment_id"])
         debug_service.finish(active, active["busy"], "completed", {"installed": True})
     return debug_service.store().get(active["id"], active["owner_id"])
 
@@ -353,7 +364,7 @@ def test_repeated_installs_need_no_new_human_approval(environment):
         execute.assert_called_once()
         work = execute.call_args.args[0]
         debug_service.finish(session, work["_debug_operation"], "completed", {"installed": True})
-        deployment_service.store().finish(item["id"], "completed", {"installed": True})
+        _claim_and_finish_deployment(item["id"])
     assert len(debug_service.store().history(session["id"], owner.id)) == 3
 
 
@@ -442,6 +453,87 @@ def test_own_explicit_reservation_is_borrowed_and_never_released(environment):
     assert repository.claims.active_claim("worker:SERIAL")["source_id"] == "reserved"
 
 
+def _hold_debug_source(repository, session_id):
+    source = "operation:debug-session:" + session_id
+    repository.acquire_device_operation_claim(
+        "worker", ["worker:SERIAL"], owner_id="bob", username="bob",
+        source_type="debug-session", source_id=source,
+    )
+    return source, repository.claims.active_claim("worker:SERIAL")
+
+
+def test_rejected_debug_approval_keeps_a_source_already_held(environment):
+    client, repository, *_ = environment
+    session = request_session(client)
+    _source, successor = _hold_debug_source(repository, session["id"])
+    response = client.post(
+        "/api/devices/debug-sessions/" + session["id"] + "/approve",
+        headers={"x-test-principal": "session"},
+    )
+    assert response.status_code == 409, response.text
+    active = repository.claims.active_claim("worker:SERIAL")
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert int(active["generation"]) == int(successor["generation"])
+    assert active["owner_id"] == "bob"
+
+
+def test_failed_debug_activation_keeps_a_reused_source(environment):
+    client, repository, *_ = environment
+    session = request_session(client)
+    source = "operation:debug-session:" + session["id"]
+    grants = debug_service.store()
+    successor = {}
+
+    def activate(session_id, owner_id, payload):
+        repository.claims.release(source)
+        _held, current = _hold_debug_source(repository, session_id)
+        successor.update(current)
+        raise RuntimeError("approval activate failed")
+
+    with patch.object(grants, "activate", activate), pytest.raises(RuntimeError, match="approval activate failed"):
+        client.post(
+            "/api/devices/debug-sessions/" + session["id"] + "/approve",
+            headers={"x-test-principal": "session"},
+        )
+    active = repository.claims.active_claim("worker:SERIAL")
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert active["owner_id"] == "bob"
+
+
+def test_failed_debug_activation_releases_the_claim_it_still_holds(environment):
+    client, repository, *_ = environment
+    session = request_session(client)
+    grants = debug_service.store()
+
+    def activate(session_id, owner_id, payload):
+        raise RuntimeError("approval activate failed")
+
+    with patch.object(grants, "activate", activate), pytest.raises(RuntimeError, match="approval activate failed"):
+        client.post(
+            "/api/devices/debug-sessions/" + session["id"] + "/approve",
+            headers={"x-test-principal": "session"},
+        )
+    assert repository.claims.active_claim("worker:SERIAL") is None
+
+
+def test_revoke_keeps_a_reused_debug_source(environment):
+    client, repository, *_ = environment
+    session = approve(client, request_session(client))
+    repository.claims.release(session["_claim_source"])
+    _source, successor = _hold_debug_source(repository, session["id"])
+    assert client.post(
+        "/api/devices/debug-sessions/" + session["id"] + "/revoke",
+        headers={"x-test-principal": "session"},
+    ).status_code == 200
+    active = repository.claims.active_claim("worker:SERIAL")
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert int(active["generation"]) == int(successor["generation"])
+    assert active["owner_id"] == "bob"
+
+
 @pytest.mark.parametrize("source_id,source_type", [
     ("job:next", "cluster-job"), ("reservation:next", "cluster-reservation"), ("reserved", "cluster-job"),
 ])
@@ -491,9 +583,6 @@ def test_legacy_grant_without_claim_source_binding_fails_closed(environment):
 def test_revocation_inside_install_fails_before_later_device_mutations(environment):
     client, *_ = environment
     session = approve(client, request_session(client))
-    baseline = deployment_service.store().get(session["baseline_deployment_id"], session["owner_id"])
-    # Finish the fixture's suppressed baseline, then prepare a new deployment.
-    deployment_service.store().finish(baseline["id"], "completed", {})
     with patch.object(debug_service, "execute_install") as queued:
         response = client.post("/api/devices/deployments", data={
             "worker_id": "worker", "device": "SERIAL", "debug_session_id": session["id"],

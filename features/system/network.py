@@ -3,7 +3,6 @@
 import asyncio
 import ipaddress
 import logging
-import os
 import re
 import subprocess
 from typing import Any
@@ -11,6 +10,7 @@ from typing import Any
 from foundation.command_result import CommandResult
 from foundation.networking import parse_vpn_connection_names
 from foundation.processes import run_checked_command, run_local_shell_command
+from foundation.runtime_env import env_get
 
 
 _PING_RTT_PATTERN = re.compile(r"time[=<]([\d.]+)\s*ms")
@@ -67,7 +67,7 @@ def check_local_vpn_connected() -> bool:
 
 def get_configured_vpn_connection_name(config: dict[str, Any]) -> str:
     """获取配置的VPN连接名称"""
-    return str(config.get('vpn_connection_name') or os.getenv('GMS_VPN_CONNECTION_NAME', '')).strip()
+    return str(config.get('vpn_connection_name') or env_get('GMS_VPN_CONNECTION_NAME', '')).strip()
 
 
 async def execute_config_host_command(

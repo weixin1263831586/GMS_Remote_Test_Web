@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from foundation.runtime_env import env_get
 from foundation.runtime_settings import RuntimeSettings
 
 
 def config_root(project_root: Path | str) -> Path:
+    override = str(env_get("GMS_CONFIG_ROOT", "") or "").strip()
+    if override:
+        return Path(override).resolve()
     return Path(project_root).resolve() / "configs"
 
 
@@ -22,9 +26,8 @@ def static_config_path(project_root: Path | str) -> Path:
 
 def example_config_path(project_root: Path | str, name: str = "config.json") -> Path:
     """Resolve grouped configuration templates."""
-    root = config_root(project_root)
     example_name = Path(name).with_suffix(".example.json").name
-    return root / "examples" / example_name
+    return Path(project_root).resolve() / "configs" / "examples" / example_name
 
 
 def runtime_config_path(project_root: Path | str) -> Path:
@@ -61,13 +64,75 @@ def user_tools_path(project_root: Path | str) -> Path:
     return runtime_data_root(root) / "settings/user_tools.json"
 
 
+def local_worker_data_root(project_root: Path | str | None = None) -> Path:
+    """Where a Worker on *this* host keeps job data (``<data_root>/worker``).
+
+    A Worker co-located with its Controller writes job logs, report copies and
+    firmware staging into the same data tree, so operators have one directory
+    to measure and reclaim. Remote Workers pin ``data_root`` in their own
+    config file and never use this default. The Worker config and the
+    Controller-side disk inventory both resolve the location here so the two
+    sides cannot drift apart.
+    """
+    override = str(env_get("GMS_WORKER_DATA_ROOT", "") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    if project_root is None:
+        from foundation.config import PROJECT_ROOT
+
+        project_root = PROJECT_ROOT
+    return runtime_data_root(project_root) / "worker"
+
+
+def runtime_tmp_root(project_root: Path | str | None = None) -> Path:
+    """``<data_root>/tmp``: the one scratch root for local processes.
+
+    Every transient file the Controller or a locally attached Worker writes
+    must stay under the runtime data root, so an operator can reclaim space by
+    looking at a single directory tree. ``project_root`` defaults to the
+    running installation; ``GMS_DATA_ROOT`` still moves the whole tree.
+    """
+    if project_root is not None:
+        return runtime_data_root(project_root) / "tmp"
+    from foundation.config import settings
+
+    return Path(settings.data_root) / "tmp"
+
+
+def make_runtime_scratch_dir(prefix: str, project_root: Path | str | None = None) -> Path:
+    """Create and return a fresh scratch directory under ``<data_root>/tmp``."""
+    import tempfile
+
+    root = runtime_tmp_root(project_root)
+    root.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+
+
 def sanitize_owner_id(owner_id: object) -> str:
-    """owner 标识清洗为单级安全目录名（空值回退 anonymous，防路径穿越）。"""
+    """owner 标识清洗为单级安全目录名（空值回退 anonymous，防路径穿越）。
+
+    Callers comparing a persisted identifier against its canonical form need a
+    total function, so an empty value still maps to a stable label here. Paths
+    that hold account-private data must use :func:`require_owner_id` instead.
+    """
     safe = "".join(
         ch if ch.isalnum() or ch in ("-", "_") else "_"
         for ch in str(owner_id or "").strip()
     )
     return safe or "anonymous"
+
+
+def require_owner_id(owner_id: object) -> str:
+    """Return a cleaned owner identifier, rejecting a blank one.
+
+    Account-private storage (credentials, preferences, per-user databases) must
+    never fall back to a shared directory: a blank identity is an upstream bug,
+    not a user, and accepting it would mix unrelated accounts.
+    """
+    raw = str(owner_id or "").strip()
+    if not raw:
+        raise ValueError("owner identity is required for account-private storage")
+    return sanitize_owner_id(raw)
 
 
 def owner_config_path(project_root: Path | str, feature: str, owner_id: str) -> Path:
@@ -76,7 +141,7 @@ def owner_config_path(project_root: Path | str, feature: str, owner_id: str) -> 
     canonical 在 ``configs/secrets/<feature>/by_user/<owner>/config_runtime.json``：
     属于配置/凭证，随部署持久，不依赖运行数据目录。
     """
-    owner = sanitize_owner_id(owner_id)
+    owner = require_owner_id(owner_id)
     return config_root(project_root) / "secrets" / feature / "by_user" / owner / "config_runtime.json"
 
 

@@ -142,3 +142,40 @@ async def test_denied_handshake_closes_once_and_discards_late_sends(monkeypatch)
     scope = {"type": "websocket", "headers": [(b"cookie", b"gms_session=denied")], "query_string": b""}
     await middleware(scope, receive, send)
     assert messages == [{"type": "websocket.close", "code": 4403}]
+
+
+@pytest.mark.asyncio
+async def test_active_frames_do_not_query_auth_db_per_frame(monkeypatch):
+    user = SimpleNamespace(actor_id="alice", role="admin")
+    lookups = 0
+
+    def counting_lookup(token, **kw):
+        nonlocal lookups
+        lookups += 1
+        return user if token == "active" else None
+
+    monkeypatch.setattr(lifecycle.auth_service, "get_user_for_token", counting_lookup)
+    frames_left = 100
+
+    async def app(scope, receive, send):
+        await send({"type": "websocket.accept"})
+        for _ in range(100):
+            msg = await receive()
+            assert msg["bytes"] == b"ptr"
+            await send({"type": "websocket.send", "bytes": b"fb"})
+
+    async def receive():
+        nonlocal frames_left
+        if frames_left > 0:
+            frames_left -= 1
+            return {"type": "websocket.receive", "bytes": b"ptr"}
+        return {"type": "websocket.disconnect", "code": 1000}
+
+    async def send(_message):
+        return None
+
+    middleware = lifecycle.BrowserWebSocketSessionMiddleware(app, poll_interval=10.0)
+    scope = {"type": "websocket", "headers": [(b"cookie", b"gms_session=active")], "query_string": b""}
+    await middleware(scope, receive, send)
+    # Only the initial handshake and post-registration verification hit the DB.
+    assert lookups == 2

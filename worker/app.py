@@ -28,6 +28,12 @@ from foundation.process_inventory import (
     process_inventory_capability_status,
 )
 from foundation.processes import run_checked_command
+from foundation.remote_execution import (
+    begin_remote_execution,
+    bind_remote_execution_journal,
+    finalize_device_execution,
+)
+from foundation.runtime_env import env_get
 from foundation.tradefed_progress import parse_progress_line
 from foundation.transport_contract import TransportOperationError
 
@@ -107,7 +113,7 @@ def _validate_usbip_source_host(source_host: str) -> str:
         raise ValueError("usbip source_host is empty")
     allowed_hosts = {
         item.strip().lower().rstrip('.')
-        for item in os.getenv("GMS_WORKER_USBIP_ALLOWED_HOSTS", "").split(",") if item.strip()
+        for item in env_get("GMS_WORKER_USBIP_ALLOWED_HOSTS", "").split(",") if item.strip()
     }
     try:
         resolved = {
@@ -284,6 +290,11 @@ class WorkerAgent:
         self.client = ControllerClient(config)
         self.runtime = WorkerRuntime(config)
         self.runtime.prune_inactive_fences()
+        # Device-affecting commands are journaled on the Worker too, so a
+        # restart cannot invent an exit for a side effect it never observed.
+        bind_remote_execution_journal(
+            Path(config.data_root) / "tasks" / "remote_executions.sqlite3"
+        )
         self.session_id = f"worker-session-{uuid.uuid4().hex}"
         self.suites = []
         self.last_suite_scan = 0.0
@@ -439,7 +450,7 @@ class WorkerAgent:
     def _file_browse_roots(self) -> list[Path]:
         """文件浏览白名单：数据根 + 套件根 + 环境变量追加的额外根。"""
         roots = self._worker_allowed_roots()
-        configured = os.getenv("GMS_WORKER_FILE_BROWSE_EXTRA_ROOTS", "")
+        configured = env_get("GMS_WORKER_FILE_BROWSE_EXTRA_ROOTS", "")
         roots.extend(
             Path(item).expanduser().resolve()
             for item in configured.split(":")
@@ -454,9 +465,12 @@ class WorkerAgent:
             # Controller 可能重复投递，运行中的命令不得再次执行。
             # 仅在首投递已到终态时才释放 fencing：running 中释放会拆掉
             # 仍在执行的独占租约，让另一 attempt 形成并发设备操作。
+            previous_result = previous.get("result") or {}
             if (
                 command.get("command_type") == "device_action"
                 and previous["status"] in {"completed", "failed"}
+                and previous_result.get("remote_confirmation") != "unconfirmed"
+                and not previous_result.get("retain_device_lock")
             ):
                 self.runtime.release_fencing(command)
             self._ack_command(command["id"], previous["status"], previous["result"], previous["error"])
@@ -585,6 +599,14 @@ class WorkerAgent:
                 result = self.runtime.stop_process(command.get("payload", {}).get("worker_job_id", ""))
                 if result["status"] not in {"cancelled", "completed", "failed"}:
                     raise RuntimeError("worker job has no confirmed terminal state")
+                stop_exec_id = str((command.get("payload") or {}).get("remote_execution_id") or "")
+                if stop_exec_id:
+                    result = {
+                        **result,
+                        "execution_id": stop_exec_id,
+                        "stop_requested": True,
+                        "remote_confirmation": "stop_confirmed",
+                    }
             elif kind == "aoa_playback_control":
                 # AOA 回放过程控制（远端 Worker 路径）：改写执行线程
                 # 进程内的控制注册表，毫秒级生效；本机 Worker 由
@@ -672,10 +694,25 @@ class WorkerAgent:
         停留在 running。
         """
         release_after = command.get("command_type") == "device_action"
+        device_execution = None
         try:
             kind = command["command_type"]
             if kind == "device_action":
                 payload = command.get("payload", {})
+                tokens = payload.get("lease_tokens") or []
+                primary_token = tokens[0] if tokens and isinstance(tokens[0], dict) else {}
+                # The device claim's generation is the only generation this
+                # command holds; the task identity is recorded without one
+                # rather than duplicating the claim's as its own authority.
+                device_execution = begin_remote_execution(
+                    "aoa_remote" if str(payload.get("action") or "") == "aoa_sequence"
+                    else f"device_action:{payload.get('action') or 'unknown'}",
+                    execution_id=str(payload.get("remote_execution_id") or ""),
+                    claim_id=str(primary_token.get("lease_id") or ""),
+                    claim_generation=primary_token.get("generation"),
+                    task_id=str(command.get("id") or ""),
+                    source_id=str(payload.get("claim_source_id") or ""),
+                )
                 payload = {**payload, "_validate_fencing": lambda: self.runtime.check_current_fencing(command)}
                 if str(payload.get("action") or "") == "aoa_sequence":
                     # AOA 会话期抑制主机 adb daemon 的前置：本机无
@@ -725,18 +762,48 @@ class WorkerAgent:
                 result = restart_local_vnc()
             else:
                 result = self._connect_vpn_result(command)
-            self.runtime.save_command(command["id"], "completed", result)
-            if release_after:
+            stop_requested = bool((command.get("payload") or {}).get("stop_requested"))
+            device_execution, status, outcome = finalize_device_execution(
+                device_execution,
+                result=result,
+                stop_requested=stop_requested,
+            )
+            retain_lock = outcome["retain_lock"]
+            if isinstance(result, dict):
+                result = {
+                    **result,
+                    **({"retain_device_lock": True, "reconcile_required": True} if retain_lock else {}),
+                    **outcome["remote_fields"],
+                }
+            error_msg = str(result.get("error") or "") if (status == "failed" and isinstance(result, dict)) else ""
+            self.runtime.save_command(command["id"], status, result, error=error_msg)
+            if release_after and not retain_lock:
                 self.runtime.release_fencing(command)
-            self._ack_command(command["id"], "completed", result)
+            self._ack_command(command["id"], status, result, error=error_msg)
         except Exception as exc:
             logger.exception("slow command %s failed", command.get("id"))
-            result = ({**getattr(exc, "aoa_result", {}), "success": False, "reconcile_required": True,
-                       "cleanup_errors": getattr(exc, "cleanup_errors", [])}
-                      if (command.get("payload") or {}).get("action") == "aoa_sequence" else {})
-            status = "cancelled" if getattr(exc, "cancelled", False) else "failed"
+            stop_requested = bool((command.get("payload") or {}).get("stop_requested"))
+            device_execution, status, outcome = finalize_device_execution(
+                device_execution,
+                exc=exc,
+                stop_requested=stop_requested,
+            )
+            cleanup_errors = outcome["cleanup_errors"]
+            retain_lock = outcome["retain_lock"]
+            remote_fields = outcome["remote_fields"]
+            base_result = (
+                {**getattr(exc, "aoa_result", {}), "success": False,
+                 "reconcile_required": True, "cleanup_errors": cleanup_errors}
+                if (command.get("payload") or {}).get("action") == "aoa_sequence"
+                else {}
+            )
+            result = {
+                **base_result,
+                **({"retain_device_lock": retain_lock} if retain_lock else {}),
+                **remote_fields,
+            }
             self.runtime.save_command(command["id"], status, result, error=str(exc))
-            if release_after:
+            if release_after and not retain_lock:
                 self.runtime.release_fencing(command)
             self._ack_command(command["id"], status, result, error=str(exc))
 
@@ -1120,7 +1187,7 @@ class WorkerAgent:
             if not any(root == resolved or root in resolved.parents
                        for root in allowed_roots):
                 raise ValueError("source path is outside Worker-allowed roots")
-            max_bytes = int(os.getenv(
+            max_bytes = int(env_get(
                 "GMS_WORKER_FILE_TRANSFER_MAX_BYTES", str(80 * 1024 ** 3)))
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
             descriptor = os.open(resolved, flags)
@@ -1252,7 +1319,7 @@ class WorkerAgent:
                 if kind not in {"system", "vendor"}:
                     raise ValueError("invalid local GSI source kind")
                 target = directory / f"{kind}.img"
-                max_bytes = int(os.getenv(
+                max_bytes = int(env_get(
                     "GMS_WORKER_GSI_STAGE_MAX_BYTES", str(20 * 1024 ** 3)))
                 staged = copy_image_into(
                     str(source.get("path") or ""),
@@ -1318,7 +1385,7 @@ class WorkerAgent:
                                   lambda: self.runtime.check_current_fencing(command), probe_devices,
                                   firmware_sha256=payload.get("sha256", ""))
             result = (flash_gsi(self.config, downloaded.get("system"), downloaded.get("vendor"), payload.get("devices", []),
-                                on_output=_report_flash_output)
+                                on_output=_report_flash_output, gki=payload.get("gki"))
                       if command["command_type"] == "flash_gsi" else
                       flash_firmware(self.config, downloaded["firmware"], payload.get("devices", []),
                                      on_output=_report_flash_output))
@@ -1386,7 +1453,7 @@ class WorkerAgent:
             with path.open("r", encoding="utf-8", errors="replace") as handle:
                 handle.seek(offsets[log_name])
                 # 限制长时间测试的日志转发内存占用。
-                text = handle.read(int(os.getenv("GMS_WORKER_LOG_BATCH_CHARS", str(256 * 1024))))
+                text = handle.read(int(env_get("GMS_WORKER_LOG_BATCH_CHARS", str(256 * 1024))))
                 new_offsets[log_name] = handle.tell()
             for line in text.splitlines():
                 progress = parse_progress_line(line)

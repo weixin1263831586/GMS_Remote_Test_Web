@@ -23,7 +23,15 @@ from features.auth import (
     ensure_agent_worker_allowed,
     get_authenticated_user,
 )
-from foundation.cluster_port import get_cluster_service
+from foundation import cluster_port
+from foundation.cluster_port import (
+    acquire_operation_claim,
+    claim_fencing_tokens,
+    cluster_data_root,
+    device_claims,
+    worker_devices,
+    worker_record,
+)
 from foundation.error_model import ApiError, record_internal_error
 from foundation.security import is_safe_device_id
 
@@ -39,7 +47,8 @@ _stores: dict[Path, DeploymentStore] = {}
 
 
 def store():
-    root = (get_cluster_service().repository.db_path.parent / "apk-deployments").resolve()
+    cluster = cluster_port.get_cluster_service()
+    root = (cluster_data_root(cluster) / "apk-deployments").resolve()
     with _store_lock:
         if root not in _stores or not _stores[root].db.exists():
             _stores[root] = DeploymentStore(root)
@@ -70,18 +79,18 @@ def check_acl(request, worker_id, serial):
 
 
 def target(request, worker_id: str, device: str, permission: str):
+    cluster = cluster_port.get_cluster_service()
     user = authorize(request, permission)
     prefix = worker_id + ":"
     serial = device[len(prefix):] if device.startswith(prefix) else device
     if not is_safe_device_id(serial):
         raise ApiError.malformed_request("设备序列号无效")
     check_acl(request, worker_id, serial)
-    cluster = get_cluster_service()
-    worker = cluster.repository.get_worker(worker_id)
+    worker = worker_record(cluster, worker_id)
     if not worker or worker.get("status") not in {"online", "busy", "draining"}:
         raise ApiError.dependency_unavailable("指定 Worker 不在线")
     key = prefix + serial
-    device_row = next((d for d in cluster.repository.list_devices(worker_id) if d["id"] == key), None)
+    device_row = next((d for d in worker_devices(cluster, worker_id) if d["id"] == key), None)
     if not device_row:
         raise ApiError.conflict("设备不属于指定 Worker")
     if device_row.get("state") in {"offline", "unknown"}:
@@ -92,11 +101,11 @@ def target(request, worker_id: str, device: str, permission: str):
 
 
 def ssh_config(worker_id: str):
-    cluster = get_cluster_service()
+    cluster = cluster_port.get_cluster_service()
     config = runtime.config_manager.load_config()
     if worker_id == cluster.config.local_worker_id:
         return config
-    worker = cluster.repository.get_worker(worker_id) or {}
+    worker = worker_record(cluster, worker_id) or {}
     host = str(worker.get("address") or "")
     configured = runtime.config_manager.get_device_host_config(host, config)
     if not configured:
@@ -165,20 +174,39 @@ async def prepare(request, worker_id: str, device: str, replace_existing: bool, 
         raise
 
 
-def bound_claim_tokens(repository, records, attempt_id):
+def bound_claim_tokens(cluster, records, attempt_id):
     """Bind execution to a claim's purpose as well as its lease (ADR 0017/0018)."""
     by_id = {record["id"]: record for record in records}
     return [
         {**token, "source_id": by_id[token["lease_id"]]["source_id"],
          "source_type": by_id[token["lease_id"]]["source_type"]}
-        for token in repository.claim_fencing_tokens(records, attempt_id)
+        for token in claim_fencing_tokens(cluster, records, attempt_id)
     ]
 
 
+def release_recorded_operation(cluster, source: str, tokens) -> bool:
+    """Release leases this operation recorded. A newer generation stays held."""
+    if not source:
+        return False
+    claims = device_claims(cluster)
+    released = False
+    for token in tokens or []:
+        if (token.get("source_id") != source or not token.get("lease_id")
+                or token.get("generation") is None or not token.get("device_id")):
+            continue
+        if claims.release_operation_if_current(
+            str(token["device_id"]), str(token["lease_id"]), int(token["generation"]), source,
+            status="released",
+        ):
+            released = True
+    return released
+
+
 def check_claim_tokens(tokens, owner_id):
+    cluster = cluster_port.get_cluster_service()
     if not tokens:
         raise ApiError.conflict("设备操作缺少租约凭证，请重新申请授权")
-    claims = get_cluster_service().repository.claims
+    claims = device_claims(cluster)
     for token in tokens:
         current = claims.active_claim(token["device_id"])
         # Reservation -> job transfer preserves lease id/generation. Missing
@@ -193,9 +221,10 @@ def check_claim_tokens(tokens, owner_id):
 
 
 def claim(request, payload: dict):
+    cluster = cluster_port.get_cluster_service()
     user, _serial, key = target(request, payload["worker_id"], payload["serial"], "devices.use_leased")
-    repository = get_cluster_service().repository
-    owned = next((c for c in repository.claims.list_active(owner_id=user.resource_owner_id)
+    claims = device_claims(cluster)
+    owned = next((c for c in claims.list_active(owner_id=user.resource_owner_id)
                   if c["device_key"] == key and c.get("source_type") == "cluster-reservation"), None)
     source = "operation:apk-deploy:" + payload["id"]
     if owned:
@@ -203,7 +232,8 @@ def claim(request, payload: dict):
         source = ""
     else:
         try:
-            records = repository.acquire_device_operation_claim(
+            records = acquire_operation_claim(
+                cluster,
                 payload["worker_id"], [key], owner_id=user.resource_owner_id,
                 source_type="apk-deploy", source_id=source, ttl_seconds=1200,
                 username=user.username,
@@ -212,13 +242,14 @@ def claim(request, payload: dict):
             raise ApiError.conflict(str(exc)) from exc
     request.state.device_lease_tokens = [
         {**token, "owner_id": user.resource_owner_id}
-        for token in bound_claim_tokens(repository, records, payload["id"])
+        for token in bound_claim_tokens(cluster, records, payload["id"])
     ]
     payload["_lease_tokens"] = request.state.device_lease_tokens
     return source
 
 
 def approve(request, request_id: str):
+    cluster = cluster_port.get_cluster_service()
     user = authorize(request, "devices.use_leased")
     if getattr(request.state, "auth_method", "") != "session":
         raise ApiError.forbidden("部署审批必须由用户本人登录会话操作，Agent 不能自批")
@@ -264,8 +295,7 @@ def approve(request, request_id: str):
         ):
             raise ApiError.forbidden("部署审批无效或已过期")
     except Exception:
-        if source:
-            get_cluster_service().repository.claims.release(source)
+        release_recorded_operation(cluster, source, payload.get("_lease_tokens"))
         repository.reset_before_execution(request_id, user.resource_owner_id)
         raise
     # Keep the human request's owner-scoped SSH configuration in memory for
@@ -275,6 +305,7 @@ def approve(request, request_id: str):
 
 
 def execute(payload: dict, source: str):
+    cluster = cluster_port.get_cluster_service()
     repository = store()
     execution_token = uuid.uuid4().hex
     owns_task = False
@@ -282,8 +313,9 @@ def execute(payload: dict, source: str):
     result = {"error": "部署任务未能启动"}
 
     def check_claim():
+        cluster = cluster_port.get_cluster_service()
         repository.heartbeat(payload["id"], execution_token)
-        claims = get_cluster_service().repository.claims
+        claims = device_claims(cluster)
         check_claim_tokens(payload.get("_lease_tokens"), payload["owner_id"])
         if source:
             claims.renew(source, 1200)
@@ -325,8 +357,7 @@ def execute(payload: dict, source: str):
             finally:
                 invalidate_installed_identity(payload["worker_id"], payload["serial"], payload["package"])
                 try:
-                    if source:
-                        get_cluster_service().repository.claims.release(source)
+                    release_recorded_operation(cluster, source, payload.get("_lease_tokens"))
                 finally:
                     shutil.rmtree(repository.root / payload["id"], ignore_errors=True)
 
@@ -359,26 +390,38 @@ def execution_lease(repository, request_id, execution_token=None, *, approval=Fa
 
 def cleanup_expired_queue(payload):
     """Reap an expired approval only if no executor has claimed its queue row."""
+    cluster = cluster_port.get_cluster_service()
     repository = store()
     token = uuid.uuid4().hex
     if not repository.claim_expired_queue_cleanup(payload["id"], payload["owner_id"], token):
         return False
     source = "operation:apk-deploy:" + payload["id"]
-    claims = get_cluster_service().repository.claims
-    active = claims.active_claim(payload["worker_id"] + ":" + payload["serial"])
+    claims = device_claims(cluster)
+    device_key = payload["worker_id"] + ":" + payload["serial"]
+    active = claims.active_claim(device_key)
+    # The snapshot is not authority by itself: only that lease id and
+    # generation may be released, so a newer generation keeps the device.
     if (active and active.get("owner_id") == payload["owner_id"]
-            and active.get("source_id") == source and active.get("source_type") == "apk-deploy"):
-        claims.release(source)
+            and active.get("source_id") == source and active.get("source_type") == "apk-deploy"
+            and active.get("id") and active.get("generation") is not None):
+        claims.release_operation_if_current(
+            str(active.get("device_key") or device_key),
+            str(active["id"]),
+            int(active["generation"]),
+            source,
+            status="released",
+        )
     shutil.rmtree(repository.root / payload["id"], ignore_errors=True)
     return True
 
 
 def reconcile_interrupted(request, payload):
     """Status reads reconcile observed installation; interrupted work is never replayed."""
+    cluster = cluster_port.get_cluster_service()
     target(request, payload["worker_id"], payload["serial"], "devices.use_leased")
     if not payload.get("package") or not payload.get("signers"):
         return payload  # Older approvals cannot establish an installed identity.
-    claim = get_cluster_service().repository.claims.active_claim(payload["worker_id"] + ":" + payload["serial"])
+    claim = device_claims(cluster).active_claim(payload["worker_id"] + ":" + payload["serial"])
     if claim and claim["owner_id"] != payload["owner_id"]:
         raise ApiError.conflict("设备由其他用户占用，无法核实中断安装")
     with connection(payload["worker_id"]) as ssh:

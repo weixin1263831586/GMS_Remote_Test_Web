@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from datetime import timedelta
@@ -11,6 +12,7 @@ from typing import Any
 
 from features.automation.artifacts import artifact_download_progress
 from features.automation.models import (
+    RUN_STATUS_COMPLETED,
     TERMINAL_STATUSES,
     utc_now_iso,
     validate_run_transition,
@@ -21,13 +23,22 @@ from features.automation.run_history import (
     history_predicate,
 )
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.task_mirror import (
+    ensure_task_outbox,
+    flush_task_outbox,
+    register_task_outbox_path,
+    stage_task_mirror,
+)
 from foundation.timestamps import utc_iso, utc_now
 
+
+logger = logging.getLogger(__name__)
+register_task_outbox_path("automation/automation.sqlite3")
 
 RUN_COLUMNS = [
     "id", "trace_id", "state_version", "recovery_count", "last_recovered_at",
     "source_type", "source_key", "profile_id", "project", "branch",
-    "gerrit_change_id", "gerrit_patchset", "gerrit_subject", "owner", "created_by",
+    "gerrit_change_id", "gerrit_patchset", "gerrit_subject", "owner", "created_by", "actor_id",
     "status", "current_stage", "jenkins_job", "jenkins_queue_url", "jenkins_build_number",
     "jenkins_build_url", "artifact_url", "artifact_path", "build_artifact_id",
     "worker_id", "device_reservation_id", "flash_stage_id", "flash_command_id",
@@ -95,6 +106,7 @@ class AutomationStore:
                     trace_id TEXT NOT NULL DEFAULT '',
                     state_version INTEGER NOT NULL DEFAULT 1,
                     recovery_count INTEGER NOT NULL DEFAULT 0,
+                    execution_generation INTEGER NOT NULL DEFAULT 0,
                     last_recovered_at TEXT NOT NULL DEFAULT '',
                     source_type TEXT NOT NULL,
                     source_key TEXT NOT NULL,
@@ -106,6 +118,7 @@ class AutomationStore:
                     gerrit_subject TEXT NOT NULL,
                     owner TEXT NOT NULL,
                     created_by TEXT NOT NULL DEFAULT '',
+                    actor_id TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL,
                     current_stage TEXT NOT NULL,
                     jenkins_job TEXT NOT NULL,
@@ -140,6 +153,7 @@ class AutomationStore:
             self._ensure_column(conn, "automation_runs", "jenkins_queue_url", "TEXT NOT NULL DEFAULT ''")
             for column, definition in {
                 "created_by": "TEXT NOT NULL DEFAULT ''",
+                "actor_id": "TEXT NOT NULL DEFAULT ''",
                 "build_artifact_id": "TEXT NOT NULL DEFAULT ''",
                 "worker_id": "TEXT NOT NULL DEFAULT ''",
                 "device_reservation_id": "TEXT NOT NULL DEFAULT ''",
@@ -154,6 +168,7 @@ class AutomationStore:
                 "trace_id": "TEXT NOT NULL DEFAULT ''",
                 "state_version": "INTEGER NOT NULL DEFAULT 1",
                 "recovery_count": "INTEGER NOT NULL DEFAULT 0",
+                "execution_generation": "INTEGER NOT NULL DEFAULT 0",
                 "last_recovered_at": "TEXT NOT NULL DEFAULT ''",
                 "granted_capabilities": "TEXT NOT NULL DEFAULT ''",
                 "retry_of_run_id": "TEXT NOT NULL DEFAULT ''",
@@ -219,11 +234,26 @@ class AutomationStore:
                     FOREIGN KEY (run_id) REFERENCES automation_runs(id) ON DELETE CASCADE
                 )
             """)
+            ensure_task_outbox(conn)
         self.db_path.chmod(0o600)
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
         return dict(row) if row else None
+
+    @staticmethod
+    def stage_run_projection(conn: sqlite3.Connection, run: dict[str, Any]) -> None:
+        task_id = str(run.get("id") or "")
+        # owner is Gerrit/request metadata; created_by is the authenticated
+        # account used by the API and execution authority for this run.
+        owner_id = str(run.get("created_by") or "").strip()
+        actor_id = str(run.get("actor_id") or "").strip()
+        # Creation rejects a run without an acting principal, so every stored
+        # row can be projected under the identity it recorded.
+        stage_task_mirror(
+            conn, "automation_run", task_id, owner_id=owner_id, actor_id=actor_id,
+            status=str(run.get("status") or ""),
+        )
 
     @staticmethod
     def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
@@ -238,6 +268,12 @@ class AutomationStore:
         encrypted_secrets: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         values = {column: str(run.get(column, "")) for column in RUN_COLUMNS}
+        values["actor_id"] = values["actor_id"].strip()
+        # A run without an acting principal has no shared task record to belong
+        # to. Refuse creation here instead of committing a run the registry can
+        # never address.
+        if not values.get("created_by") or not values["actor_id"]:
+            raise ValueError("automation run requires an explicit Owner and Actor")
         placeholders = ", ".join("?" for _ in RUN_COLUMNS)
         columns_sql = ", ".join(RUN_COLUMNS)
         with sqlite_transaction(self._connect()) as conn:
@@ -257,6 +293,8 @@ class AutomationStore:
                         utc_now_iso(),
                     ),
                 )
+            self.stage_run_projection(conn, values)
+        flush_task_outbox(self.db_path)
         return self.get_run(values["id"])
 
     def get_run_secret(self, run_id: str, name: str) -> str:
@@ -386,21 +424,6 @@ class AutomationStore:
             'next_cursor': encode_run_cursor(items[-1]) if has_more else '',
         }
 
-    def update_run(self, run_id: str, **updates: Any) -> dict[str, Any]:
-        # test seam: exercised only by tests (production path is update_run_if_status).
-        allowed = set(RUN_COLUMNS) - {
-            "id", "created_at", "state_version", "recovery_count", "last_recovered_at"
-        }
-        clean = {key: str(value) for key, value in updates.items() if key in allowed}
-        clean["updated_at"] = utc_now_iso()
-        assignments = ", ".join(f"{key} = ?" for key in clean)
-        with sqlite_transaction(self._connect()) as conn:
-            conn.execute(
-                f"UPDATE automation_runs SET {assignments} WHERE id = ?",
-                [*clean.values(), run_id],
-            )
-        return self.get_run(run_id)
-
     def update_run_if_status(
         self, run_id: str, expected_status: str, *,
         expected_lease_owner: str | None = None,
@@ -408,12 +431,23 @@ class AutomationStore:
         **updates: Any,
     ) -> tuple[dict[str, Any], bool]:
         """Compare-and-swap a transition so cancel and worker races cannot revive a run."""
+        if {"created_by", "actor_id", "created_by_username", "requested_by"} & updates.keys():
+            raise ValueError("Automation run identity is immutable")
         allowed = set(RUN_COLUMNS) - {
             "id", "created_at", "state_version", "recovery_count", "last_recovered_at"
         }
         clean = {key: str(value) for key, value in updates.items() if key in allowed}
         target_status = clean.get("status", expected_status)
-        validate_run_transition(expected_status, target_status)
+        # Completed cleanup records metadata under the existing lease; this
+        # is not a transition and cannot rewrite a terminal status.
+        cleanup_metadata = (
+            expected_status == RUN_STATUS_COMPLETED
+            and set(clean) == {"result_json", "finished_at"}
+            and bool(expected_lease_owner)
+            and transition_event is None
+        )
+        if not cleanup_metadata:
+            validate_run_transition(expected_status, target_status)
         clean["updated_at"] = utc_now_iso()
         assignments = ", ".join(f"{key} = ?" for key in clean)
         if target_status != expected_status:
@@ -421,32 +455,86 @@ class AutomationStore:
         condition = "id = ? AND status = ?"
         parameters = [*clean.values(), run_id, expected_status]
         if expected_lease_owner is not None:
-            condition += " AND lease_owner = ?"
+            condition += " AND lease_owner = ? AND julianday(lease_expires_at) > julianday('now')"
             parameters.append(expected_lease_owner)
+        refused_unfenced = False
         with sqlite_transaction(self._connect()) as conn:
-            cursor = conn.execute(
-                f"UPDATE automation_runs SET {assignments} WHERE {condition}", parameters,
-            )
-            applied = cursor.rowcount == 1
-            row = conn.execute('SELECT * FROM automation_runs WHERE id = ?', (run_id,)).fetchone()
-            current = self._row_to_dict(row)
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT * FROM automation_runs WHERE id = ?", (run_id,),
+            ).fetchone()
+            current = self._row_to_dict(existing)
             if current is None:
                 raise ValueError(f'automation run not found: {run_id}')
-            if applied and target_status != expected_status and transition_event is not None:
-                level, message, payload = transition_event
-                self._insert_event(
-                    conn, run_id, target_status, level, message, payload,
-                    trace_id=str(current.get('trace_id') or run_id), event_type='run.transition',
-                    operation_id=f"{run_id}:transition:{current['state_version']}",
-                    from_status=expected_status, to_status=target_status,
+            # A recorded claim is the execution fence. Omitting it must not
+            # change the run or project a new status after another worker
+            # has taken, or can still take, that lease.
+            if str(current.get("lease_owner") or "") and expected_lease_owner is None:
+                refused_unfenced = True
+                applied = False
+            else:
+                cursor = conn.execute(
+                    f"UPDATE automation_runs SET {assignments} WHERE {condition}", parameters,
                 )
-            return current, applied
+                applied = cursor.rowcount == 1
+                row = conn.execute('SELECT * FROM automation_runs WHERE id = ?', (run_id,)).fetchone()
+                current = self._row_to_dict(row)
+                if current is None:
+                    raise ValueError(f'automation run not found: {run_id}')
+                if applied and target_status != expected_status and transition_event is not None:
+                    level, message, payload = transition_event
+                    self._insert_event(
+                        conn, run_id, target_status, level, message, payload,
+                        trace_id=str(current.get('trace_id') or run_id), event_type='run.transition',
+                        operation_id=f"{run_id}:transition:{current['state_version']}",
+                        from_status=expected_status, to_status=target_status,
+                    )
+                if applied and target_status != expected_status:
+                    self.stage_run_projection(conn, current)
+        if refused_unfenced:
+            return current, False
+        flush_task_outbox(self.db_path)
+        if applied and target_status in TERMINAL_STATUSES and target_status != expected_status:
+            self._record_terminal_receipt(current)
+        return current, applied
+
+    @staticmethod
+    def _record_terminal_receipt(run: dict[str, Any]) -> None:
+        """Best-effort diagnosis receipt. The run row is already committed."""
+        try:
+            from features.diagnosis import bound_diagnosis_repository
+
+            repository = bound_diagnosis_repository()
+            if repository is None:
+                return
+            owner_id = str(run.get("created_by") or "").strip()
+            actor_id = str(run.get("actor_id") or "").strip()
+            run_id = str(run.get("id") or "").strip()
+            revision = str(run.get("state_version") or "").strip()
+            if not owner_id or not actor_id or not run_id or not revision:
+                return
+            repository.record_observation(
+                owner_id, actor_id, "automation_run", run_id,
+                fingerprint=run_id, evidence_revision=revision,
+                result={
+                    "read_model": {
+                        "kind": "automation_run",
+                        "run_id": run_id,
+                        "status": run.get("status"),
+                    },
+                    "outcome": str(run.get("status") or ""),
+                },
+            )
+        except Exception:
+            logger.exception("Automation run receipt was not stored for %s", run.get("id"))
 
     @staticmethod
     def _lease_expiry(seconds: int) -> str:
         return utc_iso(utc_now() + timedelta(seconds=max(10, seconds)), timespec="microseconds")
 
     def claim_next_active(self, owner: str, lease_seconds: int = 120) -> dict[str, Any] | None:
+        if not owner.strip():
+            raise ValueError("execution fence is required")
         terminal = sorted(TERMINAL_STATUSES)
         placeholders = ", ".join("?" for _ in terminal)
         now = utc_now_iso()
@@ -455,69 +543,71 @@ class AutomationStore:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 f"""
-                SELECT id,lease_owner FROM automation_runs
+                SELECT id,lease_owner,trace_id,execution_generation FROM automation_runs
                 WHERE status NOT IN ({placeholders})
                   AND (not_before='' OR not_before <= ?)
-                  AND (lease_owner='' OR lease_expires_at='' OR lease_expires_at < ?)
+                  AND (lease_owner='' OR (lease_owner<>? AND (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?))))
                 ORDER BY updated_at ASC, created_at ASC, id ASC LIMIT 1
                 """,
-                [*terminal, now, now],
+                [*terminal, now, owner, now],
             ).fetchone()
             if row is None:
                 return None
             recovered = bool(row["lease_owner"] and row["lease_owner"] != owner)
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_owner=?,lease_expires_at=?,
+                          execution_generation=execution_generation+1,
                           recovery_count=recovery_count+?,
                           last_recovered_at=CASE WHEN ? THEN ? ELSE last_recovered_at END
-                   WHERE id=? AND (lease_owner='' OR lease_expires_at='' OR lease_expires_at < ?)""",
+                   WHERE id=? AND (lease_owner='' OR (lease_owner<>? AND (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?))))""",
                 (owner, expiry, 1 if recovered else 0, 1 if recovered else 0,
-                 now, row["id"], now),
+                 now, row["id"], owner, now),
             )
             if cursor.rowcount != 1:
                 return None
-        if recovered:
-            self.append_event(
-                row["id"],
-                "recovery",
-                "warning",
-                "Controller reclaimed an expired automation lease",
-                {"previous_owner": row["lease_owner"], "new_owner": owner},
-                event_type="run.recovered",
-                operation_id=owner,
-            )
-        return self.get_run(row["id"])
+            if recovered:
+                self._record_recovery(conn, row["id"], row, owner)
+            return self._row_to_dict(conn.execute(
+                "SELECT * FROM automation_runs WHERE id=?", (row["id"],),
+            ).fetchone())
 
     def claim_run(self, run_id: str, owner: str, lease_seconds: int = 120) -> bool:
+        if not owner.strip():
+            raise ValueError("execution fence is required")
         now = utc_now_iso()
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = conn.execute(
-                "SELECT lease_owner FROM automation_runs WHERE id=?", (run_id,)
+                "SELECT lease_owner,trace_id,execution_generation FROM automation_runs WHERE id=?", (run_id,)
             ).fetchone()
             recovered = bool(
                 current and current["lease_owner"] and current["lease_owner"] != owner
             )
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_owner=?,lease_expires_at=?,
+                          execution_generation=execution_generation+1,
                           recovery_count=recovery_count+?,
                           last_recovered_at=CASE WHEN ? THEN ? ELSE last_recovered_at END
-                   WHERE id=? AND (lease_owner='' OR lease_owner=? OR lease_expires_at='' OR lease_expires_at < ?)
+                   WHERE id=? AND (lease_owner='' OR (lease_owner<>? AND (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?))))
                      AND (not_before='' OR not_before <= ?)""",
                 (owner, self._lease_expiry(lease_seconds), 1 if recovered else 0,
                  1 if recovered else 0, now, run_id, owner, now, now),
             )
-        if cursor.rowcount == 1 and recovered:
-            self.append_event(
-                run_id,
-                "recovery",
-                "warning",
-                "Controller reclaimed an expired automation lease",
-                {"previous_owner": current["lease_owner"], "new_owner": owner},
-                event_type="run.recovered",
-                operation_id=owner,
-            )
-        return cursor.rowcount == 1
+            if cursor.rowcount == 1 and recovered:
+                self._record_recovery(conn, run_id, current, owner)
+            return cursor.rowcount == 1
+
+    def _record_recovery(self, conn: sqlite3.Connection, run_id: str, previous: sqlite3.Row,
+                         owner: str) -> None:
+        """The recovery receipt must commit with the new execution generation."""
+        self._insert_event(
+            conn, run_id, "recovery", "warning",
+            "Controller reclaimed an expired automation lease",
+            {"previous_owner": previous["lease_owner"], "new_owner": owner,
+             "generation": previous["execution_generation"] + 1},
+            trace_id=str(previous["trace_id"] or run_id), event_type="run.recovered",
+            operation_id=owner, from_status="", to_status="",
+        )
 
     def release_claim(self, run_id: str, owner: str) -> None:
         with sqlite_transaction(self._connect()) as conn:
@@ -530,7 +620,8 @@ class AutomationStore:
         with sqlite_transaction(self._connect()) as conn:
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_expires_at=?
-                   WHERE id=? AND lease_owner=?""",
+                   WHERE id=? AND lease_owner=?
+                     AND julianday(lease_expires_at) > julianday('now')""",
                 (self._lease_expiry(lease_seconds), run_id, owner),
             )
         return cursor.rowcount == 1

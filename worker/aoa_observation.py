@@ -4,7 +4,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
-import os
 import re
 import shutil
 import tempfile
@@ -15,6 +14,7 @@ from pathlib import Path
 from foundation.aoa_display import input_displays, rect
 from foundation.aoa_semantics import IDENTIFIER, validate_condition
 from foundation.processes import run_local_command
+from foundation.runtime_env import env_get
 
 from .aoa_usb import bind_usb, bound_port, validate_binding
 
@@ -27,7 +27,7 @@ def capture_capabilities():
     available = shutil.which("ffmpeg") is not None and importlib.util.find_spec("PIL") is not None
     bindings = {}
     try:
-        raw = os.environ.get("GMS_WORKER_AOA_CAPTURE_BINDINGS", "{}")
+        raw = env_get("GMS_WORKER_AOA_CAPTURE_BINDINGS", "{}")
         configured = json.loads(raw) if len(raw) <= 65536 else {}
         if isinstance(configured, dict):
             for key in configured:
@@ -47,7 +47,7 @@ def capture_capabilities():
 
 def capture_binding(serial, context=None):
     try:
-        raw = os.environ.get("GMS_WORKER_AOA_CAPTURE_BINDINGS", "{}")
+        raw = env_get("GMS_WORKER_AOA_CAPTURE_BINDINGS", "{}")
         if len(raw) > 65536 or not bound_port():
             raise ValueError("missing physical capture identity")
         binding = json.loads(raw).get(f"{serial}@{bound_port()}")

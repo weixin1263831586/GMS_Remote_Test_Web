@@ -6,12 +6,77 @@ from unittest.mock import Mock, patch
 
 from features.cluster import api as cluster_api
 from features.cluster.device_operations.execution import execute_local_operation, request_digest
+from foundation.command_result import CommandResult
 from foundation.error_model import ApiError
+from foundation.remote_execution import load_remote_execution
 
 from .api_hardening_fixture import ClusterApiHardeningFixture
 
 
 class AoaOperationsTests(ClusterApiHardeningFixture, unittest.TestCase):
+    def test_local_action_closes_journal_and_preserves_borrowed_reservation(self):
+        cluster_api.cluster_service.config = replace(
+            cluster_api.cluster_service.config, local_worker_id="worker-246",
+        )
+        self.repo.heartbeat("worker-246", {"devices": [
+            {"serial": "ABC", "state": "available"},
+            {"serial": "DEF", "state": "available", "properties": {"usb": "1-7"}},
+        ]})
+        self.repo.reserve_devices("worker-246", ["worker-246:ABC"], owner_id="admin-id", source_id="reserved")
+        reservation_claim = self.repo.claims.active_claim("worker-246:ABC")
+        result = {"results": [{"success": True}, {"success": True}]}
+
+        def execute(action, devices, options):
+            assert action == "reboot"
+            assert devices == ["worker-246:ABC", "worker-246:DEF"]
+            assert load_remote_execution(options["remote_execution_id"]) is not None
+            return result
+
+        with patch("worker.device_actions.execute_device_action", side_effect=execute):
+            response = self.client.post("/api/cluster/devices/actions", json={
+                "worker_id": "worker-246", "devices": ["ABC", "DEF"], "action": "reboot",
+            })
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["results"] == result["results"]
+        execution = load_remote_execution(body["execution_id"])
+        assert execution is not None and execution.exit_confirmed
+        assert self.repo.claims.active_claim("worker-246:ABC")["id"] == reservation_claim["id"]
+        assert self.repo.claims.active_claim("worker-246:DEF") is None
+        assert self.repo.claims.active_claim("worker-246:@usb:1-7") is None
+
+    def test_local_action_keeps_claim_when_executor_times_out(self):
+        cluster_api.cluster_service.config = replace(
+            cluster_api.cluster_service.config, local_worker_id="worker-246",
+        )
+        with patch("worker.device_actions.execute_device_action", side_effect=TimeoutError("device action timed out")):
+            response = self.client.post("/api/cluster/devices/actions", json={
+                "worker_id": "worker-246", "devices": ["ABC"], "action": "reboot",
+            })
+        assert response.status_code == 504, response.text
+        details = response.json()["details"]
+        assert details["remote_confirmation"] == "unconfirmed"
+        assert load_remote_execution(details["execution_id"]).disconnected
+        assert self.repo.claims.active_claim("worker-246:ABC") is not None
+
+    def test_local_action_preserves_timeout_from_the_worker_command_result(self):
+        cluster_api.cluster_service.config = replace(
+            cluster_api.cluster_service.config, local_worker_id="worker-246",
+        )
+        with patch("worker.device_actions.probe_devices", return_value=[{"serial": "ABC", "state": "available"}]), patch(
+            "worker.device_actions.run_local_command", return_value=CommandResult(code=-1, timed_out=True),
+        ):
+            response = self.client.post("/api/cluster/devices/actions", json={
+                "worker_id": "worker-246", "devices": ["ABC"], "action": "reboot",
+            })
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["results"][0]["remote_exit_confirmed"] is False
+        assert result["retain_device_lock"] is True
+        assert load_remote_execution(result["execution_id"]).disconnected
+        assert self.repo.claims.active_claim("worker-246:ABC") is not None
+
     def test_worker_without_per_command_support_is_rejected(self):
         response = self.client.post("/api/cluster/devices/actions", json={
             "worker_id": "worker-246", "devices": ["ABC"], "action": "aoa_sequence",
@@ -78,7 +143,8 @@ class AoaOperationsTests(ClusterApiHardeningFixture, unittest.TestCase):
 
     def test_create_command_checks_binding_inside_transaction(self):
         payload = {"owner_id": "alice", "request_sha256": request_digest("worker-246", ["ABC"], {}, "alice")}
-        data = {"worker_id": "worker-246", "command_type": "device_action", "operation_id": "same", "payload": payload}
+        data = {"worker_id": "worker-246", "command_type": "device_action", "actor_id": "alice",
+                "operation_id": "same", "payload": payload}
         command = self.repo.create_command(data)
         assert self.repo.create_command(data)["id"] == command["id"]
         with self.assertRaises(ApiError):
@@ -127,7 +193,9 @@ class AoaOperationsTests(ClusterApiHardeningFixture, unittest.TestCase):
 
 def test_local_failed_receipt_keeps_step_and_adb_state():
     repo = Mock()
-    repo.claims.active_claim.return_value = {"id": "lease", "generation": 1}
+    repo.claims.active_claim.return_value = {
+        "id": "lease", "generation": 1, "source_id": "claim",
+    }
     command = {"id": "cmd", "worker_id": "w", "payload": {
         "action": "aoa_sequence", "devices": ["w:ABC"], "claim_source_id": "claim",
         "release_claim_on_terminal": True,
@@ -141,5 +209,7 @@ def test_local_failed_receipt_keeps_step_and_adb_state():
     assert ack["status"] == "failed" and ack["result"]["success"] is False
     assert ack["result"]["failed_index"] == 63
     assert ack["result"]["adb_state"] == "unauthorized"
-    repo.claims.release.assert_called_once_with("claim")
+    repo.claims.release_operation_if_current.assert_called_once_with(
+        "w:ABC", "lease", 1, "claim", status="released",
+    )
     execute.assert_called_once()

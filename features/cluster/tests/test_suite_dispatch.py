@@ -44,6 +44,8 @@ class _ClusterApiTestBase(unittest.TestCase):
         self.previous_service = cluster_api.cluster_service
         cluster_api.cluster_service = ClusterService(self.repo)
         app = FastAPI()
+        from foundation.error_model import register_api_error_handler
+        register_api_error_handler(app)
 
         @app.middleware("http")
         async def admin_identity(request: Request, call_next):
@@ -166,12 +168,14 @@ class SuiteDispatchTests(_ClusterApiTestBase):
         failed = self.repo.create_command({
             "worker_id": "worker-246",
             "command_type": "suite_action",
+            "actor_id": "alice-id",
             "payload": {"action": "download_url", "filename": "android-cts.zip",
                         "owner_id": "alice-id"},
         })
         completed = self.repo.create_command({
             "worker_id": "worker-246",
             "command_type": "suite_action",
+            "actor_id": "alice-id",
             "payload": {"action": "extract", "target_dir_name": "android-cts",
                         "owner_id": "alice-id"},
         })

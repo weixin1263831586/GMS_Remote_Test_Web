@@ -316,25 +316,27 @@ function showRedmineAuthDialog(url, uploadZone, content, progress, progressFill,
                 <button type="button" class="modal-close" aria-label="关闭" data-click="_actCloseRedmineAuthModal">&times;</button>
             </div>
             <div class="modal-body">
-                <p style="margin-bottom: 15px;">请输入 Redmine 账号密码以自动下载附件：</p>
-                <form data-submit="submitRedmineAuth" data-a0="${escapedUrl}" data-prevent autocomplete="off">
-                <div class="modal-form-row">
-                    <label>用户名</label>
+                <p class="tech-intro">请输入 Redmine 账号密码以自动下载附件：</p>
+                <form class="tech-aligned-fields" data-submit="submitRedmineAuth" data-a0="${escapedUrl}" data-prevent autocomplete="off">
+                <div class="modal-form-row tech-field-card tech-structured-row">
+                    <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span>
+                    <label for="redmine-username">用户名</label>
                     <input type="text" id="redmine-username" placeholder="输入 Redmine 用户名" autocomplete="username">
                 </div>
-                <div class="modal-form-row">
-                    <label>密码</label>
+                <div class="modal-form-row tech-field-card tech-structured-row">
+                    <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg></span>
+                    <label for="redmine-password">密码</label>
                     <input type="password" id="redmine-password" placeholder="输入 Redmine 密码" autocomplete="current-password"
                            data-keypress="submitRedmineAuth" data-a0="${escapedUrl}" data-key="Enter" data-prevent>
                 </div>
                 </form>
-                <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-                    <button class="btn-xs" data-click="_actCloseRedmineAuthModal">取消</button>
-                    <button class="btn-xs btn-primary" data-click="submitRedmineAuth" data-a0="${escapedUrl}">确定</button>
-                </div>
-                <p class="report-redmine-credential-note" style="color: var(--text-secondary); margin-top: 15px; text-align: center;">
+                <p class="report-redmine-credential-note modal-hint-text">
                     💾 凭证将被加密存储，下次无需重新输入
                 </p>
+            </div>
+            <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
+                <button class="btn-xs" data-click="_actCloseRedmineAuthModal" data-busy-size="short">取消</button>
+                <button class="btn-xs btn-primary" data-click="submitRedmineAuth" data-a0="${escapedUrl}" data-busy-size="short">确定</button>
             </div>
         </div>
     `;
@@ -353,7 +355,10 @@ function resetReportUploadProgress() {
     const progress = $('report-upload-progress');
     const progressFill = $('report-progress-fill');
 
-    if (progress) progress.style.opacity = '0';
+    if (progress) {
+        progress.style.opacity = '0';
+        progress.setAttribute('aria-hidden', 'true');
+    }
     if (progressFill) progressFill.style.width = '0%';
     if (content) content.style.opacity = '1';
 }
@@ -537,32 +542,12 @@ function ensureReportAnalysisResultStructure() {
     const resultDiv = $('report-analysis-result');
     if (!resultDiv) return null;
 
+    // The Shell owns the canonical result structure, including the shared splitter.
+    // Never regenerate a second set of controls or bypass its lifecycle.
     if (!$('report-summary') || !$('report-details') || !$('report-failures') ||
         !$('report-failure-list') || !$('report-failure-header-actions')) {
-        resultDiv.innerHTML = `
-            <section class="report-result-card report-overview">
-                <div class="report-overview-line">
-                    <div id="report-summary" class="report-summary-grid"></div>
-                    <div class="report-overview-actions" role="group" aria-label="报告操作">
-                        <button class="btn-xs" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#mail"></use></svg></button>
-                        <button class="btn-xs" data-click="resetReportAnalysis" aria-label="清除" title="清除当前报告"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#close"></use></svg></button>
-                    </div>
-                </div>
-                <div id="report-details" class="report-details"></div>
-            </section>
-            <section id="report-failures" class="report-result-card report-failure-workspace" style="display:none">
-                <div class="report-section-head report-failure-heading">
-                    <div id="report-failures-title">失败用例</div>
-                    <div id="report-failure-header-actions" class="report-failure-header-actions" role="group" aria-label="选中失败用例操作"></div>
-                </div>
-                <div class="report-failure-layout">
-                    <div id="report-failure-list" class="report-failure-list"></div>
-                    <section id="report-failure-detail" class="report-failure-detail" hidden>
-                        <div id="report-failure-detail-content"></div>
-                    </section>
-                </div>
-            </section>
-        `;
+        console.error('Report result template is incomplete');
+        return null;
     }
 
     return resultDiv;
@@ -688,9 +673,9 @@ function displayReportAnalysis(data) {
         // Compact stats first, provenance and build metadata second. The
         // underlying fields remain the same as the parsed report contract.
         const stats = document.createElement('div');
-        stats.className = 'report-summary-stats';
+        stats.className = 'report-summary-stats ui-detail-strip-group';
         const context = document.createElement('div');
-        context.className = 'report-summary-context';
+        context.className = 'report-summary-context ui-detail-strip-group';
         const statLabels = new Set(['总用例数：', '通过：', '失败：', '通过率：']);
         const sizingRoles = {
             '总用例数：': 'total', '通过：': 'pass', '失败：': 'fail',
@@ -699,6 +684,9 @@ function displayReportAnalysis(data) {
             'SOC平台：': 'soc-platform'
         };
         [...summaryDiv.children].forEach(field => {
+            field.classList.add('ui-card', 'ui-detail-pair', 'ui-detail-pair--compact');
+            field.querySelector('.summary-label')?.classList.add('ui-meta');
+            field.querySelector('.summary-value')?.classList.add('ui-name');
             const label = field.querySelector('.summary-label')?.textContent?.trim();
             if (sizingRoles[label]) field.classList.add('report-summary-' + sizingRoles[label]);
             if (label === '测试报告：') {
@@ -720,12 +708,12 @@ function displayReportAnalysis(data) {
             ['Redmine', provenance.redmine_issue_id]
         ].filter(([, value]) => value);
         detailsDiv.innerHTML = fields.length ? `
-            <div class="report-provenance">
+            <div class="report-provenance ui-table-actions">
                 ${fields.map(([label, value]) => `<span class="report-provenance-chip" title="${escapeHtml(String(value))}"><b>${escapeHtml(label)}</b> ${escapeHtml(value)}</span>`).join('')}
-                ${provenance.cluster_job_id ? '<button class="btn-xs report-provenance-link" data-provenance-page="cluster">打开集群任务</button>' : ''}
-                ${provenance.automation_run_id ? '<button class="btn-xs report-provenance-link" data-provenance-page="automation">打开 ATS</button>' : ''}
-                ${provenance.gerrit_change_id ? '<button class="btn-xs report-provenance-link" data-provenance-page="gerrit-dashboard">打开 Gerrit</button>' : ''}
-                ${provenance.redmine_issue_id ? '<button class="btn-xs report-provenance-link" data-provenance-page="redmine-agent">打开 Redmine</button>' : ''}
+                ${provenance.cluster_job_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="cluster" data-busy-size="long">打开集群任务</button>' : ''}
+                ${provenance.automation_run_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="automation" data-busy-size="plain">打开 ATS</button>' : ''}
+                ${provenance.gerrit_change_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="gerrit-dashboard" data-busy-size="long">打开 Gerrit</button>' : ''}
+                ${provenance.redmine_issue_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="redmine-agent" data-busy-size="long">打开 Redmine</button>' : ''}
             </div>` : '';
         detailsDiv.querySelectorAll('[data-provenance-page]').forEach(button => {
             button.addEventListener('click', () => window.GmsWorkspace?.navigate(button.dataset.provenancePage));
@@ -1281,7 +1269,7 @@ function renderReportDiagnosis(data) {
                     <div class="dx-section dx-section-large">
                         <div class="dx-section-head">
                             <div class="dx-section-title">套件源码定位</div>
-                            ${suiteArtifact ? `<button class="btn-xxs btn-primary" data-click="openReportDiagnosisSourcePreview">反编译并预览源码</button>` : ''}
+                            ${suiteArtifact ? `<button class="btn-xxs btn-primary" data-click="openReportDiagnosisSourcePreview" data-busy-size="long">反编译并预览源码</button>` : ''}
                         </div>
                         <div class="dx-locator-list">
                             ${renderDxLocatorRow('测试套件', suiteArtifactPath || '未定位')}

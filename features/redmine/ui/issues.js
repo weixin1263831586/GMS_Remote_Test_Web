@@ -225,10 +225,10 @@ function renderIssueCard(item) {
     </details>
 
     <div class="knowledge-actions">
-      <button class="ka-btn primary" data-click="agentReplyDraft" data-a0="${item.issue_id}" data-r1="el" title="复用报告分析风格生成 Redmine 回复草稿、根因和补丁方向">✉️ Redmine回复</button>
-      <button class="ka-btn" data-click="refreshIssueMetadata" data-a0="${item.issue_id}" title="只刷新Redmine历史回复和附件元数据，不下载附件">刷新附件元数据</button>
-      <button class="ka-btn" data-click="toggleIssueWorkbench" data-a0="${item.issue_id}" title="展开相似工单、历史回复和附件解析摘要">🧩 展开依据</button>
-      <button class="ka-btn" data-click="saveIssueToWiki" data-a0="${item.issue_id}" title="把该工单存入 Wiki「Redmine问题沉淀」分类，并建立外链">📥 存为Wiki</button>
+      <button class="ka-btn primary" data-click="agentReplyDraft" data-a0="${item.issue_id}" data-r1="el" title="复用报告分析风格生成 Redmine 回复草稿、根因和补丁方向" data-busy-size="long">✉️ Redmine回复</button>
+      <button class="ka-btn" data-click="refreshIssueMetadata" data-a0="${item.issue_id}" title="只刷新Redmine历史回复和附件元数据，不下载附件" data-busy-size="long">刷新附件元数据</button>
+      <button class="ka-btn" data-click="toggleIssueWorkbench" data-a0="${item.issue_id}" title="展开相似工单、历史回复和附件解析摘要" data-busy-size="icon">🧩 展开依据</button>
+      <button class="ka-btn" data-click="saveIssueToWiki" data-a0="${item.issue_id}" title="把该工单存入 Wiki「Redmine问题沉淀」分类，并建立外链" data-busy-size="long">📥 存为Wiki</button>
       <button class="ka-btn" data-click="navigateFromRedmineIssue" data-a0="reports" data-a1="${item.issue_id}" title="保留工单上下文并打开测试报告">📊 关联报告</button>
       <button class="ka-btn" data-click="navigateFromRedmineIssue" data-a0="automation" data-a1="${item.issue_id}" title="保留工单上下文并打开 GMS ATS">⚙️ 关联 ATS</button>
     </div>
@@ -417,15 +417,15 @@ function renderPagination(total, limit, offset) {
     return `<button class="page-num${active ? ' active' : ''}"${active ? ' disabled' : ''} data-click="loadIssues" data-a0="${p}">${label}</button>`;
   };
 
-  let html = `<button data-click="loadIssues" data-a0="1"${current === 1 ? ' disabled' : ''}>首页</button>`;
-  html += `<button data-click="loadIssues" data-a0="${current-1}"${current === 1 ? ' disabled' : ''}>上一页</button>`;
+  let html = `<button data-click="loadIssues" data-a0="1"${current === 1 ? ' disabled' : ''} data-busy-size="short">首页</button>`;
+  html += `<button data-click="loadIssues" data-a0="${current-1}"${current === 1 ? ' disabled' : ''} data-busy-size="plain">上一页</button>`;
   for (const p of pageWindow()) {
-    if (p === '…') html += `<span class="muted" style="line-height:32px">…</span>`;
+    if (p === '…') html += `<span class="muted">…</span>`;
     else html += numBtn(p, p);
   }
-  html += `<button data-click="loadIssues" data-a0="${current+1}"${current === pages ? ' disabled' : ''}>下一页</button>`;
-  html += `<button data-click="loadIssues" data-a0="${pages}"${current === pages ? ' disabled' : ''}>末页</button>`;
-  html += `<span class="muted" style="line-height:32px">第 ${current}/${pages} 页 (共${total}条)</span>`;
+  html += `<button data-click="loadIssues" data-a0="${current+1}"${current === pages ? ' disabled' : ''} data-busy-size="plain">下一页</button>`;
+  html += `<button data-click="loadIssues" data-a0="${pages}"${current === pages ? ' disabled' : ''} data-busy-size="short">末页</button>`;
+  html += `<span class="muted">第 ${current}/${pages} 页 (共${total}条)</span>`;
   box.innerHTML = html;
 }
 

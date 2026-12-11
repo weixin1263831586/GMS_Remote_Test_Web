@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 from features.auth import browser_session_page, require_elevated_admin
 from features.gerrit.config import (
@@ -40,6 +40,7 @@ from features.users import owner_id_from_request
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.outbound import UnsafeOutboundURL
+from foundation.responses import error_response
 from foundation.timestamps import utc_iso
 
 
@@ -204,7 +205,7 @@ async def create_gerrit_personal_profile(request: Request):
             department_id=department_id,
         )
     except ValueError as exc:
-        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+        return error_response(str(exc), status_code=400)
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to save Gerrit personal profile").to_response()
     _STATS_CACHE.clear()
@@ -228,7 +229,7 @@ async def create_gerrit_department_profile(request: Request):
             owners=raw_owners,
         )
     except ValueError as exc:
-        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+        return error_response(str(exc), status_code=400)
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to save Gerrit department profile").to_response()
     _STATS_CACHE.clear()
@@ -243,7 +244,7 @@ async def add_gerrit_department_owner(profile_id: str, request: Request):
     try:
         dashboard_cfg = assign_owner_to_gerrit_department(manager.get_gerrit_dashboard_config(), profile_id, owner)
     except ValueError as exc:
-        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+        return error_response(str(exc), status_code=400)
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to save Gerrit department owner").to_response()
     _STATS_CACHE.clear()
@@ -259,7 +260,7 @@ async def delete_gerrit_department_owner(profile_id: str, request: Request):
     try:
         dashboard_cfg = remove_owner_from_gerrit_department(manager.get_gerrit_dashboard_config(), profile_id, owner)
     except ValueError as exc:
-        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+        return error_response(str(exc), status_code=400)
     if not manager.save_gerrit_dashboard_config(dashboard_cfg):
         return ApiError.dependency_unavailable("failed to remove Gerrit department owner").to_response()
     _STATS_CACHE.clear()

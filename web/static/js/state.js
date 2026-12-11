@@ -48,7 +48,7 @@ const state = {
     followFilter: true,
     collapsedGroups: new Set(),
     domCache: {},
-    currentLogTab: 'system',
+    currentLogTab: document.getElementById('test-log-workspace')?.dataset.tabStateSelected || 'system',
     pendingDeviceRefresh: null,
     deviceRefreshPromise: null,
     isRefreshingDevices: false,

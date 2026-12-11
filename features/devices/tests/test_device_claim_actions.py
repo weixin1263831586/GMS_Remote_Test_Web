@@ -4,7 +4,6 @@ import asyncio
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
 from starlette.requests import Request
 
 from features.auth import CurrentUser
@@ -93,13 +92,12 @@ def test_config_explorer_allows_owner_but_rejects_other_user():
         owner_response = asyncio.run(config_explorer_api.api_list_packages(
             _request("alice"), device_id=DEVICE_ID, help=False
         ))
-        with pytest.raises(HTTPException) as denied:
-            asyncio.run(config_explorer_api.api_list_packages(
-                _request("bob"), device_id=DEVICE_ID, help=False
-            ))
+        denied_response = asyncio.run(config_explorer_api.api_list_packages(
+            _request("bob"), device_id=DEVICE_ID, help=False
+        ))
 
     assert owner_response.status_code == 200
-    assert denied.value.status_code == 409
+    assert denied_response.status_code == 409
     packages.assert_called_once_with(DEVICE_ID)
 
 

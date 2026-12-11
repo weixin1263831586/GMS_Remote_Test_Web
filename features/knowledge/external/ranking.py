@@ -13,6 +13,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from foundation.timestamps import utc_now
+
 from .base import KnowledgeHit, SourceAnchor
 
 
@@ -183,7 +185,7 @@ def _freshness_boost(last_verified: str, *, now: datetime | None = None) -> floa
         verified = datetime.fromisoformat(str(last_verified)[:10])
     except ValueError:
         return 0.0
-    now = now or datetime.now(timezone.utc)
+    now = now or utc_now()
     if verified.tzinfo is None:
         verified = verified.replace(tzinfo=timezone.utc)
     age_days = max(0, (now - verified).days)

@@ -137,8 +137,8 @@
     }
 
     function schedulePersist() {
-        if (persistTimer) clearTimeout(persistTimer);
-        persistTimer = setTimeout(persist, 120);
+        persistTimer?.();
+        persistTimer = window.GmsResources.timeout(persist, 120);
     }
 
     function update(patch, options = {}) {
@@ -220,7 +220,7 @@
     async function initializeFromServer() {
         let clusterStatus = null;
         if (window.state?.authRequired && !window.state?.authReady) {
-            await new Promise(resolve => window.addEventListener('gms:auth-ready', resolve, {once: true}));
+            await new Promise(resolve => window.GmsResources.listen(window, 'gms:auth-ready', resolve, {once: true}));
         }
         try {
             let payload;
@@ -273,7 +273,7 @@
         return Object.keys(EMBEDDED_FRAMES).find(page => frameForPage(page)?.contentWindow === source) || '';
     }
 
-    window.addEventListener('message', event => {
+    window.GmsResources.listen(window, 'message', event => {
         if (event.origin !== window.location.origin || !event.data || typeof event.data !== 'object') return;
         // Static architecture and the external Assistant boot shell only
         // report layout readiness; do not expose private business context.
@@ -301,7 +301,7 @@
     });
 
     Object.entries(EMBEDDED_FRAMES).forEach(([page, id]) => {
-        window.addEventListener('DOMContentLoaded', () => {
+        window.GmsResources.listen(window, 'DOMContentLoaded', () => {
             document.getElementById(id)?.addEventListener('load', () => {
                 postToFrame(page);
                 postVisibilityToFrame(page);
@@ -327,6 +327,6 @@
     if (window.state?.authReady) {
         initialize().catch(() => {});
     } else {
-        window.addEventListener('gms:auth-ready', () => initialize().catch(() => {}), {once: true});
+        window.GmsResources.listen(window, 'gms:auth-ready', () => initialize().catch(() => {}), {once: true});
     }
 })();

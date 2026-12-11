@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from datetime import time
 from typing import Any
 
 from features.redmine.config import config_manager
 from features.redmine.service import RedmineService
+from foundation.runtime_env import env_get
 from foundation.tasks import WallClockTrigger, run_periodic
 from foundation.timestamps import local_clock, local_zone
 
@@ -29,10 +29,10 @@ def _load_scheduler_config() -> dict[str, Any]:
     """Load scheduler settings from config.json redmine_agent section, with env overrides."""
     cfg = config_manager.load_config().get("redmine_agent", {})
     return {
-        "scan_hour": int(os.getenv("REDMINE_AGENT_SCAN_HOUR", cfg.get("scan_hour", 0))),
-        "scan_minute": int(os.getenv("REDMINE_AGENT_SCAN_MINUTE", cfg.get("scan_minute", 0))),
-        "scan_hours_window": int(os.getenv("REDMINE_AGENT_SCAN_HOURS", cfg.get("scan_hours_window", 24))),
-        "scan_max_issues": int(os.getenv("REDMINE_AGENT_MAX_ISSUES", cfg.get("max_issues_per_run", 50))),
+        "scan_hour": int(env_get("REDMINE_AGENT_SCAN_HOUR", cfg.get("scan_hour", 0))),
+        "scan_minute": int(env_get("REDMINE_AGENT_SCAN_MINUTE", cfg.get("scan_minute", 0))),
+        "scan_hours_window": int(env_get("REDMINE_AGENT_SCAN_HOURS", cfg.get("scan_hours_window", 24))),
+        "scan_max_issues": int(env_get("REDMINE_AGENT_MAX_ISSUES", cfg.get("max_issues_per_run", 50))),
     }
 
 

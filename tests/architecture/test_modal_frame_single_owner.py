@@ -36,17 +36,21 @@ def test_no_second_rectangular_border_over_svg_cut_corners():
     assert "clip-path: polygon(" in scoped
     assert "--tech-corner-cut: 16px;" in scoped
     assert ".modal-content.tech-dialog:has(> .tech-frame)" in scoped
-    assert "border: 0 !important" in scoped
+    assert re.search(r"\.modal-content\.tech-dialog:has\(> \.tech-frame\)\s*\{[^}]*\bborder: 0;", scoped)
     assert ".modal-content.tech-dialog:not(:has(> .tech-frame))" in css
-    assert "border: 1px solid #9867bd !important" in css
+    assert re.search(r"\.modal-content\.tech-dialog:not\(:has\(> \.tech-frame\)\)\s*\{[^}]*\bborder: 1px solid var\(--ui-modal-border\);", css)
+    assert "border: 0 !important" not in css
 
 
 def test_header_svg_owns_its_rail_and_glowing_underline():
     css = CSS.read_text(encoding="utf-8")
     scoped = css.split("Single-line ownership for SVG-framed dialogs:", 1)[1]
     assert ":has(> .tech-header-rule)" in scoped
-    assert "border-bottom: 0 !important" in scoped
-    assert "content: none !important" in scoped
+    assert "border-bottom: 0;" in scoped
+    assert "content: none;" in scoped
+    assert ":not(:has(> .tech-header-rule))::after" in css
+    assert "border-bottom: 0 !important" not in css
+    assert "content: none !important" not in css
     assert ".tech-rule-highlight" in scoped
     js = FRAME_JS.read_text(encoding="utf-8")
     assert "path(svg, 'tech-rule-highlight')" in js

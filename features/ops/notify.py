@@ -30,6 +30,7 @@ from foundation.outbound import (
     open_outbound,
     resolve_outbound_target,
 )
+from foundation.runtime_env import env_get
 from foundation.transport_policy import WEBHOOK_ONESHOT
 
 
@@ -45,8 +46,6 @@ def load_ops_alerts_config() -> dict[str, Any]:
     数值字段转换放在各自 try 块内：单个坏值只回退默认值，不让一处
     配置错误拖垮整个告警通道。
     """
-    import os
-
     from foundation.config import config_manager
 
     raw = config_manager.load_config().get("ops_alerts", {})
@@ -54,7 +53,7 @@ def load_ops_alerts_config() -> dict[str, Any]:
 
     def _env_int(env_key: str, cfg_key: str, default: int, minimum: int) -> int:
         try:
-            return max(minimum, int(os.getenv(env_key, str(cfg.get(cfg_key, default)))))
+            return max(minimum, int(env_get(env_key, str(cfg.get(cfg_key, default)))))
         except (TypeError, ValueError):
             logger.warning(
                 "ops_alerts.%s is not an integer (%r); using default %s",
@@ -64,7 +63,7 @@ def load_ops_alerts_config() -> dict[str, Any]:
 
     def _env_float(env_key: str, cfg_key: str, default: float) -> float:
         try:
-            return max(0.0, float(os.getenv(env_key, str(cfg.get(cfg_key, default)))))
+            return max(0.0, float(env_get(env_key, str(cfg.get(cfg_key, default)))))
         except (TypeError, ValueError):
             logger.warning(
                 "ops_alerts.%s is not a number (%r); using default %s",
@@ -74,16 +73,16 @@ def load_ops_alerts_config() -> dict[str, Any]:
 
     return {
         "enabled": str(
-            os.getenv("GMS_OPS_ALERTS_ENABLED", str(cfg.get("enabled", False)))
+            env_get("GMS_OPS_ALERTS_ENABLED", str(cfg.get("enabled", False)))
         ).lower() not in ("0", "false", "no", "off"),
-        "webhook_url": os.getenv("GMS_OPS_ALERTS_WEBHOOK_URL", str(cfg.get("webhook_url", ""))),
-        "webhook_format": os.getenv(
+        "webhook_url": env_get("GMS_OPS_ALERTS_WEBHOOK_URL", str(cfg.get("webhook_url", ""))),
+        "webhook_format": env_get(
             "GMS_OPS_ALERTS_WEBHOOK_FORMAT", str(cfg.get("webhook_format", "generic"))
         ),
-        "webhook_token_file": os.getenv(
+        "webhook_token_file": env_get(
             "GMS_OPS_ALERTS_TOKEN_FILE", str(cfg.get("webhook_token_file", ""))
         ),
-        "email_to": os.getenv("GMS_OPS_ALERTS_EMAIL_TO", str(cfg.get("email_to", ""))),
+        "email_to": env_get("GMS_OPS_ALERTS_EMAIL_TO", str(cfg.get("email_to", ""))),
         "suppress_minutes": _env_int(
             "GMS_OPS_ALERTS_SUPPRESS_MINUTES", "suppress_minutes", 60, 0
         ),

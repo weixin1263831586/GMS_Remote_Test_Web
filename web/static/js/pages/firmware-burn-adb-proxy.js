@@ -76,7 +76,7 @@ function startAdbProxyDeviceRefresh() {
         } catch (error) {
             if (!signal.aborted) debugLog('[ADB Proxy] automatic source refresh failed:', error.message);
         }
-    }, {interval: DEVICE_ROUTING_REFRESH_INTERVAL_MS});
+    }, {interval: DEVICE_ROUTING_REFRESH_INTERVAL_MS, signal: window.GmsDocumentAbort?.signal});
     ModalManager.onClose('adb-proxy-modal', stopAdbProxyDeviceRefresh);
     return adbProxyDevicePolling;
 }
@@ -299,10 +299,8 @@ function renderAdbProxySourceDevices(selection = null) {
     ));
     devices.forEach(device => {
         const detail = [device.model, device.transport].filter(Boolean).join(' · ');
-        const option = new Option(
-            `${device.serial}${detail ? ` · ${detail}` : ''}`,
-            device.serial
-        );
+        const option = new Option(device.serial, device.serial);
+        if (detail) option.title = `${device.serial} · ${detail}`;
         option.selected = selection?.knownDeviceSerials?.has(device.serial)
             ? selection.selectedDeviceSerials.has(device.serial)
             : true;

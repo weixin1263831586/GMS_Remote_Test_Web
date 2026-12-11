@@ -303,7 +303,7 @@ function saveCategory() {
     categorizedTools[name] = [];
 
     // 更新默认分类配置
-    DEFAULT_CATEGORIES[name] = { icon: icon, color: '#8e8e93' };
+    DEFAULT_CATEGORIES[name] = { icon: icon, color: 'var(--text-muted)' };
 
     saveCategories();
     renderToolsGrid();
@@ -312,7 +312,7 @@ function saveCategory() {
 }
 
 function editCategory(oldName, evt) {
-    const categoryInfo = DEFAULT_CATEGORIES[oldName] || { icon: '📁', color: '#8e8e93' };
+    const categoryInfo = DEFAULT_CATEGORIES[oldName] || { icon: '📁', color: 'var(--text-muted)' };
     const categoryHeader = evt.target.closest('.category-header');
 
     if (!categoryHeader) return;

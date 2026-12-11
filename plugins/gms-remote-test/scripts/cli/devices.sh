@@ -356,45 +356,168 @@ gms-rt-devices-wait() {
     done
 }
 
-gms-rt-devices-reboot() {
-    # The help text promises "DEVICE1 [DEVICE2 ...]" but the old
-    # implementation only consumed $1, silently dropping extra devices.
-    # Collect every argument (also accepts the space-separated single-arg
-    # form for backwards compatibility).
-    local devices
-    devices=$(printf '%s\n' "$*" | tr ' ' '\n' | sed '/^$/d' | paste -sd' ' -)
-    [ -z "$devices" ] && { error "设备ID必填. 用法: gms-rt-devices-reboot DEVICE1 [DEVICE2 ...]"; return 1; }
-    check_jq
-    devices=$(_resolve_devices "$devices")
-    echo "🔄 重启设备..."
-
-    local data=$(build_devices_json_data "$devices")
-
-    local response=$(api_call "/devices/reboot" "POST" "$data")
-    if echo "$response" | jq -e '.success' > /dev/null; then
-        local success=$(echo "$response" | jq -r '.data.summary.success // 0')
-        local failed=$(echo "$response" | jq -r '.data.summary.failed // 0')
-
-        # Request-level success:true does not mean every device
-        # succeeded.  Map partial/full failure to a non-zero exit so
-        # agents can tell them apart.
-        if [ "$failed" -gt 0 ] 2>/dev/null; then
-            error "设备重启部分失败: 成功 $success 台, 失败 $failed 台"
-            echo "$response" | jq -r '.data.results[]? | select(.success != true) | "❌ \(.device): \(.error // .status // "失败")"' 2>/dev/null
-            [ "$success" -gt 0 ] 2>/dev/null && return "$GMS_RT_EXIT_PARTIAL"
-            return "$GMS_RT_EXIT_OPERATION"
-        fi
-        success "设备重启成功"
-
-        echo "📊 操作统计: 成功 $success 台, 失败 $failed 台"
-        echo ""
-
-        echo "$response" | jq -r '.data.results[]? | "📱 \(.device): 重启完成 (耗时: \(.wait_time // "N/A")秒)"' 2>/dev/null || echo "$response" | jq '.'
-    else
-        error "设备重启失败"
-        echo "$response" | jq '.'
+# Typed device operations share claim-protected Controller and Worker APIs.
+_gms_rt_typed_device_action() {
+    local action="$1" endpoint="$2"
+    shift 2
+    local mode=system worker="" response data serial resolved target rc succeeded failed requested
+    local -a devices=() parts=()
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --mode)
+                [ "$action" = reboot ] && [ "$#" -ge 2 ] || return "$GMS_RT_EXIT_USAGE"
+                mode="$2"; shift ;;
+            --mode=*)
+                [ "$action" = reboot ] || return "$GMS_RT_EXIT_USAGE"
+                mode="${1#*=}" ;;
+            --worker)
+                [ "$#" -ge 2 ] && [ -n "$2" ] || return "$GMS_RT_EXIT_USAGE"
+                worker="$2"; shift ;;
+            --worker=*) worker="${1#*=}"; [ -n "$worker" ] || return "$GMS_RT_EXIT_USAGE" ;;
+            -*) error "Unexpected argument: $1"; return "$GMS_RT_EXIT_USAGE" ;;
+            *)
+                if [[ "$1" == \[* ]]; then
+                    resolved=$(printf '%s\n' "$1" | jq -ce 'select(type == "array" and length > 0 and all(.[]; type == "string" and test("^[a-zA-Z0-9][a-zA-Z0-9._:-]*$"))) ') || return "$GMS_RT_EXIT_USAGE"
+                    mapfile -t parts < <(printf '%s\n' "$resolved" | jq -r '.[]')
+                else
+                    read -r -a parts <<< "$1"
+                fi
+                for serial in "${parts[@]}"; do
+                    if ! [[ "$serial" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$ ]]; then
+                        error "Invalid device serial: $serial"; return "$GMS_RT_EXIT_USAGE"
+                    fi
+                    devices+=("$serial")
+                done ;;
+        esac
+        shift
+    done
+    case "$mode" in
+        system) ;;
+        bootloader|recovery|fastbootd) action="reboot_$mode" ;;
+        *) error "Invalid reboot mode: $mode"; return "$GMS_RT_EXIT_USAGE" ;;
+    esac
+    [ "${#devices[@]}" -gt 0 ] || { error "Explicit device serials required"; return "$GMS_RT_EXIT_USAGE"; }
+    # Keep exact serials on explicitly selected Workers; use the existing
+    # Controller inventory resolver for legacy local input and unique prefixes.
+    if [ "$mode" = system ] && [ -z "$worker" ]; then
+        resolved=$(_resolve_devices "${devices[*]}") || return "$GMS_RT_EXIT_OPERATION"
+        read -r -a devices <<< "$resolved"
+        [ "${#devices[@]}" -gt 0 ] || return "$GMS_RT_EXIT_USAGE"
+        for serial in "${devices[@]}"; do
+            [[ "$serial" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$ ]] || return "$GMS_RT_EXIT_USAGE"
+        done
+    fi
+    if [ "$mode" != system ] && [ -z "$worker" ]; then
+        for serial in "${devices[@]}"; do
+            resolved=$(gms-rt-cluster-resolve --device "$serial") || return $?
+            target=$(printf '%s\n' "$resolved" | jq -er '.worker_id | select(type == "string" and length > 0)') || return "$GMS_RT_EXIT_CONFLICT"
+            if [ -n "$worker" ] && [ "$worker" != "$target" ]; then
+                error "Devices span multiple Workers; invoke separately per Worker"
+                return "$GMS_RT_EXIT_CONFLICT"
+            fi
+            worker="$target"
+        done
+    fi
+    data=$(printf '%s\n' "${devices[@]}" | jq -Rn '[inputs] | reduce .[] as $serial ([]; if index($serial) == null then . + [$serial] else . end) | {devices: .}') || return "$GMS_RT_EXIT_OPERATION"
+    if [ -n "$worker" ]; then
+        endpoint="/cluster/devices/actions"
+        data=$(printf '%s\n' "$data" | jq -c --arg worker "$worker" --arg action "$action" '. + {worker_id: $worker, action: $action}') || return "$GMS_RT_EXIT_OPERATION"
+    fi
+    response=$(api_call "$endpoint" POST "$data") || {
+        rc=$?
+        [ -z "$response" ] || printf '%s\n' "$response"
+        return "$rc"
+    }
+    printf '%s\n' "$response" | jq '.' || return "$GMS_RT_EXIT_OPERATION"
+    if printf '%s\n' "$response" | jq -e '.accepted == true' >/dev/null; then
+        diagnostic "Worker accepted the action; query gms-rt-cluster-command-status with command_id."
+        return "$GMS_RT_EXIT_CONFLICT"
+    fi
+    requested=$(printf '%s\n' "$data" | jq '.devices | length')
+    printf '%s\n' "$response" | jq -e --argjson requested "$requested" '
+        .success == true and ((.data // .) as $r |
+        $r.summary.total == $requested and ($r.results | type == "array" and length == $requested)
+        and ($r.summary.success + $r.summary.failed == $requested))
+    ' >/dev/null || return "$GMS_RT_EXIT_OPERATION"
+    succeeded=$(printf '%s\n' "$response" | jq -r '(.data // .).summary.success')
+    failed=$(printf '%s\n' "$response" | jq -r '(.data // .).summary.failed')
+    if [ "$failed" -gt 0 ]; then
+        [ "$succeeded" -gt 0 ] && return "$GMS_RT_EXIT_PARTIAL"
         return "$GMS_RT_EXIT_OPERATION"
     fi
+    printf '%s\n' "$response" | jq -e '(.data // .).results | all(.success == true)' >/dev/null || return "$GMS_RT_EXIT_OPERATION"
+}
+
+gms-rt-devices-reboot() {
+    _gms_rt_typed_device_action reboot /devices/reboot "$@"
+}
+
+gms-rt-devices-wake() {
+    _gms_rt_typed_device_action wake_screen /devices/wake-screen "$@"
+}
+
+# Factory reset is irreversible; use only the guarded Controller APIs.
+gms-rt-devices-factory-reset() {
+    local worker="" device response data endpoint answer rc
+    local -a devices=()
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --worker)
+                shift
+                [ "$#" -gt 0 ] && [ -n "$1" ] || { error "--worker requires a Worker ID"; return "$GMS_RT_EXIT_USAGE"; }
+                worker="$1" ;;
+            --worker=*) worker="${1#*=}"; [ -n "$worker" ] || return "$GMS_RT_EXIT_USAGE" ;;
+            -*)
+                error "Unexpected argument: $1"; return "$GMS_RT_EXIT_USAGE" ;;
+            *)
+                # Require explicit serials; do not expand prefixes or wildcards.
+                if ! [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$ ]]; then
+                    error "Invalid device serial: $1"; return "$GMS_RT_EXIT_USAGE"
+                fi
+                devices+=("$1") ;;
+        esac
+        shift
+    done
+    [ "${#devices[@]}" -gt 0 ] || { error "At least one explicit device serial is required"; return "$GMS_RT_EXIT_USAGE"; }
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
+    data=$(printf '%s\n' "${devices[@]}" | jq -Rn '[inputs] | unique | {devices: .}') || return "$GMS_RT_EXIT_OPERATION"
+    endpoint="/devices/factory-reset"
+    if [ -n "$worker" ]; then
+        endpoint="/cluster/devices/actions"
+        data=$(printf '%s\n' "$data" | jq -c --arg worker "$worker" '. + {worker_id: $worker, action: "factory_reset"}') || return "$GMS_RT_EXIT_OPERATION"
+    fi
+    warning "恢复出厂将永久清除设备用户数据: ${devices[*]} (Worker: ${worker:-Controller})" >&2
+    if [ "$GMS_RT_ASSUME_YES" != "1" ]; then
+        if [ "$GMS_RT_NON_INTERACTIVE" = "1" ] || [ ! -t 0 ]; then
+            error "Factory reset requires explicit --yes authorization"
+            return "$GMS_RT_EXIT_USAGE"
+        fi
+        printf 'Type RESET to confirm: ' >&2
+        read -r answer || return "$GMS_RT_EXIT_USAGE"
+        [ "$answer" = "RESET" ] || { error "Factory reset cancelled"; return "$GMS_RT_EXIT_USAGE"; }
+    fi
+    # The synchronous Controller reset can take several minutes.
+    # Never automatically repeat an ambiguous destructive request on timeout.
+    response=$(CURL_TIMEOUT=1800 api_call "$endpoint" POST "$data") || {
+        rc=$?
+        [ -z "$response" ] || printf '%s\n' "$response"
+        diagnostic "恢复出厂结果未确认，请检查设备状态及任务记录，不要直接重试。"
+        return "$rc"
+    }
+    printf '%s\n' "$response" | jq '.' || return "$GMS_RT_EXIT_OPERATION"
+    if printf '%s\n' "$response" | jq -e '.accepted == true' >/dev/null 2>&1; then
+        diagnostic "Worker 已接受请求，但尚未确认完成；请通过 command_id 查询结果。"
+        return "$GMS_RT_EXIT_CONFLICT"
+    fi
+    printf '%s\n' "$response" | jq -e --argjson requested "$(printf '%s\n' "$data" | jq '.devices | length')" '
+        .success == true and
+        ((.data // .) as $result |
+         $result.summary.total == $requested and
+         $result.summary.success == $requested and
+         $result.summary.failed == 0 and
+         ($result.results | type == "array" and length == $requested and all(.success == true)))
+    ' >/dev/null || return "$GMS_RT_EXIT_OPERATION"
 }
 
 gms-rt-devices-remount() {
@@ -1158,4 +1281,43 @@ gms-rt-devices-wifi() {
         error "WiFi连接失败"
         echo "$response" | jq '.'
     fi
+}
+
+# AOA follows the same server-side Profile ownership and target mapping as Web.
+gms-rt-aoa-profiles() {
+    [ "$#" -eq 0 ] || return "$GMS_RT_EXIT_USAGE"
+    api_call "/devices/aoa/profiles"
+}
+gms-rt-aoa-profile-show() {
+    [ "$#" -eq 1 ] && [ -n "$1" ] || return "$GMS_RT_EXIT_USAGE"
+    api_call "/devices/aoa/profiles/$(_urlencode "$1")"
+}
+gms-rt-aoa-certifications() {
+    [ "$#" -eq 0 ] || return "$GMS_RT_EXIT_USAGE"
+    api_call "/devices/aoa/certifications"
+}
+_gms_rt_aoa_submit() {
+    local endpoint="$1"; shift
+    local worker="$1" device="$2" profile="${3:-}" payload response rc
+    [[ "$device" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$ ]] && [ -n "$worker" ] || return "$GMS_RT_EXIT_USAGE"
+    [ "$GMS_RT_ASSUME_YES" = 1 ] || { error "AOA device actions require explicit --yes confirmation"; return "$GMS_RT_EXIT_USAGE"; }
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
+    payload=$(jq -cn --arg worker "$worker" --arg device "$device" --arg profile "$profile"         '{worker_id:$worker,device:$device} + (if $profile != "" then {profile_id:$profile} else {} end)') || return "$GMS_RT_EXIT_OPERATION"
+    response=$(api_call "$endpoint" POST "$payload") || {
+        rc=$?; printf '%s\n' "$response"; return "$rc"
+    }
+    printf '%s\n' "$response"
+    if printf '%s\n' "$response" | jq -e '.accepted == true' >/dev/null; then
+        diagnostic "AOA action accepted; follow the command_id with gms-rt-cluster-command-status."
+        return "$GMS_RT_EXIT_CONFLICT"
+    fi
+    printf '%s\n' "$response" | jq -e '.success == true and ((.data // .) | (.summary.failed // 0) == 0 and ((.results // []) | all(.success == true)))' >/dev/null || return "$GMS_RT_EXIT_OPERATION"
+}
+gms-rt-aoa-probe() {
+    [ "$#" -eq 2 ] || return "$GMS_RT_EXIT_USAGE"
+    _gms_rt_aoa_submit /devices/aoa/probe "$@"
+}
+gms-rt-aoa-recover() {
+    [ "$#" -eq 3 ] && [ -n "$3" ] || return "$GMS_RT_EXIT_USAGE"
+    _gms_rt_aoa_submit /devices/aoa/recover "$@"
 }

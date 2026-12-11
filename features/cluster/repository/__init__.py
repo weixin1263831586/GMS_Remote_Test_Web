@@ -13,10 +13,17 @@ from typing_extensions import Unpack
 from foundation.cluster_port import ACTIVE_JOB_STATUSES, TransferUpdate
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
+from foundation.task_mirror import (
+    ensure_task_outbox,
+    flush_task_outbox,
+    register_task_outbox_path,
+    stage_task_mirror,
+)
 from foundation.timestamps import utc_iso as utc_now
 
 from ..admission import worker_admission_state
 from ..config import normalize_max_jobs
+from ..device_operations.execution import release_current_operation_claim
 from ..jobs.requests import ClusterJobRequestRepositoryMixin
 from . import schema
 from .claims import ClusterClaimRepositoryMixin
@@ -25,6 +32,9 @@ from .inventory import ClusterInventoryRepositoryMixin
 from .observability import ClusterObservabilityRepositoryMixin
 from .reconciliation import ClusterReconciliationRepositoryMixin
 from .reservations import ClusterReservationRepositoryMixin
+
+
+register_task_outbox_path("cluster/cluster.sqlite3")
 
 
 class ClusterRepository(
@@ -95,6 +105,11 @@ class ClusterRepository(
             schema.migrate_device_lease_unique_constraint(conn)
             schema.migrate_recovery_observability(conn)
             schema.create_indexes(conn)
+            ensure_task_outbox(conn)
+
+    def flush_task_status_events(self) -> int:
+        """Deliver committed job events via the shared durable projection journal."""
+        return flush_task_outbox(self.db_path)
 
     @staticmethod
     def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -160,6 +175,10 @@ class ClusterRepository(
         devices = self._claim_devices(worker_id, data.get("devices", []))
         if not (owner_id := str(data.get("owner_id") or "").strip()):
             raise ValueError("authenticated owner_id is required")
+        # The acting principal is recorded at creation, never inferred later
+        # from the owner or from the Worker that happens to run the job.
+        if not str(data.get("actor_id") or "").strip():
+            raise ValueError("authenticated actor_id is required")
         owner_username = str(data.get("owner_username") or "").strip()
         reservation_id = str(data.get("device_reservation_id") or "")
         job_source = f"job:{job_id}"
@@ -225,6 +244,7 @@ class ClusterRepository(
                 {**data, "_job_id": job_id, "_claim_records": claim_records}
             )
         except Exception:
+            release_claim = True
             if transferred:
                 restored = self.claims.transfer(
                     job_source,
@@ -234,10 +254,24 @@ class ClusterRepository(
                     owner_id=owner_id,
                     device_keys=device_keys,
                 )
-                if restored <= 0:
-                    self.claims.release(job_source, status="failed")
-            else:
-                self.claims.release(job_source, status="failed")
+                release_claim = restored <= 0
+            if release_claim:
+                release_current_operation_claim(
+                    self,
+                    {
+                        "claim_source_id": job_source,
+                        "lease_tokens": [
+                            {
+                                "lease_id": item.get("id"),
+                                "device_id": item.get("device_key"),
+                                "generation": item.get("generation"),
+                            }
+                            for item in claim_records
+                            if isinstance(item, dict)
+                        ],
+                    },
+                    status="failed",
+                )
             raise
 
     @staticmethod
@@ -356,8 +390,9 @@ class ClusterRepository(
             or data.get("automation_run_id")
             or f"trace-{uuid.uuid4().hex}"
         )
+        actor_id = str(data.get("actor_id") or "").strip()
         request_data = {
-            **{key: value for key, value in data.items() if not key.startswith("_")},
+            **{key: value for key, value in data.items() if not key.startswith("_") and key != "actor_id"},
             "trace_id": trace_id,
         }
         claim_records = {
@@ -416,12 +451,12 @@ class ClusterRepository(
                 if normalized_requested != reserved_ids:
                     raise ValueError("test devices do not match the active reservation")
             conn.execute("""INSERT INTO cluster_jobs
-                (id,owner_id,source_type,requested_worker_id,assigned_worker_id,
+                (id,owner_id,actor_id,source_type,requested_worker_id,assigned_worker_id,
                  suite_key,suite_path,request_json,status,priority,current_attempt_id,
                  trace_id,state_version,last_transition_at,created_at,queued_at,
                  started_at,finished_at,updated_at,error)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,'','',?,'')""",
-                (job_id, data.get("owner_id", ""), data.get("source_type", "manual"),
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,'','',?,'')""",
+                (job_id, data["owner_id"], actor_id, data.get("source_type", "manual"),
                  worker_id, worker_id, data.get("suite_key", ""), data.get("suite_path", ""),
                  json.dumps(request_data, separators=(",", ":")), "assigned",
                  data.get("priority", 100), attempt_id, trace_id, now, now, now, now))
@@ -501,6 +536,8 @@ class ClusterRepository(
                     "automation_run_id": data.get("automation_run_id", ""),
                 },
             )
+            stage_task_mirror(conn, "cluster_job", job_id, owner_id=data["owner_id"],
+                              actor_id=actor_id, status="assigned")
         job = self.get_job(job_id) or {}
         job["lease_ids"] = lease_ids
         return job
@@ -572,9 +609,30 @@ class ClusterRepository(
             if (job := self.get_job(row["id"])) and job["status"] in ACTIVE_JOB_STATUSES
         ]
 
-    def add_events(self, job_id: str, attempt_id: str, events: list[dict[str, Any]]) -> int:
+    def add_events(
+        self, job_id: str, attempt_id: str, events: list[dict[str, Any]], *,
+        expected_generation: int | None = None, worker_id: str = "",
+    ) -> int:
+        """Append job logs. A presented generation must still own this attempt."""
         inserted = 0
-        with self.connect() as conn:
+        with self._lock, self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if expected_generation is not None:
+                if not worker_id or not self._connection_generation_matches(
+                    conn, worker_id, expected_generation,
+                ):
+                    return 0
+                job = conn.execute(
+                    """SELECT current_attempt_id, assigned_worker_id
+                       FROM cluster_jobs WHERE id=?""",
+                    (job_id,),
+                ).fetchone()
+                if (
+                    job is None
+                    or str(job["current_attempt_id"] or "") != str(attempt_id)
+                    or str(job["assigned_worker_id"] or "") != worker_id
+                ):
+                    return 0
             for event in events:
                 cursor = conn.execute("""INSERT OR IGNORE INTO cluster_job_events
                     (job_id,attempt_id,sequence,event_type,source,level,message,payload_json,created_at)
@@ -617,9 +675,30 @@ class ClusterRepository(
             ).fetchall()
         return count, [dict(row) for row in rows]
 
-    def record_artifact(self, data: dict[str, Any]) -> dict[str, Any]:
+    def record_artifact(
+        self, data: dict[str, Any], *, expected_generation: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Store an artifact. A presented generation must still own this attempt."""
         artifact_id = f"artifact-{uuid.uuid4().hex}"
-        with self.connect() as conn:
+        with self._lock, self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if expected_generation is not None:
+                worker_id = str(data.get("worker_id") or "")
+                if not worker_id or not self._connection_generation_matches(
+                    conn, worker_id, expected_generation,
+                ):
+                    return None
+                job = conn.execute(
+                    """SELECT current_attempt_id, assigned_worker_id
+                       FROM cluster_jobs WHERE id=?""",
+                    (data["job_id"],),
+                ).fetchone()
+                if (
+                    job is None
+                    or str(job["current_attempt_id"] or "") != str(data["attempt_id"])
+                    or str(job["assigned_worker_id"] or "") != worker_id
+                ):
+                    return None
             conn.execute("""INSERT INTO cluster_job_artifacts
                 (id,job_id,attempt_id,worker_id,filename,relative_path,artifact_type,
                  size_bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -630,9 +709,11 @@ class ClusterRepository(
                     data["attempt_id"], data["worker_id"], data["filename"],
                     data["relative_path"], data.get("artifact_type", "file"),
                     data["size_bytes"], data["sha256"], utc_now()))
-            row = conn.execute("SELECT * FROM cluster_job_artifacts WHERE attempt_id=? AND filename=?",
-                               (data["attempt_id"], data["filename"])).fetchone()
-        return dict(row)
+            row = conn.execute(
+                "SELECT * FROM cluster_job_artifacts WHERE attempt_id=? AND filename=?",
+                (data["attempt_id"], data["filename"]),
+            ).fetchone()
+        return dict(row) if row else None
 
     def recent_job_progress(self, job_id: str, attempt_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -694,6 +775,9 @@ class ClusterRepository(
     def update_transfer(
         self,
         transfer_id: str,
+        *,
+        expected_generation: int | None = None,
+        worker_id: str = "",
         **values: Unpack[TransferUpdate],
     ) -> dict[str, Any] | None:
         allowed = {
@@ -710,9 +794,29 @@ class ClusterRepository(
         fields = [(key, value) for key, value in values.items() if key in allowed]
         if fields:
             assignments = ",".join(f"{key}=?" for key, _ in fields)
-            with self.connect() as conn:
-                conn.execute(
-                    f"UPDATE cluster_transfers SET {assignments},updated_at=? WHERE id=?",
-                    [value for _, value in fields] + [utc_now(), transfer_id],
-                )
+            parameters = [value for _, value in fields] + [utc_now(), transfer_id]
+            if expected_generation is None:
+                with self.connect() as conn:
+                    conn.execute(
+                        f"UPDATE cluster_transfers SET {assignments},updated_at=? WHERE id=?",
+                        parameters,
+                    )
+            else:
+                with self._lock, self.connect() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    owner = conn.execute(
+                        "SELECT worker_id FROM cluster_transfers WHERE id=?",
+                        (transfer_id,),
+                    ).fetchone()
+                    if (
+                        owner is not None
+                        and str(owner["worker_id"] or "") == worker_id
+                        and self._connection_generation_matches(
+                            conn, worker_id, expected_generation,
+                        )
+                    ):
+                        conn.execute(
+                            f"UPDATE cluster_transfers SET {assignments},updated_at=? WHERE id=?",
+                            parameters,
+                        )
         return self.get_transfer(transfer_id)

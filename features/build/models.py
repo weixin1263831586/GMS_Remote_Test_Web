@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
 
 
 JOB_QUEUED = "queued"
@@ -15,6 +15,7 @@ JOB_CANCELLED = "cancelled"
 
 BUILD_JOB = register_task_kind(TaskKindContract(
     kind="build_job",
+    scope=TaskScope.ACCOUNT,
     transitions={
         JOB_QUEUED: {JOB_RUNNING, JOB_CANCELLED},
         JOB_RUNNING: {JOB_COMPLETED, JOB_FAILED, JOB_CANCELLED},
@@ -42,6 +43,7 @@ class BuildJobCreateRequest(BaseModel):
     source_type: str = "manual"
     source_key: str = ""
     owner: str = ""
+    actor_id: str = ""
     automation_run_id: str = ""
 
 

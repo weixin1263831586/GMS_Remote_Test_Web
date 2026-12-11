@@ -140,6 +140,52 @@ class DailyBriefRepositoryTests(unittest.TestCase):
         self.assertIsNotNone(found)
         self.assertEqual(found.run_id, "db_web_only")
 
+    def test_v6_migration_adds_actor_column_to_legacy_library(self):
+        """停留在 user_version=5 的库没有 actor_id：重开必须补列，历史 run 仍可读取。
+
+        旧版 user_version=5 的库会走版本号快路径跳过全部 DDL，而 RUN_COLUMNS
+        已包含 actor_id，读取历史分析列表会以 IndexError 变成 500，因此
+        本次表结构变更必须同步 +1 版本号。
+        """
+        legacy = Path(self._tmp.name) / "legacy_v5"
+        legacy.mkdir()
+        conn = sqlite3.connect(self.repo.db_path)
+        try:
+            ddl = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE name='redmine_daily_brief_runs'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        # 旧版（user_version=5）runs 表相比当前结构缺少 actor_id 列。
+        v5_ddl = ddl.replace("actor_id TEXT NOT NULL DEFAULT '',", "")
+        conn = sqlite3.connect(legacy / "daily_brief.sqlite3")
+        try:
+            conn.execute(v5_ddl)
+            conn.execute(
+                "INSERT INTO redmine_daily_brief_runs "
+                "(run_id, owner_id, brief_date, mode, status) VALUES (?,?,?,?,?)",
+                ("db_legacy_issue", "u1", "2026-09-18", "issue:665582:summary", "failed"),
+            )
+            conn.execute("PRAGMA user_version = 5")
+            conn.commit()
+        finally:
+            conn.close()
+
+        migrated = DailyBriefRepository(legacy)
+        runs = migrated.latest_issue_runs("u1")
+        self.assertEqual([run.run_id for run in runs], ["db_legacy_issue"])
+        self.assertEqual(runs[0].actor_id, "")
+        conn = sqlite3.connect(migrated.db_path)
+        try:
+            columns = {row[1] for row in conn.execute(
+                "PRAGMA table_info(redmine_daily_brief_runs)"
+            )}
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertIn("actor_id", columns)
+        self.assertEqual(version, DailyBriefRepository._SCHEMA_VERSION)
+
     def test_latest_active_issue_run_excludes_batch_and_terminal_runs(self):
         batch = make_run(mode="manual", status="analyzing", started_at="2026-09-13T09:00:00")
         completed = make_run(mode="issue:100", status="completed", started_at="2026-09-13T10:00:00")

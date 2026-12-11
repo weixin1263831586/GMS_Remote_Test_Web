@@ -10,10 +10,15 @@ import time
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from features.auth import require_elevated_admin_when_auth_required
-from foundation.command_result import CommandResult
+from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.config_paths import default_suites_path
 from foundation.error_model import ApiError, record_internal_error
 from foundation.fastboot_workflow import FastbootPreparer
+from foundation.remote_execution import (
+    begin_remote_execution,
+    observe_remote_execution,
+    public_remote_execution,
+)
 from foundation.responses import error_response, success_response
 from foundation.security import sanitize_device_ids
 from foundation.ssh_connection import open_sftp_channel
@@ -100,6 +105,8 @@ async def _manage_bootloader_lock(
     devices: list[str],
     action: str,
     client_id: str = "",
+    *,
+    request: Request | None = None,
 ):
     try:
         if not devices:
@@ -124,12 +131,24 @@ async def _manage_bootloader_lock(
                     f"Invalid device ID format: {device_id}", status_code=400
                 )
 
+        tokens = list(getattr(request.state, "device_lease_tokens", None) or []) if request else []
+        source_id = str(getattr(request.state, "device_claim_source_id", "") or "") if request else ""
         config = runtime.config_manager.load_config()
         # 整个 SSH 块（SFTP 上传 + 脚本执行 + 60s 轮询）都是阻塞
         # 调用，必须整体放进线程池执行，不能在 async 路由里直接跑。
-        return await asyncio.to_thread(
-            _run_bootloader_lock_block, config, devices, action,
+        result_holder: dict = {}
+        response = await asyncio.to_thread(
+            _run_bootloader_lock_block,
+            config,
+            devices,
+            action,
+            tokens,
+            source_id,
+            result_holder,
         )
+        if request is not None and result_holder.get("retain_lock"):
+            request.state.retain_device_lock = True
+        return response
     except HTTPException:
         raise
     except Exception:
@@ -143,6 +162,9 @@ def _run_bootloader_lock_block(
     config: dict,
     devices: list[str],
     action: str,
+    tokens: list[dict] | None = None,
+    source_id: str = "",
+    result_holder: dict | None = None,
 ):
     """Synchronous body of the bootloader lock/unlock flow (thread offload)."""
     with runtime.ssh_manager.connection(config) as ssh:
@@ -193,11 +215,28 @@ def _run_bootloader_lock_block(
                 # 后因脚本 `set -e` 退出且缺少失败记录被误报成功。
                 preparer.apply_oem_action(prepared, action)
 
+                lock_exec = begin_remote_execution(
+                    f"bootloader_{action}",
+                    claim_id=str((tokens or [{}])[0].get("lease_id") or ""),
+                    claim_generation=(tokens or [{}])[0].get("generation"),
+                    task_id=source_id,
+                    task_generation=None,
+                    source_id=source_id,
+                )
                 cmd = shlex.join(["bash", remote_script, device_id, "-"])
                 result = runtime.ssh_manager.execute_command(ssh, cmd)
+                lock_exec = observe_remote_execution(lock_exec, result)
                 code = result.code
                 output, error = result.stdout, result.stderr
-                if code == 0:
+                remote_fields: dict[str, object] = public_remote_execution(lock_exec)
+                retain_lock = remote_work_unconfirmed(result)
+                if retain_lock and result_holder is not None:
+                    result_holder["retain_lock"] = True
+                if retain_lock:
+                    error = (
+                        f"{error}\n" if error else ""
+                    ) + "bootloader 脚本远端退出未确认，设备锁已隔离"
+                elif code == 0:
                     start_time = time.time()
                     adb_ready = False
                     while time.time() - start_time < 60:
@@ -216,20 +255,41 @@ def _run_bootloader_lock_block(
                 else:
                     # 脚本失败后设备可能停在 fastboot/fastbootd，尽力把它
                     # 重启回系统，避免界面显示"无法开机"。
-                    runtime.ssh_manager.execute_command(
+                    recovery = begin_remote_execution(
+                        "bootloader_fastboot_reboot",
+                        claim_id=str((tokens or [{}])[0].get("lease_id") or ""),
+                        claim_generation=(tokens or [{}])[0].get("generation"),
+                        task_id=source_id,
+                        task_generation=None,
+                        source_id=source_id,
+                    )
+                    reboot = runtime.ssh_manager.execute_command(
                         ssh, f"fastboot -s {device_id} reboot",
                     )
+                    recovery = observe_remote_execution(recovery, reboot)
+                    remote_fields = public_remote_execution(recovery)
+                    if remote_work_unconfirmed(reboot):
+                        retain_lock = True
+                        if result_holder is not None:
+                            result_holder["retain_lock"] = True
+                        error = (
+                            f"{error}\n" if error else ""
+                        ) + "fastboot reboot 退出未确认，设备状态需要人工核对"
                 time.sleep(2)
                 result_output = "\n".join(
                     part.strip() for part in (output, error) if part and part.strip()
                 )
                 results.append({
                     "device": device_id,
-                    "success": code == 0,
+                    "success": code == 0 and not retain_lock,
                     "output": result_output[-500:],
-                    **({"error": result_output[-500:]} if code != 0 else {}),
+                    **({"error": result_output[-500:]} if (code != 0 or retain_lock) else {}),
+                    **({"retain_lock": True} if retain_lock else {}),
+                    **remote_fields,
                 })
             except Exception as exc:
+                if result_holder is not None and isinstance(exc, TimeoutError):
+                    result_holder["retain_lock"] = True
                 results.append({
                     "device": device_id, "success": False, "error": str(exc),
                 })
@@ -261,6 +321,7 @@ async def lock_bootloader(
         _resolve_device_lock_devices(req),
         "lock",
         device_fencing_owner_id(request),
+        request=request,
     )
 
 
@@ -279,6 +340,7 @@ async def unlock_bootloader(
         _resolve_device_lock_devices(req),
         "unlock",
         device_fencing_owner_id(request),
+        request=request,
     )
 
 

@@ -10,6 +10,17 @@ from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
 
 
+def _presented_token_matches(stored: str, presented: str | None) -> bool:
+    """A deployment write accepts only the execution token stored on the row.
+
+    An empty stored token is not authority. Omitting a token cannot renew or
+    finish a queued or running row.
+    """
+    if not stored:
+        return False
+    return presented == stored
+
+
 class DeploymentStore:
     def __init__(self, root: Path):
         self.root = root
@@ -98,12 +109,15 @@ class DeploymentStore:
                              (json.loads(row["payload"])["expires_at"], request_id, owner_id))
 
     def begin_execution(self, request_id, execution_token=""):
+        token = str(execution_token or "").strip()
+        if not token:
+            raise ApiError.conflict("部署执行必须携带执行令牌")
         expired = False
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = conn.execute("UPDATE deployments SET status='running',expires_at=?,execution_token=? "
                                    "WHERE id=? AND status='queued' AND expires_at>?",
-                                   (time.time() + 120, execution_token, request_id, time.time())).rowcount
+                                   (time.time() + 120, token, request_id, time.time())).rowcount
             if changed != 1:
                 row = conn.execute("SELECT status,expires_at,result FROM deployments WHERE id=?",
                                    (request_id,)).fetchone()
@@ -114,7 +128,7 @@ class DeploymentStore:
                     error["execution_phase"] = "queued"
                     conn.execute("UPDATE deployments SET status='interrupted',result=?,execution_token=? "
                                  "WHERE id=? AND status='queued' AND expires_at<=?",
-                                 (json.dumps({**json.loads(row["result"]), **error}), execution_token,
+                                 (json.dumps({**json.loads(row["result"]), **error}), token,
                                   request_id, time.time()))
                     expired = True
         if changed != 1:
@@ -124,14 +138,20 @@ class DeploymentStore:
         return True
 
     def heartbeat(self, request_id, execution_token=None):
-        token_clause = " AND execution_token=?" if execution_token is not None else ""
-        params = (time.time() + 120, request_id, time.time())
-        if execution_token is not None:
-            params += (execution_token,)
         with self.connect() as conn:
-            changed = conn.execute("UPDATE deployments SET expires_at=? "
-                                   "WHERE id=? AND status='running' AND expires_at>?" + token_clause,
-                                   params).rowcount
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT execution_token FROM deployments WHERE id=? AND status='running' AND expires_at>?",
+                (request_id, time.time()),
+            ).fetchone()
+            stored = str(row["execution_token"] or "") if row else None
+            presented = None if execution_token is None else str(execution_token)
+            if stored is None or not _presented_token_matches(stored, presented):
+                raise ApiError.conflict("部署执行租约失效，请核对设备状态")
+            changed = conn.execute(
+                "UPDATE deployments SET expires_at=? WHERE id=? AND status='running' AND expires_at>?",
+                (time.time() + 120, request_id, time.time()),
+            ).rowcount
         if changed != 1:
             raise ApiError.conflict("部署执行租约失效，请核对设备状态")
 
@@ -184,11 +204,14 @@ class DeploymentStore:
 
     def fail_start(self, request_id, execution_token, result):
         """Claim cleanup only when no competing executor owns the running row."""
+        token = str(execution_token or "").strip()
+        if not token:
+            return False
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = conn.execute("UPDATE deployments SET status='failed',execution_token=?,result=? "
                                    "WHERE id=? AND status='queued'",
-                                   (execution_token, json.dumps(result), request_id)).rowcount
+                                   (token, json.dumps(result), request_id)).rowcount
             if changed:
                 return True
             row = conn.execute("SELECT status,execution_token FROM deployments WHERE id=?",
@@ -196,11 +219,14 @@ class DeploymentStore:
             if row and row["status"] == "interrupted" and not row["execution_token"]:
                 changed = conn.execute("UPDATE deployments SET execution_token=? WHERE id=? "
                                        "AND status='interrupted' AND execution_token=''",
-                                       (execution_token, request_id)).rowcount
+                                       (token, request_id)).rowcount
                 return changed == 1
-            return bool(row and row["status"] == "running" and row["execution_token"] == execution_token)
+            return bool(row and row["status"] == "running" and row["execution_token"] == token)
 
     def claim_expired_queue_cleanup(self, request_id, owner_id, execution_token):
+        token = str(execution_token or "").strip()
+        if not token:
+            return False
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT result FROM deployments WHERE id=? AND owner_id=? "
@@ -210,15 +236,22 @@ class DeploymentStore:
                 return False
             return conn.execute("UPDATE deployments SET execution_token=? WHERE id=? "
                                 "AND status='interrupted' AND execution_token=''",
-                                (execution_token, request_id)).rowcount == 1
+                                (token, request_id)).rowcount == 1
 
     def finish(self, request_id: str, status: str, result: dict, execution_token=None):
         with self.connect() as conn:
-            row = conn.execute("SELECT result FROM deployments WHERE id=?", (request_id,)).fetchone()
-            prior = json.loads(row["result"]) if row else {}
-            token_clause = " AND execution_token=?" if execution_token is not None else ""
-            params = (status, json.dumps({**prior, **result}), request_id)
-            if execution_token is not None:
-                params += (execution_token,)
-            conn.execute("UPDATE deployments SET status=?, result=? WHERE id=? "
-                         "AND status IN ('queued','running')" + token_clause, params)
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT result, execution_token, status FROM deployments WHERE id=?",
+                (request_id,),
+            ).fetchone()
+            if row is None or row["status"] not in ("queued", "running"):
+                return
+            presented = None if execution_token is None else str(execution_token)
+            if not _presented_token_matches(str(row["execution_token"] or ""), presented):
+                return
+            prior = json.loads(row["result"]) if row["result"] else {}
+            conn.execute(
+                "UPDATE deployments SET status=?, result=? WHERE id=? AND status IN ('queued','running')",
+                (status, json.dumps({**prior, **result}), request_id),
+            )

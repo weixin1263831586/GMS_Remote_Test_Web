@@ -229,13 +229,16 @@ class SSHExecutor:
             return CommandResult(
                 stdout=stdout_text, stderr=stderr_text, code=exit_code,
                 truncated=stdout_truncated or stderr_truncated,
+                remote_exit_confirmed=True,
             )
         except Exception as e:
             logger.error(f"[SSH] Command execution error: {redact_sensitive_text(e)}")
             # 返回值与日志同纪律：异常原文可能内嵌凭据，出 SSH 边界前脱敏。
+            # 超时和取消没有观察到远端退出码，关闭 channel 不能当作进程已结束。
             return CommandResult(
                 stdout="", stderr=redact_sensitive_text(e), code=-1,
                 timed_out=isinstance(e, TimeoutError),
+                remote_exit_confirmed=False,
             )
         finally:
             # 无论成功、超时、取消还是异常，都释放本地 channel，
@@ -424,6 +427,7 @@ class SSHExecutor:
             return CommandResult(
                 stdout=stdout_text, stderr=stderr_text, code=exit_code,
                 truncated=stdout_truncated or stderr_truncated,
+                remote_exit_confirmed=True,
             )
 
         except Exception as e:
@@ -435,6 +439,7 @@ class SSHExecutor:
             return CommandResult(
                 stdout="", stderr=redact_sensitive_text(e), code=-1,
                 timed_out=isinstance(e, TimeoutError),
+                remote_exit_confirmed=False,
             )
         finally:
             # 无论成功、超时、取消还是异常，都释放本地 channel。

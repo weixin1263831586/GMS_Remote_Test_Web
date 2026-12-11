@@ -1,6 +1,12 @@
+import json
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
+
+from features.automation.tests.run_seed import seed_run
 
 
 class AutomationExecutorTests(unittest.TestCase):
@@ -22,6 +28,111 @@ class AutomationExecutorTests(unittest.TestCase):
 
 
 class AutomationOrchestratorTests(unittest.TestCase):
+    def test_same_orchestrator_cannot_reenter_or_cancel_an_active_claim(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            store.create_run(AutomationRunCreateRequest().to_run_dict("run_active"))
+            orchestrator = AutomationOrchestrator(store, StubAutomationExecutor())
+            entered, release = Event(), Event()
+            claims = []
+            original = orchestrator._advance_with_heartbeat
+
+            def pause(run):
+                claims.append(run["lease_owner"])
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError("test did not release claim")
+                return original(run)
+
+            with patch.object(orchestrator, "_advance_with_heartbeat", side_effect=pause):
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    future = pool.submit(orchestrator.advance_run, "run_active")
+                    try:
+                        self.assertTrue(entered.wait(5))
+                        self.assertEqual(orchestrator.advance_run("run_active")["status"], "queued")
+                        with self.assertRaisesRegex(RuntimeError, "being advanced"):
+                            orchestrator.cancel_run("run_active")
+                        self.assertEqual(len(claims), 1)
+                    finally:
+                        release.set()
+                    self.assertEqual(future.result(timeout=5)["status"], "waiting_device")
+                orchestrator.advance_run("run_active")
+            self.assertEqual(len(claims), 2)
+            self.assertNotEqual(claims[0], claims[1])
+
+    def test_unconfirmed_remote_stop_stays_active_until_the_exit_is_confirmed(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            store.create_run(AutomationRunCreateRequest().to_run_dict("run_stop"))
+            seed_run(store, "run_stop", status="testing", current_stage="testing")
+            executor = StubAutomationExecutor()
+            calls = {"cancel": 0}
+
+            def cancel(run):
+                calls["cancel"] += 1
+                if calls["cancel"] == 1:
+                    return {
+                        "success": True,
+                        "stop_requested": True,
+                        "remote_confirmation": "unconfirmed",
+                    }
+                return {"success": True, "cancelled": True}
+
+            executor.cancel = cancel
+            with patch.object(executor, "release_resources", create=True) as release:
+                orchestrator = AutomationOrchestrator(store, executor)
+                requested = orchestrator.cancel_run("run_stop", "stop the remote test")
+                self.assertEqual(requested["status"], "testing")
+                self.assertEqual(store.get_run("run_stop")["status"], "testing")
+                pending = json.loads(requested["result_json"])
+                self.assertTrue(pending["stop_requested"])
+                self.assertEqual(pending["remote_confirmation"], "unconfirmed")
+                release.assert_not_called()
+
+                confirmed = orchestrator.advance_run("run_stop")
+
+            self.assertEqual(confirmed["status"], "cancelled")
+            self.assertEqual(store.get_run("run_stop")["status"], "cancelled")
+            self.assertEqual(calls["cancel"], 2)
+
+    def test_expired_claim_cannot_execute_failure_side_effects_before_takeover(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            store.create_run(AutomationRunCreateRequest().to_run_dict("run_expired"))
+            executor = StubAutomationExecutor()
+            orchestrator = AutomationOrchestrator(store, executor)
+            claim = orchestrator._new_claim_owner()
+            self.assertTrue(store.claim_run("run_expired", claim))
+            stale = store.get_run("run_expired")
+            seed_run(store, "run_expired", lease_expires_at="2000-01-01T00:00:00Z")
+            with patch.object(executor, "release_resources", create=True) as release, patch.object(
+                executor, "report_result",
+            ) as report:
+                self.assertEqual(orchestrator._fail(stale, "failed", "late failure")["status"], "queued")
+                release.assert_not_called()
+                report.assert_not_called()
+            self.assertFalse(store.claim_run("run_expired", claim))
+            self.assertIsNone(store.claim_next_active(claim))
+            successor = orchestrator._new_claim_owner()
+            self.assertTrue(store.claim_run("run_expired", successor))
+            store.release_claim("run_expired", claim)
+            self.assertEqual(store.get_run("run_expired")["lease_owner"], successor)
+
     def test_advance_next_schedules_least_recently_advanced_run(self):
         from features.automation.executors import StubAutomationExecutor
         from features.automation.models import AutomationRunCreateRequest
@@ -82,7 +193,7 @@ class AutomationOrchestratorTests(unittest.TestCase):
             store = AutomationStore(Path(tmp) / "automation.sqlite3")
             store.create_run(AutomationRunCreateRequest(devices=["ABC123"]).to_run_dict("run_cancelled"))
             stale = store.get_run("run_cancelled")
-            store.update_run("run_cancelled", status=RUN_STATUS_CANCELLED, current_stage=RUN_STATUS_CANCELLED)
+            seed_run(store, "run_cancelled", status=RUN_STATUS_CANCELLED, current_stage=RUN_STATUS_CANCELLED)
             orchestrator = AutomationOrchestrator(store, StubAutomationExecutor())
 
             result = orchestrator._transition(stale, "testing", "stale worker result")
@@ -104,7 +215,7 @@ class AutomationOrchestratorTests(unittest.TestCase):
             self.assertTrue(store.claim_run("run_handoff", stale_owner.claim_owner))
             stale = store.get_run("run_handoff")
             # Simulate a long-running worker missing its lease renewals.
-            store.update_run("run_handoff", lease_expires_at="2000-01-01T00:00:00Z")
+            seed_run(store, "run_handoff", lease_expires_at="2000-01-01T00:00:00Z")
             self.assertTrue(store.claim_run("run_handoff", new_owner.claim_owner))
             recovered = store.get_run("run_handoff")
 
@@ -333,7 +444,7 @@ class AutomationOrchestratorTests(unittest.TestCase):
             self.assertEqual(orchestrator.advance_run("run_aoa")["status"], RUN_STATUS_TESTING)
 
             # 重新进入 AOA 阶段并注入执行失败 → 终态 aoa_failed。
-            store.update_run("run_aoa", status="flash_verified", current_stage="flash_verified", result_json="{}")
+            seed_run(store, "run_aoa", status="flash_verified", current_stage="flash_verified", result_json="{}")
             orchestrator.advance_run("run_aoa")
             self.assertEqual(store.get_run("run_aoa")["status"], RUN_STATUS_AOA_RECOVERING)
             failing = AutomationOrchestrator(store, AoaExecutor(fail=True))
@@ -377,7 +488,7 @@ class AutomationOrchestratorTests(unittest.TestCase):
             stuck.advance_run("run_aoa")
             self.assertEqual(store.get_run("run_aoa")["status"], RUN_STATUS_AOA_FAILED)
 
-            store.update_run("run_aoa", status=RUN_STATUS_AOA_RECOVERING,
+            seed_run(store, "run_aoa", status=RUN_STATUS_AOA_RECOVERING,
                              current_stage=RUN_STATUS_AOA_RECOVERING)
             healthy = AutomationOrchestrator(store, AoaStateExecutor("device"))
             self.assertEqual(

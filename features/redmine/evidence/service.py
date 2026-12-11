@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import base64
 import logging
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+from foundation.runtime_env import env_get
 
 from ..config import config_manager as redmine_config_manager
 from .store import owner_evidence_store
@@ -47,7 +48,7 @@ DERIVE_CONCURRENCY = 4
 def _env_limit(name: str, default: int, minimum: int = 1) -> int:
     """资源预算取环境变量覆盖值；非法或非正值回退默认。"""
     try:
-        value = int(os.environ.get(name, "").strip() or default)
+        value = int(str(env_get(name, "") or "").strip() or default)
     except ValueError:
         return default
     return max(minimum, value) if value > 0 else default

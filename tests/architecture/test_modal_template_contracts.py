@@ -324,7 +324,7 @@ def test_tailscale_layout_has_one_owner():
         source = (ROOT / "web/static/css" / filename).read_text(encoding="utf-8")
         assert "#tailscale-info-modal" not in source, filename
     cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
-    assert "grid-template-columns: 28px 112px minmax(0,1fr) 68px" in cases
+    assert "grid-template-columns: 28px 112px minmax(0,1fr) var(--ui-action-width-icon)" in cases
 
 
 def test_modal_form_and_minimized_dock_have_shared_css_owner():
@@ -335,10 +335,197 @@ def test_modal_form_and_minimized_dock_have_shared_css_owner():
                      ".modal-hint-text", ".modal-fieldset"):
         assert selector + " {" in base, selector
         assert selector + " {" not in common, selector
-    assert re.search(
-        r"\.modal-minimized-chip > \.btn-xxs\s*\{\s*width: var\(--ui-action-width-short\);"
-        r"\s*min-width: var\(--ui-action-width-short\);", base
-    )
+    assert ".modal-minimized-chip > .btn-xxs {" not in base
+    assert ".modal-minimized-chip > .btn-primary {" not in base
+    assert "width: 100px" not in base.split(".modal-minimized-chip {", 1)[1].split(".modal-minimized-title {", 1)[0]
+    dock = shell.split('class="modal-minimized-dock"', 1)[1].split('id="toast"', 1)[0]
+    assert len(re.findall(r'<button\b[^>]*data-busy-size="short"[^>]*>关闭</button>', dock)) == 5
+    assert len(re.findall(r'<button\b[^>]*data-busy-size="(?:icon|long)"', dock)) == 5
     assert shell.count('class="modal-minimized-chip"') == 5
     assert shell.count('class="modal-minimized-title"') == 5
     assert 'class="dcfg-minimized"' not in shell
+
+
+def test_modal_footer_does_not_reset_shared_button_minimum_width():
+    css = (ROOT / "web/static/css/modal.css").read_text(encoding="utf-8")
+    for role in ("modal-buttons", "modal-footer", "modal-actions", "tech-dialog-footer", "agent-access-form-actions"):
+        assert f".{role} > *" not in css
+        assert f".{role} > :not(button)" in css
+    for name in ("common.css", "auth-dialog.css"):
+        assert not re.search(r"\\.auth-submit\\s*\\{", (ROOT / "web/static/css" / name).read_text(encoding="utf-8"))
+    agent = (ROOT / "web/static/css/agent-access.css").read_text(encoding="utf-8")
+    assert not re.search(r"(?m)^\\.agent-access-form-actions\\s*\\{", agent)
+
+
+def test_footer_decoration_geometry_has_one_owner():
+    layout = (ROOT / "web/static/css/modal.css").read_text(encoding="utf-8")
+    visual = (ROOT / "web/static/css/modal-tech-dialogs.css").read_text(encoding="utf-8")
+    for body in re.findall(r"\.tech-dialog \.tech-footer-decoration\s*\{([^}]+)\}", visual):
+        assert not re.search(r"(?:^|;)\s*(?:flex|order|(?:min-|max-)?width|height|margin-inline-end|align-self)\s*:", body)
+    assert re.search(r"\.tech-dialog \.tech-footer-decoration\s*\{[^}]*flex: 1 1 0;", layout)
+    assert re.search(r"\.tech-dialog \.tech-footer-decoration\s*\{[^}]*order: 1;", layout)
+
+
+def test_literal_modal_footer_markup_has_no_inline_geometry_or_chrome():
+    # Include JS and Python-generated markup as well as static templates.
+    # Visibility is lifecycle-owned and is intentionally not a geometry rule.
+    roles = re.compile(r"\b(?:modal-buttons|modal-footer|modal-actions|tech-dialog-footer|tech-dialog-actions|agent-access-form-actions)\b")
+    style = re.compile(r"""\bstyle\s*=\s*(["'])(.*?)\1""", re.I | re.S)
+    classes = re.compile(r"""\bclass\s*=\s*(["'])(.*?)\1""", re.I | re.S)
+    geometry = re.compile(r"(?:^|;)\s*(?:(?:min-|max-)?(?:width|height)|padding(?:-[\w-]+)?|margin(?:-[\w-]+)?|gap|justify-content|align-items|flex(?:-[\w-]+)?|background(?:-[\w-]+)?|border(?:-[\w-]+)?|color|box-shadow)\s*:", re.I)
+    failures = []
+    for root in ("web/shell", "web/templates", "web/static/js", "features", "bootstrap", "foundation"):
+        for path in (ROOT / root).rglob("*"):
+            if path.suffix not in {".html", ".js", ".py"} or not path.is_file():
+                continue
+            if {"tests", "test", "vendor", "node_modules", "__pycache__"} & set(path.parts):
+                continue
+            source = path.read_text(encoding="utf-8")
+            for tag in re.finditer(r"<(?:div|footer|section)\b[^<>]*>", source, re.I):
+                attrs = tag.group()
+                role = classes.search(attrs)
+                inline = style.search(attrs)
+                if role and roles.search(role[2]) and inline and geometry.search(inline[2]):
+                    failures.append((str(path.relative_to(ROOT)), source.count("\n", 0, tag.start()) + 1, inline[2]))
+    assert not failures, failures
+
+
+def test_shared_modal_footer_reserves_corner_clearance_and_body_has_no_double_gap():
+    css = (ROOT / "web/static/css/modal.css").read_text(encoding="utf-8")
+    auth = (ROOT / "web/static/css/auth-dialog.css").read_text(encoding="utf-8")
+    shell = read_shell_template()
+    skin = (ROOT / "web/static/css/modal-tech-dialogs.css").read_text(encoding="utf-8")
+    assert "padding: var(--ui-spacing-lg) var(--ui-spacing-lg) var(--ui-spacing-md);" in css
+    assert "padding: var(--ui-spacing-md) max(var(--ui-spacing-lg), calc(var(--tech-corner-cut, 0px) + var(--ui-spacing-xs)));" in css
+    assert 'class="modal-body modal-stack tech-aligned-fields auth-body"' in shell
+    assert "margin: 0 0 12px;" not in auth
+    assert ".tech-dialog .tech-field-card:last-child," in skin
+    assert ".tech-dialog .modal-stack.tech-aligned-fields > .tech-field-card { margin-bottom: 0; }" in skin
+
+
+def test_auth_and_route_fields_share_aligned_card_template():
+    shell = read_shell_template()
+    auth = (ROOT / "web/static/css/auth-dialog.css").read_text(encoding="utf-8")
+    shared = (ROOT / "web/static/css/modal-tech-dialogs.css").read_text(encoding="utf-8")
+    route = (ROOT / "web/static/js/pages/vpn-control.js").read_text(encoding="utf-8")
+    cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
+    assert shell.count("auth-field tech-field-card tech-structured-row") == 2
+    assert "auth-bootstrap-field tech-field-card tech-structured-row" in shell
+    assert "--auth-label-width" not in auth
+    assert "--auth-field-indent" not in auth
+    assert ".tech-aligned-fields > .tech-field-card > .tech-form-help { grid-column: 3; }" in shared
+    route = route[route.index("async function checkRouting("):]
+    assert route.count('class="tech-field-card tech-structured-row"') == 2
+    assert "route-probe-row" not in cases
+    assert "route-check-field-icon" not in route
+    assert route.index('id="close-dialog-btn"') < route.index('id="ping-test-btn"')
+
+def test_ordinary_field_cards_do_not_reintroduce_feature_geometry():
+    cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
+    common = (ROOT / "web/static/css/modal-tech-dialogs.css").read_text(encoding="utf-8")
+    for selector in (
+        "#username-detect-modal .tech-form-section--username-detect",
+        ".tech-dialog--redmine-auth .modal-form-row",
+        ".tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath)",
+        ".tech-dialog--add-local-suite .input-with-btn",
+        ".tech-dialog--add-local-suite .tech-field-card .input-with-btn",
+    ):
+        assert selector not in cases
+    assert ".input-with-btn:has(> input:first-child + button:last-child)" in common
+    source = (ROOT / "web/static/js/pages/report-analysis.js").read_text(encoding="utf-8")
+    start = source.index('modal-content modal-xs tech-dialog tech-dialog--redmine-auth')
+    end = source.index("ModalManager.registerDynamic(modal);", start)
+    auth = source[start:end]
+    assert auth.count("modal-form-row tech-field-card tech-structured-row") == 2
+    assert 'class="tech-aligned-fields" data-submit="submitRedmineAuth"' in auth
+    assert '<label for="redmine-username">' in auth
+    assert '<label for="redmine-password">' in auth
+    assert auth.index("report-redmine-credential-note") < auth.index('class="modal-buttons tech-dialog-actions"')
+    assert 'class="tech-form-section tech-form-section--ut-category tech-aligned-fields"' in (
+        DIALOGS / "ut-category.html").read_text(encoding="utf-8")
+
+def test_standalone_ordinary_fields_reuse_shared_card_layout():
+    for relative, ids in (
+        ("features/devices/ui/page.html", ("binding-label", "binding-note", "binding-baudrate", "binding-newline")),
+        ("features/cluster/ui/page.html", ("new-worker-id", "new-worker-host", "controller-url", "suite-root", "worker-token", "worker-password")),
+        ("features/automation/ui/page.html", ("test-plan-name", "test-plan-labels", "test-plan-kind", "test-plan-timezone", "test-plan-interval", "test-plan-time")),
+    ):
+        markup = (ROOT / relative).read_text(encoding="utf-8")
+        for field_id in ids:
+            assert re.search(r'class="tech-field-card tech-field-stack"[^>]*>.*?<label for="' + re.escape(field_id) + r'">', markup, re.S), field_id
+    cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
+    assert ".tech-dialog--cluster-onboarding .onboarding-grid" not in cases
+    assert ".tech-dialog--serial-binding :is(.modal-body > label" not in cases
+    ats = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
+    section = ats.split('id="workflow-pane-plan-import"', 1)[1].split('id="workflow-pane-plan-history"', 1)[0]
+    assert 'class="modal-buttons tech-dialog-actions"' in section
+    assert 'class="history-filter-actions"' not in section
+    assert section.index('data-click="closeAtsDialog" data-busy-size="short"') < section.index('data-click="importTestPlan"')
+
+
+def test_data_modal_workareas_use_shared_compact_layout():
+    layout = (ROOT / "web/static/css/modal.css").read_text(encoding="utf-8")
+    assert re.search(r"\.modal-body\.modal-workarea--compact\s*\{[^}]*padding-block-start:\s*0;[^}]*gap:\s*0;", layout)
+    for name in ("test-results.html", "file-browser.html", "device-config.html"):
+        assert "modal-body modal-workarea modal-workarea--compact" in (DIALOGS / name).read_text(encoding="utf-8")
+    for name in ("weekly-report.html", "elevate.html", "wifi.html"):
+        assert "modal-workarea--compact" not in (DIALOGS / name).read_text(encoding="utf-8")
+    cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
+    assert ".tech-dialog--test-results .test-results-toolbar" not in cases
+    common = (ROOT / "web/static/css/common-components.css").read_text(encoding="utf-8")
+    assert "#device-config-modal .dcfg-body {" not in common
+
+def test_complex_dialog_fields_and_action_order_share_public_roles():
+    cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
+    redmine_css = (ROOT / "features/redmine/ui/page.css").read_text(encoding="utf-8")
+    timeline = (ROOT / "features/redmine/ui/analysis-timeline.js").read_text(encoding="utf-8")
+    single = (ROOT / "features/redmine/ui/single-issue.js").read_text(encoding="utf-8")
+    brief = (ROOT / "features/redmine/ui/daily-brief.js").read_text(encoding="utf-8")
+    gsi = (DIALOGS / "gsi.html").read_text(encoding="utf-8")
+    share = (DIALOGS / "firmware-share.html").read_text(encoding="utf-8")
+    group = (DIALOGS / "device-group.html").read_text(encoding="utf-8")
+    for selector in (
+        ".tech-dialog--gsi .tech-field-card",
+        ".tech-dialog--gerrit-route .form-group",
+        ".tech-dialog--analysis-hint textarea",
+        ".tech-dialog--device-group .tech-field-card:has(.group-picklist)",
+        ".tech-dialog--firmware-share .tech-field-card:has(#firmware-share-expire-days)",
+    ):
+        assert selector not in cases
+    assert not re.search(r"\[data-analysis-timeline-close\][^{]*\{[^}]*\border\s*:", redmine_css)
+    assert "footer.insertBefore(toggle, close)" in timeline
+    hint = single.split("tech-dialog--analysis-hint", 1)[1].split("registerDynamic(modal", 1)[0]
+    assert "tech-field-card tech-field-stack" in hint
+    assert 'class="tech-form-help">最多 4000 个字符。' in hint
+    history = brief.split("tech-dialog--brief-history", 1)[1].split("showDailyBriefAnalysisModal(modal)", 1)[0]
+    assert history.index(">关闭</button>") < history.index("data-daily-brief-reanalyze")
+    assert gsi.count('class="modal-form-row tech-field-card tech-field-stack"') == 3
+    assert share.count('class="modal-form-row tech-field-card tech-field-stack"') == 2
+    assert share.index('data-click="loadFirmwareShares"') < share.index('data-click="createFirmwareShare"')
+    assert 'class="modal-form-row tech-field-card tech-field-stack"' in group
+
+
+def test_firmware_paired_fields_use_shared_card_and_readonly_geometry():
+    firmware = (DIALOGS / "firmware.html").read_text(encoding="utf-8")
+    share = (DIALOGS / "firmware-share.html").read_text(encoding="utf-8")
+    common = (ROOT / "web/static/css/common-components.css").read_text(encoding="utf-8")
+    cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
+    assert 'firmware-preflight-grid tech-form-grid' in firmware
+    assert 'firmware-target-list ui-readonly-list' in firmware
+    assert 'firmware-share-form-grid tech-form-grid' in share
+    assert 'id="firmware-share-expire-days" class="ui-control ui-control--dense"' in share
+    assert re.search(r"\.ui-readonly-list\s*\{[^}]*min-height: var\(--ui-control-height-dense\);", common)
+    assert not re.search(r"\.firmware-target-list\s*\{[^}]*(?:min-height|padding|border-radius)\s*:", cases)
+    assert not re.search(r"\.firmware-target-list\s*\{", common)
+
+
+def test_report_reply_uses_dynamic_lifecycle_and_reader_spacing_is_shared():
+    source = (ROOT / "web/static/js/pages/api-docs.js").read_text(encoding="utf-8")
+    reply = source.split("function openRedmineReplyModal(", 1)[1].split("\nfunction ", 1)[0]
+    assert "ModalLifecycle.nextId('redmine-reply-modal')" in reply
+    assert "ModalManager.registerDynamic(modal)" in reply
+    assert "document.body.appendChild(modal)" not in reply
+    assert "ModalManager.open(modalId)" not in reply
+    css = (ROOT / "features/redmine/ui/page.css").read_text(encoding="utf-8")
+    assert not re.search(r"\.daily-brief-modal-body\s*\{[^}]*\bpadding\s*:", css)
+    assert not re.search(r"\.daily-brief-modal \.modal-header\s*\{[^}]*\bpadding\s*:", css)

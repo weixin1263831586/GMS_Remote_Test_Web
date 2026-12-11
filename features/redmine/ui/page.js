@@ -30,17 +30,17 @@ async function initializeRedmineAnalysisView() {
     }
   }
   // Closing a nested session/report switch must not close the whole viewer.
-  var observer = new MutationObserver(function() {
+  var observer = window.GmsResources.document.mutationObserver(function() {
     if (!document.querySelector('.modal.show') && !loading?.isConnected) {
-      observer.disconnect();
+      observer?.disconnect();
       closeView();
     }
   });
-  document.addEventListener('keydown', function(event) {
+  window.GmsResources.listen(document, 'keydown', function(event) {
     if (event.key === 'Escape' && loading?.isConnected) closeView();
   });
-  window.addEventListener('pagehide', function() {
-    observer.disconnect();
+  window.GmsResources.listen(window, 'pagehide', function() {
+    observer?.disconnect();
     stopAnalysisTimelinePolling();
   }, {once: true});
   try {
@@ -68,11 +68,11 @@ async function initializeRedmineAnalysisView() {
 if (redmineAnalysisOnly) {
   initializeRedmineAnalysisView();
 } else {
-  document.addEventListener('click', function(event) {
+  window.GmsResources.listen(document, 'click', function(event) {
     const link = event.target.closest('[data-redmine-issue-id]');
     if (link) selectRedmineWorkspaceIssue(link.dataset.redmineIssueId);
   });
-  window.addEventListener('gms:embedded-workspace', function(event) {
+  window.GmsResources.listen(window, 'gms:embedded-workspace', function(event) {
     applyRedmineWorkspaceContext(
       event.detail && event.detail.context || {},
       event.detail && event.detail.type === 'workspace-context-navigate'
@@ -134,7 +134,7 @@ function syncRedmineStatusRefresh(event) {
   if (!visible) {
     redmineStatusRefreshInterval?.stop();
     redmineStatusRefreshInterval = null;
-    clearTimeout(dailyBriefAutoPollTimer);
+    dailyBriefAutoPollTimer?.();
     dailyBriefAutoPollTimer = null;
     return;
   }
@@ -147,10 +147,10 @@ function syncRedmineStatusRefresh(event) {
   }
 }
 if (!redmineAnalysisOnly) {
-  window.addEventListener('gms:embedded-visibility', syncRedmineStatusRefresh);
+  window.GmsResources.listen(window, 'gms:embedded-visibility', syncRedmineStatusRefresh);
   syncRedmineStatusRefresh();
 }
 // 窄屏页头（tabs+筛选行）换行变高后，晨报工具栏吸附点需要重算。
-window.addEventListener('resize', function () {
+window.GmsResources.listen(window, 'resize', function () {
   if (currentTab === 'daily-brief') syncDailyBriefStickyTop();
 });

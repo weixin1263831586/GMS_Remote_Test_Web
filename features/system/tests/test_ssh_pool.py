@@ -2,7 +2,15 @@ import asyncio
 from unittest.mock import MagicMock, patch
 
 from features.system.host.ssh import SSHAsyncManager, SSHManager
-from foundation.ssh_pool import connection_pool_key
+from foundation.ssh_pool import connection_pool_key, ssh_transport
+
+
+def _park(manager, client, config):
+    """Put a transport into the idle set through checkout, not an external return."""
+    with patch.object(manager, "create_connection", return_value=client):
+        leased = manager.get_connection(config)
+    assert ssh_transport(leased) is client
+    manager.return_connection(leased)
 
 
 def test_failed_health_probe_closes_both_channel_and_client():
@@ -14,9 +22,10 @@ def test_failed_health_probe_closes_both_channel_and_client():
     channel.recv_exit_status.return_value = 1
     stdout = MagicMock(channel=channel)
     pooled.exec_command.return_value = (MagicMock(), stdout, MagicMock())
-    manager.return_connection(pooled)
+    config = {'host': 'host-a', 'username': 'tester', 'password': 'secret'}
+    _park(manager, pooled, config)
     with patch.object(manager, 'create_connection', return_value=None):
-        assert manager.get_connection({'host': 'host-a', 'username': 'tester', 'password': 'secret'}) is None
+        assert manager.get_connection(config) is None
     channel.close.assert_called_once()
     pooled.close.assert_called_once()
 
@@ -24,13 +33,13 @@ def test_connection_pool_does_not_reuse_connection_for_another_host():
     manager = SSHManager(pool_size=2)
     pooled = MagicMock()
     pooled._gms_pool_key = connection_pool_key('host-a', 22, 'tester', {'password': 'secret'})
-    manager.return_connection(pooled)
+    _park(manager, pooled, {'host': 'host-a', 'username': 'tester', 'password': 'secret'})
 
     replacement = MagicMock()
     with patch.object(manager, 'create_connection', return_value=replacement) as create:
         result = manager.get_connection({'host': 'host-b', 'username': 'tester', 'password': 'secret'})
 
-    assert result is replacement
+    assert ssh_transport(result) is replacement
     pooled.close.assert_not_called()
     pooled.exec_command.assert_not_called()
     create.assert_called_once()
@@ -43,12 +52,13 @@ def test_connection_pool_reuses_matching_healthy_connection():
     stdout = MagicMock()
     stdout.channel.recv_exit_status.return_value = 0
     pooled.exec_command.return_value = (MagicMock(), stdout, MagicMock())
-    manager.return_connection(pooled)
+    config = {'host': 'host-a', 'username': 'tester', 'password': 'secret'}
+    _park(manager, pooled, config)
 
     with patch.object(manager, 'create_connection') as create:
-        result = manager.get_connection({'host': 'host-a', 'username': 'tester', 'password': 'secret'})
+        result = manager.get_connection(config)
 
-    assert result is pooled
+    assert ssh_transport(result) is pooled
     create.assert_not_called()
     stdout.channel.close.assert_called_once()
 
@@ -84,13 +94,14 @@ def test_pool_health_check_matches_real_paramiko_contract():
     stdout = MagicMock()
     stdout.channel = channel
     pooled.exec_command.return_value = (MagicMock(), stdout, MagicMock())
-    manager.return_connection(pooled)
+    config = {'host': 'host-a', 'username': 'tester', 'password': 'secret'}
+    _park(manager, pooled, config)
 
     with patch.object(manager, 'create_connection') as create:
-        result = manager.get_connection({'host': 'host-a', 'username': 'tester', 'password': 'secret'})
+        result = manager.get_connection(config)
 
     # 复用成功且健康检查按真实 API 调用（无 timeout 参数）。
-    assert result is pooled
+    assert ssh_transport(result) is pooled
     create.assert_not_called()
     channel.settimeout.assert_called_once_with(2.0)
     channel.recv_exit_status.assert_called_once_with()
@@ -149,6 +160,9 @@ def test_pool_credentials_and_ports_are_distinct():
     assert first != connection_pool_key("host-a", 2222, "bob", {"password": "pw"})
     assert first != connection_pool_key("host-a", 2222, "alice", {
         "password": "pw", "authorization_scope": "other",
+    })
+    assert first != connection_pool_key("host-a", 2222, "alice", {
+        "password": "pw", "authorization_scope": "machine:controller",
     })
 
 
@@ -317,17 +331,16 @@ def test_pool_health_check_is_bounded_when_exit_status_never_arrives():
     stdout = MagicMock()
     stdout.channel = channel
     pooled.exec_command.return_value = (MagicMock(), stdout, MagicMock())
-    manager.return_connection(pooled)
+    config = {'host': 'host-a', 'username': 'tester', 'password': 'secret'}
+    _park(manager, pooled, config)
 
     started = _time.monotonic()
     replacement = MagicMock()
     with patch.object(manager, 'create_connection', return_value=replacement):
-        result = manager.get_connection(
-            {'host': 'host-a', 'username': 'tester', 'password': 'secret'}
-        )
+        result = manager.get_connection(config)
 
     elapsed = _time.monotonic() - started
-    assert result is replacement
+    assert ssh_transport(result) is replacement
     # Health-check deadline (~3s) must be honoured, not infinite.
     assert elapsed < 10
     pooled.close.assert_called_once_with()
@@ -346,11 +359,14 @@ def test_pool_explicit_port_matches_connection_creation_and_isolates_targets():
         assert manager.create_connection(config) is client
     assert client._gms_pool_key == connection_pool_key('host-a', 2222, 'tester', config)
     assert client.connect.call_args.kwargs['port'] == 2222
-    manager.return_connection(client)
+    with patch.object(manager, 'create_connection', return_value=client):
+        leased = manager.get_connection(config)
+    manager.return_connection(leased)
     with patch.object(manager, 'create_connection') as create:
-        assert manager.get_connection(config) is client
+        reused = manager.get_connection(config)
+        assert ssh_transport(reused) is client
         create.assert_not_called()
-    manager.return_connection(client)
+    manager.return_connection(reused)
     with patch.object(manager, 'create_connection', return_value=None):
         assert manager.get_connection({**config, 'port': 2223}) is None
     client.close.assert_not_called()
@@ -359,8 +375,9 @@ def test_pool_explicit_port_matches_connection_creation_and_isolates_targets():
 def test_pool_does_not_reuse_different_username():
     manager = SSHManager(pool_size=2)
     client = MagicMock()
+    config = {'host': 'host-a:2222', 'username': 'tester', 'password': 'secret'}
     client._gms_pool_key = connection_pool_key('host-a', 2222, 'tester', {'password': 'secret'})
-    manager.return_connection(client)
+    _park(manager, client, config)
     with patch.object(manager, 'create_connection', return_value=None):
         assert manager.get_connection({'host': 'host-a:2222', 'username': 'other'}) is None
     client.close.assert_not_called()
@@ -385,10 +402,11 @@ def test_async_ssh_replaces_and_closes_inactive_connection():
     config = {"host": "host-a:2222", "username": "tester", "password": "pw",
               "authorization_scope": "machine:windows-source", "health_probe": None}
     stale._gms_pool_key = connection_pool_key("host-a", 2222, "tester", config)
+    stale.get_transport.return_value.is_active.return_value = True
+    _park(manager, stale, config)
     stale.get_transport.return_value.is_active.return_value = False
-    manager.return_connection(stale)
     with patch.object(manager, "create_connection", return_value=replacement):
-        assert manager.get_connection(config) is replacement
+        assert ssh_transport(manager.get_connection(config)) is replacement
     stale.close.assert_called_once_with()
 
 
@@ -420,9 +438,9 @@ def test_changed_password_cannot_reuse_existing_authenticated_client():
     first, second = MagicMock(), MagicMock()
     config = {"host": "host-a", "username": "tester", "password": "old"}
     first._gms_pool_key = connection_pool_key("host-a", 22, "tester", config)
-    manager.return_connection(first)
+    _park(manager, first, config)
     with patch.object(manager, "create_connection", return_value=second):
-        assert manager.get_connection({**config, "password": "new"}) is second
+        assert ssh_transport(manager.get_connection({**config, "password": "new"})) is second
     first.exec_command.assert_not_called()
     manager.pool.close()
     first.close.assert_called_once()
@@ -432,11 +450,13 @@ def test_pool_capacity_and_idle_expiry():
     from foundation.ssh_pool import SSHConnectionPool
     pool = SSHConnectionPool(capacity=1, per_target=1, idle_seconds=10)
     first, second = MagicMock(), MagicMock()
-    first._gms_pool_key = ("first",)
-    second._gms_pool_key = ("second",)
+    first._gms_pool_key = ("host-a", 22, "user", "old")
+    second._gms_pool_key = ("host-b", 22, "user", "new")
     with patch("foundation.ssh_pool.time.monotonic", return_value=0):
-        pool.release(first)
-        pool.release(second)
+        first_lease = pool.checkout(first._gms_pool_key, lambda: first, lambda _: True)
+        pool.release(first_lease)
+        second_lease = pool.checkout(second._gms_pool_key, lambda: second, lambda _: True)
+        pool.release(second_lease)
     first.close.assert_called_once()
     with patch("foundation.ssh_pool.time.monotonic", return_value=11):
         pool.prune()
@@ -482,3 +502,153 @@ def test_pool_counts_connecting_leases_and_closes_late_results_after_shutdown():
     unexpected.assert_not_called()
     client.close.assert_called_once()
     assert pool.idle_count == 0
+
+
+def test_pool_capacity_includes_idle_connections_and_evicts_before_open():
+    from foundation.ssh_pool import SSHConnectionPool
+
+    pool = SSHConnectionPool(capacity=1, per_target=1)
+    first, second = MagicMock(), MagicMock()
+    first._gms_pool_key = ("host-a", 22, "user", "old")
+    second._gms_pool_key = ("host-b", 22, "user", "new")
+    first_lease = pool.checkout(first._gms_pool_key, lambda: first, lambda _: True)
+    assert ssh_transport(first_lease) is first
+    pool.release(first_lease)
+
+    def connect():
+        first.close.assert_called_once()
+        return second
+
+    second_lease = pool.checkout(second._gms_pool_key, connect, lambda _: True)
+    assert ssh_transport(second_lease) is second
+    assert pool.idle_count == 0
+    pool.release(second_lease)
+    pool.close()
+    second.close.assert_called_once()
+
+
+def test_pool_target_budget_includes_all_credential_versions():
+    from foundation.ssh_pool import SSHConnectionPool
+
+    pool = SSHConnectionPool(capacity=4, per_target=1)
+    old, new = MagicMock(), MagicMock()
+    old._gms_pool_key = ("host", 22, "user", "old")
+    new._gms_pool_key = ("host", 22, "user", "new")
+    old_lease = pool.checkout(old._gms_pool_key, lambda: old, lambda _: True)
+    assert ssh_transport(old_lease) is old
+    unused = MagicMock()
+    assert pool.checkout(new._gms_pool_key, unused, lambda _: True) is None
+    unused.assert_not_called()
+    pool.release(old_lease)
+
+    def connect():
+        old.close.assert_called_once()
+        return new
+
+    new_lease = pool.checkout(new._gms_pool_key, connect, lambda _: True)
+    assert ssh_transport(new_lease) is new
+    pool.release(new_lease)
+    pool.close()
+
+
+def test_pool_does_not_open_during_retired_transport_close():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from foundation.ssh_pool import SSHConnectionPool
+
+    pool = SSHConnectionPool(capacity=1, per_target=1, idle_seconds=1)
+    client = MagicMock()
+    client._gms_pool_key = ("host", 22, "user", "key")
+    closing, proceed = Event(), Event()
+
+    def close():
+        closing.set()
+        assert proceed.wait(3)
+
+    client.close.side_effect = close
+    with patch("foundation.ssh_pool.time.monotonic", return_value=0):
+        leased = pool.checkout(client._gms_pool_key, lambda: client, lambda _: True)
+        pool.release(leased)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor, patch(
+            "foundation.ssh_pool.time.monotonic", return_value=2,
+        ):
+            future = executor.submit(pool.prune)
+            try:
+                assert closing.wait(3)
+                create = MagicMock()
+                assert pool.checkout(("other", 22, "user"), create, lambda _: True) is None
+                create.assert_not_called()
+            finally:
+                proceed.set()
+            future.result(timeout=3)
+    finally:
+        proceed.set()
+    assert pool.idle_count == 0
+
+
+def test_stale_ssh_lease_cannot_release_the_current_borrower():
+    from foundation.ssh_pool import SSHConnectionPool
+
+    pool = SSHConnectionPool(capacity=2, per_target=2)
+    client = MagicMock()
+    key = ("host", 22, "user", "credential")
+    client._gms_pool_key = key
+    first = pool.checkout(key, lambda: client, lambda _: True)
+    pool.release(first)
+    second = pool.checkout(key, lambda: MagicMock(), lambda _: True)
+    pool.release(first)
+    pool.release(client)
+    assert ssh_transport(second) is client
+    assert pool.idle_count == 0
+    pool.release(second)
+    assert pool.idle_count == 1
+    client.close.assert_not_called()
+
+
+def test_stale_ssh_lease_cannot_close_current_or_idle_transport():
+    from foundation.ssh_pool import SSHConnectionPool, close_ssh
+
+    pool = SSHConnectionPool(capacity=1, per_target=1)
+    client = MagicMock()
+    key = ("host", 22, "user", "credential")
+    client._gms_pool_key = key
+    first = pool.checkout(key, lambda: client, lambda _: True)
+    pool.release(first)
+    close_ssh(first)
+    assert pool.idle_count == 1
+    second = pool.checkout(key, lambda: MagicMock(), lambda _: True)
+    assert ssh_transport(second) is client
+    first.close()
+    close_ssh(first)
+    client.close.assert_not_called()
+    assert pool.checkout(key, lambda: MagicMock(), lambda _: True) is None
+    close_ssh(second)
+    second.close()
+    pool.release(second)
+    client.close.assert_called_once_with()
+    assert pool.idle_count == 0
+    replacement = MagicMock()
+    assert ssh_transport(pool.checkout(key, lambda: replacement, lambda _: True)) is replacement
+
+
+def test_raw_close_cannot_drop_idle_or_current_transport():
+    from foundation.ssh_pool import SSHConnectionPool, close_ssh, ssh_transport
+
+    pool = SSHConnectionPool(capacity=1, per_target=1)
+    client = MagicMock()
+    key = ("host", 22, "user", "credential")
+    client._gms_pool_key = key
+    first = pool.checkout(key, lambda: client, lambda _: True)
+    pool.release(first)
+    close_ssh(ssh_transport(first))
+    assert pool.idle_count == 1
+    client.close.assert_not_called()
+    second = pool.checkout(key, lambda: MagicMock(), lambda _: True)
+    assert ssh_transport(second) is client
+    close_ssh(ssh_transport(second))
+    client.close.assert_not_called()
+    pool.release(second)
+    assert pool.idle_count == 1
+    client.close.assert_not_called()

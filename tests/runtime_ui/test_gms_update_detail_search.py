@@ -21,7 +21,11 @@ class RuntimeMainlineDetailSearchTests(RuntimeUiHarness):
         })""")
         self.assertEqual(geometry['overflowX'], 'hidden')
         self.assertLessEqual(geometry['horizontalOverflow'], 1)
-        panel.locator('.critical-filter-clear').click()
+        expect(panel).to_have_class('ui-multi-select-panel')
+        panel.locator('.ui-multi-select-clear').click()
+        for row in panel.locator('.ui-multi-select-option').all():
+            self.assertGreaterEqual(row.bounding_box()['height'], 24)
+            self.assertEqual(row.locator('input').bounding_box()['height'], 16)
         for value in values:
             panel.locator(f'input[value="{value}"]').check()
         button.click()
@@ -77,6 +81,11 @@ class RuntimeMainlineDetailSearchTests(RuntimeUiHarness):
                 page.goto(f'{self.base_url}/gms-update-center?tab=critical')
                 expect(page.locator('#tables-area')).to_contain_text('A-568181732')
                 expect(page.locator('#gerrit_status')).to_be_visible()
+                heights = page.locator(".filters > :is(input, select, button):visible").evaluate_all(
+                    "nodes => nodes.map(node => node.getBoundingClientRect().height)"
+                )
+                self.assertTrue(heights)
+                self.assertEqual(heights, [24] * len(heights))
                 expect(page.locator('.critical-version')).to_have_text('16, 16 QPR2, 17')
                 expect(page.locator('.critical-kind')).to_have_text('强烈推荐')
                 expect(page.locator('.critical-matrix-table thead tr')).to_have_count(1)

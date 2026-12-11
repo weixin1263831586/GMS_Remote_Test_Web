@@ -38,6 +38,56 @@ def resolve_source_version(context, target_version, entry) -> SourceVersionMatch
     return SourceVersionMatch.SOURCE_COMMIT
 
 
+def _immutable_commit(value) -> str:
+    text = str(value or "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", text):
+        return text.lower()
+    return ""
+
+
+def _sha256(value) -> str:
+    text = str(value or "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{64}", text):
+        return text.lower()
+    return ""
+
+
+def resolve_trusted_build(manifest, artifact, source) -> SourceVersionMatch:
+    """Confirm a build only when manifest, artifact digest and source commit agree.
+
+    A suite label or a fingerprint alone is not a trusted mapping. Any present
+    immutable identifier that disagrees is a conflict. A missing digest, commit
+    or fingerprint stays unknown.
+    """
+    manifest = manifest or {}
+    artifact = artifact or {}
+    source = source or {}
+    manifest_commit = _immutable_commit(manifest.get("source_commit"))
+    source_commit = _immutable_commit(source.get("commit") or source.get("source_commit"))
+    manifest_digest = _sha256(manifest.get("artifact_sha256"))
+    artifact_digest = _sha256(artifact.get("sha256") or artifact.get("artifact_sha256"))
+    manifest_fingerprint = str(manifest.get("build_fingerprint") or "").strip()
+    artifact_fingerprint = str(artifact.get("build_fingerprint") or "").strip()
+    present = [manifest_commit, source_commit, manifest_digest, artifact_digest, manifest_fingerprint]
+    if not all(present) or not artifact_fingerprint:
+        mismatched = (
+            (manifest_commit and source_commit and manifest_commit != source_commit)
+            or (manifest_digest and artifact_digest and manifest_digest != artifact_digest)
+            or (
+                manifest_fingerprint and artifact_fingerprint
+                and manifest_fingerprint != artifact_fingerprint
+            )
+        )
+        return SourceVersionMatch.CONFLICT if mismatched else SourceVersionMatch.UNKNOWN
+    if (
+        manifest_commit != source_commit
+        or manifest_digest != artifact_digest
+        or manifest_fingerprint != artifact_fingerprint
+    ):
+        return SourceVersionMatch.CONFLICT
+    return SourceVersionMatch.SOURCE_COMMIT
+
+
 _DEVICE_VERSION_KEYS = {
     "ro.build.fingerprint": "build_fingerprint",
     "ro.build.id": "build_id",
@@ -66,7 +116,9 @@ def device_version_from_getprop(text: str) -> dict[str, str]:
     return {key: value for key, value in result.items() if key not in conflicts}
 
 
-def report_version_context(report, *, has_source_candidates: bool, linked_evidence=()) -> dict:
+def report_version_context(
+    report, *, has_source_candidates: bool, linked_evidence=(), trusted_build=None,
+) -> dict:
     """Use only authorized persisted report metadata, not UI claims."""
     report = report or {}
     fields = ("build_id", "build_artifact_id", "suite_version", "android_version",
@@ -86,10 +138,43 @@ def report_version_context(report, *, has_source_candidates: bool, linked_eviden
     fingerprints.discard(None)
     if observed.get("build_fingerprint"):
         fingerprints.add(observed["build_fingerprint"])
-    return {
+    context = {
         "observed": observed,
         "verified_device_snapshots": snapshots,
         "device_fingerprint_conflict": len(fingerprints) > 1,
         "status": "candidate" if has_source_candidates else "unresolved",
         "missing": ["verified firmware/build manifest", "test-suite artifact digest and source mapping"],
     }
+    if not trusted_build:
+        return context
+    if trusted_build.get("verified") is False or str(trusted_build.get("source_provenance") or "") == "unverified":
+        context["trusted_build"] = SourceVersionMatch.UNKNOWN.value
+        return context
+    manifest = trusted_build.get("manifest") or {}
+    artifact = trusted_build.get("artifact") or {}
+    match = resolve_trusted_build(manifest, artifact, trusted_build.get("source"))
+    # Internally consistent build metadata is not enough: it must come from
+    # verified build records whose IDs and fingerprints match persisted report
+    # metadata and verified device snapshots for this execution attempt.
+    manifest_fingerprint = str(manifest.get("build_fingerprint") or "").strip()
+    build_id_mismatch = any(
+        report_val and trust_val and str(report_val).strip() != str(trust_val).strip()
+        for report_val, trust_val in (
+            (observed.get("build_id"), manifest.get("build_id") or artifact.get("build_id")),
+            (observed.get("build_artifact_id"), artifact.get("artifact_id") or artifact.get("build_artifact_id")),
+            (observed.get("report_artifact_id"), artifact.get("report_artifact_id")),
+        )
+    )
+    if (
+        build_id_mismatch
+        or context["device_fingerprint_conflict"]
+        or (manifest_fingerprint and any(value != manifest_fingerprint for value in fingerprints))
+    ):
+        match = SourceVersionMatch.CONFLICT
+    context["trusted_build"] = match.value
+    if match is SourceVersionMatch.SOURCE_COMMIT:
+        context["status"] = "confirmed"
+        context["missing"] = []
+    elif match is SourceVersionMatch.CONFLICT:
+        context["status"] = "conflict"
+    return context

@@ -1,8 +1,10 @@
 <div class="container page-content" id="page-agent">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">💬</span> 私人助理{% include 'components/page-header-actions.html' %}
-                <button class="btn-xs" data-click="newAgentSession">新会话</button>
-                <button class="btn-xs btn-danger-quiet" data-click="cancelAgentSession">取消任务</button>
-                <button class="btn-xs" data-click="exportAgentSessionTranscript">导出记录</button>
+                <div class="ui-segmented" role="group" aria-label="会话操作">
+                    <button class="btn-xs" type="button" data-click="newAgentSession" data-busy-size="plain">新会话</button>
+                    <button class="btn-xs btn-danger-quiet" type="button" data-click="cancelAgentSession" data-busy-size="plain">取消任务</button>
+                    <button class="btn-xs" type="button" data-click="exportAgentSessionTranscript" data-busy-size="plain">导出记录</button>
+                </div>
             {% include 'components/page-header-end.html' %}
 
             <div class="ui-workspace-grid ui-workspace-grid--navigation agent-layout agent-layout-with-sessions ui-workspace-resizable ui-workspace-resizable--stack-900">
@@ -35,8 +37,8 @@
                     <div class="agent-composer">
                         <textarea id="agent-input" class="entry-field" rows="1" aria-label="发送给私人助理的消息" placeholder="描述你的目标：设备与固件、测试、报告、构建、工单或知识查询&#10;Ctrl+V 粘贴图片 · Shift+Enter 换行 · Enter 发送"></textarea>
                         <div class="agent-send-actions">
-                            <button class="btn-primary" data-click="sendAgentMessage" data-a0="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#message"></use></svg>发送</button>
-                            <button class="btn-xs agent-execute-action" data-click="sendAgentMessage" data-a0="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg>执行</button>
+                            <button class="btn-primary" data-busy-size="icon" data-click="sendAgentMessage" data-a0="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#message"></use></svg>发送</button>
+                            <button class="btn-xs agent-execute-action" data-busy-size="icon" data-click="sendAgentMessage" data-a0="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg>执行</button>
                         </div>
                     </div>
                 </div>

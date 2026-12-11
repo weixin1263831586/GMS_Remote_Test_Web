@@ -24,10 +24,10 @@
                     <legend>授权范围</legend>
                     <div id="agent-access-scope-details">
                         <div class="agent-access-scope-heading">
-                            <div>
-                                <button class="btn-xxs" type="button" data-click="agentAccessSetScopeSelection" data-a0="default">恢复推荐</button>
-                                <button class="btn-xxs" type="button" data-click="agentAccessSetScopeSelection" data-a0="all">全选</button>
-                                <button class="btn-xxs" type="button" data-click="agentAccessSetScopeSelection" data-a0="none">清空</button>
+                            <div class="ui-action-group">
+                                <button class="btn-xxs" type="button" data-click="agentAccessSetScopeSelection" data-a0="default" data-busy-size="plain">恢复推荐</button>
+                                <button class="btn-xxs" type="button" data-click="agentAccessSetScopeSelection" data-a0="all" data-busy-size="short">全选</button>
+                                <button class="btn-xxs" type="button" data-click="agentAccessSetScopeSelection" data-a0="none" data-busy-size="short">清空</button>
                             </div>
                         </div>
                         <div id="agent-access-scopes" class="agent-access-scopes"></div>
@@ -55,26 +55,26 @@
                 </div>
                 <div class="agent-access-code-value">
                     <strong id="agent-access-code-result" class="mono"></strong>
-                    <button class="btn-xs btn-primary" id="agent-access-copy-code" type="button" data-click="agentAccessCopyEnrollmentCode">复制配对码</button>
+                    <button class="btn-xs btn-primary" id="agent-access-copy-code" type="button" data-click="agentAccessCopyEnrollmentCode" data-busy-size="long">复制配对码</button>
                 </div>
                 <p id="agent-access-code-expiry">5 分钟内有效，只能使用一次。</p>
                 <div class="agent-access-code-next">
                     <span>命令已含本次配对码（0600 临时文件，不进 shell 历史）；粘贴到目标服务器直接执行，完成后刷新接入列表。</span>
-                    <button class="btn-xs" type="button" data-click="copyPaircodeInstallCommand">复制安装命令</button>
+                    <button class="btn-xs" type="button" data-click="copyPaircodeInstallCommand" data-busy-size="long">复制安装命令</button>
                 </div>
             </div>
         </div>
         <div id="agent-access-create-actions" class="modal-actions tech-dialog-actions agent-access-form-actions">
             <span class="agent-access-form-hint">生成时验证管理员身份，Agent 仅获得所选权限。</span>
-            <div>
-                <button class="btn-xs" type="button" data-click="agentAccessToggleCreate" data-a0="false">取消</button>
+            <div class="ui-action-group">
+                <button class="btn-xs" type="button" data-click="agentAccessToggleCreate" data-a0="false" data-busy-size="short">取消</button>
                 <button id="agent-access-create-submit" data-busy-size="long" class="btn-xs btn-primary" type="submit" form="agent-access-enroll-form">生成配对码</button>
             </div>
         </div>
 
         <div id="agent-access-result-actions" class="modal-actions tech-dialog-actions agent-access-form-actions" hidden>
             <span class="agent-access-form-hint">配对码只能使用一次，完成配对后可关闭此窗口。</span>
-            <button class="btn-xs" type="button" data-click="agentAccessDismissCode">关闭</button>
+            <button class="btn-xs" type="button" data-click="agentAccessDismissCode" data-busy-size="short">关闭</button>
         </div>
     </div>
 </div>
@@ -109,8 +109,8 @@
                             <div class="agent-sdk-path-empty">请先填写服务器并按回车「发现目录」</div>
                         </div>
                         <div class="agent-sdk-path-actions" id="agent-sdk-add-path-actions" hidden>
-                            <button type="button" class="btn-xxs" data-click="sdkConfigSelectAllPaths" data-a0="true">全选</button>
-                            <button type="button" class="btn-xxs" data-click="sdkConfigSelectAllPaths" data-a0="false">清空</button>
+                            <button type="button" class="btn-xxs" data-click="sdkConfigSelectAllPaths" data-a0="true" data-busy-size="short">全选</button>
+                            <button type="button" class="btn-xxs" data-click="sdkConfigSelectAllPaths" data-a0="false" data-busy-size="short">清空</button>
                         </div>
                         <small id="agent-sdk-add-path-hint">只列出 repo 工作区与 Android 源码树（含 build/envsetup.sh）；普通 git 仓（CI 工具、备份）不是 SDK 树，不再列为候选。</small>
                     </label>
@@ -156,8 +156,8 @@
         </div>
         <div class="modal-actions tech-dialog-actions agent-access-form-actions">
             <span class="agent-access-form-hint">注册前会连接服务器校验路径与 git 仓库；只读检索，绝不写入远端。</span>
-            <div>
-                <button class="btn-xs" type="button" data-click="sdkConfigToggleAddSdk" data-a0="false">取消</button>
+            <div class="ui-action-group">
+                <button class="btn-xs" type="button" data-click="sdkConfigToggleAddSdk" data-a0="false" data-busy-size="short">取消</button>
                 <button id="agent-sdk-add-probe-btn" data-busy-size="plain" class="btn-xs" type="button" data-click="sdkConfigProbePath">校验路径</button>
                 <button id="agent-sdk-add-submit" data-busy-size="plain" class="btn-xs btn-primary" type="submit" form="agent-sdk-add-form">添加</button>
             </div>
@@ -227,8 +227,8 @@
         </div>
         <div class="modal-actions tech-dialog-actions agent-access-form-actions">
             <span class="agent-access-form-hint">保存后同步更新 SDK 检索配置与统计卡。</span>
-            <div>
-                <button class="btn-xs" type="button" data-click="sdkConfigCloseEditSource">取消</button>
+            <div class="ui-action-group">
+                <button class="btn-xs" type="button" data-click="sdkConfigCloseEditSource" data-busy-size="short">取消</button>
                 <button id="agent-sdk-edit-submit" data-busy-size="plain" class="btn-xs btn-primary" type="submit" form="agent-sdk-edit-form">保存修改</button>
             </div>
         </div>
@@ -241,6 +241,6 @@
             <div class="tech-title-group"><span class="tech-title-glyph"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span id="agent-access-scopes-title" class="modal-title">Agent 授权范围</span></div>
             <button type="button" class="modal-close" aria-label="关闭授权范围" data-click="agentAccessCloseScopes">&times;</button>
         {% include 'components/modal-header-rule.html' %}</div>
-        <div id="agent-access-token-scope-list" class="modal-body"></div>
+        <div id="agent-access-token-scope-list" class="modal-body modal-grid"></div>
     </div>
 </div>

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import hashlib
 import logging
 import os
 import re
@@ -25,6 +26,7 @@ from foundation.document_parser import DocumentParseError, document_api_error
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.redaction import redact_sensitive_data
+from foundation.request_cancel import request_cancellation
 from foundation.responses import error_response, success_response
 from foundation.tasks import run_owned_thread
 from foundation.uploads import save_upload_to_path
@@ -125,7 +127,7 @@ STAGED_UPLOAD_COOLDOWN_SECONDS = 6 * 3600
 
 def reconcile_registry_tasks() -> list[str]:
     """Close every non-terminal durable task record left by the previous process."""
-    return reconcile_interrupted_imports()
+    return reconcile_interrupted_imports(_service.store)
 _STAGED_UPLOAD_NAME = re.compile(r"[0-9a-f]{12}_.+")
 
 
@@ -233,13 +235,16 @@ async def knowledge_page():
 @handle_api_errors
 async def list_spaces(request: Request):
     owner = _user(request)
-    # Pin the shared corpus first; preserve the store order within private spaces.
-    spaces = []
-    if public_reader(request):
-        spaces.extend(with_access(row, request, PUBLIC_KNOWLEDGE_OWNER)
-                      for row in _service.store.list_spaces(PUBLIC_KNOWLEDGE_OWNER))
-    spaces.extend(with_access(row, request, owner) for row in _service.store.list_spaces(owner))
-    return success_response(data={"spaces": spaces})
+    # Keep the shared library pinned independently of the initial selection.
+    # Account role, not temporary elevation, determines the preferred library.
+    user = public_reader(request)
+    private = [with_access(row, request, owner) for row in _service.store.list_spaces(owner)]
+    shared = [with_access(row, request, PUBLIC_KNOWLEDGE_OWNER)
+              for row in _service.store.list_spaces(PUBLIC_KNOWLEDGE_OWNER)] if user else []
+    spaces = shared + private
+    preferred = spaces if user and user.role == "admin" else private + shared
+    return success_response(data={"spaces": spaces,
+                                  "default_space_id": preferred[0]["space_id"] if preferred else ""})
 
 
 @personal_router.post("/spaces")
@@ -750,9 +755,44 @@ async def get_upload_progress(request: Request, upload_id: str):
     return success_response(data=upload_status(_user(request), upload_id) or {"phase": "inactive"})
 
 
+def _record_saved_import(user_id: str, doc: dict) -> bool:
+    """Checkpoint a committed document only after its original file reads back.
+
+    The database row and the attachment are different stores. A success
+    checkpoint is not written when the file is missing, outside the document
+    directory, or does not match the stored digest.
+    """
+    doc_id = str(doc.get("doc_id") or "")
+    saved = _service.store.get_doc(user_id, doc_id) if doc_id else None
+    digest = str(saved.get("original_sha256") or "") if saved else ""
+    if saved is None or any(
+        saved.get(key) != doc.get(key)
+        for key in ("original_sha256", "content_md", "updated_at")
+    ):
+        return False
+    if not _service.store.original_verified(user_id, doc_id, digest):
+        return False
+    report_upload("finalizing", 95, result={
+        "document_owner_id": user_id,
+        "doc_id": doc_id,
+        "original_sha256": digest,
+        "markdown_sha256": hashlib.sha256(str(saved.get("content_md") or "").encode("utf-8")).hexdigest(),
+        "updated_at": str(saved.get("updated_at") or ""),
+        "import_status": str(doc.get("import_status") or "updated"),
+    })
+    return True
+
+
+def _refuse_unverified_import():
+    """Terminal failure for an import whose artifact did not read back."""
+    finish_upload("failed")
+    return ApiError.dependency_unavailable("导入产物未能回读校验，导入任务未完成").to_response()
+
+
 @personal_router.post("/docs/{doc_id}/versions/upload")
 @handle_api_errors
 async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | None = File(None)):
+    principal = require_human_principal(request)
     user_id = resource_owner(_service.store, request, doc_id, write=True)
     current = _service.store.get_doc(user_id, doc_id)
     if not current:
@@ -771,20 +811,33 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
         if not catalog:
             return error_response("当前模型目录无法验证", 422)
     try:
-        with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
+        with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID"), actor_id=principal.actor_id):
             async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
                 doc = await decode_upload(request, _service.replace_doc_from_file, user_id, doc_id,
                                               file_path=str(path), filename=name, policy_import=policy_import)
             if not doc:
                 return error_response("文档不存在", 404)
-            report_upload("finalizing", 95)
+            if not _record_saved_import(user_id, doc):
+                return _refuse_unverified_import()
             if policy_import:
                 try:
                     await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
                 except (OSError, sqlite3.Error, ValueError):
+                    if not _service.store.original_verified(
+                        user_id, str(doc.get("doc_id") or ""), str(doc.get("original_sha256") or ""),
+                    ):
+                        return _refuse_unverified_import()
                     finish_upload("partial")
                     return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
-            finish_upload("completed")
+            if not _service.store.original_verified(
+                user_id, str(doc.get("doc_id") or ""), str(doc.get("original_sha256") or ""),
+            ):
+                return _refuse_unverified_import()
+            if not finish_upload("completed"):
+                return error_response(
+                    "文档已保存，但导入任务状态未确认，请核对文档后再操作",
+                    503, data={"doc_id": doc["doc_id"]},
+                )
             return success_response(data=with_access(doc, request, user_id), message="文档版本已更新")
     except DocumentParseError as exc:
         raise document_api_error(exc) from exc
@@ -803,6 +856,7 @@ async def upload_doc_file(
 ):
     if not file or not file.filename:
         return error_response("未提供文件", 400)
+    principal = require_human_principal(request)
     user_id, resolved = storage_scope(_service.store, request, space_id, write=True, default=True)
     policy_import = is_policy_import(tags)
     if user_id == PUBLIC_KNOWLEDGE_OWNER and policy_import:
@@ -817,7 +871,7 @@ async def upload_doc_file(
             return error_response('当前模型目录无法验证', 422)
     limit = MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE
     try:
-        with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
+        with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID"), actor_id=principal.actor_id):
             async with _stage_upload(file, user_id, limit=limit) as (tmp_path, safe_name):
                 doc = await decode_upload(
                     request,
@@ -830,16 +884,29 @@ async def upload_doc_file(
                     tags=tags,
                     policy_import=policy_import,
                 )
-            report_upload("finalizing", 95)
+            if not _record_saved_import(user_id, doc):
+                return _refuse_unverified_import()
             if policy_import and doc.get("import_status") != "existing_version":
                 try:
                     await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
                 except (OSError, sqlite3.Error, ValueError):
+                    if not _service.store.original_verified(
+                        user_id, str(doc.get("doc_id") or ""), str(doc.get("original_sha256") or ""),
+                    ):
+                        return _refuse_unverified_import()
                     finish_upload("partial")
                     return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
             message = {"duplicate": "文件已存在，未重复导入",
                        "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
-            finish_upload("completed")
+            if not _service.store.original_verified(
+                user_id, str(doc.get("doc_id") or ""), str(doc.get("original_sha256") or ""),
+            ):
+                return _refuse_unverified_import()
+            if not finish_upload("completed"):
+                return error_response(
+                    "文档已保存，但导入任务状态未确认，请核对文档后再操作",
+                    503, data={"doc_id": doc["doc_id"]},
+                )
             return success_response(data=with_access(doc, request, user_id), message=message)
     except DocumentParseError as exc:
         raise document_api_error(exc) from exc
@@ -860,16 +927,19 @@ async def ask_knowledge(request: Request):
         require_human_principal(request)
     requested = str(data.get("space_id") or "")
     owner, resolved = storage_scope(_service.store, request, requested)
-    result = await asyncio.to_thread(
-        _service.ask,
-        owner,
-        str(data.get("question") or ""),
-        space_id=resolved,
-        include_public=not requested and bool(public_reader(request)),
-        limit=limit,
-        include_external=data.get("include_external") is True,
-        include_authorized_imports=include_imports and owner != PUBLIC_KNOWLEDGE_OWNER,
-    )
+    # Retrieval answering can call a local model: stop it when the caller leaves.
+    async with request_cancellation(request) as stop:
+        result = await run_owned_thread(
+            _service.ask,
+            owner,
+            str(data.get("question") or ""),
+            space_id=resolved,
+            include_public=not requested and bool(public_reader(request)),
+            limit=limit,
+            include_external=data.get("include_external") is True,
+            include_authorized_imports=include_imports and owner != PUBLIC_KNOWLEDGE_OWNER,
+            stop=stop,
+        )
     return success_response(data=result)
 
 

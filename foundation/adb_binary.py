@@ -18,6 +18,8 @@ from __future__ import annotations
 import os
 import shutil
 
+from foundation.runtime_env import env_get
+
 
 def adb_binary() -> str:
     """Return the pinned or PATH-resolved adb binary path.
@@ -26,7 +28,7 @@ def adb_binary() -> str:
     fails loudly instead of silently flip-flopping server versions again.
     """
 
-    pinned = os.getenv("GMS_ADB_PATH", "").strip()
+    pinned = env_get("GMS_ADB_PATH", "").strip()
     if pinned:
         if os.path.isfile(pinned) and os.access(pinned, os.X_OK):
             return pinned

@@ -10,9 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fastapi import HTTPException
-
 from features.cluster import api as cluster_api
+from foundation.error_model import ApiError
 
 
 class LocalFileBrowseRootsTests(unittest.TestCase):
@@ -41,7 +40,7 @@ class LocalFileBrowseRootsTests(unittest.TestCase):
             with patch(
                 "features.cluster.local_bridge._suite_roots",
                 return_value=[str(inside)],
-            ), self.assertRaises(HTTPException):
+            ), self.assertRaises(ApiError):
                 cluster_api._local_execute(
                     "file_browse", {"path": str(outside)}
                 )

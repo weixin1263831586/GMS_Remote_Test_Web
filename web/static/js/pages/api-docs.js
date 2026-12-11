@@ -110,7 +110,7 @@ function goToTestCase(testType, moduleName, testCaseName) {
 }
 
 function openRedmineReplyModal(moduleName, testCaseName, failureIndex, issueIdFromReport) {
-    const modalId = 'redmine-reply-modal-' + Date.now();
+    const modalId = ModalLifecycle.nextId('redmine-reply-modal');
     const issueInputId = `${modalId}-issue-id`;
     const replyTextId = `${modalId}-reply-text`;
     const fileInputId = `${modalId}-files`;
@@ -118,7 +118,6 @@ function openRedmineReplyModal(moduleName, testCaseName, failureIndex, issueIdFr
     const modal = document.createElement('div');
     modal.id = modalId;
     modal.className = 'modal';
-    modal.style.cssText = 'z-index: 10001;';
 
     // 失败原因在报告数据里。页面没有 failure-reason-raw-* 节点，
     // 从 currentReportAnalysisData 取，和失败详情同一套字段。
@@ -138,8 +137,8 @@ function openRedmineReplyModal(moduleName, testCaseName, failureIndex, issueIdFr
     // <textarea> 均可被 `</textarea><img onerror=...>` 逃逸）。模板只含
     // 常量，报告数据在 DOM 构建后通过 .value 赋值。
     modal.innerHTML = `
-        <div class="modal-content modal-l tech-dialog tech-dialog--report-reply"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-            <div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-l tech-dialog tech-dialog--report-reply">${window.DialogFrameMarkup.perimeter}
+            <div class="modal-header tech-dialog-header">${window.DialogFrameMarkup.headerRule}
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">Redmine回复</span></div>
                 <button type="button" class="modal-close" aria-label="关闭" data-click="_actCloseModal" data-a0="${modalId}">&times;</button>
             </div>
@@ -167,23 +166,22 @@ function openRedmineReplyModal(moduleName, testCaseName, failureIndex, issueIdFr
                 </div>
             </div>
             <div class="modal-footer tech-dialog-footer">
-                <button type="button" class="btn-xs" data-click="_actCloseModal" data-a0="${modalId}">取消</button>
-                <button type="button" class="btn-xs btn-primary" data-click="confirmAndSendRedmineReply" data-a0="${modalId}">确认并发送</button>
+                <button type="button" class="btn-xs" data-click="_actCloseModal" data-a0="${modalId}" data-busy-size="short">取消</button>
+                <button type="button" class="btn-xs btn-primary" data-click="confirmAndSendRedmineReply" data-a0="${modalId}" data-busy-size="long">确认并发送</button>
             </div>
         </div>
     `;
 
-    document.body.appendChild(modal);
     // 报告来源数据经安全通道写入：DOM 属性赋值不做 HTML 解析。
-    const issueInputElement = document.getElementById(issueInputId);
+    const issueInputElement = modal.querySelector('[data-redmine-issue-input]');
     if (issueInputElement) {
         issueInputElement.value = issueIdFromReport || '';
     }
-    const replyTextElement = document.getElementById(replyTextId);
+    const replyTextElement = modal.querySelector('[data-redmine-reply-text]');
     if (replyTextElement) {
         replyTextElement.value = defaultReply;
     }
-    ModalManager.open(modalId);
+    ModalManager.registerDynamic(modal);
 
     const dropZone = document.getElementById(`${fileInputId}-drop`);
     if (dropZone) {
@@ -1104,7 +1102,7 @@ window.copyPreWithFlash = function (pre) {
         copyText(text);
     }
     pre.style.background = 'var(--success-color)';
-    pre.style.color = 'white';
+    pre.style.color = 'var(--darker-bg)';
     setTimeout(() => {
         pre.style.background = 'var(--darker-bg)';
         pre.style.color = 'var(--success-color)';

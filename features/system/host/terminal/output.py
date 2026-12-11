@@ -20,6 +20,7 @@ from typing import Any
 from starlette.websockets import WebSocketDisconnect
 
 from features.system.host.ssh import ssh_manager
+from foundation.ssh_pool import close_ssh
 
 from ...state import global_state
 
@@ -146,6 +147,30 @@ class LocalPtyChannel:
         return False
 
 
+def release_recorded_terminal_claim(
+    registry: Any,
+    source_id: str,
+    *,
+    device_key: str = "",
+    lease_id: str = "",
+    generation: Any = None,
+) -> None:
+    """Release one terminal claim only while the recorded lease is still current.
+
+    A later session that reused the same source keeps its claim. A close that
+    never recorded the lease id and generation does not release by source.
+    """
+    if registry is None or not str(source_id or ""):
+        return
+    device = str(device_key or "")
+    lease = str(lease_id or "")
+    if not device or not lease or generation is None or generation == "":
+        return
+    registry.release_operation_if_current(
+        device, lease, int(generation), str(source_id), status="released",
+    )
+
+
 def close_terminal_session_resources(session_info: dict[str, Any]) -> None:
     mode = session_info.get("mode")
     channel = session_info.get("channel")
@@ -159,18 +184,22 @@ def close_terminal_session_resources(session_info: dict[str, Any]) -> None:
         if mode == "adb" and ssh:
             ssh_manager.return_connection(ssh)
         elif ssh:
-            ssh.close()
+            close_ssh(ssh)
     except Exception:
         pass
-    claim_registry = session_info.get("claim_registry")
     claim_source_id = str(session_info.get("claim_source_id") or "")
-    if claim_registry is not None and claim_source_id:
-        try:
-            claim_registry.release(claim_source_id, status="released")
-        except Exception:
-            logger.exception(
-                "Failed to release terminal device claim %s", claim_source_id
-            )
+    try:
+        release_recorded_terminal_claim(
+            session_info.get("claim_registry"),
+            claim_source_id,
+            device_key=str(session_info.get("device_key") or ""),
+            lease_id=str(session_info.get("claim_id") or ""),
+            generation=session_info.get("claim_generation"),
+        )
+    except Exception:
+        logger.exception(
+            "Failed to release terminal device claim %s", claim_source_id
+        )
 
 
 def _submit_output(websocket, event_loop, payload: dict):

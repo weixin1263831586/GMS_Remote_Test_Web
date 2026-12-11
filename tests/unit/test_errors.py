@@ -119,3 +119,50 @@ def test_handle_api_errors_fallback_matches_shared_internal_envelope():
         raise RuntimeError("secret")
 
     assert _payload(explode())["code"] == "INTERNAL_ERROR"
+
+
+def test_api_error_propagates_across_context_managers_rollback_and_async():
+    from contextlib import asynccontextmanager, contextmanager
+
+    import pytest
+
+    from foundation.database import connect_sqlite
+    from foundation.error_model import ApiError
+
+    @contextmanager
+    def sync_cm():
+        yield
+
+    @asynccontextmanager
+    async def async_cm():
+        yield
+
+    def inner_conflict():
+        raise ApiError.conflict("busy")
+
+    with pytest.raises(ApiError) as sync_exc, sync_cm():
+        try:
+            inner_conflict()
+        except ApiError as err:
+            err.__traceback__ = err.__traceback__
+            raise ApiError.dependency_unavailable("wrapped") from err
+
+    assert sync_exc.value.status_code == 503
+    assert isinstance(sync_exc.value.__cause__, ApiError)
+    assert sync_exc.value.__cause__.status_code == 409
+
+    # Verify generator contextmanager unwind during SQLite transaction rollback.
+    with pytest.raises(ApiError) as db_exc, connect_sqlite(":memory:") as conn:
+        conn.execute("CREATE TABLE demo (id INTEGER PRIMARY KEY)")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("INSERT INTO demo (id) VALUES (1)")
+        raise ApiError.conflict("abort write")
+    assert db_exc.value.status_code == 409
+
+    async def run_async():
+        async with async_cm():
+            raise ApiError.forbidden("denied")
+
+    with pytest.raises(ApiError) as async_exc:
+        asyncio.run(run_async())
+    assert async_exc.value.status_code == 403

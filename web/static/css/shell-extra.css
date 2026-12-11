@@ -2,10 +2,10 @@
 
         /* Snackbar 右下角通知样式 */
         .snackbar-container {
-            position: fixed !important;
+            position: fixed;
             bottom: 20px;
             right: 20px;
-            z-index: 999999 !important;
+            z-index: 999999;
             display: flex;
             flex-direction: column;
             gap: 10px;
@@ -18,14 +18,14 @@
             padding: 14px 18px;
             min-width: 300px;
             max-width: 450px;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+            box-shadow: var(--shadow-lg);
             display: flex;
             align-items: flex-start;
             gap: 12px;
             pointer-events: auto;
             animation: snackbar-slide-in 0.3s ease-out;
             border-left: 4px solid var(--primary-color);
-            z-index: 999999 !important;
+            z-index: 999999;
             position: relative;
         }
         .snackbar.success { border-left-color: var(--success-color); }
@@ -54,7 +54,7 @@
         .snackbar-title {
 
 
-            color: #fff;
+            color: var(--text-primary);
             margin-bottom: 4px;
         }
         .snackbar-message {
@@ -80,7 +80,7 @@
         }
         .snackbar-close:hover {
             background: var(--border-color);
-            color: #fff;
+            color: var(--text-primary);
         }
 
 /* Policy answers use the Shell typography, spacing, and surface tokens. */

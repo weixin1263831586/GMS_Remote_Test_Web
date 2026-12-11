@@ -108,7 +108,7 @@ class SafePathTests(unittest.TestCase):
     def test_remote_home_file_path_rejects_unsafe_parts(self):
         self.assertEqual(
             remote_home_file_path('gms', '../payload.zip'),
-            '/home/gms/payload.zip',
+            '/home/gms/GMS-Suite/tmp/payload.zip',
         )
         with self.assertRaises(ValueError):
             remote_home_file_path('../bad', 'payload.zip')

@@ -4,9 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from features.cluster import commands_api
+from foundation.error_model import ApiError
 
 
 @pytest.mark.parametrize("stopping", [False, True])
@@ -18,7 +19,7 @@ async def test_poll_still_authenticates_and_fences_during_shutdown(monkeypatch, 
     monkeypatch.setattr(commands_api, "_authenticate", authenticate)
     monkeypatch.setattr(commands_api, "service", lambda: SimpleNamespace(repository=repository))
     request = Request({"type": "http", "gms.shutdown_requested": stopping})
-    with pytest.raises(HTTPException) as failure:
+    with pytest.raises(ApiError) as failure:
         await commands_api.poll_commands("worker-1", request, "Bearer fixture", "session", 2)
     assert failure.value.status_code == 409
     authenticate.assert_called_once_with("worker-1", "Bearer fixture")
@@ -40,4 +41,6 @@ async def test_shutdown_releases_poll_without_claiming_next_command(monkeypatch)
     monkeypatch.setattr(commands_api.asyncio, "sleep", begin_shutdown)
     result = await commands_api.poll_commands("worker-1", request, "Bearer fixture", "session", 2)
     assert result == {"success": True, "commands": []}
-    repository.poll_commands.assert_called_once_with("worker-1")
+    repository.poll_commands.assert_called_once_with(
+        "worker-1", expected_generation=2,
+    )

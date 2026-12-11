@@ -576,3 +576,24 @@ gms-rt-usbip-status() {
     # Use GET with query parameter
     api_call "/usbip/status?device_host=$(_urlencode "$device_host")" | jq '.'
 }
+
+# Follow accepted Worker commands without resubmitting the operation.
+gms-rt-cluster-command-status() {
+    [ "$#" -ge 1 ] && [ -n "$1" ] || return "$GMS_RT_EXIT_USAGE"
+    local id="$1"; shift
+    if [ "$#" -eq 0 ]; then
+        api_call "/cluster/commands/$(_urlencode "$id")"
+    elif [ "$1" = "--wait" ]; then
+        shift
+        _gms_rt_wait_for_record command "$id" "$@"
+    else
+        return "$GMS_RT_EXIT_USAGE"
+    fi
+}
+
+gms-rt-cluster-command-events() {
+    [ "$#" -ge 1 ] && [ "$#" -le 3 ] && [ -n "$1" ] || return "$GMS_RT_EXIT_USAGE"
+    local after="${2:--1}" limit="${3:-500}"
+    [[ "$after" =~ ^(-1|[0-9]{1,9})$ ]] && [[ "$limit" =~ ^[1-9][0-9]{0,3}$ ]] && [ "$limit" -le 2000 ] || return "$GMS_RT_EXIT_USAGE"
+    api_call "/cluster/commands/$(_urlencode "$1")/events?after=$after&limit=$limit"
+}

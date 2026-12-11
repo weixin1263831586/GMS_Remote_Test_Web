@@ -262,5 +262,42 @@ def test_derived_warning_only_lives_in_derived_dimension(tmp_path):
     clean = _ready_snapshot(store)
     assert snapshot_completeness(clean, [])["derived_text"] is True
 
+def test_legacy_snapshot_table_gains_actor_column(tmp_path):
+    """旧库没有 actor_id 列：重开必须补列，历史快照读取与状态更新不失败。"""
+    owner = tmp_path / "owner"
+    owner.mkdir()
+    db = owner / "evidence.sqlite3"
+    fresh = EvidenceStore(owner)
+    import sqlite3
+
+    conn = sqlite3.connect(fresh.db_path)
+    try:
+        ddl = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name='redmine_evidence_snapshots'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    db.unlink()
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute(ddl.replace("actor_id TEXT NOT NULL DEFAULT '',", ""))
+        conn.execute(
+            "INSERT INTO redmine_evidence_snapshots "
+            "(snapshot_id, issue_id, status, created_at) VALUES (?,?,?,?)",
+            ("ev_legacy", 648526, "queued", "2026-09-18T00:00:00+00:00"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    store = EvidenceStore(owner)
+    snapshot = store.get_snapshot("ev_legacy")
+    assert snapshot["actor_id"] == ""
+    # Legacy rows have no acting principal; the status change still commits and
+    # simply stays out of the shared registry.
+    store.update_snapshot("ev_legacy", status="failed")
+    assert store.get_snapshot("ev_legacy")["status"] == "failed"
+
+
 if __name__ == "__main__":
     unittest.main()

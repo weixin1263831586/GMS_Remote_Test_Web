@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import os
 import re
 import shutil
 import socket
@@ -14,8 +13,9 @@ import time
 from pathlib import Path
 from typing import Literal
 from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from features.auth import (
@@ -24,7 +24,10 @@ from features.auth import (
     require_elevated_admin,
 )
 from foundation.error_model import ApiError
+from foundation.errors import handle_api_errors
+from foundation.outbound import open_outbound, resolve_outbound_target
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 
 
 router = APIRouter(prefix="/api/tools/vpn-proxy", tags=["vpn-proxy"])
@@ -32,7 +35,7 @@ DEPLOYED_CONFIG = Path("/etc/rk-vpn-proxy/config.json")
 DISABLED_CLIENTS = Path("/etc/rk-vpn-proxy/disabled_clients.json")
 CLIENT_CONTROL_HELPER = Path("/usr/local/libexec/rk-vpn-proxy-client-control")
 SYSTEMCTL = shutil.which("systemctl") or "/usr/bin/systemctl"
-CONTROL_SOCKET = Path("/run") / f"{os.environ.get('GMS_SERVICE_NAME', 'gms-web-app')}-vpn-proxy-control.sock"
+CONTROL_SOCKET = Path("/run") / f"{env_get('GMS_SERVICE_NAME', 'gms-web-app')}-vpn-proxy-control.sock"
 SERVICES = {
     "proxy": "rk-vpn-proxy.service",
     "firewall": "rk-vpn-proxy-firewall.service",
@@ -47,7 +50,7 @@ class ProxyControlRequest(BaseModel):
 
 
 class ProxyClientAccessRequest(BaseModel):
-    action: Literal["enable", "disable"]
+    action: Literal["enable", "disable", "allow-add", "allow-remove"]
     client: str
 
 
@@ -87,10 +90,10 @@ def _stats(port: int) -> tuple[dict | None, str | None]:
     # Localhost is fixed to prevent SSRF.  No proxy environment may interfere.
     url = f"http://127.0.0.1:{port}/api/stats"
     try:
-        import urllib.request
-
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(url, timeout=2) as response:
+        # Same pinned opener as every other outbound call. Loopback and this
+        # non-standard port are an authorized host, and the opener ignores proxy env.
+        target = resolve_outbound_target(url, allowed_private_hosts={"127.0.0.1"})
+        with open_outbound(Request(url), target, timeout=2, connect_timeout=2) as response:
             if response.status != 200:
                 return None, "统计服务响应异常"
             payload = response.read(256 * 1024 + 1)
@@ -153,48 +156,34 @@ def _install_scripts(config: dict) -> dict:
     return {"linux": linux, "windows": windows}
 
 
-def _run_admin_command(command: list[str]) -> None:
-    # None of the command/args comes from the HTTP request.
-    try:
-        result = run_checked_command(
-            ["sudo", "-n", SYSTEMCTL, *command], timeout=20, env={**os.environ, "LC_ALL": "C"}, check=False,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise ApiError.dependency_timeout(
-            "等待代理服务操作超时，请刷新状态后查看 systemd 日志",
-        ) from error
-    except OSError as error:
-        raise ApiError.dependency_unavailable(
-            "代理控制命令不可用，请检查服务端 sudo 和 systemctl",
-        ) from error
-    if result.code:
-        # Never send arbitrary privileged stderr or local paths to the browser.
-        if "sudo: a password is required" in result.stderr.splitlines():
-            raise ApiError.dependency_unavailable(
-                "GMS 服务账号缺少代理启停的免密 sudo 权限，请联系主机管理员配置受限的 sudoers 规则",
-                next_actions=({"action": "为 GMS 服务账号配置固定代理启停命令的 NOPASSWD 权限"},),
-            )
-        raise ApiError.dependency_unavailable(
-            "服务操作失败，请检查 systemd 日志和 GMS 服务账号的 sudoers 规则",
-        )
+def _run_proxy_socket(action: Literal["start", "stop"]) -> None:
+    """Send one fixed action to the deployed socket-activated control handler.
 
-
-def _run_proxy_socket(action: Literal["start", "stop"]) -> bool:
+    The handler is the only supported path: it is root-owned, runs under systemd
+    hardening, and keeps the start order (firewall first) in one place. There is
+    deliberately no sudo fallback -- a Controller account holding NOPASSWD
+    systemctl rights can stop the production proxy and its kill switch from any
+    process it spawns, which is how an accident takes a working proxy down.
+    A missing control socket therefore fails closed with an install hint.
+    """
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(45)
-            try:
-                connection.connect(str(CONTROL_SOCKET))
-            except FileNotFoundError:
-                # Existing deployments can still use their scoped sudoers rule.
-                return False
+            connection.connect(str(CONTROL_SOCKET))
             connection.sendall(action.encode("ascii") + b"\n")
             with connection.makefile("rb") as reply:
                 if reply.readline(4) == b"OK\n":
-                    return True
+                    return
     except TimeoutError as error:
         raise ApiError.dependency_timeout(
             "等待代理服务操作超时，请刷新状态后查看 systemd 日志",
+        ) from error
+    except FileNotFoundError as error:
+        raise ApiError.dependency_unavailable(
+            "本机代理控制套接字未安装，无法启停代理",
+            next_actions=({"action": "在主机上运行 sudo ./restart_services.sh，或执行 "
+                                     "scripts/deployment/install_vpn_proxy_control.sh "
+                                     "<运行账号> <服务名> 安装控制套接字"},),
         ) from error
     except OSError as error:
         raise ApiError.dependency_unavailable(
@@ -248,6 +237,111 @@ def _is_authorized_client(client: str, config: dict) -> bool:
         return False
 
 
+def _allowlist_control_available() -> bool:
+    # Older installed helpers support only enable/disable. Detect the actual
+    # installed capability, not the upstream checkout revision.
+    if not _client_control_available():
+        return False
+    try:
+        result = run_checked_command([str(CLIENT_CONTROL_HELPER), "--help"], timeout=4, check=False)
+        return (result.code == 0 and "allow-add" in result.stdout
+                and "allow-remove" in result.stdout
+                and Path("/usr/local/lib/rk-vpn-proxy/build-installer.py").is_file()
+                and Path("/usr/local/libexec/rk-vpn-proxy-deployment").is_file())
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _client_networks(config: dict) -> list:
+    values = config.get("allowed_clients", [])
+    if not isinstance(values, list):
+        raise ValueError("Invalid allowed_clients")
+    return list(dict.fromkeys(ipaddress.ip_network(value, strict=False) for value in values))
+
+
+def _aggregate_clients(stats: dict | None, config: dict, disabled: list[str], state_known: bool) -> tuple[list[dict], dict]:
+    """Join TCP and access-log statistics by IP, excluding local probes.
+    Exact host rules share their IP row; subnet rules have their own row.
+    Counts and rows use the same client identity and source-health rules.
+    """
+    stats = stats or {}
+    sources = stats.get("sources") or {}
+    connections_known = sources.get("connections") is True
+    recent_known = sources.get("access_log") is True
+    try:
+        networks = _client_networks(config)
+        policy_known = bool(config) and isinstance(config.get("allowed_clients"), list)
+    except (ValueError, TypeError):
+        networks, policy_known = [], False
+    rows = {}
+    connected_clients, recent_clients, disabled_clients = set(), set(), set()
+
+    def client_row(value):
+        try:
+            address = ipaddress.ip_address(value)
+        except (ValueError, TypeError):
+            return None
+        mapped = getattr(address, "ipv4_mapped", None)
+        if address.is_loopback or address.is_unspecified or (
+            mapped is not None and (mapped.is_loopback or mapped.is_unspecified)
+        ):
+            return None
+        key = str(address)
+        if key not in rows:
+            matched = [str(net) for net in networks if address.version == net.version and address in net]
+            exact = str(ipaddress.ip_network(key))
+            rows[key] = {
+                "client": key, "kind": "ip", "networks": matched,
+                "rule": exact if exact in matched else None,
+                "connections": 0 if connections_known else None,
+                "requests": 0 if recent_known else None,
+                "bytes": 0 if recent_known else None,
+                "errors": 0 if recent_known else None,
+                "last_seen": None,
+                "access": ("unknown" if not policy_known or not state_known
+                           else "disabled" if key in disabled else "allowed" if matched else "unauthorized"),
+                "can_toggle": bool(matched and policy_known and state_known),
+            }
+        return rows[key]
+
+    for item in stats.get("connected", []) if connections_known else []:
+        if isinstance(item, dict) and (row := client_row(item.get("client"))) is not None:
+            row["connections"] += max(0, int(item.get("connections") or 0))
+            if row["connections"] > 0:
+                connected_clients.add(row["client"])
+    for item in stats.get("recent", []) if recent_known else []:
+        if isinstance(item, dict) and (row := client_row(item.get("client"))) is not None:
+            recent_clients.add(row["client"])
+            for field in ("requests", "bytes", "errors"):
+                row[field] += max(0, int(item.get(field) or 0))
+            seen = item.get("last_seen")
+            if isinstance(seen, (int, float)) and seen > (row["last_seen"] or 0):
+                row["last_seen"] = seen
+    for value in disabled:
+        if (row := client_row(value)) is not None:
+            disabled_clients.add(row["client"])
+    for net in networks:
+        if net.is_loopback or net.is_unspecified:
+            continue
+        if net.prefixlen == net.max_prefixlen:
+            client_row(str(net.network_address))
+        else:
+            key = str(net)
+            rows[key] = {"client": key, "kind": "network", "networks": [key], "rule": key,
+                         "connections": None, "requests": None, "bytes": None, "errors": None,
+                         "last_seen": None, "access": "network" if state_known else "unknown",
+                         "can_toggle": False}
+    def sort_key(row):
+        network = ipaddress.ip_network(row["client"])
+        return network.version, int(network.network_address), network.prefixlen
+
+    return sorted(rows.values(), key=sort_key), {
+        "connected": len(connected_clients) if connections_known else None,
+        "recent": len(recent_clients) if recent_known else None,
+        "disabled": len(disabled_clients) if state_known else None,
+    }
+
+
 @router.get("/status")
 def proxy_status(
     _user: CurrentUser | None = Depends(require_authenticated_user_when_auth_required),
@@ -260,6 +354,7 @@ def proxy_status(
     host = _host(config)
     proxy_url = f"http://{host}:{_port(config.get('proxy_port'), 7897)}" if host else ""
     disabled, disabled_error = _disabled_client_state()
+    rows, summary = _aggregate_clients(stats, config, disabled, not disabled_error)
     return {"success": True, "data": {
         "installed": installed,
         "services": services,
@@ -270,10 +365,13 @@ def proxy_status(
             if isinstance(config.get("allowed_clients"), list) else [],
         },
         "clients": stats,
+        "client_rows": rows,
+        "client_summary": summary,
         "stats_error": stats_error,
         "client_access": {
             "available": bool(installed and _client_control_available() and not disabled_error),
             "disabled": disabled,
+            "allowlist_available": bool(installed and not disabled_error and _allowlist_control_available()),
             "error": disabled_error,
         },
         "install": _install_scripts(config),
@@ -281,25 +379,21 @@ def proxy_status(
 
 
 @router.post("/control")
+@handle_api_errors
 def proxy_control(
     body: ProxyControlRequest,
     _admin: CurrentUser = Depends(require_elevated_admin),
 ) -> dict:
     if not _deployed_config():
-        raise HTTPException(status_code=409, detail="代理尚未部署，不能操作服务")
+        raise ApiError.conflict("代理尚未部署，不能操作服务")
     if not _CONTROL_LOCK.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail="已有代理服务操作进行中")
+        raise ApiError.conflict("已有代理服务操作进行中")
     try:
-        if not _run_proxy_socket(body.action):
-            if body.action == "start":
-                _run_admin_command(["start", SERVICES["firewall"]])
-                _run_admin_command(["start", SERVICES["proxy"]])
-            else:
-                _run_admin_command(["stop", SERVICES["proxy"]])
+        _run_proxy_socket(body.action)
         current = _service_state(SERVICES["proxy"])
         desired = "active" if body.action == "start" else "inactive"
         if current != desired:
-            raise HTTPException(status_code=503, detail="服务未达到目标状态，请查看 systemd 日志")
+            raise ApiError.dependency_unavailable("服务未达到目标状态，请查看 systemd 日志")
         return {"success": True, "data": {"action": body.action, "state": current}}
     finally:
         _CONTROL_LOCK.release()
@@ -307,48 +401,71 @@ def proxy_control(
 
 
 @router.post("/client-control", include_in_schema=False)
+@handle_api_errors
 def proxy_client_control(
     body: ProxyClientAccessRequest,
     _admin: CurrentUser = Depends(require_elevated_admin),
 ) -> dict:
-    """Grant/revoke one configured source IP through the deployed root helper.
-
-    The helper is fixed and root-owned, and validates the exact client again.
-    No browser argument can name a command, file, systemd unit or network CIDR.
-    """
+    """Use the fixed upstream root helper for exact IP and CIDR operations."""
     config = _deployed_config()
     if not config:
-        raise HTTPException(status_code=409, detail="vpn-proxy 尚未安装")
-    if not _is_authorized_client(body.client, config):
-        raise HTTPException(status_code=400, detail="IP 不属于当前授权网段或格式不合法")
+        raise ApiError.conflict("vpn-proxy 尚未安装")
+    allowlist = body.action in {"allow-add", "allow-remove"}
+    client = body.client
+    if allowlist:
+        try:
+            network = ipaddress.ip_network(client.strip(), strict=False)
+            if network.prefixlen == 0 or network.is_loopback or network.is_unspecified:
+                raise ValueError("Invalid client network")
+            client = str(network)
+        except (ValueError, TypeError) as error:
+            raise ApiError.malformed_request("请输入有效的客户端 IP 或网段") from error
+        if not _allowlist_control_available():
+            raise ApiError.dependency_unavailable("授权网段管理尚未部署，请升级 vpn-proxy")
+    elif not _is_authorized_client(client, config):
+        raise ApiError.malformed_request("IP 不属于当前授权网段或格式不合法")
     if not _client_control_available():
-        raise HTTPException(status_code=503, detail="客户端访问控制尚未部署，请先升级 vpn-proxy")
+        raise ApiError.dependency_unavailable("客户端访问控制尚未部署，请先升级 vpn-proxy")
     _, state_error = _disabled_client_state()
     if state_error:
-        raise HTTPException(status_code=503, detail=state_error)
+        raise ApiError.dependency_unavailable(state_error)
     if not _CONTROL_LOCK.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail="已有代理控制操作进行中")
+        raise ApiError.conflict("已有代理控制操作进行中")
     try:
+        if allowlist:
+            try:
+                current = [str(net) for net in _client_networks(_deployed_config())]
+            except (ValueError, TypeError) as error:
+                raise ApiError.dependency_unavailable("授权网段配置不可读") from error
+            if body.action == "allow-add" and client in current:
+                raise ApiError.conflict("该网段已授权")
+            if body.action == "allow-remove" and (client not in current or len(current) <= 1):
+                raise ApiError.conflict("网段未授权或为最后一个授权网段")
         try:
             result = run_checked_command(
-                ["sudo", "-n", str(CLIENT_CONTROL_HELPER), body.action, body.client], timeout=25, check=False,
+                ["sudo", "-n", str(CLIENT_CONTROL_HELPER), body.action, client],
+                timeout=180 if allowlist else 25, check=False,
             )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise HTTPException(status_code=503, detail="客户端访问控制不可用或超时") from error
+        except subprocess.TimeoutExpired as error:
+            raise ApiError.dependency_timeout("客户端访问控制不可用或超时") from error
+        except OSError as error:
+            raise ApiError.dependency_unavailable("客户端访问控制不可用或超时") from error
         if result.code:
-            raise HTTPException(
-                status_code=503,
-                detail="客户端访问控制失败；检查 sudoers、Squid ACL 和 systemd 日志",
+            raise ApiError.dependency_unavailable(
+                "客户端访问控制失败；检查 sudoers、Squid ACL 和 systemd 日志",
             )
         try:
             reported = json.loads(result.stdout)
         except (TypeError, ValueError, json.JSONDecodeError) as error:
-            raise HTTPException(status_code=503, detail="客户端控制结果格式无效") from error
-        expected_disabled = body.action == "disable"
-        if (not isinstance(reported, dict)
-                or reported.get("client") != body.client
-                or reported.get("disabled") is not expected_disabled):
-            raise HTTPException(status_code=503, detail="客户端控制结果与请求不一致")
+            raise ApiError.dependency_unavailable("客户端控制结果格式无效") from error
+        valid = isinstance(reported, dict) and reported.get("client") == client
+        if allowlist:
+            expected = [*current, client] if body.action == "allow-add" else [net for net in current if net != client]
+            valid = valid and reported.get("action") == body.action and reported.get("allowed_clients") == expected
+        else:
+            valid = valid and reported.get("disabled") is (body.action == "disable")
+        if not valid:
+            raise ApiError.dependency_unavailable("客户端控制结果与请求不一致")
         return {"success": True, "data": reported}
     finally:
         _CONTROL_LOCK.release()

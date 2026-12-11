@@ -1,88 +1,62 @@
 /* System architecture v2: scoped visual language for all eight canonical architecture views.
    The workspace header/tabs still belong exclusively to workspace-tabs.css. */
 .architecture-v2 {
-  --arch-v2-purple:#a583f5;
-  --arch-v2-blue:#56b9ff;
-  --arch-v2-teal:#36d5b3;
-  --arch-v2-gold:#edbd55;
-  --arch-v2-panel:#1b1b27;
-  --arch-v2-stroke:#3a3851;
-  --arch-v2-muted:#a9a5bc;
-  --arch-access:#ae86f7;
-  --arch-control:#55bcff;
-  --arch-worker:#efbe57;
-  --arch-resource:#39d9a8;
-  --arch-data:#58c8ff;
-  --arch-command:#b99dff;
-  --arch-node:#141525;
-  background:#15151e;
+  background: var(--page-background);
 }
 .architecture-v2 main{max-width:none}
 .architecture-v2 .arch-pane{min-width:0}
+@media(min-width:1191px){
+  .architecture-v2{min-height:100dvh;display:flex;flex-direction:column}
+  .architecture-v2 main,.architecture-v2 .arch-pane:not([hidden]){
+    display:flex;flex-direction:column;flex:1;min-width:0
+  }
+  .architecture-v2 .arch-v2-bottom{flex:none}
+}
 .architecture-v2 .arch-v2-panel,
 .architecture-v2 .arch-v2-info-panel{
   margin:0;min-width:0;overflow:hidden;
-  border-radius:10px;border:1px solid var(--arch-v2-stroke);
-  background:linear-gradient(145deg,#1c1b2a 0%,#171823 85%);
+  border-radius:10px;border:1px solid var(--border-color);
+  background:linear-gradient(145deg, color-mix(in srgb, var(--light-bg) 55%, var(--card-bg)) 0%, var(--card-bg) 85%);
 }
 .architecture-v2 .arch-v2-panel{padding:0}
-.architecture-v2 .arch-v2-platform-layout{display:grid;grid-template-columns:minmax(0,1fr) 200px;align-items:stretch;gap:12px;padding:12px}
-.architecture-v2 .arch-v2-bottom{display:grid;gap:12px;margin:12px 0 0}
-.architecture-v2 .arch-v2-bottom--platform{grid-template-columns:minmax(0,1.18fr) minmax(0,1fr)}
+.architecture-v2 .arch-v2-bottom{display:grid;gap:var(--ui-spacing-sm);margin:var(--ui-spacing-sm) 0 0}
 .architecture-v2 .arch-v2-flow-bottom{grid-template-columns:repeat(3,minmax(0,1fr))}
 .architecture-v2 .arch-v2-info-panel{padding:0}
 .architecture-v2 .arch-v2-info-panel h2{
   margin:0;padding:11px 13px;
-  line-height:1.35;color:#e9e4f7;
-  border-bottom:1px solid #3a374a;
+  line-height:1.35;color:var(--text-primary);
+  border-bottom:1px solid var(--border-color);
 }
-.architecture-v2 .arch-v2-table-scroll{overflow-x:auto;max-width:100%}
 .architecture-v2 .arch-v2-info-panel table{
   border-collapse:collapse;width:100%;min-width:530px;
   line-height:1.55;
 }
 .architecture-v2 .arch-v2-info-panel th,
 .architecture-v2 .arch-v2-info-panel td{
-  text-align:left;border-bottom:1px solid #333145;
+  text-align:left;border-bottom:1px solid var(--border-color);
 }
-.architecture-v2 .arch-v2-info-panel td:first-child{color:#d9c8ff;white-space:nowrap}
+.architecture-v2 .arch-v2-info-panel td:first-child{color:var(--primary-light);white-space:nowrap}
 .architecture-v2 .arch-v2-info-panel tr:last-child td{border-bottom:0}
-.architecture-v2 .arch-v2-timeline{margin:0;padding:8px 13px;list-style:none;counter-reset:arch-v2-count}
-.architecture-v2 .arch-v2-timeline li{
-  counter-increment:arch-v2-count;display:flex;align-items:center;gap:11px;
-  padding:7px 2px;color:#ccc6db;border-bottom:1px solid #353247;
-}
-.architecture-v2 .arch-v2-timeline li:last-child{border-bottom:0}
-.architecture-v2 .arch-v2-timeline li::before{
-  content:counter(arch-v2-count,decimal-leading-zero);
-  min-width:30px;padding:3px 5px;text-align:center;border-radius:16px;
-  background:#554189;color:#eee5ff;
-}
 .architecture-v2 .arch-v2-mini{border-top:2px solid var(--mini-accent)}
-.architecture-v2 .arch-v2-mini--usb,.architecture-v2 .arch-v2-mini--worker{--mini-accent:#4baff8}
-.architecture-v2 .arch-v2-mini--access{--mini-accent:#ae86f7}
-.architecture-v2 .arch-v2-mini--risk{--mini-accent:#e5ba6c}
+.architecture-v2 .arch-v2-mini--usb,.architecture-v2 .arch-v2-mini--worker{--mini-accent:var(--ui-chart-capability)}
+.architecture-v2 .arch-v2-mini--access{--mini-accent:var(--ui-chart-app)}
+.architecture-v2 .arch-v2-mini--risk{--mini-accent:var(--ui-chart-quality)}
 .architecture-v2 .arch-v2-mini h2{display:flex;gap:9px;align-items:center}
-.architecture-v2 .arch-v2-mini p{line-height:1.65;color:#beb7d0;padding:12px 14px;margin:0;min-height:76px}
+.architecture-v2 .arch-v2-mini p{line-height:1.65;color:var(--text-secondary);padding:12px 14px;margin:0;min-height:76px}
 .architecture-v2 .arch-v2-step{
   padding:3px 6px;border-radius:18px;
-  background:color-mix(in srgb,var(--mini-accent) 25%,#292234);
-  color:#f3edff;
+  background:color-mix(in srgb,var(--mini-accent) 22%,var(--card-bg));
+  color:var(--text-primary);
 }
 .architecture-v2 .arch-v2-svg-frame{
-  margin:0 12px 12px;border-color:#3d3854;border-radius:10px;
-  background:radial-gradient(ellipse 70% 65% at 48% 95%,rgba(79,62,179,.13),transparent),#14141f;
+  margin:0 12px 12px;border-color:var(--border-color);border-radius:10px;
+  background:radial-gradient(ellipse 70% 65% at 48% 95%,color-mix(in srgb,var(--primary-color) 13%,transparent),transparent),var(--ui-arch-canvas-bg);
 }
-.architecture-v2 :is(.arch-v2-mini,.arch-v2-svg-frame) :focus-visible{outline:2px solid #b99dff;outline-offset:2px}
-@media(max-width:1370px){
-  .architecture-v2 .arch-v2-platform-layout{grid-template-columns:minmax(0,1fr)}
-}
+.architecture-v2 :is(.arch-v2-mini,.arch-v2-svg-frame) :focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 @media(max-width:1050px){
   .architecture-v2 .arch-v2-flow-bottom{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .architecture-v2 .arch-v2-bottom--platform{grid-template-columns:1fr}
 }
 @media(max-width:680px){
-  .architecture-v2 .arch-v2-platform-layout{padding:8px}
   .architecture-v2 .arch-v2-flow-bottom{grid-template-columns:1fr}
   .architecture-v2 .arch-v2-svg-frame{margin:0 7px 7px}
   .architecture-v2 .arch-v2-mini p{min-height:0}

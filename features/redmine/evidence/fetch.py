@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlparse
 
 import aiohttp
 
+from foundation.log_setup import call_in_context
 from foundation.outbound_aiohttp import create_async_http_session
 from foundation.private_config import write_atomic_bytes
 from foundation.timestamps import utc_iso
@@ -66,7 +67,7 @@ async def _disk_operation(operation, *args) -> None:
     """Finish an in-flight thread operation before its file can be closed."""
     # An executor Future is not independently cancelled by shutdown's
     # all_tasks() sweep. Shield it until the real thread operation finishes.
-    task = asyncio.get_running_loop().run_in_executor(None, operation, *args)
+    task = asyncio.get_running_loop().run_in_executor(None, call_in_context(operation, *args))
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -79,8 +80,10 @@ async def _disk_operation(operation, *args) -> None:
 class EvidenceFetcher:
     """对一个 issue 执行一次完整证据抓取并写入 owner evidence store。"""
 
-    def __init__(self, owner_id: str, store: EvidenceStore | None = None):
+    def __init__(self, owner_id: str, store: EvidenceStore | None = None, *, actor_id: str = ""):
         self.owner_id = str(owner_id)
+        # Acting principal for this fetch; a scheduled refetch declares itself.
+        self.actor_id = str(actor_id or "").strip()
         self.store = store or owner_evidence_store(owner_id)
         # 下载阶段收集、统一在派生阶段并发执行的作业（image/archive）。
         self._pending_derive: list[dict[str, Any]] = []
@@ -90,7 +93,9 @@ class EvidenceFetcher:
     def create_snapshot(self, issue_id: int, download: str = "none") -> dict[str, Any]:
         if download not in DOWNLOAD_POLICIES:
             raise EvidenceError(f"download 策略必须是 {DOWNLOAD_POLICIES} 之一", status_code=422)
-        return self.store.create_snapshot(issue_id=int(issue_id), download_policy=download)
+        return self.store.create_snapshot(
+            issue_id=int(issue_id), download_policy=download, actor_id=self.actor_id,
+        )
 
     async def probe_issue(self, issue_id: int) -> None:
         """Validate that the configured identity can read this issue, without storing it."""
@@ -826,9 +831,9 @@ def reconcile_interrupted_fetches(root: Path | None = None) -> list[dict[str, st
     return reconciled
 
 
-def start_evidence_fetch(owner_id: str, snapshot: dict[str, Any]) -> asyncio.Task:
+def start_evidence_fetch(owner_id: str, snapshot: dict[str, Any], *, actor_id: str = "") -> asyncio.Task:
     """启动受控后台抓取任务（Controller 生命周期内跟踪）。"""
-    fetcher = EvidenceFetcher(owner_id)
+    fetcher = EvidenceFetcher(owner_id, actor_id=actor_id)
     # 活跃登记：重启对账据此识别"有执行者"的中间态，不做中断标记。
     active_key = (sanitize_owner_id(owner_id), str(snapshot.get("snapshot_id") or ""))
     _ACTIVE_FETCH_SNAPSHOTS.add(active_key)

@@ -24,6 +24,8 @@ def export_client(tmp_path, monkeypatch):
     execute = AsyncMock(return_value={"raw_output": ""})
     monkeypatch.setattr(api, "_run_worker_command", execute)
     app = FastAPI()
+    from foundation.error_model import register_api_error_handler
+    register_api_error_handler(app)
 
     @app.middleware("http")
     async def identity(request, call_next):

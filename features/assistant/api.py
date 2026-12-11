@@ -5,7 +5,7 @@ import re
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -110,7 +110,7 @@ from features.assistant.workspace import (
     _normalize_workspace_context,
     _request_missing_params,
 )
-from features.auth import require_human_principal_when_auth_required
+from features.auth import principal_actor_id, require_human_principal_when_auth_required
 from features.users import get_client_id_from_request, owner_id_from_request
 from foundation.error_model import ApiError
 from foundation.responses import error_response, success_response
@@ -119,6 +119,28 @@ from foundation.timestamps import utc_iso_seconds_offset
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def _chat_actor(request: Request, owner_id: str) -> str:
+    try:
+        return principal_actor_id(request)
+    except HTTPException:
+        return owner_id
+
+
+def _finish_agent_chat(session):
+    """Close a request-owned turn, then return the session payload."""
+    from features.assistant.turn_task import release_assistant_turn
+
+    status = session.get("status")
+    if status == "cancelled":
+        outcome = "cancelled"
+    elif status == "error":
+        outcome = "failed"
+    else:
+        outcome = "completed"
+    release_assistant_turn(str(session.get("session_id") or ""), outcome, owner="request")
+    return success_response({"session": _session_payload(session)}, "Agent updated")
 
 
 class AgentChatRequest(BaseModel):
@@ -160,10 +182,35 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
     session = await _get_or_create_session(req.session_id, client_id, owner_id)
     if session.get("agent_image_busy"):
         return error_response("本轮图片分析尚未完成", 409)
+    from features.assistant.turn_task import release_assistant_turn, start_assistant_turn
+
+    start_assistant_turn(session, _chat_actor(request, owner_id))
+    try:
+        return await _run_agent_chat(request, req, session, message)
+    except BaseException:
+        # Includes cancellation of the HTTP coroutine. A handed-off model
+        # loop retains its own execution; a request failure must not leave
+        # the request-owned task permanently running or mask the exception.
+        try:
+            release_assistant_turn(session["session_id"], "failed", owner="request")
+        except Exception:
+            logger.exception("Failed to close interrupted assistant request")
+        raise
+
+
+async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict, message: str):
+    """Execute only after the request has acquired its turn."""
     if req.images:
         from features.assistant.image_input import analyze_image_turn
+        from features.assistant.turn_task import release_assistant_turn
 
-        return await analyze_image_turn(session, message, req.images)
+        response = await analyze_image_turn(session, message, req.images)
+        release_assistant_turn(
+            session["session_id"],
+            "failed" if getattr(response, "status_code", 200) >= 400 else "completed",
+            owner="request",
+        )
+        return response
     if req.workspace_context:
         supplied_workspace = _normalize_workspace_context(req.workspace_context)
         session["workspace_context"] = {
@@ -190,19 +237,19 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
             await _handle_workflow_plan_message(
                 session, workflow_action_map[req.action], workflow_pending, request
             )
-            return success_response({"session": _session_payload(session)}, "Agent updated")
+            return _finish_agent_chat(session)
         # 确认执行类消息直接放行到第 1 段确认链；其余先尝试计划修改。
         if not _is_workflow_confirm_message(message):
             handled = await _handle_workflow_plan_message(session, message, workflow_pending, request)
             if handled:
-                return success_response({"session": _session_payload(session)}, "Agent updated")
+                return _finish_agent_chat(session)
 
     # --- 1. Check pending plan confirmation ---
     pending_plan = session.get("pending_plan")
     wants_execute = req.execute or _is_workflow_confirm_message(message)
     if wants_execute and (session.get("agent_thinking") or session.get("status") == "thinking"):
         _append_message(session, "assistant", "Agent 正在规划，请等待当前计划生成后再确认执行。")
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
     if pending_plan and wants_execute:
         if pending_plan.get("type") == "generic_action":
             intent_data = pending_plan.get("intent")
@@ -223,14 +270,14 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
             missing = _missing_required_params(tool, params)
             if missing:
                 _request_missing_params(session, missing)
-                return success_response({"session": _session_payload(session)}, "Agent updated")
+                return _finish_agent_chat(session)
             from features.assistant.project_agent import execute_confirmed_tool
 
             submitted, repeat_hint = await submit_pending_plan_once(
                 pending_plan, lambda _plan: execute_confirmed_tool(session, request, tool_name, params))
             if submitted is None:
                 _append_message(session, "assistant", repeat_hint)
-                return success_response({"session": _session_payload(session)}, "Agent updated")
+                return _finish_agent_chat(session)
             tool_result = submitted["outcome"]
 
             update_context(
@@ -284,7 +331,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
             session["pending_plan"] = None
             session["status"] = "idle"
             _append_message(session, "assistant", "待执行计划格式已失效，请重新发起操作。")
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     # Restricted shared scan content is displayed only through a human-authorized API.
     # Keep the query, not the retrieved policy body, in the durable transcript.
@@ -297,25 +344,25 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
             target = comparison_target(message) if compare else policy_lookup_target(message)
         if target:
             await append_policy_reply(session, request, message, target, execute=executor.execute, compare=compare)
-            return success_response({"session": _session_payload(session)}, "Agent updated")
+            return _finish_agent_chat(session)
 
     # Model-led discovery covers the project tool catalog; rules remain a fallback.
     if not req.action or req.action in {"agent_choices", "agent_retry"}:
         from features.assistant.project_agent import start_project_turn
 
         if await start_project_turn(session, request, req):
-            return success_response({"session": _session_payload(session)}, "Agent updated")
+            return _finish_agent_chat(session)
         if not req.action and not req.execute:
             from features.gms import is_partner_policy_question, policy_topic_target
 
             compare = is_policy_comparison(message)
             if (compare or is_partner_policy_question(message)) and (target := policy_topic_target(message, message)):
                 await append_policy_reply(session, request, message, target, execute=executor.execute, compare=compare)
-                return success_response({"session": _session_payload(session)}, "Agent updated")
+                return _finish_agent_chat(session)
             if is_read_only_knowledge(message):
                 if not await run_knowledge_turn(session, request, req, execute=executor.execute, infer=None):
                     _append_message(session, "assistant", "暂未找到足以确认答案的原文。可补充技术术语、Android 版本或文档名称。")
-                return success_response({"session": _session_payload(session)}, "Agent updated")
+                return _finish_agent_chat(session)
 
     # --- 2. Resolve intent through multi-stage router ---
     from features.assistant.intent import resolve as resolve_intent
@@ -350,7 +397,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
                 session, "assistant",
                 "与用户已明确的要求冲突：" + "；".join(conflicts),
             )
-            return success_response({"session": _session_payload(session)}, "Agent updated")
+            return _finish_agent_chat(session)
         draft = build_workflow_draft(entities, workspace)
         draft["user_constraints"] = constraints
         draft["operation_id"] = str(uuid.uuid4())
@@ -372,14 +419,14 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
             kind="plan",
             data={"plan": {"type": _WORKFLOW_PLAN_TYPE, "draft": draft, "preflight": preflight}},
         )
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     if req.action:
         tool = registry.get(req.action)
         if not tool:
             _append_message(session, "assistant", f"未知操作：{req.action}")
             session["status"] = "idle"
-            return success_response({"session": _session_payload(session)}, "Agent updated")
+            return _finish_agent_chat(session)
 
         params = _apply_workspace_tool_params(
             tool.name, _jsonable(req.params or {}), workspace
@@ -387,7 +434,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         missing = _missing_required_params(tool, params)
         if missing:
             _request_missing_params(session, missing)
-            return success_response({"session": _session_payload(session)}, "Agent updated")
+            return _finish_agent_chat(session)
         if tool.requires_confirm and not req.execute:
             session["pending_plan"] = {
                 "intent": {"tool_name": tool.name, "params": params, "category": tool.category},
@@ -403,7 +450,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
                 kind="plan",
                 data={"plan": {"tool_name": tool.name, "params": params, "type": "generic_action"}},
             )
-            return success_response({"session": _session_payload(session)}, "Agent updated")
+            return _finish_agent_chat(session)
 
         tool_result = await executor.execute(session, request, tool.name, params)
         update_context(
@@ -417,7 +464,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         _append_message(session, "assistant", resp.content, kind=resp.kind, data=resp.to_message_data(), private_params=params)
         if not _discard_stale_pending_plan(session):
             session["status"] = "monitoring" if (session.get("active_run") or {}).get("redmine_run_id") else "idle"
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     intent = resolve_intent(message, session)
 
@@ -437,7 +484,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         # 用户仍可“重新规划/取消计划”。
         if not _discard_stale_pending_plan(session):
             session["status"] = "idle"
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     # --- 2b. Capabilities: special handling ---
     if intent.tool_name == "agent_capabilities":
@@ -445,7 +492,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         _append_message(session, "assistant", text, data={"page": "agent"})
         session["status"] = "idle"
         session["pending_plan"] = None
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     if intent.tool_name == "page_overview":
         _append_message(
@@ -459,13 +506,13 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         )
         session["status"] = "idle"
         session["pending_plan"] = None
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     if intent.tool_name == "greeting":
         _append_message(session, "assistant", "你好，我是 GMS 远程测试 Agent。可以查设备/套件/报告/状态，也能生成测试计划、做 retry 和失败分析；问「每个页面功能」可以看完整页面说明。", data={"page": "agent"})
         session["status"] = "idle"
         session["pending_plan"] = None
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     # --- 2c. Navigate: special handling ---
     if intent.tool_name == "navigate":
@@ -477,7 +524,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
             _append_message(session, "assistant", "没有识别到要打开的页面。", data={"page": "agent"})
         session["status"] = "idle"
         session["pending_plan"] = None
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     # --- 2d. Run test: generate an explicit test-execution plan ---
     if intent.is_run_test:
@@ -505,7 +552,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         session["status"] = "planning"
         _append_step(session, "生成测试计划", "done", "已根据自然语言匹配设备和测试套件", {"plan": plan})
         _append_message(session, "assistant", _summarize_plan(plan), kind="plan", data={"plan": plan})
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     tool_params = _apply_workspace_tool_params(
         intent.tool_name, intent.params, workspace
@@ -513,7 +560,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
     missing = _missing_required_params(intent.tool, tool_params)
     if missing:
         _request_missing_params(session, missing)
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     # --- 2e. Dangerous/confirm-required: show confirmation plan ---
     if intent.needs_confirm and not req.execute:
@@ -535,7 +582,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         session["status"] = "planning"
         _append_message(session, "assistant", plan_text, kind="plan",
                         data={"plan": {"tool_name": intent.tool_name, "params": tool_params, "type": "generic_action"}})
-        return success_response({"session": _session_payload(session)}, "Agent updated")
+        return _finish_agent_chat(session)
 
     # --- 3. Execute tool ---
     tool_result = await executor.execute(session, request, intent.tool_name, tool_params)
@@ -557,7 +604,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
     # 普通读工具查询收敛 pending_plan：未提交工作流计划保留（审核不变量）。
     if not _discard_stale_pending_plan(session):
         session["status"] = "monitoring" if (session.get("active_run") or {}).get("redmine_run_id") else "idle"
-    return success_response({"session": _session_payload(session)}, "Agent updated")
+    return _finish_agent_chat(session)
 
 
 @router.get("/api/agent/sessions")
@@ -672,12 +719,24 @@ async def cancel_agent_session(session_id: str, request: Request):
         session = _restore_session(session_id, client_id, owner_id)
     if not session_owned_by(session, owner_id):
         return success_response(_expired_session_payload(session_id), "Agent session expired")
+    from features.assistant.project_agent import cancel_project_turn, project_turn_running
+    from features.assistant.turn_task import (
+        release_assistant_turn,
+        request_stop_assistant_turn,
+        turn_owner,
+    )
+
+    observed_token = (session.get("active_run") or {}).get("monitor_token")
+    request_stop_assistant_turn(session_id)
     cancel_monitor_task(session_id)
     redmine_active = bool((session.get("active_run") or {}).get("redmine_run_id"))
-    _finish_run_state(session, "cancelled")
-    from features.assistant.project_agent import cancel_project_turn
-
+    _finish_run_state(session, "cancelled", monitor_token=observed_token)
     cancel_project_turn(session_id)
+    # A request still inside the HTTP handler confirms its own exit. A handed
+    # off model loop confirms from its finally; if that loop has already
+    # exited, confirm here.
+    if not project_turn_running(session_id) and turn_owner(session_id) == "background":
+        release_assistant_turn(session_id, "cancelled", owner=None)
     from .session_log import close_unowned_steps
 
     close_unowned_steps(session, detail="本会话已取消，执行结果未确认。")

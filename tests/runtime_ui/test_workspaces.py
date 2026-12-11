@@ -1042,19 +1042,28 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                         else "#terminal-workspace-grid"
                     )
                     expect(page.locator("body")).to_have_class(re.compile(r"workspace-scope-pending"))
-                    expect(page.locator(f"{page_selector} .host-workspace-mode-pending")).to_be_visible()
-                    expect(page.locator(f"{page_selector} .host-workspace-layouts")).to_be_hidden()
+                    initial_scope = page.locator("html").get_attribute("data-initial-workspace-scope")
+                    if initial_scope == "cluster":
+                        expect(page.locator(f"{page_selector} .host-workspace-layouts")).to_be_visible()
+                        expect(page.locator(f"{page_selector} .host-workspace-mode-pending")).to_be_hidden()
+                    else:
+                        expect(page.locator(f"{page_selector} .host-workspace-mode-pending")).to_be_visible()
+                        expect(page.locator(f"{page_selector} .host-workspace-layouts")).to_be_hidden()
                     expect(page.locator(f"{page_selector} .host-workspace-single-bar")).to_be_hidden()
+                    self.assertTrue(page.locator(f"{page_selector} .host-workspace-layouts").evaluate("node => node.inert"))
                     pending_status_box = page.locator(
                         f"{page_selector} .host-workspace-mode-pending .host-workspace-pane-status"
                     ).bounding_box()
-                    self.assertIsNotNone(pending_status_box)
+                    if initial_scope != "cluster":
+                        self.assertIsNotNone(pending_status_box)
                     self.assertEqual(
                         page.locator(grid_selector).evaluate(
                             "grid=>getComputedStyle(grid).visibility"
                         ),
-                        "hidden",
+                        "visible",
                     )
+                    self.assertTrue(page.locator(grid_selector).evaluate("grid => grid.inert"))
+                    expect(page.locator(f"{grid_selector} iframe, {grid_selector} .host-workspace-terminal")).to_have_count(0)
 
                     expected_class = f"workspace-scope-{scope_mode}"
                     expect(page.locator("body")).to_have_class(re.compile(rf"\b{expected_class}\b"))
@@ -1110,12 +1119,15 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                         self.assertIsNotNone(final_status_box)
                         self.assertIsNotNone(title_box)
                         self.assertIsNotNone(refresh_box)
-                        for key in ("x", "y", "width", "height"):
-                            self.assertAlmostEqual(
-                                final_status_box[key], pending_status_box[key], delta=0.5
-                            )
-                        self.assertAlmostEqual(title_box["y"], pending_status_box["y"], delta=0.5)
-                        self.assertAlmostEqual(refresh_box["y"], pending_status_box["y"], delta=0.5)
+                        # A deliberately different mocked server scope can
+                        # legitimately change the control set at confirmation.
+                        if pending_status_box is not None:
+                            for key in ("x", "y", "width", "height"):
+                                self.assertAlmostEqual(
+                                    final_status_box[key], pending_status_box[key], delta=0.5
+                                )
+                            self.assertAlmostEqual(title_box["y"], pending_status_box["y"], delta=0.5)
+                            self.assertAlmostEqual(refresh_box["y"], pending_status_box["y"], delta=0.5)
                         self.assertGreater(refresh_box["x"], final_status_box["x"])
                         refresh_button = page.locator(
                             f"{page_selector} .host-workspace-single-bar .host-workspace-refresh-btn"
@@ -1124,14 +1136,14 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                     else:
                         header = page.locator(f"{page_selector} .host-workspace-pane-header").first
                         expect(header).to_be_visible()
-                        self.assertAlmostEqual(header.bounding_box()["height"], 34, delta=0.5)
+                        self.assertAlmostEqual(header.bounding_box()["height"], 36, delta=0.5)
                         refresh_button = header.locator(".host-workspace-refresh-btn")
                         expect(refresh_button).to_be_visible()
-                        self.assertAlmostEqual(refresh_button.bounding_box()["height"], 28, delta=0.5)
+                        self.assertAlmostEqual(refresh_button.bounding_box()["height"], 24, delta=0.5)
                         if scope_mode == "cluster":
                             for control in (header.locator("select"), header.locator("button").last):
                                 expect(control).to_be_visible()
-                                self.assertAlmostEqual(control.bounding_box()["height"], 28, delta=0.5)
+                                self.assertAlmostEqual(control.bounding_box()["height"], 24, delta=0.5)
                         else:
                             expect(header.locator("select")).to_be_hidden()
                             expect(header.locator(".host-terminal-status")).to_be_visible()
@@ -1147,8 +1159,16 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                         self.assertEqual(set(pane_style.values()), {"0px"})
                     else:
                         # The shared 8px page inset is owned by the grid's frame.
-                        # Cluster panes must align with it without a second inset.
-                        self.assertEqual(set(pane_style.values()), {"1px"})
+                        # Cluster panes keep the card border on three sides; the
+                        # top edge is painted inside the first title-bar row
+                        # (shared first-row origin), not as a separate pixel.
+                        self.assertEqual(
+                            [pane_style["borderRight"], pane_style["borderBottom"], pane_style["borderLeft"]],
+                            ["1px", "1px", "1px"], pane_style)
+                        self.assertEqual(pane_style["borderTop"], "0px")
+                        first_row = pane.locator("> .ui-workspace-toolbar:first-child").first
+                        self.assertEqual(first_row.evaluate(
+                            "el => getComputedStyle(el).boxShadow.includes('inset')"), True)
                         self.assertAlmostEqual(pane_box["x"], grid_box["x"], delta=0.5)
                         self.assertAlmostEqual(pane_box["y"], grid_box["y"], delta=0.5)
                         self.assertLessEqual(
@@ -1445,24 +1465,21 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                     };
                     const pageEdge = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-page-edge'));
                     if (name === 'devices') {
-                      // devices 动作区含两个子容器（分组工具栏 + 视图页签），
-                      // 容器之间允许分组间隔，容器内部控件必须贴住。
+                      // 设备管理标题栏只保留公共视图页签。
                       collected[name] = [
-                        {group: 'toolbar', expectH: 28, expectBottom: pageEdge + 28,
-                         boxes: collect('#page-devices .device-group-toolbar :is(button, select)')},
-                        {group: 'tabs-capsule', expectH: 26, expectBottom: pageEdge + 27,
+                        {group: 'tabs-capsule', expectH: 24, expectBottom: pageEdge + 24,
                          boxes: collect('#page-devices #devices-view-tabs > button')},
                       ];
                     } else if (name === 'users') {
                       // users 页签胶囊：26px 分段按钮 + 边框 = 28px 外壳，
                       // 内部分段按钮与胶囊外沿相差 1px。
                       collected[name] = [
-                        {group: 'tabs-capsule', expectH: 26, expectBottom: pageEdge + 27,
+                        {group: 'tabs-capsule', expectH: 24, expectBottom: pageEdge + 24,
                          boxes: collect('#page-users .users-view-tabs :is(button)')},
                       ];
                     } else {
                       collected[name] = [
-                        {group: 'actions', expectH: 28, expectBottom: pageEdge + 28,
+                        {group: 'actions', expectH: 24, expectBottom: pageEdge + 24,
                          boxes: collect(
                            `#page-${name} .page-header-actions :is(button, select, label)`
                          )},
@@ -1489,7 +1506,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                             msg=f"{name} 页右上角控件「{box['text']}」字号 {box['fs']}",
                         )
                         expected_h = (
-                            28 if box["tag"] == "label" else group["expectH"]
+                            24 if box["tag"] == "label" else group["expectH"]
                         )
                         self.assertAlmostEqual(
                             box["h"], expected_h, delta=1,
@@ -1566,7 +1583,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                 for box in boxes:
                     if box["tag"] == "button":
                         self.assertAlmostEqual(
-                            box["h"], 24 if name == "desktop" else 28, delta=1.5,
+                            box["h"], 24, delta=1.5,
                             msg=f"{name} 页状态条按钮「{box['text']}」高度 {box['h']}",
                         )
                         self.assertEqual(
@@ -1668,7 +1685,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             )
             self.assertIsNotNone(suite_select)
             self.assertEqual(suite_select["fs"], "12px")
-            self.assertEqual(suite_select["h"], "28px")
+            self.assertEqual(suite_select["h"], "24px")
         finally:
             page.close()
             self.assert_no_page_errors(page_errors)

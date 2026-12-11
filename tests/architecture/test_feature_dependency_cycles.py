@@ -85,6 +85,19 @@ def cyclic_components(
     return components
 
 
+def feature_coupling_metrics(edges: set[tuple[str, str]] | None = None) -> dict[str, dict[str, float | int]]:
+    """Return Ca, Ce and Martin instability Ce/(Ca+Ce) per business feature."""
+    edges = cross_feature_imports() if edges is None else edges
+    names = sorted({src for src, _ in edges} | {dst for _, dst in edges})
+    metrics: dict[str, dict[str, float | int]] = {}
+    for name in names:
+        ca = sum(1 for _, dst in edges if dst == name)
+        ce = sum(1 for src, _ in edges if src == name)
+        instability = round(ce / (ca + ce), 4) if (ca + ce) else 0.0
+        metrics[name] = {"ca": ca, "ce": ce, "instability": instability}
+    return metrics
+
+
 class FeatureDependencyCycleTests(unittest.TestCase):
     def test_no_new_feature_dependency_cycles(self):
         components = cyclic_components(cross_feature_imports())
@@ -97,6 +110,14 @@ class FeatureDependencyCycleTests(unittest.TestCase):
             'seam, or explicitly document the strongly connected group in '
             'FROZEN_CYCLIC_COMPONENTS while it is being decoupled.',
         )
+
+    def test_coupling_metrics_and_layer_stability_direction(self):
+        """Foundational features keep zero outgoing feature coupling; orchestrators never become hubs."""
+        metrics = feature_coupling_metrics()
+        self.assertTrue(metrics)
+        for sink in ("auth", "diagnosis", "kkagent", "retrieval"):
+            self.assertEqual(metrics[sink]["ce"], 0, (sink, metrics[sink]))
+        self.assertEqual(metrics["assistant"]["ca"], 0, metrics["assistant"])
 
     def test_frozen_cycles_are_still_present(self):
         components = cyclic_components(cross_feature_imports())

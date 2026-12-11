@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 import uuid
+from threading import Thread
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 
 from features.auth import (
     principal_actor_id,
@@ -24,13 +24,15 @@ from foundation.device_action_spec import (
     read_only_device_actions,
 )
 from foundation.error_model import ApiError, record_internal_error
+from foundation.remote_execution import begin_remote_execution
 
 from ..api import _require_cluster_enabled, service
 from ..models import ClusterDeviceAction
 from .execution import (
     device_action_claim_payload,
+    execute_local_device_action,
     execute_local_operation,
-    fenced_local_payload,
+    release_current_operation_claim,
     request_digest,
     require_same_request,
 )
@@ -110,8 +112,9 @@ def _require_machine_reservation(
         or str(reservation.get("worker_id") or "") != worker_id
         or any(device_id not in reserved for device_id in devices)
     ):
-        raise HTTPException(
-            403, "machine principal may only operate devices in its own reservation"
+        raise ApiError.forbidden(
+            "machine principal may only operate devices in its own reservation",
+            next_actions=({"action": "Target only devices reserved for this automation run"},),
         )
     return reservation
 
@@ -134,13 +137,15 @@ async def _wait_for_command(
         current = repository.get_command(command["id"])
         if current and current["status"] in {"completed", "failed", "cancelled"}:
             if current["status"] != "completed":
-                detail: dict = {"message": current.get("error") or "worker device action failed"}
-                # 结构化失败标记原样透传（如 calibration_app_missing），
-                # 工作台据此给出可执行的引导而不是裸错误文案。
-                for key in ("calibration_app_missing", "reconcile_required"):
-                    if (current.get("result") or {}).get(key):
-                        detail[key] = True
-                raise HTTPException(502, detail)
+                message = current.get("error") or "worker device action failed"
+                # 结构化失败标记进入 ApiError.details。工作台 aoaApi 从
+                # error.details 读取，再挂到错误对象上引导一键部署。
+                details = {
+                    key: True
+                    for key in ("calibration_app_missing", "reconcile_required")
+                    if (current.get("result") or {}).get(key)
+                }
+                raise ApiError.upstream_failure(message, details=details or None)
             result = current.get("result") or {}
             if action == "screenshot" and result.get("image"):
                 repository.compact_command_result(command["id"], {
@@ -161,7 +166,10 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     _require_cluster_enabled(remote=not is_local)
     worker = repository.get_worker(body.worker_id)
     if not worker or worker.get("status") not in {"online", "busy", "draining"}:
-        raise HTTPException(409, "worker is not online")
+        raise ApiError.conflict(
+            "worker is not online",
+            next_actions=({"action": "Ensure the target Worker is online before sending device actions"},),
+        )
     capabilities = worker.get("capabilities") or {}
     if not is_local and body.action == "wake_screen" and not capabilities.get("wake_screen_state_v1"):
         raise ApiError.conflict("Worker 不支持亮屏状态验证，请更新 Worker")
@@ -186,35 +194,35 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         )
         device = known.get(device_id)
         if not device:
-            raise HTTPException(409, f"device is not available on worker: {value}")
+            raise ApiError.conflict(f"device is not available on worker: {value}")
         state = device.get("state")
         is_aoa_recovery = (str(body.action.value) in {"aoa_probe", "aoa_sequence"}
             or (body.action == "aoa_record_input" and body.aoa_record.get("action") == "observe_frame"))
         if state in {"offline", "unknown"} and not is_aoa_recovery:
-            raise HTTPException(409, f"device is offline: {value}")
+            raise ApiError.conflict(f"device is offline: {value}")
         if state == "usb_only" and not is_aoa_recovery:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"device has no ADB connection; only AOA recovery is available: {value}",
+                next_actions=({"action": "Use AOA recovery actions or reconnect USB/ADB"},),
             )
         if state == "unresponsive" and not is_aoa_recovery:
             # adb server 里残留 device 态幽灵传输（设备烧写后重枚举进
             # loader 或 adbd 已死）：下发任何 ADB 动作都必然失败，与
             # usb_only 同样只放行 AOA 恢复（走物理 USB，不依赖 adb）。
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"ADB transport is unresponsive (device may have rebooted "
                 f"after flashing); only AOA recovery is available: {value}",
+                next_actions=({"action": "Wait for boot or recover device via AOA"},),
             )
         if state == "external_busy" and not is_read_only:
-            raise HTTPException(409, f"device is busy with a manual Tradefed test: {value}")
+            raise ApiError.conflict(f"device is busy with a manual Tradefed test: {value}")
         if (
             device.get("transport") == "adb_proxy"
             and body.action in ADB_PROXY_FORBIDDEN_DEVICE_ACTIONS
         ):
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"ADB Proxy remote device has no local USB/Fastboot channel: {value}",
+                next_actions=({"action": "Run USB/Fastboot action on the source Worker or use USB/IP"},),
             )
         requested.append(device_id)
 
@@ -232,9 +240,13 @@ async def device_action(body: ClusterDeviceAction, request: Request):
 
         ensure_agent_worker_allowed(request, body.worker_id)
         if not user.has_permission("devices.use_leased"):
-            raise HTTPException(
-                403,
+            raise ApiError.forbidden(
                 "Agent token lacks devices.use_leased scope",
+                details={
+                    "message": "Agent token lacks devices.use_leased scope",
+                    "scope_required": "devices.use_leased",
+                },
+                next_actions=({"action": "Request an agent token with devices.use_leased scope"},),
             )
         for item in body.devices:
             ensure_agent_device_allowed(request, item)
@@ -326,7 +338,8 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         action_payload["usb_port_path"] = body.usb_port_path or current_port
         if reference_action and not current_port:
             raise ApiError.conflict("参考验证和外部画面观察必须绑定目标设备的物理 USB 端口")
-    claim_source = f"operation:{operation_id}"
+    durable_local = is_local and (body.action == "aoa_sequence" or reference_action)
+    inline_local = is_local and not durable_local
     if not is_read_only:
         action_payload.update(device_action_claim_payload(
             repository, body.worker_id, requested, operation_id,
@@ -336,10 +349,24 @@ async def device_action(body: ClusterDeviceAction, request: Request):
             {**token, "owner_id": owner_id}
             for token in action_payload["lease_tokens"]
         ]
+        if not inline_local:
+            primary_token = (action_payload.get("lease_tokens") or [{}])[0]
+            try:
+                remote_exec = begin_remote_execution(
+                    "aoa_remote" if body.action == "aoa_sequence" else f"device_action:{body.action.value}",
+                    claim_id=str(primary_token.get("lease_id") or ""),
+                    claim_generation=primary_token.get("generation"),
+                    task_id=operation_id,
+                    source_id=str(action_payload.get("claim_source_id") or ""),
+                )
+            except ApiError:
+                if action_payload.get("release_claim_on_terminal"):
+                    release_current_operation_claim(repository, action_payload, status="failed")
+                raise
+            action_payload["remote_execution_id"] = remote_exec.execution_id
     else:
         action_payload.update({"owner_id": owner_id, "read_only": True})
 
-    durable_local = is_local and (body.action == "aoa_sequence" or reference_action)
     if durable_local:
         # AOA 会话期抑制主机 adb daemon（18d1:2D0x 复合 accessory 的 adb
         # 接口会让 daemon 与 pyusb 抢设备，实机 RK3576 复现 reset 风暴）。
@@ -347,19 +374,23 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         # 不能破坏本机其他任务的设备通信。远端 Worker 路径不携带本机
         # 决策，由 worker.app 按自身状态判定。
         action_payload["suppress_adb_daemon"] = _local_aoa_adb_suppression_allowed()
-    if is_local and not durable_local:
+    if inline_local:
         try:
             from worker.device_actions import execute_device_action
 
             # ADB/aapt2/screenshot actions are blocking subprocess work. Keep
             # them off the FastAPI event loop so unrelated UI controls and
             # WebSockets remain responsive while Device Info is loading.
-            if body.action in {"aoa_record", "aoa_record_input"}:
-                action_payload = fenced_local_payload(repository, action_payload)
-            result = await asyncio.to_thread(
-                execute_device_action, body.action, requested, action_payload
-            )
+            if is_read_only:
+                result = await asyncio.to_thread(execute_device_action, body.action, requested, action_payload)
+            else:
+                result = await asyncio.to_thread(
+                    execute_local_device_action, repository, operation_id, body.action.value,
+                    requested, action_payload, execute_device_action,
+                )
             return {"success": True, **result}
+        except ApiError:
+            raise
         except (ValueError, RuntimeError) as exc:
             # Worker 侧已分类的输入/操作错误使用 502，与远端命令路径一致。
             raise ApiError.upstream_failure(
@@ -372,23 +403,19 @@ async def device_action(body: ClusterDeviceAction, request: Request):
                 context={"worker_id": body.worker_id, "action": body.action.value},
             )
             raise ApiError.upstream_failure(message, service="worker") from exc
-        finally:
-            # 借用 claim（reservation/job 所有）不在此 release——
-            # release(claim_source) 对借用的 source_id 也无匹配行。
-            if action_payload.get("release_claim_on_terminal"):
-                repository.claims.release(claim_source)
     try:
         command = repository.create_command({
             "worker_id": body.worker_id,
             "command_type": "device_action",
             "operation_id": operation_id,
+            "actor_id": principal_actor_id(request),
             "initial_status": "accepted" if durable_local else "queued",
             "payload": {**action_payload, "devices": requested},
         })
     except Exception:
         if (action_payload.get("release_claim_on_terminal")
                 and repository.get_command_by_operation(body.worker_id, operation_id) is None):
-            repository.claims.release(claim_source, status="failed")
+            release_current_operation_claim(repository, action_payload, status="failed")
         raise
 
     if durable_local:
@@ -397,7 +424,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
             if started:
                 from worker.device_actions import execute_device_action
 
-                threading.Thread(target=execute_local_operation,
+                Thread(target=execute_local_operation,
                                  args=(repository, command, execute_device_action),
                                  name=f"LocalAction-{command['id']}", daemon=True).start()
         except Exception as exc:
@@ -415,6 +442,6 @@ async def device_action(body: ClusterDeviceAction, request: Request):
                 "error": f"{message}; reconcile required",
             })
             if action_payload.get("release_claim_on_terminal"):
-                repository.claims.release(claim_source, status="failed")
+                release_current_operation_claim(repository, action_payload, status="failed")
             raise ApiError.upstream_failure(message, service="worker") from exc
     return await _wait_for_command(repository, body.action, command)

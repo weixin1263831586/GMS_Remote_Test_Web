@@ -8,10 +8,10 @@
                     <button type="button" class="modal-close" aria-label="关闭测试结果列表" title="关闭测试结果列表" data-click="closeTestResultsModal"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#close"></use></svg></button>
                 </div>
             <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H740" vector-effect="non-scaling-stroke"/></svg></div>
-            <div class="modal-body modal-workarea">
-                <div class="test-results-toolbar">
-                    <span id="test-results-modal-status">点击某一行测试结果可跳转到对应目录</span>
-                    <button class="btn-xxs" data-busy-size="short" data-click="loadTestResults" data-a0="true">刷新</button>
+            <div class="modal-body modal-workarea modal-workarea--compact">
+                <div class="test-results-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter">
+                    <span id="test-results-modal-status" class="modal-muted">点击某一行测试结果可跳转到对应目录</span>
+                    <div class="ui-toolbar-actions"><button class="btn-xxs" data-busy-size="short" data-click="loadTestResults" data-a0="true">刷新</button></div>
                 </div>
                 <div id="test-results-list" class="ui-panel-frame ui-workspace-content ui-workspace-panel--scroll">
                     <div class="modal-empty-state">加载中...</div>

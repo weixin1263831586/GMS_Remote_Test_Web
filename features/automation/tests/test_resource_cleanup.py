@@ -11,6 +11,7 @@ from features.automation.executors import HttpAutomationExecutor
 from features.automation.models import AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator, cleanup_state
 from features.automation.repository import RUN_COLUMNS, AutomationStore
+from features.automation.tests.run_seed import seed_run
 from features.cluster import ClusterRepository
 
 
@@ -38,7 +39,7 @@ def context(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('stage', ['flash_verified', 'reporting'])
 def test_successful_completion_releases_reservation_and_claim(context, stage):
-    context.store.update_run('run', status=stage, current_stage=stage)
+    seed_run(context.store, 'run', status=stage, current_stage=stage)
     result = context.orchestrator.advance_run('run')
     assert result['status'] == 'completed' and result['finished_at']
     assert cleanup_state(result) == 'released'
@@ -69,7 +70,8 @@ def test_cleanup_failure_is_durable_and_retry_never_replays_firmware_or_notifica
 def test_active_device_command_preserves_the_reservation(context, field):
     value = 'reservation:' + context.reservation['id'] if field == 'claim_source_id' else context.reservation['id']
     context.repository.create_command({'worker_id': 'ats-worker-controller', 'command_type': 'device_action',
-                                       'initial_status': 'running', 'payload': {field: value}})
+                                       'actor_id': 'alice', 'initial_status': 'running',
+                                       'payload': {'owner_id': 'alice', field: value}})
     result = context.orchestrator.advance_run('run')
     assert result['status'] == 'completed' and cleanup_state(result) == 'pending'
     assert context.repository.get_reservation(context.reservation['id'])['status'] == 'active'
@@ -85,13 +87,15 @@ def test_mismatched_reservation_source_is_never_released(context, status):
 
 
 def test_claim_release_retries_after_the_reservation_commit_was_interrupted(context, monkeypatch):
-    release = context.repository.claims.release
-    monkeypatch.setattr(context.repository.claims, 'release', Mock(side_effect=RuntimeError('interrupted')))
+    release = context.repository.claims.release_source_if_current
+    monkeypatch.setattr(
+        context.repository.claims, 'release_source_if_current', Mock(side_effect=RuntimeError('interrupted')),
+    )
     result = context.orchestrator.advance_run('run')
     assert cleanup_state(result) == 'pending'
     assert context.repository.get_reservation(context.reservation['id'])['status'] == 'released'
     assert context.repository.claims.active_claim('ats-worker-controller:ABC')
-    monkeypatch.setattr(context.repository.claims, 'release', release)
+    monkeypatch.setattr(context.repository.claims, 'release_source_if_current', release)
     result = context.orchestrator.release_completed_resources('run')
     assert cleanup_state(result) == 'released'
     assert context.repository.claims.active_claim('ats-worker-controller:ABC') is None
@@ -109,6 +113,7 @@ def test_cleanup_cannot_detach_an_active_job_after_reservation_conversion(contex
     job = context.repository.create_job_with_leases({
         'worker_id': 'ats-worker-controller', 'owner_id': 'alice', 'devices': ['ABC'],
         'device_reservation_id': context.reservation['id'], 'automation_run_id': 'run',
+        "actor_id": "tester",
     })
     result = context.orchestrator.advance_run('run')
     assert cleanup_state(result) == 'pending'
@@ -126,7 +131,7 @@ def test_legacy_completed_run_is_repaired_and_keeps_completion_status(context, m
     from features.automation import worker
     from features.automation.service import AutomationService
 
-    context.store.update_run('run', status='completed', current_stage='completed', finished_at='')
+    seed_run(context.store, 'run', status='completed', current_stage='completed', finished_at='')
     service = AutomationService(store=context.store, profiles_path=context.store.db_path.parent / 'profiles.json')
     monkeypatch.setattr(service, 'orchestrator', lambda _: context.orchestrator)
     monkeypatch.setattr(worker, '_stale_swept', True)
@@ -150,7 +155,7 @@ def test_legacy_completed_run_is_repaired_and_keeps_completion_status(context, m
 
 
 def test_pending_cleanup_is_not_hidden_by_recent_history(context):
-    context.store.update_run('run', status='completed', current_stage='completed')
+    seed_run(context.store, 'run', status='completed', current_stage='completed')
     template = context.store.get_run('run')
     rows = [{**template, 'id': f'new-{index}', 'status': 'queued', 'current_stage': 'queued',
              'device_reservation_id': ''} for index in range(505)]

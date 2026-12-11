@@ -31,7 +31,7 @@ class RadarService:
         self.closing = threading.Event()
         self.worker = None
 
-    def start_scan(self, trigger='manual', *, owner_id='', username='', now=None):
+    def start_scan(self, trigger='manual', *, scope='', owner_id='', username='', actor_id='', now=None):
         # 停机次序第一步：禁止领取新任务（manual 返回 409，schedule 由 watch 静默跳过）。
         if self.closing.is_set():
             raise ApiError.conflict('服务正在停止，本次扫描未启动')
@@ -44,8 +44,9 @@ class RadarService:
                 self.reserve(tasks)
                 rollback.callback(self.release)
 
-            run_id = self.store.claim(trigger, owner_id=owner_id, username=username, now=now,
-                                      reserve_tasks=reserve_tasks)
+            run_id = self.store.claim(trigger, scope=scope, owner_id=owner_id, username=username,
+                                      actor_id=actor_id,
+                                      now=now, reserve_tasks=reserve_tasks)
             if run_id is None:
                 return None
             try:

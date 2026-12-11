@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
 from fastapi import (
     APIRouter,
     Depends,
+    HTTPException,
     Query,
     Request,
     WebSocket,
@@ -21,6 +23,9 @@ from pydantic import BaseModel, Field
 from features.auth import (
     CurrentUser,
     browser_session_page,
+    has_permission,
+    principal_actor_id,
+    principal_owner_id,
     require_agent_scope,
     require_authenticated_user_when_auth_required,
     require_human_principal_when_auth_required,
@@ -40,6 +45,7 @@ from .access import (
     renew_writer_claim,
     require_visible_port,
     visible_ports,
+    writer_claim_is_current,
 )
 from .service import serial_console_service
 from .storage import DEFAULT_BAUDRATE
@@ -63,10 +69,6 @@ def _require_console_read(request: Request) -> CurrentUser | None:
 
 
 _READ_ACCESS = [Depends(_require_console_read)]
-_WRITE_ACCESS = [
-    Depends(require_human_principal_when_auth_required),
-    Depends(require_permission_when_auth_required("devices.inventory")),
-]
 
 
 class BindingUpdate(BaseModel):
@@ -77,6 +79,14 @@ class BindingUpdate(BaseModel):
     baudrate: int = DEFAULT_BAUDRATE
     capture_enabled: bool = False
     newline: str = "cr"
+
+
+def _capture_operator(request: Request) -> tuple[str, str]:
+    """Account that owns the capture and the principal who started it."""
+    try:
+        return principal_owner_id(request), principal_actor_id(request)
+    except HTTPException:
+        return "", ""
 
 
 def _service_error(exc: Exception):
@@ -149,7 +159,10 @@ def serial_availability(
     return success_response(data=result, message="设备串口可用性已评估")
 
 
-@router.put("/bindings/{port_key}", dependencies=_WRITE_ACCESS)
+@router.put("/bindings/{port_key}", dependencies=[
+        Depends(require_human_principal_when_auth_required),
+        Depends(require_permission_when_auth_required("devices.inventory")),
+    ])
 def update_binding(request: Request, port_key: str, body: BindingUpdate):
     try:
         value = body.model_dump()
@@ -179,7 +192,10 @@ def update_binding(request: Request, port_key: str, body: BindingUpdate):
             return ApiError.conflict(
                 "该端口只有易变的 tty 名称，不能持久绑定；请配置 udev by-id 或稳定 USB 路径"
             ).to_response()
-        binding = serial_console_service.update_binding(port_key, value)
+        owner_id, actor_id = _capture_operator(request)
+        binding = serial_console_service.update_binding(
+            port_key, value, owner_id=owner_id, actor_id=actor_id,
+        )
     except Exception as exc:
         return _service_error(exc)
     audit_console_event(
@@ -193,7 +209,10 @@ def update_binding(request: Request, port_key: str, body: BindingUpdate):
     )
 
 
-@router.delete("/bindings/{port_key}", dependencies=_WRITE_ACCESS)
+@router.delete("/bindings/{port_key}", dependencies=[
+        Depends(require_human_principal_when_auth_required),
+        Depends(require_permission_when_auth_required("devices.inventory")),
+    ])
 def delete_binding(request: Request, port_key: str):
     try:
         port = next(
@@ -214,10 +233,16 @@ def delete_binding(request: Request, port_key: str):
     return success_response(data={"port_key": port_key}, message="串口绑定已删除")
 
 
-@router.post("/ports/{port_key}/capture/start", dependencies=_WRITE_ACCESS)
+@router.post("/ports/{port_key}/capture/start", dependencies=[
+        Depends(require_human_principal_when_auth_required),
+        Depends(require_permission_when_auth_required("devices.inventory")),
+    ])
 def start_capture(request: Request, port_key: str):
     try:
-        binding = serial_console_service.set_capture(port_key, True)
+        owner_id, actor_id = _capture_operator(request)
+        binding = serial_console_service.set_capture(
+            port_key, True, owner_id=owner_id, actor_id=actor_id,
+        )
     except Exception as exc:
         return _service_error(exc)
     audit_console_event(
@@ -226,10 +251,16 @@ def start_capture(request: Request, port_key: str):
     return success_response(data={"binding": binding}, message="常驻采集已启动")
 
 
-@router.post("/ports/{port_key}/capture/stop", dependencies=_WRITE_ACCESS)
+@router.post("/ports/{port_key}/capture/stop", dependencies=[
+        Depends(require_human_principal_when_auth_required),
+        Depends(require_permission_when_auth_required("devices.inventory")),
+    ])
 def stop_capture(request: Request, port_key: str):
     try:
-        binding = serial_console_service.set_capture(port_key, False)
+        owner_id, actor_id = _capture_operator(request)
+        binding = serial_console_service.set_capture(
+            port_key, False, owner_id=owner_id, actor_id=actor_id,
+        )
     except Exception as exc:
         return _service_error(exc)
     audit_console_event(
@@ -328,7 +359,10 @@ def download_log(
     )
 
 
-@router.delete("/ports/{port_key}/logs", dependencies=_WRITE_ACCESS)
+@router.delete("/ports/{port_key}/logs", dependencies=[
+        Depends(require_human_principal_when_auth_required),
+        Depends(require_permission_when_auth_required("devices.inventory")),
+    ])
 def clear_logs(request: Request, port_key: str):
     try:
         port = next(
@@ -353,8 +387,10 @@ async def _send_serial_data(websocket: WebSocket, queue: asyncio.Queue[Any]) -> 
         await websocket.send_json({"type": "data", "data": data})
 
 
-def _websocket_can_write(user: CurrentUser | None) -> bool:
-    return user is None or user.has_permission("devices.inventory")
+def _websocket_can_write(websocket: WebSocket, user: CurrentUser | None) -> bool:
+    return user is None or has_permission(
+        websocket, user, "devices.inventory", revalidate_session=True
+    )
 
 
 @router.websocket("/ws/{port_key}")
@@ -368,6 +404,10 @@ async def serial_console_websocket(websocket: WebSocket, port_key: str):
     sender: asyncio.Task | None = None
     writer_claim: SerialWriterClaim | None = None
     port: dict[str, Any] | None = None
+    # 端口枚举（~15ms）与写锁续约（TTL 120s）无需逐按键执行：端口信息每 2s、
+    # 续约每 30s 刷新一次，其余按键直达串口写线程。
+    last_port_refresh = 0.0
+    last_claim_renew = 0.0
     try:
         port = next(
             (
@@ -380,15 +420,17 @@ async def serial_console_websocket(websocket: WebSocket, port_key: str):
         if port is None:
             raise KeyError("串口不存在")
         subscriber_id, queue, backlog = await serial_console_service.subscribe(port_key)
+        can_write = await asyncio.to_thread(_websocket_can_write, websocket, user)
+        identity_verified = bool((port.get("binding") or {}).get("identity_verified"))
+        if can_write and user is not None and not user.has_permission("devices.inventory"):
+            websocket.state.requires_live_elevation = True
         await websocket.accept()
         await websocket.send_json(
             {
                 "type": "backlog",
                 "data": backlog,
-                "writable": bool(
-                    _websocket_can_write(user)
-                    and (port.get("binding") or {}).get("identity_verified")
-                ),
+                "writable": can_write and identity_verified,
+                "elevation_required": not can_write and identity_verified,
                 "port_status": _capture_status(port_key, port),
             }
         )
@@ -404,31 +446,60 @@ async def serial_console_websocket(websocket: WebSocket, port_key: str):
                     {"type": "error", "error": "不支持的 WebSocket 消息类型"}
                 )
                 continue
-            if not _websocket_can_write(user):
-                await websocket.send_json({"type": "error", "error": "当前账号仅可查看串口"})
+            if not await asyncio.to_thread(_websocket_can_write, websocket, user):
+                await asyncio.to_thread(release_writer_claim, writer_claim, user, port)
+                writer_claim = None
+                await websocket.send_json({
+                    "type": "error",
+                    "error": "串口写入需要管理员临时授权",
+                    "elevation_required": True,
+                })
                 continue
+            if user is not None and not user.has_permission("devices.inventory"):
+                websocket.state.requires_live_elevation = True
             try:
-                latest = next(
-                    (
-                        item
-                        for item in serial_console_service.list_ports()
-                        if item.get("port_key") == port_key
-                    ),
-                    port,
+                now = time.monotonic()
+                if writer_claim is None or now - last_port_refresh >= 2.0:
+                    # 枚举含 sysfs/udev 读取，放线程池避免冻结事件循环。
+                    ports = await asyncio.to_thread(serial_console_service.list_ports)
+                    port = next(
+                        (item for item in ports if item.get("port_key") == port_key),
+                        port,
+                    )
+                    last_port_refresh = now
+                latest = port
+                claim_live = (
+                    writer_claim is not None
+                    and await asyncio.to_thread(writer_claim_is_current, writer_claim)
                 )
-                port = latest
+                if writer_claim is not None and not claim_live:
+                    await asyncio.to_thread(
+                        release_writer_claim, writer_claim, user, latest
+                    )
+                    writer_claim = None
                 if writer_claim is None:
-                    writer_claim = acquire_writer_claim(user, latest)
-                elif not renew_writer_claim(writer_claim):
-                    release_writer_claim(writer_claim, user, latest)
-                    writer_claim = acquire_writer_claim(user, latest)
+                    writer_claim = await asyncio.to_thread(
+                        acquire_writer_claim, user, latest
+                    )
+                    last_claim_renew = now
+                elif now - last_claim_renew >= 30.0:
+                    if not await asyncio.to_thread(renew_writer_claim, writer_claim):
+                        await asyncio.to_thread(
+                            release_writer_claim, writer_claim, user, latest
+                        )
+                        writer_claim = await asyncio.to_thread(
+                            acquire_writer_claim, user, latest
+                        )
+                    last_claim_renew = now
                 # pyserial write 最长阻塞 write_timeout(1s)（流控/驱动
                 # 卡顿），放线程池避免冻结事件循环上的其它 WS/HTTP。
+                # 认领在每次写入时再核对一次，30s 续约只延长 TTL。
                 written = await asyncio.to_thread(
                     serial_console_service.write,
                     port_key,
                     str(message.get("data") or ""),
                     append_newline=bool(message.get("append_newline", False)),
+                    claim=writer_claim,
                 )
             except (ValueError, RuntimeError) as exc:
                 # 预期业务边界（占用/身份未验证/权限）；传输类错误已由
@@ -443,8 +514,11 @@ async def serial_console_websocket(websocket: WebSocket, port_key: str):
                     "error": "串口操作失败，请查看服务端日志",
                 })
             else:
-                audit_console_event(
-                    user, "serial_write", port, status="ok", byte_count=written
+                # 审计含跨进程锁和 fsync。等它完成再回执，但不占事件循环，
+                # 避免串口连打时卡住同一进程上的桌面帧转发。
+                await asyncio.to_thread(
+                    audit_console_event,
+                    user, "serial_write", port, status="ok", byte_count=written,
                 )
                 await websocket.send_json({"type": "written", "bytes": written})
     except KeyError as exc:
@@ -471,7 +545,8 @@ async def serial_console_websocket(websocket: WebSocket, port_key: str):
             except Exception:
                 pass
     finally:
-        release_writer_claim(writer_claim, user, port)
+        if writer_claim is not None:
+            await asyncio.to_thread(release_writer_claim, writer_claim, user, port)
         if sender:
             sender.cancel()
             # 客户端断开后 sender 可能已因向关闭的 socket 写数据抛出

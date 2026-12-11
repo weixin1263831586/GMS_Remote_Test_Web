@@ -9,6 +9,10 @@ import pytest
 
 @pytest.fixture
 def guide_script(monkeypatch):
+    # The generator imports Playwright at module scope; annotation contracts
+    # never launch Chromium, so a host without Playwright skips instead of
+    # failing collection.
+    pytest.importorskip("playwright.sync_api")
     directory = Path(__file__).resolve().parents[2] / 'tools' / 'scripts' / 'docs'
     monkeypatch.syspath_prepend(str(directory))
     return runpy.run_path(str(directory / 'generate_guide_screenshots.py'))

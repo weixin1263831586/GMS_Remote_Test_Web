@@ -1,10 +1,10 @@
 """Mixed borrowed/new targets must each carry a fencing token."""
 
 import pytest
-from fastapi import HTTPException
 
 from features.cluster.device_operations.execution import device_action_claim_payload
 from features.cluster.repository import ClusterRepository
+from foundation.error_model import ApiError
 from worker.config import WorkerConfig
 from worker.runtime import WorkerRuntime
 
@@ -28,7 +28,7 @@ def test_mixed_claims_cover_all_devices_and_only_release_new_claims(tmp_path):
 def test_concurrent_operation_claim_is_not_borrowed(tmp_path):
     repository = ClusterRepository(tmp_path / "cluster.sqlite3")
     device_action_claim_payload(repository, "worker", ["worker:A"], "operation1", "owner")
-    with pytest.raises(HTTPException) as caught:
+    with pytest.raises(ApiError) as caught:
         device_action_claim_payload(repository, "worker", ["worker:A"], "operation2", "owner")
     assert caught.value.status_code == 409
 
@@ -40,12 +40,12 @@ def test_running_cluster_job_claim_is_not_borrowed_by_same_owner(tmp_path):
         "worker", ["worker:A"], owner_id="owner", source_type="cluster-job",
         source_id="job:job-1", ttl_seconds=3600,
     )
-    with pytest.raises(HTTPException) as caught:
+    with pytest.raises(ApiError) as caught:
         device_action_claim_payload(
             repository, "worker", ["worker:A"], "operation1", "owner",
         )
     assert caught.value.status_code == 409
-    assert "already claimed" in str(caught.value.detail)
+    assert "already claimed" in caught.value.message
     assert repository.claims.active_claim("worker:A")["source_id"] == "job:job-1"
 
 

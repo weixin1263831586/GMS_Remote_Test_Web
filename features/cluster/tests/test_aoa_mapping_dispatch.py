@@ -25,7 +25,7 @@ class AoaMappingDispatchTests(ClusterApiHardeningFixture, unittest.TestCase):
         self.addCleanup(self.port.stop)
 
     def test_recover_preserves_both_mappings_through_real_model_and_receipt(self):
-        with patch("features.cluster.device_operations.api.threading.Thread"):
+        with patch("features.cluster.device_operations.api.Thread"):
             response = self.client.post("/api/devices/aoa/recover", json={
                 "worker_id": "worker-246", "device": "ABC", "commands": ["click 180 320"],
                 "device_context": self.mapping["context"],
@@ -45,7 +45,7 @@ class AoaMappingDispatchTests(ClusterApiHardeningFixture, unittest.TestCase):
         assert self.client.post("/api/cluster/devices/actions", json=body).status_code == 422
 
     def test_recover_ignores_client_context_and_uses_selected_worker_inventory(self):
-        with patch("features.cluster.device_operations.api.threading.Thread"):
+        with patch("features.cluster.device_operations.api.Thread"):
             response = self.client.post("/api/devices/aoa/recover", json={
                 "worker_id": "worker-246", "device": "ABC", "commands": ["click 180 320"],
                 "device_context": {"model": "spoofed", "fingerprint": "wrong"},

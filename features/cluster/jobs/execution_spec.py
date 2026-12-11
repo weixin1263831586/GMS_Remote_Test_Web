@@ -2,7 +2,7 @@
 
 The validation/argv logic lives in ``foundation.execution_spec`` so the
 Worker Agent can rebuild argv from the spec without trusting the payload's
-argv.  This module adapts ``ExecutionSpecError`` to FastAPI ``HTTPException``
+argv.  This module adapts ``ExecutionSpecError`` to ``ApiError``
 and keeps the Controller-only default-argv helper.
 """
 
@@ -10,8 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import HTTPException
-
+from foundation.error_model import ApiError
 from foundation.execution_spec import (
     ExecutionSpecError,
 )
@@ -41,7 +40,11 @@ def canonicalize_execution_spec(
             worker_id=worker_id,
         )
     except ExecutionSpecError as exc:
-        raise HTTPException(exc.status_code, exc.detail) from exc
+        raise ApiError.from_status(
+            exc.detail,
+            exc.status_code,
+            next_actions=({"action": "Fix execution_spec parameters and retry"},),
+        ) from exc
 
 
 def build_argv_from_spec(spec: dict) -> list[str]:
@@ -49,7 +52,11 @@ def build_argv_from_spec(spec: dict) -> list[str]:
     try:
         return _build_argv_from_spec(spec)
     except ExecutionSpecError as exc:
-        raise HTTPException(exc.status_code, exc.detail) from exc
+        raise ApiError.from_status(
+            exc.detail,
+            exc.status_code,
+            next_actions=({"action": "Verify execution_spec suite_type, modules, and options"},),
+        ) from exc
 
 
 def build_default_argv(
@@ -69,7 +76,10 @@ def build_default_argv(
             if item["suite_key"] == suite_key and item["available"]
         ]
         if not suites:
-            raise HTTPException(409, "suite is not available on worker")
+            raise ApiError.conflict(
+                "suite is not available on worker",
+                next_actions=({"action": "Refresh Worker suites or verify suite_key"},),
+            )
         suite_path = suites[0]["tools_path"]
         suite_key = suites[0]["suite_key"]
         suite_type = suites[0]["suite_type"].lower()
@@ -91,5 +101,8 @@ def build_default_argv(
             "",
         )
     if not executable:
-        raise HTTPException(409, "suite executable not found")
+        raise ApiError.conflict(
+            "suite executable not found",
+            next_actions=({"action": "Verify suite tools directory contains the tradefed binary"},),
+        )
     return [executable, "list", "devices"], suite_path, suite_key

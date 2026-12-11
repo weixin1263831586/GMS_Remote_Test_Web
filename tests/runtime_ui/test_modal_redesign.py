@@ -35,7 +35,7 @@ LAYOUT = """content => {
   return {
     bounds: {left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom},
     frame: !!content.querySelector('.tech-frame'),
-    typographyMismatches: [...content.querySelectorAll('.modal-title,label,input,select,textarea,button:not(.modal-close)')]
+    typographyMismatches: [...content.querySelectorAll('.modal-title,label,input,select,textarea,button:not(.modal-close,.emoji-opt)')]
       .filter(visible).flatMap(el => {
         const wanted = el.classList.contains('modal-title') ? '16px' : '12px';
         const actual = getComputedStyle(el).fontSize;
@@ -375,6 +375,8 @@ class ModalRedesignTests(RuntimeUiHarness):
                                 close:rect(chip.lastElementChild), status:rect(status),
                                 ellipsis:getComputedStyle(status).textOverflow,
                                 actionWidth:parseFloat(getComputedStyle(chip).getPropertyValue('--ui-action-width-short')),
+                                restoreRole:chip.firstElementChild.dataset.busySize,
+                                restoreWidth:parseFloat(getComputedStyle(chip).getPropertyValue('--ui-action-width-' + chip.firstElementChild.dataset.busySize)),
                                 denseHeight:parseFloat(getComputedStyle(chip).getPropertyValue('--ui-control-height-dense')),
                                 restoreContentFits:(() => {
                                     const button = chip.firstElementChild;
@@ -392,15 +394,17 @@ class ModalRedesignTests(RuntimeUiHarness):
                     for i, sample in enumerate(samples):
                         card = sample["card"]
                         self.assertAlmostEqual(card["width"], min(350, width - 36), delta=1)
-                        self.assertAlmostEqual(card["height"], 42, delta=1)
+                        self.assertEqual(sample["denseHeight"], 24)
+                        self.assertAlmostEqual(card["height"], sample["denseHeight"] + 14, delta=1)
                         self.assertGreaterEqual(card["x"], 0)
                         self.assertLessEqual(card["right"], width)
                         self.assertLessEqual(card["bottom"], height)
                         self.assertAlmostEqual(card["x"], first["card"]["x"], delta=1)
                         self.assertEqual(sample["actionWidth"], 56)
-                        self.assertEqual(sample["denseHeight"], 28)
                         self.assertTrue(sample["restoreContentFits"], sample)
-                        for key, expected in (("restore", 100), ("close", sample["actionWidth"])):
+                        self.assertIn(sample["restoreRole"], ("icon", "long"))
+                        self.assertEqual(sample["restoreWidth"], {"icon": 82, "long": 92}[sample["restoreRole"]])
+                        for key, expected in (("restore", sample["restoreWidth"]), ("close", sample["actionWidth"])):
                             self.assertAlmostEqual(sample[key]["width"], expected, delta=1)
                             self.assertAlmostEqual(sample[key]["height"], sample["denseHeight"], delta=1)
                             self.assertAlmostEqual(sample[key]["x"], first[key]["x"], delta=1)
@@ -471,6 +475,18 @@ class ModalRedesignTests(RuntimeUiHarness):
                               'Result Directory', 'Test Plan', 'Device serial(s)', 'Build ID', 'Product']);
                     }""")
                     panel = page.locator("#test-results-list")
+                    toolbar = page.locator("#test-results-modal .test-results-toolbar")
+                    expect(toolbar).to_have_css("height", "36px")
+                    expect(toolbar.locator("button")).to_have_css("height", "24px")
+                    geometry = toolbar.evaluate("""el => {
+                        const modal = el.closest('.modal-content');
+                        const header = modal.querySelector('.modal-header').getBoundingClientRect();
+                        const toolbar = el.getBoundingClientRect();
+                        const list = modal.querySelector('#test-results-list').getBoundingClientRect();
+                        return {top: toolbar.top - header.bottom, gap: list.top - toolbar.bottom};
+                    }""")
+                    self.assertAlmostEqual(geometry["top"], 0, delta=1, msg=str(geometry))
+                    self.assertAlmostEqual(geometry["gap"], 0, delta=1, msg=str(geometry))
                     expect(panel.locator("thead th")).to_have_count(11)
                     expect(panel.locator("tbody tr")).to_have_count(50)
                     expect(panel.locator("thead th").last).to_have_text("Project")
@@ -516,12 +532,87 @@ class ModalRedesignTests(RuntimeUiHarness):
         if output:
             output.mkdir(parents=True, exist_ok=True)
 
-        def capture(key, selector):
+        def capture(key, selector, *, entry=None):
             report = self.inspect_dialog(page, selector)
-            file = f"{key}-{page.viewport_size['width']}.png"
+            report["computedControls"] = page.locator(selector).evaluate("""root =>
+                [...root.querySelectorAll('input:not([type=hidden]), select, textarea, button')]
+                    .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
+                    .map(el => {
+                        const css = getComputedStyle(el), r = el.getBoundingClientRect();
+                        return {id: el.id || el.getAttribute('aria-label') || el.textContent.trim().slice(0, 80),
+                            tag: el.tagName, type: el.type, width: r.width, height: r.height,
+                            minHeight: css.minHeight, minWidth: css.minWidth, padding: css.padding,
+                            border: css.border, radius: css.borderRadius, background: css.backgroundColor,
+                            color: css.color, fontSize: css.fontSize, whiteSpace: css.whiteSpace,
+                            overflowWrap: css.overflowWrap, disabled: el.disabled};
+                    })""")
+            report["computedLayout"] = page.locator(selector).evaluate("""root => {
+                const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+                const rect = el => {
+                    const r = el.getBoundingClientRect();
+                    return {left:r.left, top:r.top, right:r.right, bottom:r.bottom, width:r.width, height:r.height};
+                };
+                const describe = el => {
+                    const css = getComputedStyle(el);
+                    return {element: el.id || String(el.className), rect: rect(el),
+                        padding: css.padding, margin: css.margin, gap: css.gap,
+                        alignItems: css.alignItems, overflow: css.overflow};
+                };
+                const paired = [];
+                for (const grid of root.querySelectorAll('.tech-form-grid')) {
+                    const cards = [...grid.children].filter(el =>
+                        el.matches('.tech-section,.tech-field-card') && visible(el));
+                    for (let i = 0; i < cards.length; i++) {
+                        for (let j = i+1; j < cards.length; j++) {
+                            const a = cards[i], b = cards[j], x = rect(a), y = rect(b);
+                            const sideBySide = Math.min(x.right,y.right)-Math.max(x.left,y.left) <= 1
+                                && Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top) > 2;
+                            if (!sideBySide) continue;
+                            const field = card => [...card.querySelectorAll('input:not([type=hidden],[type=checkbox],[type=radio]),select,textarea,.ui-readonly-list')].find(visible);
+                            const af = field(a), bf = field(b);
+                            paired.push({first:describe(a), second:describe(b),
+                                topDelta:Math.abs(x.top-y.top), bottomDelta:Math.abs(x.bottom-y.bottom),
+                                fields:af && bf ? [describe(af),describe(bf)] : []});
+                        }
+                    }
+                }
+                const footerDecorations = [];
+                for (const deco of root.querySelectorAll('.tech-footer-decoration')) {
+                    if (!visible(deco)) continue;
+                    const d = rect(deco), footer = deco.parentElement;
+                    for (const button of footer.querySelectorAll('button')) {
+                        if (!visible(button)) continue;
+                        const b = rect(button);
+                        const overlapX = Math.min(d.right,b.right)-Math.max(d.left,b.left);
+                        const overlapY = Math.min(d.bottom,b.bottom)-Math.max(d.top,b.top);
+                        if (overlapX > 1 && overlapY > 1) footerDecorations.push(button.id || button.textContent.trim());
+                    }
+                }
+                return {regions:[...root.querySelectorAll(':scope > .modal-header,:scope > .modal-body,:scope > .modal-buttons,:scope > .modal-actions,:scope > .modal-footer')].filter(visible).map(describe),
+                    paired, footerDecorations};
+            }""")
+            file = f"{key}-{page.viewport_size['width']}x{page.viewport_size['height']}.png"
             if output:
                 page.screenshot(path=str(output / file), animations="disabled")
-            records.append({"id": key, "viewport": page.viewport_size, "file": file, "layout": report})
+            records.append({"id": key, "entry": entry, "viewport": page.viewport_size, "file": file, "layout": report})
+            self.assertEqual(report["computedLayout"]["footerDecorations"], [], (key, report["computedLayout"]))
+            for pair in report["computedLayout"]["paired"]:
+                self.assertLessEqual(pair["topDelta"], 2, (key, pair))
+                self.assertLessEqual(pair["bottomDelta"], 2, (key, pair))
+            # Explicit dense roles must resolve to the shared 24px token,
+            # independently of the surrounding visual skin.
+            dense = page.locator(selector).locator(
+                'input.ui-control--dense:not([type=hidden]),select.ui-control--dense:not([multiple]):not([size]),.ui-readonly-list'
+            ).evaluate_all("""els => els.filter(el => el.getClientRects().length).map(el => {
+                const style = getComputedStyle(el);
+                return {id: el.id, height: el.getBoundingClientRect().height,
+                    minimum: parseFloat(style.minHeight),
+                    multiline: el.classList.contains('ui-readonly-list')};
+            })""")
+            for field in dense:
+                self.assertAlmostEqual(field["minimum"], 24, delta=1, msg=str((key, field)))
+                if not field["multiline"]:
+                    self.assertAlmostEqual(field["height"], 24, delta=1, msg=str((key, field)))
 
         try:
             self.goto_shell(page)
@@ -559,7 +650,8 @@ class ModalRedesignTests(RuntimeUiHarness):
             ))
             ids = page.locator('.modal[id]').evaluate_all('els => els.map(el => el.id)')
             self.assertGreaterEqual(len(ids), 41)
-            for viewport in [{"width": 1672, "height": 941}, {"width": 390, "height": 844}]:
+            for viewport in ({"width": 1920, "height": 1080}, {"width": 1280, "height": 720},
+                             {"width": 768, "height": 720}, {"width": 390, "height": 844}):
                 page.set_viewport_size(viewport)
                 page.evaluate("""() => {
                     document.getElementById('firmware-target-devices').textContent = 'fixture-device-01';
@@ -616,7 +708,15 @@ class ModalRedesignTests(RuntimeUiHarness):
                     page.evaluate(code)
                     modal_id = page.locator('.modal.show').last.get_attribute('id')
                     with self.subTest(dynamic=modal_id, viewport=viewport):
-                        capture(modal_id, f'#{modal_id} .modal-content')
+                        capture(modal_id, f'#{modal_id} .modal-content', entry=code)
+                        if modal_id == 'redmine-auth-modal':
+                            panel = page.locator('#redmine-auth-modal .modal-content')
+                            self.assertEqual(panel.locator(':scope > .modal-buttons').count(), 1)
+                            self.assertEqual(panel.locator('.modal-body .modal-buttons').count(), 0)
+                            self.assertEqual(panel.locator('.tech-field-card').count(), 2)
+                            self.assertEqual(panel.locator('.tech-field-glyph').count(), 2)
+                            self.assertEqual(panel.locator(':scope > .modal-buttons button').all_text_contents(),
+                                             ['取消', '确定'])
                         if modal_id == 'security-audit-detail-modal':
                             expect(page.locator('#security-audit-detail-body')).to_contain_text('基本信息')
                             self.assertNotIn('加载中', page.locator('#security-audit-detail-body').inner_text())
@@ -624,15 +724,42 @@ class ModalRedesignTests(RuntimeUiHarness):
                             expect(page.locator('#outbox-detail-body')).to_contain_text('邮件详情布局验证')
                             self.assertNotIn('加载中', page.locator('#outbox-detail-body').inner_text())
                     page.evaluate('ModalManager.closeAll()')
+                    if modal_id.startswith('redmine-reply-modal-'):
+                        expect(page.locator('#' + modal_id)).to_have_count(0)
                 page.evaluate('checkRouting()')
                 expect(page.locator('#route-check-dialog')).to_be_visible()
-                capture('route-check', '#route-check-dialog .modal-content')
+                capture('route-check', '#route-check-dialog .modal-content', entry='checkRouting()')
+                geometry = page.locator('#route-check-dialog').evaluate("""root => {
+                    const rows = [...root.querySelectorAll('.tech-field-card')];
+                    const bounds = el => el.getBoundingClientRect();
+                    return {
+                        rows: rows.map(row => {
+                            const icon = bounds(row.querySelector('.tech-field-glyph'));
+                            const label = bounds(row.querySelector('label'));
+                            const input = bounds(row.querySelector('input'));
+                            const help = bounds(row.querySelector('.tech-form-help'));
+                            return {icon: icon.left, label: label.left, input: input.left,
+                                    inputRight: input.right, help: help.left, helpTop: help.top,
+                                    inputBottom: input.bottom};
+                        }),
+                        order: [...root.querySelectorAll('.route-check-actions button')].map(b => b.id),
+                    };
+                }""")
+                self.assertEqual(geometry['order'], ['close-dialog-btn', 'ping-test-btn'])
+                self.assertEqual(len(geometry['rows']), 2)
+                for row in geometry['rows']:
+                    self.assertLess(row['icon'], row['label'])
+                    self.assertAlmostEqual(row['input'], row['help'], delta=1)
+                    self.assertGreaterEqual(row['helpTop'], row['inputBottom'] - 1)
+                self.assertAlmostEqual(geometry['rows'][0]['input'], geometry['rows'][1]['input'], delta=1)
+                self.assertAlmostEqual(geometry['rows'][0]['inputRight'], geometry['rows'][1]['inputRight'], delta=1)
                 page.evaluate('ModalManager.closeAll()')
 
             for path in ['/redmine-agent', '/gerrit-dashboard', '/cluster', '/devices-console', '/gms-update-center']:
                 page.goto(self.base_url + path, wait_until='domcontentloaded')
                 ids = page.locator('.modal[id],.modal-backdrop[id]').evaluate_all('els => els.map(el => el.id)')
-                for viewport in [{"width": 1672, "height": 941}, {"width": 390, "height": 844}]:
+                for viewport in ({"width": 1920, "height": 1080}, {"width": 1280, "height": 720},
+                             {"width": 768, "height": 720}, {"width": 390, "height": 844}):
                     page.set_viewport_size(viewport)
                     for modal_id in ids:
                         with self.subTest(path=path, modal=modal_id, viewport=viewport):
@@ -657,7 +784,8 @@ class ModalRedesignTests(RuntimeUiHarness):
                             }""", modal_id)
             page.goto(self.base_url + '/redmine-agent', wait_until='domcontentloaded')
             page.route('**/api/redmine-agent/**', lambda route: route.fulfill(json={"success": True, "turns": [], "events": [], "status": "completed"}))
-            for viewport in [{"width": 1672, "height": 941}, {"width": 390, "height": 844}]:
+            for viewport in ({"width": 1920, "height": 1080}, {"width": 1280, "height": 720},
+                             {"width": 768, "height": 720}, {"width": 390, "height": 844}):
                 page.set_viewport_size(viewport)
                 page.evaluate("dailyBriefCache = {issues:[{issue_id:123,ai_statistics:{execution_count:1}}]}")
                 for code in [
@@ -671,7 +799,7 @@ class ModalRedesignTests(RuntimeUiHarness):
                 ]:
                     page.evaluate(code)
                     modal_id = page.locator('.modal.show').last.get_attribute('id')
-                    capture('redmine-dynamic-' + modal_id, f'#{modal_id} .modal-content')
+                    capture('redmine-dynamic-' + modal_id, f'#{modal_id} .modal-content', entry=code)
                     page.evaluate('(id) => EmbeddedModalController.remove(id)', modal_id)
             self.assert_no_page_errors(errors)
         finally:
@@ -964,6 +1092,53 @@ class ModalRedesignTests(RuntimeUiHarness):
             page.close()
 
 
+    def test_firmware_paired_cards_share_dense_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                for modal_id, selectors in (
+                    ("firmware-modal", [".firmware-target-card", ".firmware-artifact-card",
+                                        "#firmware-target-devices", "#firmware-path"]),
+                    ("firmware-share-modal", [".firmware-share-form-grid > div:first-child",
+                                              ".firmware-share-form-grid > div:last-child",
+                                              "#firmware-share-remote", "#firmware-share-expire-days"]),
+                ):
+                    with self.subTest(width=width, modal=modal_id):
+                        page.evaluate("id => { ModalManager.closeAll(); ModalManager.open(id); }", modal_id)
+                        if modal_id == "firmware-modal":
+                            page.locator("#firmware-target-devices").evaluate(
+                                "el => { el.textContent = 'fixture-device-01'; }")
+                        modal = page.locator("#" + modal_id)
+                        boxes = [modal.locator(selector).bounding_box() for selector in selectors]
+                        self.assertTrue(all(boxes), boxes)
+                        a, b, x, y = boxes
+                        self.assertAlmostEqual(x["height"], 24, delta=1, msg=str(boxes))
+                        self.assertAlmostEqual(y["height"], 24, delta=1, msg=str(boxes))
+                        if width >= 1280:
+                            self.assertAlmostEqual(a["y"], b["y"], delta=1, msg=str(boxes))
+                            self.assertAlmostEqual(a["y"] + a["height"], b["y"] + b["height"], delta=1, msg=str(boxes))
+                            self.assertAlmostEqual(x["y"], y["y"], delta=1, msg=str(boxes))
+                        else:
+                            self.assertGreaterEqual(b["y"] + 1, a["y"] + a["height"], boxes)
+                        if modal_id == "firmware-modal":
+                            metrics = modal.locator("#firmware-target-devices").evaluate("""el => {
+                                for (let i = 0; i < 30; i++) {
+                                    const chip = document.createElement('span');
+                                    chip.textContent = 'fixture-device-' + i + '-LongIdentifier';
+                                    el.append(chip);
+                                }
+                                return {height: el.clientHeight, content: el.scrollHeight,
+                                        overflow: el.scrollWidth - el.clientWidth};
+                            }""")
+                            self.assertGreater(metrics["content"], metrics["height"], metrics)
+                            self.assertLessEqual(metrics["overflow"], 1, metrics)
+                        page.evaluate("id => ModalManager.close(id)", modal_id)
+        finally:
+            page.close()
+
     def test_firmware_aoa_labels_and_inputs_stay_on_the_same_row(self):
         page = self.new_page()
         try:
@@ -980,12 +1155,13 @@ class ModalRedesignTests(RuntimeUiHarness):
                 return {surface: getComputedStyle(modal.querySelector('.modal-content')).backgroundColor,
                     shellSurface: token('--light-bg'),
                     primary: getComputedStyle(modal.querySelector('.modal-buttons .btn-primary')).backgroundColor,
-                    shellPrimary: token('--primary-color')};
+                    primaryStrong: token('--primary-strong')};
             }""")
-            # The reference style deliberately uses a deeper violet than
-            # the neutral shell tokens. Protect the actual design colors.
-            self.assertEqual(palette['surface'], 'rgb(28, 25, 41)')
-            self.assertEqual(palette['primary'], 'rgb(133, 67, 196)')
+            # Modal surfaces and primary actions read from shared theme tokens.
+            self.assertEqual(palette['surface'], palette['shellSurface'])
+            self.assertEqual(palette['surface'], 'rgb(32, 32, 39)')
+            self.assertEqual(palette['primary'], palette['primaryStrong'])
+            self.assertEqual(palette['primary'], 'rgb(91, 61, 145)')
             for viewport in [{"width": 1440, "height": 960}, {"width": 768, "height": 720}, {"width": 390, "height": 844}]:
                 page.set_viewport_size(viewport)
                 for input_id in ['firmware-aoa-profile', 'firmware-aoa-boot-wait']:

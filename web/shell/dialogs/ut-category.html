@@ -7,7 +7,7 @@
                 {% include 'components/modal-header-rule.html' %}</div>
                 <div class="modal-body">
 <p class="tech-intro">设置工具分类的名称与图标，便于整理常用工具。</p>
-                    <section class="tech-form-section tech-form-section--ut-category" aria-label="工具分类"><div class="modal-form-row tech-structured-row tech-field-card">
+                    <section class="tech-form-section tech-form-section--ut-category tech-aligned-fields" aria-label="工具分类"><div class="modal-form-row tech-structured-row tech-field-card">
                         <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#grid"></use></svg></span>
                         <label for="ut-category-name">分类名称:</label>
                         <input type="text" id="ut-category-name" placeholder="例如：Gerrit工具" maxlength="20" data-ui-type-size="body" />
@@ -24,8 +24,8 @@
                 </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-                        <button class="btn-xxs" data-click="ut_closeCategoryModal">取消</button>
-                        <button class="btn-xxs btn-primary" data-click="ut_saveCategory">保存</button>
+                        <button class="btn-xxs" data-click="ut_closeCategoryModal" data-busy-size="short">取消</button>
+                        <button class="btn-xxs btn-primary" data-click="ut_saveCategory" data-busy-size="short">保存</button>
                     </div>
 </div>
         </div>

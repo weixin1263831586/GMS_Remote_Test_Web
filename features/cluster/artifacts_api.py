@@ -8,9 +8,10 @@ import shutil
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import FileResponse
 
+from foundation.error_model import ApiError
 from foundation.private_config import atomic_binary_output
 
 from .api import _authenticate, service
@@ -36,15 +37,22 @@ def _artifact_job(job_id: str, attempt_id: str, worker_id: str) -> dict:
     job = service().repository.get_job(job_id)
     if (not job or job["assigned_worker_id"] != worker_id
             or job["current_attempt_id"] != attempt_id):
-        raise HTTPException(404, "job attempt not found for worker")
+        raise ApiError.not_found("job attempt not found for worker")
     return job
 
 
 def _safe_artifact_name(filename: str) -> str:
     safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(filename).name)
     if safe_name in {"", ".", ".."}:
-        raise HTTPException(400, "invalid filename")
+        raise ApiError.malformed_request("invalid filename")
     return safe_name
+
+
+def _require_current_worker(worker_id: str, session_id: str, generation: int) -> None:
+    """A worker that lost its connection generation cannot publish artifacts."""
+    from .commands_api import _require_worker_session
+
+    _require_worker_session(worker_id, session_id, generation)
 
 
 def _artifact_upload(upload_id: str, worker_id: str) -> dict:
@@ -54,7 +62,7 @@ def _artifact_upload(upload_id: str, worker_id: str) -> dict:
             (upload_id, worker_id),
         ).fetchone()
     if row is None:
-        raise HTTPException(404, "artifact upload not found for worker")
+        raise ApiError.not_found("artifact upload not found for worker")
     return dict(row)
 
 
@@ -75,18 +83,21 @@ def init_artifact_upload(
     body: ArtifactUploadInit,
     worker_id: str = Header(alias="X-GMS-Worker-ID"),
     authorization: str | None = Header(default=None),
+    worker_session: str = Header(default="", alias="X-GMS-Worker-Session"),
+    worker_generation: int = Header(default=0, alias="X-GMS-Worker-Generation"),
 ):
     _authenticate(worker_id, authorization)
+    _require_current_worker(worker_id, worker_session, worker_generation)
     _artifact_job(job_id, body.attempt_id, worker_id)
     safe_name = _safe_artifact_name(body.filename)
     max_bytes = configured_max_bytes(
         "GMS_CLUSTER_ARTIFACT_MAX_BYTES", service().config.artifact_max_bytes
     )
     if body.size_bytes > max_bytes:
-        raise HTTPException(413, "artifact is too large")
+        raise ApiError.payload_too_large("artifact is too large")
     expected_count = max(1, (body.size_bytes + body.chunk_size - 1) // body.chunk_size)
     if body.chunk_count != expected_count:
-        raise HTTPException(400, "artifact chunk count does not match its declared size")
+        raise ApiError.malformed_request("artifact chunk count does not match its declared size")
     now = utc_now()
     with service().repository.connect() as conn:
         existing = conn.execute(
@@ -127,7 +138,7 @@ def get_artifact_upload(
     _authenticate(worker_id, authorization)
     upload = _artifact_upload(upload_id, worker_id)
     if upload["job_id"] != job_id:
-        raise HTTPException(404, "artifact upload not found for job")
+        raise ApiError.not_found("artifact upload not found for job")
     return {"success": True, "upload": upload,
             "uploaded_chunks": _uploaded_chunk_indexes(upload_id)}
 
@@ -141,13 +152,16 @@ async def upload_artifact_chunk(
     worker_id: str = Header(alias="X-GMS-Worker-ID"),
     authorization: str | None = Header(default=None),
     chunk_sha256: str = Header(alias="X-Chunk-SHA256"),
+    worker_session: str = Header(default="", alias="X-GMS-Worker-Session"),
+    worker_generation: int = Header(default=0, alias="X-GMS-Worker-Generation"),
 ):
     _authenticate(worker_id, authorization)
+    _require_current_worker(worker_id, worker_session, worker_generation)
     upload = _artifact_upload(upload_id, worker_id)
     if upload["job_id"] != job_id or upload["status"] != "uploading":
-        raise HTTPException(409, "artifact upload no longer accepts chunks")
+        raise ApiError.conflict("artifact upload no longer accepts chunks")
     if index < 0 or index >= int(upload["chunk_count"]):
-        raise HTTPException(400, "invalid artifact chunk index")
+        raise ApiError.malformed_request("invalid artifact chunk index")
     expected_size = int(upload["chunk_size"])
     if index == int(upload["chunk_count"]) - 1:
         expected_size = int(upload["size_bytes"]) - index * int(upload["chunk_size"])
@@ -159,11 +173,12 @@ async def upload_artifact_chunk(
         async for block in request.stream():
             total += len(block)
             if total > expected_size:
-                raise HTTPException(413, 'artifact chunk is too large')
+                raise ApiError.payload_too_large('artifact chunk is too large')
             digest.update(block)
             output.write(block)
         if total != expected_size or digest.hexdigest() != chunk_sha256:
-            raise HTTPException(409, "artifact chunk checksum or size mismatch")
+            raise ApiError.conflict("artifact chunk checksum or size mismatch")
+        _require_current_worker(worker_id, worker_session, worker_generation)
     with service().repository.connect() as conn:
         conn.execute("UPDATE cluster_artifact_uploads SET updated_at=? WHERE id=?",
                      (utc_now(), upload_id))
@@ -177,11 +192,14 @@ def complete_artifact_upload(
     body: ArtifactUploadComplete,
     worker_id: str = Header(alias="X-GMS-Worker-ID"),
     authorization: str | None = Header(default=None),
+    worker_session: str = Header(default="", alias="X-GMS-Worker-Session"),
+    worker_generation: int = Header(default=0, alias="X-GMS-Worker-Generation"),
 ):
     _authenticate(worker_id, authorization)
+    _require_current_worker(worker_id, worker_session, worker_generation)
     upload = _artifact_upload(upload_id, worker_id)
     if upload["job_id"] != job_id:
-        raise HTTPException(404, "artifact upload not found for job")
+        raise ApiError.not_found("artifact upload not found for job")
     if upload["status"] == "completed":
         artifacts = [item for item in service().repository.list_artifacts(job_id)
                      if item["attempt_id"] == upload["attempt_id"]
@@ -189,11 +207,11 @@ def complete_artifact_upload(
         return {"success": True, "artifact": artifacts[0] if artifacts else None,
                 "already_completed": True}
     if body.chunk_count != int(upload["chunk_count"]):
-        raise HTTPException(409, "artifact chunks are incomplete")
+        raise ApiError.conflict("artifact chunks are incomplete")
     chunks = [_artifact_upload_root() / upload_id / "chunks" / f"{index:08d}.part"
               for index in range(body.chunk_count)]
     if not all(path.is_file() for path in chunks):
-        raise HTTPException(409, "artifact chunks are incomplete")
+        raise ApiError.conflict("artifact chunks are incomplete")
     destination_dir = _artifact_root() / job_id / upload["attempt_id"]
     destination = destination_dir / upload["filename"]
     digest = hashlib.sha256()
@@ -206,14 +224,16 @@ def complete_artifact_upload(
                     digest.update(block)
                     output.write(block)
         if total != int(upload["size_bytes"]) or digest.hexdigest() != upload["sha256"]:
-            raise HTTPException(409, "artifact checksum or size mismatch")
-    artifact = service().repository.record_artifact({
-        "job_id": job_id, "attempt_id": upload["attempt_id"],
-        "worker_id": worker_id, "filename": upload["filename"],
-        "relative_path": str(destination.relative_to(_artifact_root())),
-        "artifact_type": upload["artifact_type"], "size_bytes": total,
-        "sha256": upload["sha256"],
-    })
+            raise ApiError.conflict("artifact checksum or size mismatch")
+        artifact = service().repository.record_artifact({
+            "job_id": job_id, "attempt_id": upload["attempt_id"],
+            "worker_id": worker_id, "filename": upload["filename"],
+            "relative_path": str(destination.relative_to(_artifact_root())),
+            "artifact_type": upload["artifact_type"], "size_bytes": total,
+            "sha256": upload["sha256"],
+        }, expected_generation=worker_generation)
+        if artifact is None:
+            raise ApiError.conflict("stale worker session")
     completed_at = utc_now()
     with service().repository.connect() as conn:
         conn.execute("""UPDATE cluster_artifact_uploads
@@ -235,15 +255,18 @@ async def upload_artifact(
     artifact_type: str = Query(default="file"),
     worker_id: str = Header(alias="X-GMS-Worker-ID"),
     authorization: str | None = Header(default=None),
+    worker_session: str = Header(default="", alias="X-GMS-Worker-Session"),
+    worker_generation: int = Header(default=0, alias="X-GMS-Worker-Generation"),
 ):
     _authenticate(worker_id, authorization)
+    _require_current_worker(worker_id, worker_session, worker_generation)
     job = service().repository.get_job(job_id)
     if (
         not job
         or job["assigned_worker_id"] != worker_id
         or job["current_attempt_id"] != attempt_id
     ):
-        raise HTTPException(404, "job attempt not found for worker")
+        raise ApiError.not_found("job attempt not found for worker")
     safe_name = _safe_artifact_name(filename)
     max_bytes = configured_max_bytes(
         "GMS_CLUSTER_ARTIFACT_MAX_BYTES", service().config.artifact_max_bytes
@@ -256,19 +279,21 @@ async def upload_artifact(
         async for chunk in request.stream():
             total += len(chunk)
             if total > max_bytes:
-                raise HTTPException(413, 'artifact is too large')
+                raise ApiError.payload_too_large('artifact is too large')
             digest.update(chunk)
             output.write(chunk)
-    artifact = service().repository.record_artifact({
-        "job_id": job_id,
-        "attempt_id": attempt_id,
-        "worker_id": worker_id,
-        "filename": safe_name,
-        "relative_path": str(destination.relative_to(_artifact_root())),
-        "artifact_type": artifact_type,
-        "size_bytes": total,
-        "sha256": digest.hexdigest(),
-    })
+        artifact = service().repository.record_artifact({
+            "job_id": job_id,
+            "attempt_id": attempt_id,
+            "worker_id": worker_id,
+            "filename": safe_name,
+            "relative_path": str(destination.relative_to(_artifact_root())),
+            "artifact_type": artifact_type,
+            "size_bytes": total,
+            "sha256": digest.hexdigest(),
+        }, expected_generation=worker_generation)
+        if artifact is None:
+            raise ApiError.conflict("stale worker session")
     if artifact_type.startswith("report"):
         index_cluster_report(job, destination_dir, artifact)
     return {"success": True, "artifact": artifact}
@@ -278,7 +303,7 @@ async def upload_artifact(
 def list_artifacts(job_id: str, request: Request):
     job = service().repository.get_job(job_id)
     if not job:
-        raise HTTPException(404, "job not found")
+        raise ApiError.not_found("job not found")
     _require_job_access(request, job)
     return {
         "success": True,
@@ -290,7 +315,7 @@ def list_artifacts(job_id: str, request: Request):
 def download_artifact(job_id: str, artifact_id: str, request: Request):
     job = service().repository.get_job(job_id)
     if not job:
-        raise HTTPException(404, "job not found")
+        raise ApiError.not_found("job not found")
     _require_job_access(request, job)
     artifacts = [
         item
@@ -298,9 +323,9 @@ def download_artifact(job_id: str, artifact_id: str, request: Request):
         if item["id"] == artifact_id
     ]
     if not artifacts:
-        raise HTTPException(404, "artifact not found")
+        raise ApiError.not_found("artifact not found")
     artifact = artifacts[0]
     path = (_artifact_root() / artifact["relative_path"]).resolve()
     if not path.is_relative_to(_artifact_root().resolve()) or not path.is_file():
-        raise HTTPException(404, "artifact file not found")
+        raise ApiError.not_found("artifact file not found")
     return FileResponse(path, filename=artifact["filename"])

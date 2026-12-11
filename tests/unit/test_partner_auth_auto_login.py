@@ -103,7 +103,7 @@ class LaunchLoginBrowserTests(unittest.TestCase):
                 patch("foundation.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
                 patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.subprocess.Popen") as popen:
+                patch("foundation.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser(
                 "https://docs.partner.android.com/x", reason="test", verbose=False)
 
@@ -111,14 +111,15 @@ class LaunchLoginBrowserTests(unittest.TestCase):
         popen.assert_called_once()
         args, kwargs = popen.call_args
         self.assertEqual(args[0], ["/usr/bin/firefox", "https://docs.partner.android.com/x"])
-        self.assertTrue(kwargs["start_new_session"])
+        self.assertIs(kwargs["stdout"], partner_android.subprocess.DEVNULL)
+        self.assertIs(kwargs["stderr"], partner_android.subprocess.DEVNULL)
         self.assertEqual(kwargs["env"]["DISPLAY"], ":0")
         self.assertTrue(Path(self.marker).exists())
 
     def test_disabled_by_default(self):
         # 未设置环境变量时必须不弹窗：服务端不应擅自打开桌面浏览器。
         with patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.subprocess.Popen") as popen:
+                patch("foundation.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -130,7 +131,7 @@ class LaunchLoginBrowserTests(unittest.TestCase):
                 patch("foundation.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
                 patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.subprocess.Popen") as popen:
+                patch("foundation.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -139,7 +140,7 @@ class LaunchLoginBrowserTests(unittest.TestCase):
     def test_disabled_by_env(self):
         with patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "0"}), \
                 patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.subprocess.Popen") as popen:
+                patch("foundation.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -151,7 +152,7 @@ class LaunchLoginBrowserTests(unittest.TestCase):
                 patch("foundation.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
                 patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.subprocess.Popen") as popen:
+                patch("foundation.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertTrue(launched)
@@ -164,7 +165,7 @@ class LaunchLoginBrowserTests(unittest.TestCase):
             "GMS_PARTNER_ANDROID_AUTO_LOGIN": "1",
             "GMS_PARTNER_AUTO_LOGIN_DISPLAY": ":99",
         }), patch("foundation.partner_android.shutil.which", return_value="/usr/bin/firefox"), \
-                patch("foundation.partner_android.subprocess.Popen") as popen:
+                patch("foundation.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -175,7 +176,7 @@ class LaunchLoginBrowserTests(unittest.TestCase):
                 patch("foundation.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
                 patch("foundation.partner_android.shutil.which", return_value=None), \
-                patch("foundation.partner_android.subprocess.Popen") as popen:
+                patch("foundation.partner_android.open_process_group") as popen:
             launched = partner_android.launch_login_browser("https://docs.partner.android.com/x")
 
         self.assertFalse(launched)
@@ -196,7 +197,7 @@ class LaunchLoginBrowserTests(unittest.TestCase):
                     patch("foundation.partner_android._auto_login_display_environment",
                           return_value={"DISPLAY": ":0"}), \
                     patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "1"}), \
-                    patch("foundation.partner_android.subprocess.Popen") as popen:
+                    patch("foundation.partner_android.open_process_group") as popen:
                 launched = partner_android.launch_login_browser(url, reason="test")
 
             self.assertFalse(launched)
@@ -207,7 +208,7 @@ class LaunchLoginBrowserTests(unittest.TestCase):
                 patch("foundation.partner_android._auto_login_display_environment",
                       return_value={"DISPLAY": ":0"}), \
                 patch.dict(os.environ, {"GMS_PARTNER_ANDROID_AUTO_LOGIN": "1"}), \
-                patch("foundation.partner_android.subprocess.Popen") as popen:
+                patch("foundation.partner_android.open_process_group") as popen:
             for url in ("https://docs.partner.android.com/mainline/release/release-notes",
                         "https://security.google.com/x"):
                 Path(self.marker).unlink(missing_ok=True)  # 绕过去抖，逐一验证主机

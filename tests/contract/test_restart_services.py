@@ -24,7 +24,7 @@ def run_restart(
     # config, connecting to hosts, or touching the running service's files.
     for relative in (
         "bootstrap/env_loader.py", "foundation/config_paths.py",
-        "foundation/runtime_settings.py", "foundation/private_config.py",
+        "foundation/runtime_settings.py", "foundation/private_config.py", "foundation/runtime_env.py",
         "scripts/deployment/update_systemd_tls.py", "scripts/deployment/python_runtime.sh",
     ):
         target = project / relative

@@ -31,6 +31,13 @@ class ApiErrorCodeTableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ApiError(code='NOT_A_REAL_CODE', message='x')
 
+    def test_from_status_uses_the_reverse_table(self):
+        timeout = ApiError.from_status('worker command timed out', 504)
+        self.assertEqual(timeout.code, 'DEPENDENCY_TIMEOUT')
+        self.assertEqual(timeout.to_response().status_code, 504)
+        self.assertEqual(ApiError.from_status('nope', 418).code, 'MALFORMED_REQUEST')
+        self.assertEqual(ApiError.from_status('nope', 599).code, 'INTERNAL_ERROR')
+
     def test_envelope_contains_code_and_next_actions(self):
         exc = ApiError.upstream_failure(
             'SSH connection failed',
@@ -120,12 +127,19 @@ class HandlerIntegrationTests(unittest.TestCase):
             self.assertEqual((body['success'], body['code'], body['error']),
                              (False, code, body['detail']))
 
-    def test_client_and_structured_http_exceptions_keep_fastapi_shape(self):
+    def test_client_and_structured_http_exceptions_use_the_shared_envelope(self):
         client = TestClient(self._app())
-        self.assertEqual(client.get('/http-exc').json(), {'detail': 'absent'})
+        missing = client.get('/http-exc')
+        self.assertEqual(missing.status_code, 404)
+        body = missing.json()
+        self.assertEqual((body['success'], body['code'], body['error'], body['detail']),
+                         (False, 'NOT_FOUND', 'absent', 'absent'))
         scoped = client.get('/scoped')
         self.assertEqual(scoped.status_code, 403)
-        self.assertEqual(scoped.json(), {'detail': {'scope_required': 'devices.read'}})
+        payload = scoped.json()
+        self.assertEqual(payload['code'], 'FORBIDDEN')
+        self.assertEqual(payload['detail'], {'scope_required': 'devices.read'})
+        self.assertEqual(payload['details'], payload['detail'])
 
     def test_unexpected_exception_still_500(self):
         client = TestClient(self._app(), raise_server_exceptions=False)

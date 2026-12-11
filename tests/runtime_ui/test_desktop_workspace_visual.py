@@ -1,9 +1,135 @@
 """Rendered desktop-pane skin regression without contacting VNC or a remote host."""
 
+from features.system.host.desktop import novnc_asset_override
 from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class DesktopWorkspaceVisualTests(RuntimeUiHarness):
+    def test_embedded_novnc_leave_guard_is_scoped_and_dispose_is_idempotent(self):
+        page = self.new_page()
+        try:
+            # Exercise the actual injected asset bridge with upstream UI's
+            # beforeunload contract, without starting a remote VNC server.
+            asset = novnc_asset_override("app/ui.js", b"""
+const UI = {
+    connected: true, rfb: {}, inhibitReconnect: false, reconnectCallback: null,
+    handleBeforeUnload(event) { event.preventDefault(); },
+    updateBeforeUnload() {
+        window.removeEventListener('beforeunload', UI.handleBeforeUnload);
+        if (UI.connected) window.addEventListener('beforeunload', UI.handleBeforeUnload);
+    },
+    disconnect() { window.disconnections++; UI.connected = false; }
+};
+window.disconnections = 0;
+window.hasLeaveGuard = () => {
+    const event = new Event('beforeunload', {cancelable: true});
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+};
+window.installLeaveGuard = () => UI.updateBeforeUnload();
+window.reconnectInhibited = () => UI.inhibitReconnect;
+""").decode("utf-8")
+            url = self.base_url + "/novnc-lifecycle-fixture"
+            html = "<!doctype html><script>" + asset + "\nwindow.installLeaveGuard();</script>"
+            page.route(url, lambda route: route.fulfill(content_type="text/html", body=html))
+            page.goto(url)
+            self.assertTrue(page.evaluate("hasLeaveGuard()"))
+            self.assertTrue(page.evaluate("typeof window.__gmsDisposeNovnc === 'undefined'"))
+            page.evaluate("""url => {
+                const frame = document.createElement('iframe');
+                frame.src = url;
+                document.body.append(frame);
+            }""", url)
+            frame = page.frame_locator("iframe")
+            frame.locator("body").wait_for(state="attached")
+            page.wait_for_function("typeof document.querySelector('iframe').contentWindow.__gmsDisposeNovnc === 'function'")
+            result = page.evaluate("""() => {
+                const child = document.querySelector('iframe').contentWindow;
+                child.installLeaveGuard();
+                const before = child.hasLeaveGuard();
+                child.__gmsDisposeNovnc();
+                child.__gmsDisposeNovnc();
+                return {before, after: child.hasLeaveGuard(), disconnections: child.disconnections,
+                        reconnectInhibited: child.reconnectInhibited(), parentGuard: hasLeaveGuard()};
+            }""")
+            self.assertEqual(result, {"before": False, "after": False, "disconnections": 1,
+                                      "reconnectInhibited": True, "parentGuard": True})
+        finally:
+            page.close()
+
+    def test_layout_switch_reuses_connected_and_pending_desktops(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                currentPage = 'reports';
+                disposeAllHostWorkspaceInstances();
+                document.getElementById('host-workspace-grid').replaceChildren();
+                desktopHosts = ['a', 'b', 'c', 'd'].map(id => ({
+                    id, worker_id: id, name: id
+                }));
+                currentHost = desktopHosts[0];
+                hostWorkspaceClusterEnabled = true;
+                hostWorkspace.layout = 'single';
+                hostWorkspace.maximized = null;
+                hostWorkspace.panes = [{type: 'desktop', hostId: 'a'}];
+                hostWorkspace.renderedSignature = null;
+                window.desktopGrants = [];
+                window.desktopDisposals = [];
+                window.pendingDesktopGrants = {};
+                ensureTerminalElevation = async () => true;
+                resolveWorkspaceVncUrl = host => {
+                    desktopGrants.push(host.id);
+                    if (host.id === 'b') return new Promise(resolve => {
+                        pendingDesktopGrants.b = resolve;
+                    });
+                    return Promise.resolve('about:blank');
+                };
+                currentPage = 'desktop';
+                renderHostWorkspace();
+            }""")
+            page.wait_for_function("hostWorkspace.instances.get(0)?.frame?.contentWindow && "
+                                   "document.getElementById('host-workspace-status-0').classList.contains('is-connected')")
+            page.evaluate("""() => {
+                window.originalDesktop = hostWorkspace.instances.get(0).frame;
+                window.originalDesktopWindow = originalDesktop.contentWindow;
+                originalDesktopWindow.__gmsDisposeNovnc = () => desktopDisposals.push('a');
+                originalDesktopWindow.sessionMarker = 'a';
+                setHostWorkspaceLayout('horizontal');
+            }""")
+            page.wait_for_function("typeof pendingDesktopGrants.b === 'function'")
+            page.evaluate("""() => {
+                setHostWorkspaceLayout('vertical');
+                maximizeHostWorkspacePane(0);
+                maximizeHostWorkspacePane(0);
+                setHostWorkspaceLayout('quad');
+                pendingDesktopGrants.b('about:blank');
+            }""")
+            page.wait_for_function("hostWorkspace.instances.size === 4 && "
+                                   "document.querySelectorAll('#host-workspace-grid .is-connected').length === 4")
+            self.assertTrue(page.evaluate("""() =>
+                hostWorkspace.instances.get(0).frame === originalDesktop
+                && originalDesktop.contentWindow === originalDesktopWindow
+                && originalDesktopWindow.sessionMarker === 'a'
+            """))
+            self.assertEqual(page.evaluate("desktopGrants.slice().sort()"), ['a', 'b', 'c', 'd'])
+            page.evaluate("""() => {
+                for (const index of [1, 2, 3]) {
+                    const instance = hostWorkspace.instances.get(index);
+                    instance.frame.contentWindow.__gmsDisposeNovnc = () => desktopDisposals.push(instance.hostId);
+                }
+                setHostWorkspaceLayout('single');
+            }""")
+            self.assertEqual(page.evaluate("desktopDisposals.slice().sort()"), ['b', 'c', 'd'])
+            self.assertEqual(page.evaluate("hostWorkspace.instances.size"), 1)
+            self.assertTrue(page.evaluate("hostWorkspace.instances.get(0).frame === originalDesktop"))
+            page.evaluate("closeHostWorkspacePane(0)")
+            self.assertEqual(page.evaluate("hostWorkspace.instances.size"), 0)
+            self.assertEqual(page.evaluate("desktopDisposals.slice().sort()"), ['a', 'b', 'c', 'd'])
+            self.assertEqual(page.evaluate("hostWorkspace.panes[0].type"), 'empty')
+        finally:
+            page.close()
+
     def test_internal_toolbar_and_lazy_panes_in_all_four_layouts(self):
         page = self.new_page()
         try:
@@ -61,7 +187,7 @@ class DesktopWorkspaceVisualTests(RuntimeUiHarness):
                             .map(node => node.textContent.trim()),
                         typeLabels: [...grid.querySelectorAll('.host-desktop-type-label')]
                             .map(node => node.textContent.trim()),
-                        headerHeight: getComputedStyle(panelHeaders[0]).height,
+                        headerHeight: panelHeaders[0].getBoundingClientRect().height,
                             labelGeometry: (() => {
                                 const label = grid.querySelector('.host-pane-label');
                                 const icon = getComputedStyle(label.querySelector('.host-pane-label-icon'));
@@ -130,7 +256,7 @@ class DesktopWorkspaceVisualTests(RuntimeUiHarness):
             self.assertEqual(result["quad"]["numberedLabels"], 0)
             self.assertEqual(result["quad"]["emojiIcons"], ["🖥️"] * 4)
             self.assertEqual(result["quad"]["typeLabels"], ["桌面"] * 4)
-            self.assertEqual(result["quad"]["headerHeight"], "34px")
+            self.assertEqual(result["quad"]["headerHeight"], 36)
             self.assertEqual(result["quad"]["labelGeometry"], {
                 "width": "22px", "height": "22px", "glyph": "17px",
                 "label": "12px", "weight": "500", "gap": "6px",

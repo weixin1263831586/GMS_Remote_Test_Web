@@ -136,7 +136,9 @@ class ApiCatalogBrowserTests(RuntimeUiHarness):
             self.assertIn("%)", result["methodLegend"])
             page.evaluate("() => goApiDocsPage(2)")
             self.assertEqual(page.locator("#api-docs-table-body tr").count(), 20)
-            page.evaluate("() => filterApiDocsMethod('POST')")
+            for control in page.locator("#page-api-docs .ui-filter-button").all():
+                self.assertEqual(control.bounding_box()["height"], 24)
+            page.locator("#api-docs-method-actions [data-method='POST']").click()
             self.assertEqual(page.locator("#api-docs-table-body tr .api-method-post").count(), 20)
             self.assertEqual(page.locator("#api-docs-method-actions [data-method='POST']").get_attribute("aria-pressed"), "true")
             page.evaluate("() => filterApiDocsMethod('all')")

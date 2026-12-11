@@ -28,10 +28,8 @@ function buildAnalysisModal(modalId, title, loadingMessage) {
     modal.id = modalId;
     modal.className = 'modal';
     modal.innerHTML = `
-        <div class="modal-content modal-m tech-dialog tech-dialog--dynamic-analysis modal-pin modal-pin-standard"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
-            <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span>
-            <span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-            <div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-m tech-dialog tech-dialog--dynamic-analysis modal-pin modal-pin-standard">${window.DialogFrameMarkup.perimeter}
+            <div class="modal-header tech-dialog-header">${window.DialogFrameMarkup.headerRule}
                 <div class="tech-title-group">
                     <span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#search"></use></svg></span>
                     <span class="tech-title-divider" aria-hidden="true"></span>
@@ -264,37 +262,31 @@ const ModalManager = {
     },
 
     _ensureEscListener() {
+        const listen = (type, fn) => window.GmsResources
+            ? window.GmsResources.listen(document, type, fn)
+            : (document.addEventListener(type, fn), () => document.removeEventListener(type, fn));
         if (!this._escListener) {
-            this._escListener = (event) => {
+            this._escListener = listen('keydown', event => {
                 if (event.key === 'Escape' && this._activeModals.length > 0) {
                     const topModalId = this._activeModals[this._activeModals.length - 1];
                     event.preventDefault();
                     event.stopPropagation();
                     this.close(topModalId);
                 }
-            };
-            document.addEventListener('keydown', this._escListener);
+            });
         }
         if (!this._trapListener) {
-            // Focus trap：Tab / Shift+Tab 只在栈顶 modal 内循环，
-            // 焦点不得落到被 inert 的背景页面（删除/烧写/停止任务等
-            // 破坏性操作所在的页面尤其重要）。
-            this._trapListener = (event) => {
+            this._trapListener = listen('keydown', event => {
                 const modal = document.getElementById(this._activeModals[this._activeModals.length - 1]);
                 ModalLifecycle.trapFocus(event, modal, MODAL_FOCUSABLE_SELECTOR);
-            };
-            document.addEventListener('keydown', this._trapListener);
+            });
         }
     },
 
     _cleanupEscListener() {
-        if (this._escListener && this._activeModals.length === 0) {
-            document.removeEventListener('keydown', this._escListener);
-            this._escListener = null;
-        }
-        if (this._trapListener && this._activeModals.length === 0) {
-            document.removeEventListener('keydown', this._trapListener);
-            this._trapListener = null;
+        if (this._activeModals.length > 0) return;
+        for (const key of ['_escListener', '_trapListener']) {
+            if (this[key]) { this[key](); this[key] = null; }
         }
     },
 

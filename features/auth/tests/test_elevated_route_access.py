@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,7 +37,7 @@ class ElevatedRouteAccessTests(unittest.TestCase):
             json={"username": "admin", "password": "strongpass1"},
         )
         self.assertEqual(setup.status_code, 200)
-        auth_service.create_user("client", "clientpass1", role="user")
+        self.client_user = auth_service.create_user("client", "clientpass1", role="user")
         self.client.post("/api/auth/logout", headers={"Origin": "http://testserver"})
         login = self.client.post(
             "/api/auth/login",
@@ -68,6 +69,62 @@ class ElevatedRouteAccessTests(unittest.TestCase):
             json={"username": "admin", "password": "strongpass1"},
         )
         self.assertEqual(response.status_code, 200)
+
+    def test_serial_capture_uses_permission_step_up_without_changing_identity(self):
+        path = "/api/devices/console/ports/ttyUSB0/capture/start"
+        headers = {"Origin": "http://testserver"}
+        with patch(
+            "features.devices.serial.api.serial_console_service.set_capture",
+            return_value={"capture_enabled": True},
+        ) as capture:
+            self._assert_elevation_required(path, {})
+            capture.assert_not_called()
+            self._elevate()
+            response = self.client.post(path, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            capture.assert_called_once_with(
+                "ttyUSB0", True, owner_id=self.client_user.id, actor_id=self.client_user.id,
+            )
+            status = self.client.get("/api/auth/status").json()
+            self.assertEqual(status["user"]["username"], "client")
+            self.assertEqual(status["user"]["role"], "user")
+            reset = self.client.post("/api/auth/elevation/reset", headers=headers)
+            self.assertEqual(reset.status_code, 200, reset.text)
+            self._assert_elevation_required(path, {})
+            capture.assert_called_once()
+
+    def test_serial_websocket_rechecks_temporary_admin_authority(self):
+        path = "/api/devices/console/ws/ttyUSB0"
+        headers = {"Origin": "http://testserver"}
+        port = {
+            "port_key": "ttyUSB0",
+            "online": True,
+            "binding": {"identity_verified": True, "device_id": "D1"},
+        }
+        with (
+            patch("features.devices.serial.api.serial_console_service.list_ports",
+                  return_value=[port]),
+            patch("features.devices.serial.api.serial_console_service.subscribe",
+                  new_callable=AsyncMock, side_effect=lambda _: ("test", asyncio.Queue(), "")),
+            patch("features.devices.serial.api.serial_console_service.unsubscribe"),
+            patch("features.devices.serial.api.serial_console_service.write") as write,
+        ):
+            with self.client.websocket_connect(path, headers=headers) as socket:
+                backlog = socket.receive_json()
+                self.assertFalse(backlog["writable"])
+                self.assertTrue(backlog["elevation_required"])
+                socket.send_json({"type": "input", "data": "test"})
+                self.assertTrue(socket.receive_json()["elevation_required"])
+                write.assert_not_called()
+            self._elevate()
+            with self.client.websocket_connect(path, headers=headers) as socket:
+                backlog = socket.receive_json()
+                self.assertTrue(backlog["writable"])
+                self.assertFalse(backlog["elevation_required"])
+            self.client.post("/api/auth/elevation/reset", headers=headers)
+            with self.client.websocket_connect(path, headers=headers) as socket:
+                self.assertFalse(socket.receive_json()["writable"])
+            write.assert_not_called()
 
     def test_file_browser_uses_temporary_admin_elevation(self):
         browse_root = Path(self.tmp.name) / "browse"
@@ -234,7 +291,7 @@ class ElevatedRouteAccessTests(unittest.TestCase):
             headers={"Origin": "http://testserver"},
         )
         self.assertEqual(allowed.status_code, 404)
-        self.assertEqual(allowed.json()["detail"], "worker not found")
+        self.assertEqual(allowed.json()["error"], "worker not found")
 
     def test_legacy_admin_role_routes_use_temporary_elevation(self):
         denied = self.client.get("/api/auth/roles")
@@ -261,7 +318,10 @@ class ElevatedRouteAccessTests(unittest.TestCase):
         allowed = self.client.get(path)
 
         self.assertEqual(allowed.status_code, 404)
-        self.assertEqual(allowed.json()["detail"], "worker not found")
+        self.assertEqual(allowed.json()["error"], "worker not found")
+
+    def test_local_factory_reset_requires_admin_elevation(self):
+        self._assert_elevation_required("/api/devices/factory-reset", {"devices": ["ADB001"]})
 
 
 if __name__ == "__main__":

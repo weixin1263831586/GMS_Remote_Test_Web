@@ -8,9 +8,9 @@
                         <td class="input-cell">
                             <div class="left-frame">
                                 <div class="form-row">
-                                    <label>测试类型:</label>
+                                    <label for="test-type">测试类型:</label>
                                     <select id="test-type" class="combo-box ui-control ui-control--dense" data-test-config-control>
-                                        <option value="" disabled selected></option>
+                                        <option value="" disabled selected>请选择测试类型</option>
                                         <option value="CTS">CTS</option>
                                         <option value="GSI">GSI</option>
                                         <option value="GTS">GTS</option>
@@ -22,12 +22,12 @@
                                     </select>
                                 </div>
                                 <div class="form-row">
-                                    <label>测试模块:</label>
-                                    <input type="text" id="test-module" class="entry-field ui-control ui-control--dense" spellcheck="false" autocomplete="off" data-test-config-control />
+                                    <label for="test-module">测试模块:</label>
+                                    <input type="text" id="test-module" placeholder="请输入测试模块" class="entry-field ui-control ui-control--dense" spellcheck="false" autocomplete="off" data-test-config-control />
                                 </div>
                                 <div class="form-row">
-                                    <label>测试用例:</label>
-                                    <input type="text" id="test-case" class="entry-field ui-control ui-control--dense" spellcheck="false" autocomplete="off" data-test-config-control />
+                                    <label for="test-case">测试用例:</label>
+                                    <input type="text" id="test-case" placeholder="请输入测试用例" class="entry-field ui-control ui-control--dense" spellcheck="false" autocomplete="off" data-test-config-control />
                                 </div>
                             </div>
                         </td>
@@ -50,7 +50,7 @@
                                     <label>测试报告:</label>
                                     <div class="input-with-btn">
                                         <input type="text" id="retry-result" class="entry-field ui-control ui-control--dense" data-test-config-control />
-                                        <button class="btn-small ui-control ui-control--dense" data-click="browseRemoteFile" data-a0="retry" data-test-config-control><span class="test-action-icon" aria-hidden="true">📁</span> 选择报告</button>
+                                        <button class="btn-small ui-control ui-control--dense" data-click="browseRemoteFile" data-a0="retry" data-test-config-control data-busy-size="icon"><span class="test-action-icon" aria-hidden="true">📁</span> 选择报告</button>
                                     </div>
                                 </div>
                             </div>
@@ -85,7 +85,7 @@
                 <div class="adb-frame">
                     <div class="page-title-row">
                         <div class="section-title" style="margin: 0;">设备</div>
-                        <button class="btn-xxs" id="btn-follow-filter" data-click="toggleFollowFilter" title="只显示我在设备管理页&quot;关注&quot;的分组设备"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#star"></use></svg> 只看关注</button>
+                        <button class="btn-xxs" id="btn-follow-filter" data-click="toggleFollowFilter" title="只显示我在设备管理页&quot;关注&quot;的分组设备" data-busy-size="icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#star"></use></svg> 只看关注</button>
                     </div>
                     <div class="device-list-container">
                         <div class="device-canvas device-canvas-empty" id="device-canvas">
@@ -102,7 +102,7 @@
                         <button class="btn-xxs" data-click="selectAllDevices"><span class="test-action-icon" aria-hidden="true">✅</span> 全选设备</button>
                         <button id="btn-wake-devices" class="btn-xxs" data-click="wakeDevices" title="唤醒选中设备屏幕并退出普通滑动锁屏；安全锁屏仍需认证"><span class="test-action-icon" aria-hidden="true">📲</span> 设备亮屏</button>
                         <button class="btn-xxs" data-click="rebootDevices"><span class="reboot-icon" aria-hidden="true"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#power"></use></svg></span> 重启设备</button>
-                        <button id="btn-remount-devices" class="btn-xxs" data-click="remountDevices" title="对选中设备执行 adb remount，重新挂载可写分区"><span class="test-action-icon" aria-hidden="true">⚡</span> Remount</button>
+                        <button id="btn-remount-devices" class="btn-xxs" data-busy-size="icon" data-click="remountDevices" title="对选中设备执行 adb remount，重新挂载可写分区"><span class="test-action-icon" aria-hidden="true">⚡</span> Remount</button>
                         <button class="btn-xxs" data-click="factoryResetDevices"><span class="test-action-icon" aria-hidden="true">🧹</span> 恢复出厂</button>
                         <button class="btn-xxs" data-click="connectWifi"><span class="test-action-icon" aria-hidden="true">🛜</span> 连接WiFi</button>
                         <button id="btn-lock-device" class="btn-xxs" data-click="lockSelectedDevices" data-a0="lock"><span class="test-action-icon" aria-hidden="true">🔒</span> 锁定设备</button>
@@ -141,34 +141,33 @@
                     <div class="upload-frame" data-operation-log-tab="system">
                         <div class="form-row">
                             <label><span class="test-action-icon" aria-hidden="true">📁</span> 本地文件:</label>
-                            <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="选择本地文件">
+                            <div id="drop-zone" class="drop-zone ui-upload-progress" role="button" tabindex="0" aria-label="选择本地文件">
                                 <input type="file" id="local-file" class="file-input" style="display: none;" />
                                 <div class="drop-zone-text" id="drop-zone-text">
                                     点击选择文件 或 拖拽文件到此处
                                 </div>
                                 <div class="drop-zone-filename" id="drop-zone-filename"></div>
+                                <div class="progress-container">
+                                    <div class="progress-bar" id="upload-progress" role="progressbar" aria-label="文件任务进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                                        <div class="progress-fill" id="upload-progress-fill"></div>
+                                    </div>
+                                    <div class="progress-info" id="progress-info"></div>
+                                </div>
                             </div>
-                            <button class="btn-xs" id="upload-test-host-btn" data-click="handleUploadFile">上传到测试主机</button>
-                        </div>
-                        <!-- 上传进度 -->
-                        <div class="progress-container">
-                            <div class="progress-bar" id="upload-progress">
-                                <div class="progress-fill" id="upload-progress-fill"></div>
-                                <div class="progress-info" id="progress-info"></div>
-                            </div>
+                            <button class="btn-xs" id="upload-test-host-btn" data-click="handleUploadFile" data-busy-size="long">上传到测试主机</button>
                         </div>
                     </div>
                     <!-- 测试按钮 -->
                     <div class="test-btn-frame">
-                        <button class="btn-primary btn-lg" id="test-toggle-btn" data-click="toggleTest">开始测试</button>
-                        <button class="btn-xxs" data-click="downloadTestLog">保存日志</button>
-                        <button class="btn-xxs" data-click="cleanTest"><span class="test-action-icon" aria-hidden="true">🗑️</span> 清除日志</button>
+                        <button class="btn-primary btn-lg" id="test-toggle-btn" data-busy-size="long" data-click="toggleTest">开始测试</button>
+                        <button class="btn-xxs" data-busy-size="plain" data-click="downloadTestLog">保存日志</button>
+                        <button class="btn-xxs" data-busy-size="icon" data-click="cleanTest"><span class="test-action-icon" aria-hidden="true">🗑️</span> 清除日志</button>
                     </div>
                 </div>
             </div>
 
             <!-- 日志区域 -->
-            <div class="log-frame">
+            <div class="log-frame" id="test-log-workspace" data-tab-state-key="gms_test_log_tab" data-tab-state-default="system" data-tab-state-value="logTab">
                 <div class="log-frame-header">
                     <div class="section-title">日志</div>
                     <div class="ui-segmented" role="tablist" aria-label="日志类型">

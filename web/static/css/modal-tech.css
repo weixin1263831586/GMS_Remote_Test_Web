@@ -8,29 +8,28 @@
  * Palette comes from theme.css. Solid fills ONLY: no gradient backgrounds.
  */
 :root {
-    --tech-modal-accent: var(--primary-color, #8b74e8);
-    --tech-modal-highlight: var(--primary-light, #c4b5fd);
-    --tech-modal-surface: var(--light-bg);
+    --tech-modal-accent: var(--primary-color);
+    --tech-modal-highlight: var(--primary-light);
+    --tech-modal-surface: var(--ui-modal-bg);
     --tech-modal-field: var(--darker-bg);
-    --tech-modal-border: color-mix(in srgb, var(--tech-modal-accent) 28%, var(--border-color));
+    --tech-modal-border: var(--ui-modal-border);
 }
 
 /* Backdrop and shell. Keep .show/[hidden] visibility owned by controllers. */
 :is(.modal, .modal-backdrop) {
     /* Keep the GMS dashboard legible behind one active dialog.
        Flat purple-black, with restrained blur; no compounded blackening. */
-    background-color: rgb(18 18 24 / 40%);
+    background-color: var(--ui-modal-backdrop);
     backdrop-filter: blur(3px) saturate(100%);
     -webkit-backdrop-filter: blur(3px) saturate(100%);
 }
-:is(.modal, .modal-backdrop) .modal-content {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) {
     position: relative;
     background: var(--tech-modal-surface);
     color: var(--text-primary);
     border: 1px solid var(--tech-modal-border);
     border-radius: 8px;
-    box-shadow: 0 18px 50px rgb(0 0 0 / 50%),
-                0 0 0 1px color-mix(in srgb, var(--tech-modal-accent) 12%, transparent);
+    box-shadow: var(--ui-modal-shadow), 0 0 0 1px var(--ui-modal-glow);
     /* Do not set width/height/overflow: modal-xs/s/m/l/xl/workspace/pin own them. */
 }
 
@@ -59,19 +58,19 @@
     border-radius: 0 0 7px 0;
 }
 
-/* Header: solid charcoal, title rail and short angled purple accent. */
-:is(.modal, .modal-backdrop) .modal-content > .modal-header,
-:is(.modal, .modal-backdrop) .modal-content > .modal-head,
-.modal-backdrop > .modal-content > .section-head {
+/* Header surface is shared; the CSS accent is only the legacy non-SVG fallback. */
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) > .modal-header,
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) > .modal-head,
+.modal-backdrop > .modal-content:not(.tech-dialog) > .section-head {
     position: relative;
     flex-shrink: 0;
     background: var(--tech-modal-surface);
     color: var(--text-primary);
-    border-bottom: 1px solid color-mix(in srgb, var(--tech-modal-accent) 44%, var(--border-color));
+    border-bottom: 1px solid var(--ui-modal-divider);
 }
-:is(.modal, .modal-backdrop) .modal-content > .modal-header::after,
-:is(.modal, .modal-backdrop) .modal-content > .modal-head::after,
-.modal-backdrop > .modal-content > .section-head::after {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) > .modal-header::after,
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) > .modal-head::after,
+.modal-backdrop > .modal-content:not(.tech-dialog) > .section-head::after {
     content: "";
     position: absolute;
     left: 20px;
@@ -106,19 +105,19 @@
 }
 
 /* Close affordances: never alter click target, focus trap or modal owner. */
-:is(.modal, .modal-backdrop) .modal-content .modal-close {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) .modal-close {
     color: var(--text-secondary);
     border: 1px solid transparent;
     background: transparent;
     border-radius: 6px;
 }
-:is(.modal, .modal-backdrop) .modal-content .modal-close:hover {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) .modal-close:hover {
     color: var(--text-primary);
     border-color: var(--tech-modal-border);
     background: color-mix(in srgb, var(--tech-modal-accent) 14%, var(--tech-modal-surface));
 }
 :is(.modal, .modal-backdrop) .modal-content .modal-close:focus-visible,
-:is(.modal, .modal-backdrop) .modal-content :is(button, input, select, textarea, a):focus-visible {
+:is(.modal, .modal-backdrop) .modal-content :is(a, input:is([type=checkbox],[type=radio],[type=file],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])):focus-visible {
     outline: 2px solid var(--tech-modal-highlight);
     outline-offset: 2px;
 }
@@ -132,17 +131,7 @@
     min-width: 0;
     background: var(--tech-modal-field);
     color: var(--text-primary);
-    border-color: var(--border-light);
-    border-radius: 6px;
     box-shadow: none;
-}
-:is(.modal, .modal-backdrop) .modal-content :is(
-    input[type="text"], input[type="password"], input[type="search"],
-    input[type="number"], input[type="url"], input[type="email"],
-    input[type="date"], input[type="time"], select, textarea
-):focus:not(:disabled) {
-    border-color: var(--tech-modal-accent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--tech-modal-accent) 34%, transparent);
 }
 :is(.modal, .modal-backdrop) .modal-content :is(input, textarea)::placeholder {
     color: var(--text-muted);
@@ -161,59 +150,14 @@
     border-left-color: var(--tech-modal-accent);
 }
 
-/* Footer and actions: matching solid buttons, not site-wide gradients. */
-/* Prevent legacy standalone-page defaults from leaking a gradient into
-   secondary/modal-only actions. Explicit .btn-primary/.primary below wins. */
-:is(.modal, .modal-backdrop) .modal-content button:not(.modal-close):not(.btn-danger):not(.danger):not(.warn):not(.password-visibility-toggle):not(:where(.ui-segmented .btn-xs)) {
-    background: var(--lighter-bg);
-}
-
 :is(.modal, .modal-backdrop) .modal-content > :is(.modal-buttons, .modal-footer, .modal-actions),
 :is(.modal, .modal-backdrop) .modal-content > .modal-body > :is(.modal-buttons, .modal-footer, .modal-actions) {
-    border-top-color: color-mix(in srgb, var(--tech-modal-accent) 28%, var(--border-color));
-}
-:is(.modal, .modal-backdrop) .modal-content :is(button.btn-xxs, button.btn-xs, button.btn-small, button.secondary, .modal-actions > button, .modal-footer > button, .modal-buttons > button):not(:where(.ui-segmented .btn-xs)) {
-    border: 1px solid var(--border-light);
-    border-radius: var(--ui-radius-control);
-    background: var(--lighter-bg);
-    color: var(--text-primary);
-    box-shadow: none;
-    transform: none;
-}
-:is(.modal, .modal-backdrop) .modal-content :is(
-    button.btn-primary, button.primary, button[type="submit"],
-    .modal-actions > button[data-click^="save"],
-    .modal-footer > button[data-click^="save"],
-    .modal-buttons > button[data-click^="submit"]
-) {
-    color: var(--text-on-accent, #fff);
-    border-color: var(--tech-modal-highlight);
-    background: var(--tech-modal-accent);
-}
-:is(.modal, .modal-backdrop) .modal-content :is(
-    button.btn-primary, button.primary, button[type="submit"],
-    .modal-actions > button[data-click^="save"],
-    .modal-footer > button[data-click^="save"],
-    .modal-buttons > button[data-click^="submit"]
-):hover:not(:disabled) {
-    background: var(--primary-strong);
-    border-color: var(--tech-modal-highlight);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--tech-modal-accent) 16%, transparent);
-}
-:is(.modal, .modal-backdrop) .modal-content :is(button.btn-danger, button.danger, button.warn) {
-    /* Preserve semantic danger/warning colors and destructive confirmation. */
-    border-color: color-mix(in srgb, var(--danger-color) 55%, var(--border-color));
-    background: color-mix(in srgb, var(--danger-color) 12%, var(--tech-modal-surface));
-    color: var(--danger-color);
-}
-:is(.modal, .modal-backdrop) .modal-content button:disabled {
-    cursor: not-allowed;
-    opacity: .55;
+    border-top-color: var(--ui-modal-border);
 }
 
 /* Responsive and accessibility: preserve width-tier and scrolling contract. */
 @media (max-width: 600px) {
-    :is(.modal, .modal-backdrop) .modal-content > .modal-header::after {
+    :is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) > .modal-header::after {
         width: 72px;
     }
 }

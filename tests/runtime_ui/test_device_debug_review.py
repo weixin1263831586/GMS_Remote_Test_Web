@@ -44,6 +44,8 @@ class DebugReviewBrowserTests(RuntimeUiHarness):
                 page.wait_for_function("!document.getElementById('approve').disabled")
                 self.assertEqual(mutations, [])
                 self.assertEqual(page.locator("#details script").count(), 0)
+                self.assertEqual(page.locator("#details > .ui-detail-pair > dt.ui-meta").count(), 9)
+                self.assertEqual(page.locator("#details > .ui-detail-pair > dd.ui-name").count(), 9)
                 self.assertFalse(page.evaluate("Boolean(window.injected)"))
                 expected = '已安装 APK SHA256' if source == 'installed' else '首次 APK SHA256'
                 self.assertIn(expected, page.locator("#details").inner_text())

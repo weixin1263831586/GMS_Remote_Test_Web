@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from foundation.config import settings
 from foundation.key_cache import cached_key, key_file_fingerprint
 from foundation.private_config import write_atomic_bytes
+from foundation.runtime_env import env_get
 from foundation.runtime_settings import is_production_environment
 
 
@@ -77,7 +78,7 @@ def _atomic_write_private_file(path: Path, payload: bytes) -> None:
 
 
 def _key_path() -> Path:
-    configured = os.getenv("GMS_SECRET_KEY_FILE", "").strip()
+    configured = env_get("GMS_SECRET_KEY_FILE", "").strip()
     if configured:
         return Path(configured)
 
@@ -112,7 +113,7 @@ def _read_private_key(path: Path) -> bytes:
 
 
 def _load_key() -> bytes:
-    injected = os.getenv("GMS_SECRET_KEY", "").strip()
+    injected = env_get("GMS_SECRET_KEY", "").strip()
     if injected:
         return _cached_key(
             "env:GMS_SECRET_KEY",

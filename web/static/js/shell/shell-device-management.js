@@ -12,13 +12,13 @@
         function stopDevicesAutoRefresh() {
             devicesPolling?.stop();
             devicesPolling = null;
-            clearTimeout(devicesEventRefreshTimer);
+            devicesEventRefreshTimer?.();
             devicesEventRefreshTimer = null;
         }
 
         // 后台标签页期间 WS 设备变化事件会被丢弃（hidden 时刷新直接返回）。
         // 回到前台时补一次刷新，避免插拔线后切回页面仍看到旧清单。
-        document.addEventListener('visibilitychange', () => {
+        window.GmsResources.listen(document, 'visibilitychange', () => {
             if (!document.hidden && currentPage === 'devices' && (!devicesPolling || devicesPolling.signal.aborted)) {
                 scheduleDevicesManagementRefresh();
             }
@@ -26,7 +26,7 @@
 
         function scheduleDevicesManagementRefresh() {
             if (currentPage !== 'devices' || document.hidden || devicesEventRefreshTimer) return;
-            devicesEventRefreshTimer = setTimeout(() => {
+            devicesEventRefreshTimer = window.GmsPageLifecycle.scopeFor('devices').timeout(() => {
                 devicesEventRefreshTimer = null;
                 if (currentPage !== 'devices' || document.hidden) return;
                 loadDevicesManagement().catch(error => debugLog('[Devices] Event refresh failed:', error));
@@ -369,7 +369,7 @@
                 const serialAttr = escapeIconAttr(actionDeviceId);
                 const workerAttr = escapeIconAttr(device.worker_id || workspaceLocalWorkerId());
                 const releaseButton = !device.cluster_readonly && device.locked_by
-                    ? `<button class="btn-xxs btn-danger-quiet device-release-action" aria-label="释放设备" data-serial="${serialAttr}" data-click="forceReleaseDeviceLock" data-r0="dataset.serial" title="强制释放该设备的平台占用锁">${GmsUi.icon('unlock')}释放</button>`
+                    ? `<button class="btn-xxs btn-danger device-release-action" data-busy-size="icon" aria-label="释放设备" data-serial="${serialAttr}" data-click="forceReleaseDeviceLock" data-r0="dataset.serial" title="强制释放该设备的平台占用锁">${GmsUi.icon('unlock')}释放</button>`
                     : '';
 
                 const isFastboot = device.protocol === 'fastboot'
@@ -428,14 +428,14 @@
                     : localClaimedByOther ? '设备已被其他用户或任务占用'
                     : '智能 UI 操控：截图 + 布局元素 + 点按';
                 const shellButton = isClusterRemote
-                    ? `<button class="btn-xxs" data-serial="${clusterFullIdAttr}" data-worker="${clusterWorkerAttr}" aria-label="adb shell" data-click="openClusterDeviceShell" data-r0="dataset.serial" data-r1="dataset.worker" title="仅可对具备 SSH 元数据的可用 Worker 设备打开 adb shell"${shellDisabled}>${GmsUi.icon('terminal')}Shell</button>`
-                    : `<button class="btn-xxs" data-serial="${serialAttr}" aria-label="adb shell" data-click="openDeviceShell" data-r0="dataset.serial" title="${localShellTitle}"${adbShellDisabled ? ' disabled' : ''}>${GmsUi.icon('terminal')}Shell</button>`;
+                    ? `<button class="btn-xxs" data-busy-size="icon" data-serial="${clusterFullIdAttr}" data-worker="${clusterWorkerAttr}" aria-label="adb shell" data-click="openClusterDeviceShell" data-r0="dataset.serial" data-r1="dataset.worker" title="仅可对具备 SSH 元数据的可用 Worker 设备打开 adb shell"${shellDisabled}>${GmsUi.icon('terminal')}Shell</button>`
+                    : `<button class="btn-xxs" data-busy-size="icon" data-serial="${serialAttr}" aria-label="adb shell" data-click="openDeviceShell" data-r0="dataset.serial" title="${localShellTitle}"${adbShellDisabled ? ' disabled' : ''}>${GmsUi.icon('terminal')}Shell</button>`;
                 const deviceInfoButton = isClusterRemote
-                    ? `<button class="btn-xxs" data-serial="${clusterFullIdAttr}" data-worker="${clusterWorkerAttr}" aria-label="device info" data-click="openClusterDeviceInfo" data-r0="dataset.serial" data-r1="dataset.worker" title="${inspectionTitle}"${remoteInspectionDisabled}>${GmsUi.icon('info')}查看</button>`
-                    : `<button class="btn-xxs" data-serial="${serialAttr}" data-worker="${workerAttr}" aria-label="device info" data-click="openDeviceConfigExplorer" data-r0="dataset.serial" data-r1="dataset.worker" data-testid="device-config-open" title="${localInspectionTitle}"${adbInspectionDisabled ? ' disabled' : ''}>${GmsUi.icon('info')}查看</button>`;
+                    ? `<button class="btn-xxs" data-busy-size="icon" data-serial="${clusterFullIdAttr}" data-worker="${clusterWorkerAttr}" aria-label="device info" data-click="openClusterDeviceInfo" data-r0="dataset.serial" data-r1="dataset.worker" title="${inspectionTitle}"${remoteInspectionDisabled}>${GmsUi.icon('info')}查看</button>`
+                    : `<button class="btn-xxs" data-busy-size="icon" data-serial="${serialAttr}" data-worker="${workerAttr}" aria-label="device info" data-click="openDeviceConfigExplorer" data-r0="dataset.serial" data-r1="dataset.worker" data-testid="device-config-open" title="${localInspectionTitle}"${adbInspectionDisabled ? ' disabled' : ''}>${GmsUi.icon('info')}查看</button>`;
                 const uiControlButton = isClusterRemote
-                    ? `<button class="btn-xxs" data-serial="${clusterFullIdAttr}" data-worker="${clusterWorkerAttr}" aria-label="UI 操控" data-click="openClusterDeviceUiControl" data-r0="dataset.serial" data-r1="dataset.worker" title="${controlTitle}"${remoteControlDisabled}>${GmsUi.icon('target')}操控</button>`
-                    : `<button class="btn-xxs" data-serial="${serialAttr}" aria-label="UI 操控" data-click="openUiControl" data-r0="dataset.serial" title="${localControlTitle}"${adbControlDisabled ? ' disabled' : ''}>${GmsUi.icon('target')}操控</button>`;
+                    ? `<button class="btn-xxs" data-busy-size="icon" data-serial="${clusterFullIdAttr}" data-worker="${clusterWorkerAttr}" aria-label="UI 操控" data-click="openClusterDeviceUiControl" data-r0="dataset.serial" data-r1="dataset.worker" title="${controlTitle}"${remoteControlDisabled}>${GmsUi.icon('target')}操控</button>`
+                    : `<button class="btn-xxs" data-busy-size="icon" data-serial="${serialAttr}" aria-label="UI 操控" data-click="openUiControl" data-r0="dataset.serial" title="${localControlTitle}"${adbControlDisabled ? ' disabled' : ''}>${GmsUi.icon('target')}操控</button>`;
 
                 return `
                     <tr data-device-id="${serialAttr}" data-worker="${workerAttr}">

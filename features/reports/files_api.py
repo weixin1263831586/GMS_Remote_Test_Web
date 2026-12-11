@@ -6,7 +6,6 @@ import binascii
 import json
 import os
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Annotated
 
@@ -18,6 +17,7 @@ from features.auth import (
     require_authenticated_user,
 )
 from features.users import get_client_display_id_from_request
+from foundation.config_paths import make_runtime_scratch_dir
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response
 
@@ -333,6 +333,7 @@ async def download_report(
                         bundle = await create_remote_report_bundle(
                             report,
                             owner_id=principal.resource_owner_id,
+                            actor_id=principal.actor_id,
                         )
                     except TimeoutError as exc:
                         logger.warning(
@@ -568,7 +569,7 @@ def resolve_report_attachments(request, report_ids: list) -> tuple[list[Path], l
     from features.reports.repository import test_report_db
 
     principal = require_authenticated_user(request)
-    bundle_dir = Path(tempfile.mkdtemp(prefix="gms-email-attach-"))
+    bundle_dir = Path(make_runtime_scratch_dir("gms-email-attach-"))
     # 先完成全部 owner 校验再打包：任一报告被拒时调用方会整体放弃本次
     # 请求，先打包后拒绝会把已生成的 ZIP 连同打包目录泄漏在临时区。
     resolved: list[tuple[str, dict]] = []

@@ -45,8 +45,8 @@ async function readRuns(signal) {
     const html = atsRuns.map(run => `
         <tr class="task-row${run.id === selectedRunId ? ' active' : ''}" data-run-key="${esc(run.id)}">
             <td title="${esc(`${run.profile_id || '手动任务'} · ${run.id} · 创建者 ${run.created_by_username || run.created_by || '-'}`)}"><strong>${esc(atsProfiles.find(profile => profile.id === run.profile_id)?.name || run.profile_id || '手动任务')}</strong> <span class="muted">${esc(run.id)} · 创建者 ${esc(run.created_by_username || run.created_by || '-')}</span>
-            ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}">私人助理 ↗</button>` : ''}
-            ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}">重跑来源</button>` : ''}
+            ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}" data-busy-size="plain">私人助理 ↗</button>` : ''}
+            ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}" data-busy-size="plain">重跑来源</button>` : ''}
             ${run.plan_batch_id ? `<span class="muted">计划批次 ${esc(run.plan_batch_id)}</span>` : ''}
             </td>
             <td title="${esc(`${formatDevices(run.devices_json)} · ${run.worker_id || '-'}`)}">${esc(formatDevices(run.devices_json))} <span class="muted">${esc(run.worker_id || '-')}</span></td>
@@ -54,19 +54,19 @@ async function readRuns(signal) {
             <td>${esc(statusLabel(run.current_stage || run.status))}${run.status === 'artifact_fetching' ? renderArtifactDownload(run.artifact_download) : ''}</td>
             <td><span class="badge ui-status ${automationStatusTone(run.status)} ${esc(run.status)}">${esc(statusLabel(run.status))}</span>${renderTestOutcome(run)}${run.error && FAILURE_STATUSES.has(run.status) ? `<span class="muted" title="${esc(run.error)}"> · 查看失败原因</span>` : ''}</td>
             <td>${esc(compactTime(run.updated_at || run.created_at))}</td>
-            <td><div class="ui-table-actions ui-table-actions--wrap">
-                <button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.id)}">详情</button>
-                <button type="button" class="btn-xs" data-click="loadTrace" data-a0="${esc(run.id)}">链路</button>
-                ${run.report_timestamp ? `<button type="button" class="btn-xs" data-click="openRunReport" data-r0="event" data-a1="${esc(run.id)}">报告详情</button><button type="button" class="btn-xs" data-click="openRunAnalysis" data-r0="event" data-a1="${esc(run.id)}">分析报告</button>` : ''}
+            <td><div class="ui-table-actions">
+                <button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.id)}" data-busy-size="short">详情</button>
+                <button type="button" class="btn-xs" data-click="loadTrace" data-a0="${esc(run.id)}" data-busy-size="short">链路</button>
+                ${run.report_timestamp ? `<button type="button" class="btn-xs" data-click="openRunReport" data-r0="event" data-a1="${esc(run.id)}" data-busy-size="plain">报告详情</button><button type="button" class="btn-xs" data-click="openRunAnalysis" data-r0="event" data-a1="${esc(run.id)}" data-busy-size="plain">分析报告</button>` : ''}
                 ${run.permissions?.can_manage !== true
                     ? '<span class="muted" title="仅运行创建者或管理员可操作">只读</span>'
                     : TERMINAL_STATUSES.has(run.status)
-                    ? `<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重新执行整条流水线，包含已配置的构建和烧写">重跑流水线</button>
+                    ? `<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重新执行整条流水线，包含已配置的构建和烧写" data-busy-size="long">重跑流水线</button>
                        ${run.status === 'completed' && run.device_reservation_id && run.resource_cleanup_state !== 'released'
-                           ? `<button type="button" class="btn-xs" data-click="releaseRunReservation" data-a0="${esc(run.id)}"  title="核对预约归属与设备命令结束状态后，释放这笔已完成运行的遗留预约">释放预约</button>` : ''}`
+                           ? `<button type="button" class="btn-xs btn-danger" data-click="releaseRunReservation" data-a0="${esc(run.id)}"  title="核对预约归属与设备命令结束状态后，释放这笔已完成运行的遗留预约" data-busy-size="plain">释放预约</button>` : ''}`
                     : ['flashing', 'aoa_recovering'].includes(run.status)
-                    ? '<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止">设备操作中不可取消</button>'
-                    : `<button type="button" class="btn-xs danger" data-click="cancelRun" data-a0="${esc(run.id)}" >取消</button>`}
+                    ? '<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止" data-busy-size="long">设备操作中不可取消</button>'
+                    : `<button type="button" class="btn-xs danger" data-click="cancelRun" data-a0="${esc(run.id)}"  data-busy-size="short">取消</button>`}
 
             </div></td>
         </tr>`).join('');

@@ -34,6 +34,28 @@ def _raw(name: str, *, environ: Mapping[str, str] | None = None) -> str:
     return (_env(environ).get(name) or "").strip()
 
 
+def env_get(name: str, default: Any = None, *, environ: Mapping[str, str] | None = None) -> Any:
+    """Read one process variable. A missing name returns ``default`` unchanged.
+
+    This is the only ``GMS_*`` read. The value is not stripped, matching
+    ``os.getenv``: callers that need a blank default, a path, or their own
+    parser keep that behavior. Typed helpers cover flags, integers, durations
+    and secrets.
+    """
+    env = _env(environ)
+    if name not in env:
+        return default
+    return env[name]
+
+
+def env_require(name: str, *, environ: Mapping[str, str] | None = None) -> str:
+    """Read a variable the process already published. Missing raises ``KeyError``."""
+    env = _env(environ)
+    if name not in env:
+        raise KeyError(name)
+    return env[name]
+
+
 def env_text(name: str, *, environ: Mapping[str, str] | None = None) -> str:
     """Read a non-secret runtime string; absent is an empty string, never None."""
     return _raw(name, environ=environ)

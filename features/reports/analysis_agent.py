@@ -57,7 +57,9 @@ class ReportAnalysisAgent:
     )
 
     def __init__(self, temp_dir: str | None = None, max_depth: int = 6, max_files: int = 2000):
-        self.temp_dir = temp_dir or tempfile.gettempdir()
+        from foundation.config_paths import runtime_tmp_root
+
+        self.temp_dir = temp_dir or str(runtime_tmp_root())
         self.max_depth = max_depth
         self.max_files = max_files
         self.xml_parser = XMLReportParser()
@@ -71,7 +73,13 @@ class ReportAnalysisAgent:
     def analyze_paths(self, paths: Sequence[str]) -> dict[str, Any] | None:
         """Analyze one or more local files/directories as a single report bundle."""
         self._incomplete_reason = ""
-        workspace_parent = self.temp_dir if os.path.isdir(self.temp_dir) else tempfile.gettempdir()
+        if os.path.isdir(self.temp_dir):
+            workspace_parent = self.temp_dir
+        else:
+            # 传入的 workspace 根不存在时回落到运行时临时根，避免写到系统 /tmp。
+            from foundation.config_paths import runtime_tmp_root
+
+            workspace_parent = str(runtime_tmp_root())
         workspace = tempfile.mkdtemp(prefix="report_agent_", dir=workspace_parent)
         cleanup = TaskResourceScope("report-analysis")
         cleanup.defer("report workspace", lambda: shutil.rmtree(workspace))

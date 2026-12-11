@@ -75,14 +75,19 @@ class AutomationOrchestrator:
         self.executor = executor
         self.claim_owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
+    def _new_claim_owner(self) -> str:
+        """A lease identifies one invocation, never the long-lived orchestrator."""
+        return f"{self.claim_owner}:{uuid.uuid4().hex}"
+
     def advance_next(self) -> dict[str, Any] | None:
-        run = self.store.claim_next_active(self.claim_owner)
+        claim_owner = self._new_claim_owner()
+        run = self.store.claim_next_active(claim_owner)
         if not run:
             return None
         try:
             return self._advance_with_heartbeat(run)
         finally:
-            self.store.release_claim(run["id"], self.claim_owner)
+            self.store.release_claim(run["id"], claim_owner)
 
     def advance_run(self, run_id: str) -> dict[str, Any]:
         run = self.store.get_run(run_id)
@@ -91,21 +96,26 @@ class AutomationOrchestrator:
         if run["status"] in TERMINAL_STATUSES:
             return run
 
-        if not self.store.claim_run(run_id, self.claim_owner):
+        claim_owner = self._new_claim_owner()
+        if not self.store.claim_run(run_id, claim_owner):
             return self.store.get_run(run_id) or run
         try:
-            return self._advance_with_heartbeat(self.store.get_run(run_id) or run)
+            current = self.store.get_run(run_id) or run
+            if current.get("lease_owner") != claim_owner:
+                return current
+            return self._advance_with_heartbeat(current)
         finally:
-            self.store.release_claim(run_id, self.claim_owner)
+            self.store.release_claim(run_id, claim_owner)
 
     def _advance_with_heartbeat(self, run: dict[str, Any]) -> dict[str, Any]:
         """Keep the run claim alive during long build, upload and analysis calls."""
         stopped = threading.Event()
+        claim_owner = run["lease_owner"]
 
         def renew() -> None:
             while not stopped.wait(30):
                 try:
-                    if not self.store.renew_claim(run["id"], self.claim_owner):
+                    if not self.store.renew_claim(run["id"], claim_owner):
                         return
                 except Exception:
                     logger.warning(
@@ -128,6 +138,8 @@ class AutomationOrchestrator:
     def _advance_run(self, run: dict[str, Any]) -> dict[str, Any]:
         if run["status"] in TERMINAL_STATUSES:
             return run
+        if self._remote_stop_pending(run):
+            return self._confirm_pending_stop(run)
 
         status = run["status"]
         if status == RUN_STATUS_QUEUED:
@@ -140,13 +152,14 @@ class AutomationOrchestrator:
                 )
             return self._transition(run, RUN_STATUS_WAITING_DEVICE, "Run is waiting for device selection")
         if status == RUN_STATUS_ARTIFACT_FETCHING:
+            claim_owner = run["lease_owner"]
             result = self.executor.resolve_firmware_share(
-                run, on_progress=artifact_progress_callback(self.store, run["id"], self.claim_owner),
+                run, on_progress=artifact_progress_callback(self.store, run["id"], claim_owner),
             )
             # Callbacks may update counters or observe cancellation/claim loss.
             # Reload before merging results so the final snapshot survives.
             run = self.store.get_run(run["id"]) or run
-            if run["status"] != status or run.get("lease_owner") != self.claim_owner:
+            if run["status"] != status or run.get("lease_owner") != claim_owner:
                 return run
             if not result.get("success"):
                 return self._fail(
@@ -378,12 +391,14 @@ class AutomationOrchestrator:
             raise ValueError(f"automation run not found: {run_id}")
         if run["status"] in TERMINAL_STATUSES:
             return run
-        if not self.store.claim_run(run_id, self.claim_owner):
+        claim_owner = self._new_claim_owner()
+        if not self.store.claim_run(run_id, claim_owner):
             raise RuntimeError("automation run is being advanced; retry cancellation")
         try:
             run = self.store.get_run(run_id) or run
-            if run["status"] in TERMINAL_STATUSES:
+            if run["status"] in TERMINAL_STATUSES or run.get("lease_owner") != claim_owner:
                 return run
+            cancel_payload: dict[str, Any] = {}
             if cleanup:
                 result = self.executor.cancel(run)
                 if not result.get("success"):
@@ -392,6 +407,17 @@ class AutomationOrchestrator:
                         result.get("error", "cancel failed"), result,
                     )
                     raise RuntimeError(result.get("error", "cancel failed"))
+                if self._remote_stop_unconfirmed(result):
+                    # A stop request is not a confirmed exit. Keep the run and
+                    # its device reservation until a later poll sees the remote
+                    # process finish; do not project cancelled.
+                    cancel_payload = self._pending_stop_payload(result)
+                    return self._stay(
+                        run,
+                        "Remote stop requested; waiting for exit confirmation",
+                        cancel_payload,
+                        result_json=self._merged_result_json(run, cancel_payload),
+                    )
             else:
                 release = getattr(self.executor, "release_resources", None)
                 if callable(release):
@@ -403,22 +429,75 @@ class AutomationOrchestrator:
                             run["id"], exc_info=True,
                         )
             return self._transition(
-                run, RUN_STATUS_CANCELLED, reason, {}, finished_at=utc_now_iso()
+                run, RUN_STATUS_CANCELLED, reason, cancel_payload, finished_at=utc_now_iso()
             )
         finally:
-            self.store.release_claim(run_id, self.claim_owner)
+            self.store.release_claim(run_id, claim_owner)
 
     def release_completed_resources(self, run_id: str) -> dict[str, Any]:
 
         run = self.store.get_run(run_id)
         if not run or run["status"] != RUN_STATUS_COMPLETED:
             raise ValueError("仅已完成的 Run 可释放遗留预约")
-        if not self.store.claim_run(run_id, self.claim_owner):
+        claim_owner = self._new_claim_owner()
+        if not self.store.claim_run(run_id, claim_owner):
             raise RuntimeError("Run 正在由其他进程处理，请稍后重试")
         try:
-            return cleanup_completed_run(self.store, self.executor, run, lease_owner=self.claim_owner)
+            return cleanup_completed_run(self.store, self.executor, run, lease_owner=claim_owner)
         finally:
-            self.store.release_claim(run_id, self.claim_owner)
+            self.store.release_claim(run_id, claim_owner)
+
+    def _confirm_pending_stop(self, run: dict[str, Any]) -> dict[str, Any]:
+        """Poll a requested remote stop without treating the request as the exit."""
+        result = self.executor.cancel(run)
+        if not result.get("success"):
+            return self._stay(
+                run, result.get("error", "remote stop is still unconfirmed"), result,
+            )
+        if self._remote_stop_unconfirmed(result):
+            payload = self._pending_stop_payload(result)
+            return self._stay(
+                run,
+                "Remote stop is still unconfirmed",
+                payload,
+                result_json=self._merged_result_json(run, payload),
+            )
+        return self._transition(
+            run, RUN_STATUS_CANCELLED, "Remote stop confirmed", result,
+            finished_at=utc_now_iso(),
+        )
+
+    @staticmethod
+    def _remote_stop_pending(run: dict[str, Any]) -> bool:
+        return AutomationOrchestrator._remote_stop_unconfirmed(
+            AutomationOrchestrator._result_object(run),
+        )
+
+    @staticmethod
+    def _remote_stop_unconfirmed(result: dict[str, Any]) -> bool:
+        return (
+            result.get("remote_confirmation") == "unconfirmed"
+            or bool(result.get("stop_requested"))
+        )
+
+    @staticmethod
+    def _pending_stop_payload(result: dict[str, Any]) -> dict[str, Any]:
+        payload = {
+            "stop_requested": True,
+            "remote_confirmation": str(result.get("remote_confirmation") or "unconfirmed"),
+            "resource_cleanup": {"state": "pending", "error": "等待 Worker 确认停止退出"},
+        }
+        if result.get("execution_id"):
+            payload["execution_id"] = result["execution_id"]
+        return payload
+
+    @staticmethod
+    def _result_object(run: dict[str, Any]) -> dict[str, Any]:
+        try:
+            value = json.loads(run.get("result_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        return value if isinstance(value, dict) else {}
 
     @staticmethod
     def _report_snapshot(run: dict[str, Any], payload: dict[str, Any], *, collected: bool = False) -> str:
@@ -462,7 +541,7 @@ class AutomationOrchestrator:
             update_payload["started_at"] = utc_now_iso()
         updated, applied = self.store.update_run_if_status(
             run["id"], run["status"],
-            expected_lease_owner=self.claim_owner,
+            expected_lease_owner=run["lease_owner"],
             transition_event=('success' if status == RUN_STATUS_COMPLETED else 'info', message, payload or {}),
             **update_payload,
         )
@@ -471,7 +550,7 @@ class AutomationOrchestrator:
         self._audit(run, run.get("status", ""), status, message)
         if status == RUN_STATUS_COMPLETED:
 
-            updated = cleanup_completed_run(self.store, self.executor, updated, lease_owner=self.claim_owner)
+            updated = cleanup_completed_run(self.store, self.executor, updated, lease_owner=run["lease_owner"])
         return updated
 
     def _stay(
@@ -480,7 +559,7 @@ class AutomationOrchestrator:
     ) -> dict[str, Any]:
         updated, applied = self.store.update_run_if_status(
             run["id"], run["status"],
-            expected_lease_owner=self.claim_owner, **updates
+            expected_lease_owner=run["lease_owner"], **updates
         )
         if applied:
             self.store.append_event(
@@ -494,14 +573,14 @@ class AutomationOrchestrator:
 
     def _fail(self, run: dict[str, Any], status: str, error: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         current = self.store.get_run(run["id"])
-        if current and (
-            current["status"] in TERMINAL_STATUSES
-            or current.get("lease_owner") != self.claim_owner
-        ):
+        if (current is None or current["status"] in TERMINAL_STATUSES
+                or current["status"] != run["status"]
+                or current.get("lease_owner") != run["lease_owner"]
+                or not self.store.renew_claim(run["id"], run["lease_owner"])):
             # A different Controller may have recovered this lease after a
             # long operation. It now owns both failure state and cleanup;
             # the stale worker must not release its reserved resources.
-            return current
+            return current or run
         release = getattr(self.executor, "release_resources", None)
         if callable(release) and not (payload or {}).get("reconcile_required"):
             try:
@@ -519,7 +598,7 @@ class AutomationOrchestrator:
                 logger.warning("Failed to report terminal ATS failure %s", run["id"], exc_info=True)
         updated, applied = self.store.update_run_if_status(
             run["id"], run["status"],
-            expected_lease_owner=self.claim_owner,
+            expected_lease_owner=run["lease_owner"],
             transition_event=('error', error, failure_payload),
             status=status,
             current_stage=status,

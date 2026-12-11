@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from features.auth import (
@@ -152,9 +152,15 @@ def heartbeat(worker_id: str, body: WorkerHeartbeat, authorization: str | None =
     try:
         worker = service().repository.heartbeat(worker_id, body.model_dump())
     except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise ApiError.conflict(
+            str(exc),
+            next_actions=({"action": "Re-register the Worker session and retry heartbeat"},),
+        ) from exc
     if worker is None:
-        raise HTTPException(404, "worker is not registered")
+        raise ApiError.not_found(
+            "worker is not registered",
+            next_actions=({"action": "Register the Worker before sending heartbeats"},),
+        )
     try:
         from features.devices import (
             get_adb_proxy_service,
@@ -177,7 +183,8 @@ def heartbeat(worker_id: str, body: WorkerHeartbeat, authorization: str | None =
 
     for state in body.command_states:
         command = service().repository.ack_command(
-            worker_id, state.id, state.model_dump(exclude={"id"})
+            worker_id, state.id, state.model_dump(exclude={"id"}),
+            expected_generation=body.connection_generation,
         )
         if command is None:
             continue
@@ -217,7 +224,10 @@ def list_worker_tests(
 ):
     if (worker_id and not service().effective_enabled
             and worker_id != service().config.local_worker_id):
-        raise HTTPException(409, "cluster mode is disabled")
+        raise ApiError.conflict(
+            "cluster mode is disabled",
+            next_actions=({"action": "Enable cluster mode or target the local Worker"},),
+        )
     tests = service().repository.list_worker_tests(worker_id)
     if not service().effective_enabled:
         tests = [item for item in tests
@@ -253,14 +263,20 @@ def get_metrics_history(
     _require_agent_scope_when_agent(request, "devices.read")
     svc = service()
     if worker_id and not svc.effective_enabled and worker_id != svc.config.local_worker_id:
-        raise HTTPException(409, "cluster mode is disabled")
+        raise ApiError.conflict(
+            "cluster mode is disabled",
+            next_actions=({"action": "Enable cluster mode or omit remote worker_id"},),
+        )
     # Agent token 的可见 Worker 集合按 ACL 收敛（与 /workers 同口径）；
     # 人类会话保持原全量行为。
     if getattr(request.state, "auth_method", "") == "agent_token":
         visible_ids = {worker["id"] for worker in _visible_workers(request)}
         if worker_id:
             if worker_id not in visible_ids:
-                raise HTTPException(404, "worker not found")
+                raise ApiError.not_found(
+                    "worker not found",
+                    next_actions=({"action": "Verify worker_id and agent ACL permissions"},),
+                )
             return {
                 "success": True,
                 "metrics": svc.repository.get_worker_metrics_history(worker_id),
@@ -279,14 +295,17 @@ async def delete_worker(
 ):
     svc = service()
     if worker_id == svc.config.local_worker_id:
-        raise HTTPException(409, "local Worker cannot be deleted")
+        raise ApiError.conflict(
+            "local Worker cannot be deleted",
+            next_actions=({"action": "Choose a remote Worker to unregister"},),
+        )
     worker = next((item for item in svc.list_workers() if item.get("id") == worker_id), None)
     if worker is None:
-        raise HTTPException(404, "worker not found")
+        raise ApiError.not_found("worker not found")
     if int(worker.get("running_jobs") or 0) > 0:
-        raise HTTPException(
-            409,
+        raise ApiError.conflict(
             "Worker has a running platform or external test and cannot be deleted",
+            next_actions=({"action": "Wait for active jobs on the Worker to exit before deleting"},),
         )
     # Remove a reachable remote Agent first.  An offline Worker cannot ACK an
     # uninstall command, but its stale inventory and revoked token must still
@@ -294,7 +313,10 @@ async def delete_worker(
     if worker.get("status") in {"online", "busy"}:
         await _run_worker_command(worker_id, "uninstall_agent", {}, timeout=15)
     if not svc.repository.delete_worker(worker_id):
-        raise HTTPException(409, "Worker has an active job and cannot be deleted")
+        raise ApiError.conflict(
+            "Worker has an active job and cannot be deleted",
+            next_actions=({"action": "Stop or wait for the Worker's active jobs before deleting"},),
+        )
     _revoke_worker_token(worker_id)
     return {"success": True, "deleted": worker_id}
 
@@ -334,9 +356,15 @@ def _require_cluster_enabled(remote: bool = False) -> None:
     if not remote:
         return
     if not svc.effective_enabled:
-        raise HTTPException(409, "cluster mode is disabled")
+        raise ApiError.conflict(
+            "cluster mode is disabled",
+            next_actions=({"action": "Enable cluster mode before dispatching remote operations"},),
+        )
     if not config.remote_dispatch_enabled:
-        raise HTTPException(409, "remote dispatch is disabled")
+        raise ApiError.conflict(
+            "remote dispatch is disabled",
+            next_actions=({"action": "Enable remote_dispatch in cluster configuration"},),
+        )
 
 
 def _command_owner_id(request: Request, user: CurrentUser | None) -> str:
@@ -346,7 +374,7 @@ def _command_owner_id(request: Request, user: CurrentUser | None) -> str:
     poll their own command status; empty in anonymous dev mode.
     """
     authenticated = user or get_authenticated_user(request)
-    return str(authenticated.id) if authenticated else ""
+    return str(authenticated.resource_owner_id) if authenticated else ""
 
 
 def _require_agent_scope_when_agent(request: Request, scope: str) -> None:
@@ -360,12 +388,10 @@ def _require_agent_scope_when_agent(request: Request, scope: str) -> None:
     """
     user = get_authenticated_user(request)
     if user is not None and user.role == "agent_service" and not user.has_permission(scope):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "message": f"Agent token scope '{scope}' required",
-                "scope_required": scope,
-            },
+        raise ApiError.forbidden(
+            f"Agent token scope '{scope}' required",
+            details={"message": f"Agent token scope '{scope}' required", "scope_required": scope},
+            next_actions=({"action": f"Re-enroll or mint an agent token with scope '{scope}'"},),
         )
 
 
@@ -406,21 +432,16 @@ def list_hosts(request: Request):
 def get_command(command_id: str, request: Request):
     command = service().repository.get_command(command_id)
     if not command:
-        raise HTTPException(404, "command not found")
+        raise ApiError.not_found("command not found")
     user = get_authenticated_user(request)
     if user is None and authentication_required():
         user = require_authenticated_user(request)
     if user and user.role != "admin" and not is_elevated(request):
-        job_id = str(command.get("job_id") or "")
-        job = service().repository.get_job(job_id) if job_id else None
-        owner_id = str((command.get("payload") or {}).get("owner_id") or "")
-        # ADR 0010: both job.owner_id and payload.owner_id store the
-        # resource-owner ACCOUNT id, not the (possibly synthetic) actor id.
-        if not (
-            (job and job.get("owner_id") == user.resource_owner_id)
-            or owner_id == user.resource_owner_id
-        ):
-            raise HTTPException(404, "command not found")
+        # Use the same authoritative owner as transactional task projection.
+        # A job-linked command must not grant access through a conflicting
+        # payload owner, including after the parent job disappears.
+        if service().repository.command_owner(command_id) != user.resource_owner_id:
+            raise ApiError.not_found("command not found")
     return {"success": True, "command": _redact_command_payload(command)}
 
 
@@ -524,7 +545,7 @@ def _local_execute(command_type: str, payload: dict) -> dict:
                 allowed_roots=allowed_roots,
             )
         except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise ApiError.malformed_request(str(exc)) from exc
     if command_type == "get_config":
         from worker.config import read_runtime_config
 
@@ -559,7 +580,10 @@ def _local_execute(command_type: str, payload: dict) -> dict:
         from features.system import check_local_vpn_connected
 
         return {"connected": check_local_vpn_connected()}
-    raise HTTPException(400, f"local execution not supported for {command_type}")
+    raise ApiError.malformed_request(
+        f"local execution not supported for {command_type}",
+        next_actions=({"action": "Use a supported local Worker command type"},),
+    )
 
 
 def _update_local_worker_config(updates: dict) -> dict:
@@ -569,7 +593,7 @@ def _update_local_worker_config(updates: dict) -> dict:
     try:
         changed = update_runtime_config(updates)
     except ValueError as exc:
-        raise HTTPException(400, str(exc)) from None
+        raise ApiError.malformed_request(str(exc)) from None
     if not changed:
         return {"updated": changed, "restarted": False}
     # 配置已落盘；重启 Worker agent 并回传真实结果，不再发后即忘地谎报成功。
@@ -593,7 +617,10 @@ async def _run_worker_command(worker_id: str, command_type: str, payload: dict, 
             if worker is not None:
                 break
     if not worker or worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "worker is not online")
+        raise ApiError.conflict(
+            "worker is not online",
+            next_actions=({"action": "Verify the Worker Agent is running and online"},),
+        )
     # Controller 本机命令直接执行。
     if worker_id == service().config.local_worker_id:
         return await asyncio.to_thread(_local_execute, command_type, payload)
@@ -606,14 +633,13 @@ async def _run_worker_command(worker_id: str, command_type: str, payload: dict, 
         if current and current["status"] in {"completed", "failed", "cancelled"}:
             if current["status"] != "completed":
                 result = current.get("result") or {}
+                message = current.get("error") or "worker command failed"
+                # error_code 回执的其余字段（含标定/对账标记）留在 details。
                 if result.get("error_code"):
-                    raise HTTPException(502, {
-                        "message": current.get("error") or "worker command failed",
-                        **result,
-                    })
-                raise HTTPException(502, current.get("error") or "worker command failed")
+                    raise ApiError.upstream_failure(message, details=result)
+                raise ApiError.upstream_failure(message)
             return current.get("result") or {}
-    raise HTTPException(504, "worker command timed out")
+    raise ApiError.dependency_timeout("worker command timed out")
 
 
 @router.get("/suites/files")
@@ -641,14 +667,16 @@ async def cluster_file_browse(
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     try:
         result = await _run_worker_command(worker_id, "file_browse", {"path": path})
-    except HTTPException as exc:
-        detail = exc.detail
-        message = detail.get("message") if isinstance(detail, dict) else str(detail)
-        if "unsupported command type" in str(message) and "file_browse" in str(message):
-            raise HTTPException(
-                502,
+    except ApiError as exc:
+        parts = [exc.message]
+        if isinstance(exc.details, dict):
+            parts.extend(str(exc.details.get(key) or "") for key in ("message", "error"))
+        text = " ".join(part for part in parts if part)
+        if "unsupported command type" in text and "file_browse" in text:
+            raise ApiError.upstream_failure(
                 f"Worker {worker_id} 的 agent 版本过旧，不支持目录浏览；"
                 "请在集群管理页重新部署该 Worker 后重试",
+                service="worker",
             ) from exc
         raise
     return {"success": True, "data": result}
@@ -724,7 +752,10 @@ def cluster_suite_download(
     _require_cluster_enabled(remote=body.worker_id != service().config.local_worker_id)
     worker = service().repository.get_worker(body.worker_id)
     if not worker or worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "worker is not online")
+        raise ApiError.conflict(
+            "worker is not online",
+            next_actions=({"action": "Verify the Worker Agent is running and online"},),
+        )
     if body.sha256 and not (worker.get('capabilities') or {}).get('suite_cache_sha256_v1'):
         raise ApiError.conflict('Update the Worker Agent before using verified suite caching')
     # 套件库内的压缩包若残缺（如下载中断的 ZIP），直接拒绝下发，
@@ -738,14 +769,15 @@ def cluster_suite_download(
             None,
         )
         if library_archive is not None and not is_complete_archive_file(str(library_archive)):
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"suite archive is incomplete or corrupted: {filename}; "
                 "delete and re-download it",
+                next_actions=({"action": "Delete the corrupted archive and re-download it"},),
             )
     owner_id = _command_owner_id(request, _admin)
     command = service().repository.create_command({
         "worker_id": body.worker_id, "command_type": "suite_action",
+        "actor_id": _admin.actor_id,
         "payload": {"action": "download_url", "url": body.url, "sha256": body.sha256,
                     "filename": body.filename, "size_bytes": body.size_bytes,
                     "owner_id": owner_id},
@@ -772,10 +804,14 @@ def cluster_suite_extract(
     _require_cluster_enabled(remote=body.worker_id != service().config.local_worker_id)
     worker = service().repository.get_worker(body.worker_id)
     if not worker or worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "worker is not online")
+        raise ApiError.conflict(
+            "worker is not online",
+            next_actions=({"action": "Verify the Worker Agent is running and online"},),
+        )
     owner_id = _command_owner_id(request, _admin)
     command = service().repository.create_command({
         "worker_id": body.worker_id, "command_type": "suite_action",
+        "actor_id": _admin.actor_id,
         "payload": {"action": "extract", "archive_path": body.archive_path,
                     "target_dir_name": body.target_dir_name,
                     "owner_id": owner_id},
@@ -799,7 +835,7 @@ async def cluster_suite_download_file(
     try:
         content = base64.b64decode(encoded, validate=True)
     except ValueError as exc:
-        raise HTTPException(502, "worker returned invalid file data") from exc
+        raise ApiError.upstream_failure("worker returned invalid file data") from exc
     disposition = "inline" if inline else "attachment"
     filename = re.sub(r"[^A-Za-z0-9._-]", "_", result.get("filename") or "download")
     return Response(content=content, media_type=result.get("content_type") or "application/octet-stream",
@@ -812,8 +848,11 @@ def create_command(
     _admin: CurrentUser = Depends(require_role("admin")),
 ):
     if service().repository.get_worker(body.worker_id) is None:
-        raise HTTPException(404, "worker not found")
-    return {"success": True, "command": service().repository.create_command(body.model_dump())}
+        raise ApiError.not_found("worker not found")
+    data = body.model_dump()
+    data["actor_id"] = _admin.actor_id
+    data["payload"]["owner_id"] = _admin.resource_owner_id
+    return {"success": True, "command": service().repository.create_command(data)}
 
 
 @router.get("/jobs/{job_id}/timeline")
@@ -826,7 +865,7 @@ def list_job_timeline(
     """Correlated state and command timeline for Cluster Jobs."""
     job = service().repository.get_job(job_id)
     if not job:
-        raise HTTPException(404, "job not found")
+        raise ApiError.not_found("job not found")
     require_resource_owner(
         request,
         job.get("owner_id"),

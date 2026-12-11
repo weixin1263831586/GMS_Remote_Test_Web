@@ -31,6 +31,7 @@ from foundation.outbound import (
     validate_outbound_url,
 )
 from foundation.outbound_aiohttp import create_async_http_session
+from foundation.runtime_env import env_get
 from foundation.timestamps import instant_order_key, parse_utc, utc_iso, utc_now
 
 
@@ -842,7 +843,7 @@ def allowed_private_favicon_hosts() -> set[str]:
     """Return private hosts explicitly trusted by deployment configuration."""
     return {
         item.strip().rstrip(".").lower()
-        for item in os.getenv("GMS_FAVICON_ALLOWED_PRIVATE_HOSTS", "").split(",")
+        for item in env_get("GMS_FAVICON_ALLOWED_PRIVATE_HOSTS", "").split(",")
         if item.strip()
     }
 

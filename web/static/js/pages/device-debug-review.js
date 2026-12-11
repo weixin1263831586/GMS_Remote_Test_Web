@@ -52,20 +52,13 @@
         let poll = true;
         try {
             const {session: s, operations} = await request('GET', endpoint);
-            details.replaceChildren();
             const entries = [['Agent', s.actor_id], ['Worker', s.worker_id], ['设备', s.serial], ['应用', s.package],
                 ['签名 SHA256', s.signers.join(', ')],
                 [s.baseline_source === 'installed' ? '已安装 APK SHA256' : '首次 APK SHA256', s.baseline_sha256],
                 ['授权范围', s.operations.map(a => actions[a] || a).join('、')],
                 ['调试时长', `${s.duration_minutes} 分钟（从批准时开始）`],
                 [s.status === 'pending' ? '审批截止' : '有效至', formatLocalTimestamp(new Date(s.expires_at * 1000), {fallback: '-'})]];
-            for (const [label, value] of entries) {
-                const term = document.createElement('dt');
-                const description = document.createElement('dd');
-                term.textContent = label;
-                description.textContent = value;
-                details.append(term, description);
-            }
+            window.GmsDetailList.render(details, entries);
             status.textContent = labels[s.status] || s.status;
             if (s.blocked_reason) status.textContent += '，暂不可执行：' + s.blocked_reason;
             if (s.busy) status.textContent += '，正在执行操作';

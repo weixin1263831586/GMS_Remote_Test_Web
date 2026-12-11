@@ -183,3 +183,22 @@ def test_headerless_shell_note_returns_exact_current_command_block(tmp_path, mon
     store.update_doc(owner, doc["doc_id"], {"content_md": "updated", "raw_content": "updated"})
     assert read_personal_reference(store, owner, "read:" + first["reference"],
                                    exclude_document=lambda _: False)["status"] == "stale"
+
+
+def test_pdf_recovered_code_comments_and_technical_values_keep_exact_index_offsets():
+    from features.retrieval import split_document
+
+    fence = "\x60" * 3
+    code = ("device:/ $ getprop | grep api_level\n"
+            "[ro.board.first_api_level]: [34]  # Vendor API Level\n"
+            "[ro.llndk.api_level]: [202404]\n"
+            "## This is a code annotation, not a heading\n"
+            "[ro.product.first_api_level]: [35]\n")
+    text = "# Device configuration\n## GRF validation\n\n" + fence + "shell\n" + code + fence + "\n\n## Next section\n"
+    spans = document_structure(text)
+    command, = [span for span in spans if span.kind == "command"]
+    assert text[command.start:command.end] == fence + "shell\n" + code + fence + "\n"
+    assert command.heading == "Device configuration / GRF validation"
+    assert not any("code annotation" in span.heading for span in spans)
+    passages = split_document(text)
+    assert any(code in text[p.start:p.end] and p.heading == command.heading for p in passages)

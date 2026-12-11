@@ -10,7 +10,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -18,9 +17,11 @@ from urllib.parse import urlparse
 import requests
 
 from foundation.outbound import create_http_session
+from foundation.processes import open_process_group
+from foundation.runtime_env import env_flag, env_get
 
 
-DEFAULT_URL = os.getenv(
+DEFAULT_URL = env_get(
     'GMS_PARTNER_ANDROID_URL',
     'https://docs.partner.android.com/mainline/release/release-notes',
 )
@@ -278,11 +279,14 @@ AUTO_LOGIN_DEBOUNCE_SECONDS = 1800
 def _auto_login_enabled() -> bool:
     # 默认关闭：认证失败只在扫描结果里提示手动登录，避免服务端
     # 擅自在桌面弹 Firefox 窗口。需要旧的自愈行为时显式设为 1。
-    return os.getenv(AUTO_LOGIN_ENV, '0').strip().lower() in {'1', 'true', 'yes', 'on'}
+    return env_flag(AUTO_LOGIN_ENV)
 
 
 def _auto_login_marker_path() -> Path:
-    return Path(os.getenv(AUTO_LOGIN_MARKER_ENV) or (Path(tempfile.gettempdir()) / 'gms-partner-login-launch'))
+    from foundation.config_paths import runtime_tmp_root
+
+    configured = env_get(AUTO_LOGIN_MARKER_ENV)
+    return Path(configured or (runtime_tmp_root() / 'gms-partner-login-launch'))
 
 
 def _auto_login_display_environment():
@@ -291,7 +295,7 @@ def _auto_login_display_environment():
     Display defaults to :0 (the gdm/Xorg session x11vnc shares); the X
     socket probe avoids popping windows on headless service hosts.
     """
-    display = os.getenv(AUTO_LOGIN_DISPLAY_ENV, ':0')
+    display = env_get(AUTO_LOGIN_DISPLAY_ENV, ':0')
     socket_path = Path('/tmp/.X11-unix') / ('X' + display.lstrip(':').split('.')[0])
     if not socket_path.exists():
         return None
@@ -363,12 +367,11 @@ def launch_login_browser(url: str = DEFAULT_URL, *, reason: str = '', verbose: b
         # 校验（https + COOKIE_HOST_SUFFIXES 精确/后缀匹配），taint 传播到此的
         # 只有操作员配置的 Partner 文档地址；argv 数组形式、无 shell。Semgrep
         # taint 模式无法把自定义白名单识别为 sanitizer，按仓库约定在 sink 行豁免。
-        subprocess.Popen(
+        open_process_group(
             [firefox, url],  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
         )
     except OSError as exc:
         if verbose:

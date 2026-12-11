@@ -1,13 +1,19 @@
 // Shared transient feedback for the Shell and standalone workspaces.
 (() => {
     const durations = {success: 2000, info: 2500, warning: 3500, error: 5000};
-    let timer;
-    let clearVisible;
+    let timer, clearVisible;
+    const reset = () => {
+        timer?.();
+        timer = undefined;
+        clearVisible?.();
+        clearVisible = undefined;
+    };
     function present(hide, duration) {
-        clearTimeout(timer);
-        if (clearVisible) clearVisible();
+        reset();
         clearVisible = hide;
-        timer = setTimeout(() => { clearVisible = undefined; hide(); }, duration);
+        const done = () => { timer = undefined; clearVisible = undefined; hide(); };
+        timer = window.GmsResources ? window.GmsResources.timeout(done, duration)
+            : (id => () => clearTimeout(id))(setTimeout(done, duration));
     }
     window.showToast = (message, type = 'info') => {
         const toast = document.getElementById('toast');
@@ -36,9 +42,6 @@
         present(() => toast.remove(), 3600);
         document.body.appendChild(toast);
     };
-    window.addEventListener('pagehide', () => {
-        clearTimeout(timer);
-        if (clearVisible) clearVisible();
-        clearVisible = undefined;
-    }, {once: true});
+    if (window.GmsResources) window.GmsResources.listen(window, 'pagehide', reset, {once: true});
+    else window.addEventListener('pagehide', reset, {once: true});
 })();

@@ -15,12 +15,24 @@
             if (btn) btn.classList.toggle('active', state.groupView);
         }
 
+        // 从已保存的规则同步，不记录独立的浏览器偏好。
+        function syncAutomaticGroupCondition() {
+            const select = document.getElementById('device-auto-group');
+            if (!select) return;
+            const dimensions = new Set((state.deviceGroups || [])
+                .map(group => group.auto_dimension)
+                .filter(dimension => dimension && [...select.options].some(option => option.value === dimension)));
+            select.value = dimensions.size === 1 ? [...dimensions][0] : '';
+            select.title = dimensions.size > 1 ? '存在多个自动分组条件，请选择新的条件' : '当前自动分组条件';
+        }
+
         // 刷新"按组筛选"下拉
         function mgmtUpdateFilterDropdown() {
+            syncAutomaticGroupCondition();
             const sel = document.getElementById('device-group-filter');
             if (!sel) return;
             const cur = state.groupFilter;
-            sel.innerHTML = '<option value="">全部设备</option>' +
+            sel.innerHTML = '<option value="">全部分组</option>' +
                 managementGroupsForView().map(g =>
                     `<option value="${g.id}"${g.id === cur ? ' selected' : ''}>${escapeHtml(g.name)}</option>`
                 ).join('');
@@ -111,7 +123,7 @@
                     return id && !assignedIds.has(id);
                 });
                 if (ungrouped.length > 0) {
-                    const ug = { id: '__ungrouped__', name: '未分组', color: '#888', followed: false, device_ids: ungrouped.map(mgmtDeviceKey) };
+                    const ug = { id: '__ungrouped__', name: '未分组', color: 'var(--text-muted)', followed: false, device_ids: ungrouped.map(mgmtDeviceKey) };
                     sections.push(mgmtGroupTitleRow(ug, ungrouped.length, true));
                     if (!state.collapsedGroups.has('__ungrouped__')) {
                         sections.push(ungrouped.map(renderRow).join(''));
@@ -301,11 +313,6 @@
         window.submitDeviceGroup = submitDeviceGroup;
 
         // act-bridge 委托目标。
-        function autoGroupAndReset(value) {
-            autoGroupDevices(value);
-            // 重置回占位项
-            this.value = '';
-        }
         function refreshUsbipSourceLists() {
             loadUsbipSourceDevices();
             loadUsbipAssignments();
@@ -314,16 +321,30 @@
             copyText('sudo bash scripts/deployment/setup_tailscale.sh', {successMsg: '✓ 安装命令已复制'});
         }
         async function autoGroupDevices(by) {
-            if (!by) return;
+            const select = document.getElementById('device-auto-group');
+            if (!select || select.disabled || !by || ![...select.options].some(option => option.value === by)) return;
+            syncAutomaticGroupCondition();
+            select.disabled = true;
+            select.setAttribute('aria-busy', 'true');
             try {
-                showToast(by === 'worker' ? '正在按主机分组...' : `正在按 ${by} 分组，需读取设备属性，请稍候...`, 'info');
-                await apiCall('/api/device-groups/auto', 'POST', { by });
-                // 刷新设备和分组数据，避免设备重复显示。
+                showToast(by === 'worker' ? '正在按主机分组...' : '正在读取设备属性并自动分组...', 'info');
+                const result = await apiCall('/api/device-groups/auto', 'POST', { by });
+                // 无在线设备时后端不会改写现有规则。
+                const groups = result?.data?.groups;
+                if (Array.isArray(groups) && groups.length) {
+                    state.deviceGroups = groups;
+                    mgmtUpdateFilterDropdown();
+                    displayDevicesManagement(filteredDevicesForView());
+                }
                 await loadDevicesManagement();
                 setupMgmtGroupDelegation();
-                showToast('自动分组完成', 'success');
+                showToast(select.value === by ? '自动分组完成' : '当前未生成所选自动分组', select.value === by ? 'success' : 'info');
             } catch (e) {
                 showToast(`自动分组失败: ${e.message}`, 'error');
+            } finally {
+                syncAutomaticGroupCondition();
+                select.disabled = false;
+                select.removeAttribute('aria-busy');
             }
         }
         window.autoGroupDevices = autoGroupDevices;
@@ -410,10 +431,6 @@
                     serialNo: rawSerial,
                     workerId
                 }];
-                terminalWorkspace.pendingAdbTarget = {
-                    serialNo: rawSerial,
-                    workerId,
-                };
                 terminalWorkspace.renderedSignature = null;
                 // 先隐藏旧终端画布再切换页面，避免 renderTerminalWorkspace
                 // 异步执行期间暴露上一次终端的残留内容。

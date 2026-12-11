@@ -5,10 +5,122 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from tests.runtime_ui.choice_geometry import ChoiceGeometryMixin
 from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.table_geometry import TableGeometryMixin
+from tests.runtime_ui.workspace_inventory import WorkspaceInventoryMixin
 
 
-class UiSizingRenderedTests(RuntimeUiHarness):
+CSS_ROOT = Path(__file__).resolve().parents[2] / "web/static/css"
+
+
+def add_typography(page, css=CSS_ROOT):
+    """Inject the typography entrypoint and its chunks into a synthetic document.
+
+    An injected ``<style>`` cannot resolve the entrypoint's ``@import`` lines, so
+    the token block and each chunk the UI roots load are added separately. Text
+    roles, including the option label the customizable select picker renders,
+    live only in these files.
+    """
+    entrypoint = (css / "typography.css").read_text(encoding="utf-8")
+    page.add_style_tag(content="\n".join(
+        line for line in entrypoint.splitlines() if not line.startswith("@import")
+    ))
+    for chunk in sorted((css / "typography").glob("*.css")):
+        page.add_style_tag(content=chunk.read_text(encoding="utf-8"))
+
+
+class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableGeometryMixin, RuntimeUiHarness):
+    def test_editable_placeholder_hides_on_focus_and_returns_when_empty(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("switchPage('test', null)")
+            for selector in ("#test-module", "#test-case"):
+                field = page.locator(selector)
+                field.fill("")
+                field.evaluate("el => el.blur()")
+                hint = field.get_attribute("placeholder")
+                self.assertTrue(hint)
+                initial = field.evaluate("el => getComputedStyle(el, '::placeholder').opacity")
+                self.assertGreater(float(initial), 0)
+                field.focus()
+                self.assertEqual(field.evaluate("el => getComputedStyle(el, '::placeholder').opacity"), "0")
+                self.assertEqual(field.input_value(), "")
+                field.fill("fixture")
+                self.assertEqual(field.input_value(), "fixture")
+                field.fill("")
+                self.assertEqual(field.evaluate("el => getComputedStyle(el, '::placeholder').opacity"), "0")
+                field.evaluate("el => el.blur()")
+                self.assertEqual(field.evaluate("el => getComputedStyle(el, '::placeholder').opacity"), initial)
+                self.assertEqual(field.get_attribute("placeholder"), hint)
+        finally:
+            page.close()
+
+    def test_ordinary_actions_keep_full_labels_and_explicit_line_breaks(self):
+        page = self.new_page()
+        try:
+            page.set_content("""
+                <style>button { font: 12px/1.4 sans-serif; } .narrow { width: 112px; }</style>
+                <div id="page">
+                  <button class="btn-xs" data-busy-size="short">
+                    取消
+                  </button>
+                  <button class="btn-xs" data-busy-size="plain">开始测试</button>
+                  <button class="btn-xs" data-busy-size="icon">刷新设备</button>
+                  <button class="btn-xs" data-busy-size="long">生成配对码</button>
+                </div>
+                <div class="modal-content"><div class="modal-buttons">
+                  <button data-busy-size="short">取消</button>
+                  <button class="btn-primary" data-busy-size="plain">开始测试</button>
+                </div></div>
+                <div class="narrow">
+                  <button id="long-label" class="btn-xs" data-busy-size="long">查看所选 AOA 配置并补齐固件声明</button>
+                  <button id="two-lines" class="btn-xs" data-busy-size="short">第一行<br>第二行</button>
+                  <button id="hidden-action" class="btn-xs" hidden>隐藏</button>
+                </div>
+                <div id="narrow-actions" class="narrow ui-action-group">
+                  <button class="btn-xs" data-busy-size="plain">恢复推荐</button>
+                  <button class="btn-xs" data-busy-size="short">全选</button>
+                  <button class="btn-xs" data-busy-size="short">清空</button>
+                </div>
+            """)
+            for filename in ("theme.css", "form-controls.css", "modal.css", "common-components.css",
+                             "ui-foundations.css", "modal-tech.css", "modal-tech-dialogs.css", "ui-sizing.css"):
+                page.add_style_tag(content=(CSS_ROOT / filename).read_text(encoding="utf-8"))
+            self.assertEqual(page.locator("#page button").evaluate_all(
+                "nodes => nodes.map(node => [node.offsetWidth, node.offsetHeight])"),
+                [[56, 24], [72, 24], [82, 24], [92, 24]])
+            self.assertEqual(page.locator(".modal-buttons button").evaluate_all(
+                "nodes => nodes.map(node => [node.offsetWidth, node.offsetHeight])"),
+                [[56, 24], [72, 24]])
+            for selector in ("#long-label", "#two-lines"):
+                measured = page.locator(selector).evaluate("""node => ({
+                    width: node.offsetWidth, height: node.offsetHeight,
+                    clipped: node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight
+                })""")
+                self.assertLessEqual(measured["width"], 112, measured)
+                self.assertGreater(measured["height"], 24, measured)
+                self.assertFalse(measured["clipped"], measured)
+            self.assertFalse(page.locator("#hidden-action").is_visible())
+            group = page.locator("#narrow-actions")
+            self.assertTrue(group.evaluate("""group => {
+                const bounds = group.getBoundingClientRect();
+                return [...group.querySelectorAll("button")].every(button => {
+                    const b = button.getBoundingClientRect();
+                    return b.left >= bounds.left - 1 && b.right <= bounds.right + 1
+                        && b.bottom <= bounds.bottom + 1
+                        && button.scrollWidth <= button.clientWidth + 1
+                        && button.scrollHeight <= button.clientHeight + 1;
+                });
+            }"""))
+            action = page.locator("#page button").nth(1)
+            action.evaluate("node => { node.textContent = '启动中'; node.disabled = true; }")
+            self.assertEqual(action.evaluate("node => [node.offsetWidth, node.offsetHeight]"), [72, 24])
+        finally:
+            page.close()
+
     def test_shared_control_content_insets_in_chromium(self):
         """Exercise the shared styles for Shell, standalone and modal roles."""
         page = self.new_page()
@@ -94,28 +206,62 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     self.assertEqual(select["start"] + (0 if select["appearance"] == "base-select" else 4), 4, pair)
                     self.assertEqual(field["top"], field["bottom"], pair)
                     self.assertEqual(select["top"], select["bottom"], pair)
-                    self.assertEqual(field["height"], select["height"])
+                    expected_height = 24 if pair["role"] == "compact" else 36
+                    self.assertEqual(field["height"], expected_height, pair)
+                    self.assertEqual(select["height"], expected_height, pair)
                     self.assertEqual(field["center"], select["center"])
             field, button = result["compound"]
-            self.assertEqual(field["height"], 28)
-            self.assertEqual(button["height"], 28)
+            self.assertEqual(field["height"], 24)
+            self.assertEqual(button["height"], 24)
             self.assertEqual(field["center"], button["center"])
             for node in result["dialogCompound"]:
-                self.assertEqual(node["height"], 32)
+                self.assertEqual(node["height"], 24)
             self.assertEqual(result["dialogCompound"][0]["center"], result["dialogCompound"][1]["center"])
             self.assertEqual(result["multiline"]["top"], 6)
             self.assertEqual(result["multiline"]["bottom"], 6)
             self.assertEqual(result["multiple"]["start"], 8)
-            self.assertGreater(result["multiple"]["height"], 32)
+            self.assertGreater(result["multiple"]["height"], 36)
             self.assertEqual(result["singleSize"]["start"], 4 if result["singleSize"]["appearance"] == "base-select" else 0)
             for control in result["pager"]:
-                self.assertEqual(control["height"], 28, result["pager"])
+                self.assertEqual(control["height"], 24, result["pager"])
                 self.assertEqual(control["top"], 0)
                 self.assertEqual(control["bottom"], 0)
             self.assertEqual(result["pager"][0]["center"], result["pager"][1]["center"])
             for key in ("time", "number"):
-                self.assertEqual(result[key]["height"], 32)
+                self.assertEqual(result[key]["height"], 36)
                 self.assertEqual(result[key]["start"], 8)
+            # Insert controls after the styles have loaded, as business renderers
+            # do after an async response. Rebuild the row and check disabled,
+            # selected and busy-label states without relying on equal heights.
+            dynamic = page.evaluate("""() => {
+                const records = [];
+                const host = document.createElement('div');
+                host.className = 'ui-standalone-controls';
+                document.body.append(host);
+                for (const compact of [false, true]) {
+                    const role = compact ? ' ui-control ui-control--dense' : '';
+                    for (const disabled of [false, true]) {
+                        host.innerHTML = '<div class="form-row">' +
+                          '<input class="entry-field' + role + '" value="Android">' +
+                          '<select class="combo-box' + role + '"><option>A</option><option selected>B</option></select>' +
+                          '<button class="primary' + role + '">刷新</button></div>';
+                        const nodes = [...host.querySelectorAll('input,select,button')];
+                        for (const node of nodes) node.disabled = disabled;
+                        nodes[2].textContent = disabled ? '刷新中' : '刷新';
+                        const rects = nodes.map(node => node.getBoundingClientRect());
+                        records.push({compact, disabled,
+                            heights: rects.map(rect => rect.height),
+                            centers: rects.map(rect => (rect.top + rect.bottom) / 2)});
+                    }
+                }
+                host.remove();
+                return records;
+            }""")
+            self.assertEqual(len(dynamic), 4)
+            for row in dynamic:
+                expected_height = 24 if row["compact"] else 36
+                self.assertEqual(row["heights"], [expected_height] * 3, row)
+                self.assertEqual(len(set(row["centers"])), 1, row)
         finally:
             page.close()
 
@@ -152,6 +298,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             for filename in ("theme.css", "form-controls.css", "common.css", "common-components.css",
                              "ui-foundations.css", "ui-sizing.css"):
                 page.add_style_tag(content=(css / filename).read_text(encoding="utf-8"))
+            add_typography(page, css)
             self.assertTrue(page.evaluate("CSS.supports('appearance', 'base-select') && CSS.supports('selector(::picker(select))')"))
             for selector in ("#cluster-worker", "#reports-worker-filter", "#suite-worker-select",
                              "#apk-task-history", "#dashboard-select", "#unclassed-select"):
@@ -189,14 +336,14 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 self.assertEqual(metrics["appearance"], "base-select", metrics)
                 self.assertEqual(metrics["control"], inset, metrics)
                 self.assertEqual(metrics["option"], inset, metrics)
-                self.assertGreaterEqual(metrics["rowHeight"], 28, metrics)
+                self.assertGreaterEqual(metrics["rowHeight"], 24, metrics)
                 self.assertAlmostEqual(metrics["startDelta"], 0, delta=1, msg=str(metrics))
                 self.assertEqual(metrics["triggerWidth"], metrics["pickerWidth"], msg=str(metrics))
                 if selector in ("#reports-worker-filter", "#suite-worker-select"):
                     self.assertEqual(metrics["triggerWidth"], 200, msg=str(metrics))
                 if selector == "#suite-worker-select":
-                    # The real controller label must fit in one 28px row, including the selection mark.
-                    self.assertEqual(metrics["rowHeight"], 28, msg=str(metrics))
+                    # The real controller label must fit in one 24px row, including the selection mark.
+                    self.assertEqual(metrics["rowHeight"], 24, msg=str(metrics))
                 target = os.getenv("GMS_UI_PREVIEW_DIR")
                 if target:
                     Path(target).mkdir(parents=True, exist_ok=True)
@@ -222,7 +369,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     body { font:12px/1.6 Arial,sans-serif; }
                     label { display:flex; align-items:center; gap:6px; }
                     select { font:12px/1.4 Arial,sans-serif; }
-                    [data-center-sample] { width:200px; height:28px; border:1px solid #555; flex:none; }
+                    [data-center-sample] { width:200px; height:24px; border:1px solid #555; flex:none; }
                 </style>
                 <div class="page-header-actions"><label>Host<select id="center-header" class="header-host-select entry-field" data-center-sample><option>ats-worker-controller</option></select></label></div>
                 <div class="ui-form--dense"><div class="form-row"><label>Host</label><select id="center-dense" class="combo-box" data-center-sample><option>ats-worker-controller</option></select></div></div>
@@ -291,20 +438,12 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             """)
             for filename in (css / "theme.css", feature_css, css / "form-controls.css", css / "ui-sizing.css"):
                 page.add_style_tag(content=filename.read_text(encoding="utf-8"))
-            # Typography is an entrypoint of @import chunks; an injected <style>
-            # cannot resolve them, so add the token block and the chunks the
-            # document actually loads.
-            entrypoint = (css / "typography.css").read_text(encoding="utf-8")
-            page.add_style_tag(content="\n".join(
-                line for line in entrypoint.splitlines() if not line.startswith("@import")
-            ))
-            for chunk in sorted((css / "typography").glob("*.css")):
-                page.add_style_tag(content=chunk.read_text(encoding="utf-8"))
+            add_typography(page, css)
             select = page.locator("#priorityFilter")
             self.assertEqual(select.bounding_box()["width"], 112)
             select.click()
             page.wait_for_function("document.getElementById('priorityFilter').matches(':open')")
-            self.assertEqual(select.locator("option").first.bounding_box()["height"], 28)
+            self.assertEqual(select.locator("option").first.bounding_box()["height"], 24)
         finally:
             page.close()
 
@@ -389,7 +528,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_all_shell_headers_reserve_control_height_without_frame_overlap(self):
+    def test_all_shell_headers_share_the_frame_border_pixel(self):
         page = self.new_page()
         evidence = {}
         try:
@@ -413,12 +552,18 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             const title = rect(header.querySelector('.section-title'));
                             const frame = getComputedStyle(root, '::after');
                             const frameTop = rect(root).top + parseFloat(frame.top);
+                            const frameWidth = parseFloat(frame.borderTopWidth);
                             const controls = actions ? [...actions.querySelectorAll('button, select, label')]
+                                .filter(node => !node.closest('select button')
+                                    && rect(node).width > 0 && rect(node).height > 0) : [];
+                            const bordered = controls.filter(node => node.matches('button, select')
+                                && parseFloat(getComputedStyle(node).borderBottomWidth) > 0);
+                            const segmented = actions ? [...actions.querySelectorAll('.ui-segmented')]
                                 .filter(node => rect(node).width > 0 && rect(node).height > 0) : [];
                             const a = actions && rect(actions);
                             results.push({
                                 id: root.id, headerHeight: b.height,
-                                expectedHeight: root.id === 'page-apk-analysis' && innerWidth <= 600 ? 56 : 28,
+                                expectedHeight: parseFloat(getComputedStyle(root).getPropertyValue('--ui-compact-heading-height')),
                                 frameGap: frameTop - b.bottom,
                                 titleInside: title.top >= b.top - .5 && title.bottom <= b.bottom + .5,
                                 titleSeparated: !a || a.width === 0 || (a.top >= title.bottom - .5 ||
@@ -427,7 +572,11 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                                     && a.right <= b.right + .5),
                                 controlsInside: controls.every(node => rect(node).top >= b.top - .5
                                     && rect(node).bottom <= b.bottom + .5),
-                                frameOverlap: controls.some(node => rect(node).bottom > frameTop + .5),
+                                frameWidth,
+                                borderOffsets: [...bordered, ...segmented].map(node =>
+                                    rect(node).bottom - (parseFloat(getComputedStyle(node).borderBottomWidth)
+                                        || frameWidth) - frameTop),
+                                controlsPastFrame: controls.some(node => rect(node).bottom > frameTop + frameWidth),
                             });
                         }
                     } finally {
@@ -440,12 +589,14 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 for sample in samples:
                     with self.subTest(width=width, page=sample["id"]):
                         self.assertEqual(sample["headerHeight"], sample["expectedHeight"])
-                        self.assertEqual(sample["frameGap"], 1)
+                        self.assertEqual(sample["frameGap"], -1)
+                        self.assertEqual(sample["frameWidth"], 1)
+                        self.assertTrue(all(offset == 0 for offset in sample["borderOffsets"]), sample)
                         self.assertTrue(sample["titleInside"], sample)
                         self.assertTrue(sample["titleSeparated"], sample)
                         self.assertTrue(sample["actionInside"], sample)
                         self.assertTrue(sample["controlsInside"], sample)
-                        self.assertFalse(sample["frameOverlap"], sample)
+                        self.assertFalse(sample["controlsPastFrame"], sample)
             target = os.getenv("GMS_UI_PREVIEW_DIR")
             if target:
                 out = Path(target)
@@ -590,6 +741,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                                 bellWidth: rect(bell).width,
                                 bellHeight: rect(bell).height,
                                 separated: rect(label).right <= rect(bell).left + .5,
+                                labelGap: rect(bell).left - rect(label).right,
+                                expectedGap: parseFloat(getComputedStyle(header).columnGap),
                             };
                         });
                     } finally {
@@ -610,6 +763,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         self.assertEqual(sample["bellWidth"], 24)
                         self.assertEqual(sample["bellHeight"], 24)
                         self.assertTrue(sample["separated"], sample)
+                        self.assertAlmostEqual(sample["labelGap"], sample["expectedGap"], delta=.5, msg=str(sample))
                         if width > 600:
                             self.assertTrue(sample["fits"], sample)
         finally:
@@ -668,12 +822,12 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     self.assertEqual(geometry["bottom"], 4, geometry)
                     self.assertEqual(geometry["margin"], 6, geometry)
                     self.assertEqual(geometry["gaps"], [4, 4, 4], geometry)
-                    self.assertEqual(geometry["rowHeights"], [28] * 9, geometry)
+                    self.assertEqual(geometry["rowHeights"], [24] * 9, geometry)
                     self.assertEqual(len(geometry["controls"]), 11, geometry)
                     for control in geometry["controls"]:
-                        self.assertEqual(control["height"], 28, msg=str(control))
+                        self.assertEqual(control["height"], 24, msg=str(control))
                         self.assertEqual(control["fontSize"], 12, control)
-                    self.assertEqual(geometry["panelHeight"], 102, msg=str(geometry))
+                    self.assertEqual(geometry["panelHeight"], 90, msg=str(geometry))
                     for column in geometry["rows"]:
                         self.assertEqual(len(column), 3, geometry)
                         for actual, expected in zip(column, geometry["rows"][0]):
@@ -750,10 +904,10 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             )
                         self.assertEqual(
                             geometry["frameTop"],
-                            geometry["pagePaddingTop"] + geometry["headerHeight"] + 1,
+                            geometry["pagePaddingTop"] + geometry["headerHeight"] - 1,
                             msg=str(geometry),
                         )
-                        expected_gap = 1
+                        expected_gap = -1
                         self.assertEqual(
                             geometry["contentGap"], expected_gap, msg=str(geometry),
                         )
@@ -769,13 +923,13 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_utility_cards_and_footer_match_8px_outer_frame_inset(self):
-        """Tools and Websites: first category card and footer stay 8px inside the frame."""
+    def test_utility_cards_and_footer_share_single_page_inset(self):
+        """Both category workspaces use only the Shell perimeter and align exactly."""
         page = self.new_page()
         evidence = {}
         try:
             self.goto_shell(page)
-            for width, height in ((1440, 900), (390, 844)):
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900), (390, 844)):
                 page.set_viewport_size({"width": width, "height": height})
                 for name in ("tools", "websites"):
                     with self.subTest(width=width, page=name):
@@ -783,67 +937,75 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         page.wait_for_function(
                             f"document.getElementById('page-{name}').classList.contains('active')"
                         )
-                        geometry = page.evaluate(
+                        samples = page.evaluate(
                             """(name) => {
                               const root = document.getElementById('page-' + name);
-                              const header = root.querySelector('.page-header-row');
                               const host = root.querySelector('.tools-container');
                               const grid = root.querySelector('.tools-grid-frame');
-                              const footerButton = root.querySelector('.tools-add-category');
-                              if (!header || !host || !grid || !footerButton) {
-                                throw Error('Missing shared utilities page structure');
+                              const scroll = host.querySelector('.tools-scroll');
+                              const footer = host.querySelector('.tools-footer');
+                              const button = footer.querySelector('.tools-add-category');
+                              const header = root.querySelector('.page-header-row');
+                              const rect = el => el.getBoundingClientRect();
+                              const css = el => getComputedStyle(el);
+                              const result = [];
+                              for (const count of [2, 60]) {
+                                grid.innerHTML = Array.from({length: count}, (_, index) =>
+                                  toolsRenderCategorySection({
+                                    category: 'fixture ' + index, catIndex: index, icon: '📁',
+                                    count: 0, cardsHtml: '',
+                                  })).join('');
+                                const category = grid.firstElementChild;
+                                scroll.scrollTop = 0;
+                                const first = rect(category), second = rect(category.nextElementSibling);
+                                const h = rect(host), b = rect(button), r = rect(root);
+                                const scrollbarWidth = scroll.offsetWidth - scroll.clientWidth;
+                                result.push({
+                                  count,
+                                  top: first.top - h.top,
+                                  left: first.left - h.left,
+                                  right: h.right - first.right - scrollbarWidth,
+                                  footerLeftDelta: b.left - first.left,
+                                  footerRightDelta: b.right - first.right,
+                                  footerBottom: h.bottom - b.bottom,
+                                  pageLeft: h.left - r.left,
+                                  pageRight: r.right - h.right,
+                                  pageBottom: r.bottom - h.bottom,
+                                  headerGap: h.top - rect(header).bottom,
+                                  categoryGap: second.top - first.bottom,
+                                  cardPadding: css(category.querySelector('.tools-grid')).padding,
+                                  cardBorderWidth: parseFloat(css(category).borderInlineStartWidth),
+                                  hostPadding: css(host).padding,
+                                  hostBorderWidth: parseFloat(css(host).borderTopWidth),
+                                  gridPadding: css(grid).padding,
+                                  frameDisplay: getComputedStyle(root, '::after').display,
+                                  footerGap: rect(footer).top - rect(scroll).bottom,
+                                  footerBorderWidth: parseFloat(css(footer).borderTopWidth),
+                                  scrollbarWidth,
+                                  scrollable: scroll.scrollHeight > scroll.clientHeight,
+                                  overflowX: root.scrollWidth - root.clientWidth,
+                                });
                               }
-                              // Selectors survive initToolsPageBody(), which deletes data-* attrs.
-                              // Render many real category-section elements to exercise the
-                              // same overflow and scrollbar geometry as populated pages.
-                              const category = document.createElement('section');
-                              category.className = 'category-section';
-                              category.textContent = 'geometry fixture';
-                              grid.replaceChildren(category,
-                                ...Array.from({length: 36}, () => category.cloneNode(true)));
-                              const scroll = root.querySelector('.tools-scroll');
-                              scroll.scrollTop = 0;
-                              const scrollbarWidth = scroll.offsetWidth - scroll.clientWidth;
-                              const frame = getComputedStyle(root, '::after');
-                              const rootRect = root.getBoundingClientRect();
-                              const cardRect = category.getBoundingClientRect();
-                              const footerRect = footerButton.getBoundingClientRect();
-                              const outer = {
-                                top: rootRect.top + parseFloat(frame.top),
-                                left: rootRect.left + parseFloat(frame.left),
-                                right: rootRect.right - parseFloat(frame.right),
-                                bottom: rootRect.bottom - parseFloat(frame.bottom),
-                              };
-                              return {
-                                top: cardRect.top - outer.top,
-                                left: cardRect.left - outer.left,
-                                right: outer.right - cardRect.right - scrollbarWidth,
-                                renderedRight: outer.right - cardRect.right,
-                                scrollbarWidth,
-                                scrollable: scroll.scrollHeight > scroll.clientHeight,
-                                footerBottom: outer.bottom - footerRect.bottom,
-                                headerMarginBottom: parseFloat(getComputedStyle(header).marginBottom),
-                                hostPadding: getComputedStyle(host).padding,
-                                gridPadding: getComputedStyle(grid).padding,
-                                frameBorderWidth: parseFloat(frame.borderTopWidth),
-                                overflowX: root.scrollWidth - root.clientWidth,
-                              };
+                              return result;
                             }""",
                             name,
                         )
-                        evidence[f"{name}-{width}"] = geometry
-                        for side in ("top", "left", "right", "footerBottom"):
-                            self.assertEqual(geometry[side], 8, msg=str(geometry))
-                        self.assertTrue(geometry["scrollable"], msg=str(geometry))
-                        self.assertEqual(
-                            geometry["renderedRight"] - geometry["scrollbarWidth"],
-                            8, msg=str(geometry),
-                        )
-                        self.assertEqual(geometry["headerMarginBottom"], 1)
-                        self.assertEqual(geometry["hostPadding"], "8px")
-                        self.assertEqual(geometry["gridPadding"], "0px")
-                        self.assertEqual(geometry["frameBorderWidth"], 1)
-                        self.assertLessEqual(geometry["overflowX"], 1)
+                        evidence[f"{name}-{width}"] = samples
+                        for geometry in samples:
+                            for key in ("top", "left", "right", "footerLeftDelta",
+                                        "footerRightDelta", "footerBottom", "hostBorderWidth",
+                                        "footerBorderWidth", "overflowX"):
+                                self.assertEqual(geometry[key], 0, geometry)
+                            for key in ("pageLeft", "pageRight", "pageBottom",
+                                        "categoryGap", "footerGap"):
+                                self.assertEqual(geometry[key], 8, geometry)
+                            self.assertEqual(geometry["headerGap"], -1, geometry)
+                            self.assertEqual(geometry["cardPadding"], "6px")
+                            self.assertEqual(geometry["cardBorderWidth"], 1)
+                            self.assertEqual(geometry["hostPadding"], "0px")
+                            self.assertEqual(geometry["gridPadding"], "0px")
+                            self.assertEqual(geometry["frameDisplay"], "none")
+                            self.assertEqual(geometry["scrollable"], geometry["count"] == 60)
                 target = os.getenv("GMS_UI_PREVIEW_DIR")
                 if target:
                     output = Path(target)
@@ -854,6 +1016,183 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 (Path(target) / "computed-utility-insets.json").write_text(
                     json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
+        finally:
+            page.close()
+
+    def test_utility_card_edges_share_exact_grid_gap(self):
+        """Both utility pages use square cards, 8px gaps and one compact action row."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in (
+                (1920, 1080), (1792, 856), (1440, 900), (1280, 720),
+                (1024, 768), (768, 900), (390, 844),
+            ):
+                page.set_viewport_size({"width": width, "height": height})
+                for name in ("tools", "websites"):
+                    with self.subTest(width=width, page=name):
+                        page.evaluate("(name) => switchPage(name, null)", name)
+                        root = page.locator(f"#page-{name}")
+                        root.wait_for(state="visible")
+                        geometry = root.evaluate("""root => {
+                            const frame = root.querySelector('.tools-grid-frame');
+                            const cardsHtml = Array.from({length: 30}, (_, index) => {
+                                const tool = {title: 'Fixture ' + index, icon: '🔧'};
+                                if (root.id === 'page-tools') {
+                                    const variants = [
+                                        {url: 'https://example.test', tool_id: 'fixture'},
+                                        {builtin_id: 'fixture-scan', action: 'gms-update-sync'},
+                                        {builtin_id: 'fixture-hide'},
+                                        {builtin_id: 'gms-update-radar'},
+                                        {tool_id: 'fixture-download'},
+                                    ];
+                                    return ut_createToolCard(
+                                        {...tool, ...variants[index % variants.length]},
+                                        'fixture', index, '#9270db');
+                                }
+                                return toolsRenderToolCard({
+                                    tool, category: 'fixture', index, cardColor: '#9270db',
+                                    actionsHtml: toolsRenderEditDeleteActions('fixture', index),
+                                });
+                            }).join('');
+                            frame.innerHTML = toolsRenderCategorySection({
+                                category: 'fixture', catIndex: 0, icon: '📁',
+                                count: 30, cardsHtml,
+                            });
+                            const grid = frame.querySelector('.tools-grid');
+                            const style = getComputedStyle(grid);
+                            const cards = Array.from(grid.querySelectorAll('.tool-card'));
+                            const boxes = cards.map(card => card.getBoundingClientRect());
+                            const actions = cards.map((card, index) => {
+                                const group = card.querySelector('.tool-actions');
+                                const buttons = Array.from(group.querySelectorAll('button'));
+                                const row = group.getBoundingClientRect();
+                                const rects = buttons.map(button => button.getBoundingClientRect());
+                                const title = card.querySelector('.tool-info').getBoundingClientRect();
+                                const icon = card.querySelector('.tool-icon').getBoundingClientRect();
+                                return {
+                                    count: buttons.length,
+                                    bottomInset: boxes[index].bottom - row.bottom,
+                                    leftInset: rects[0].left - boxes[index].left,
+                                    rightInset: boxes[index].right - rects.at(-1).right,
+                                    topAligned: rects.every(rect => rect.top === row.top),
+                                    height: row.height,
+                                    fits: rects.every(rect => rect.left >= row.left && rect.right <= row.right),
+                                    textFits: buttons.every(button => button.scrollWidth <= button.clientWidth),
+                                    iconWidths: buttons.flatMap((button, i) =>
+                                        button.matches('.act-edit, .act-danger') ? [rects[i].width] : []),
+                                    primaryWidths: buttons.flatMap((button, i) =>
+                                        button.matches('.act-primary') ? [rects[i].width] : []),
+                                    gaps: rects.slice(1).map((rect, i) => rect.left - rects[i].right),
+                                    contentFits: icon.bottom <= title.top && title.bottom <= row.top,
+                                };
+                            });
+                            const available = grid.clientWidth -
+                                parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                            const horizontal = [], vertical = [];
+                            for (let i = 1; i < boxes.length; i++) {
+                                const prev = boxes[i - 1], next = boxes[i];
+                                if (next.top === prev.top) horizontal.push(next.left - prev.right);
+                            }
+                            for (const next of boxes) {
+                                const above = boxes.filter(box =>
+                                    box.left === next.left && box.top < next.top).at(-1);
+                                if (above) vertical.push(next.top - above.bottom);
+                            }
+                            return {
+                                widths: boxes.map(box => box.width),
+                                heights: boxes.map(box => box.height),
+                                expectedWidth: Math.min(120, available),
+                                horizontal, vertical, actions,
+                                columns: boxes.filter(box => box.top === boxes[0].top).length,
+                                expectedColumns: Math.max(1, Math.floor((available + 8) / 128)),
+                                overflow: grid.scrollWidth - grid.clientWidth,
+                            };
+                        }""")
+                        self.assertEqual(geometry["columns"], geometry["expectedColumns"], geometry)
+                        self.assertTrue(geometry["vertical"], geometry)
+                        if geometry["columns"] > 1:
+                            self.assertTrue(geometry["horizontal"], geometry)
+                        self.assertTrue(all(gap == 8 for gap in geometry["horizontal"]), geometry)
+                        self.assertTrue(all(gap == 8 for gap in geometry["vertical"]), geometry)
+                        for size in ("widths", "heights"):
+                            self.assertTrue(all(
+                                value == geometry["expectedWidth"] for value in geometry[size]
+                            ), geometry)
+                        self.assertEqual(
+                            {action["count"] for action in geometry["actions"]},
+                            {1, 2, 3} if name == "tools" else {2},
+                        )
+                        for action in geometry["actions"]:
+                            self.assertEqual(action["height"], 24, action)
+                            self.assertEqual(action["bottomInset"], 9, action)
+                            self.assertEqual(action["leftInset"], action["rightInset"], action)
+                            self.assertGreaterEqual(action["leftInset"], 9, action)
+                            for key in ("topAligned", "fits", "textFits", "contentFits"):
+                                self.assertTrue(action[key], action)
+                            self.assertTrue(all(width == 24 for width in action["iconWidths"]), action)
+                            self.assertTrue(all(width >= 24 for width in action["primaryWidths"]), action)
+                            expected_gap = 6 if action["count"] == 2 and not action["primaryWidths"] else 4
+                            self.assertTrue(all(gap == expected_gap for gap in action["gaps"]), action)
+                        self.assertEqual(geometry["overflow"], 0, geometry)
+        finally:
+            page.close()
+
+    def test_api_category_toolbar_uses_shared_filter_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('api-docs', null)")
+            bar = page.locator("#page-api-docs .api-category-toolbar")
+            bar.wait_for(state="visible")
+            for width in (1920, 1792, 1440):
+                page.set_viewport_size({"width": width, "height": 900})
+                geometry = bar.evaluate("""bar => {
+                    const rect = bar.getBoundingClientRect();
+                    const controls = [...bar.querySelectorAll('button')].map(el => {
+                        const r = el.getBoundingClientRect();
+                        return {height: r.height, y: r.top, bottom: r.bottom};
+                    });
+                    return {height: rect.height, top: rect.top, bottom: rect.bottom, controls,
+                        role: bar.classList.contains('ui-workspace-toolbar--filter')};
+                }""")
+                self.assertTrue(geometry["role"], geometry)
+                # A real wrap is allowed; every individual control retains its role.
+                for control in geometry["controls"]:
+                    self.assertEqual(control["height"], 24, geometry)
+                if len({control["y"] for control in geometry["controls"]}) == 1:
+                    self.assertEqual(geometry["height"], 36, geometry)
+                    self.assertEqual(geometry["controls"][0]["y"] - geometry["top"], 6, geometry)
+                    self.assertEqual(geometry["bottom"] - geometry["controls"][0]["bottom"], 6, geometry)
+        finally:
+            page.close()
+
+    def test_document_tabs_and_compact_heading_share_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width in (1920, 1792, 1440, 390):
+                page.set_viewport_size({"width": width, "height": 900})
+                result = page.evaluate("""() => {
+                    // Use the actual shared renderer roles and production styles;
+                    // no inline geometry overrides.
+                    const host = document.createElement('div');
+                    host.innerHTML = '<div class="workspace-tabs workspace-tabs--files">' +
+                        '<button class="workspace-tab active">One.java</button>' +
+                        '<button class="workspace-tab">LongDocumentName.java</button></div>' +
+                        '<div class="ui-workspace-toolbar ui-workspace-divider">' +
+                        '<button class="btn-xs ui-workspace-control">操作</button></div>';
+                    document.body.append(host);
+                    const tabs = host.firstElementChild, bar = host.lastElementChild;
+                    const r = bar.getBoundingClientRect(), b = bar.firstElementChild.getBoundingClientRect();
+                    const value = {tabs: tabs.getBoundingClientRect().height,
+                        tabHeights: [...tabs.children].map(x => x.getBoundingClientRect().height),
+                        toolbar: r.height, control: b.height, top: b.top-r.top, bottom: r.bottom-b.bottom};
+                    host.remove();
+                    return value;
+                }""")
+                self.assertEqual(result, {"tabs": 36, "tabHeights": [36, 36],
+                    "toolbar": 36, "control": 24, "top": 6, "bottom": 6})
         finally:
             page.close()
 
@@ -889,7 +1228,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             details.querySelector('[data-kb-doc-info]').textContent = expanded ? '关联与附件详情 '.repeat(400) : '';
                             const bars = [...document.querySelectorAll('#page-notes .kb-directory-heading, #page-notes .kb-editor-toolbar')];
                             const controls = bars.flatMap(bar => [...bar.querySelectorAll('button, a.ui-workspace-control, summary.ui-more-trigger')]
-                                .filter(control => control.getClientRects().length).map(control => {
+                                .filter(control => !control.closest('select') && control.getClientRects().length).map(control => {
                                     const rect = control.getBoundingClientRect(), parent = bar.getBoundingClientRect();
                                     return {height: rect.height, contained: rect.left >= parent.left - 1 &&
                                         rect.right <= parent.right + 1 && rect.top >= parent.top - 1 && rect.bottom <= parent.bottom + 1};
@@ -898,6 +1237,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             return {
                                 toolbarHeights: bars.map(bar => bar.getBoundingClientRect().height),
                                 footers: document.querySelectorAll('#page-notes .kb-layout .ui-workspace-footer').length,
+                                editorToolbars: document.querySelectorAll('#kb-editor > .ui-workspace-toolbar').length,
+                                headerActions: [...document.querySelectorAll('#kb-editor > .kb-editor-toolbar > :is([data-kb-build-semantic],[data-kb-understanding],[data-kb-policy-import])')].length,
+                                headerBottom: document.querySelector('#kb-editor > .kb-editor-toolbar').getBoundingClientRect().bottom,
                                 menuClosed: !more.open,
                                 controls,
                                 detailsVisible: details.getBoundingClientRect().height > 0,
@@ -908,13 +1250,17 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             };
                         }""", expanded)
                         self.assertEqual(geometry["footers"], 0, geometry)
+                        self.assertEqual(geometry["editorToolbars"], 1, geometry)
+                        self.assertEqual(geometry["headerActions"], 3, geometry)
+                        if not expanded:
+                            self.assertAlmostEqual(geometry["previewTop"], geometry["headerBottom"], delta=.5, msg=str(geometry))
                         self.assertTrue(geometry["menuClosed"], geometry)
                         self.assertEqual(len(geometry["toolbarHeights"]), 2, geometry)
                         self.assertEqual(geometry["toolbarHeights"][0], 36)
                         self.assertEqual(geometry["toolbarHeights"][1], 36)
                         self.assertTrue(geometry["controls"], geometry)
                         for control in geometry["controls"]:
-                            self.assertEqual(control["height"], 28)
+                            self.assertEqual(control["height"], 24)
                             self.assertTrue(control["contained"], geometry)
                         self.assertEqual(geometry["detailsVisible"], expanded, geometry)
                         if expanded:
@@ -973,7 +1319,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     with self.subTest(width=width, page=name):
                         self.assertEqual(item["heading"], 36, msg=str(item))
                         self.assertEqual(item["search"], 36, msg=str(item))
-                        self.assertEqual(item["input"], 28, msg=str(item))
+                        self.assertEqual(item["input"], 24, msg=str(item))
                         self.assertEqual(item["inset"], "4px", item)
                         self.assertEqual(item["bodyInset"], "4px", item)
                         self.assertEqual(item["bodyOverflow"], "auto", item)
@@ -1017,7 +1363,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             }""")
             self.assertTrue(geometry["overflow"], geometry)
             self.assertTrue(geometry["shared"], geometry)
-            self.assertEqual(geometry["height"], 28)
+            self.assertEqual(geometry["height"], 24)
             self.assertEqual(geometry["paddingStart"], "6px", geometry)
             self.assertEqual(geometry["paddingEnd"], "6px", geometry)
             self.assertEqual(geometry["ellipsis"], "ellipsis")
@@ -1096,7 +1442,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     "el => getComputedStyle(el).paddingInlineStart"), "4px")
                 if tab == "cases":
                     search = sidebar.locator("#caseSearchInput")
-                    self.assertEqual(search.bounding_box()["height"], 28)
+                    self.assertEqual(search.bounding_box()["height"], 24)
                     self.assertEqual(sidebar.locator(".ui-sidebar-search button").count(), 0)
                     search.fill("CtsWifi")
                     with page.expect_response(lambda response: "/api/redmine-agent/" in response.url
@@ -1146,7 +1492,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_redmine_daily_brief_uses_regular_form_control_height(self):
+    def test_redmine_daily_brief_uses_compact_toolbar_control_height(self):
         page = self.new_page()
         try:
             page.set_viewport_size({"width": 1440, "height": 900})
@@ -1161,7 +1507,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 control = page.locator(selector)
                 control.wait_for(state="visible")
                 with self.subTest(selector=selector):
-                    self.assertEqual(control.bounding_box()["height"], 32)
+                    self.assertEqual(control.bounding_box()["height"], 24)
         finally:
             page.close()
 
@@ -1250,7 +1596,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             geometry["outerTop"], geometry["contentTop"], msg=str(geometry),
                         )
                         self.assertEqual(
-                            geometry["headerMarginBottom"], 1, msg=str(geometry),
+                            geometry["headerMarginBottom"], -1, msg=str(geometry),
                         )
                         self.assertEqual(geometry["outerBorderStyle"], "solid")
                         self.assertEqual(geometry["outerBorderWidth"], 1)
@@ -1328,13 +1674,22 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         }""",
                         next_block,
                     )
+                    if module == "redmine-agent" and tab == "project":
+                        summary = page.locator(".dashboard-summary-header")
+                        self.assertIn("ui-workspace-toolbar--filter", summary.get_attribute("class"))
+                        self.assertEqual(
+                            page.locator("#projectProfileSelect").bounding_box()["height"],
+                            40 if width <= 560 else 24,
+                        )
+                        if width == 1440:
+                            self.assertEqual(summary.bounding_box()["height"], 36)
                     evidence.setdefault(str(width), {})[f"{module}/{tab}"] = geometry
                     with self.subTest(viewport=width, module=module, tab=tab):
                         for metric in ("inset", "sectionGap", "cardGap"):
                             self.assertEqual(geometry[metric], 8, msg=str(geometry))
                         self.assertTrue(geometry["cardHeights"], geometry)
                         for card_height in geometry["cardHeights"]:
-                            self.assertEqual(card_height, 95, msg=str(geometry))
+                            self.assertEqual(card_height, 80, msg=str(geometry))
                         for radius in geometry["cardRadii"]:
                             self.assertEqual(radius, 6, msg=str(geometry))
                         if module == "cluster":
@@ -1412,6 +1767,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         return {complete, partial, total: rows.length, scroll, lastVisible,
                             viewport: rect.height, rowHeight: rowRects[0].height,
                             panelHeight: panel.getBoundingClientRect().height,
+                            headingHeight: panel.querySelector('.trend-title-row').getBoundingClientRect().height,
+                            sharedHeading: panel.querySelector('.trend-title-row').classList.contains('ui-panel-heading'),
                             buttonWidth: button.getBoundingClientRect().width,
                             buttonHeight: button.getBoundingClientRect().height};
                     })""")
@@ -1426,7 +1783,12 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             self.assertEqual(item["rowHeight"], 22)
                             self.assertEqual(item["scroll"] > 0, index < 3, item)
                             self.assertTrue(item["lastVisible"], item)
-                            size = 40 if width <= 560 else 28
+                            size = 40 if width <= 560 else 24
+                            self.assertTrue(item["sharedHeading"], item)
+                            if width > 560:
+                                self.assertEqual(item["headingHeight"], 36, item)
+                            else:
+                                self.assertGreaterEqual(item["headingHeight"], size, item)
                             self.assertEqual(item["buttonWidth"], size)
                             self.assertEqual(item["buttonHeight"], size)
                             self.assertAlmostEqual(item["panelHeight"], geometry[0]["panelHeight"], delta=0.5)
@@ -1467,7 +1829,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         host.remove();
                     }
                 }""")
-                expected = 28 if width > 560 else 40
+                expected = 24 if width > 560 else 40
                 for item in geometry:
                     self.assertEqual(item["height"], expected)
                     self.assertEqual(item["radius"], 6)
@@ -1531,7 +1893,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         name,
                     )
                     snapshot[name] = measured
-                    control_height = 40 if width <= 560 else 28
+                    control_height = 40 if width <= 560 else 24
                     for el in measured["samples"]:
                         if el["h"] != control_height:
                             errors.append(f"{width}px {name}: {el['selector']} height {el['h']} != {control_height}")
@@ -1540,12 +1902,12 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             errors.append(f"{width}px {name}: {el['selector']} wraps: {el}")
                     if width >= 1440:
                         for h in measured["cards"]:
-                            if h != 95:
-                                errors.append(f"{width}px {name}: KPI height {h} != 95")
+                            if h != 80:
+                                errors.append(f"{width}px {name}: KPI height {h} != 80")
                     if name == "users":
                         for h in measured["tabHeights"]:
-                            if h != 26:
-                                errors.append(f"{width}px users: segmented tab {h} != 26")
+                            if h != 24:
+                                errors.append(f"{width}px users: segmented tab {h} != 24")
                     if width in (1440, 390):
                         target = os.getenv("GMS_UI_PREVIEW_DIR")
                         if target:
@@ -1569,403 +1931,4 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 )
             self.assertEqual(errors, [], "\n".join(errors))
         finally:
-            page.close()
-
-    def test_data_table_empty_rows_and_action_heading(self):
-        page = self.new_page()
-        try:
-            self.goto_shell(page)
-            geometry = page.evaluate("""() => {
-                const host = document.createElement('div');
-                host.innerHTML = '<table class="ui-table"><thead><tr><th>名称</th>'
-                  + '<th>操作</th></tr></thead><tbody>'
-                  + '<tr id="empty-row"></tr><tr id="empty-cells"><td></td><td></td></tr>'
-                  + '<tr id="data-row"><td>设备</td><td></td></tr>'
-                  + '<tr id="state-row"><td colspan="2">暂无数据</td></tr>'
-                  + '<tr id="control-row"><td></td><td><input></td></tr>'
-                  + '<tr id="group-row" class="group-row"><td></td><td></td></tr>'
-                  + '</tbody></table>'
-                  + '<table class="md-table"><tbody><tr id="document-row">'
-                  + '<td></td></tr></tbody></table>';
-                document.body.appendChild(host);
-                const notes = document.getElementById('page-notes');
-                const table = document.createElement('table');
-                table.className = 'list-table kb-source-table';
-                table.innerHTML = '<thead><tr><th>名称</th><th>地址</th><th>操作</th></tr></thead>'
-                  + '<tbody><tr><td>来源</td><td>URL</td><td><button>编辑</button></td></tr></tbody>';
-                notes.appendChild(table);
-                try {
-                    const ids = ['empty-row', 'empty-cells', 'data-row', 'state-row',
-                                 'control-row', 'group-row', 'document-row'];
-                    return {
-                        rows: Object.fromEntries(ids.map(id => [
-                            id, getComputedStyle(host.querySelector('#' + id)).display
-                        ])),
-                        heading: getComputedStyle(table.tHead.rows[0].cells[2]).textAlign,
-                        action: getComputedStyle(table.tBodies[0].rows[0].cells[2]).textAlign,
-                    };
-                } finally {
-                    host.remove();
-                    table.remove();
-                }
-            }""")
-            for key in ("empty-row", "empty-cells"):
-                self.assertEqual(geometry["rows"][key], "none", geometry)
-            for key in ("data-row", "state-row", "control-row", "group-row", "document-row"):
-                self.assertEqual(geometry["rows"][key], "table-row", geometry)
-            self.assertEqual(geometry["heading"], "center", geometry)
-            self.assertEqual(geometry["action"], "right", geometry)
-        finally:
-            page.close()
-
-    def test_policy_evidence_does_not_create_blank_dom_rows(self):
-        page = self.new_page()
-        try:
-            self.goto_shell(page)
-            result = page.evaluate("""() => {
-                const row = values => ({table_index: 0, headers: ['版本', '要求'], values});
-                const render = values => renderGmsPolicyEvidence({
-                    sections: [{title: '测试证据', table_rows: values.map(row), clauses: [{
-                        requirement_id: 'VSR-1-001', context_text: '适用于支持 Vulkan 的芯片',
-                        original_text: '必须声明能力',
-                    }]}],
-                });
-                const host = document.createElement('div');
-                document.body.append(host);
-                try {
-                    const counts = [];
-                    for (const values of [
-                        [[], [' ', null], ['16', '3 GB'], ['17', ''], [0, false]],
-                        [[], [' ', null]],
-                        [['16', '3 GB']],
-                    ]) {
-                        host.replaceChildren(render(values));
-                        counts.push({tables: host.querySelectorAll('table').length,
-                            condition: [...host.children[0].querySelectorAll(':scope > p')]
-                                .some(node => node.textContent.includes('适用于支持 Vulkan 的芯片')),
-                            rows: [...host.querySelectorAll('tbody tr')].map(tr =>
-                                [...tr.cells].map(td => td.textContent))});
-                    }
-                    return counts;
-                } finally { host.remove(); }
-            }""")
-            self.assertEqual(result, [
-                {"condition": True, "tables": 1, "rows": [["16", "3 GB"], ["17", ""], ["0", "false"]]},
-                {"condition": True, "tables": 0, "rows": []},
-                {"condition": True, "tables": 1, "rows": [["16", "3 GB"]]},
-            ])
-        finally:
-            page.close()
-
-    def test_embedded_status_renderers_use_shared_badge_geometry(self):
-        page = self.new_page()
-        try:
-            page.set_viewport_size({"width": 1440, "height": 900})
-            cases = (
-                ("cluster", "badge", ["online", "external_busy", "failed"]),
-                ("gerrit-dashboard", "renderGerritStatus", ["MERGED", "NEW", "ABANDONED"]),
-            )
-            for module, renderer, values in cases:
-                page.goto(f"{self.base_url}/{module}", wait_until="domcontentloaded")
-                page.wait_for_function("(name) => typeof window[name] === 'function'", arg=renderer)
-                geometry = page.evaluate(
-                    """({renderer, values}) => {
-                        const sample = document.createElement('div');
-                        sample.style.cssText = 'position:fixed;top:0;left:0;z-index:9999';
-                        sample.innerHTML = values.map(value => window[renderer](value)).join('');
-                        document.body.append(sample);
-                        const badges = [...sample.children].map(node => {
-                            const css = getComputedStyle(node);
-                            return {role:node.classList.contains('ui-status'),
-                                    height:node.getBoundingClientRect().height,
-                                    radius:parseFloat(css.borderTopLeftRadius),
-                                    nowrap:css.whiteSpace, display:css.display,
-                                    tone:css.getPropertyValue('--status-color').trim()};
-                        });
-                        sample.remove();
-                        return badges;
-                    }""", {"renderer": renderer, "values": values},
-                )
-                self.assertEqual(len(geometry), 3)
-                for badge in geometry:
-                    self.assertTrue(badge["role"], badge)
-                    self.assertGreaterEqual(badge["height"], 24, badge)
-                    self.assertEqual(badge["radius"], 6, badge)
-                    self.assertEqual(badge["nowrap"], "nowrap", badge)
-                    self.assertEqual(badge["display"], "inline-flex", badge)
-                self.assertEqual(len({badge["tone"] for badge in geometry}), 3, geometry)
-        finally:
-            page.close()
-
-    def test_utility_cards_use_shared_chrome_and_no_inline_button_styles(self):
-        page = self.new_page()
-        try:
-            self.goto_shell(page)
-            result = page.evaluate("""() => {
-                const fixture = document.createElement('div');
-                fixture.className = 'tools-grid-frame';
-                fixture.innerHTML = toolsRenderCategorySection({
-                    category:'fixture',catIndex:0,icon:'📁',count:1,
-                    cardsHtml:ut_createToolCard({title:'Fixture',url:'https://example.invalid'},'fixture',0,'#9479e9')
-                });
-                document.body.append(fixture);
-                const card = fixture.querySelector('.tool-card');
-                const css = getComputedStyle(card);
-                const value = {shared:card.classList.contains('ui-card'),
-                    radius:css.borderTopLeftRadius,
-                    border:css.borderTopWidth,
-                    actions:[...fixture.querySelectorAll('button')].map(button => ({
-                        action:button.dataset.toolsAction,inline:button.hasAttribute('style')
-                    }))};
-                fixture.remove();
-                return value;
-            }""")
-            self.assertTrue(result["shared"], result)
-            self.assertEqual(result["radius"], "6px", result)
-            self.assertEqual(result["border"], "2px", result)
-            self.assertTrue(result["actions"], result)
-            self.assertFalse(any(item["inline"] for item in result["actions"]), result)
-        finally:
-            page.close()
-
-    def test_report_row_actions_use_shared_classes(self):
-        page = self.new_page()
-        try:
-            self.goto_shell(page)
-            page.evaluate("switchPage('reports', null)")
-            result = page.evaluate("""() => {
-                displayTestReports([{timestamp:'shared-actions',report_name:'shared-actions',
-                    test_type:'CTS',pass:1,fail:0,total:1}]);
-                const group = document.querySelector('#reports-table-body .ui-table-actions');
-                return {display:getComputedStyle(group).display,
-                    wrap:getComputedStyle(group).flexWrap,
-                    actions:[...group.querySelectorAll('button')].map(button => ({
-                        action:button.dataset.action,inline:button.hasAttribute('style')
-                    }))};
-            }""")
-            self.assertEqual(result["display"], "flex")
-            self.assertEqual(result["wrap"], "wrap")
-            self.assertEqual([item["action"] for item in result["actions"]],
-                             ["analyze", "retry", "results", "logs", "download", "delete"])
-            self.assertFalse(any(item["inline"] for item in result["actions"]))
-        finally:
-            page.close()
-
-    def test_report_identity_columns_fit_and_narrow_view_scrolls_inside_table(self):
-        page = self.new_page()
-        try:
-            self.goto_shell(page)
-            page.evaluate("switchPage('reports', null)")
-            page.wait_for_function(
-                "document.getElementById('page-reports').classList.contains('active')"
-            )
-            for width, height in ((1920, 1080), (1792, 856), (1440, 900), (390, 844)):
-                with self.subTest(width=width):
-                    page.set_viewport_size({"width": width, "height": height})
-                    geometry = page.evaluate("""async () => {
-                        await document.fonts.ready;
-                        displayTestReports([{
-                            timestamp:'2026.12.01_17.26.59',
-                            report_name:'2026.11.26_15.38.54.930_5361',
-                            display_client_id:'hcq@172.16.14.233',
-                            test_type:'GTS-INTERACTIVE',
-                            suite_path:'/suite/android-gts-17_r12-build123/android-gts/tools',
-                            worker_id:'ats-worker-controller',
-                            pass:12345678,fail:23456789,total:35802467
-                        }, {
-                            timestamp:'long-suite', test_type:'VTS',
-                            suite_path:'/suite/android-vts-' + 'long-version-'.repeat(5) + '/tools'
-                        }]);
-                        const root = document.querySelector('#page-reports');
-                        const wrap = root.querySelector('.list-table-wrap');
-                        const table = root.querySelector('.list-table');
-                        const headers = [...table.tHead.rows[0].cells];
-                        const cells = [...table.tBodies[0].rows[0].cells];
-                        const bounds = node => node.getBoundingClientRect();
-                        const actions = [...cells[9].querySelectorAll('button')];
-                        const overflow = table.tBodies[0].rows[1].cells[2];
-                        return {
-                            widths: headers.map(n => bounds(n).width),
-                            aligned: cells.every((n,i) =>
-                                bounds(n).left === bounds(headers[i]).left &&
-                                bounds(n).width === bounds(headers[i]).width),
-                            fits: cells.slice(0,9).every(n => n.scrollWidth <= n.clientWidth + 1),
-                            cellOverflow: cells.slice(0,9).map(n => ({text:n.textContent.trim(), width:n.clientWidth, scroll:n.scrollWidth})),
-                            identityAndCounts: cells.slice(4,8).map(n => {
-                                const range = document.createRange();
-                                range.selectNodeContents(n);
-                                const textRect = range.getBoundingClientRect();
-                                const cellRect = bounds(n);
-                                const css = getComputedStyle(n);
-                                return {
-                                    value: n.textContent.trim(),
-                                    fontSize: css.fontSize,
-                                    lineCount: range.getClientRects().length,
-                                    fits: textRect.left >= cellRect.left + parseFloat(css.paddingLeft) - 1 &&
-                                          textRect.right <= cellRect.right - parseFloat(css.paddingRight) + 1
-                                };
-                            }),
-                            rowHeight: bounds(cells[0]).height,
-                            headerHeight: bounds(headers[0]).height,
-                            actionTops: actions.map(n => bounds(n).top),
-                            actionCount: actions.length,
-                            actionLeftGap: bounds(actions[0]).left - bounds(cells[9]).left,
-                            actionRightGap: bounds(cells[9]).right - bounds(actions.at(-1)).right,
-                            actionFits: actions.every(n => bounds(n).right <= bounds(cells[9]).right),
-                            longSuiteTitle: overflow.title,
-                            longSuiteEllipsis: getComputedStyle(overflow).textOverflow,
-                            longSuiteOverflow: overflow.scrollWidth > overflow.clientWidth,
-                            tableWidth: bounds(table).width,
-                            wrapWidth: wrap.clientWidth,
-                            wrapScrollWidth: wrap.scrollWidth,
-                            rootWidth: root.clientWidth,
-                            rootScrollWidth: root.scrollWidth
-                        };
-                    }""")
-                    self.assertGreaterEqual(geometry["widths"][1], 129, geometry)
-                    self.assertAlmostEqual(geometry["widths"][2], 216, delta=1, msg=str(geometry))
-                    self.assertGreaterEqual(geometry["widths"][3], 175, geometry)
-                    self.assertGreaterEqual(geometry["widths"][4], 219, geometry)
-                    for column_width in geometry["widths"][5:8]:
-                        self.assertGreaterEqual(column_width, 99 if width == 1920 else 83, geometry)
-                    self.assertEqual(
-                        [cell["value"] for cell in geometry["identityAndCounts"]],
-                        ["2026.11.26_15.38.54.930_5361", "12345678", "23456789", "35802467"],
-                    )
-                    for count in geometry["identityAndCounts"]:
-                        self.assertTrue(count["fits"], geometry)
-                        self.assertEqual(count["lineCount"], 1, geometry)
-                        self.assertEqual(count["fontSize"], "12px", geometry)
-                    self.assertTrue(geometry["aligned"], geometry)
-                    self.assertTrue(geometry["fits"], geometry)
-                    self.assertEqual(geometry["rowHeight"], 36, msg=str(geometry))
-                    self.assertEqual(geometry["headerHeight"], 36, msg=str(geometry))
-                    self.assertEqual(geometry["actionCount"], 6, geometry)
-                    self.assertAlmostEqual(geometry["widths"][9], 420, delta=1, msg=str(geometry))
-                    for gap in (geometry["actionLeftGap"], geometry["actionRightGap"]):
-                        self.assertGreaterEqual(gap, 9, geometry)
-                        self.assertLessEqual(gap, 32, geometry)
-                    self.assertTrue(geometry["actionFits"], geometry)
-                    self.assertEqual(max(geometry["actionTops"]) - min(geometry["actionTops"]), 0, geometry)
-                    self.assertTrue(geometry["longSuiteOverflow"], geometry)
-                    self.assertEqual(geometry["longSuiteEllipsis"], "ellipsis", geometry)
-                    self.assertIn("long-version-", geometry["longSuiteTitle"], geometry)
-                    self.assertLessEqual(geometry["rootScrollWidth"], geometry["rootWidth"] + 1, geometry)
-                    if width >= 1792:
-                        self.assertLessEqual(geometry["wrapScrollWidth"], geometry["wrapWidth"] + 1, geometry)
-                    else:
-                        self.assertGreater(geometry["wrapScrollWidth"], geometry["wrapWidth"], geometry)
-        finally:
-            page.close()
-
-    def test_visible_workspace_table_geometry_inventory(self):
-        """Record actual tables, including same-origin embedded workspaces."""
-        page = self.new_page()
-        evidence = {}
-        component_evidence = {}
-        failures = []
-        measure_components = """() => {
-            const visible = el => {
-                const r = el.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
-            };
-            return [...document.querySelectorAll(
-                'button,input:not([type=hidden]),select,textarea,.ui-status,.ui-empty-state,' +
-                '.ui-log-toolbar,.ui-log-actions,.ui-log-content,.ui-file-preview,.log-frame-header,.log-text,' +
-                '.ui-card,.ui-action-group,.ui-table-actions,.ui-panel-heading,.page-stat-card,.ui-kpi-card--compact'
-            )].filter(visible).map(el => {
-                const r = el.getBoundingClientRect(), css = getComputedStyle(el);
-                return {id:el.id, tag:el.tagName, role:String(el.className),
-                    sourceRoot:document.documentElement.dataset.uiTypeRoot || '',
-                    componentRoles:[...el.classList].filter(name => name.startsWith('ui-')),
-                    sourcePath:location.pathname,
-                    label:(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0,60),
-                    width:r.width,height:r.height,font:css.fontSize,radius:css.borderTopLeftRadius,
-                    whiteSpace:css.whiteSpace,overflowX:css.overflowX,overflowY:css.overflowY,
-                    scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,
-                    scrollHeight:el.scrollHeight,clientHeight:el.clientHeight};
-            });
-        }"""
-        measure = """() => [...document.querySelectorAll('table')].flatMap((table, i) => {
-            const rect = el => el.getBoundingClientRect();
-            const visible = el => rect(el).width > 0 && rect(el).height > 0
-                && getComputedStyle(el).visibility !== 'hidden';
-            if (!visible(table) || !table.tHead ||
-                table.closest('.md-table,.info-table,.input-table,.analysis-doc,.markdown-body,.aoa-command-table')) return [];
-            const header = [...table.tHead.rows];
-            const rows = [...table.tBodies].flatMap(body => [...body.rows]);
-            const ordinary = header.length === 1 && [...header[0].cells].every(c => c.colSpan === 1 && c.rowSpan === 1);
-            const cells = ordinary ? [...header[0].cells] : [];
-            const blank = rows.filter(row => !row.matches('.group-row,[contenteditable],[aria-busy=true]')
-                && !row.closest('[contenteditable=true]')
-                && !row.textContent.trim()
-                && !row.querySelector('input,select,textarea,button,svg,img,canvas,[role],a,.cluster-skeleton-line,[title],[aria-label],[contenteditable]'));
-            const comparable = ordinary ? rows.filter(row => visible(row)
-                && row.cells.length === cells.length
-                && [...row.cells].every(c => c.colSpan === 1 && c.rowSpan === 1)) : [];
-            const delta = comparable.flatMap(row => [...row.cells].map((cell, j) =>
-                Math.max(Math.abs(rect(cell).left - rect(cells[j]).left),
-                    Math.abs(rect(cell).right - rect(cells[j]).right))));
-            return [{name: table.id || table.className || 'table-' + i,
-                headerTheme: header.flatMap(row => [...row.cells]).filter(visible).every(c => {
-                    const css = getComputedStyle(c);
-                    return css.backgroundColor === 'rgb(43, 38, 55)' && css.color === 'rgb(255, 255, 255)' && css.backgroundImage === 'none';
-                }),
-                columns: cells.map(c => ({label:c.textContent.trim(),align:getComputedStyle(c).textAlign,
-                    x:rect(c).left,width:rect(c).width})),
-                rows: rows.length, blankDom: blank.length, blankVisible: blank.filter(visible).length,
-                compared: comparable.length, maxColumnDelta: Math.max(0,...delta)}];
-        })"""
-        try:
-            self.goto_shell(page)
-            names = self.visible_sidebar_pages(page)
-            for width in (1440, 1920):
-                page.set_viewport_size({"width": width, "height": 960})
-                for name in names:
-                    page.evaluate("(name) => switchPage(name, null)", name)
-                    page.wait_for_function(
-                        "(name) => document.getElementById('page-' + name)?.classList.contains('active')",
-                        arg=name,
-                    )
-                    page.wait_for_timeout(200)
-                    key = f"{name}-{width}"
-                    tables = page.evaluate(measure)
-                    components = page.evaluate(measure_components)
-                    for frame in page.frames:
-                        if frame == page.main_frame:
-                            continue
-                        owner = frame.frame_element()
-                        if owner.is_visible() and frame.url.startswith(self.base_url):
-                            tables.extend(frame.evaluate(measure))
-                            components.extend(frame.evaluate(measure_components))
-                    evidence[key] = tables
-                    component_evidence[key] = components
-                    for table in tables:
-                        if table["blankVisible"] or table["maxColumnDelta"] > 2 or not table["headerTheme"]:
-                            failures.append(f"{key}: {table}")
-                        for column in table["columns"]:
-                            if (column["label"] in {"操作", "动作", "Action", "Actions"}
-                                    and column["align"] in {"right", "end"}):
-                                failures.append(f"{key}: {table['name']} action header aligned {column['align']}")
-                    target = os.getenv("GMS_UI_PREVIEW_DIR")
-                    if target:
-                        directory = Path(target)
-                        directory.mkdir(parents=True, exist_ok=True)
-                        page.screenshot(path=str(directory / f"table-inventory-{key}.png"))
-            self.assertTrue(any(evidence.values()), "No rendered tables recorded")
-            self.assertTrue(any(component_evidence.values()), "No rendered controls recorded")
-            self.assertEqual(failures, [], "\n".join(failures))
-        finally:
-            target = os.getenv("GMS_UI_PREVIEW_DIR")
-            if target:
-                directory = Path(target)
-                directory.mkdir(parents=True, exist_ok=True)
-                (directory / "table-inventory.json").write_text(
-                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
-                (directory / "component-inventory.json").write_text(
-                    json.dumps(component_evidence, ensure_ascii=False, indent=2), encoding="utf-8")
-                coverage = {key: sorted({role for item in items for role in item.get("componentRoles", [])})
-                            for key, items in component_evidence.items()}
-                (directory / "component-role-coverage.json").write_text(
-                    json.dumps(coverage, ensure_ascii=False, indent=2), encoding="utf-8")
             page.close()

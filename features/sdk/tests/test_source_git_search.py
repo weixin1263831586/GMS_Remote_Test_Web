@@ -25,7 +25,7 @@ def _fake_git(monkeypatch, code):
         children.append(child)
         return child
 
-    monkeypatch.setattr(source_git_search.subprocess, "Popen", spawn)
+    monkeypatch.setattr(source_git_search, "open_process_group", spawn)
     return children
 
 

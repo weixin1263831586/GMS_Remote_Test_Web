@@ -20,23 +20,11 @@ function vpnProxyServiceLabel(value) {
     })[value] || '状态未知';
 }
 
-function vpnProxyFillRows(id, items, fields, emptyMessage) {
+function vpnProxyRenderService(id, state, label = vpnProxyServiceLabel(state)) {
     const node = document.getElementById(id);
     if (!node) return;
-    node.replaceChildren();
-    if (!items || !items.length) {
-        const row = node.insertRow();
-        const cell = row.insertCell();
-        cell.colSpan = fields.length;
-        cell.textContent = emptyMessage;
-        return;
-    }
-    for (const item of items.slice(0, 100)) {
-        const row = node.insertRow();
-        for (const field of fields) {
-            row.insertCell().textContent = field(item);
-        }
-    }
+    node.textContent = label;
+    node.dataset.serviceState = state || 'unknown';
 }
 
 function vpnProxyFormatBytes(bytes) {
@@ -47,84 +35,101 @@ function vpnProxyFormatBytes(bytes) {
     return (idx ? size.toFixed(1) : String(size)) + ' ' + units[idx];
 }
 
-function vpnProxyRenderClientAccess(connected, access, emptyMessage) {
-    const disabled = new Set(Array.isArray(access?.disabled) ? access.disabled : []);
-    const items = new Map();
-    // Keep current socket statistics separate from durable authorization state.
-    // A disconnected, disabled IP must remain visible so it can be re-enabled.
-    for (const item of connected || []) {
-        if (item && typeof item.client === 'string') items.set(item.client, item);
-    }
-    for (const client of disabled) {
-        if (!items.has(client)) items.set(client, {client, connections: null, network: '—'});
-    }
-    const tbody = document.getElementById('vpn-proxy-connected');
+function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
+    const tbody = document.getElementById('vpn-proxy-clients');
     if (!tbody) return;
-    tbody.replaceChildren();
-    if (items.size === 0) {
-        const cell = tbody.insertRow().insertCell();
-        cell.colSpan = 5;
-        cell.textContent = emptyMessage;
-        return;
+    const existing = new Map([...tbody.rows].filter(row => row.dataset.client).map(row => [row.dataset.client, row]));
+    const retained = new Set();
+    const labels = {allowed:'允许访问', disabled:'已禁用', unauthorized:'未授权', network:'已授权网段', unknown:'状态未知'};
+    const display = value => value == null ? '—' : String(value);
+    for (const item of rows || []) {
+        const key = item.client;
+        let row = existing.get(key);
+        if (!row) {
+            row = document.createElement('tr');
+            row.dataset.client = key;
+            for (let i = 0; i < 9; i++) row.insertCell();
+        }
+        retained.add(row);
+        const fields = [key, display(item.connections), (item.networks || []).join('、') || '—',
+            labels[item.access] || labels.unknown, display(item.requests),
+            item.bytes == null ? '—' : vpnProxyFormatBytes(item.bytes), display(item.errors),
+            item.last_seen ? formatLocalTimestamp(new Date(item.last_seen * 1000), {precision:'time', fallback:'—'}) : '—'];
+        fields.forEach((value, index) => {
+            if (row.cells[index].textContent !== value) row.cells[index].textContent = value;
+            row.cells[index].title = value;
+        });
+        row.cells[3].className = 'vpn-proxy-client-state ' + (item.access === 'disabled' ? 'is-disabled' : ['allowed','network'].includes(item.access) ? 'is-enabled' : '');
+        const actions = [];
+        if (item.can_toggle) actions.push([item.access === 'disabled' ? 'enable' : 'disable', item.access === 'disabled' ? '启用' : '禁用', key, access.available === true]);
+        if (item.rule) actions.push(['allow-remove', '移除', item.rule, access.allowlist_available === true && ruleCount > 1]);
+        if (item.access === 'unauthorized' && item.kind === 'ip' && !item.rule) actions.push(['allow-add', '授权', key, access.allowlist_available === true]);
+        let group = row.cells[8].firstElementChild;
+        if (!group) {
+            group = document.createElement('div');
+            group.className = 'ui-table-actions';
+            row.cells[8].append(group);
+        }
+        const old = new Map([...group.children].map(button => [button.dataset.action, button]));
+        const keep = new Set();
+        for (const [action, label, target, available] of actions) {
+            let button = old.get(action);
+            if (!button) {
+                button = document.createElement('button');
+                button.type = 'button';
+                button.className = ['disable', 'allow-remove'].includes(action) ? 'btn-xxs btn-danger' : 'btn-xxs';
+                button.dataset.action = action;
+                button.addEventListener('click', () => vpnProxyToggleClientAccess(button.dataset.target, action));
+                group.append(button);
+            }
+            keep.add(button);
+            button.dataset.target = target;
+            if (button.textContent !== label) button.textContent = label;
+            button.disabled = vpnProxyBusy || !available;
+            button.title = action === 'allow-remove' ? '移除授权规则 ' + target + (ruleCount <= 1 ? '（至少保留一条授权）' : '') : label + ' ' + target;
+        }
+        for (const button of [...group.children]) if (!keep.has(button)) button.remove();
     }
-    for (const [client, item] of items) {
-        const blocked = disabled.has(client);
-        const row = tbody.insertRow();
-        row.insertCell().textContent = client;
-        row.insertCell().textContent = connected === null || item.connections == null
-            ? '—' : String(item.connections);
-        row.insertCell().textContent = item.network || '—';
-        const state = row.insertCell();
-        state.className = 'vpn-proxy-client-state ' + (blocked ? 'is-disabled' : 'is-enabled');
-        state.textContent = blocked ? '已禁用' : '允许访问';
-        const action = row.insertCell();
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'vpn-proxy-client-toggle';
-        button.textContent = blocked ? '启用' : '禁用';
-        button.disabled = vpnProxyBusy || access?.available !== true;
-        button.title = access?.available ? '管理此源 IP 的新代理请求；不保证中断已有长连接'
-            : (access?.error || '需部署支持访问控制的 vpn-proxy 服务');
-        button.addEventListener('click', () => vpnProxyToggleClientAccess(client, blocked ? 'enable' : 'disable'));
-        action.appendChild(button);
+    for (const row of [...tbody.rows]) if (!retained.has(row)) row.remove();
+    let anchor = null;
+    for (const row of retained) {
+        if ((anchor ? anchor.nextElementSibling : tbody.firstElementChild) !== row)
+            tbody.insertBefore(row, anchor ? anchor.nextElementSibling : tbody.firstElementChild);
+        anchor = row;
+    }
+    if (!retained.size) {
+        const cell = tbody.insertRow().insertCell();
+        cell.colSpan = 9;
+        cell.textContent = emptyMessage;
     }
 }
 
 function vpnProxyRender(data) {
     const services = data.services || {};
-    vpnProxyText('vpn-proxy-status', vpnProxyServiceLabel(services.proxy));
-    vpnProxyText('vpn-proxy-firewall', vpnProxyServiceLabel(services.firewall));
-    vpnProxyText('vpn-proxy-stats', vpnProxyServiceLabel(services.stats));
-    vpnProxyText('vpn-proxy-installer', vpnProxyServiceLabel(services.installer));
+    vpnProxyRenderService('vpn-proxy-status', services.proxy);
+    vpnProxyRenderService('vpn-proxy-firewall', services.firewall);
+    vpnProxyRenderService('vpn-proxy-stats', services.stats);
+    vpnProxyRenderService('vpn-proxy-installer', services.installer);
 
     const config = data.config || {};
     vpnProxyText('vpn-proxy-endpoint',
         config.proxy_url ? '代理地址：' + config.proxy_url : '当前未检测到已部署的代理配置');
-    const sources = data.clients?.sources || {};
-    // A failed ss/access-log read is not "zero connected clients".
-    // client-stats.sh returns explicit per-source health in the JSON snapshot.
-    const connected = sources.connections === true && Array.isArray(data.clients?.connected)
-        ? data.clients.connected : null;
-    const recent = sources.access_log === true && Array.isArray(data.clients?.recent)
-        ? data.clients.recent : null;
+    // Rows and counts come from the same server-side client aggregation.
+    // A failed source remains unknown, not zero.
+    const summary = data.client_summary || {};
     const statsError = data.stats_error || null;
-    const unavailable = '统计不可用（请检查 rk-vpn-proxy-stats.service）';
     const access = data.client_access || {};
-    vpnProxyRenderClientAccess(connected, access,
-        statsError || (sources.connections === false ? unavailable : '当前无 TCP 连接'));
-    vpnProxyFillRows('vpn-proxy-recent', recent,
-        [x => x.label || x.client || '-', x => String(x.requests || 0),
-         x => vpnProxyFormatBytes(x.bytes), x => String(x.errors || 0),
-         x => x.last_seen ? formatLocalTimestamp(new Date(x.last_seen * 1000), {precision: 'time', fallback: '-'}) : '-'],
-        statsError || (sources.access_log === false ? unavailable : '最近时间窗内没有访问记录'));
-    vpnProxyText('vpn-proxy-connected-note', (connected
-        ? '当前 ' + connected.length + ' 个客户端' : unavailable) +
-        ' · 已禁用 ' + (Array.isArray(access.disabled) ? access.disabled.length : 0) + ' 个 IP' +
-        (access.available ? '' : ' · 访问控制待部署'));
-    vpnProxyText('vpn-proxy-recent-note', recent
-        ? '最近 ' + (data.clients?.window_seconds || 300) + ' 秒，共 ' + recent.length + ' 个客户端' : unavailable);
-    vpnProxyText('vpn-proxy-allowlist', '已授权网段：' +
-        ((config.allowed_clients || []).join('、') || '未配置'));
+    const rows = Array.isArray(data.client_rows) ? data.client_rows : [];
+    const allowed = Array.isArray(config.allowed_clients) ? config.allowed_clients : [];
+    vpnProxyRenderClients(rows, access, statsError || '暂无客户端或授权网段', allowed.length);
+    vpnProxyText('vpn-proxy-client-note',
+        (summary.connected != null ? '当前接入 ' + summary.connected : 'TCP 统计不可用') +
+        ' · ' + (summary.recent != null ? '最近 ' + (data.clients?.window_seconds || 300) + ' 秒活跃 ' + summary.recent : '访问统计不可用') +
+        ' · 已禁用 ' + (summary.disabled ?? '—') +
+        ' · 授权规则 ' + allowed.length);
+    document.getElementById('vpn-proxy-allow-add').disabled = vpnProxyBusy || access.allowlist_available !== true;
+    vpnProxyText('vpn-proxy-allow-note', (access.allowlist_available ? '' : '授权管理不可用，请确认新版 vpn-proxy 已部署。') +
+        '移除仅删除对应授权规则；共享网段单独成行。修改授权将重启防火墙和代理，短暂中断现有连接。');
     vpnProxyInstallCommands = {
         linux: data.install?.linux || '',
         windows: data.install?.windows || '',
@@ -165,16 +170,11 @@ async function refreshVpnProxyPanel(signal = null) {
         // must never remain presented as live data after a poll error.
         vpnProxyText('vpn-proxy-error', '状态读取失败：' + error.message);
         for (const id of ['vpn-proxy-status', 'vpn-proxy-firewall', 'vpn-proxy-stats',
-                          'vpn-proxy-installer']) vpnProxyText(id, '状态不可用');
+                          'vpn-proxy-installer']) vpnProxyRenderService(id, 'unavailable', '状态不可用');
         vpnProxyText('vpn-proxy-endpoint', '无法确认当前代理服务状态');
-        vpnProxyText('vpn-proxy-connected-note', '数据不可用');
-        vpnProxyText('vpn-proxy-recent-note', '数据不可用');
-        vpnProxyFillRows('vpn-proxy-connected', null,
-            [x => x.client, x => x.connections, x => x.network, x => x.status,
-             x => x.action], '统计数据不可用');
-        vpnProxyFillRows('vpn-proxy-recent', null,
-            [x => x.client, x => x.requests, x => x.bytes,
-             x => x.errors, x => x.last_seen], '统计数据不可用');
+        vpnProxyText('vpn-proxy-client-note', '数据不可用');
+        vpnProxyRenderClients([], {}, '统计数据不可用');
+        document.getElementById('vpn-proxy-allow-add').disabled = true;
         vpnProxyInstallCommands = {linux: '', windows: ''};
         document.getElementById('vpn-proxy-linux-command').value = '';
         document.getElementById('vpn-proxy-windows-command').value = '';
@@ -196,7 +196,7 @@ function openVpnProxyPanel() {
     if (vpnProxyPolling === null) {
         vpnProxyPolling = window.gmsStartPolling(signal => {
             if (ModalManager.isOpen('vpn-proxy-modal') && !vpnProxyBusy) return refreshVpnProxyPanel(signal);
-        }, {interval: 5000});
+        }, {interval: 5000, signal: window.GmsDocumentAbort?.signal});
     }
     refreshVpnProxyPanel(vpnProxyPolling.signal);
 }
@@ -206,14 +206,14 @@ function closeVpnProxyPanel() { ModalManager.close('vpn-proxy-modal'); }
 async function vpnProxyControl(action) {
     if (vpnProxyBusy) return;
     const verb = action === 'start' ? '启动' : '停止';
-    const confirmed = await showConfirmDialog('vpn-proxy 服务控制',
-        '确定' + verb + '代理服务吗？' + (action === 'stop' ? '已连接的客户端代理请求将中断。' : ''));
-    if (!confirmed) return;
     vpnProxyBusy = true;
-    vpnProxyOperationError = '';
-    document.getElementById('vpn-proxy-start').disabled = true;
-    document.getElementById('vpn-proxy-stop').disabled = true;
     try {
+        const confirmed = await showConfirmDialog('vpn-proxy 服务控制',
+        '确定' + verb + '代理服务吗？' + (action === 'stop' ? '已连接的客户端代理请求将中断。' : ''));
+        if (!confirmed) return;
+        vpnProxyOperationError = '';
+        document.querySelectorAll('#vpn-proxy-clients button, #vpn-proxy-allow-add, #vpn-proxy-start, #vpn-proxy-stop')
+            .forEach(button => { button.disabled = true; });
         const response = await apiCall('/api/tools/vpn-proxy/control', 'POST', {action});
         if (!response.success) throw new Error(response.error || '操作失败');
         showToast('vpn-proxy 已' + verb, 'success');
@@ -227,29 +227,39 @@ async function vpnProxyControl(action) {
 }
 
 async function vpnProxyToggleClientAccess(client, action) {
-    if (vpnProxyBusy || !['enable', 'disable'].includes(action)) return;
-    const label = action === 'disable' ? '禁用' : '启用';
-    const confirmed = await showConfirmDialog('vpn-proxy 客户端访问控制',
-        '确定' + label + '客户端 ' + client + ' 的代理访问吗？'
-        + (action === 'disable' ? '将阻止新请求；已有长连接可能继续保持。' : ''));
-    if (!confirmed) return;
+    if (vpnProxyBusy || !['enable', 'disable', 'allow-add', 'allow-remove'].includes(action)) return;
+    const label = ({disable:'禁用', enable:'启用', 'allow-add':'授权', 'allow-remove':'移除授权'})[action];
+    const allowlist = action.startsWith('allow-');
     vpnProxyBusy = true;
-    vpnProxyOperationError = '';
     try {
-        // Re-render immediately so concurrent clicks cannot race this update.
-        document.querySelectorAll('#vpn-proxy-connected .vpn-proxy-client-toggle')
+        const confirmed = await showConfirmDialog('vpn-proxy 客户端访问控制',
+            '确定' + label + ' ' + client + ' 吗？' +
+            (allowlist ? '将重启防火墙和代理（已停止的代理也会启动），现有连接可能中断；其他覆盖网段仍可能允许访问。'
+                : action === 'disable' ? '将阻止新请求；已有长连接可能继续保持。' : ''));
+        if (!confirmed) return;
+        vpnProxyOperationError = '';
+        document.querySelectorAll('#vpn-proxy-clients button, #vpn-proxy-allow-add, #vpn-proxy-start, #vpn-proxy-stop')
             .forEach(button => { button.disabled = true; });
-        const response = await apiCall('/api/tools/vpn-proxy/client-control', 'POST',
-            {client, action});
+        const response = await apiCall('/api/tools/vpn-proxy/client-control', 'POST', {client, action});
         if (!response.success) throw new Error(response.error || '操作失败');
-        showToast('客户端 ' + client + ' 已' + label, 'success');
+        showToast(label + '成功：' + client, 'success');
+        if (action === 'allow-add') {
+            const input = document.getElementById('vpn-proxy-allow-input');
+            if (input.value.trim() === client) input.value = '';
+        }
     } catch (error) {
-        vpnProxyOperationError = label + '客户端失败：' + error.message;
+        vpnProxyOperationError = label + '失败：' + error.message;
         showToast(vpnProxyOperationError, 'error');
     } finally {
         vpnProxyBusy = false;
         await refreshVpnProxyPanel();
     }
+}
+
+function addVpnProxyClientNetwork() {
+    const value = document.getElementById('vpn-proxy-allow-input').value.trim();
+    if (!value) { showToast('请输入客户端 IP 或网段', 'warning'); return; }
+    return vpnProxyToggleClientAccess(value, 'allow-add');
 }
 
 function startVpnProxyService() { return vpnProxyControl('start'); }

@@ -200,3 +200,24 @@ def test_server_cli_uses_shutdown_protocol_in_spawned_workers(tmp_path, tls_file
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
+
+
+def test_server_cli_defaults_disable_ws_deflate_and_enable_tcp_nodelay():
+    from bootstrap.server import _inject_default_ws_flags
+    from bootstrap.ws_protocol import enable_tcp_nodelay
+
+    assert _inject_default_ws_flags(["server", "app:app"]) == [
+        "server", "app:app", "--ws-per-message-deflate", "false",
+    ]
+    assert _inject_default_ws_flags(
+        ["server", "app:app", "--ws-per-message-deflate", "true"]
+    ) == ["server", "app:app", "--ws-per-message-deflate", "true"]
+    assert _inject_default_ws_flags(
+        ["server", "app:app", "--ws-per-message-deflate=true"]
+    ) == ["server", "app:app", "--ws-per-message-deflate=true"]
+
+    fake_sock = Mock()
+    fake_transport = Mock()
+    fake_transport.get_extra_info.return_value = fake_sock
+    enable_tcp_nodelay(fake_transport)
+    fake_sock.setsockopt.assert_called_once_with(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)

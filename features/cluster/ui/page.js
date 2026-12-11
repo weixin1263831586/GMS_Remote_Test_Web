@@ -1,5 +1,5 @@
 // Cluster page entry chunk; loaded by page.html in dependency order.
-document.addEventListener('click',event=>{
+window.GmsResources.listen(document, 'click', event=>{
  const button=event.target.closest('button[data-action]');if(!button)return;
  const action=button.dataset.action,workerId=button.dataset.workerId||'',jobId=button.dataset.jobId||'';
  if(action==='worker-config')openWorkerConfig(workerId);
@@ -24,13 +24,14 @@ document.querySelector('#workers')?.addEventListener('scroll',()=>{
  document.querySelectorAll('#workers .worker-meta-details[open]').forEach(details=>{details.open=false;});
 },{passive:true});
 document.querySelector('#job-status-filter')?.addEventListener('change',render);
-window.addEventListener('gms:embedded-workspace',event=>applyClusterWorkspace(event.detail?.context||{},event.detail?.type==='workspace-context-navigate').catch(e=>toast(e.message)));
+window.GmsResources.listen(window, 'gms:embedded-workspace', event=>applyClusterWorkspace(event.detail?.context||{},event.detail?.type==='workspace-context-navigate').catch(e=>toast(e.message)));
 window.showJob=showJob;window.cancelJob=cancelJob;window.deployArchive=deployArchive;window.restartWorkerVnc=restartWorkerVnc;window.redeployWorker=redeployWorker;window.openWorkerConfig=openWorkerConfig;window.saveWorkerConfig=saveWorkerConfig;window.deleteWorker=deleteWorker;window.updateDashGauges=updateDashGauges;window.updateDashTrend=updateDashTrend;window.renderDashPieDetail=renderDashPieDetail;window.renderDashboard=renderDashboard;document.querySelector('#refresh').onclick=()=>{if(document.querySelector('.dash-tab.active')?.dataset.dashTab==='dashboard')dashTrendLastFetch=0;refresh(true)};document.querySelector('#reload-library').onclick=loadLibrary;document.querySelector('#job-open-test').onclick=()=>selectedClusterJob&&window.GmsEmbeddedWorkspace?.navigate('test',{scope_mode:'cluster',worker_id:selectedClusterJob.assigned_worker_id,device_ids:(selectedClusterJob.leases||[]).map(x=>x.device_id),suite_key:selectedClusterJob.suite_key||'',cluster_job_id:selectedClusterJob.id,attempt_id:selectedClusterJob.current_attempt_id||''});document.querySelector('#job-open-report').onclick=()=>openClusterJobReport();document.querySelector('#job-open-ats').onclick=()=>selectedClusterJob&&window.GmsEmbeddedWorkspace?.navigate('automation',{scope_mode:'cluster',worker_id:selectedClusterJob.assigned_worker_id,device_ids:(selectedClusterJob.leases||[]).map(x=>x.device_id),suite_key:selectedClusterJob.suite_key||'',cluster_job_id:selectedClusterJob.id,attempt_id:selectedClusterJob.current_attempt_id||''});document.querySelector('#show-onboarding').onclick=()=>{const idEl=document.querySelector('#new-worker-id');if(idEl){idEl.readOnly=false;idEl.style.opacity='';idEl.value=''}document.querySelector('#onboarding').hidden=false;updateDeployCommand()};document.querySelector('#close-onboarding').onclick=()=>document.querySelector('#onboarding').hidden=true;['new-worker-id','new-worker-host','controller-url','suite-root'].forEach(id=>document.querySelector(`#${id}`).oninput=updateDeployCommand);document.querySelector('#controller-url').value=location.origin;document.querySelector('#copy-deploy').onclick=()=>navigator.clipboard.writeText(document.querySelector('#deploy-command').textContent).then(()=>toast('命令已复制'));document.querySelector('#auto-deploy').onclick=autoDeployWorker;document.querySelector('#close-config-modal')&&(document.querySelector('#close-config-modal').onclick=()=>{document.querySelector('#worker-config-modal').hidden=true});document.querySelector('#save-worker-config')&&(document.querySelector('#save-worker-config').onclick=saveWorkerConfig);document.querySelector('#close-job-detail')?.addEventListener('click',()=>{document.querySelector('#detail').hidden=true;});
 // Match the shell-wide reload policy: ordinary F5/Ctrl+R and toolbar refresh
 // preserve the active tab; Ctrl+Shift+R and interceptable Ctrl+F5 reset to
 // Dashboard. tab-boot.js selects the remembered pane before first paint.
 function selectClusterDashboardTab(tab,{persist=true}={}){
  const target=CLUSTER_DASHBOARD_TABS.has(tab)?tab:'dashboard';
+ window.GmsEmbeddedWorkspace?.activateView?.(target);
  document.querySelectorAll('.dash-tab').forEach(button=>{
   const active=button.dataset.dashTab===target;
   button.classList.toggle('active',active);
@@ -46,27 +47,15 @@ function selectClusterDashboardTab(tab,{persist=true}={}){
  const onboardingButton=document.getElementById('show-onboarding');
  if(onboardingButton)onboardingButton.hidden=!manage;
  if(persist){
-  try{window.gmsPrivateSessionStorage.setItem(CLUSTER_DASHBOARD_TAB_STORAGE_KEY,target)}catch(_error){}
+  try{window.GmsPageRefresh.tabs.write(CLUSTER_DASHBOARD_TAB_STORAGE_KEY,target)}catch(_error){}
   const url=new URL(window.location.href);
   if(target==='dashboard')url.searchParams.delete('tab');else url.searchParams.set('tab',target);
   window.history.replaceState({},'',url.toString());
  }
- if(target==='dashboard'){setTimeout(()=>{scheduleDashboardChartsResize();if(typeof updateDashTrend==='function')updateDashTrend(true)},50)}
+ if(target==='dashboard'){window.GmsEmbeddedWorkspace?.viewScope?.('dashboard')?.timeout(()=>{scheduleDashboardChartsResize();if(typeof updateDashTrend==='function')updateDashTrend(true)},50)}
  return target;
 }
 document.querySelectorAll('.dash-tab').forEach(button=>button.addEventListener('click',()=>selectClusterDashboardTab(button.dataset.dashTab)));
-// 页签获得焦点后，遵循 WAI-ARIA Tabs 键盘模式：左右循环，Home/End 跳至首尾。
-document.querySelector('.dash-tabs')?.addEventListener('keydown',event=>{
- const keys=['ArrowLeft','ArrowRight','Home','End'];
- if(!keys.includes(event.key))return;
- const tabs=Array.from(document.querySelectorAll('.dash-tab')).filter(button=>!button.disabled&&button.offsetParent!==null);
- const index=tabs.indexOf(document.activeElement);
- if(index===-1||!tabs.length)return;
- const nextIndex=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
- event.preventDefault();
- tabs[nextIndex].focus();
- selectClusterDashboardTab(tabs[nextIndex].dataset.dashTab);
-});
 // 滚轮落在 tab 栏时转发给激活 dash 面板：main 容器 overflow:hidden，
 // 页面滚动由面板自身承载。不转发时滚轮冒泡到 main 被吞，“滚不动”，
 // 与 Gerrit/Redmine 的滚动语义不一致。
@@ -83,20 +72,20 @@ let initialClusterDashboardTab=window.__clusterInitialTab||'';
 if(!CLUSTER_DASHBOARD_TABS.has(initialClusterDashboardTab)){
  initialClusterDashboardTab=new URLSearchParams(window.location.search).get('tab')||'';
  if(!CLUSTER_DASHBOARD_TABS.has(initialClusterDashboardTab)){
-  try{initialClusterDashboardTab=window.gmsPrivateSessionStorage.getItem(CLUSTER_DASHBOARD_TAB_STORAGE_KEY)||''}catch(_error){}
+  try{initialClusterDashboardTab=window.GmsPageRefresh.tabs.read(CLUSTER_DASHBOARD_TAB_STORAGE_KEY, 'dashboard')||''}catch(_error){}
  }
 }
-selectClusterDashboardTab(initialClusterDashboardTab,{persist:window.gmsForceFirstTab});
+selectClusterDashboardTab(initialClusterDashboardTab,{persist:false});
 // The active pane, underline and actions are now set together. Remove the
 // early CSS override only after that synchronous update.
 delete document.documentElement.dataset.clusterInitialTab;
 // 管理区的初始表格占位已在 HTML 中渲染，首轮请求期间不再
 // 注入固定定位、跨越整个 iframe 的星轨动画。
-window.addEventListener('resize',scheduleDashboardChartsResize,{passive:true});
-window.addEventListener('resize',positionOpenWorkerDetails,{passive:true});
+window.GmsResources.listen(window, 'resize', scheduleDashboardChartsResize, {passive:true});
+window.GmsResources.listen(window, 'resize', positionOpenWorkerDetails, {passive:true});
 if(typeof ResizeObserver!=='undefined'){
- dashResizeObserver=new ResizeObserver(scheduleDashboardChartsResize);
- const dashboard=document.querySelector('#dashboard');if(dashboard)dashResizeObserver.observe(dashboard);
+ const dashboard=document.querySelector('#dashboard');
+ dashResizeObserver=window.GmsResources.document.resizeObserver(scheduleDashboardChartsResize, dashboard);
 }
 // Reveal the iframe only after the initial Tab, actions and handlers are
 // configured. The data refresh below remains asynchronous, so even slow
@@ -111,7 +100,7 @@ function syncClusterAutoRefresh(event){
   return task;
  },{interval:10000,immediate:true});
 }
-window.addEventListener('gms:embedded-visibility',syncClusterAutoRefresh);
+window.GmsResources.listen(window, 'gms:embedded-visibility', syncClusterAutoRefresh);
 syncClusterAutoRefresh();
 
 

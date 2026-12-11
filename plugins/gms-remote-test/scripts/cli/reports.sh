@@ -298,3 +298,19 @@ gms-rt-reports-list() {
             printf "%-30s %-20s %-8s %-8s %-8s %-10s %s\n" "$client" "$type" "$pass" "$fail" "$total" "$rate" "$timestamp"
         done
 }
+
+# Submit the existing ReportDiagnosisRequest schema; do not run a second
+# diagnosis implementation or invent evidence on the client.
+gms-rt-reports-diagnose() {
+    [ "$#" -eq 1 ] && [ -f "$1" ] && [ -r "$1" ] || return "$GMS_RT_EXIT_USAGE"
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
+    local payload response rc
+    payload=$(jq -ce -s 'if length == 1 and (.[0] | type == "object" and (.test_name | type == "string" and length > 0)) then .[0] else error("expected one diagnosis input with test_name") end' -- "$1") || return "$GMS_RT_EXIT_USAGE"
+    response=$(api_call "/reports/diagnose" POST "$payload") || { rc=$?; printf '%s\n' "$response"; return "$rc"; }
+    printf '%s\n' "$response"
+    printf '%s\n' "$response" | jq -e '.success == true' >/dev/null || return "$GMS_RT_EXIT_OPERATION"
+}
+gms-rt-reports-diagnosis-show() {
+    [ "$#" -eq 1 ] && [ -n "$1" ] || return "$GMS_RT_EXIT_USAGE"
+    api_call "/reports/diagnosis/$(_urlencode "$1")"
+}

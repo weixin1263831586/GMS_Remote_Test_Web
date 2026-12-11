@@ -13,6 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Query, Request
 
+from foundation.cluster_port import resolve_worker_device, worker_devices, worker_record
 from foundation.responses import error_response
 from foundation.runtime_contracts import TestStartRequest
 
@@ -96,10 +97,10 @@ async def start_test(
         }
         foreign = []
         for item in req.devices:
-            if cluster.repository.resolve_worker_device(
-                requested_worker_id, item
-            ) is not None or cluster.repository.resolve_worker_device(
-                local_worker_id, item
+            if resolve_worker_device(
+                cluster, requested_worker_id, item
+            ) is not None or resolve_worker_device(
+                cluster, local_worker_id, item
             ) is not None:
                 continue
             separator = item.find(":")
@@ -122,7 +123,7 @@ async def start_test(
     req = req.model_copy(update={"worker_id": requested_worker_id})
     if requested_worker_id == local_worker_id:
         try:
-            worker = cluster.repository.get_worker(local_worker_id)
+            worker = worker_record(cluster, local_worker_id)
             selected_serials = {
                 (
                     item[len(local_worker_id) + 1 :]
@@ -133,7 +134,7 @@ async def start_test(
             }
             device_states = {
                 item["serial"]: item["state"]
-                for item in cluster.repository.list_devices(local_worker_id)
+                for item in worker_devices(cluster, local_worker_id)
             }
         except (RuntimeError, AttributeError):
             logger.exception("Failed to evaluate local Worker admission")
@@ -157,7 +158,7 @@ async def start_test(
                 "The local Worker Agent is offline; no test was started", 503
             )
 
-    return runtime.start_cluster_test(req, owner_id)
+    return runtime.start_cluster_test(req, owner_id, actor_id=identity.actor_id)
 
 
 @router.post("/api/test/stop")

@@ -21,6 +21,7 @@ from typing import Any
 
 from foundation.outbound import open_outbound, resolve_outbound_target
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 from foundation.transport_policy import ARTIFACT_TRANSFER
 
 from .config import WorkerConfig, _is_production
@@ -75,7 +76,7 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
                         'sha256': expected_sha256, 'cache_hit': True, 'message': f'cache hit: {filename}'}
         # uuid 后缀：并发下载同一文件名时互不覆盖对方的 .part 临时文件。
         temporary = target_root / f".{filename}.{uuid.uuid4().hex}.part"
-        max_bytes = int(os.getenv("GMS_WORKER_SUITE_DOWNLOAD_MAX_BYTES", str(80 * 1024 ** 3)))
+        max_bytes = int(env_get("GMS_WORKER_SUITE_DOWNLOAD_MAX_BYTES", str(80 * 1024 ** 3)))
         downloaded = 0
         checksum = hashlib.sha256()
         last_reported = 0
@@ -122,7 +123,7 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
             elif is_controller_callback:
                 controller_authorization = f"Bearer {config.token}"
             allowed_hosts = {
-                host.strip() for host in os.getenv("GMS_WORKER_DOWNLOAD_ALLOWED_HOSTS", "").split(",")
+                host.strip() for host in env_get("GMS_WORKER_DOWNLOAD_ALLOWED_HOSTS", "").split(",")
                 if host.strip()
             }
             if is_controller_callback:
@@ -179,10 +180,10 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
         destination = (root / folder).resolve()
         if not destination.is_relative_to(root) or destination.exists():
             raise ValueError("extraction destination already exists or is invalid")
-        max_members = int(os.getenv(
+        max_members = int(env_get(
             "GMS_WORKER_SUITE_EXTRACT_MAX_MEMBERS", "200000"
         ))
-        max_bytes = int(os.getenv(
+        max_bytes = int(env_get(
             "GMS_WORKER_SUITE_EXTRACT_MAX_BYTES", str(200 * 1024 ** 3)
         ))
         temporary = root / f".{folder}.extract-{uuid.uuid4().hex}"
@@ -280,7 +281,7 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
         target = (suite_root / relative).resolve()
         if not target.is_relative_to(suite_root) or not target.is_file():
             raise ValueError("invalid suite file")
-        max_bytes = int(os.getenv("GMS_WORKER_SUITE_READ_MAX_BYTES", str(32 * 1024 ** 2)))
+        max_bytes = int(env_get("GMS_WORKER_SUITE_READ_MAX_BYTES", str(32 * 1024 ** 2)))
         if target.stat().st_size > max_bytes:
             raise ValueError("suite file exceeds inline transfer limit")
         return {"filename": target.name, "content_type": mimetypes.guess_type(target.name)[0]
@@ -404,10 +405,10 @@ def import_suite_report(
     if destination.exists():
         raise ValueError(f"target report already exists: {report_name}")
 
-    max_files = max(1, int(os.getenv("GMS_WORKER_REPORT_COPY_MAX_FILES", "200000")))
+    max_files = max(1, int(env_get("GMS_WORKER_REPORT_COPY_MAX_FILES", "200000")))
     max_bytes = max(
         1,
-        int(os.getenv("GMS_WORKER_REPORT_COPY_MAX_BYTES", str(20 * 1024 ** 3))),
+        int(env_get("GMS_WORKER_REPORT_COPY_MAX_BYTES", str(20 * 1024 ** 3))),
     )
     staging = results_dir / f".gms-report-copy-{uuid.uuid4().hex}"
     staging.mkdir(mode=0o700)

@@ -5,6 +5,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from starlette.requests import Request
@@ -169,7 +170,7 @@ class LocalSuiteApiTests(unittest.IsolatedAsyncioTestCase):
                 runtime_instance.normalize_apk_filename,
                 runtime_instance.safe_join,
                 runtime_instance.create_apk_task,
-                suites_api.principal_owner_id,
+                suites_api.require_identity_context,
             )
             runtime_instance.config_manager = manager
             runtime_instance.ssh_manager = FailingSshManager()
@@ -177,11 +178,16 @@ class LocalSuiteApiTests(unittest.IsolatedAsyncioTestCase):
             runtime_instance.apk_max_file_size = 1024 * 1024
             runtime_instance.normalize_apk_filename = os.path.basename
             runtime_instance.safe_join = lambda base, name: os.path.join(base, name)
-            runtime_instance.create_apk_task = lambda *args: captured.setdefault("args", args)
+            def capture_task(*args, **kwargs):
+                captured.update(args=args, kwargs=kwargs)
+
+            runtime_instance.create_apk_task = capture_task
             # ADR 0010: the task must be owned by the resource owner account,
             # never the acting agent principal id, or the follow-up
             # /api/apk/analyze lookup (owner-filtered) returns 404.
-            suites_api.principal_owner_id = lambda _request: "acct-local"
+            suites_api.require_identity_context = lambda _request: SimpleNamespace(
+                owner_id="acct-local", actor_id="agent-local",
+            )
             try:
                 response = await suites_api.create_suite_apk_analysis_task(
                     SuiteApkAnalyzeRequest(
@@ -198,13 +204,14 @@ class LocalSuiteApiTests(unittest.IsolatedAsyncioTestCase):
                     runtime_instance.normalize_apk_filename,
                     runtime_instance.safe_join,
                     runtime_instance.create_apk_task,
-                    suites_api.principal_owner_id,
+                    suites_api.require_identity_context,
                 ) = old_values
 
             payload = json.loads(response.body)
             self.assertTrue(payload["success"], payload)
             self.assertEqual(Path(captured["args"][1]).read_bytes(), b"apk-content")
             self.assertEqual(captured["args"][3], "acct-local")
+            self.assertEqual(captured["kwargs"]["actor_id"], "agent-local")
 
     async def test_list_results_runs_controller_tradefed_without_ssh(self):
         with TemporaryDirectory() as tmp:

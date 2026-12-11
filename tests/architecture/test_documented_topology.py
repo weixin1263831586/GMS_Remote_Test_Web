@@ -114,8 +114,11 @@ def test_architecture_page_script_is_external_for_strict_csp():
     shared = (ROOT / 'web/static/js/embedded-workspace.js').read_text(encoding='utf-8')
     assert '/static/js/embedded-workspace.js' in content
     assert content.index('/static/js/embedded-workspace.js') < content.index('/static/js/pages/architecture-view.js')
-    for token in ('ArrowLeft', 'ArrowRight', 'aria-selected', 'gmsPrivateSessionStorage'):
+    for token in ('ArrowLeft', 'ArrowRight', 'GmsPageRefresh.tabs.selectMarkup', 'GmsPageRefresh.tabs.write'):
         assert token in script
+    session = (ROOT / 'web/static/js/browser-session.js').read_text(encoding='utf-8')
+    assert "tab.setAttribute('aria-selected'" in session
+    assert 'gmsWritePrivateStorage' in session
     for token in ('ArrowUp', 'ArrowDown', 'embedded-focus-active-tab', 'embedded-sidebar-arrow'):
         assert token in shared
         assert token not in script
@@ -284,7 +287,7 @@ def test_eight_views_use_one_visual_scene_without_duplicate_expanders():
     assert 'architecture-scene-data.js' in page
     assert 'architecture-scenes.js' in page
     assert page.count('data-arch-pane=') == len(ARCHITECTURE_VIEWS)
-    assert page.count('arch-v2-flow-bottom') == len(ARCHITECTURE_VIEWS) - 1
+    assert page.count('arch-v2-flow-bottom') == len(ARCHITECTURE_VIEWS)
     assert '<details' not in page and '{{' not in page
     for view in ARCHITECTURE_VIEWS:
         assert (f"'{view}':" in data or f'{view}:' in data), view
@@ -294,7 +297,20 @@ def test_eight_views_use_one_visual_scene_without_duplicate_expanders():
     assert '逻辑架构示意 · 不代表实时健康状态' not in page
     assert 'function fitScenes()' in renderer
     assert "canvas.style.zoom" in renderer
-    assert 'arch-scene-controller-emblem' in renderer
+    assert 'function contentBounds(canvas)' in renderer
+    assert 'shape.getBBox()' in renderer
+    assert 'graph.w||1120' in renderer
+    assert 'scaleX(' not in renderer
+    assert 'min-height:535px' not in css
+    assert "getPropertyValue('--scene-content-inset')" in renderer
+    assert '--scene-content-inset:32px' in css
+    assert '--scene-content-inset:24px' in css
+    assert '--scene-content-inset:16px' in css
+    assert 'flex:none;margin:auto' in css
+    assert 'arch-scene-controller-emblem' not in renderer + css
+    assert 'arch-v2-bottom--platform' not in page + renderer + css
+    assert 'arch-scene-platform-bottom' not in page + renderer + css
+    assert "if(id==='platform')" not in renderer
     assert 'graph.nodes.some(node=>intersects(' in renderer
     assert 'labelBounds.some(other=>intersects(' in renderer
     assert '.workspace-tab{' not in css and '.workspace-tabs{' not in css
@@ -365,9 +381,9 @@ def test_scene_edges_leave_minimum_arrow_clearance():
 
 def test_report_receives_centered_direct_arrow_from_worker_results():
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
-    assert "['logs','Worker 原生结果','results / logs','chart','channel',839,340,237,165" in data
-    assert "['report','报告浏览 / 登记','按需汇总与分析','book','control',839,564,237,104" in data
-    assert "['M958 505 V564','report','结果索引'" in data
+    assert "['logs','Worker 原生结果','results / logs','chart','channel',1158,340,327,165" in data
+    assert "['report','报告浏览 / 登记','按需汇总与分析','book','control',1158,564,327,104" in data
+    assert "['M1322 505 V564','report','结果索引'" in data
 
 
 def test_diagnostic_topology_preserves_knowledge_and_execution_boundaries():

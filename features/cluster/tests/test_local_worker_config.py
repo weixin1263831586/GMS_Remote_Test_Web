@@ -7,9 +7,9 @@ import stat
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
 
 from features.cluster import api
+from foundation.error_model import ApiError
 
 
 def test_update_config_reports_the_real_restart_result_and_writes_atomically(tmp_path):
@@ -51,7 +51,7 @@ def test_update_config_rejects_invalid_values_without_writing(tmp_path):
     with (
         patch.dict("os.environ", {"GMS_WORKER_CONFIG": str(config_path)}),
         patch("foundation.processes.run_local_command") as run,
-        pytest.raises(HTTPException) as error,
+        pytest.raises(ApiError) as error,
     ):
         api._update_local_worker_config({"max_jobs": "many"})
     assert error.value.status_code == 400

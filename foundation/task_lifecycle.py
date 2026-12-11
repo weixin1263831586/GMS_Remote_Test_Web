@@ -31,6 +31,7 @@ __all__ = [
     "TaskKindContract",
     "TaskPhase",
     "TaskResourceScope",
+    "TaskScope",
     "advance_progress",
     "can_cancel",
     "can_resume",
@@ -63,6 +64,16 @@ class TaskPhase(str, Enum):
     UNKNOWN = "unknown"
 
 
+class TaskScope(str, Enum):
+    """Who a task of one kind belongs to."""
+
+    # One account owns the task: it is addressed and queried by that owner.
+    ACCOUNT = "account"
+    # The deployment owns the task (scheduled external-source scans); there is
+    # no single account it could be attributed to.
+    SYSTEM = "system"
+
+
 @dataclass(frozen=True)
 class TaskKindContract:
     """Lifecycle of one task kind, declared by the feature that owns it.
@@ -70,9 +81,17 @@ class TaskKindContract:
     ``transitions`` is the forward table; ``global_targets`` lists statuses any
     non-terminal status may move to (a run can fail or be cancelled from any
     stage) without the table repeating one row per status.
+
+    ``scope`` states who a task of this kind belongs to, and every contract must
+    declare it: an account-scoped task is addressed by ``(owner, actor)`` and its
+    idempotency key includes the owner, while a deployment-scoped task (a
+    scheduled scan of external sources) has no single account to attribute it
+    to. Leaving that undecided is what let some kinds silently register
+    owner-less records that only the registering process could interpret.
     """
 
     kind: str
+    scope: TaskScope
     transitions: Mapping[str, Collection[str]]
     phases: Mapping[str, TaskPhase]
     terminal: frozenset[str]
@@ -81,11 +100,18 @@ class TaskKindContract:
     progress_field: str | None = None
     global_targets: frozenset[str] = frozenset()
     idempotent_updates: bool = False
-    owner_required: bool = False
+    startup_recovery: bool = False
+
+    @property
+    def owner_required(self) -> bool:
+        """Whether a task of this kind must name the account that owns it."""
+        return self.scope is TaskScope.ACCOUNT
 
     def __post_init__(self) -> None:
         if not self.kind:
             raise ValueError("task kind must be named")
+        if not isinstance(self.scope, TaskScope):
+            raise ValueError(f"{self.kind}: scope must be a TaskScope, got {self.scope!r}")
         statuses = set(self.transitions)
         for targets in self.transitions.values():
             statuses.update(targets)
@@ -115,12 +141,10 @@ class TaskKindContract:
         return self.phases.get(status, TaskPhase.UNKNOWN)
 
     def allows(self, current: str, target: str) -> bool:
-        if current not in self.phases:
+        if current not in self.phases or current in self.terminal:
             return False
         if current == target and self.idempotent_updates:
             return True
-        if current in self.terminal:
-            return False
         return target in self.transitions.get(current, ()) or target in self.global_targets
 
 
@@ -136,6 +160,11 @@ def register_task_kind(contract: TaskKindContract) -> TaskKindContract:
     return contract
 
 
+def unregister_task_kind(kind: str) -> None:
+    """Remove a synthetic test contract from the process registry."""
+    _CONTRACTS.pop(kind, None)
+
+
 def task_kind(kind: str) -> TaskKindContract:
     try:
         return _CONTRACTS[kind]
@@ -145,6 +174,15 @@ def task_kind(kind: str) -> TaskKindContract:
 
 def registered_task_kinds() -> tuple[str, ...]:
     return tuple(sorted(_CONTRACTS))
+
+
+def startup_recovery_kinds() -> tuple[str, ...]:
+    """Kinds whose owner asks bootstrap to close tasks orphaned by a restart.
+
+    Recovery is declared by the contract, not by a list in the composition
+    root: a new recoverable kind participates as soon as it registers.
+    """
+    return tuple(sorted(kind for kind, contract in _CONTRACTS.items() if contract.startup_recovery))
 
 
 def common_phase(kind: str, status: str) -> TaskPhase:

@@ -45,11 +45,8 @@
       return '<span class="arch-scene-chip" title="'+esc(full)+'" aria-label="'+esc(full)+'">'
         +icon(chipIcon(display))+'<span>'+esc(display)+'</span></span>';
     }).join('');
-    const centerpiece=(id==='controller'||id==='control')
-      ?'<span class="arch-scene-controller-emblem" aria-hidden="true"><i></i><i></i><i></i></span>':'';
     return '<article class="arch-scene-node arch-scene-node--'+esc(tone)+'" data-scene-node="'+esc(id)
       +'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px">'
-      +centerpiece
       +'<header><span class="arch-scene-node-icon">'+icon(symbol)+'</span><span class="arch-scene-title"><strong>'
       +esc(title)+'</strong><small>'+esc(sub)+'</small></span></header>'
       +'<div class="arch-scene-chips">'+chips+'</div></article>';
@@ -105,6 +102,7 @@
     return d;
   }
   function makeEdges(id,graph) {
+    const widthLimit=graph.w||1120;
     const defs=['data','command','report','both'].map(function(type){
       return '<marker id="arch-scene-'+id+'-'+type+'" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7.2" refY="4" orient="auto-start-reverse">'
         +'<path class="arch-scene-marker--'+type+'" d="M0 0 L8 4 L0 8 Z"/></marker>';
@@ -117,43 +115,14 @@
         +'"'+arrows+' marker-end="url(#arch-scene-'+id+'-'+type+')">'
         +(edge[2]?'<title>'+esc(edge[2])+'</title>':'')+'</path>';
     }).join('');
-    const labelBounds=[];
-    const labels=graph.edges.filter(function(edge){return edge[2] && edge.length >= 5;}).map(function(edge){
-      const width=Math.min(190,Math.max(46,Array.from(String(edge[2])).reduce(function(px,c){
-        return px + (c.codePointAt(0)>127?12:7);
-      },14)));
-      // Keep every edge label visible, relocating it only when its authored
-      // anchor intersects a node or an earlier label.
-      const anchorX=edge[3],anchorY=edge[4];
-      const offsets=[[0,0]];
-      for(let radius=8;radius<=240;radius+=8){
-        for(let dx=-radius;dx<=radius;dx+=8){
-          const dy=radius-Math.abs(dx);
-          offsets.push([dx,dy]);
-          if(dy)offsets.push([dx,-dy]);
-        }
-      }
-      const position=offsets.map(([dx,dy])=>({
-        cx:anchorX+dx,cy:anchorY+dy,
-        left:anchorX+dx-width/2,right:anchorX+dx+width/2,
-        top:anchorY+dy-15,bottom:anchorY+dy+6
-      })).find(box=>{
-        if(box.left<4||box.right>1116||box.top<4||box.bottom>graph.h-4)return false;
-        const intersects=(other,padding)=>box.left<other.right+padding
-          &&box.right>other.left-padding&&box.top<other.bottom+padding
-          &&box.bottom>other.top-padding;
-        return !graph.nodes.some(node=>intersects({
-          left:node[5],right:node[5]+node[7],top:node[6],bottom:node[6]+node[8]
-        },2))&&!labelBounds.some(other=>intersects(other,4));
-      });
-      if(!position)return '';
-      labelBounds.push(position);
-      return '<rect class="arch-scene-edge-pill arch-scene-edge-pill--'+edge[1]
-        +'" x="'+position.left.toFixed(1)+'" y="'+position.top+'" width="'+width+'" height="21" rx="10.5"/>'
-        +'<text class="arch-scene-edge-label" x="'+position.cx+'" y="'+position.cy+'">'+esc(edge[2])+'</text>';
+    const labels=graph.edges.map(function(edge,index){
+      if(!edge[2] || edge.length<5)return '';
+      return '<g data-scene-edge-label="'+index+'">'
+        +'<rect class="arch-scene-edge-pill arch-scene-edge-pill--'+edge[1]+'"/>'
+        +'<text class="arch-scene-edge-label">'+esc(edge[2])+'</text></g>';
     }).join('');
-    return '<svg class="arch-scene-wires" xmlns="http://www.w3.org/2000/svg" width="1120" height="'+graph.h
-      +'" viewBox="0 0 1120 '+graph.h+'" aria-hidden="true" focusable="false"><defs>'
+    return '<svg class="arch-scene-wires" xmlns="http://www.w3.org/2000/svg" width="'+widthLimit+'" height="'+graph.h
+      +'" viewBox="0 0 '+widthLimit+' '+graph.h+'" aria-hidden="true" focusable="false"><defs>'
       +defs+'</defs>'+paths+labels+'</svg>';
   }
   function makeScene(id,graph) {
@@ -165,7 +134,7 @@
     const boundary=graph.boundary.map(function(item){return '<li>'+esc(item)+'</li>';}).join('');
     return '<div class="arch-scene-layout" data-scene-view="'+id+'">'
       +'<div class="arch-scene-scroll" role="region" aria-label="'+esc(id)+' 拓扑，可横向滚动查看全部节点" tabindex="0">'
-      +'<div class="arch-scene-canvas arch-scene-canvas--'+id+'" style="height:'+graph.h+'px">'
+      +'<div class="arch-scene-canvas arch-scene-canvas--'+id+'" style="width:'+(graph.w||1120)+'px;height:'+graph.h+'px">'
       +makeEdges(id,graph)+nodes+'</div></div>'
       +'<aside class="arch-scene-sidebar" aria-label="图例及关键边界">'
       +'<section class="arch-scene-sidecard"><h3>'+icon('layout')+' 图例说明</h3><ul class="arch-scene-legend">'
@@ -192,75 +161,186 @@
       const pane=document.querySelector('[data-arch-pane="'+id+'"]');
       if(!pane || pane.dataset.archSceneReady==='true')return;
       const panel=pane.querySelector('.arch-v2-panel');
-      const old=panel && panel.querySelector(id==='platform'?'.arch-v2-platform-layout':'.arch-v2-svg-frame');
+      const old=panel && panel.querySelector('.arch-v2-svg-frame');
       if(!old)return;
       const root=document.createElement('div');
       root.innerHTML=makeScene(id,data[id]);
       const sceneEl=root.firstElementChild;
-      if(id==='platform'){
-        old.replaceWith(sceneEl);
-        pane.querySelector('.arch-v2-bottom--platform')?.classList.add('arch-scene-platform-bottom');
-      }else{
-        // Canonical Mermaid sources remain documented in docs/architecture/.
-        // Do not duplicate the same diagram or its responsibilities in the UI.
-        old.replaceWith(sceneEl);
-        const bottom=pane.querySelector('.arch-v2-flow-bottom');
-        if(bottom) bottom.innerHTML=makeCards(data[id]);
-
-      }
+      old.replaceWith(sceneEl);
+      const bottom=pane.querySelector('.arch-v2-flow-bottom');
+      if(bottom) bottom.innerHTML=makeCards(data[id]);
       panel.classList.add('arch-scene-panel');
       pane.dataset.archSceneReady='true';
     });
   }
-  // Fit the complete diagram and its summary cards into the visible architecture
-  // viewport on desktop. Keep ordinary internal horizontal scrolling when the
-  // viewport is too narrow; never clip a node simply to eliminate page scrolling.
-  function fitScenes() {
-    Object.keys(data).forEach(function(id) {
-      const pane=document.querySelector('[data-arch-pane="'+id+'"]');
-      if(!pane || pane.hidden || pane.dataset.archSceneReady!=='true')return;
-      const canvas=pane.querySelector('.arch-scene-canvas');
-      const bottom=pane.querySelector('.arch-v2-bottom');
-      if(!canvas)return;
-      canvas.style.transform='none';
-      canvas.style.zoom='1';
-      const top=pane.getBoundingClientRect().top;
-      const available=window.innerHeight-top-9;
-      const bottomHeight=bottom?bottom.getBoundingClientRect().height:0;
-      const reserved=bottomHeight+(bottom?9:0)+19;
-      const naturalHeight=Number(data[id].h)||canvas.offsetHeight;
-      const scroll=pane.querySelector('.arch-scene-scroll');
-      const room=scroll ? scroll.clientWidth-16 : 0;
-      const naturalWidth=canvas.offsetWidth;
-      const minScale=0.58;
-      // Fit both dimensions where the available width permits readable text.
-      // On narrower screens keep the minimum readable scale and internal scroll.
-      const widthScale=room>0 ? room/naturalWidth : 1;
-      const scale=Math.max(minScale,Math.min(1,(available-reserved)/naturalHeight,widthScale));
-      // CSS zoom changes layout measurements (unlike transform:scale), so
-      // the horizontal scrollbar, side cards and lower tables remain aligned.
-      canvas.style.zoom=String(Math.round(scale*1000)/1000);
-      // Use some of the spare widescreen width without increasing the
-      // vertical footprint.  The cap keeps icons/text from becoming distorted
-      // and the container retains its native horizontal scroll on small screens.
-      const stretch=Math.max(1,Math.min(1.17,room/(naturalWidth*scale)));
-      canvas.style.transformOrigin='center top';
-      canvas.style.transform='scaleX('+stretch.toFixed(3)+')';
+  // Anchor pills to their own route rather than searching an arbitrary area
+  // around a hard-coded label coordinate. Use the real SVG text metrics so
+  // Chinese and English receive the same padding at the final visual scale.
+  function positionEdgeLabels(canvas,graph,scale,textScale,bounds) {
+    const occupied=[];
+    const gap=6/scale;
+    const nodes=graph.nodes.map(n=>({left:n[5],right:n[5]+n[7],top:n[6],bottom:n[6]+n[8]}));
+    const intersects=(a,b,p)=>a.left<b.right+p&&a.right>b.left-p&&a.top<b.bottom+p&&a.bottom>b.top-p;
+    const routes=graph.edges.map(edge=>orthogonalPoints(edge[0]));
+    const segments=routes.map(points=>points.slice(1).map((b,i)=>[points[i],b]));
+    const lines=segments.map(parts=>parts.map(([a,b])=>({
+      left:Math.min(a[0],b[0]),right:Math.max(a[0],b[0]),
+      top:Math.min(a[1],b[1]),bottom:Math.max(a[1],b[1])
+    })));
+    const distance=(x,y,a,b)=>{
+      const dx=b[0]-a[0],dy=b[1]-a[1];
+      const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));
+      return Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy);
+    };
+    canvas.querySelectorAll('[data-scene-edge-label]').forEach(group=>{
+      const index=Number(group.dataset.sceneEdgeLabel),edge=graph.edges[index];
+      const hint=edge[5]||{};
+      const label=group.querySelector('text'),pill=group.querySelector('rect');
+      label.setAttribute('x',0);label.setAttribute('y',0);
+      const metrics=label.getBBox();
+      const width=Math.ceil(Math.max(metrics.width,label.getComputedTextLength())+14*textScale/scale);
+      const height=Math.ceil(Math.max(metrics.height+6*textScale/scale,20*textScale/scale));
+      const candidates=[];
+      function add(cx,cy,penalty=0) {
+        const box={cx,cy,left:cx-width/2,right:cx+width/2,top:cy-height/2,bottom:cy+height/2};
+        if(box.left<bounds.left||box.right>bounds.left+bounds.width||
+           box.top<bounds.top||box.bottom>bounds.top+bounds.height)return;
+        if(nodes.some(n=>intersects(box,n,2))||occupied.some(n=>intersects(box,n,3)))return;
+        const own=lines[index].some(line=>intersects(box,line,2/scale));
+        const foreign=lines.some((parts,i)=>i!==index&&parts.some(line=>intersects(box,line,2/scale)));
+        const near=Math.min(...segments[index].map(([a,b])=>distance(cx,cy,a,b)));
+        const score=near+Math.hypot(cx-edge[3],cy-edge[4])*.35+penalty;
+        // Compare collision classes before scores: never choose a pill on
+        // the wire merely because its center is closer to the authored anchor.
+        candidates.push({...box,collision:(foreign?2:0)+(own?1:0),score});
+      }
+      segments[index].forEach(([a,b],segment)=>{
+        const horizontal=a[1]===b[1];
+        const lo=Math.min(a[horizontal?0:1],b[horizontal?0:1]);
+        const hi=Math.max(a[horizontal?0:1],b[horizontal?0:1]);
+        const mid=(lo+hi)/2;
+        const preferred=hint.segment===segment;
+        const segmentPenalty=hint.segment!=null&&!preferred?160:0;
+        const projection=Math.max(lo,Math.min(hi,edge[horizontal?3:4]));
+        // A label must prefer the middle of the straight span, away from
+        // rounded elbows and arrowheads. Short spans still get a midpoint.
+        const half=horizontal?width/2:height/2;
+        const safe=Math.min((hi-lo)/2,half+Math.min(20,(hi-lo)/3));
+        const clamp=v=>Math.max(lo+safe,Math.min(hi-safe,v));
+        const along=[mid,clamp(projection),clamp(lo+(hi-lo)*.25),clamp(lo+(hi-lo)*.75)];
+        along.forEach(v=>{
+          const centerPenalty=Math.abs(v-mid)*(preferred?3:.7);
+          const place=(side,cx,cy)=>add(cx,cy,segmentPenalty+centerPenalty+
+            (hint.side&&hint.side!==side?60:0));
+          if(horizontal){
+            place('above',v,a[1]-height/2-gap);
+            place('below',v,a[1]+height/2+gap);
+          }else{
+            place('left',a[0]-width/2-gap,v);
+            place('right',a[0]+width/2+gap,v);
+          }
+          // Only a compact gap with no clear adjacent placement may use
+          // an inline pill. The collision class makes this a last resort.
+          if(v>lo+8&&v<hi-8)add(horizontal?v:a[0],horizontal?a[1]:v,segmentPenalty+80);
+        });
+      });
+      // Search near the authored anchor only if straight-span placements
+      // cannot avoid the wires. Keep all valid candidates for comparison.
+      if(!candidates.some(c=>c.collision===0)){
+        for(let radius=0;radius<=80;radius+=4){
+          for(let dx=-radius;dx<=radius;dx+=4){
+            const dy=radius-Math.abs(dx);
+            add(edge[3]+dx,edge[4]+dy,120);
+            if(dy)add(edge[3]+dx,edge[4]-dy,120);
+          }
+          if(candidates.some(c=>c.collision===0))break;
+        }
+      }
+      candidates.sort((a,b)=>a.collision-b.collision||a.score-b.score);
+      const position=candidates[0]||{cx:edge[3],cy:edge[4],left:edge[3]-width/2,top:edge[4]-height/2,
+        right:edge[3]+width/2,bottom:edge[4]+height/2};
+      occupied.push(position);
+      pill.setAttribute('x',position.left);pill.setAttribute('y',position.top);
+      pill.setAttribute('width',width);pill.setAttribute('height',height);
+      pill.setAttribute('rx',height/2);
+      label.setAttribute('x',position.cx);
+      label.setAttribute('y',position.cy-metrics.y-metrics.height/2);
     });
+  }
+  // Fit actual content rather than the authoring canvas, retaining one scale
+  // for text, nodes and routes. The authored coordinates remain unchanged.
+  function contentBounds(canvas,includeLabels=true) {
+    const nodes=[...canvas.querySelectorAll('.arch-scene-node')];
+    const boxes=nodes.map(node=>({
+      x:node.offsetLeft,y:node.offsetTop,width:node.offsetWidth,height:node.offsetHeight
+    }));
+    canvas.querySelectorAll(includeLabels
+      ?'.arch-scene-path,.arch-scene-edge-pill,.arch-scene-edge-label':'.arch-scene-path')
+      .forEach(shape=>boxes.push(shape.getBBox()));
+    const left=Math.min(...boxes.map(box=>box.x));
+    const top=Math.min(...boxes.map(box=>box.y));
+    return {nodes,left,top,
+      width:Math.max(...boxes.map(box=>box.x+box.width))-left,
+      height:Math.max(...boxes.map(box=>box.y+box.height))-top};
+  }
+  function fitScenes() {
+    const pane=document.querySelector('[data-arch-pane]:not([hidden])');
+    if(!pane || pane.dataset.archSceneReady!=='true')return;
+    const canvas=pane.querySelector('.arch-scene-canvas');
+    const scroll=pane.querySelector('.arch-scene-scroll');
+    const layout=pane.querySelector('.arch-scene-layout');
+    const panel=pane.querySelector('.arch-scene-panel');
+    const bottom=pane.querySelector('.arch-v2-bottom');
+    const wires=canvas.querySelector('.arch-scene-wires');
+    canvas.style.zoom='1';
+    const geometry=contentBounds(canvas,false);
+    const pad=parseFloat(getComputedStyle(scroll).getPropertyValue('--scene-content-inset'));
+    const widthScale=(scroll.clientWidth-2*pad)/geometry.width;
+    const mainStyle=getComputedStyle(pane.parentElement);
+    const bottomStyle=getComputedStyle(bottom);
+    const layoutStyle=getComputedStyle(layout);
+    const panelStyle=getComputedStyle(panel);
+    const heightRoom=window.innerHeight-pane.getBoundingClientRect().top
+      -parseFloat(mainStyle.paddingBottom)-bottom.getBoundingClientRect().height
+      -parseFloat(bottomStyle.marginTop)-parseFloat(layoutStyle.paddingTop)
+      -parseFloat(layoutStyle.paddingBottom)-parseFloat(panelStyle.borderTopWidth)
+      -parseFloat(panelStyle.borderBottomWidth)-2-2*pad;
+    // Stacked legends on narrow screens keep natural vertical scrolling.
+    // A readable minimum scale preserves access via the diagram's own scrollbar.
+    const sideBySide=getComputedStyle(layout).gridTemplateColumns.split(' ').length>1;
+    const scale=Math.max(0.58,Math.min(widthScale,sideBySide?heightRoom/geometry.height:Infinity));
+    // Same visible typography for all eight scenes at the same viewport.
+    // Only the graph geometry is fitted independently; compact viewports
+    // share one responsive text factor instead of per-scene font sizes.
+    const textScale=innerWidth<=760?.75:innerWidth<=1190||innerHeight<780?.85:1;
+    canvas.style.setProperty('--scene-text-ratio',String(textScale/scale));
+    positionEdgeLabels(canvas,data[pane.dataset.archPane],scale,textScale,geometry);
+    const bounds=contentBounds(canvas);
+    const inset=pad/scale;
+    const x=bounds.left-inset,y=bounds.top-inset;
+    const width=bounds.width+2*inset,height=bounds.height+2*inset;
+    canvas.style.width=width+'px';
+    canvas.style.height=height+'px';
+    canvas.style.setProperty('--scene-shift-x',-x+'px');
+    canvas.style.setProperty('--scene-shift-y',-y+'px');
+    wires.setAttribute('width',width);
+    wires.setAttribute('height',height);
+    wires.setAttribute('viewBox',[x,y,width,height].join(' '));
+    canvas.style.zoom=String(scale);
   }
   function mounted() {
     mount();
     requestAnimationFrame(fitScenes);
+    document.fonts.ready.then(()=>requestAnimationFrame(fitScenes));
     // Tab selection is controlled exclusively by the shared workspace-tabs
     // implementation, not by this viewport-fitting layer.
     document.querySelectorAll('[data-arch-pane]').forEach(function(pane){
-      const observer=new MutationObserver(function(){
+      window.GmsResources.document.mutationObserver(function(){
         if(!pane.hidden)requestAnimationFrame(fitScenes);
-      });
-      observer.observe(pane,{attributes:true,attributeFilter:['hidden']});
+      }, pane, {attributes:true,attributeFilter:['hidden']});
     });
-    window.addEventListener('resize',fitScenes);
+    window.GmsResources.listen(window, 'resize', fitScenes);
   }
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mounted,{once:true});
+  if(document.readyState==='loading')window.GmsResources.listen(document, 'DOMContentLoaded', mounted, {once:true});
   else mounted();
 })();

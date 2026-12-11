@@ -9,6 +9,7 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from foundation.error_model import ApiError
+from foundation.responses import error_response
 from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
 from foundation.websocket_registry import notification_targets, send_notification
@@ -27,12 +28,14 @@ logger = logging.getLogger(__name__)
 
 # Shared review-page login shell used by deployment/debug approval routes;
 # request data stays behind authenticated APIs.
-LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
-<script src="/static/js/utils.js?v=21d0f4ebab7a" defer></script>
+LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
+<script src="/static/js/utils.js?v=c899c8346ef7" defer></script>
 <script src="/static/js/modal-lifecycle.js" defer></script>
 <script src="/static/js/modal.js" defer></script>
+<script src="/static/js/embedded-ui/detail-list.js?v=63330f9cd5ec" defer></script>
 <script src="/static/js/pages/device-review-login.js" defer></script>'''
 
 LOGIN_PANEL = '''<div id="review-login-modal" class="modal" aria-hidden="true" aria-labelledby="review-login-title">
@@ -46,8 +49,8 @@ LOGIN_PANEL = '''<div id="review-login-modal" class="modal" aria-hidden="true" a
 <input id="review-login-password" name="password" type="password" autocomplete="current-password" required>
 <p id="review-login-error" role="alert"></p>
 </form><div class="modal-actions tech-dialog-actions">
-<button id="review-login-cancel" type="button">暂不登录</button>
-<button id="review-login-submit" class="btn-primary" form="review-login-form" type="submit">登录并返回审批</button>
+<button id="review-login-cancel" type="button" data-busy-size="plain">暂不登录</button>
+<button id="review-login-submit" class="btn-primary" form="review-login-form" type="submit" data-busy-size="long">登录并返回审批</button>
 </div></section></div>'''
 
 
@@ -95,8 +98,11 @@ def device_mutation_guard(
                 single = getattr(model, "device_id", None)
                 if single:
                     devices = [single]
+            devices = [str(item).strip() for item in devices if str(item or "").strip()]
+            # No resolved device means there is nothing to fence. Running the
+            # handler here used to skip the claim entirely.
             if not devices:
-                return await function(*args, **kwargs)
+                return error_response("No valid device serials", status_code=400)
             source_id, records, conflict = acquire_device_operation_claim(
                 request,
                 devices,
@@ -104,6 +110,8 @@ def device_mutation_guard(
             )
             if conflict:
                 return conflict
+            if not records:
+                return error_response("No valid device serials", status_code=400)
             try:
                 response = await function(*args, **kwargs)
                 audit_device_operation(
@@ -113,6 +121,10 @@ def device_mutation_guard(
                     getattr(response, "status_code", 200),
                 )
                 return response
+            except asyncio.CancelledError:
+                # Cancellation of the waiter is not evidence that the physical operation stopped.
+                request.state.retain_device_lock = True
+                raise
             except Exception as exc:
                 audit_device_operation(
                     request,
@@ -123,7 +135,23 @@ def device_mutation_guard(
                 )
                 raise
             finally:
-                release_device_operation_claim(source_id)
+                if getattr(request.state, "retain_device_lock", False):
+                    # Borrowed reservations have no operation source_id. Isolate the
+                    # exact leases used by the handler, never the entire reservation
+                    # or a newer claim that has since taken over the device.
+                    for record in records:
+                        device_lock_manager.registry.mark_review_required(
+                            record["source_id"],
+                            lease_id=record["id"],
+                            generation=record["generation"],
+                            reason=f"{operation}: remote exit unconfirmed",
+                        )
+                    logger.warning(
+                        "Device operation %s requires review; remote exit unconfirmed",
+                        operation,
+                    )
+                else:
+                    release_device_operation_claim(source_id, records)
 
         return guarded
 
@@ -161,7 +189,11 @@ def device_claim_conflict_response(
         claim = device_lock_manager.get_lock_status(device_id)
         if not claim:
             continue
-        if allow_owner and claim.get("client_id") == client_id:
+        if (
+            allow_owner
+            and claim.get("status") != "review_required"
+            and claim.get("client_id") == client_id
+        ):
             continue
         conflicts.append(
             {
@@ -579,9 +611,9 @@ class DeviceSSHConnection:
 
 def ssh_connection_failed_response():
     """SSH连接失败的标准错误响应（502：远端依赖不可达，而非控制器缺陷）"""
-    return JSONResponse(
-        content={'success': False, 'error': 'SSH connection failed'},
-        status_code=502
+    return error_response(
+        'SSH connection failed',
+        status_code=502,
     )
 
 

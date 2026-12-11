@@ -28,6 +28,7 @@ REQUIRED_TABLES = frozenset({
     "cluster_job_artifacts",
     "cluster_artifact_uploads",
     "cluster_transfers",
+    "task_status_outbox",
 })
 
 
@@ -59,10 +60,12 @@ def migrate_recovery_observability(conn: sqlite3.Connection) -> None:
         "operation_id": "TEXT NOT NULL DEFAULT ''",
         "trace_id": "TEXT NOT NULL DEFAULT ''",
         "terminal_notified_at": "TEXT NOT NULL DEFAULT ''",
+        "actor_id": "TEXT NOT NULL DEFAULT ''",
     }.items():
         ensure_column(conn, "cluster_commands", column, definition)
     for column, definition in {
         "trace_id": "TEXT NOT NULL DEFAULT ''",
+        "actor_id": "TEXT NOT NULL DEFAULT ''",
         "state_version": "INTEGER NOT NULL DEFAULT 1",
         "recovery_count": "INTEGER NOT NULL DEFAULT 0",
         "last_transition_at": "TEXT NOT NULL DEFAULT ''",
@@ -181,6 +184,7 @@ def apply_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL, delivered_at TEXT NOT NULL,
             acknowledged_at TEXT NOT NULL,
             terminal_notified_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+            actor_id TEXT NOT NULL DEFAULT '',
             FOREIGN KEY(worker_id) REFERENCES cluster_workers(id)
         );
         CREATE INDEX IF NOT EXISTS idx_cluster_commands_poll
@@ -200,7 +204,7 @@ def apply_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL, UNIQUE(command_id, sequence)
         );
         CREATE TABLE IF NOT EXISTS cluster_jobs (
-            id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, source_type TEXT NOT NULL,
+            id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, actor_id TEXT NOT NULL DEFAULT '', source_type TEXT NOT NULL,
             requested_worker_id TEXT NOT NULL, assigned_worker_id TEXT NOT NULL,
             suite_key TEXT NOT NULL, suite_path TEXT NOT NULL,
             request_json TEXT NOT NULL, status TEXT NOT NULL,

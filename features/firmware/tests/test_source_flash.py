@@ -139,7 +139,8 @@ class EnqueueTaskTests(unittest.TestCase):
         enqueue_task(ssh, queue_dir, "flash-D1-1",
                      r"C:\gms-flash\t1\u.img", device="RK3576GMS1")
         handle = sftp.open.call_args[0][0]
-        self.assertIn("flash-D1-1.json", handle)
+        self.assertEqual(handle, queue_dir + "\\flash-D1-1.json.tmp")
+        sftp.rename.assert_called_once_with(handle, queue_dir + "\\flash-D1-1.json")
         # 任务 JSON 必须携带目标设备。
         written = sftp.open.return_value.__enter__.return_value
         self.assertIn('"device"', written.write.call_args[0][0])
@@ -194,6 +195,17 @@ class WaitResultTests(unittest.TestCase):
         ), self.assertRaises(KeyboardInterrupt):
             wait_result(ssh, r"C:\Users\hcq\gms-flash-queue", "flash-D1-1")
 
+    def test_timeout_keeps_the_device_lock(self) -> None:
+        ssh, _stdout = _ssh_with_channel(b"", exit_code=1)
+
+        with patch.object(source_flash.time, "time", side_effect=[0, 10**9]), \
+                patch.object(source_flash.time, "sleep", lambda _seconds: None), \
+                self.assertRaises(source_flash.SourceFlashError) as caught:
+            wait_result(ssh, r"C:\Users\hcq\gms-flash-queue", "flash-D1-1")
+
+        self.assertTrue(caught.exception.retain_device_lock)
+        self.assertEqual(caught.exception.stage, "FLASHING")
+
 
 class RunSourceFlashTests(unittest.TestCase):
     def test_success_flow_uploads_and_returns_report(self) -> None:
@@ -235,7 +247,10 @@ class RunSourceFlashTests(unittest.TestCase):
                 device="D1",
                 device_host="hcq@172.16.14.66",
                 firmware_path="/suite/update.img",
+                authorize=lambda: None,
                 on_log=collect,
+                claim_id="lease-1",
+                claim_generation=1,
             ))
 
         self.assertTrue(report.success)
@@ -271,9 +286,65 @@ class RunSourceFlashTests(unittest.TestCase):
                 device="D1",
                 device_host="hcq@172.16.14.66",
                 firmware_path="/suite/update.img",
+                authorize=lambda: None,
                 on_log=None,
+                claim_id="lease-1",
+                claim_generation=1,
             ))
         self.assertEqual(ctx.exception.stage, "FLASHING")
+
+    def test_ambiguous_enqueue_failure_keeps_device_claim(self) -> None:
+        with (
+            patch.object(source_flash, "open_windows_ssh", return_value=MagicMock()),
+            patch.object(source_flash, "sftp_upload"),
+            patch.object(source_flash, "enqueue_task", side_effect=OSError("connection lost")),
+            self.assertRaises(SourceFlashError) as ctx,
+        ):
+            asyncio.run(run_source_flash(
+                device="D1", device_host="tester@192.0.2.10",
+                firmware_path="/suite/update.img", authorize=lambda: None,
+                claim_id="lease-1", claim_generation=1,
+            ))
+        self.assertTrue(ctx.exception.retain_device_lock)
+
+    def test_unconfirmed_source_results_keep_device_claim(self) -> None:
+        for result in ({"status": "TIMEOUT"}, {"status": "FAILED", "error": "lost GUI"},
+                       {"status": "running"}, []):
+            with (
+                self.subTest(result=result),
+                patch.object(source_flash, "open_windows_ssh", return_value=MagicMock()),
+                patch.object(source_flash, "sftp_upload"),
+                patch.object(source_flash, "enqueue_task"),
+                patch.object(source_flash, "wait_result", return_value=result),
+                self.assertRaises(SourceFlashError) as ctx,
+            ):
+                asyncio.run(run_source_flash(
+                    device="D1", device_host="tester@192.0.2.10",
+                    firmware_path="/suite/update.img", authorize=lambda: None,
+                    claim_id="lease-1", claim_generation=1,
+                ))
+            self.assertTrue(ctx.exception.retain_device_lock)
+
+    def test_lost_lease_after_upload_prevents_agent_enqueue(self) -> None:
+        ssh = MagicMock()
+        with (
+            patch.object(source_flash, "open_windows_ssh", return_value=ssh),
+            patch.object(source_flash, "sftp_upload") as upload,
+            patch.object(source_flash, "enqueue_task") as enqueue,
+            patch.object(source_flash, "wait_result") as wait,
+            self.assertRaisesRegex(RuntimeError, "lease lost"),
+        ):
+            def authorize():
+                raise RuntimeError("lease lost")
+
+            asyncio.run(run_source_flash(
+                device="D1", device_host="tester@192.0.2.10",
+                firmware_path="/suite/update.img", authorize=authorize,
+            ))
+        upload.assert_called_once()
+        enqueue.assert_not_called()
+        wait.assert_not_called()
+        ssh.close.assert_called_once()
 
     def test_ssh_failure_raises(self) -> None:
         with patch.object(
@@ -287,6 +358,7 @@ class RunSourceFlashTests(unittest.TestCase):
                 device="D1",
                 device_host="hcq@172.16.14.66",
                 firmware_path="/suite/update.img",
+                authorize=lambda: None,
             ))
         self.assertEqual(ctx.exception.stage, "SSH")
 

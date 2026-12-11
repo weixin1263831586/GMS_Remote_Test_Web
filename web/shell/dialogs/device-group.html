@@ -13,7 +13,7 @@
                     <input type="hidden" id="device-group-edit-id"/>
                     <input type="text" id="device-group-name" class="host-input" placeholder="如：产线A / Android17回归" autocomplete="off"/>
                 </div></section>
-                <div class="modal-form-row tech-structured-row tech-field-card">
+                <div class="modal-form-row tech-field-card tech-field-stack">
                     <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#device"></use></svg></span>
                     <label>成员设备:</label>
                     <div id="device-group-picklist" class="group-picklist"></div>
@@ -25,8 +25,8 @@
             </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-                    <button class="btn-xxs" data-click="_actCloseModal" data-a0="device-group-modal">取消</button>
-                    <button class="btn-xxs btn-primary" data-click="submitDeviceGroup">保存</button>
+                    <button class="btn-xxs" data-click="_actCloseModal" data-a0="device-group-modal" data-busy-size="short">取消</button>
+                    <button class="btn-xxs btn-primary" data-click="submitDeviceGroup" data-busy-size="short">保存</button>
                 </div>
 </div>
     </div>

@@ -122,6 +122,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     }
     activeWorkflowPane = target;
     const base = target === 'create' ? atsBackgroundPane : target === 'events' ? 'runs' : target;
+    window.GmsEmbeddedWorkspace?.activateView?.(base);
     for (const key of ['runs', 'plans', 'build', 'ops']) {
         const el = qs('workflow-pane-' + key);
         el.classList.toggle('active', key === base);
@@ -140,7 +141,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         tab.tabIndex = active ? 0 : -1;
     });
     if (persist) {
-        try { window.gmsPrivateSessionStorage.setItem(AUTOMATION_WORKFLOW_STORAGE_KEY, target); } catch (_) {}
+        try { window.GmsPageRefresh.tabs.write(AUTOMATION_WORKFLOW_STORAGE_KEY, target); } catch (_) {}
         const url = new URL(location.href);
         url.searchParams.set('tab', target);
         history.replaceState({}, '', url.toString());
@@ -153,7 +154,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
 }
 
 // Automation page entry chunk; loaded by page.html in dependency order.
-document.addEventListener('keydown', event => {
+window.GmsResources.listen(document, 'keydown', event => {
     const drawer = qs('ats-trace-drawer');
     if (event.defaultPrevented || !drawer?.classList.contains('open') || document.querySelector('.password-backdrop, dialog[open]')) return;
     if (event.key === 'Escape') {
@@ -165,32 +166,11 @@ document.addEventListener('keydown', event => {
     }
 });
 
-document.addEventListener('keydown', event => {
+window.GmsResources.listen(document, 'keydown', event => {
     const dialog = ATS_DIALOGS.map(key => qs('workflow-pane-' + key)).find(el => el.classList.contains('show'));
     if (event.defaultPrevented || !dialog || document.querySelector('.password-backdrop, dialog[open], #ats-trace-drawer.open')) return;
     if (event.key === 'Escape') { event.preventDefault(); closeAtsDialog(); }
     ModalLifecycle.trapFocus(event, dialog, 'button, input, select, textarea, summary, a[href]');
-});
-
-// WAI-ARIA tabs pattern：tablist 内左右方向键移动焦点并激活页签，
-// Home/End 跳转首/尾；roving tabindex（非活跃 tab tabIndex=-1）由
-// switchWorkflowPane 维护，这里只按可见 tab 顺序循环。
-document.querySelector('.workflow-tabs')?.addEventListener('keydown', event => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented) return;
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
-    const tabs = Array.from(document.querySelectorAll('.workflow-tab'))
-        .filter(tab => tab.offsetParent !== null);
-    if (!tabs.length) return;
-    const activeIndex = tabs.indexOf(document.querySelector('.workflow-tab.active'));
-    let nextIndex;
-    if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = tabs.length - 1;
-    else if (activeIndex === -1) nextIndex = 0;
-    else nextIndex = (activeIndex + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-    event.preventDefault();
-    tabs[nextIndex].focus();
-    tabs[nextIndex].scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    switchWorkflowPane(tabs[nextIndex].dataset.workflow);
 });
 
 // 滚轮落在 tab 栏时转发给激活 workflow 面板的滚动容器：
@@ -253,7 +233,7 @@ function setStatusFilter(status, {persist = true, load = true} = {}) {
 
 // page.html 先绘制默认骨架；脚本加载后、首批 API 请求前恢复当前标签页状态，
 // 避免刷新时先触发错误面板的额外请求或覆盖已保存筛选。
-switchWorkflowPane(activeWorkflowPane, {persist: window.gmsForceFirstTab, load: false});
+switchWorkflowPane(activeWorkflowPane, {persist: false, load: false});
 // The active classes have moved; drop the first-paint override so a later
 // pane switch is not pinned to the initial pane.
 delete document.documentElement.dataset.automationInitialPane;
@@ -402,16 +382,16 @@ function syncAutomationAutoRefresh(event) {
     });
     automationRefreshStarted = true;
 }
-window.addEventListener('gms:embedded-workspace', event => {
+window.GmsResources.listen(window, 'gms:embedded-workspace', event => {
     applyAutomationWorkspaceContext(
         event.detail?.context || {},
         event.detail?.type === 'workspace-context-navigate'
     ).catch(error => toast(error.message));
 });
-window.addEventListener('gms:embedded-visibility', syncAutomationAutoRefresh);
+window.GmsResources.listen(window, 'gms:embedded-visibility', syncAutomationAutoRefresh);
 syncAutomationAutoRefresh();
 
-document.addEventListener('DOMContentLoaded', () => {
+window.GmsResources.listen(document, 'DOMContentLoaded', () => {
     // 首屏区域占位：整页级容器渲染超新星动画，数据到达后被各自 load 覆盖。
     for (const [id, label] of [
         ['dashboard-stats', '正在加载任务统计...'],

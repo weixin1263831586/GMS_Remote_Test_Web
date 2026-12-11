@@ -13,6 +13,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from foundation.processes import open_process_group
+from foundation.runtime_env import env_get
+
 from . import runtime
 
 
@@ -33,7 +36,7 @@ MAX_TRADEFED_STARTUP_TIMEOUT = 600.0
 
 def tradefed_console_startup_timeout() -> float:
     """Tradefed 控制台启动预算（秒），可用 GMS_TRADEFED_STARTUP_TIMEOUT 调整。"""
-    raw = os.environ.get("GMS_TRADEFED_STARTUP_TIMEOUT", "").strip()
+    raw = env_get("GMS_TRADEFED_STARTUP_TIMEOUT", "").strip()
     if raw:
         with contextlib.suppress(ValueError):
             value = float(raw)
@@ -49,7 +52,7 @@ def _android_build_tools_paths(platform_tools_path: str) -> list[str]:
     """Return Android build-tools directories for a non-login Tradefed process."""
     software_root = Path(platform_tools_path).parent
     candidates = []
-    configured = os.environ.get("GMS_BUILD_TOOLS_PATH", "").strip()
+    configured = env_get("GMS_BUILD_TOOLS_PATH", "").strip()
     if configured:
         candidates.append(Path(configured).expanduser())
     candidates.extend([
@@ -217,7 +220,7 @@ def execute_tradefed_command(ssh, suite_path: str, tradefed_bin: str, command: s
         "Software",
         "platform-tools"
     )
-    PLATFORM_TOOLS_PATH = os.environ.get("GMS_PLATFORM_TOOLS_PATH", default_platform_tools)
+    PLATFORM_TOOLS_PATH = env_get("GMS_PLATFORM_TOOLS_PATH", default_platform_tools)
     RECV_BUFFER_SIZE = 8192
     STABLE_OUTPUT_TIMEOUT = 2.0
 
@@ -362,7 +365,7 @@ def execute_tradefed_command_local(
     build_tools = _android_build_tools_paths(default_platform_tools)
     env["PATH"] = ":".join([
         *build_tools,
-        os.environ.get("GMS_PLATFORM_TOOLS_PATH", default_platform_tools),
+        env_get("GMS_PLATFORM_TOOLS_PATH", default_platform_tools),
         env.get("PATH", ""),
     ])
     master_fd = -1
@@ -387,14 +390,13 @@ def execute_tradefed_command_local(
 
     try:
         master_fd, slave_fd = pty.openpty()
-        process = subprocess.Popen(
+        process = open_process_group(
             [launcher],
             cwd=suite_directory,
             stdin=slave_fd,
             stdout=slave_fd,
             stderr=slave_fd,
             env=env,
-            start_new_session=True,
             close_fds=True,
         )
         os.close(slave_fd)

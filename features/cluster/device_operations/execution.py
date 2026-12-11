@@ -4,10 +4,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-
-from fastapi import HTTPException
+import subprocess
 
 from foundation.error_model import ApiError
+from foundation.remote_execution import (
+    begin_remote_execution,
+    finalize_device_execution,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -42,14 +45,17 @@ def device_action_claim_payload(
                 ttl_seconds=3600, username=username,
             ))
         except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise ApiError.conflict(
+                str(exc),
+                next_actions=({"action": "Wait for the active device claim to finish or review-release it"},),
+            ) from exc
+    tokens = repository.claim_fencing_tokens(records, operation_id, device_ids=set(device_ids))
     return {
         "owner_id": owner_id,
         "claim_source_id": source_id,
         "release_claim_on_terminal": bool(missing),
-        "lease_tokens": repository.claim_fencing_tokens(
-            records, operation_id, device_ids=set(device_ids)
-        ),
+        "lease_tokens": tokens,
+        "release_lease_tokens": [token for token in tokens if token["device_id"] in missing],
     }
 
 
@@ -66,13 +72,13 @@ def operation_claim_payload(
     if reservation_id:
         reservation = repository.get_reservation(reservation_id)
         if not reservation or reservation.get("status") != "active":
-            raise HTTPException(409, "device reservation is missing or expired")
+            raise ApiError.conflict("device reservation is missing or expired")
         if reservation.get("owner_id") != owner_id:
-            raise HTTPException(404, "device reservation not found")
+            raise ApiError.not_found("device reservation not found")
         claim = repository.claims.active_claim(device_id)
         expected_source = f"reservation:{reservation_id}"
         if not claim or claim.get("source_id") != expected_source:
-            raise HTTPException(409, "device reservation claim is missing or expired")
+            raise ApiError.conflict("device reservation claim is missing or expired")
         records = [claim]
         claim_source = expected_source
         release_on_terminal = False
@@ -89,7 +95,10 @@ def operation_claim_payload(
                 username=username,
             )
         except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise ApiError.conflict(
+                str(exc),
+                next_actions=({"action": "Wait for the active device claim to finish or review-release it"},),
+            ) from exc
         release_on_terminal = True
     return {
         "owner_id": owner_id,
@@ -117,17 +126,17 @@ def require_same_request(command: dict, owner_id: str, digest: str) -> None:
 
 
 def fenced_local_payload(repository, payload: dict) -> dict:
-    """Revalidate local AOA claims throughout calibration and playback."""
+    """Revalidate the exact device claims before each fenced local action."""
     tokens = tuple(dict(token) for token in payload.get("lease_tokens") or [])
 
     def validate_claims():
         if not tokens:
-            raise RuntimeError("AOA requires an active device claim")
+            raise RuntimeError("device action requires an active device claim")
         for token in tokens:
             current = repository.claims.active_claim(token["device_id"])
             if (not current or current["id"] != token["lease_id"]
                     or current["generation"] != token["generation"]):
-                raise RuntimeError("device claim changed during AOA; reconcile required")
+                raise RuntimeError("device claim changed during the operation; reconcile required")
 
     validate_claims()
     return {**payload, "_validate_fencing": validate_claims}
@@ -167,6 +176,124 @@ def _local_aoa_progress_reporter(repository, command: dict):
     return report, report_event
 
 
+def release_source_for_owner(repository, source_id: str, owner_id: str, *, status: str) -> bool:
+    """Release this source only while the recorded owner's leases are still current.
+
+    A later claim that reused the source under another owner stays. An empty
+    snapshot does not fall back to releasing every active row of the source.
+    """
+    if not source_id or not owner_id:
+        return False
+    leases = []
+    for item in repository.claims.list_by_source(source_id):
+        if str(item.get("owner_id") or "") != owner_id:
+            continue
+        device_key = str(item.get("device_key") or "")
+        lease_id = str(item.get("id") or "")
+        generation = item.get("generation")
+        if not device_key or not lease_id or generation is None:
+            continue
+        leases.append((device_key, lease_id, int(generation)))
+    if not leases:
+        return False
+    return bool(repository.claims.release_source_if_current(source_id, leases, status=status))
+
+
+def release_current_operation_claim(
+    repository, payload: dict, *, status: str = "released", whole_source: bool = False,
+) -> None:
+    """Release this operation only while every fenced lease is still current.
+
+    A later operation that reused the source id keeps its claim. A payload
+    that never recorded lease tokens does not release by source. A job
+    source spans workers, so ``whole_source`` releases every matching row.
+    A single-worker operation still releases only that worker's aliases.
+    """
+    source = str(payload.get("claim_source_id") or "")
+    if not source:
+        return
+    release_tokens = payload.get("release_lease_tokens", payload.get("lease_tokens"))
+    tokens = [token for token in (release_tokens or []) if isinstance(token, dict)]
+    if not tokens:
+        return
+    matched: list[tuple[str, str, int]] = []
+    for token in tokens:
+        lease_id = str(token.get("lease_id") or "")
+        device_id = str(token.get("device_id") or "")
+        generation = token.get("generation")
+        if not lease_id or not device_id or generation is None:
+            return
+        current = repository.claims.active_claim(device_id)
+        if (
+            not current
+            or current.get("id") != lease_id
+            or int(current.get("generation") or 0) != int(generation)
+        ):
+            return
+        current_source = str(current.get("source_id") or source)
+        if current_source != source:
+            # Commands queued before release tokens were recorded can carry
+            # reservation tokens alongside their own operation tokens.
+            if "release_lease_tokens" not in payload and current_source.startswith("reservation:"):
+                continue
+            return
+        matched.append((device_id, lease_id, int(generation)))
+    if not matched:
+        return
+    if whole_source:
+        repository.claims.release_source_if_current(source, matched, status=status)
+        return
+    device_id, lease_id, generation = matched[0]
+    other_leases = {"other_leases": tuple(matched[1:])} if len(matched) > 1 else {}
+    repository.claims.release_operation_if_current(device_id, lease_id, generation, source, status=status, **other_leases)
+
+
+def execute_local_device_action(repository, operation_id: str, action: str,
+                                devices: list[str], payload: dict, execute) -> dict:
+    """Run an inline mutation with its journal and release tied to the executor thread."""
+    retain_lock = False
+    try:
+        payload = fenced_local_payload(repository, payload)
+        token = payload["lease_tokens"][0]
+        execution = begin_remote_execution(
+            f"device_action:{action}",
+            claim_id=token["lease_id"],
+            claim_generation=token["generation"],
+            task_id=operation_id,
+            source_id=payload["claim_source_id"],
+        )
+        # Once execution starts, a journal failure must leave the lease in place.
+        retain_lock = True
+        try:
+            result = execute(action, devices, {**payload, "remote_execution_id": execution.execution_id})
+        except Exception as exc:
+            _, _, outcome = finalize_device_execution(execution, exc=exc)
+            retain_lock = outcome["retain_lock"]
+            if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+                raise ApiError.dependency_timeout(
+                    "Worker device action timed out", details={
+                        **outcome["remote_fields"], "reconcile_required": True,
+                    },
+                ) from exc
+            if retain_lock:
+                raise ApiError.upstream_failure(
+                    "Worker device action exit could not be confirmed", service="worker", details={
+                        **outcome["remote_fields"], "reconcile_required": True,
+                    },
+                ) from exc
+            raise
+        _, _, outcome = finalize_device_execution(execution, result=result)
+        retain_lock = outcome["retain_lock"]
+        return {
+            **result,
+            **({"retain_device_lock": True, "reconcile_required": True} if retain_lock else {}),
+            **outcome["remote_fields"],
+        }
+    finally:
+        if payload.get("release_claim_on_terminal") and not retain_lock:
+            release_current_operation_claim(repository, payload)
+
+
 def execute_local_operation(repository, command: dict, execute) -> None:
     """The running receipt is committed before the first physical input.
 
@@ -174,8 +301,24 @@ def execute_local_operation(repository, command: dict, execute) -> None:
     never restart a running HID sequence from the first command.
     """
     payload = command["payload"]
+    execution = None
+    retain_lock = False
     try:
         payload = fenced_local_payload(repository, payload)
+        tokens = payload.get("lease_tokens") or []
+        primary_token = tokens[0] if isinstance(tokens[0], dict) else {}
+        # A device command carries exactly one generation: the device claim that
+        # fenced the hardware. Reusing it as the task generation would claim an
+        # execution authority this command never obtained, so the task identity
+        # is recorded without one.
+        execution = begin_remote_execution(
+            "aoa_local" if payload.get("action") == "aoa_sequence" else "device_action_local",
+            execution_id=str(payload.get("remote_execution_id") or ""),
+            claim_id=str(primary_token.get("lease_id") or ""),
+            claim_generation=primary_token.get("generation"),
+            task_id=str(command.get("id") or ""),
+            source_id=str(payload.get("claim_source_id") or ""),
+        )
         if payload.get("aoa_debug_session_id"):
             from .aoa_playback import debug_command_source
 
@@ -192,18 +335,66 @@ def execute_local_operation(repository, command: dict, execute) -> None:
                         "revision": state.get("aoa_control_revision", 0)}
 
             payload = {**payload, "_aoa_control_source": control_source}
+        retain_lock = True
         result = execute(payload["action"], payload["devices"], payload,
                          progress_callback=report, progress_event_callback=report_event)
-        repository.ack_command(command["worker_id"], command["id"], {
-            "status": "completed", "result": result,
-        })
+        current = repository.get_command(command["id"])
+        current_payload = (
+            current.get("payload")
+            if isinstance(current, dict) and isinstance(current.get("payload"), dict)
+            else {}
+        )
+        stop_requested = bool(
+            current_payload.get("aoa_control_action") == "cancel"
+            or current_payload.get("stop_requested")
+            or payload.get("stop_requested")
+        )
+        execution, status, outcome = finalize_device_execution(
+            execution,
+            result=result,
+            stop_requested=stop_requested,
+        )
+        retain_lock = outcome["retain_lock"]
+        if isinstance(result, dict):
+            result = {
+                **result,
+                **({"retain_device_lock": True, "reconcile_required": True} if retain_lock else {}),
+                **outcome["remote_fields"],
+            }
+        ack_payload = {"status": status, "result": result}
+        if status == "failed" and isinstance(result, dict) and result.get("error"):
+            ack_payload["error"] = str(result["error"])
+        repository.ack_command(command["worker_id"], command["id"], ack_payload)
     except Exception as exc:
+        current = repository.get_command(command["id"])
+        current_payload = (
+            current.get("payload")
+            if isinstance(current, dict) and isinstance(current.get("payload"), dict)
+            else {}
+        )
+        stop_requested = bool(
+            current_payload.get("aoa_control_action") == "cancel"
+            or current_payload.get("stop_requested")
+            or payload.get("stop_requested")
+        )
+        execution, status, outcome = finalize_device_execution(
+            execution,
+            exc=exc,
+            stop_requested=stop_requested,
+        )
+        cleanup_errors = outcome["cleanup_errors"]
+        cancelled = outcome["cancelled"]
+        retain_lock = outcome["retain_lock"]
+        remote_fields = outcome["remote_fields"]
         repository.ack_command(command["worker_id"], command["id"], {
-            "status": "cancelled" if getattr(exc, "cancelled", False) else "failed", "error": str(exc),
+            "status": status, "error": str(exc),
             "result": {**getattr(exc, "aoa_result", {}),
-                       "success": False, "reconcile_required": bool(getattr(exc, "cleanup_errors", []))
-                       or not getattr(exc, "cancelled", False), "cleanup_errors": getattr(exc, "cleanup_errors", [])},
+                       "success": False,
+                       "reconcile_required": bool(cleanup_errors) or not cancelled or retain_lock,
+                       "retain_device_lock": retain_lock,
+                       "cleanup_errors": cleanup_errors,
+                       **remote_fields},
         })
     finally:
-        if payload.get("release_claim_on_terminal"):
-            repository.claims.release(payload["claim_source_id"])
+        if payload.get("release_claim_on_terminal") and not retain_lock:
+            release_current_operation_claim(repository, payload)

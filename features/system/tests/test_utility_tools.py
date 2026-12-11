@@ -3,9 +3,8 @@ import json
 import unittest
 from pathlib import Path
 
-from fastapi import HTTPException
-
 from features.system import assets, utility_tools_api
+from foundation.error_model import ApiError
 
 
 class UtilityToolsTests(unittest.TestCase):
@@ -50,7 +49,7 @@ class UtilityToolsTests(unittest.TestCase):
         self.assertNotIn('scripts/utilities/gerrit_patch_export_and_apply.sh', names)
 
     def test_non_manifest_tool_id_is_rejected(self):
-        with self.assertRaises(HTTPException) as raised:
+        with self.assertRaises(ApiError) as raised:
             utility_tools_api._resolve_allowed_utility_tool('unknown-tool')
 
         self.assertEqual(raised.exception.status_code, 403)

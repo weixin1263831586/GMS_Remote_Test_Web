@@ -4,6 +4,7 @@ import asyncio
 import logging
 import threading
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
 from bootstrap.dependencies import AppServices
 from features.cluster import get_cluster_service, start_local_bridge, stop_local_bridge
@@ -22,7 +23,7 @@ from features.devices.reconnect import (
     stop_usbip_reconnect_tasks,
 )
 from features.devices.serial.service import serial_console_service
-from features.diagnosis import DiagnosisRepository
+from features.diagnosis import DiagnosisRepository, bind_diagnosis_repository
 from features.redmine.scheduler import (
     start_redmine_agent_scheduler,
     stop_redmine_agent_scheduler,
@@ -30,8 +31,16 @@ from features.redmine.scheduler import (
 from features.system.notifications import bind_event_bus_loop, unbind_event_bus_loop
 from features.system.state import global_state
 from foundation.config import CLEANUP_INTERVAL_SECONDS
+from foundation.device_locks import device_lock_manager
 from foundation.loop_watchdog import start_loop_watchdog, stop_loop_watchdog
 from foundation.process_sync import controller_process_lock
+from foundation.remote_execution import (
+    bind_remote_claim_verifier,
+    bind_remote_execution_journal,
+    default_remote_execution_journal,
+    reconcile_persisted_remote_executions,
+)
+from foundation.task_mirror import flush_registered_task_outboxes
 from foundation.tasks import run_owned_thread, run_periodic
 from foundation.timestamps import utc_iso
 
@@ -139,13 +148,19 @@ async def _periodic_knowledge_sync() -> None:
                        name='Periodic knowledge synchronization')
 
 
-async def _periodic_diagnosis_recovery(repository: DiagnosisRepository) -> None:
+def _replay_task_outboxes(data_root: Path) -> None:
+    """Retry committed task states even when no new business write occurs."""
+    flush_registered_task_outboxes(data_root)
+
+
+async def _periodic_task_recovery(repository: DiagnosisRepository, data_root: Path) -> None:
     async def tick() -> None:
         expired = await run_owned_thread(repository.recover_expired)
         if expired:
             logger.info('Diagnosis lease reconciliation closed %s expired run(s)', expired)
+        await run_owned_thread(_replay_task_outboxes, data_root)
 
-    await run_periodic(tick, interval=30, initial_delay=30, logger=logger, name='Diagnosis lease reconciliation')
+    await run_periodic(tick, interval=30, initial_delay=30, logger=logger, name='Task lease and outbox reconciliation')
 
 
 async def _dispatch_usb_events(app) -> None:
@@ -260,11 +275,41 @@ def create_lifespan(services: AppServices):
         with controller_process_lock(services.settings.data_root):
             app.state.services = services
             initialize_runtime_data(services)
+            from foundation.task_mirror import bind_task_registry
+            from foundation.task_registry import default_registry_path, task_registry
+
+            bind_task_registry(task_registry(default_registry_path(services.settings.data_root)))
+            bind_remote_execution_journal(default_remote_execution_journal(services.settings.data_root))
+            bind_remote_claim_verifier(device_lock_manager.registry.claim_is_active)
+            try:
+                open_remote = reconcile_persisted_remote_executions()
+                if open_remote:
+                    logger.info("Remote execution restart left %s execution(s) unconfirmed", open_remote)
+            except Exception:
+                logger.exception("Remote execution restart reconciliation failed")
+            await run_owned_thread(_replay_task_outboxes, services.settings.data_root)
+            try:
+                # Recoverable kinds declare startup recovery in their own task
+                # contract; bootstrap only asks the registry to close each one.
+                from bootstrap.task_kinds import register_task_kinds
+                from foundation.task_lifecycle import startup_recovery_kinds
+                from foundation.task_mirror import bound_task_registry
+
+                register_task_kinds()
+                registry = bound_task_registry()
+                if registry is not None:
+                    for kind in startup_recovery_kinds():
+                        closed = registry.reconcile_interrupted(kind=kind)
+                        if closed:
+                            logger.info("Reconciled %s interrupted %s task(s)", len(closed), kind)
+            except Exception:
+                logger.exception("Executor task reconciliation failed")
             # The Controller owns the runtime lock before accepting requests.
             # Unfinished diagnosis receipts belong to the previous instance.
             diagnosis_repository = DiagnosisRepository(
                 services.settings.data_root / 'diagnosis' / 'runs.sqlite3'
             )
+            bind_diagnosis_repository(diagnosis_repository)
             interrupted = diagnosis_repository.reconcile_interrupted()
             if interrupted:
                 logger.info('Diagnosis startup reconciliation closed %s interrupted run(s)', interrupted)
@@ -321,7 +366,9 @@ def create_lifespan(services: AppServices):
             ssh_manager.start_pool()
             cleanup_task = asyncio.create_task(_periodic_cleanup())
             knowledge_sync_task = asyncio.create_task(_periodic_knowledge_sync())
-            diagnosis_recovery_task = asyncio.create_task(_periodic_diagnosis_recovery(diagnosis_repository))
+            task_recovery_task = asyncio.create_task(
+                _periodic_task_recovery(diagnosis_repository, services.settings.data_root)
+            )
             # 事件循环卡死观测：卡死 >30s 时由 C 级定时器 dump 全部线程栈
             # （见 foundation/loop_watchdog.py 的模块注释）。
             loop_watchdog_task = await start_loop_watchdog()
@@ -386,7 +433,7 @@ def create_lifespan(services: AppServices):
                         *background_tasks,
                         return_exceptions=True,
                     )
-                periodic_tasks = (cleanup_task, knowledge_sync_task, diagnosis_recovery_task)
+                periodic_tasks = (cleanup_task, knowledge_sync_task, task_recovery_task)
                 for task in periodic_tasks:
                     task.cancel()
                 await asyncio.gather(*periodic_tasks, return_exceptions=True)
@@ -411,5 +458,7 @@ def create_lifespan(services: AppServices):
                 await asyncio.to_thread(ssh_manager.pool.close)
                 await novnc_session.close()
                 app.state.novnc_client_session = None
+                bind_remote_claim_verifier(None)
+                bind_remote_execution_journal(None)
 
     return lifespan

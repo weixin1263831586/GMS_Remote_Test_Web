@@ -15,14 +15,13 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.request import urlopen
 
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _common import find_repo_root
+from _common import import_repository_modules, local_health_status
 
 
 PAGES = [
@@ -48,7 +47,7 @@ PAGES = [
 ]
 
 # Resolve the repository root and comparison worktree structurally.
-DEFAULT_MAIN_ROOT = find_repo_root()
+DEFAULT_MAIN_ROOT = import_repository_modules()
 DEFAULT_WORKTREE_ROOT = DEFAULT_MAIN_ROOT
 
 
@@ -101,9 +100,8 @@ class Server:
                     f"server exited early in {self.root}:\n{''.join(self.output)}"
                 )
             try:
-                with urlopen(f"{self.base_url}/api/system/health", timeout=1) as response:
-                    if response.status == 200:
-                        return
+                if local_health_status(f"{self.base_url}/api/system/health") == 200:
+                    return
             except Exception as exc:  # pragma: no cover - diagnostic path
                 last_error = exc
                 time.sleep(0.25)

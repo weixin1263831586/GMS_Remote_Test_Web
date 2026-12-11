@@ -71,6 +71,8 @@ class DiskCleanupPreview(TypedDict):
     deletable_count: int
     protected_count: int
     largest_dirs: list[DirectorySize]
+    uploading_staging_gb: float
+    uploading_staging_sessions: int
 
 
 class _DiskCleanupCounts(TypedDict):
@@ -189,10 +191,21 @@ class DiskHygiene(Protocol):
 class DiskInventory(Protocol):
     def __call__(self, *, refresh: bool = False) -> DiskInventoryResult: ...
 
+
+class StagingSweepResult(TypedDict):
+    removed_sessions: int
+    freed_bytes: int
+
+
+class UploadStagingJanitor(Protocol):
+    def __call__(self, *, dry_run: bool = False) -> StagingSweepResult: ...
+
+
 _incident_recorder: IncidentRecorder | None = None
 _alert_sweep: AlertSweep | None = None
 _disk_hygiene: DiskHygiene | None = None
 _disk_inventory: DiskInventory | None = None
+_upload_staging_janitor: UploadStagingJanitor | None = None
 
 
 def configure_incident_recorder(recorder: IncidentRecorder | None) -> None:
@@ -260,3 +273,23 @@ def read_disk_inventory(*, refresh: bool = False) -> DiskInventoryResult:
     if _disk_inventory is None:
         raise RuntimeError("Runtime disk inventory is not configured")
     return _disk_inventory(refresh=refresh)
+
+
+def configure_upload_staging_janitor(janitor: UploadStagingJanitor | None) -> None:
+    global _upload_staging_janitor
+    _upload_staging_janitor = janitor
+
+
+def sweep_upload_staging(*, dry_run: bool = False) -> StagingSweepResult:
+    """Reclaim abandoned upload staging sessions owned by another feature.
+
+    Firmware chunk staging keeps multi-gigabyte merged images alive until the
+    owning burn finishes; a failed or interrupted burn never does, so the
+    reclamation policy (retry window, in-flight locks) belongs to the feature
+    that owns those sessions. The ops sweeper only triggers it and books the
+    result. An unconfigured port reports nothing reclaimed instead of guessing
+    at another feature's staging layout.
+    """
+    if _upload_staging_janitor is None:
+        return {"removed_sessions": 0, "freed_bytes": 0}
+    return _upload_staging_janitor(dry_run=dry_run)

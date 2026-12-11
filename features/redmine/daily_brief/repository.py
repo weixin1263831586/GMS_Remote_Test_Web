@@ -22,6 +22,13 @@ from typing import Any
 
 from foundation.config_paths import sanitize_owner_id
 from foundation.database import open_write_sqlite
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
+from foundation.task_mirror import (
+    ensure_task_outbox,
+    flush_task_outbox,
+    register_task_outbox_glob,
+    stage_task_mirror,
+)
 from foundation.timestamps import register_sqlite_time_functions, utc_iso, utc_now
 
 from ..users import owner_redmine_root
@@ -31,8 +38,11 @@ from .models import (
 )
 
 
+register_task_outbox_glob("redmine/by_user/*/daily_brief.sqlite3")
+
+
 RUN_COLUMNS = (
-    "run_id", "owner_id", "brief_date", "mode", "status",
+    "run_id", "owner_id", "actor_id", "brief_date", "mode", "status",
     "started_at", "finished_at", "snapshot_at", "snapshot_hash",
     "source_sync_status", "data_quality", "last_sync_at",
     "issue_count", "waiting_my_reply_count", "no_reply_3_days_count",
@@ -46,6 +56,36 @@ ISSUE_COLUMNS = (
     "result",
 )
 TERMINAL_RUN_STATUSES = frozenset({"completed", "partial", "failed", "cancelled"})
+# The same run id is reused when a finished report is queued again, so none of
+# these statuses is immutable in the shared registry. The run row remains the
+# domain record; the registry only receives the committed status.
+DAILY_BRIEF_RUN = register_task_kind(TaskKindContract(
+    kind="daily_brief_run",
+    scope=TaskScope.ACCOUNT,
+    transitions={
+        "pending": {"snapshotting", "analyzing", "completed", "partial"},
+        "snapshotting": {"analyzing", "completed", "partial"},
+        "analyzing": {"snapshotting", "completed", "partial"},
+        "completed": set(),
+        "partial": set(),
+        "failed": set(),
+        "cancelled": set(),
+    },
+    global_targets=frozenset({"pending", "failed", "cancelled"}),
+    phases={
+        "pending": TaskPhase.QUEUED,
+        "snapshotting": TaskPhase.RUNNING,
+        "analyzing": TaskPhase.RUNNING,
+        "completed": TaskPhase.SUCCEEDED,
+        "partial": TaskPhase.PARTIAL,
+        "failed": TaskPhase.FAILED,
+        "cancelled": TaskPhase.CANCELLED,
+    },
+    terminal=frozenset(),
+    resumable=frozenset({"pending", "snapshotting", "analyzing"}),
+    cancellable=frozenset({"pending", "snapshotting", "analyzing"}),
+    idempotent_updates=True,
+))
 JOB_KINDS = frozenset({"run", "issue"})
 # 租约过期/Worker 中断只把任务放回队列，attempt_count 在 claim 时递增。
 # 没有上限时，一个每次都让进程崩溃的问题工单会被无限重试并独占 Worker。
@@ -71,6 +111,28 @@ def new_run_id() -> str:
     return "db_" + uuid.uuid4().hex
 
 
+def _stage_daily_brief_run(
+    conn: sqlite3.Connection, run_id: str, status: str, owner_id: str, actor_id: str,
+) -> None:
+    owner = str(owner_id or "").strip()
+    actor = str(actor_id or "").strip()
+    target = str(status or "").strip()
+    if run_id and owner and actor and target in DAILY_BRIEF_RUN.phases:
+        stage_task_mirror(conn, "daily_brief_run", str(run_id), owner_id=owner,
+                          actor_id=actor, status=target)
+
+
+def _project_run_status(conn: sqlite3.Connection, run_id: str, expected: str) -> None:
+    row = conn.execute(
+        "SELECT owner_id, actor_id, status FROM redmine_daily_brief_runs WHERE run_id=?",
+        (run_id,),
+    ).fetchone()
+    if row is not None and str(row["status"]) == expected:
+        _stage_daily_brief_run(
+            conn, run_id, expected, str(row["owner_id"] or ""), str(row["actor_id"] or ""),
+        )
+
+
 class DailyBriefIssueHistoryActiveError(RuntimeError):
     """该单号仍有排队/执行中的分析任务，禁止删除其历史记录。"""
 
@@ -80,7 +142,8 @@ class DailyBriefRepository:
 
     # 当前 schema 版本（PRAGMA user_version）：每次改 _init_db 表结构必须 +1，
     # 旧库下次启动重放迁移；版本历史见 docs/redmine-daily-brief.md。
-    _SCHEMA_VERSION = 5
+    # runs 表从 schema 6 起包含 actor_id（account task 必须带显式 actor）。
+    _SCHEMA_VERSION = 6
 
     def __init__(self, owner_root: Path):
         self.owner_root = Path(owner_root)
@@ -133,6 +196,7 @@ class DailyBriefRepository:
             conn.execute("BEGIN IMMEDIATE")
             current_version = conn.execute("PRAGMA user_version").fetchone()[0]
             if current_version == self._SCHEMA_VERSION:
+                ensure_task_outbox(conn)
                 conn.commit()
                 return
             conn.execute(
@@ -140,6 +204,7 @@ class DailyBriefRepository:
                 CREATE TABLE IF NOT EXISTS redmine_daily_brief_runs (
                     run_id TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
+                    actor_id TEXT NOT NULL DEFAULT '',
                     brief_date TEXT NOT NULL,
                     mode TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending',
@@ -181,6 +246,13 @@ class DailyBriefRepository:
                 )
             except sqlite3.OperationalError:
                 pass  # column already exists
+            if "actor_id" not in {
+                row["name"] for row in conn.execute("PRAGMA table_info(redmine_daily_brief_runs)")
+            }:
+                conn.execute(
+                    "ALTER TABLE redmine_daily_brief_runs "
+                    "ADD COLUMN actor_id TEXT NOT NULL DEFAULT ''"
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS redmine_daily_brief_issues (
@@ -362,6 +434,7 @@ class DailyBriefRepository:
                 )
             # 全部迁移完成后盖章：后续启动走快路径，不再重复 DDL。
             # user_version 在同一写事务内设置，崩溃回滚后自然重放迁移。
+            ensure_task_outbox(conn)
             conn.execute(f"PRAGMA user_version = {self._SCHEMA_VERSION}")
             conn.commit()
 
@@ -376,21 +449,27 @@ class DailyBriefRepository:
         """
         run.owner_id = canonical_owner_id(run.owner_id)
         now = utc_iso()
-        with self._lock, closing(self._connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-            cursor = conn.execute(
-                f"INSERT INTO redmine_daily_brief_runs ({', '.join(RUN_COLUMNS)}, created_at, updated_at) "
-                f"VALUES ({', '.join('?' * len(RUN_COLUMNS))}, ?, ?) "
-                "ON CONFLICT(owner_id, brief_date, mode) DO NOTHING",
-                [*self._run_params(run), now, now],
-            )
-            if cursor.rowcount == 1:
-                return run
-            row = conn.execute(
-                "SELECT * FROM redmine_daily_brief_runs WHERE owner_id=? AND brief_date=? AND mode=?",
-                (run.owner_id, run.brief_date, run.mode),
-            ).fetchone()
-            return self._row_to_run(row) if row else None
+        try:
+            with self._lock, closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                cursor = conn.execute(
+                    f"INSERT INTO redmine_daily_brief_runs ({', '.join(RUN_COLUMNS)}, created_at, updated_at) "
+                    f"VALUES ({', '.join('?' * len(RUN_COLUMNS))}, ?, ?) "
+                    "ON CONFLICT(owner_id, brief_date, mode) DO NOTHING",
+                    [*self._run_params(run), now, now],
+                )
+                if cursor.rowcount == 1:
+                    _stage_daily_brief_run(
+                        conn, run.run_id, run.status, run.owner_id, run.actor_id,
+                    )
+                    return run
+                row = conn.execute(
+                    "SELECT * FROM redmine_daily_brief_runs WHERE owner_id=? AND brief_date=? AND mode=?",
+                    (run.owner_id, run.brief_date, run.mode),
+                ).fetchone()
+                return self._row_to_run(row) if row else None
+        finally:
+            flush_task_outbox(self.db_path)
 
     def get_run(self, run_id: str) -> DailyBriefRun | None:
         with closing(self._connect()) as conn, conn:
@@ -593,16 +672,60 @@ class DailyBriefRepository:
                     return run, issue
         return None
 
-    def update_run(self, run: DailyBriefRun) -> bool:
+    def update_run(self, run: DailyBriefRun, *, lease_token: str | None = None) -> bool:
+        """Persist a run. A terminal status needs the live lease after a job is claimed."""
         run.owner_id = canonical_owner_id(run.owner_id)
         now = utc_iso()
-        with self._lock, closing(self._connect()) as conn, conn:
-            cursor = conn.execute(
-                f"UPDATE redmine_daily_brief_runs SET {', '.join(f'{c}=?' for c in RUN_COLUMNS)}, "
-                "updated_at=? WHERE run_id=?",
-                [*self._run_params(run), now, run.run_id],
-            )
-            return bool(cursor.rowcount)
+        try:
+            with self._lock, closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if (
+                    run.status in TERMINAL_RUN_STATUSES
+                    and not self._terminal_status_holds_lease(conn, run.run_id, lease_token)
+                ):
+                    return False
+                cursor = conn.execute(
+                    f"UPDATE redmine_daily_brief_runs SET {', '.join(f'{c}=?' for c in RUN_COLUMNS)}, "
+                    "updated_at=? WHERE run_id=?",
+                    [*self._run_params(run), now, run.run_id],
+                )
+                if cursor.rowcount:
+                    _stage_daily_brief_run(
+                        conn, run.run_id, run.status, run.owner_id, run.actor_id,
+                    )
+                return bool(cursor.rowcount)
+        finally:
+            flush_task_outbox(self.db_path)
+
+    @staticmethod
+    def _terminal_status_holds_lease(
+        conn: sqlite3.Connection, run_id: str, lease_token: str | None,
+    ) -> bool:
+        """A claimed generation is the only writer of a terminal run status.
+
+        A queued job that has never been claimed does not fence an in-process
+        execution. Once a lease exists, a lost or older token cannot commit.
+        """
+        rows = conn.execute(
+            """SELECT status, lease_token, lease_expires_at, attempt_count
+               FROM redmine_daily_brief_jobs
+               WHERE run_id=? AND status IN ('queued', 'running')""",
+            (run_id,),
+        ).fetchall()
+        if not rows:
+            return True
+        now = utc_iso()
+        presented = str(lease_token or "")
+        execution_issued = False
+        for row in rows:
+            token = str(row["lease_token"] or "")
+            expiry = str(row["lease_expires_at"] or "")
+            live = row["status"] == "running" and token != "" and expiry > now
+            if live and presented == token:
+                return True
+            if int(row["attempt_count"] or 0) > 0 or token or row["status"] == "running":
+                execution_issued = True
+        return not execution_issued
 
     @staticmethod
     def _fail_run_for_job(
@@ -625,6 +748,7 @@ class DailyBriefRepository:
                 "WHERE run_id=? AND status IN ('pending','snapshotting','analyzing','running')",
                 (utc_iso(), error[:1000], run_id),
             )
+            _project_run_status(conn, run_id, "failed")
             return
         conn.execute(
             "UPDATE redmine_daily_brief_issues SET status='failed',finished_at=?,error=? "
@@ -638,6 +762,7 @@ class DailyBriefRepository:
             "AND mode LIKE 'issue:%'",
             (error[:1000], utc_iso(), utc_iso(), run_id),
         )
+        _project_run_status(conn, run_id, "failed")
 
     # ------------------------------------------------------------------ cancel
 
@@ -664,42 +789,47 @@ class DailyBriefRepository:
         can let a later Worker run work the user already stopped. Running jobs
         remain cooperative: their Worker owns the final transition.
         """
-        with self._lock, closing(self._connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-            run = conn.execute(
-                "SELECT mode, status FROM redmine_daily_brief_runs WHERE run_id=?",
-                (run_id,),
-            ).fetchone()
-            if run is None or not str(run["mode"] or "").startswith("issue:"):
-                return False
-            if run["status"] in TERMINAL_RUN_STATUSES:
-                return False
-            running = conn.execute(
-                "SELECT 1 FROM redmine_daily_brief_jobs "
-                "WHERE run_id=? AND status='running' LIMIT 1",
-                (run_id,),
-            ).fetchone()
-            if running is not None:
-                return False
-            now = utc_iso()
-            conn.execute(
-                "UPDATE redmine_daily_brief_jobs SET status='cancelled', "
-                "finished_at=?, error='cancelled before execution' "
-                "WHERE run_id=? AND status='queued'",
-                (now, run_id),
-            )
-            conn.execute(
-                "UPDATE redmine_daily_brief_issues SET status='cancelled', "
-                "finished_at=?, error='', error_type='' "
-                "WHERE run_id=? AND status IN ('pending','running')",
-                (now, run_id),
-            )
-            cursor = conn.execute(
-                "UPDATE redmine_daily_brief_runs SET status='cancelled', error='', "
-                "finished_at=?, updated_at=? WHERE run_id=?",
-                (now, now, run_id),
-            )
-            return bool(cursor.rowcount)
+        try:
+            with self._lock, closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                run = conn.execute(
+                    "SELECT mode, status FROM redmine_daily_brief_runs WHERE run_id=?",
+                    (run_id,),
+                ).fetchone()
+                if run is None or not str(run["mode"] or "").startswith("issue:"):
+                    return False
+                if run["status"] in TERMINAL_RUN_STATUSES:
+                    return False
+                running = conn.execute(
+                    "SELECT 1 FROM redmine_daily_brief_jobs "
+                    "WHERE run_id=? AND status='running' LIMIT 1",
+                    (run_id,),
+                ).fetchone()
+                if running is not None:
+                    return False
+                now = utc_iso()
+                conn.execute(
+                    "UPDATE redmine_daily_brief_jobs SET status='cancelled', "
+                    "finished_at=?, error='cancelled before execution' "
+                    "WHERE run_id=? AND status='queued'",
+                    (now, run_id),
+                )
+                conn.execute(
+                    "UPDATE redmine_daily_brief_issues SET status='cancelled', "
+                    "finished_at=?, error='', error_type='' "
+                    "WHERE run_id=? AND status IN ('pending','running')",
+                    (now, run_id),
+                )
+                cursor = conn.execute(
+                    "UPDATE redmine_daily_brief_runs SET status='cancelled', error='', "
+                    "finished_at=?, updated_at=? WHERE run_id=?",
+                    (now, now, run_id),
+                )
+                if cursor.rowcount:
+                    _project_run_status(conn, run_id, "cancelled")
+                return bool(cursor.rowcount)
+        finally:
+            flush_task_outbox(self.db_path)
 
     def is_cancel_requested(self, run_id: str) -> bool:
         with closing(self._connect()) as conn, conn:
@@ -791,17 +921,33 @@ class DailyBriefRepository:
 
     def reset_stale_running(self, older_than_iso: str) -> int:
         """Recover orphan runs only; live jobs remain active regardless of age."""
-        with self._lock, closing(self._connect()) as conn, conn:
-            cursor = conn.execute(
-                "UPDATE redmine_daily_brief_runs SET status='failed', "
-                "error='interrupted by process restart', updated_at=? "
-                "WHERE status IN ('pending','snapshotting','analyzing') AND instant_key(started_at) < instant_key(?) "
-                "AND NOT EXISTS (SELECT 1 FROM redmine_daily_brief_jobs AS job "
-                "WHERE job.run_id=redmine_daily_brief_runs.run_id "
-                "AND job.status IN ('queued','running'))",
-                (utc_iso(), older_than_iso),
-            )
-            return cursor.rowcount
+        try:
+            with self._lock, closing(self._connect()) as conn, conn:
+                stale = conn.execute(
+                    "SELECT run_id, owner_id, actor_id FROM redmine_daily_brief_runs "
+                    "WHERE status IN ('pending','snapshotting','analyzing') AND instant_key(started_at) < instant_key(?) "
+                    "AND NOT EXISTS (SELECT 1 FROM redmine_daily_brief_jobs AS job "
+                    "WHERE job.run_id=redmine_daily_brief_runs.run_id "
+                    "AND job.status IN ('queued','running'))",
+                    (older_than_iso,),
+                ).fetchall()
+                cursor = conn.execute(
+                    "UPDATE redmine_daily_brief_runs SET status='failed', "
+                    "error='interrupted by process restart', updated_at=? "
+                    "WHERE status IN ('pending','snapshotting','analyzing') AND instant_key(started_at) < instant_key(?) "
+                    "AND NOT EXISTS (SELECT 1 FROM redmine_daily_brief_jobs AS job "
+                    "WHERE job.run_id=redmine_daily_brief_runs.run_id "
+                    "AND job.status IN ('queued','running'))",
+                    (utc_iso(), older_than_iso),
+                )
+                for row in stale:
+                    _stage_daily_brief_run(
+                        conn, str(row["run_id"]), "failed",
+                        str(row["owner_id"] or ""), str(row["actor_id"] or ""),
+                    )
+                return cursor.rowcount
+        finally:
+            flush_task_outbox(self.db_path)
 
     # ------------------------------------------------------------------ jobs
 
@@ -864,6 +1010,7 @@ class DailyBriefRepository:
             "finished_at='', error='', cancel_requested=0, updated_at=? WHERE run_id=?",
             (utc_iso(), utc_iso(), run_id),
         )
+        _project_run_status(conn, run_id, "pending")
 
     def _insert_job(
         self, conn: sqlite3.Connection, run_id: str, *, kind: str, issue_id: int
@@ -904,38 +1051,49 @@ class DailyBriefRepository:
         target_issue = int(issue_id or 0)
         if kind == "run":
             target_issue = 0
-        with self._lock, closing(self._connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-            run = conn.execute(
-                "SELECT run_id, status FROM redmine_daily_brief_runs WHERE run_id=?",
-                (run_id,),
-            ).fetchone()
-            if run is None:
-                raise ValueError(f"daily brief run not found: {run_id}")
-            if kind == "issue":
-                issue = conn.execute(
-                    "SELECT issue_id FROM redmine_daily_brief_issues "
-                    "WHERE run_id=? AND issue_id=?",
-                    (run_id, target_issue),
+        try:
+            with self._lock, closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                run = conn.execute(
+                    "SELECT run_id, status FROM redmine_daily_brief_runs WHERE run_id=?",
+                    (run_id,),
                 ).fetchone()
-                if issue is None:
-                    raise ValueError(f"issue {target_issue} not found in run {run_id}")
-            job, created = self._insert_job(conn, run_id, kind=kind, issue_id=target_issue)
-            if created:
-                self._reset_run_for_enqueue(conn, run_id)
+                if run is None:
+                    raise ValueError(f"daily brief run not found: {run_id}")
                 if kind == "issue":
-                    conn.execute(
-                        "UPDATE redmine_daily_brief_issues SET status='pending', "
-                        "started_at='', finished_at='', error='', error_type='' "
+                    issue = conn.execute(
+                        "SELECT issue_id FROM redmine_daily_brief_issues "
                         "WHERE run_id=? AND issue_id=?",
                         (run_id, target_issue),
-                    )
-            return job, created
+                    ).fetchone()
+                    if issue is None:
+                        raise ValueError(f"issue {target_issue} not found in run {run_id}")
+                job, created = self._insert_job(conn, run_id, kind=kind, issue_id=target_issue)
+                if created:
+                    self._reset_run_for_enqueue(conn, run_id)
+                    if kind == "issue":
+                        conn.execute(
+                            "UPDATE redmine_daily_brief_issues SET status='pending', "
+                            "started_at='', finished_at='', error='', error_type='' "
+                            "WHERE run_id=? AND issue_id=?",
+                            (run_id, target_issue),
+                        )
+                return job, created
+        finally:
+            flush_task_outbox(self.db_path)
 
     def claim_next_job(
         self, worker_id: str, lease_seconds: int = 90
     ) -> dict[str, Any] | None:
         """领取最早 job，并把租约过期的未完成任务安全放回队列。"""
+        try:
+            return self._claim_next_job(worker_id, lease_seconds)
+        finally:
+            flush_task_outbox(self.db_path)
+
+    def _claim_next_job(
+        self, worker_id: str, lease_seconds: int = 90
+    ) -> dict[str, Any] | None:
         now = utc_iso()
         with self._lock, closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -960,17 +1118,21 @@ class DailyBriefRepository:
                     "error='worker lease expired; queued for retry' WHERE job_id=?",
                     (item["job_id"],),
                 )
-                conn.execute(
+                rewound = conn.execute(
                     "UPDATE redmine_daily_brief_runs SET status='pending',"
-                    "error='worker interrupted; queued for retry',updated_at=? WHERE run_id=?",
+                    "error='worker interrupted; queued for retry',updated_at=? "
+                    "WHERE run_id=? AND status NOT IN "
+                    "('completed','partial','failed','cancelled')",
                     (utc_iso(), item["run_id"]),
                 )
-                if item["kind"] == "issue":
-                    conn.execute(
-                        "UPDATE redmine_daily_brief_issues SET status='pending' "
-                        "WHERE run_id=? AND issue_id=?",
-                        (item["run_id"], item["issue_id"]),
-                    )
+                if rewound.rowcount:
+                    _project_run_status(conn, item["run_id"], "pending")
+                    if item["kind"] == "issue":
+                        conn.execute(
+                            "UPDATE redmine_daily_brief_issues SET status='pending' "
+                            "WHERE run_id=? AND issue_id=?",
+                            (item["run_id"], item["issue_id"]),
+                        )
             # 租约过期无限重试会让一个每次都让 Worker 崩溃的 job 独占队列；
             # 超过上限的 job 在此收敛为 failed，run 同步进入终态。
             exhausted = conn.execute(
@@ -1075,71 +1237,94 @@ class DailyBriefRepository:
     def requeue_job(
         self, job_id: str, worker_id: str, lease_token: str, *, reason: str
     ) -> bool:
-        with self._lock, closing(self._connect()) as conn, conn:
-            cursor = conn.execute(
-                "UPDATE redmine_daily_brief_jobs SET status='queued',worker_id='',"
-                "lease_token='',lease_expires_at='',error=? WHERE job_id=? AND worker_id=? "
-                "AND lease_token=? AND status='running'",
-                (reason[:1000], job_id, worker_id, lease_token),
-            )
-            if cursor.rowcount:
-                row = conn.execute(
-                    "SELECT run_id,kind,issue_id FROM redmine_daily_brief_jobs WHERE job_id=?",
-                    (job_id,),
+        try:
+            with self._lock, closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute(
+                    """SELECT j.run_id,j.kind,j.issue_id,r.status AS run_status
+                       FROM redmine_daily_brief_jobs j
+                       JOIN redmine_daily_brief_runs r ON r.run_id=j.run_id
+                       WHERE j.job_id=? AND j.worker_id=? AND j.lease_token=?
+                         AND j.status='running'""",
+                    (job_id, worker_id, lease_token),
                 ).fetchone()
-                conn.execute(
-                    "UPDATE redmine_daily_brief_runs SET status='pending',error=?,updated_at=? "
-                    "WHERE run_id=?",
-                    (reason[:1000], utc_iso(), row["run_id"]),
+                # completed/partial/cancelled are confirmed results. A worker
+                # stop or lease handoff must not queue another generation or
+                # project pending over them. failed stays retryable: the
+                # worker writes it when the process is stopping, then requeues.
+                if current is None or str(current["run_status"]) in {
+                    "completed", "partial", "cancelled",
+                }:
+                    return False
+                cursor = conn.execute(
+                    "UPDATE redmine_daily_brief_jobs SET status='queued',worker_id='',"
+                    "lease_token='',lease_expires_at='',error=? WHERE job_id=? AND worker_id=? "
+                    "AND lease_token=? AND status='running'",
+                    (reason[:1000], job_id, worker_id, lease_token),
                 )
-                if row["kind"] == "issue":
+                if cursor.rowcount:
                     conn.execute(
-                        "UPDATE redmine_daily_brief_issues SET status='pending' "
-                        "WHERE run_id=? AND issue_id=?",
-                        (row["run_id"], row["issue_id"]),
+                        "UPDATE redmine_daily_brief_runs SET status='pending',error=?,updated_at=? "
+                        "WHERE run_id=? AND status NOT IN ('completed','partial','cancelled')",
+                        (reason[:1000], utc_iso(), current["run_id"]),
                     )
-            return cursor.rowcount == 1
+                    _project_run_status(conn, current["run_id"], "pending")
+                    if current["kind"] == "issue":
+                        conn.execute(
+                            "UPDATE redmine_daily_brief_issues SET status='pending' "
+                            "WHERE run_id=? AND issue_id=?",
+                            (current["run_id"], current["issue_id"]),
+                        )
+                return cursor.rowcount == 1
+        finally:
+            flush_task_outbox(self.db_path)
 
     def create_run_and_enqueue_job(self, run: DailyBriefRun, *, issue: DailyBriefIssue | None = None) -> tuple[bool, dict[str, Any], bool]:
         """Create/reuse a run, optional single issue and job in one write transaction."""
         run.owner_id = canonical_owner_id(run.owner_id)
         now = utc_iso()
-        with self._lock, closing(self._connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-            cursor = conn.execute(
-                f"INSERT INTO redmine_daily_brief_runs ({', '.join(RUN_COLUMNS)}, created_at, updated_at) "
-                f"VALUES ({', '.join('?' * len(RUN_COLUMNS))}, ?, ?) "
-                "ON CONFLICT(owner_id, brief_date, mode) DO NOTHING",
-                [*self._run_params(run), now, now],
-            )
-            run_created = cursor.rowcount == 1
-            if not run_created:
-                row = conn.execute(
-                    "SELECT run_id FROM redmine_daily_brief_runs "
-                    "WHERE owner_id=? AND brief_date=? AND mode=?",
-                    (run.owner_id, run.brief_date, run.mode),
-                ).fetchone()
-                if row is None:  # pragma: no cover - conflict implies row
-                    raise RuntimeError("run conflict but no existing row")
-                run_id = str(row["run_id"])
-            else:
-                run_id = run.run_id
-            job, job_created = self._insert_job(conn, run_id, kind="issue" if issue else "run", issue_id=issue.issue_id if issue else 0)
-            if job_created:
-                if issue:
-                    issue.run_id = run_id
-                    conn.execute(
-                        f"INSERT OR REPLACE INTO redmine_daily_brief_issues ({', '.join(ISSUE_COLUMNS)}) VALUES ({', '.join('?' * len(ISSUE_COLUMNS))})",
-                        self._issue_params(issue),
-                    )
+        try:
+            with self._lock, closing(self._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                cursor = conn.execute(
+                    f"INSERT INTO redmine_daily_brief_runs ({', '.join(RUN_COLUMNS)}, created_at, updated_at) "
+                    f"VALUES ({', '.join('?' * len(RUN_COLUMNS))}, ?, ?) "
+                    "ON CONFLICT(owner_id, brief_date, mode) DO NOTHING",
+                    [*self._run_params(run), now, now],
+                )
+                run_created = cursor.rowcount == 1
                 if not run_created:
-                    self._reset_run_for_enqueue(conn, run_id)
+                    row = conn.execute(
+                        "SELECT run_id FROM redmine_daily_brief_runs "
+                        "WHERE owner_id=? AND brief_date=? AND mode=?",
+                        (run.owner_id, run.brief_date, run.mode),
+                    ).fetchone()
+                    if row is None:  # pragma: no cover - conflict implies row
+                        raise RuntimeError("run conflict but no existing row")
+                    run_id = str(row["run_id"])
                 else:
-                    conn.execute(
-                        "UPDATE redmine_daily_brief_runs SET started_at=? WHERE run_id=?",
-                        (now, run_id),
+                    run_id = run.run_id
+                    _stage_daily_brief_run(
+                        conn, run_id, run.status, run.owner_id, run.actor_id,
                     )
-            return run_created, job, job_created
+                job, job_created = self._insert_job(conn, run_id, kind="issue" if issue else "run", issue_id=issue.issue_id if issue else 0)
+                if job_created:
+                    if issue:
+                        issue.run_id = run_id
+                        conn.execute(
+                            f"INSERT OR REPLACE INTO redmine_daily_brief_issues ({', '.join(ISSUE_COLUMNS)}) VALUES ({', '.join('?' * len(ISSUE_COLUMNS))})",
+                            self._issue_params(issue),
+                        )
+                    if not run_created:
+                        self._reset_run_for_enqueue(conn, run_id)
+                    else:
+                        conn.execute(
+                            "UPDATE redmine_daily_brief_runs SET started_at=? WHERE run_id=?",
+                            (now, run_id),
+                        )
+                return run_created, job, job_created
+        finally:
+            flush_task_outbox(self.db_path)
 
     def get_active_run_job(self, run_id: str) -> dict[str, Any] | None:
         """run 级活动 job（queued/running），供 dispatch 响应整形。"""

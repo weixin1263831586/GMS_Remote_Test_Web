@@ -231,6 +231,8 @@ class ScrcpySession:
 
     def __init__(self, serial: str):
         self.serial = serial
+        self.claim_source_id = ""
+        self.claim_records: list[dict[str, Any]] = []
         self.max_size = 1024
         self.max_fps = 30
         self.bit_rate = 4_000_000
@@ -259,6 +261,28 @@ class ScrcpySession:
 
     # ---- 启动（含 jar 推送与重试，见模块 docstring 的协议要点）----
 
+    def _ensure_server_jar(self, jar: Path, jar_bytes: bytes) -> None:
+        """把 scrcpy-server 推到设备并校验摘要。
+
+        设备侧 /data/local/tmp 会被测试框架（CTS/GTS 卫生清理）删除本目录下的
+        散落文件，运行中的套件随时可能移走 jar。因此每次启动前都要确认，
+        不能在候选链之外只推一次：jar 消失后 ``app_process`` 以
+        ``ClassNotFoundException`` 直接 abort，四个编码器候选会全部报
+        "server exited during start"，与真正的编码器故障无法区分。
+        """
+        for _attempt in range(_START_ATTEMPTS):
+            push = _adb(self.serial, "push", str(jar), _DEVICE_JAR, timeout=20)
+            verify = _adb(self.serial, "shell", "md5sum", _DEVICE_JAR)
+            if push.ok and verify.ok and _md5(jar_bytes)[:8] in verify.stdout:
+                return
+            time.sleep(0.6)
+        raise ApiError.upstream_failure(
+            f"scrcpy-server push failed after {_START_ATTEMPTS} attempts")
+
+    def _server_jar_present(self) -> bool:
+        result = _adb(self.serial, "shell", "test", "-f", _DEVICE_JAR)
+        return result.code == 0
+
     def start(self) -> dict[str, Any]:
         jar = server_jar_path()
         jar_bytes = jar.read_bytes()
@@ -269,23 +293,22 @@ class ScrcpySession:
         # 停止/空闲回收/新会话替换）时恢复默认熄屏策略。
         _adb(self.serial, "shell", "svc", "power", "stayon", "usb")
         self.stayon_active = True
-        # jar 推送与编码器无关：候选链外层只推一次（设备 /data/local/tmp
-        # 存在周期清理，失败重推）。
-        for _push_attempt in range(_START_ATTEMPTS):
-            push = _adb(self.serial, "push", str(jar), _DEVICE_JAR, timeout=20)
-            verify = _adb(self.serial, "shell", "md5sum", _DEVICE_JAR)
-            if push.ok and verify.ok and _md5(jar_bytes)[:8] in verify.stdout:
-                break
-            time.sleep(0.6)
-        else:
-            raise ApiError.upstream_failure(
-                f"scrcpy-server push failed after {_START_ATTEMPTS} attempts")
+        self._ensure_server_jar(jar, jar_bytes)
         errors: list[str] = []
         for candidate in self.ENCODER_CANDIDATES:
             self.codec = candidate["codec"]
             self.video_encoder = candidate.get("video_encoder", "")
             label = self.codec + (f"/{self.video_encoder}" if self.video_encoder
                                   else "/default")
+            # 每个候选启动前重新确认 jar：一次启动尝试就要几秒，期间套件
+            # 清理很可能已经删掉它。
+            if not self._server_jar_present():
+                try:
+                    self._ensure_server_jar(jar, jar_bytes)
+                except ApiError as exc:
+                    errors.append(f"{label}: {exc.message}")
+                    self._teardown_processes()
+                    continue
             try:
                 self._launch()
             except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
@@ -514,6 +537,23 @@ class ScrcpySession:
                 sub.shutdown()
             self.subscribers.clear()
         self._teardown_processes(restore_stayon=True)
+        self._release_operation_claim()
+
+    def _release_operation_claim(self) -> None:
+        """Drop only this session's recorded leases, after its process teardown.
+
+        A later claim that reused the source stays. A session that never
+        recorded a lease does not release by source.
+        """
+        source = self.claim_source_id
+        records = list(self.claim_records)
+        self.claim_source_id = ""
+        self.claim_records = []
+        if not source:
+            return
+        from features.devices.operations.claims import release_device_operation_claim
+
+        release_device_operation_claim(source, records)
 
     def _teardown_processes(self, restore_stayon: bool = False) -> None:
         if restore_stayon and self.stayon_active:
@@ -546,7 +586,36 @@ class ScrcpySession:
             pass
 
 
-def start_stream(serial: str, owner_id: str = "") -> dict[str, Any]:
+def retire_inactive_stream(serial: str, owner_id: str) -> dict[str, Any] | None:
+    """Return hello when this owner already has a live stream.
+
+    A dead session is stopped here so its device claim is gone before the
+    caller takes a new one. The live process keeps the claim it already holds.
+    """
+    with _lock:
+        existing = _sessions.get(serial)
+        if existing is None:
+            return None
+        if getattr(existing, "owner_id", "") != owner_id:
+            raise ApiError.forbidden("投屏会话属于其他账号")
+        alive = (
+            not existing.stopped.is_set()
+            and existing.proc is not None
+            and existing.proc.poll() is None
+        )
+        if alive:
+            return existing.hello()
+        _sessions.pop(serial, None)
+    existing.stop()
+    return None
+
+
+def start_stream(
+    serial: str,
+    owner_id: str = "",
+    claim_source_id: str = "",
+    claim_records: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """启动（或复用）设备的实时投屏会话；远端 Worker 版暂不支持。"""
     _ensure_reaper()
     with _lock:
@@ -567,6 +636,8 @@ def start_stream(serial: str, owner_id: str = "") -> dict[str, Any]:
                     f"too many active scrcpy sessions (max {_MAX_SESSIONS})")
         session = ScrcpySession(serial)
         session.owner_id = owner_id
+        session.claim_source_id = claim_source_id
+        session.claim_records = list(claim_records or [])
         try:
             info = session.start()
         except Exception:

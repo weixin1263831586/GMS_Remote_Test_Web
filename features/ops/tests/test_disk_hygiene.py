@@ -238,6 +238,88 @@ class DiskHygieneTests(unittest.TestCase):
         names = [item["path"] for item in overview["largest_dirs"]]
         self.assertIn("automation", names)
 
+    def test_cleanup_books_firmware_staging_reclaim(self):
+        """烧写残留的固件暂存不在 upload_temp_root 内，须经 port 记账回收。"""
+        from foundation import ops_port
+
+        self.addCleanup(ops_port.configure_upload_staging_janitor, None)
+        ops_port.configure_upload_staging_janitor(
+            lambda *, dry_run=False: {"removed_sessions": 2, "freed_bytes": 3 * 1024 ** 3}
+        )
+        self._with_fake_data_root()
+        result = disk_hygiene.run_cleanup(dry_run=False, include_stage=False)
+        self.assertEqual(result["removed_files"], 2)
+        self.assertGreaterEqual(result["freed_bytes"], 3 * 1024 ** 3)
+
+    def test_preview_reports_firmware_staging_without_deleting(self):
+        from foundation import ops_port
+
+        self.addCleanup(ops_port.configure_upload_staging_janitor, None)
+        calls: list[bool] = []
+
+        def janitor(*, dry_run=False):
+            calls.append(dry_run)
+            return {"removed_sessions": 1, "freed_bytes": 5 * 1024 ** 3}
+
+        ops_port.configure_upload_staging_janitor(janitor)
+        self._with_fake_data_root()
+        preview = disk_hygiene.preview_cleanup()
+        self.assertEqual(calls, [True])
+        self.assertEqual(preview["uploading_staging_sessions"], 1)
+        self.assertEqual(preview["uploading_staging_gb"], 5.0)
+
+    def test_cleanup_without_staging_janitor_still_sweeps(self):
+        """port 未配置时 fail open：不猜别的 feature 的布局，也不报错。"""
+        from foundation import ops_port
+
+        self.addCleanup(ops_port.configure_upload_staging_janitor, None)
+        ops_port.configure_upload_staging_janitor(None)
+        self._with_fake_data_root()
+        result = disk_hygiene.run_cleanup(dry_run=False, include_stage=False)
+        self.assertEqual(result["removed_files"], 0)
+        self.assertEqual(result["freed_bytes"], 0)
+
+    def test_runtime_scratch_sweep_removes_only_stale_dirs(self):
+        """data/tmp 下的 workspace 目录按顶层 mtime 回收，活跃目录保留。"""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stale = root / "report_agent_stale"
+            stale.mkdir()
+            (stale / "payload.bin").write_bytes(b"x" * 2048)
+            fresh = root / "suite-downloads"
+            fresh.mkdir()
+            (fresh / "archive.zip").write_bytes(b"y" * 16)
+            stamp = time.time() - 3 * 86400
+            for item in (stale, stale / "payload.bin"):
+                os.utime(item, (stamp, stamp))
+
+            freed, removed = disk_hygiene._rmtree_stale_scratch_dirs(
+                root, max_age_seconds=86400
+            )
+
+            self.assertEqual(removed, 1)
+            self.assertEqual(freed, 2048)
+            self.assertFalse(stale.exists())
+            self.assertTrue(fresh.exists())
+
+    def test_runtime_scratch_sweep_keeps_dir_with_fresh_nested_file(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "report_agent_running"
+            nested = workspace / "layer_0"
+            nested.mkdir(parents=True)
+            (nested / "out.xml").write_bytes(b"z" * 8)
+            stamp = time.time() - 5 * 86400
+            for item in (workspace, nested):
+                os.utime(item, (stamp, stamp))
+
+            freed, removed = disk_hygiene._rmtree_stale_scratch_dirs(
+                root, max_age_seconds=86400
+            )
+
+            self.assertEqual((freed, removed), (0, 0))
+            self.assertTrue(nested.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -106,14 +106,20 @@ class _ApiHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = self._record()
         if self.path == "/api/devices/reboot":
+            requested_devices = parsed.get("devices") or ["SERIAL-1"]
             self._write_json(
                 200,
                 {
                     "success": True,
                     "data": {
-                        "summary": {"total": 1, "success": 1, "failed": 0},
+                        "summary": {
+                            "total": len(requested_devices),
+                            "success": len(requested_devices),
+                            "failed": 0,
+                        },
                         "results": [
-                            {"device": "SERIAL-1", "success": True, "output": "rebooted"}
+                            {"device": device, "success": True, "output": "rebooted"}
+                            for device in requested_devices
                         ],
                     },
                 },

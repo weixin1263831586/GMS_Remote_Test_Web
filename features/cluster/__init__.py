@@ -56,9 +56,9 @@ def require_worker_session(worker_id: str, session_id: str = '', generation: int
 
 
 def _port_aoa_playback_control(
-    control_id: str, worker_id: str, owner_id: str, action: str,
+    control_id: str, worker_id: str, owner_id: str, actor_id: str, action: str,
 ) -> Awaitable[dict[str, Any]]:
-    return control_aoa_playback(control_id, worker_id, owner_id, action)
+    return control_aoa_playback(control_id, worker_id, owner_id, actor_id, action)
 
 
 def _port_cluster_service() -> ClusterService:

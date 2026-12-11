@@ -14,10 +14,9 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from fastapi import HTTPException
-
 from foundation import runtime_env
 from foundation.config_paths import worker_tokens_path
+from foundation.error_model import ApiError
 from foundation.private_config import write_atomic_text
 from foundation.security import bearer_token
 
@@ -168,7 +167,7 @@ def authenticate_worker(worker_id: str, authorization: str | None) -> None:
         expected = worker_tokens().get(worker_id)
     except WorkerTokenStoreError as exc:
         # 文件损坏与令牌错误必须区分：前者是依赖不可用，重试登录没有意义。
-        raise HTTPException(503, "worker token store unavailable") from exc
+        raise ApiError.dependency_unavailable("worker token store unavailable") from exc
     # 统一 401：「该 worker 未配置令牌」与「令牌错误」对未认证调用方必须
     # 不可区分，否则可用于枚举哪些 worker_id 已配置（worker_id 回显同理）。
     # 摘要后常量时间比较，不泄露存储令牌长度。
@@ -176,4 +175,7 @@ def authenticate_worker(worker_id: str, authorization: str | None) -> None:
     expected_digest = hashlib.sha256((expected or "").encode()).digest()
     matches = hmac.compare_digest(supplied_digest, expected_digest)
     if not supplied or not expected or not matches:
-        raise HTTPException(401, "invalid worker token")
+        raise ApiError.unauthenticated(
+            "invalid worker token",
+            next_actions=({"action": "Verify the Worker authentication bearer token"},),
+        )

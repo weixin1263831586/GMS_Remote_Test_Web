@@ -1,9 +1,8 @@
 /* Shared dimensional tokens: APK / Report analysis are sibling workbenches.
    Intentionally do not override the global theme or other pages. */
 :is(#page-apk-analysis, #page-report-analysis) {
-    --analysis-workbench-stage: #17171d;
+    --analysis-workbench-stage: var(--dark-bg);
     --analysis-workbench-surface: var(--card-bg);
-    --analysis-compact-upload-height: 84px;
     background: var(--page-background);
 }
 
@@ -27,9 +26,9 @@
     flex-direction: column;
     justify-content: center;
     min-width: 0;
-    min-height: var(--analysis-compact-upload-height);
+    min-height: var(--ui-top-card-height);
     height: 100%;
-    padding: var(--ui-spacing-md);
+    padding: var(--ui-spacing-sm) var(--ui-spacing-md);
     gap: var(--ui-spacing-sm);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
@@ -86,7 +85,7 @@
 .analysis-status-fill {
     display: block;
     height: 100%;
-    background: #7c709f;
+    background: var(--primary-color);
     transition: width .3s ease;
 }
 @media (max-width: 1100px) {
@@ -101,9 +100,9 @@
 
 /* Shared analysis intake components; business modules retain their own layout and state. */
 .analysis-upload-surface {
-    --analysis-upload-accent: #a49acb;
-    --analysis-upload-accent-line: #7c709f;
-    --analysis-upload-accent-wash: rgba(138, 126, 182, .11);
+    --analysis-upload-accent: var(--primary-light);
+    --analysis-upload-accent-line: var(--primary-color);
+    --analysis-upload-accent-wash: color-mix(in srgb, var(--primary-color) 9%, transparent);
     box-sizing: border-box;
     display: flex;
     align-items: center;
@@ -127,7 +126,7 @@
     flex: 0 0 auto;
     background: var(--analysis-workbench-stage);
 }
-.analysis-upload-surface:not(.upload-empty) { min-height: var(--analysis-compact-upload-height); }
+.analysis-upload-surface:not(.upload-empty) { min-height: var(--ui-top-card-height); }
 .analysis-upload-surface:hover {
     background: color-mix(in srgb, var(--analysis-upload-accent) 5%, var(--analysis-workbench-stage));
     border-color: var(--analysis-upload-accent-line);
@@ -157,8 +156,8 @@
     width: 36px;
     height: 36px;
     border-radius: var(--ui-radius-card);
-    background: rgba(138, 126, 182, .11);
-    color: #a49acb;
+    background: color-mix(in srgb, var(--primary-color) 9%, transparent);
+    color: var(--primary-light);
 }
 .analysis-upload-symbol > .ui-icon { width: 19px; height: 19px; }
 .analysis-upload-row .analysis-upload-copy {
@@ -187,38 +186,15 @@
     max-width: 95%;
 }
 .analysis-upload-surface.upload-empty .analysis-upload-copy { flex: 0 1 auto; }
-.analysis-upload-row > button {
-    box-sizing: border-box;
-    flex: 0 0 auto;
-    min-width: 0;
-    width: auto;
-    height: var(--ui-control-height);
-    min-height: var(--ui-control-height);
-    max-width: 100%;
-    margin: 0;
-    padding: 0 var(--ui-button-inset);
-    border: 1px solid var(--border-light);
-    border-radius: var(--ui-radius-control);
-    background: var(--lighter-bg);
-    color: var(--text-primary);
-    white-space: nowrap;
-    box-shadow: none;
-    transform: none;
-}
-.analysis-upload-row > button:hover {
-    background: #292933;
-    border-color: #7c709f;
-    transform: none;
-}
+.analysis-upload-row > button { flex: 0 1 auto; margin: 0; }
 .analysis-upload-progress {
     position: absolute; bottom: 0; left: 0; right: 0;
-    height: 4px; background: var(--darker-bg);
-    border-radius: 0 0 7px 7px; overflow: hidden;
+    pointer-events: none;
     opacity: 0; transition: opacity .2s ease;
 }
-.analysis-upload-progress-fill {
-    height: 100%; background: var(--primary-color);
-    transition: width .3s ease;
+/* Keep the track clear of the upload actions while preserving the outer card height. */
+.analysis-upload-surface:not(.upload-empty):has(.analysis-upload-progress[aria-hidden="false"]) {
+    padding-block-end: var(--ui-control-height-dense);
 }
 @media (max-width: 760px) {
     .analysis-upload-surface.upload-empty { min-height: 210px; }

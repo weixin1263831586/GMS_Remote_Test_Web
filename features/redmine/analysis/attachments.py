@@ -7,7 +7,6 @@ import logging
 import os
 import re
 import shutil
-import tempfile
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -17,6 +16,7 @@ from features.redmine.analysis import MAX_FAILURE_LINES, _truncate
 from features.redmine.cert_rules import detect_certification_errors
 from features.redmine.client import RedmineAttachment, RedmineClient
 from features.redmine.utils import sanitize_attachment_filename
+from foundation.config_paths import make_runtime_scratch_dir
 
 
 if TYPE_CHECKING:
@@ -118,8 +118,8 @@ class AttachmentAnalysis:
             }
         # mkdtemp 的目录只作为 analyzer 的 workspace 父目录；analyzer 的
         # finally 只清理它自己创建的 workspace，不清理传入的 temp_dir，
-        # 因此这里必须显式清理，否则每次附件分析都会在 /tmp 泄漏一个目录。
-        staging_dir = tempfile.mkdtemp(prefix="redmine_agent_report_")
+        # 因此这里必须显式清理，否则每次附件分析都会泄漏一个暂存目录。
+        staging_dir = make_runtime_scratch_dir("redmine_agent_report_")
         try:
             analyzer = self.report_analyzer_factory(temp_dir=staging_dir)
             result = analyzer.analyze_file(path)

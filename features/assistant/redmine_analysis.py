@@ -284,7 +284,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
             if time.monotonic() >= deadline:
                 clear_monitor_recovery(session, active)
                 _update_step(session, active, "warning", "本会话等待超时，后台分析未被取消。")
-                finish_run_state(session, "idle")
+                finish_run_state(session, "idle", monitor_token=monitor_token)
                 _append_message(session, "assistant", f"Redmine #{issue_id} 仍可在单号分析页面查看。任务：{run_id}。")
                 return
             outcome = await guarded_tool_call(STATUS_TOOL, "查询 Redmine 分析", query_analysis(session, request, {"run_id": run_id}))
@@ -295,7 +295,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
                 if errors >= 3 or 400 <= (outcome.data or {}).get("status_code", 500) < 500:
                     clear_monitor_recovery(session, active)
                     _update_step(session, active, "warning", outcome.error)
-                    finish_run_state(session, "idle")
+                    finish_run_state(session, "idle", monitor_token=monitor_token)
                     _append_message(session, "assistant", f"无法继续跟踪 Redmine #{issue_id}：{outcome.error}\n任务：{run_id}。后台任务未被重复提交或取消。")
                     return
             else:
@@ -307,7 +307,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
                 if status in TERMINAL:
                     step_status = "done" if status == "completed" and _report(payload, issue_id) else "warning"
                     _update_step(session, active, step_status, _summary(payload, issue_id)[:1000])
-                    finish_run_state(session, "idle")
+                    finish_run_state(session, "idle", monitor_token=monitor_token)
                     _append_message(session, "assistant", _summary(payload, issue_id), data={
                         "redmine_run_id": run_id, "redmine_issue_id": issue_id,
                         "redmine_analysis_final": step_status == "done",
@@ -334,7 +334,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
                 session, active, status="warning", detail="会话恢复后监控异常。",
             )
             _update_step(session, active, "warning", "分析状态跟踪异常，请到 Redmine 单号分析查看。")
-            finish_run_state(session, "idle")
+            finish_run_state(session, "idle", monitor_token=monitor_token)
             _append_message(session, "assistant", f"分析状态跟踪异常，任务 {run_id} 未被取消，请到 Redmine 单号分析查看。")
     finally:
         finish_keyed_task(_agent_monitor_tasks, session_id, asyncio.current_task())

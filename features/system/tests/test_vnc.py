@@ -76,8 +76,9 @@ class VNCManagerTests(unittest.TestCase):
         self.assertIn("pgrep -f -- 'websockify.*6080'", joined)
         self.assertIn("export XAUTHORITY=/home/'test user'/.Xauthority", joined)
         self.assertIn("x11vnc -display :0 -forever -shared -rfbport 5900", joined)
-        self.assertIn("-threads -noxdamage -wait 5 -defer 5", joined)
-        self.assertIn("-noshm", joined)
+        self.assertIn("-noxdamage -wait 15 -defer 10 -onetile -nonap -sb 0", joined)
+        self.assertNotIn("-threads", joined)
+        self.assertNotIn("-noshm", joined)
         self.assertIn("-repeat", joined)
         self.assertIn("xset -display :0 r on", joined)
         self.assertIn("-clear_mods -skip_lockkeys", joined)
@@ -191,7 +192,7 @@ class VNCManagerTests(unittest.TestCase):
              patch.object(manager, "_is_local_port_listening", return_value=True), \
              patch.object(manager, "_is_local_rfb_healthy", return_value=True), \
              patch.object(manager, "_kill_local_processes") as kill, \
-             patch("features.system.host.vnc.subprocess.run") as run, \
+             patch("features.system.host.vnc.run_checked_command", return_value=CommandResult()) as run, \
              patch("features.system.host.vnc.start_detached_process") as start, \
              patch("features.system.host.vnc.time.sleep"), \
              patch("features.system.host.vnc.novnc_http_ready", return_value=True):
@@ -210,7 +211,7 @@ class VNCManagerTests(unittest.TestCase):
              patch.object(manager, "_is_local_port_listening", return_value=True), \
              patch.object(manager, "_is_local_rfb_healthy", side_effect=[False, True]), \
              patch.object(manager, "_kill_local_processes") as kill_processes, \
-             patch("features.system.host.vnc.subprocess.run"), \
+             patch("features.system.host.vnc.run_checked_command", return_value=CommandResult()), \
              patch("features.system.host.vnc.start_detached_process"), \
              patch("features.system.host.vnc.time.sleep"), \
              patch("features.system.host.vnc.novnc_http_ready", return_value=True):
@@ -228,7 +229,7 @@ class VNCManagerTests(unittest.TestCase):
              patch.object(manager, "_is_local_port_listening", side_effect=[False, True]), \
              patch.object(manager, "_is_local_rfb_healthy", side_effect=[True]), \
              patch.object(manager, "_kill_local_processes") as kill_processes, \
-             patch("features.system.host.vnc.subprocess.run"), \
+             patch("features.system.host.vnc.run_checked_command", return_value=CommandResult()), \
              patch("features.system.host.vnc.start_detached_process"), \
              patch("features.system.host.vnc.time.sleep"), \
              patch("features.system.host.vnc.novnc_http_ready", return_value=True):
@@ -236,6 +237,59 @@ class VNCManagerTests(unittest.TestCase):
 
         self.assertTrue(result["success"])
         kill_processes.assert_called_once_with("x11vnc.*:0", force=True)
+
+    def test_local_start_prefers_x0vncserver_when_installed(self):
+        manager = VNCManager()
+        with patch.object(manager, "_find_local_novnc_web_dir", return_value="/opt/noVNC"), \
+             patch.object(manager, "_find_local_x0vncserver", return_value="/usr/bin/x0vncserver"), \
+             patch("features.system.host.vnc.shutil.which", return_value="/usr/bin/x11vnc"), \
+             patch.object(manager, "_has_local_websockify", return_value=True), \
+             patch.object(manager, "_detect_running_local_engine", side_effect=[None, "x0vncserver", "x0vncserver"]), \
+             patch.object(manager, "_is_local_process_running", side_effect=[False, False, True]), \
+             patch.object(manager, "_is_local_port_listening", return_value=True), \
+             patch.object(manager, "_is_local_rfb_healthy", return_value=True), \
+             patch("features.system.host.vnc.run_checked_command", return_value=CommandResult()) as run, \
+             patch("features.system.host.vnc.start_detached_process") as start, \
+             patch("features.system.host.vnc.time.sleep"), \
+             patch("features.system.host.vnc.novnc_http_ready", return_value=True):
+            result = manager._start_local_vnc()
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["engine"], "x0vncserver")
+        started_cmds = [call.args[0] for call in start.call_args_list]
+        self.assertTrue(any(
+            cmd[0] == "/usr/bin/x0vncserver"
+            and "-AlwaysShared=1" in cmd
+            and "-UseBlacklist=0" in cmd
+            for cmd in started_cmds
+        ))
+        # Only xset ran via run_checked_command (not x11vnc).
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][0], "xset")
+
+    def test_local_x11vnc_falls_back_to_noshm_when_onetile_fails_rfb(self):
+        manager = VNCManager()
+        with patch.object(manager, "_find_local_novnc_web_dir", return_value="/opt/noVNC"), \
+             patch.object(manager, "_find_local_x0vncserver", return_value=""), \
+             patch("features.system.host.vnc.shutil.which", return_value="/usr/bin/x11vnc"), \
+             patch.object(manager, "_has_local_websockify", return_value=True), \
+             patch.object(manager, "_detect_running_local_engine", side_effect=[None, "x11vnc", "x11vnc", "x11vnc", "x11vnc", "x11vnc", "x11vnc", "x11vnc"]), \
+             patch.object(manager, "_is_local_process_running", return_value=True), \
+             patch.object(manager, "_is_local_port_listening", return_value=True), \
+             patch.object(manager, "_is_local_rfb_healthy", side_effect=[False, False, False, False, False, True]), \
+             patch.object(manager, "_kill_local_processes") as kill_processes, \
+             patch("features.system.host.vnc.run_checked_command", return_value=CommandResult()) as run, \
+             patch("features.system.host.vnc.start_detached_process"), \
+             patch("features.system.host.vnc.time.sleep"), \
+             patch("features.system.host.vnc.novnc_http_ready", return_value=True):
+            result = manager._start_local_vnc()
+
+        self.assertTrue(result["success"])
+        x11_cmds = [call.args[0] for call in run.call_args_list if call.args[0][0] == "x11vnc"]
+        self.assertEqual(len(x11_cmds), 2)
+        self.assertIn("-onetile", x11_cmds[0])
+        self.assertIn("-noshm", x11_cmds[1])
+        kill_processes.assert_called_with("x11vnc.*:0", force=True)
 
 
 class DesktopVncRouteTests(unittest.TestCase):

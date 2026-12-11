@@ -1,9 +1,9 @@
 <div class="container page-content page-ui-rework" id="page-gms-assistant">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">🎓</span> GMS助手{% include 'components/page-header-actions.html' %}
-            <button type="button" class="btn-xxs" data-click="openSidebarVisibilityModal" data-a0="system" data-a1="external">配置</button>
+            <button type="button" class="btn-xxs" data-click="openSidebarVisibilityModal" data-a0="system" data-a1="external" data-busy-size="short">配置</button>
             {% include 'components/page-header-end.html' %}
             <div class="embedded-frame-shell" data-frame-state="loading">
-                <div class="embedded-frame-loading" role="status" aria-label="页面仍在准备中" data-loading-text="页面仍在准备中…"></div>
+                {% include 'components/embedded-frame-loading.html' %}
                 <iframe id="gms-assistant-frame" data-src="/gms-assistant" data-wait-for-ready="true"></iframe>
             </div>
         </div>

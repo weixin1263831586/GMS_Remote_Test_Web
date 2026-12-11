@@ -9,7 +9,10 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from foundation import cluster_port
+from foundation.cluster_port import worker_devices, worker_record
 from foundation.config import ConfigManager
+from foundation.error_model import ApiError
 from worker.adb_proxy import ADB_PROXY_VERSION
 
 from .proxy_security import create_pair_grant
@@ -82,9 +85,8 @@ class ADBProxyService:
         return dict(values) if isinstance(values, dict) else {}
 
     def status(self) -> dict[str, Any]:
-        from foundation.cluster_port import get_cluster_service
 
-        cluster = get_cluster_service()
+        cluster = cluster_port.get_cluster_service()
         workers = cluster.list_workers()
         if not cluster.effective_enabled:
             workers = [
@@ -99,7 +101,7 @@ class ADBProxyService:
                 )
             ]
         devices_by_worker: dict[str, list[dict[str, Any]]] = {}
-        for device in cluster.repository.list_devices():
+        for device in worker_devices(cluster):
             devices_by_worker.setdefault(str(device.get("worker_id") or ""), []).append({
                 "serial": str(device.get("serial") or ""),
                 "state": str(device.get("state") or ""),
@@ -282,8 +284,10 @@ class ADBProxyService:
                 {"action": "logs"},
                 timeout=20,
             )
-        except HTTPException as exc:
-            detail = str(exc.detail or "")
+        except (HTTPException, ApiError) as exc:
+            detail = str(getattr(exc, "detail", None) or getattr(exc, "message", "") or "")
+            if isinstance(getattr(exc, "details", None), dict):
+                detail = f"{detail} {exc.details}"
             if exc.status_code == 502 and "unsupported adb-proxy action: logs" in detail:
                 return self._log_summary_fallback(
                     worker_id,
@@ -319,14 +323,13 @@ class ADBProxyService:
         target_worker_id: str,
         devices: list[str],
     ) -> dict[str, Any]:
-        from foundation.cluster_port import get_cluster_service
         from foundation.cluster_port import require_cluster_enabled as _require_cluster_enabled
         from foundation.cluster_port import run_worker_command as _run_worker_command
 
-        cluster = get_cluster_service()
+        cluster = cluster_port.get_cluster_service()
         local_worker_id = cluster.config.local_worker_id
         if source_worker_id == target_worker_id:
-            raise HTTPException(400, "设备来源和接入主机不能相同")
+            raise ApiError.malformed_request("设备来源和接入主机不能相同")
         source = self._online_proxy_worker(source_worker_id)
         target = self._online_proxy_worker(target_worker_id)
         self._require_idle_target(target_worker_id, target)
@@ -337,8 +340,7 @@ class ADBProxyService:
             (target.get("capabilities") or {}).get("adb_proxy_source_only")
         )
         if target_source_only:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"{target_worker_id} 是仅来源主机，不能作为ADB接入目标",
             )
         if (
@@ -353,12 +355,12 @@ class ADBProxyService:
             target.get("address") or target.get("hostname") or ""
         ).strip()
         if source_address.lower() in {"localhost", "127.0.0.1", "::1"}:
-            raise HTTPException(
-                409, f"{source_worker_id} 没有可供其他主机连接的内网/VPN地址"
+            raise ApiError.conflict(
+                f"{source_worker_id} 没有可供其他主机连接的内网/VPN地址",
             )
         selected = list(dict.fromkeys(filter(None, (str(item or "").strip() for item in devices))))
         if not selected:
-            raise HTTPException(400, "请至少选择一个ADB设备")
+            raise ApiError.malformed_request("请至少选择一个ADB设备")
         key = self._assignment_key(source_worker_id, target_worker_id)
         with self._lock:
             current_assignments = self.assignments()
@@ -370,7 +372,7 @@ class ADBProxyService:
         ))
         additions = [serial for serial in selected if serial not in previous_devices]
         if previous_assignment and not additions:
-            raise HTTPException(409, "所选ADB设备已全部接入该目标主机")
+            raise ApiError.conflict("所选ADB设备已全部接入该目标主机")
         requested_devices = [*previous_devices, *additions]
         usbip_assignments = [
             item for item in self.usbip_assignments().values()
@@ -383,14 +385,13 @@ class ADBProxyService:
             str(item.get("status") or "") for item in usbip_assignments
         }
         if usbip_statuses & {"unknown", "cleanup_required"}:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"{target_worker_id} 存在待确认或待清理的USB/IP分配，"
                 "请先在USB/IP当前接入中断开并清理",
+                next_actions=({"action": "Disconnect and cleanup pending USB/IP assignments on target Worker"},),
             )
         if "attaching" in usbip_statuses:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"{target_worker_id} 正在接入USB/IP设备，请稍后重试ADB接入",
             )
         usbip_serials = {
@@ -401,8 +402,7 @@ class ADBProxyService:
         }
         usbip_conflicts = sorted(set(additions) & usbip_serials)
         if usbip_conflicts:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 "接入主机已有同序列号USB/IP设备，请先断开USB/IP接入: "
                 + ", ".join(usbip_conflicts),
             )
@@ -416,14 +416,13 @@ class ADBProxyService:
         }
         proxy_conflicts = sorted(set(additions) & assigned_proxy_serials)
         if proxy_conflicts:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 "接入主机的其他ADB Proxy来源已有同序列号设备: "
                 + ", ".join(proxy_conflicts),
             )
         source_devices = {
             str(item.get("serial") or ""): item
-            for item in cluster.repository.list_devices(source_worker_id)
+            for item in worker_devices(cluster, source_worker_id)
         }
         invalid = [
             serial for serial in additions
@@ -431,12 +430,12 @@ class ADBProxyService:
             or source_devices[serial].get("state") != "available"
         ]
         if invalid:
-            raise HTTPException(
-                409, "来源设备当前不可执行ADB操作: " + ", ".join(invalid)
+            raise ApiError.conflict(
+                "来源设备当前不可执行ADB操作: " + ", ".join(invalid),
             )
         target_serials = {
             str(item.get("serial") or "")
-            for item in cluster.repository.list_devices(target_worker_id)
+            for item in worker_devices(cluster, target_worker_id)
             if str(item.get("transport") or "") != "adb_proxy"
             # 接入主机的设备清单保留已消失设备的 offline 历史记录，
             # 这些记录不占用 ADB 序列号；仅当前在线记录才算冲突。
@@ -444,8 +443,8 @@ class ADBProxyService:
         }
         conflicts = sorted(set(additions) & target_serials)
         if conflicts:
-            raise HTTPException(
-                409, "接入主机存在同序列号设备: " + ", ".join(conflicts)
+            raise ApiError.conflict(
+                "接入主机存在同序列号设备: " + ", ".join(conflicts),
             )
 
         grant = create_pair_grant(
@@ -459,14 +458,14 @@ class ADBProxyService:
                 if current_key == key:
                     continue
                 if current.get("source_worker_id") == source_worker_id:
-                    raise HTTPException(409, "该设备来源已接入其他主机")
+                    raise ApiError.conflict("该设备来源已接入其他主机")
                 if current.get("target_worker_id") == source_worker_id:
-                    raise HTTPException(
-                        409, "设备来源主机当前正在聚合其他ADB来源"
+                    raise ApiError.conflict(
+                        "设备来源主机当前正在聚合其他ADB来源",
                     )
                 if current.get("source_worker_id") == target_worker_id:
-                    raise HTTPException(
-                        409, "接入主机当前正在对外提供ADB Proxy"
+                    raise ApiError.conflict(
+                        "接入主机当前正在对外提供ADB Proxy",
                     )
             generation = max(
                 int(time.time() * 1000),
@@ -750,14 +749,13 @@ class ADBProxyService:
 
     @staticmethod
     def _online_proxy_worker(worker_id: str) -> dict[str, Any]:
-        from foundation.cluster_port import get_cluster_service
 
-        cluster = get_cluster_service()
-        worker = cluster.repository.get_worker(worker_id)
+        cluster = cluster_port.get_cluster_service()
+        worker = worker_record(cluster, worker_id)
         if not worker:
-            raise HTTPException(404, f"Worker不存在: {worker_id}")
+            raise ApiError.not_found(f"Worker不存在: {worker_id}")
         if worker.get("status") not in {"online", "busy"}:
-            raise HTTPException(409, f"Worker当前离线: {worker_id}")
+            raise ApiError.conflict(f"Worker当前离线: {worker_id}")
         capabilities = worker.get("capabilities") or {}
         installed = bool(capabilities.get("adb_proxy"))
         version = str(capabilities.get("adb_proxy_version") or "")
@@ -768,17 +766,17 @@ class ADBProxyService:
             installed = bool(local_capability.get("installed"))
             version = str(local_capability.get("version") or "")
         if not installed:
-            raise HTTPException(
-                409, f"{worker_id} 尚未安装adbproxy-rs，请重新部署Worker"
+            raise ApiError.conflict(
+                f"{worker_id} 尚未安装adbproxy-rs，请重新部署Worker",
+                next_actions=({"action": "Redeploy the Worker Agent to install adbproxy-rs"},),
             )
         if not ADBProxyService._compatible_proxy_version(version):
-            raise HTTPException(
-                409,
-                f"{worker_id} 的adbproxy-rs版本不兼容，"
-                f"请升级到 {ADB_PROXY_VERSION}",
+            raise ApiError.conflict(
+                f"{worker_id} 的adbproxy-rs版本不兼容，请升级到 {ADB_PROXY_VERSION}",
+                next_actions=({"action": f"Upgrade Worker adbproxy-rs to {ADB_PROXY_VERSION}"},),
             )
         if not (worker.get("address") or worker.get("hostname")):
-            raise HTTPException(409, f"{worker_id} 没有可连接地址")
+            raise ApiError.conflict(f"{worker_id} 没有可连接地址")
         return worker
 
     @staticmethod
@@ -792,18 +790,18 @@ class ADBProxyService:
 
     @staticmethod
     def _require_idle_target(worker_id: str, worker: dict[str, Any]) -> None:
-        from foundation.cluster_port import get_cluster_service
 
+        cluster = cluster_port.get_cluster_service()
         if worker.get("status") != "online" or int(
             worker.get("running_jobs") or 0
         ) > 0:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"{worker_id} 正在执行测试，不能重启ADB服务",
+                next_actions=({"action": "Wait for running Worker tests to complete before changing ADB proxy"},),
             )
         claimed = [
             str(item.get("serial") or "")
-            for item in get_cluster_service().repository.list_devices(worker_id)
+            for item in worker_devices(cluster, worker_id)
             if item.get("state") in {"allocated", "reserved", "external_busy"}
             # Protocol state and ownership are independent: an operation
             # claim can coexist with state='available'.  Any active
@@ -811,10 +809,10 @@ class ADBProxyService:
             or item.get("claimed")
         ]
         if claimed:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"{worker_id} 存在占用中的设备，不能重启ADB服务: "
                 + ", ".join(claimed),
+                next_actions=({"action": "Wait for claimed devices to finish or release them"},),
             )
 
     @staticmethod
@@ -829,14 +827,14 @@ class ADBProxyService:
         Devices on the target that are NOT part of this proxy assignment
         (e.g. local-USB devices) are ignored.
         """
+        cluster = cluster_port.get_cluster_service()
         if not proxy_devices:
             return
-        from foundation.cluster_port import get_cluster_service
 
         try:
             claimed = [
                 str(item.get("serial") or "")
-                for item in get_cluster_service().repository.list_devices(worker_id)
+                for item in worker_devices(cluster, worker_id)
                 if (
                     item.get("state") in {"allocated", "reserved", "external_busy"}
                     or item.get("claimed")  # operation claim with state='available'
@@ -844,10 +842,11 @@ class ADBProxyService:
                 and str(item.get("serial") or "") in proxy_devices
             ]
         except (AttributeError, RuntimeError, TypeError) as exc:
-            raise HTTPException(503, f"无法核对 {worker_id} 的设备占用状态，已拒绝断开ADB接入") from exc
+            raise ApiError.dependency_unavailable(
+                f"无法核对 {worker_id} 的设备占用状态，已拒绝断开ADB接入"
+            ) from exc
         if claimed:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"{worker_id} 存在被占用的代理设备，不能断开ADB接入: "
                 + ", ".join(claimed),
             )
@@ -863,22 +862,23 @@ class ADBProxyService:
         proxied serials) must block the operation.
         See docs/architecture/adr/0005-usbip-firmware-ownership.md.
         """
-        from foundation.cluster_port import get_cluster_service
 
+        cluster = cluster_port.get_cluster_service()
         try:
             claimed = [
                 str(item.get("serial") or "")
-                for item in get_cluster_service().repository.list_devices(worker_id)
+                for item in worker_devices(cluster, worker_id)
                 if (
                     item.get("state") in {"allocated", "reserved", "external_busy"}
                     or item.get("claimed")  # operation claim with state='available'
                 )
             ]
         except (AttributeError, RuntimeError, TypeError) as exc:
-            raise HTTPException(503, f"无法核对 {worker_id} 的设备占用状态，已拒绝断开ADB接入") from exc
+            raise ApiError.dependency_unavailable(
+                f"无法核对 {worker_id} 的设备占用状态，已拒绝断开ADB接入"
+            ) from exc
         if claimed:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 f"{worker_id} 存在占用中的设备（含本机USB设备），不能断开ADB接入: "
                 + ", ".join(claimed),
             )

@@ -6,7 +6,6 @@ from typing import Any
 from features.automation import register_worker_status_port
 from features.cluster import register_cluster_port
 from features.devices.inventory.host import register_devices_port
-from features.devices.locks import devices_display_name_resolver
 from features.email import (
     configure_attachment_resolver,
     configure_manager_provider,
@@ -22,7 +21,6 @@ from features.redmine.service import RedmineService
 from features.reports import ReportAnalyzer, ReportFailureAnalyzer
 from features.sdk import search_indexed_source
 from foundation.config import ConfigManager, RuntimeSettings, settings
-from foundation.device_locks import configure_display_name_resolver
 
 
 def _universal_analyzer_factory(config: dict[str, Any] | None = None) -> UniversalAIAnalyzer:
@@ -154,6 +152,12 @@ def _wire_cross_feature_services(runtime_settings: RuntimeSettings = settings) -
     from features.ops import register_ops_ports
 
     register_ops_ports()
+    # 固件暂存（gms_firmware_uploads）不在通用上传临时根内，其回收策略
+    # （重试窗口、进行中的烧写/merge 锁）属于 firmware 自身；无人值守清扫
+    # 通过 port 触发，避免 ops 直接遍历另一个 feature 的暂存布局。
+    from features.firmware import register_firmware_ports
+
+    register_firmware_ports()
     # 依赖倒置：磁盘卫生需要"非终态 run 集合"保护暂存固件（fail-closed），
     # automation 经 foundation.automation_port 反向提供，避免 ops→automation
     # 内部模块直连闭合跨 feature 依赖。
@@ -177,7 +181,6 @@ def _wire_cross_feature_services(runtime_settings: RuntimeSettings = settings) -
         report_analyzer_factory=ReportAnalyzer,
         ai_analyzer_factory=_universal_analyzer_factory,
     )
-    configure_display_name_resolver(devices_display_name_resolver)
 
 
 def build_services(

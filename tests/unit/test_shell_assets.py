@@ -71,6 +71,21 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     expected_paths[start:end] = [f"/static/{RUNTIME_PATH}"]  # bundle 合并为一条
     actual_paths = [src.split("?")[0] for src in new_scripts]
     assert actual_paths == expected_paths
+    # Shared terminal helper belongs outside the Shell-only bundle, but must
+    # execute before the bundled workspace and the route-command terminal.
+    helper = "/static/js/terminal-runtime.js"
+    assert actual_paths.count(helper) == 1
+    assert actual_paths.index(helper) < actual_paths.index(f"/static/{RUNTIME_PATH}")
+    assert actual_paths.index(helper) < actual_paths.index("/static/js/shell/shell-terminal.js")
+    assert all(path.name != "terminal-runtime.js" for path, *_ in asset.sources)
+    serial = (ROOT / "features/devices/ui/page.html").read_text(encoding="utf-8")
+    serial_scripts = ScriptSources(serial).sources
+    serial_helper = next(src for src in serial_scripts if src.split("?")[0] == helper)
+    shell_helper = next(src for src in new_scripts if src.split("?")[0] == helper)
+    assert serial_helper == shell_helper
+    assert serial_scripts.index(serial_helper) < next(
+        i for i, src in enumerate(serial_scripts) if src.startswith("/devices-console/page.js")
+    )
     assert len(new_scripts) == len(old_scripts) - (end - start - 1)
     # 所有 URL 的 ?v= 均为 12 位内容摘要（手工日期标签已消灭）。
     for src in new_scripts:

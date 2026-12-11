@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import shlex
 
+from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from features.devices import (
@@ -12,6 +13,7 @@ from features.devices import (
     device_lock_manager,
     release_device_locks,
 )
+from features.users import get_client_username_from_request
 from foundation.error_model import ApiError
 from foundation.security import sanitize_device_ids
 
@@ -84,6 +86,16 @@ def resolve_gsi_remote_image(
     if remote_file_exists(ssh, remote_candidate):
         return remote_candidate, None
     return None, f"{label} not found: {remote_candidate}"
+
+
+async def lock_burn_devices(request: Request, owner_id: str, devices: list, error_prefix="Devices occupied"):
+    """Lock under the resource owner, never the notification actor/client ID."""
+    return await runtime.lock_firmware_devices(
+        client_id=owner_id,
+        username=get_client_username_from_request(request),
+        devices=devices,
+        error_prefix=error_prefix,
+    )
 
 
 async def lock_firmware_devices(

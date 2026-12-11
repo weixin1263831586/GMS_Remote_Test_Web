@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Query, Request
@@ -306,9 +305,10 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
     """按设备属性（model / android_version / soc / worker）一键生成分组定义（per-user）。
 
     结果写回当前用户的 device_groups（变成可再手动微调的持久分组），并返回新分组列表。
-    每个分组名形如 "model: Pixel 7"，id 形如 "auto_<dim>_<sanitized>"。
+    分组名称由公共工厂生成，自动归组规则单独存储，ID 保持原格式。
     """
     from features.users import (
+        build_automatic_device_group,
         cluster_device_properties,
         current_username_for_request,
         enforce_exclusive_device_group,
@@ -384,9 +384,6 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
         if not value_to_devices:
             return _api_success({"groups": []}, "当前无在线设备")
 
-    def _sanitize(value: str) -> str:
-        return re.sub(r"[^a-zA-Z0-9_-]+", "_", value).strip("_") or "unknown"
-
     username = current_username_for_request(request)
     existing_groups = load_device_groups(username)
     # 去掉所有旧的自动分组（不限维度），保留用户手建分组
@@ -397,15 +394,12 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
 
     new_groups = list(kept)
     for value, devs in value_to_devices.items():
-        gid = f"auto_{dim}_{_sanitize(value)}"
-        # 若与手建分组 id 冲突则跳过该值，避免覆盖用户数据
+        group = build_automatic_device_group(dim, value, devs)
+        gid = group["id"]
+        # 保留原有 ID 冲突处理，不改变设备归属。
         if any(g["id"] == gid for g in new_groups):
-            gid = f"{gid}_{devs[0][:4]}"
-        new_groups.append({
-            "id": gid,
-            "name": f"{dim}: {value}",
-            "device_ids": devs,
-        })
+            group["id"] = f"{gid}_{devs[0][:4]}"
+        new_groups.append(group)
 
     # 规整一次（补 color、去重 device_ids、followed 默认 False）
     new_groups = normalize_device_groups(new_groups)
@@ -413,6 +407,7 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
     for g in new_groups:
         if g["id"].startswith(f"auto_{dim}_"):
             enforce_exclusive_device_group(new_groups, g["id"], g["device_ids"])
-    save_device_groups(username, new_groups)
+    if not save_device_groups(username, new_groups):
+        return _api_error("保存设备分组失败", status_code=503)
 
-    return _api_success({"groups": new_groups}, f"已按 {dim} 生成 {len(value_to_devices)} 个分组")
+    return _api_success({"groups": new_groups}, f"已自动生成 {len(value_to_devices)} 个分组")

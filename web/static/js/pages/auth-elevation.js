@@ -54,10 +54,8 @@ let _elevationExpiryTimer = null;
 const _MAX_ELEVATION_TIMER_MS = 0x7fffffff;
 
 function _clearElevationExpiryTimer() {
-    if (_elevationExpiryTimer) {
-        clearTimeout(_elevationExpiryTimer);
-        _elevationExpiryTimer = null;
-    }
+    _elevationExpiryTimer?.();
+    _elevationExpiryTimer = null;
 }
 
 function _markElevated(elevatedUntilIso) {
@@ -83,7 +81,7 @@ function _markElevated(elevatedUntilIso) {
             // Browsers clamp delays above signed 32-bit milliseconds; passing
             // a farther expiry can otherwise fire almost immediately. Re-arm
             // long grants in bounded segments and check the absolute deadline.
-            _elevationExpiryTimer = setTimeout(
+            _elevationExpiryTimer = window.GmsResources.timeout(
                 scheduleExpiry,
                 Math.min(remaining, _MAX_ELEVATION_TIMER_MS)
             );

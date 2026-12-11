@@ -5,17 +5,17 @@
 function toolsRenderCategoryHeader({ category, icon, count }) {
     const safeCategory = escapeIconAttr(category);
     return `
-            <div class="category-header">
+            <div class="category-header ui-workspace-toolbar ui-workspace-divider">
                 <div class="tools-category-title">
                     <span class="tools-category-icon">${escapeHtml(icon)}</span>
-                    <button type="button" data-tools-action="edit-category" data-category="${safeCategory}" class="tools-category-name"><span class="category-name">${escapeHtml(category)}</span></button>
+                    <button type="button" data-tools-action="edit-category" data-category="${safeCategory}" class="tools-category-name ui-workspace-control"><span class="category-name">${escapeHtml(category)}</span></button>
                     <span class="ui-status tools-category-count">${count}</span>
                 </div>
                 <div class="ui-action-group">
-                    <button type="button" data-tools-action="add-tool" data-category="${safeCategory}" class="btn-xs btn-primary">
+                    <button type="button" data-tools-action="add-tool" data-category="${safeCategory}" class="btn-xs btn-primary ui-workspace-control" data-busy-size="plain">
                         添加工具
                     </button>
-                    <button type="button" data-tools-action="delete-category" data-category="${safeCategory}" class="btn-xs btn-danger"
+                    <button type="button" data-tools-action="delete-category" data-category="${safeCategory}" class="btn-xs btn-danger ui-workspace-control"
                         title="删除分类">
                         🗑️
                     </button>
@@ -26,7 +26,7 @@ function toolsRenderCategoryHeader({ category, icon, count }) {
 function toolsRenderCategorySection({ category, catIndex, icon, count, cardsHtml }) {
     const safeCategory = escapeIconAttr(category);
     return `
-        <div class="category-section" data-category="${safeCategory}" data-category-index="${catIndex}" draggable="true">
+        <div class="category-section ui-workspace-flush-heading" data-category="${safeCategory}" data-category-index="${catIndex}" draggable="true">
 ${toolsRenderCategoryHeader({ category, icon, count })}
             <div class="tools-grid">
 ${cardsHtml}
@@ -43,6 +43,14 @@ function toolsRenderEmptyGrid({ icon, title, hint }) {
             <div class="tools-empty-hint">${escapeHtml(hint)}</div>
         </div>
     `;
+}
+
+// User-managed links and tools share the same action markup and geometry.
+function toolsRenderEditDeleteActions(category, index) {
+    const safeCategory = escapeIconAttr(category);
+    return `
+        <button type="button" class="btn-act act-edit" aria-label="编辑工具" data-tools-action="edit-tool" data-category="${safeCategory}" data-index="${index}">✏️</button>
+        <button type="button" class="btn-act act-danger" aria-label="删除工具" data-tools-action="delete-tool" data-category="${safeCategory}" data-index="${index}">🗑️</button>`;
 }
 
 function toolsRenderToolCard({ tool, category, index, cardColor, actionsHtml, cardClass = '', clickAttrs = '', dragAttrs = '', tooltip = '' }) {
@@ -62,7 +70,7 @@ function toolsRenderToolCard({ tool, category, index, cardColor, actionsHtml, ca
                 </div>
             </div>
 
-            <div class="tool-actions">
+            <div class="tool-actions ui-action-group">
                 ${actionsHtml}
             </div>
         </div>

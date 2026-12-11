@@ -27,7 +27,7 @@ function scheduleConnectedDeviceCatchup(expectedSerials, delays) {
         ? delays
         : (delays === undefined ? [2000, 5000, 10000] : []);
     if (!expectedSerials || !expectedSerials.length || !schedule.length) return;
-    setTimeout(async () => {
+    window.GmsResources.document.timeout(async () => {
         try {
             await loadDevices(true, { silent: true });
         } catch (error) {
@@ -80,8 +80,9 @@ function initWebSocket() {
         const wsUrl = `${protocol}//${window.location.host}/api/system/websocket/${encodeURIComponent(clientId)}`;
 
         debugLog(`[WebSocket] Connecting to: ${wsUrl}`);
-        const websocket = new WebSocket(wsUrl);
+        const websocket = window.gmsCreateSocket(wsUrl);
         state.websocket = websocket;
+        window.GmsResources.document.socket(websocket);
 
         websocket.onopen = () => {
             if (state.websocket !== websocket) {

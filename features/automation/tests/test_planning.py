@@ -13,6 +13,7 @@ from features.automation.plan_store import PlanConflictError
 from features.automation.planning import AutomationPlanner
 from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
+from features.automation.tests.run_seed import seed_run
 
 
 @pytest.fixture
@@ -41,7 +42,7 @@ def save(context, *, count=2, retries=0, enabled=False, stop=True):
 
 
 def finish(service, run_id, *, failed=0, status='completed', folder='2026.10.31_10.00.00'):
-    service.store.update_run(run_id, status=status, report_id='report-' + run_id,
+    seed_run(service.store, run_id, status=status, report_id='report-' + run_id,
                              test_summary_json=json.dumps({
                                  'outcome': 'failed' if failed else 'passed',
                                  'failed': failed, 'passed': 10 - failed, 'total': 10,
@@ -213,7 +214,7 @@ def test_unknown_results_stop_following_steps_by_default(context):
     plan = save(context)
     planner.start(plan['id'], owner)
     run = service.list_runs()[0]
-    service.store.update_run(run['id'], status='completed')
+    seed_run(service.store, run['id'], status='completed')
     planner.tick()
     assert len(service.list_runs()) == 1
     assert planner.store.batches(plan['id'])[0]['status'] == 'failed'
@@ -251,7 +252,7 @@ def test_collected_retry_context_survives_analysis_and_drives_exact_retry(contex
 
     planner, service, owner, _, _ = context
     root = service.create_run(step(retries=1), created_by=owner.id, principal=owner)
-    service.store.update_run(root['id'], status='report_collecting')
+    seed_run(service.store, root['id'], status='report_collecting')
     orchestrator = AutomationOrchestrator(service.store, ResultExecutor())
     for _ in range(3):
         orchestrator.advance_run(root['id'])
@@ -267,7 +268,7 @@ def test_retry_refuses_report_from_other_worker_and_disabled_owner(context):
     finish(service, run['id'], failed=1)
     snapshot = json.loads(service.store.get_run(run['id'])['test_summary_json'])
     snapshot['retry_worker_id'] = 'worker-2'
-    service.store.update_run(run['id'], test_summary_json=json.dumps(snapshot))
+    seed_run(service.store, run['id'], test_summary_json=json.dumps(snapshot))
     planner.tick()
     assert len(service.list_runs()) == 1
     run2 = service.create_run(step(retries=1), created_by=owner.id, principal=owner)

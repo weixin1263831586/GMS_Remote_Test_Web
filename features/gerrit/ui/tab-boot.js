@@ -11,9 +11,8 @@
     const requested = new URLSearchParams(location.search).get('tab');
     // A hard refresh starts from the first tab; a plain reload restores the
     // last one, with an explicit URL tab taking precedence.
-    initial = window.gmsForceFirstTab ? 'department'
-      : (names.includes(requested) ? requested : null)
-        || window.gmsPrivateSessionStorage.getItem('gerritCurrentTab') || 'personal';
+    const saved = window.GmsPageRefresh.tabs.read('gerritCurrentTab', names[0]);
+    initial = (names.includes(requested) ? requested : null) || saved || 'personal';
   } catch (_error) { /* storage unavailable: fall back to the default tab */ }
   if (!names.includes(initial)) initial = 'personal';
   window.__gerritInitialTab = initial;

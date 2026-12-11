@@ -6,15 +6,15 @@
                 <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="closeFirmwareModal">&times;</button>
             {% include 'components/modal-header-rule.html' %}</div>
             <div class="modal-body">
-                <div class="firmware-preflight-grid"><section class="tech-section firmware-target-card"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#device"></use></svg>设备目标</h3><div class="modal-form-row">
+                <div class="firmware-preflight-grid tech-form-grid"><section class="tech-section firmware-target-card"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#device"></use></svg>设备目标</h3><div class="modal-form-row">
                         <label>目标设备:</label>
-                        <div class="firmware-target-list" id="firmware-target-devices">未选择</div>
+                        <div class="firmware-target-list ui-readonly-list" id="firmware-target-devices">未选择</div>
                     </div></section><section class="tech-section firmware-artifact-card"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#package"></use></svg>固件文件</h3><div class="modal-form-row tech-field-card"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#package"></use></svg></span>
                         <label for="firmware-path">固件文件:</label>
                         <div class="input-with-btn">
                             <input type="text" id="firmware-path" placeholder="选择本机文件或输入服务器固件路径" />
-                            <button class="btn-small" data-click="browseLocalFileForFirmware">本机</button>
-                            <button class="btn-small" data-click="browseRemoteFileForFirmware">服务器</button>
+                            <button class="btn-small" data-click="browseLocalFileForFirmware" data-busy-size="short">本机</button>
+                            <button class="btn-small" data-click="browseRemoteFileForFirmware" data-busy-size="plain">服务器</button>
                         </div>
                     </div></section><div class="modal-fieldset tech-section firmware-recovery-card">
                     <h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#workflow"></use></svg>烧写后恢复（AOA）</h3>
@@ -46,8 +46,8 @@
             </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-                    <button class="btn-xxs" data-click="closeFirmwareModal">取消</button>
-                    <button class="btn-xxs btn-primary" data-click="submitFirmwareBurn">开始烧写</button>
+                    <button class="btn-xxs" data-click="closeFirmwareModal" data-busy-size="short">取消</button>
+                    <button class="btn-xxs btn-primary" data-click="submitFirmwareBurn" data-busy-size="plain">开始烧写</button>
                 </div>
 </div>
     </div>

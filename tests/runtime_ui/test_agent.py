@@ -61,7 +61,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                     }""")
                     self.assertEqual(geometry["list"], [8] * 4, geometry)
                     self.assertEqual(geometry["card"], [8] * 4, geometry)
-                    self.assertEqual(geometry["header"], [3, 8, 3, 8], geometry)
+                    self.assertEqual(geometry["header"], [6, 8, 6, 8], geometry)
                     self.assertEqual(geometry["radius"], 6, geometry)
                     for key in ("gap", "markerGap", "firstInset", "bottomInset", "leftInset", "rightInset"):
                         self.assertAlmostEqual(geometry[key], 8, delta=1)
@@ -163,8 +163,16 @@ class RuntimeAgentTests(RuntimeUiHarness):
                                         blank:wrap.clientHeight - el.getBoundingClientRect().height,
                                         lastRowBottomDelta:el.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom,
                                         headingCenterDelta:Math.abs((h.left + h.right - label.left - label.right) / 2),
-                                        empty:last.querySelector('td[colspan]')?.textContent.trim() || ''};
+                                        empty:last.querySelector('td[colspan]')?.textContent.trim() || '',
+                                        actionBudget:parseFloat(getComputedStyle(heading).getPropertyValue('--ui-action-width-short'))
+                                            + parseFloat(getComputedStyle(heading).paddingLeft) + parseFloat(getComputedStyle(heading).paddingRight) + 2,
+                                        actionsFit:[...el.tBodies[0].querySelectorAll('.ui-table-actions button')].every(button => {
+                                            const rect=button.getBoundingClientRect(), cell=button.closest('td').getBoundingClientRect();
+                                            return rect.left >= cell.left - 1 && rect.right <= cell.right + 1 &&
+                                                button.scrollWidth <= button.clientWidth + 1 && getComputedStyle(button).whiteSpace === 'nowrap';
+                                        })};
                             }""")
+                            self.assertTrue(metrics["actionsFit"], metrics)
                             self.assertLessEqual(metrics["blank"], 2, metrics)
                             self.assertLessEqual(metrics["lastRowBottomDelta"], 2, metrics)
                             self.assertLessEqual(metrics["headingCenterDelta"], 1, metrics)
@@ -179,7 +187,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                                     self.assertGreater(widths[7], 150, metrics)
                                 self.assertLessEqual(widths[2], 77, metrics)
                                 self.assertLessEqual(widths[3], 89, metrics)
-                                self.assertAlmostEqual(widths[10], 94, delta=1, msg=str(metrics))
+                                self.assertAlmostEqual(widths[10], metrics["actionBudget"], delta=1, msg=str(metrics))
                                 if width >= 1792:
                                     self.assertLessEqual(metrics["wrapScrollWidth"], metrics["wrapWidth"] + 1, metrics)
                             if count == 0:
@@ -220,7 +228,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                 }""")
             before = geometry()
             row_height = panel.evaluate("root => parseFloat(getComputedStyle(root).getPropertyValue('--ui-table-row-height'))")
-            self.assertGreaterEqual(before["stats"]["height"], 95)
+            self.assertEqual(before["stats"]["height"], 80)
             expect(panel.locator("#agent-sdk-sources-refresh")).to_be_disabled()
             expect(panel.locator("#agent-sdk-sources-refresh")).to_have_text("刷新中")
             # Pump Playwright events until both deliberately deferred reads arrive.

@@ -218,6 +218,7 @@ package_web_app() {
             --exclude '*.pyo' \
             --exclude 'data/' \
             --exclude '/dist/' \
+            --exclude '/tools/android-internals-wiki' \
             --exclude '/tools/gms-worker-native/target/' \
             --exclude '/tools/adbproxy-rs/target/' \
             --exclude '/tools/GMS-Host-Tools/jdk-11/' \
@@ -279,7 +280,7 @@ install_system_packages() {
             openssh-client openssh-server sudo iproute2 x11vnc novnc websockify \
             libudev1 \
             || fail "系统依赖安装失败。当前日志显示多为 DNS 解析失败，请先修复目标机器外网 DNS 或 apt 源后重试"
-        for optional_pkg in usbip adb fastboot android-tools-adb android-tools-fastboot default-jre; do
+        for optional_pkg in tigervnc-scraping-server usbip adb fastboot android-tools-adb android-tools-fastboot default-jre; do
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${optional_pkg}" >/dev/null 2>&1 || true
         done
         # 生产安装器不执行远程脚本。Tailscale 必须来自组织批准、
@@ -328,6 +329,7 @@ copy_project() {
             --exclude '*.log.backup.*' \
             --exclude 'local.diff' \
             --exclude '/dist/' \
+            --exclude '/tools/android-internals-wiki' \
             --exclude '/tools/gms-worker-native/target/' \
             --exclude '/tools/adbproxy-rs/target/' \
             --exclude '/tools/GMS-Host-Tools/jdk-11/' \
@@ -359,6 +361,32 @@ setup_python_env() {
     fi
     sudo -H -u "${RUN_USER}" bash -c 'cd -- "$1" && exec "$2" -c "import app"' \
         _ "${INSTALL_DIR}" "${INSTALL_PYTHON}"
+}
+
+provision_android_wiki() {
+    local wiki_dir="${INSTALL_DIR}/tools/android-internals-wiki"
+    local provision
+    provision="$(sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" - "${INSTALL_DIR}" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(root))
+from foundation.config import ConfigManager
+
+config = ConfigManager(project_root=root).load_config()
+wiki = config.get("external_knowledge", {}).get("providers", {}).get("android_internals", {})
+if isinstance(wiki, dict) and wiki.get("enabled") and wiki.get("repo_root"):
+    configured = Path(wiki["repo_root"]).expanduser()
+    if root / configured == root / "tools/android-internals-wiki":
+        print("yes")
+PY
+)" || { warn "无法读取 Wiki 部署配置"; return 0; }
+    if [[ "${provision}" == yes ]]; then
+        sudo -H -u "${RUN_USER}" env GIT_TERMINAL_PROMPT=0 bash \
+            "${INSTALL_DIR}/tools/scripts/maintenance/update_android_internals_wiki.sh" --ensure "${wiki_dir}" \
+            || warn "Android Internals Wiki 未部署，请检查 Git、网络和目标目录后重新准备克隆"
+    fi
 }
 
 setup_runtime_secrets() {
@@ -776,7 +804,7 @@ Environment=UBUNTU_USER=${RUN_USER}
 Environment=UBUNTU_HOST=${HOST_IP}
 Environment=GMS_LOCAL_SERVER=${RUN_USER}@${HOST_IP}
 Environment=GMS_PRIVATE_KEY_PATH=${SSH_KEY_PATH}
-ExecStart=${INSTALL_PYTHON} -m bootstrap.server app:app --host 0.0.0.0 --port ${PORT} --workers 1 --backlog 2048 --limit-concurrency 512 --timeout-keep-alive 120 --log-level info --access-log --ssl-keyfile ${CERT_KEY} --ssl-certfile ${CERT_CRT}
+ExecStart=${INSTALL_PYTHON} -m bootstrap.server app:app --host 0.0.0.0 --port ${PORT} --workers 1 --backlog 2048 --limit-concurrency 512 --timeout-keep-alive 120 --ws-per-message-deflate false --log-level info --access-log --ssl-keyfile ${CERT_KEY} --ssl-certfile ${CERT_CRT}
 Restart=always
 RestartSec=3
 UMask=0077
@@ -989,6 +1017,7 @@ install_web_app() {
     setup_local_ssh_key
     write_runtime_config
     verify_runtime_config
+    provision_android_wiki
     setup_suite_dir
     configure_sudoers
     configure_networkmanager_policy

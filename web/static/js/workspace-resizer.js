@@ -60,13 +60,14 @@
             else return;
             event.preventDefault();
         });
-        new ResizeObserver(() => {
+        const ro = new ResizeObserver(() => {
             if (!visible()) {
                 if (drag) stop(drag.id);
                 return;
             }
             apply();
-        }).observe(layout);
+        });
+        window.GmsResources.observe(ro, layout);
         apply();
     }
 

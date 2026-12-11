@@ -3,7 +3,7 @@
 body { margin:0;  color:var(--text); background:var(--page-background); display:flex; flex-direction:column; height:100vh; overflow:hidden; }
 header { background:var(--card); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; gap:var(--ui-spacing-md); align-items:center; flex-wrap:wrap; }
 /* 标题行高与动作区一致，剩余空间由公共 flex 布局分配。 */
-h1 { margin:0 12px 0 0;  line-height:32px; white-space:nowrap; }
+h1 { margin:0 12px 0 0;  line-height:var(--ui-workspace-toolbar-height); white-space:nowrap; }
 .summary { color:var(--muted);  line-height:1.7; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
 header { flex:0 0 auto; }
@@ -33,7 +33,6 @@ td.wrap { white-space:normal; overflow:visible; text-overflow:unset; }
 a { color:var(--primary-light); text-decoration:none; }
 a:hover { text-decoration:underline; }
 .pager { align-self:flex-end; margin-top:var(--ui-page-edge); box-sizing:border-box; background:var(--card); border:1px solid var(--border); border-radius:var(--ui-radius-control); padding:var(--ui-spacing-xs); }
-.pager button { height:var(--ui-control-height-dense); }
 .pager .muted { color:var(--muted);  }
 /* 手机宽度（CI E2E 390px 实测 GMS 更新中心
    筛选控件溢出）：公共两列降为单列，控件不再撑破视口。min-width:0

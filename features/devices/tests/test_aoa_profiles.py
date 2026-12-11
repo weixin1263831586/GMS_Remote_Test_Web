@@ -273,11 +273,12 @@ def test_playback_control_port_uses_authenticated_owner(environment, monkeypatch
 
     monkeypatch.setattr("features.devices.aoa.api.require_human_principal", lambda _: None)
     monkeypatch.setattr("features.devices.aoa.api.principal_owner_id", lambda _: "owner-1")
+    monkeypatch.setattr("features.devices.aoa.api.principal_actor_id", lambda _: "actor-1")
     control = AsyncMock(return_value={"success": True, "accepted": True})
     monkeypatch.setattr(cluster_port, "control_aoa_playback", control)
     response = environment.post("/api/devices/aoa/playback/pb-owned/control", json={"worker_id": "worker-a", "action": "pause"})
     assert response.status_code == 200
-    control.assert_awaited_once_with("pb-owned", "worker-a", "owner-1", "pause")
+    control.assert_awaited_once_with("pb-owned", "worker-a", "owner-1", "actor-1", "pause")
 
 
 def test_command_digest_preserves_frozen_utf8_wire_format():

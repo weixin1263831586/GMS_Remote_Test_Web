@@ -20,6 +20,7 @@ from .analyzer import (
     UniversalAIAnalyzer,
     call_provider_chain,
     first_local_provider,
+    stopped_gateway_result,
 )
 from .config import (
     ContextBudgetError,
@@ -54,12 +55,17 @@ from .health import (
 from .http_client import (
     API_FORMAT_ANTHROPIC,
     API_FORMAT_OPENAI,
+    CompletionResult,
+    ModelCallStoppedError,
     api_format_for,
     build_chat_request,
     endpoint_url,
+    interpret_chat_response,
+    output_budget,
     parse_response_text,
     post_chat,
     rejects_disabling_thinking,
+    stopped_completion,
 )
 
 # ---- kkagent headless 引擎（process / sandbox / config / trace / session）----
@@ -105,9 +111,11 @@ __all__ = [
     "TOOL_OUTPUT_PREVIEW_CHARS",
     "TURN_TIMEOUT_SECONDS",
     "CappedCapture",
+    "CompletionResult",
     "ContextBudgetError",
     "HeadlessTurnResult",
     "KkAgentStreamTrace",
+    "ModelCallStoppedError",
     "ModelSpec",
     "ToolTrace",
     "UniversalAIAnalyzer",
@@ -127,6 +135,7 @@ __all__ = [
     "endpoint_url",
     "extract_turn_events",
     "first_local_provider",
+    "interpret_chat_response",
     "interrupted_exit",
     "is_local_provider",
     "list_agent_profiles",
@@ -135,6 +144,7 @@ __all__ = [
     "model_catalog_fingerprint",
     "model_config",
     "normalize_agent_profile_name",
+    "output_budget",
     "parse_response_text",
     "post_chat",
     "probe_provider",
@@ -148,6 +158,8 @@ __all__ = [
     "run_headless_turn",
     "settle_reader_future",
     "signal_label",
+    "stopped_completion",
+    "stopped_gateway_result",
     "strip_ansi",
     "summarize_stderr",
     "terminate_process_tree",

@@ -500,7 +500,7 @@ function renderTestSuiteBrowserList() {
         row.dataset.suitePath = suite.tools_path;
 
         const badge = document.createElement('span');
-        badge.className = 'suite-type-badge';
+        badge.className = 'suite-type-badge ui-status';
         let displayType = suite.test_type || '-';
         // 将 cts-verifier 显示为 CTS-V
         if (displayType === 'cts-verifier') displayType = 'cts-v';

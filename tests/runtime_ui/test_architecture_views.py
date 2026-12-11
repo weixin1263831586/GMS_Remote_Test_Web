@@ -119,7 +119,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 }'''), name)
 
                 self.assertTrue(pane.locator('.arch-scene-canvas').evaluate(
-                    "canvas => canvas.style.transform === 'none' || canvas.style.transform.startsWith('scaleX(')"
+                    "canvas => getComputedStyle(canvas).transform === 'none'"
                 ), name)
                 expect(pane.locator('.arch-v2-heading')).to_have_count(0)
                 expect(pane.locator('.arch-v2-intro')).to_have_count(0)
@@ -159,8 +159,20 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                         });
                     });
                 }'''), name)
-                if name != 'platform':
-                    expect(pane.locator('.arch-v2-mini')).to_have_count(3)
+                expect(pane.locator('.arch-v2-flow-bottom > .arch-scene-bottom-card')).to_have_count(3)
+                expect(pane.locator('.arch-scene-controller-emblem')).to_have_count(0)
+                if name == 'platform':
+                    cards = pane.locator('.arch-scene-bottom-card')
+                    for index, count in enumerate((4, 4, 6)):
+                        expect(cards.nth(index).locator('tbody tr')).to_have_count(count)
+                    expect(cards.nth(1)).to_contain_text('Bootstrap / Runtime')
+                    expect(cards.nth(2)).to_contain_text('证据门禁、结论复核与结果追踪')
+                    self.assertTrue(pane.evaluate('''el => {
+                        if (innerWidth < 1400 || innerHeight < 780) return true;
+                        const graph = el.querySelector('.arch-scene-panel').getBoundingClientRect();
+                        const bottom = el.querySelector('.arch-v2-flow-bottom').getBoundingClientRect();
+                        return graph.height / (graph.height + bottom.height) >= 0.70;
+                    }'''), name)
                 self.assertTrue(pane.locator('.arch-scene-scroll').evaluate(
                     'el => el.scrollWidth >= el.clientWidth'), name)
 
@@ -177,6 +189,95 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
             child.goto(child.url, wait_until='domcontentloaded')
             expect(frame.locator('[data-arch="knowledge-assistant"]')).to_have_attribute('aria-selected', 'true')
             expect(frame.locator('[data-arch-pane="knowledge-assistant"] .arch-scene-node')).to_have_count(9)
+
+            for width, height in ((1920, 1080), (1792, 856), (1280, 720)):
+                page.set_viewport_size({'width': width, 'height': height})
+                typography = None
+                for name in VIEWS:
+                    with self.subTest(view=name, width=width, height=height):
+                        frame.locator(f'[data-arch="{name}"]').click()
+                        child.wait_for_function("""name => {
+                            const pane = document.querySelector('[data-arch-pane="' + name + '"]');
+                            const scroll = pane.querySelector('.arch-scene-scroll');
+                            const bottom = pane.querySelector('.arch-v2-flow-bottom');
+                            const canvas = pane.querySelector('.arch-scene-canvas');
+                            const boxes = [...canvas.querySelectorAll('.arch-scene-node, .arch-scene-path, .arch-scene-edge-pill, .arch-scene-edge-label')]
+                                .map(node => node.getBoundingClientRect());
+                            const content = {
+                                left: Math.min(...boxes.map(box => box.left)),
+                                right: Math.max(...boxes.map(box => box.right)),
+                                top: Math.min(...boxes.map(box => box.top)),
+                                bottom: Math.max(...boxes.map(box => box.bottom))
+                            };
+                            const pad = innerWidth > 1190 ? 32 : innerWidth > 760 ? 24 : 16;
+                            const frame = canvas.getBoundingClientRect();
+                            const viewport = scroll.getBoundingClientRect();
+                            const insets = [content.left - frame.left, frame.right - content.right,
+                                content.top - frame.top, frame.bottom - content.bottom];
+                            if (insets.some(value => Math.abs(value - pad) > 2)
+                                || parseFloat(getComputedStyle(bottom).gap) !== 8) return false;
+                            const left = viewport.left + scroll.clientLeft;
+                            const top = viewport.top + scroll.clientTop;
+                            const right = left + scroll.clientWidth;
+                            const end = top + scroll.clientHeight;
+                            // Center when the diagram fits; on narrow screens keep its leading
+                            // edge reachable through ordinary horizontal scrolling.
+                            if (frame.width <= scroll.clientWidth + 1
+                                && Math.abs((content.left - left) - (right - content.right)) > 2) return false;
+                            if (frame.height <= scroll.clientHeight + 1
+                                && Math.abs((content.top - top) - (end - content.bottom)) > 2) return false;
+                            if (innerWidth >= 1400 && innerHeight >= 780) {
+                                const graph = pane.querySelector('.arch-scene-panel').getBoundingClientRect();
+                                const cards = bottom.getBoundingClientRect();
+                                const utilization = (content.right - content.left) / scroll.clientWidth;
+                                return Math.abs(innerHeight - cards.bottom) <= 8
+                                    && graph.height / (graph.height + cards.height) >= 0.70
+                                    && utilization >= 0.80;
+                            }
+                            return true;
+                        }""", arg=name)
+                        metrics = frame.locator(f'[data-arch-pane="{name}"] .arch-scene-canvas').evaluate('''canvas => {
+                            const zoom = Number(getComputedStyle(canvas).zoom);
+                            const role = selector => [...canvas.querySelectorAll(selector)].map(
+                                el => Number.parseFloat(getComputedStyle(el).fontSize) * zoom);
+                            const roles = ['.arch-scene-title strong', '.arch-scene-title small',
+                                '.arch-scene-chip', '.arch-scene-edge-label'].map(role);
+                            const labels = [...canvas.querySelectorAll('[data-scene-edge-label]')];
+                            const paths = [...canvas.querySelectorAll('.arch-scene-path')];
+                            const refined = new Set(['校验入队','授权召回','规范召回','背景知识',
+                                '状态 / 结果','范围内召回','套件准备','结果索引','选定 Source','二选一接入']);
+                            const crowded = [];
+                            const near = labels.every(group => {
+                                const box = group.querySelector('rect').getBBox();
+                                const path = paths[Number(group.dataset.sceneEdgeLabel)];
+                                const length = path.getTotalLength();
+                                let distance = Infinity;
+                                for(let s=0;s<=length;s+=2){
+                                    const p=path.getPointAtLength(s);
+                                    const dx=Math.max(box.x-p.x,0,p.x-box.x-box.width);
+                                    const dy=Math.max(box.y-p.y,0,p.y-box.y-box.height);
+                                    distance=Math.min(distance,Math.hypot(dx,dy)*zoom);
+                                }
+                                const label = group.querySelector('text').textContent;
+                                // At desktop sizes the refined labels must not sit on
+                                // any part of their own wire, including rounded bends.
+                                if (innerWidth >= 1400 && refined.has(label) && distance < 3)
+                                    crowded.push(label);
+                                return distance<=24;
+                            });
+                            return {roles, near, crowded, count: labels.length, paths: paths.length};
+                        }''')
+                        self.assertEqual(metrics['count'], metrics['paths'], name)
+                        self.assertTrue(metrics['near'], name)
+                        self.assertEqual(metrics['crowded'], [], (name, width, height))
+                        sizes = [values[0] for values in metrics['roles']]
+                        for values in metrics['roles']:
+                            self.assertLess(max(values)-min(values), 0.15, name)
+                        if typography is None:
+                            typography = sizes
+                        else:
+                            for actual, expected_size in zip(sizes, typography):
+                                self.assertAlmostEqual(actual, expected_size, delta=0.15, msg=name)
 
             page.set_viewport_size({'width': 600, 'height': 900})
             for name in VIEWS:

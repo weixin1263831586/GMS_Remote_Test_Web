@@ -3,7 +3,7 @@
 import asyncio
 import ipaddress
 import logging
-import os
+import mimetypes
 import socket
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -22,13 +22,16 @@ from features.auth import (
     validate_websocket_request,
 )
 from features.system.host.novnc_access import novnc_access_service
-from features.system.host.vnc import NOVNC_WEB_PORT, vnc_manager
+from features.system.host.vnc import NOVNC_WEB_PORT, VNC_PORT, vnc_manager
 from features.system.models import VNCStartRequest
+from foundation import cluster_port
 from foundation.cache import TTLCache
+from foundation.cluster_port import worker_record
 from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.outbound_aiohttp import create_async_http_session
 from foundation.responses import error_response, success_response
+from foundation.runtime_env import env_get
 
 
 logger = logging.getLogger(__name__)
@@ -48,12 +51,89 @@ def _vnc_action_response(result: dict) -> JSONResponse:
 # 短暂缓存 VNC 状态；启动和停止操作会立即使缓存失效。
 _vnc_status_cache = TTLCache(10.0, max_entries=1)
 _NOVNC_ZH_CN_LOCALE = Path(__file__).with_name("novnc_zh_cn.json")
-_NOVNC_ASSET_VERSION = "20261116-desktop-keyboard-v2"
+_NOVNC_ASSET_VERSION = "20261211-embedded-lifecycle-v4"
 _NOVNC_HTTP_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 _NOVNC_MAX_BODY_BYTES = 8 * 1024 * 1024
 _NOVNC_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _NOVNC_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 _NOVNC_METADATA_IP = ipaddress.ip_address("100.100.100.200")
+_RFB_TCP_READ_SIZE = 256 * 1024
+_RFB_TCP_SOCKET_BUF = 256 * 1024
+_NOVNC_MIME_OVERRIDES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".mp3": "audio/mpeg",
+    ".oga": "audio/ogg",
+}
+
+_NOVNC_RFB_VISIBILITY_PATCH = (
+    b"\n;if (typeof RFB === 'function' && RFB.prototype) {\n"
+    b"  RFB.prototype._gmsSetVisible = function (visible) {\n"
+    b"    const paused = !visible;\n"
+    b"    if (Boolean(this._gmsPaused) === paused) return;\n"
+    b"    this._gmsPaused = paused;\n"
+    b"    if (this._rfbConnectionState !== 'connected') return;\n"
+    b"    if (paused) {\n"
+    b"      if (this._supportsContinuousUpdates && this._enabledContinuousUpdates"
+    b" && RFB.messages && RFB.messages.enableContinuousUpdates) {\n"
+    b"        RFB.messages.enableContinuousUpdates(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);\n"
+    b"      }\n"
+    b"      return;\n"
+    b"    }\n"
+    b"    if (this._supportsContinuousUpdates && RFB.messages && RFB.messages.enableContinuousUpdates) {\n"
+    b"      this._enabledContinuousUpdates = true;\n"
+    b"      RFB.messages.enableContinuousUpdates(this._sock, true, 0, 0, this._fbWidth, this._fbHeight);\n"
+    b"    }\n"
+    b"    if (RFB.messages && RFB.messages.fbUpdateRequest) {\n"
+    b"      RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);\n"
+    b"    }\n"
+    b"  };\n"
+    b"}\n"
+)
+
+_NOVNC_UI_VISIBILITY_BRIDGE = (
+    b"\n;if (typeof window !== 'undefined' && typeof UI !== 'undefined') {\n"
+    b"  window.__gmsDesktopVisible = true;\n"
+    # Only GMS same-origin embedded sessions are lifecycle-managed. Standalone
+    # noVNC retains upstream protection when users leave its page.
+    b"  if (window.frameElement && window.parent.location.origin === window.location.origin) {\n"
+    b"    const clearLeaveGuard = function () {\n"
+    b"      if (typeof UI.handleBeforeUnload === 'function') {\n"
+    b"        window.removeEventListener('beforeunload', UI.handleBeforeUnload);\n"
+    b"      }\n"
+    b"    };\n"
+    b"    if (typeof UI.updateBeforeUnload === 'function') UI.updateBeforeUnload = clearLeaveGuard;\n"
+    b"    clearLeaveGuard();\n"
+    b"    let disposed = false;\n"
+    b"    window.__gmsDisposeNovnc = function () {\n"
+    b"      if (disposed) return;\n"
+    b"      disposed = true;\n"
+    b"      clearLeaveGuard();\n"
+    b"      UI.inhibitReconnect = true;\n"
+    b"      clearTimeout(UI.reconnectCallback);\n"
+    b"      UI.reconnectCallback = null;\n"
+    b"      if (UI.rfb && typeof UI.disconnect === 'function') UI.disconnect();\n"
+    b"    };\n"
+    b"  }\n"
+    b"  window.addEventListener('message', function (event) {\n"
+    b"    if (event.origin !== window.location.origin) return;\n"
+    b"    if (!event.data || event.data.type !== 'gms-novnc-visibility') return;\n"
+    b"    window.__gmsDesktopVisible = Boolean(event.data.visible);\n"
+    b"    if (UI.rfb && typeof UI.rfb._gmsSetVisible === 'function') {\n"
+    b"      UI.rfb._gmsSetVisible(window.__gmsDesktopVisible);\n"
+    b"    }\n"
+    b"  });\n"
+    b"}\n"
+)
 
 
 class _NovncProxyError(Exception):
@@ -178,11 +258,23 @@ def novnc_asset_override(path: str, body: bytes) -> bytes:
             1,
         )
     if normalized == "app/ui.js":
-        return body.replace(
+        body = body.replace(
             b'from "../core/rfb.js";',
             b'from "../core/rfb.js?gms_asset=' + version + b'";',
             1,
         )
+        body = body.replace(
+            b'UI.rfb.addEventListener("connect", UI.connectFinished);',
+            b'UI.rfb.addEventListener("connect", function (ev) { '
+            b'UI.connectFinished(ev); '
+            b'if (window.__gmsDesktopVisible === false && UI.rfb && UI.rfb._gmsSetVisible) '
+            b'{ UI.rfb._gmsSetVisible(false); } '
+            b'});',
+            1,
+        )
+        if b"UI" in body and b"gms-novnc-visibility" not in body:
+            body += _NOVNC_UI_VISIBILITY_BRIDGE
+        return body
     if normalized == "core/rfb.js":
         body = body.replace(
             b'import Keyboard from "./input/keyboard.js";',
@@ -192,6 +284,12 @@ def novnc_asset_override(path: str, body: bytes) -> bytes:
         body = body.replace(
             b'from "./clipboard.js";',
             b'from "./clipboard.js?gms_asset=' + version + b'";',
+            1,
+        )
+        # 隐藏桌面（切页或非聚焦分屏）时暂停 FBUR，保留 WebSocket 会话秒恢复。
+        body = body.replace(
+            b"if (ret && !this._enabledContinuousUpdates) {",
+            b"if (ret && !this._enabledContinuousUpdates && !this._gmsPaused) {",
             1,
         )
         # RFB.focus() 须防 iframe 抢焦点：自动路径（连接完成、_focusCanvas）
@@ -205,6 +303,8 @@ def novnc_asset_override(path: str, body: bytes) -> bytes:
         # 显式点击/触摸焦点：改为直接落点 _canvas。
         for focus_call in (b"this.focus({ preventScroll: true });", b"this.focus();"):
             body = body.replace(focus_call, focus_call.replace(b"this.focus", b"this._canvas.focus"), 1)
+        if b"_gmsSetVisible" not in body:
+            body += _NOVNC_RFB_VISIBILITY_PATCH
         return body
     if normalized == "core/input/keyboard.js":
         return body.replace(
@@ -241,10 +341,9 @@ def _invalidate_vnc_status_cache() -> None:
 def _authorized_vnc_target(worker_id: str = "") -> tuple[str, str, str]:
     """Return host connection, SSH password, and VNC password from server state."""
 
-    from foundation.cluster_port import get_cluster_service
 
     config = config_manager.load_config()
-    cluster = get_cluster_service()
+    cluster = cluster_port.get_cluster_service()
     normalized = str(worker_id or "").strip() or cluster.config.local_worker_id
     if normalized == cluster.config.local_worker_id:
         host = (
@@ -253,7 +352,7 @@ def _authorized_vnc_target(worker_id: str = "") -> tuple[str, str, str]:
         )
         return host, str(config.get("ubuntu_pswd") or ""), str(config.get("vnc_password") or "")
 
-    worker = cluster.repository.get_worker(normalized)
+    worker = worker_record(cluster, normalized)
     if not worker or worker.get("status") not in {"online", "busy", "draining"}:
         raise ValueError("所选 Worker 不在线")
     address = str(worker.get("address") or worker.get("hostname") or "").strip()
@@ -268,15 +367,14 @@ def default_novnc_upstream_http() -> str:
 
 
 # noVNC upstream URLs
-NOVNC_UPSTREAM_HTTP = os.getenv("GMS_NOVNC_UPSTREAM", default_novnc_upstream_http()).rstrip("/")
+NOVNC_UPSTREAM_HTTP = env_get("GMS_NOVNC_UPSTREAM", default_novnc_upstream_http()).rstrip("/")
 NOVNC_UPSTREAM_WS = NOVNC_UPSTREAM_HTTP.replace("http://", "ws://", 1).replace("https://", "wss://", 1)
 
 
 def _cluster_novnc_upstream(worker_id: str) -> str:
-    from foundation.cluster_port import get_cluster_service
 
-    cluster = get_cluster_service()
-    worker = cluster.repository.get_worker(worker_id)
+    cluster = cluster_port.get_cluster_service()
+    worker = worker_record(cluster, worker_id)
     if not cluster.effective_enabled or not worker:
         raise ValueError("Worker 不存在或集群模式未启用")
     if worker.get("status") not in {"online", "busy", "draining"}:
@@ -311,9 +409,8 @@ def build_novnc_upstream_url(path: str, query_string: bytes = b"") -> str:
 
 
 def _novnc_worker_scope(worker_id: str = "", *, validate_remote: bool = True) -> str:
-    from foundation.cluster_port import get_cluster_service
 
-    cluster = get_cluster_service()
+    cluster = cluster_port.get_cluster_service()
     normalized = str(worker_id or "").strip() or cluster.config.local_worker_id
     if validate_remote and normalized != cluster.config.local_worker_id:
         _cluster_novnc_upstream(normalized)
@@ -346,6 +443,112 @@ def _requested_novnc_subprotocol(websocket: WebSocket) -> str | None:
         if item.strip()
     }
     return "binary" if "binary" in requested else None
+
+
+def _configure_rfb_socket(sock) -> None:
+    """Disable Nagle and expand buffers on interactive RFB TCP sockets."""
+    if sock is None:
+        return
+    with suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    with suppress(OSError, AttributeError):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, _RFB_TCP_SOCKET_BUF)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _RFB_TCP_SOCKET_BUF)
+
+
+def _enable_aiohttp_ws_nodelay(upstream) -> None:
+    """Apply TCP_NODELAY to an established aiohttp client WebSocket transport."""
+    writer = getattr(upstream, "_writer", None)
+    transport = getattr(writer, "transport", None)
+    sock = transport.get_extra_info("socket") if transport is not None else None
+    _configure_rfb_socket(sock)
+
+
+def _local_direct_rfb_enabled() -> bool:
+    """Use direct local TCP->RFB bridging when pointing at default local VNC."""
+    if default_novnc_upstream_http() != NOVNC_UPSTREAM_HTTP:
+        return False
+    flag = str(env_get("GMS_NOVNC_DIRECT_RFB", "1") or "1").strip().lower()
+    return flag not in {"0", "false", "no", "off"}
+
+
+def _read_local_novnc_asset(path: str) -> tuple[bytes, str] | None:
+    """Read local noVNC static files directly, bypassing websockify's HTTP server."""
+    if default_novnc_upstream_http() != NOVNC_UPSTREAM_HTTP:
+        return None
+    web_dir = vnc_manager._find_local_novnc_web_dir()
+    if not web_dir:
+        return None
+    normalized = path.lstrip("/") or "vnc.html"
+    root = Path(web_dir).resolve()
+    try:
+        target = (root / normalized).resolve()
+    except OSError:
+        return None
+    if not target.is_relative_to(root) or not target.is_file():
+        return None
+    try:
+        if target.stat().st_size > _NOVNC_MAX_BODY_BYTES:
+            raise _NovncProxyError("noVNC 响应超过大小限制")
+        body = target.read_bytes()
+    except OSError:
+        return None
+    suffix = target.suffix.lower()
+    media_type = _NOVNC_MIME_OVERRIDES.get(suffix) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return novnc_asset_override(normalized, body), media_type
+
+
+async def _relay_novnc_tcp(
+    websocket: WebSocket,
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Bridge browser WebSocket directly to the local RFB TCP stream."""
+
+    async def client_to_tcp():
+        while True:
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                return "client"
+            payload = message.get("bytes")
+            if payload is None and message.get("text") is not None:
+                payload = message["text"].encode("utf-8")
+            if payload:
+                writer.write(payload)
+                await writer.drain()
+
+    async def tcp_to_client():
+        while True:
+            chunk = await reader.read(_RFB_TCP_READ_SIZE)
+            if not chunk:
+                return "upstream"
+            await websocket.send_bytes(chunk)
+
+    tasks = [
+        asyncio.create_task(client_to_tcp()),
+        asyncio.create_task(tcp_to_client()),
+    ]
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for task in pending:
+        task.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+    results = await asyncio.gather(*done, return_exceptions=True)
+    with suppress(Exception):
+        writer.close()
+        await writer.wait_closed()
+    if "upstream" in results:
+        with suppress(Exception):
+            await websocket.close(code=1000)
+
+
+async def _bridge_local_rfb_tcp(websocket: WebSocket, host: str = "127.0.0.1", port: int = VNC_PORT) -> None:
+    """Connect directly to the local VNC server's RFB TCP port and relay frames."""
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(host, port, limit=_RFB_TCP_READ_SIZE),
+        timeout=10.0,
+    )
+    _configure_rfb_socket(writer.get_extra_info("socket"))
+    await _relay_novnc_tcp(websocket, reader, writer)
 
 
 async def _relay_novnc_websockets(websocket: WebSocket, upstream) -> None:
@@ -393,6 +596,14 @@ async def _relay_novnc_websockets(websocket: WebSocket, upstream) -> None:
             await websocket.close(code=close_code)
 
 
+def _bounded_novnc_level(raw, default: int) -> str:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return str(default)
+    return str(min(9, max(0, value)))
+
+
 # ==================== VNC Routes ====================
 
 @router.post("/api/desktop/novnc/access")
@@ -403,8 +614,9 @@ async def create_novnc_access(
 ):
     """Issue a short-lived grant bound to this admin session and one Worker."""
 
+    payload = req or {}
     try:
-        worker_id = _novnc_worker_scope(str((req or {}).get("worker_id") or ""))
+        worker_id = _novnc_worker_scope(str(payload.get("worker_id") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session_token = str(request.cookies.get(AUTH_COOKIE_NAME) or "")
@@ -417,10 +629,9 @@ async def create_novnc_access(
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 
-    from foundation.cluster_port import get_cluster_service
-
-    local_worker_id = get_cluster_service().config.local_worker_id
-    if worker_id == local_worker_id:
+    local_worker_id = cluster_port.get_cluster_service().config.local_worker_id
+    is_local = worker_id == local_worker_id
+    if is_local:
         socket_path = f"websockify?access_token={quote(access_token)}"
         entry_path = "/novnc/vnc.html"
     else:
@@ -430,10 +641,15 @@ async def create_novnc_access(
             f"?access_token={quote(access_token)}"
         )
         entry_path = f"/cluster/novnc/{encoded_worker}/vnc.html"
+    # 默认 compression=1 降低 VNC 服务端 zlib CPU；远端默认 quality=5 兼顾跨网流畅度。
+    quality = _bounded_novnc_level(payload.get("quality"), 6 if is_local else 5)
+    compression = _bounded_novnc_level(payload.get("compression"), 1)
     query = urlencode(
         {
             "autoconnect": "true",
             "resize": "scale",
+            "quality": quality,
+            "compression": compression,
             "path": socket_path,
             "access_token": access_token,
         }
@@ -470,9 +686,8 @@ async def start_desktop_vnc(
     _admin: CurrentUser = Depends(require_elevated_admin),
 ):
     """启动Ubuntu主机桌面VNC（Ubuntu桌面的VNC服务）"""
-    from foundation.cluster_port import get_cluster_service
 
-    cluster = get_cluster_service()
+    cluster = cluster_port.get_cluster_service()
     requested_worker = str(req.worker_id if req else "").strip() or cluster.config.local_worker_id
     if requested_worker != cluster.config.local_worker_id:
         return error_response(
@@ -522,11 +737,20 @@ async def novnc_websockify_proxy(websocket: WebSocket):
     upstream_url = f"{NOVNC_UPSTREAM_WS}/websockify"
 
     try:
+        if _local_direct_rfb_enabled():
+            await _bridge_local_rfb_tcp(websocket, "127.0.0.1", VNC_PORT)
+            return
         protocols = (subprotocol,) if subprotocol else ()
         async with (
             novnc_client_session(websocket) as session,
-            session.ws_connect(upstream_url, protocols=protocols) as upstream,
+            session.ws_connect(
+                upstream_url,
+                protocols=protocols,
+                compress=0,
+                max_msg_size=0,
+            ) as upstream,
         ):
+            _enable_aiohttp_ws_nodelay(upstream)
             await _relay_novnc_websockets(websocket, upstream)
     except Exception as e:
         logger.error(f"[noVNC] WebSocket proxy error: {e}")
@@ -569,8 +793,14 @@ async def cluster_novnc_websockify_proxy(websocket: WebSocket, worker_id: str):
         protocols = (subprotocol,) if subprotocol else ()
         async with (
             novnc_client_session(websocket) as session,
-            session.ws_connect(upstream_url, protocols=protocols) as upstream,
+            session.ws_connect(
+                upstream_url,
+                protocols=protocols,
+                compress=0,
+                max_msg_size=0,
+            ) as upstream,
         ):
+            _enable_aiohttp_ws_nodelay(upstream)
             await _relay_novnc_websockets(websocket, upstream)
     except Exception as exc:
         logger.error("[noVNC] Worker %s WebSocket proxy error: %s", worker_id, exc)
@@ -596,6 +826,23 @@ async def novnc_http_proxy(
     locale = novnc_locale_override(path)
     if locale is not None:
         return Response(content=locale, media_type="application/json", headers={"Cache-Control": "no-cache"})
+    cache_control = (
+        "no-cache"
+        if path.endswith(('.html', '.json')) or path in {'', 'vnc.html'}
+        else "public, max-age=86400"
+    )
+    try:
+        local_asset = _read_local_novnc_asset(path)
+        if local_asset is not None:
+            body, media_type = local_asset
+            return Response(
+                content=body,
+                status_code=200,
+                media_type=media_type,
+                headers={"Cache-Control": cache_control},
+            )
+    except _NovncProxyError as exc:
+        return error_response(str(exc), status_code=502)
     upstream_url = build_novnc_upstream_url(path, request.scope.get("query_string", b""))
     try:
         async with (
@@ -608,12 +855,6 @@ async def novnc_http_proxy(
         ):
             body = await _read_novnc_body(upstream)
             body = novnc_asset_override(path, body)
-            # 静态资源缓存一天；入口 HTML/JSON 每次请求重新验证。
-            cache_control = (
-                "no-cache"
-                if path.endswith(('.html', '.json')) or path in {'', 'vnc.html'}
-                else "public, max-age=86400"
-            )
             return Response(
                 content=body,
                 status_code=upstream.status,

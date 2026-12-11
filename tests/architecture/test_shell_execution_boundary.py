@@ -18,18 +18,12 @@ ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_SHELL_TRUE_FILES = {
     "foundation/processes.py",
 }
-# Raw subprocess calls that are registered exceptions. Timeout-bound commands
-# go through foundation.processes (run_local_command / run_checked_command);
-# these need a live handle or a byte stream the executor does not model.
+# The process executor is the only module that may call subprocess. Callers
+# that need a live handle use open_process_group; short commands use
+# run_local_command / run_checked_command; file-sized stdout uses
+# run_output_file; detached services use start_detached_process.
 RAW_SUBPROCESS_ALLOWLIST = {
-    "foundation/processes.py",             # is the executor
-    "foundation/partner_android.py",       # third-party serial bridge protocol
-    "foundation/document_parser.py",       # isolated decoder child, own kill path
-    "features/sdk/source_git_search.py",   # unbounded git grep stream
-    "features/test_execution/tradefed.py",  # Tradefed console stream
-    "worker/adb_proxy.py",                  # daemonised adb-proxy / adb-hub binaries
-    "worker/android_inspection.py",         # exec-out stream written straight to a file
-    "worker/runtime.py",                    # detached job wrapper process group
+    "foundation/processes.py",
 }
 _RAW_SUBPROCESS_ATTRS = {"run", "Popen", "call", "check_output", "check_call"}
 SCAN_DIRS = ("features", "foundation", "worker", "bootstrap")
@@ -154,12 +148,11 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
                                 func.id == "start_async_process" for func in calls), relative)
 
     def test_raw_subprocess_calls_are_registered_exceptions(self):
-        """Every raw subprocess call must be a registered long-lived exception.
+        """Only the process executor may call subprocess.
 
-        The executor already covers timeout-bound argv commands and byte-exact
-        capture; a new raw ``subprocess.run`` bypasses process-group cleanup,
-        the output cap and cooperative cancellation, so it needs a deliberate
-        registration here.
+        A new raw ``subprocess.run`` or ``Popen`` bypasses process-group
+        cleanup, the output cap and cooperative cancellation. Call
+        ``open_process_group`` when the caller must keep the handle.
         """
         unregistered: dict[str, list[str]] = {}
         for scan_dir in SCAN_DIRS:
@@ -183,9 +176,9 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
         self.assertEqual(
             unregistered,
             {},
-            "raw subprocess call outside the registered exceptions; use "
-            "foundation.processes.run_local_command / run_checked_command "
-            "(or register a justified long-lived exception):\n"
+            "raw subprocess call outside foundation.processes; use "
+            "run_local_command / run_checked_command / run_output_file / "
+            "open_process_group / start_detached_process:\n"
             + "\n".join(f"{path}: {calls}" for path, calls in unregistered.items()),
         )
 

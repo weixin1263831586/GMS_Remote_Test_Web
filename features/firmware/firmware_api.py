@@ -14,32 +14,40 @@ from features.auth import (
     AGENT_ROLE,
     authentication_required,
     get_authenticated_user,
+    principal_actor_id,
     require_elevated_admin,
 )
 from features.devices import (
     device_fencing_owner_id,
+    device_lock_manager,
 )
 from features.devices import (
     resume_usbip_reconnect as _resume_usbip_reconnect,
 )
 from features.test_execution import get_default_suites_path
-from features.users import get_client_username_from_request
 from foundation.cluster_port import (
     release_local_firmware_recovery,
     validate_local_firmware_recovery,
 )
+from foundation.command_result import remote_work_unconfirmed
 from foundation.error_model import ApiError, record_internal_error
 from foundation.files import sha256_file, sha256_stream
+from foundation.remote_execution import (
+    begin_remote_execution,
+    observe_remote_execution,
+    public_remote_execution,
+)
 from foundation.responses import error_response, success_response
 from foundation.task_lifecycle import TaskResourceScope
 from foundation.tasks import run_owned_task, run_owned_thread
 from foundation.uploads import upload_temp_root
 from foundation.websocket_registry import has_notification_target
 
-from . import chunk_uploads, runtime
+from . import chunk_uploads, runtime, task_contract
 from .api_helpers import (
     adb_proxy_devices as _adb_proxy_devices,
 )
+from .api_helpers import lock_burn_devices as _lock_devices
 from .api_helpers import (
     normalize_firmware_devices as _normalize_firmware_devices,
 )
@@ -236,22 +244,6 @@ async def _handle_firmware_chunk_upload(form, client_id: str):
     )
 
 
-async def _lock_devices(
-    request: Request, lock_owner_id: str, devices: list, error_prefix="Devices occupied"
-):
-    # 锁属主身份（lock_owner_id）与 websocket/暂存键（client_id）解耦
-    # （ADR 0010）：必须传 resource owner（账号）身份，agent 令牌的合成
-    # actor id（agent:<token_id>）登记为锁属主会让属主账号在设备管理里
-    # 永远看到 occupied 且无法正常释放。
-    username = get_client_username_from_request(request)
-    return await runtime.lock_firmware_devices(
-        client_id=lock_owner_id,
-        username=username,
-        devices=devices,
-        error_prefix=error_prefix,
-    )
-
-
 async def _reject_invalid_firmware(
     client_id: str,
     devices: list[str],
@@ -404,12 +396,18 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
     burn_succeeded = False
     aoa_recovery = None
     locked_devices: list[str] = []
+    # Devices whose remote command exit was not observed keep their lock.
+    retained_devices: set[str] = set()
     usbip_flash_routes: list[dict] = []
     usbip_reconnect_after_finish = False
     # 分块上传/check 分支会在 devices 解析前提前 return；finally 的
     # resume/schedule 清理必须能安全遍历空表（分支差异导致
     # finally 引用未绑定变量 → UnboundLocalError 500）。
     devices: list[str] = []
+    # 两条烧写链路（源端 / 本地 upgrade_tool）都写入同一个 results；初值
+    # 让 finally 能在任一链路提前 return 时判定终态（无逐台结果 = 无设备
+    # 确认烧写成功）。
+    results: list[dict] = []
     # 设备锁属主（ADR 0010 resource owner 身份）与 client_id（websocket/
     # 暂存键）解耦：agent 令牌的 client_id 是合成 actor id，锁登记到它
     # 名下会让属主账号看到 occupied 且无法释放。finally 释放必须用同一
@@ -422,6 +420,9 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
     # 通知与异常通知都需要固件名；显式初始化替代脆弱的
     # `'firmware_name' in dir()` 探测（分支提前 return 时恒为空）。
     firmware_name = ""
+    # 烧写是本平台唯一会重写设备存储的操作，作业记录（归属/状态/终态）
+    # 由共享任务登记表持有；设备锁、逐台结果与审批消费仍由本流程负责。
+    burn = None
     try:
         client_id = runtime.get_client_id_from_request(request)
         lock_owner_id = device_fencing_owner_id(request)
@@ -470,6 +471,15 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
         locked_devices, lock_err = await _lock_devices(request, lock_owner_id, devices, "The following devices are occupied")
         if lock_err:
             return lock_err
+
+        # Ownership is claimed and device work is now certain: register the burn
+        # under the same resource owner as the device locks, so a restart can
+        # tell an interrupted burn from "never started".
+        burn = task_contract.BurnTask(
+            lock_owner_id, actor_id=principal_actor_id(request), devices=devices,
+        )
+        burn.start()
+        await burn.start_heartbeat()
 
         firmware_file = form.get("firmware_file")
         firmware_path = form.get("firmware_path", "").strip()
@@ -855,6 +865,7 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                         "Starting source-side firmware burn "
                         "(Windows Source Agent + RKDevTool)..."
                     )
+
                     # remote_firmware 在测试主机上。Source Agent 的 SFTP put
                     # 只接受 Controller 本地文件；同名路径不能拿去上传。
                     controller_firmware, downloaded_firmware = (
@@ -878,6 +889,9 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                     )
                     if _approval_failure is not None:
                         return _approval_failure
+                    # The executor-owned transition must commit before the
+                    # first destructive ownership handoff.
+                    burn.mark(task_contract.FLASHING)
                     usbip_reconnect_after_finish = True
                     released, release_error = await _release_usbip_devices_to_source(
                         ssh, usbip_flash_routes,
@@ -899,14 +913,23 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                                 f"设备 {device} 缺少 Windows 源主机路由",
                                 status_code=409, stage="DISPATCH",
                             )
+                        burn.check_execution()
+                        lock_status = device_lock_manager.get_lock_status(device) or {}
+                        claim_gen = lock_status.get("generation")
                         return await run_source_flash(
                             device=device,
                             device_host=device_host,
                             firmware_path=controller_firmware,
+                            authorize=burn.check_execution,
                             on_log=_source_log,
                             keepalive=lambda: chunk_uploads.refresh_burn_lock(
                                 burn_lock_path
                             ),
+                            claim_id=str(lock_status.get("lease_id") or ""),
+                            claim_generation=claim_gen,
+                            task_id=burn.execution_id,
+                            task_generation=burn.task_generation,
+                            source_id=str(lock_status.get("source_id") or f"firmware:{lock_owner_id}"),
                         )
 
                     # Dispatch independent physical source hosts concurrently;
@@ -915,23 +938,35 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                         *(_run_source_device(device) for device in devices),
                         return_exceptions=True,
                     )
-                    results = []
+
                     failures = []
                     for device, outcome in zip(devices, outcomes):
                         if isinstance(outcome, BaseException):
                             failures.append((device, outcome))
+                            retain_lock = bool(getattr(outcome, "retain_device_lock", False))
+                            if retain_lock:
+                                retained_devices.add(device)
+                            exec_id = str(getattr(outcome, "execution_id", "") or "")
+                            exec_conf = str(getattr(outcome, "remote_confirmation", "") or "")
                             results.append({
                                 "device": device, "success": False,
                                 "stage": getattr(outcome, "stage", "DISPATCH"),
                                 "error": str(outcome),
+                                "retain_lock": retain_lock,
+                                **({"execution_id": exec_id} if exec_id else {}),
+                                **({"remote_confirmation": exec_conf} if exec_conf else {}),
                             })
                             continue
+                        if getattr(outcome, "remote_confirmation", "") == "unconfirmed":
+                            retained_devices.add(device)
                         results.append({
                             "device": outcome.device,
                             "success": outcome.success,
                             "stage": outcome.stage,
                             "status": outcome.status,
                             "elapsed_seconds": round(outcome.elapsed_seconds, 1),
+                            **({"execution_id": outcome.execution_id} if outcome.execution_id else {}),
+                            **({"remote_confirmation": outcome.remote_confirmation} if outcome.remote_confirmation else {}),
                         })
                         if not outcome.success:
                             failures.append((device, SourceFlashError(
@@ -993,18 +1028,45 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                 )
                 if _approval_failure is not None:
                     return _approval_failure
+                burn.mark(task_contract.FLASHING)
                 fastboot_devices = [
                     device
                     for device, protocol in protocols.items()
                     if protocol == "fastboot"
                 ]
+                unconfirmed_reboots = []
                 for device in fastboot_devices:
+                    burn.check_execution()
+                    lock_status = device_lock_manager.get_lock_status(device) or {}
+                    claim_gen = lock_status.get("generation")
+                    execution = begin_remote_execution(
+                        "firmware_fastboot_reboot",
+                        claim_id=str(lock_status.get("lease_id") or ""),
+                        claim_generation=claim_gen,
+                        task_id=burn.execution_id,
+                        task_generation=burn.task_generation,
+                        source_id=str(lock_status.get("source_id") or f"firmware:{lock_owner_id}"),
+                    )
                     cmd = f"fastboot -s {shlex.quote(device)} reboot"
-                    await run_owned_thread(
+                    reboot = await run_owned_thread(
                         runtime.ssh_manager.execute_command,
                         ssh,
                         cmd,
                         timeout=15,
+                    )
+                    execution = observe_remote_execution(execution, reboot)
+                    if remote_work_unconfirmed(reboot):
+                        retained_devices.add(device)
+                        unconfirmed_reboots.append({
+                            "device": device,
+                            **public_remote_execution(execution),
+                        })
+                if retained_devices:
+                    return error_response(
+                        "未观察到 fastboot reboot 退出，设备锁保留到租约到期: "
+                        + ", ".join(sorted(retained_devices)),
+                        status_code=504,
+                        remote_executions=unconfirmed_reboots,
                     )
 
                 if fastboot_devices:
@@ -1032,6 +1094,7 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                             "log_type": "info",
                         })
                 validate_local_firmware_recovery(aoa_recovery)
+                burn.check_execution()
                 results, batch_error = await _run_local_firmware_batch(
                     ssh=ssh,
                     devices=devices,
@@ -1040,6 +1103,14 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                     remote_tool=remote_tool,
                     remote_firmware=remote_firmware,
                     client_id=client_id,
+                    authorize=burn.check_execution,
+                    task_id=burn.execution_id,
+                    task_generation=burn.task_generation,
+                )
+                retained_devices.update(
+                    str(item.get("device"))
+                    for item in results
+                    if item.get("retain_lock") and item.get("device")
                 )
                 if batch_error is None:
                     burn_succeeded = True
@@ -1135,10 +1206,23 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
         # Preserve the existing cleanup order; a failed reconnect or staged
         # upload cleanup must not skip recovery/ownership release.
         cleanup = TaskResourceScope("firmware-burn")
-        if locked_devices and lock_owner_id:
-            cleanup.defer_async(
-                "device locks", partial(runtime.release_firmware_devices, lock_owner_id, locked_devices),
+        if retained_devices:
+            logger.warning(
+                "Firmware burn keeping device locks; remote exit was not confirmed: %s",
+                ", ".join(sorted(retained_devices)),
             )
+        # Record the burn's own outcome before releasing anything: a cleanup
+        # failure is an infrastructure fact about locks and staging, not a
+        # statement that the flash did not happen.
+        if burn is not None:
+            await burn.stop_heartbeat()
+            burn.close(results, succeeded=burn_succeeded)
+        releasable_devices = [device for device in locked_devices if device not in retained_devices]
+        if locked_devices and lock_owner_id:
+            if releasable_devices:
+                cleanup.defer_async(
+                    "device locks", partial(runtime.release_firmware_devices, lock_owner_id, releasable_devices),
+                )
             cleanup.defer("local recovery", partial(release_local_firmware_recovery, aoa_recovery))
         if burn_succeeded and merged_firmware:
             cleanup.defer("staged upload", partial(chunk_uploads.remove_staged_upload, merged_firmware))

@@ -18,7 +18,6 @@ from fastapi import (
     File,
     Form,
     Header,
-    HTTPException,
     Query,
     Request,
     UploadFile,
@@ -28,6 +27,7 @@ from fastapi.responses import FileResponse
 from features.auth import (
     CurrentUser,
     machine_has_permission,
+    principal_actor_id,
     principal_owner_id,
     require_elevated_admin_when_auth_required,
     require_human_principal,
@@ -37,6 +37,7 @@ from foundation.error_model import ApiError
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes
+from ..device_operations.execution import release_current_operation_claim
 from ..firmware_recovery import freeze_firmware_recovery, preflight_firmware_recovery
 from ..models import FirmwareRecoveryPreflight
 from .support import (
@@ -136,11 +137,11 @@ async def stage_worker_firmware(
             while chunk := await firmware_file.read(4 * 1024 * 1024):
                 total += len(chunk)
                 if total > limit:
-                    raise HTTPException(413, "firmware image is too large")
+                    raise ApiError.payload_too_large("firmware image is too large")
                 digest.update(chunk)
                 output.write(chunk)
         if not total:
-            raise HTTPException(400, "firmware image is empty")
+            raise ApiError.malformed_request("firmware image is empty")
         try:
             require_firmware_digest((recovery or {}).get("firmware_compatibility"), digest.hexdigest())
             if aoa_firmware_sha256:
@@ -150,6 +151,7 @@ async def stage_worker_firmware(
         command = service().repository.create_command({
             "worker_id": worker_id,
             "command_type": "flash_firmware",
+            "actor_id": principal_actor_id(request),
             "payload": {
                 "stage_id": stage_id,
                 "filename": filename,
@@ -166,8 +168,8 @@ async def stage_worker_firmware(
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
         if claim_payload["release_claim_on_terminal"]:
-            service().repository.claims.release(
-                claim_payload["claim_source_id"], status="failed"
+            release_current_operation_claim(
+                service().repository, claim_payload, status="failed"
             )
         raise
     return {
@@ -187,11 +189,11 @@ def download_staged_firmware(
 ):
     _authenticate(worker_id, authorization)
     if not re.fullmatch(r"fw-[a-f0-9]{32}", stage_id):
-        raise HTTPException(400, "invalid firmware stage")
+        raise ApiError.malformed_request("invalid firmware stage")
     safe_name = re.sub(r"[^A-Za-z0-9._+-]", "_", Path(filename).name)
     path = (_firmware_root() / stage_id / safe_name).resolve()
     if not path.is_relative_to(_firmware_root().resolve()) or not path.is_file():
-        raise HTTPException(404, "staged firmware not found")
+        raise ApiError.not_found("staged firmware not found")
     return FileResponse(path, filename=safe_name)
 
 
@@ -203,11 +205,12 @@ async def stage_worker_gsi(
     devices: str = Form(...),
     system_file: UploadFile | None = File(default=None),
     vendor_file: UploadFile | None = File(default=None),
+    gki: bool = Form(default=True),
 ):
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
     if system_file is None and vendor_file is None:
-        raise HTTPException(400, "at least one GSI image is required")
+        raise ApiError.malformed_request("at least one GSI image is required")
     device_id = worker_device(
         worker_id,
         devices,
@@ -238,11 +241,11 @@ async def stage_worker_gsi(
                     total += len(chunk)
                     combined_size += len(chunk)
                     if combined_size > limit:
-                        raise HTTPException(413, "GSI images are too large")
+                        raise ApiError.payload_too_large("GSI images are too large")
                     digest.update(chunk)
                     output.write(chunk)
             if not total:
-                raise HTTPException(400, f"{kind} image is empty")
+                raise ApiError.malformed_request(f"{kind} image is empty")
             files.append({
                 "kind": kind,
                 "filename": name,
@@ -252,17 +255,19 @@ async def stage_worker_gsi(
         command = service().repository.create_command({
             "worker_id": worker_id,
             "command_type": "flash_gsi",
+            "actor_id": principal_actor_id(request),
             "payload": {
                 "stage_id": stage_id,
                 "files": files,
                 "devices": [device_id],
+                "gki": gki,
                 **claim_payload,
             },
         })
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
-        service().repository.claims.release(
-            claim_payload["claim_source_id"], status="failed"
+        release_current_operation_claim(
+            service().repository, claim_payload, status="failed"
         )
         raise
     return {"success": True, "stage_id": stage_id, "command_id": command["id"]}
@@ -279,11 +284,11 @@ async def _write_staged_image(
         while chunk := await upload.read(4 * 1024 * 1024):
             total += len(chunk)
             if total > limit:
-                raise HTTPException(413, "GSI images are too large")
+                raise ApiError.payload_too_large("GSI images are too large")
             digest.update(chunk)
             output.write(chunk)
     if not total:
-        raise HTTPException(400, f"{kind} image is empty")
+        raise ApiError.malformed_request(f"{kind} image is empty")
     return {
         "kind": kind,
         "filename": name,
@@ -299,11 +304,11 @@ def _copy_controller_file_into(source: Path, target: Path, limit: int) -> dict:
         while block := reader.read(4 * 1024 * 1024):
             total += len(block)
             if total > limit:
-                raise HTTPException(413, "GSI images are too large")
+                raise ApiError.payload_too_large("GSI images are too large")
             digest.update(block)
             writer.write(block)
     if not total:
-        raise HTTPException(400, "GSI image is empty")
+        raise ApiError.malformed_request("GSI image is empty")
     return {
         "kind": Path(target).stem,
         "filename": Path(target).name,
@@ -321,6 +326,7 @@ async def stage_worker_gsi_from_source(
     system_path: str = Form(default=""),
     vendor_path: str = Form(default=""),
     vendor_file: UploadFile | None = File(default=None),
+    gki: bool = Form(default=True),
     _admin: CurrentUser | None = Depends(require_elevated_admin_when_auth_required),
 ):
     """Stage GSI images that already live on a Worker/Controller host.
@@ -337,7 +343,7 @@ async def stage_worker_gsi_from_source(
     system_path = system_path.strip()
     vendor_path = vendor_path.strip()
     if not system_path and not vendor_path and vendor_file is None:
-        raise HTTPException(400, "at least one GSI image path or file is required")
+        raise ApiError.malformed_request("at least one GSI image path or file is required")
     if (system_path or vendor_path) and source_worker_id != service().config.local_worker_id:
         # Controller 本机文件由 Controller 直接读取，无需 Worker agent。
         _online_worker(source_worker_id)
@@ -350,14 +356,14 @@ async def stage_worker_gsi_from_source(
     local_worker_id = service().config.local_worker_id
     if source_worker_id == worker_id:
         return await _stage_gsi_from_local_sources(
-            request, worker_id, device_id, system_path, vendor_path, vendor_file
+            request, worker_id, device_id, system_path, vendor_path, vendor_file, gki
         )
     if source_worker_id == local_worker_id:
         return await _stage_gsi_from_controller_files(
-            request, worker_id, device_id, system_path, vendor_path, vendor_file
+            request, worker_id, device_id, system_path, vendor_path, vendor_file, gki
         )
     return _stage_gsi_pull_from_worker(
-        request, worker_id, device_id, source_worker_id, system_path, vendor_path
+        request, worker_id, device_id, source_worker_id, system_path, vendor_path, gki
     )
 
 
@@ -368,6 +374,7 @@ async def _stage_gsi_from_local_sources(
     system_path: str,
     vendor_path: str,
     vendor_file: UploadFile | None,
+    gki: bool,
 ):
     limit = configured_max_bytes(
         "GMS_CLUSTER_FIRMWARE_MAX_BYTES", service().config.firmware_max_bytes
@@ -388,18 +395,20 @@ async def _stage_gsi_from_local_sources(
         command = service().repository.create_command({
             "worker_id": worker_id,
             "command_type": "flash_gsi",
+            "actor_id": principal_actor_id(request),
             "payload": {
                 "stage_id": stage_id,
                 "files": files,
                 "local_sources": local_sources,
                 "devices": [device_id],
+                "gki": gki,
                 **claim_payload,
             },
         })
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
-        service().repository.claims.release(
-            claim_payload["claim_source_id"], status="failed"
+        release_current_operation_claim(
+            service().repository, claim_payload, status="failed"
         )
         raise
     return {"success": True, "stage_id": stage_id, "command_id": command["id"]}
@@ -412,6 +421,7 @@ async def _stage_gsi_from_controller_files(
     system_path: str,
     vendor_path: str,
     vendor_file: UploadFile | None,
+    gki: bool,
 ):
     limit = configured_max_bytes(
         "GMS_CLUSTER_FIRMWARE_MAX_BYTES", service().config.firmware_max_bytes
@@ -428,25 +438,27 @@ async def _stage_gsi_from_controller_files(
             if not path_text:
                 continue
             if any(item["kind"] == kind for item in files):
-                raise HTTPException(409, f"duplicate {kind} image source")
+                raise ApiError.conflict(f"duplicate {kind} image source")
             source = Path(path_text).expanduser().resolve()
             if not source.is_file():
-                raise HTTPException(400, f"file not found on Controller: {path_text}")
+                raise ApiError.malformed_request(f"file not found on Controller: {path_text}")
             files.append(_copy_controller_file_into(source, directory / f"{kind}.img", limit))
         command = service().repository.create_command({
             "worker_id": worker_id,
             "command_type": "flash_gsi",
+            "actor_id": principal_actor_id(request),
             "payload": {
                 "stage_id": stage_id,
                 "files": files,
                 "devices": [device_id],
+                "gki": gki,
                 **claim_payload,
             },
         })
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
-        service().repository.claims.release(
-            claim_payload["claim_source_id"], status="failed"
+        release_current_operation_claim(
+            service().repository, claim_payload, status="failed"
         )
         raise
     return {"success": True, "stage_id": stage_id, "command_id": command["id"]}
@@ -459,6 +471,7 @@ def _stage_gsi_pull_from_worker(
     source_worker_id: str,
     system_path: str,
     vendor_path: str,
+    gki: bool,
 ):
     pulls = []
     for kind, path_text in (("system", system_path), ("vendor", vendor_path)):
@@ -473,11 +486,13 @@ def _stage_gsi_pull_from_worker(
                 "device_id": device_id,
                 "kind": kind,
                 "source_path": path_text,
+                "gki": gki,
             },
         )
         command = service().repository.create_command({
             "worker_id": source_worker_id,
             "command_type": "file_transfer",
+            "actor_id": principal_actor_id(request),
             "payload": {
                 "transfer_id": transfer["id"],
                 "source_path": path_text,
@@ -500,6 +515,7 @@ async def finalize_worker_gsi_from_transfer(
     devices: str = Form(...),
     transfer_ids: str = Form(...),
     vendor_file: UploadFile | None = File(default=None),
+    gki: bool = Form(default=True),
     _admin: CurrentUser | None = Depends(require_elevated_admin_when_auth_required),
 ):
     """Stage pulled cross-Worker GSI images and create the flash command."""
@@ -507,16 +523,18 @@ async def finalize_worker_gsi_from_transfer(
     _online_worker(worker_id)
     requested_ids = [item.strip() for item in transfer_ids.split(",") if item.strip()]
     if not requested_ids:
-        raise HTTPException(400, "no source transfers provided")
+        raise ApiError.malformed_request("no source transfers provided")
     transfers = []
     for transfer_id in requested_ids:
         transfer = service().repository.get_transfer(transfer_id)
         if not transfer or transfer.get("status") != "completed":
-            raise HTTPException(409, f"transfer {transfer_id} is not complete")
+            raise ApiError.conflict(f"transfer {transfer_id} is not complete")
         _require_transfer_access(request, transfer)
         metadata = transfer.get("metadata") or {}
         if metadata.get("target_worker_id") != worker_id:
-            raise HTTPException(409, "transfer does not target this worker")
+            raise ApiError.conflict("transfer does not target this worker")
+        if metadata.get("gki", True) != gki:
+            raise ApiError.conflict("GKI mode differs from source transfer")
         transfers.append(transfer)
     device_id = worker_device(
         worker_id,
@@ -540,30 +558,32 @@ async def finalize_worker_gsi_from_transfer(
             metadata = transfer.get("metadata") or {}
             kind = str(metadata.get("kind") or "")
             if kind not in {"system", "vendor"}:
-                raise HTTPException(400, "invalid GSI transfer kind")
+                raise ApiError.malformed_request("invalid GSI transfer kind")
             if any(item["kind"] == kind for item in files):
-                raise HTTPException(409, f"duplicate {kind} image source")
+                raise ApiError.conflict(f"duplicate {kind} image source")
             source = (transfer_root / str(transfer.get("relative_path") or "")).resolve()
             if not source.is_relative_to(transfer_root) or not source.is_file():
-                raise HTTPException(404, "transferred GSI image not found")
+                raise ApiError.not_found("transferred GSI image not found")
             staged = _copy_controller_file_into(source, directory / f"{kind}.img", limit)
             if staged["sha256"] != str(transfer.get("sha256") or ""):
-                raise HTTPException(409, "transferred GSI image checksum mismatch")
+                raise ApiError.conflict("transferred GSI image checksum mismatch")
             files.append(staged)
         command = service().repository.create_command({
             "worker_id": worker_id,
             "command_type": "flash_gsi",
+            "actor_id": principal_actor_id(request),
             "payload": {
                 "stage_id": stage_id,
                 "files": files,
                 "devices": [device_id],
+                "gki": gki,
                 **claim_payload,
             },
         })
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
-        service().repository.claims.release(
-            claim_payload["claim_source_id"], status="failed"
+        release_current_operation_claim(
+            service().repository, claim_payload, status="failed"
         )
         raise
     for transfer in transfers:

@@ -1,55 +1,11 @@
 // Redmine statistics; loaded by page.html in dependency order.
-// 趋势柱状图点击：粒度+标签 → 日期范围 [start, end)（ISO，闭开区间）
-function utcDateText(date) {
-  return date.toISOString().slice(0, 10);
-}
-function utcDate(year, monthIndex, day) {
-  return new Date(Date.UTC(year, monthIndex, day));
-}
-function trendLabelToDateRange(granularity, label) {
-  label = String(label || '');
-  if (granularity === 'date') {
-    var parts = label.split('-').map(function(v) { return parseInt(v, 10); });
-    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
-    var d = utcDate(parts[0], parts[1] - 1, parts[2]);
-    if (isNaN(d.getTime())) return null;
-    return [label, utcDateText(new Date(d.getTime() + 86400000))];
-  }
-  if (granularity === 'month') {
-    var mp = label.split('-').map(function(v) { return parseInt(v, 10); });
-    if (mp.length !== 2 || !mp[0] || !mp[1]) return null;
-    var m = utcDate(mp[0], mp[1] - 1, 1);
-    if (isNaN(m.getTime())) return null;
-    return [label + '-01', utcDateText(utcDate(mp[0], mp[1], 1))];
-  }
-  if (granularity === 'year') {
-    var y = parseInt(label, 10); if (!y) return null;
-    return [y + '-01-01', (y + 1) + '-01-01'];
-  }
-  if (granularity === 'week') {
-    var match = /^(\d{4})-W(\d{2})$/.exec(label);
-    if (!match) return null;
-    var year = parseInt(match[1], 10), week = parseInt(match[2], 10);
-    var jan4 = utcDate(year, 0, 4);
-    var dow = (jan4.getUTCDay() + 6) % 7;
-    var week1Monday = new Date(jan4.getTime() - dow * 86400000);
-    var ws = new Date(week1Monday.getTime() + (week - 1) * 7 * 86400000);
-    return [utcDateText(ws), utcDateText(new Date(ws.getTime() + 7 * 86400000))];
-  }
-  return null;
-}
-function displayTrendRange(range) {
-  var parts = String(range[1] || '').split('-').map(function(v) { return parseInt(v, 10); });
-  var end = parts.length === 3 && parts[0] && parts[1] && parts[2] ? utcDate(parts[0], parts[1] - 1, parts[2]) : null;
-  var displayEnd = end ? utcDateText(new Date(end.getTime() - 86400000)) : range[1];
-  return range[0] + ' 至 ' + displayEnd;
-}
+// 趋势柱状图点击：粒度+标签 → 日期范围 [start, end)（公共 GmsCalendar）。
 async function showRedmineTrendDetail(granularity, label, namesCsv, profileId) {
-  var range = trendLabelToDateRange(granularity, label);
+  var range = window.GmsCalendar.trendLabelToDateRange(granularity, label);
   var title = document.getElementById('trendDetailTitle');
   var body = document.getElementById('trendDetailBody');
   if (!range || !title || !body) { notifyUser('无法解析时段', label, 'warning'); return; }
-  title.textContent = '解决Redmine问题明细：' + label + '（' + displayTrendRange(range) + '）';
+  title.textContent = '解决Redmine问题明细：' + label + '（' + window.GmsCalendar.displayTrendRange(range) + '）';
   body.innerHTML = '<div class="muted">查询中…</div>';
   showModal('trendDetailModal');
   try {
@@ -183,7 +139,7 @@ function renderTrend(title, items, keyName, chartKey, detailNames, detailProfile
   var end = trendEndDate(chartKey);
   var tip = (start || end) ? ('范围: ' + (start || '不限') + ' 至 ' + (end || '不限')) : '设置统计日期范围';
   return `<section class="trend-panel">
-    <div class="trend-title-row">
+    <div class="trend-title-row ui-panel-heading">
       <h3>${esc(title)}</h3>
       <button class="trend-start-btn" data-click="setTrendStartDate" data-a0="${esc(chartKey)}" data-a1="${esc(title)}" title="${esc(tip)}">⚙</button>
     </div>
@@ -200,7 +156,7 @@ function renderMiniIssueList(title, items, emptyText, sectionId) {
     const note = item.last_external_reply || item.last_owner_reply || '';
     const time = item.last_external_reply_at || item.last_owner_reply_at || item.updated_on || item.created_on || '-';
     const replyBtn = hasReplyBtn && issueId
-      ? `<button class="ka-btn" data-click="agentReplyDraft" data-a0="${issueId}" data-r1="el" data-stop title="AI 生成回复草稿+补丁方向(联网拉取工单详情与历史回复)">✉️ 回复草稿</button>`
+      ? `<button class="ka-btn ui-control ui-control--dense" data-click="agentReplyDraft" data-a0="${issueId}" data-r1="el" data-stop title="AI 生成回复草稿+补丁方向(联网拉取工单详情与历史回复)" data-busy-size="plain">✉️ 回复草稿</button>`
       : '';
     return `<div class="issue-mini">
       <div class="issue-mini-id">${renderRedmineIssueLink(issueId, {stopPropagation: false})}<div class="muted">${esc(item.status_name || '-')}</div></div>
@@ -218,9 +174,9 @@ function renderMiniIssueList(title, items, emptyText, sectionId) {
 }
 
 function renderSummaryHeader(title, controlsHtml, metaHtml) {
-  return `<div class="dashboard-summary-header">
+  return `<div class="dashboard-summary-header ui-workspace-toolbar ui-workspace-toolbar--filter">
     <h2 class="dashboard-summary-title">${esc(title)}</h2>
-    <div class="dashboard-summary-controls">${controlsHtml || ''}</div>
+    <div class="ui-toolbar-fields">${controlsHtml || ''}</div>
     <div class="muted dashboard-summary-meta">${metaHtml || ''}</div>
   </div>`;
 }
@@ -374,7 +330,7 @@ function renderRedmineNotConfigured() {
   return `<div class="muted" style="padding:20px;text-align:center">
     <strong>Redmine尚未配置</strong><br>
     请先在 Redmine 看板设置中保存 Redmine 地址和账号密码/API 密码。
-    <br><button class="secondary" style="margin-top:12px" data-click="showSettingsModal">打开设置</button>
+    <br><button class="secondary" style="margin-top:12px" data-click="showSettingsModal" data-busy-size="plain">打开设置</button>
   </div>`;
 }
 
@@ -432,12 +388,12 @@ function renderDepartmentOverdue(data) {
       <td>${user.open_count || 0}</td>
       <td>${user.scanned_open_count || 0}</td>
       <td>${user.waiting_my_reply || 0}</td>
-      <td><strong style="color:var(--bad)">${user.no_reply_3_days || 0}</strong></td>
+      <td><strong style="color:var(--danger-color)">${user.no_reply_3_days || 0}</strong></td>
       <td>${user.customer_no_reply_3_days || 0}</td>
       <td>${user.max_unreplied_days || 0}</td>
       <td data-click="_actStopPropagation" data-r0="event">
-        <button class="secondary dept-action-btn"${copyDisabled} data-click="copyDepartmentIssues" data-a0="${esc(user.id || '')}" data-r1="el">复制3天未回复工单</button>
-        <button class="secondary dept-action-btn" data-busy-size="short"${copyDisabled} data-click="sendDepartmentReminder" data-a0="${esc(user.id || '')}" data-r1="el">邮箱</button>
+        <button class="secondary dept-action-btn ui-control ui-control--dense"${copyDisabled} data-click="copyDepartmentIssues" data-a0="${esc(user.id || '')}" data-r1="el" data-busy-size="long">复制3天未回复工单</button>
+        <button class="secondary dept-action-btn ui-control ui-control--dense" data-busy-size="short"${copyDisabled} data-click="sendDepartmentReminder" data-a0="${esc(user.id || '')}" data-r1="el">邮箱</button>
       </td>
     </tr>`;
   }).join('');
@@ -612,7 +568,7 @@ function renderProjectDashboard(data) {
     <select id="projectProfileSelect" data-change="onProjectProfileChange" style="min-width:220px">${projectOptionsHtml(projectProfileId)}</select>
     <button class="select-add-btn" type="button" data-click="showAddProjectModal" title="添加项目">＋</button>
   </div>`;
-  const openOnlyBtn = `<button class="secondary toggle-btn ${projectOpenOnly ? 'active' : ''}" data-click="toggleProjectOpenOnly">${projectOpenOnly ? '显示全员' : '仅未关闭人员'}</button>`;
+  const openOnlyBtn = `<button class="secondary toggle-btn ui-control ui-control--dense ${projectOpenOnly ? 'active' : ''}" data-click="toggleProjectOpenOnly">${projectOpenOnly ? '显示全员' : '仅未关闭人员'}</button>`;
   const assignees = (data.assignees || []).slice().filter(function(user) {
     return !projectOpenOnly || Number(user.open_count || 0) > 0;
   }).sort(function(a, b) {
@@ -633,8 +589,8 @@ function renderProjectDashboard(data) {
       <td>${user.open_count || 0}</td>
       <td>${user.closed_count || 0}</td>
       <td data-click="_actStopPropagation" data-r0="event">
-        <button class="secondary dept-action-btn" data-busy-size="short"${actionDisabled} data-click="copyProjectIssues" data-a0="${esc(user.id || '')}" data-r1="el">复制</button>
-        <button class="secondary dept-action-btn" data-busy-size="short"${actionDisabled} data-click="sendProjectReminder" data-a0="${esc(user.id || '')}" data-r1="el">邮箱</button>
+        <button class="secondary dept-action-btn ui-control ui-control--dense" data-busy-size="short"${actionDisabled} data-click="copyProjectIssues" data-a0="${esc(user.id || '')}" data-r1="el">复制</button>
+        <button class="secondary dept-action-btn ui-control ui-control--dense" data-busy-size="short"${actionDisabled} data-click="sendProjectReminder" data-a0="${esc(user.id || '')}" data-r1="el">邮箱</button>
       </td>
       <td class="project-filter-cell"></td>
     </tr>`;
@@ -655,7 +611,7 @@ function renderProjectDashboard(data) {
   document.getElementById('projectContent').innerHTML = `
     <div class="ui-workspace-stack">
       <div>
-        ${renderSummaryHeader((profile.name || profile.project_id || '项目') + ' Redmine 当前情况', '<div class="filter-bar">' + profileSelect + '</div>', '项目: ' + esc(profile.project_id || '-') + ' | 更新时间: ' + esc(generatedAt) + ' | 缓存: ' + (data.cache_hit ? '是' : '否') + ' | ' + (projectOpenOnly ? '仅显示未关闭人员' : '显示全员'))}
+        ${renderSummaryHeader((profile.name || profile.project_id || '项目') + ' Redmine 当前情况', profileSelect, '项目: ' + esc(profile.project_id || '-') + ' | 更新时间: ' + esc(generatedAt) + ' | 缓存: ' + (data.cache_hit ? '是' : '否') + ' | ' + (projectOpenOnly ? '仅显示未关闭人员' : '显示全员'))}
         ${cards}
       </div>
       ${table}
@@ -677,7 +633,7 @@ async function loadProjectDashboard(force) {
     await loadStatsConfig();
     signal.throwIfAborted();
     if (!projectProfiles().length) {
-      box.innerHTML = '<div class="muted" style="padding:20px">暂无项目看板配置。<button style="margin-left:10px" data-click="showAddProjectModal">添加项目</button></div>';
+      box.innerHTML = '<div class="muted" style="padding:20px">暂无项目看板配置。<button style="margin-left:10px" data-click="showAddProjectModal" data-busy-size="plain">添加项目</button></div>';
       box.dataset.loaded = 'true';
       return;
     }

@@ -5,8 +5,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import HTTPException
-
 from features.cluster.worker_auth import (
     WorkerTokenStoreError,
     authenticate_worker,
@@ -16,6 +14,7 @@ from features.cluster.worker_auth import (
     worker_tokens,
     write_worker_tokens,
 )
+from foundation.error_model import ApiError
 
 
 class WorkerAuthenticationTests(unittest.TestCase):
@@ -23,7 +22,7 @@ class WorkerAuthenticationTests(unittest.TestCase):
         with patch("features.cluster.worker_auth.worker_tokens", return_value={"known": "valid-token"}):
             for worker_id in ("known", "unconfigured"):
                 for header in (None, "", "Bearer ", "Basic invalid", "valid-token", "Bearer wrong"):
-                    with self.subTest(worker_id=worker_id, header=header), self.assertRaises(HTTPException) as raised:
+                    with self.subTest(worker_id=worker_id, header=header), self.assertRaises(ApiError) as raised:
                         authenticate_worker(worker_id, header)
                     self.assertEqual(raised.exception.status_code, 401)
 
@@ -159,11 +158,12 @@ class WorkerAuthPersistenceTests(unittest.TestCase):
                     worker_tokens()
                 with self.assertRaises(WorkerTokenStoreError):
                     persist_worker_token("worker-1", "replacement")
-                with self.assertRaises(HTTPException) as raised:
+                with self.assertRaises(ApiError) as raised:
                     authenticate_worker("worker-1", "Bearer replacement")
             self.assertEqual(token_path.read_text(encoding="utf-8"), "{not-json")
         self.assertEqual(raised.exception.status_code, 503)
-        self.assertNotIn(str(token_path), str(raised.exception.detail))
+        self.assertEqual(raised.exception.code, "DEPENDENCY_UNAVAILABLE")
+        self.assertNotIn(str(token_path), raised.exception.message)
 
     def test_non_object_token_file_is_not_replaced(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -4,13 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from features.kkagent import model_catalog_fingerprint
 from features.retrieval import split_document, understand_passages
 from foundation.config import config_manager
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.redaction import redact_sensitive_text
+from foundation.timestamps import utc_now
 
 from .base import search_terms
 
@@ -65,7 +66,7 @@ def sync_batch(provider, model, key, *, batch_size=4):
     if lock is None:
         return {"status": "busy", "operation": "document_understanding"}
     try:
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         retry_before = (now - timedelta(minutes=10)).isoformat()
         with provider._db(write=True) as db:
             db.execute("BEGIN IMMEDIATE")

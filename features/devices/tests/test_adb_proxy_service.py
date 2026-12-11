@@ -3,9 +3,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
 
 from features.devices.adb.proxy_service import ADBProxyService
+from foundation.error_model import ApiError
 
 
 class _ConfigManager:
@@ -213,7 +213,7 @@ async def test_connect_refuses_device_that_is_not_available():
         "features.cluster.get_cluster_service", return_value=cluster
     ), patch(
         "features.cluster.api._require_cluster_enabled"
-    ), pytest.raises(HTTPException, match="当前不可执行ADB操作"):
+    ), pytest.raises(ApiError, match="当前不可执行ADB操作"):
         await service.connect(
             "worker-source",
             "worker-target",
@@ -243,7 +243,7 @@ async def test_connect_refuses_same_serial_already_attached_over_usbip():
         "features.cluster.get_cluster_service", return_value=cluster
     ), patch(
         "features.cluster.api._require_cluster_enabled"
-    ), pytest.raises(HTTPException, match="同序列号USB/IP设备"):
+    ), pytest.raises(ApiError, match="同序列号USB/IP设备"):
         await service.connect(
             "worker-source",
             "worker-target",
@@ -316,7 +316,7 @@ async def test_connect_refuses_same_serial_from_another_proxy_source():
     ), patch(
         "features.devices.integrations_api._usbip_assignments",
         return_value={},
-    ), pytest.raises(HTTPException, match="其他ADB Proxy来源"):
+    ), pytest.raises(ApiError, match="其他ADB Proxy来源"):
         await service.connect(
             "worker-source",
             "worker-target",
@@ -659,7 +659,7 @@ async def test_connect_refuses_busy_target_before_restarting_adb():
         "features.cluster.get_cluster_service", return_value=cluster
     ), patch(
         "features.cluster.api._require_cluster_enabled"
-    ), pytest.raises(HTTPException, match="正在执行测试"):
+    ), pytest.raises(ApiError, match="正在执行测试"):
         await service.connect(
             "worker-source",
             "worker-target",
@@ -825,7 +825,7 @@ async def test_connect_rejects_worker_with_legacy_default_allow_proxy():
 
     with patch(
         "features.cluster.get_cluster_service", return_value=cluster
-    ), pytest.raises(HTTPException, match=r"请升级到 0\.4\.5"):
+    ), pytest.raises(ApiError, match=r"请升级到 0\.4\.5"):
         await service.connect(
             "worker-source",
             "worker-target",
@@ -845,8 +845,6 @@ def test_guards_block_operation_claimed_devices_with_available_state():
     """An operation claim can coexist with state='available'.  Both
     proxy guards must treat any active claim as busy, not just the
     protocol-state fields."""
-    from fastapi import HTTPException as _HTTPException
-
     repository = _Repository()
     repository.devices["worker-target"].append({
         "serial": "PROXIED1",
@@ -859,10 +857,10 @@ def test_guards_block_operation_claimed_devices_with_available_state():
     worker = {"worker_id": "worker-target", "status": "online", "running_jobs": 0}
 
     with patch("foundation.cluster_port.get_cluster_service", return_value=cluster):
-        with pytest.raises(_HTTPException, match="占用中的设备"):
+        with pytest.raises(ApiError, match="占用中的设备"):
             ADBProxyService._require_idle_target("worker-target", worker)
 
-        with pytest.raises(_HTTPException, match="被占用的代理设备"):
+        with pytest.raises(ApiError, match="被占用的代理设备"):
             ADBProxyService._require_proxy_devices_not_claimed(
                 "worker-target", {"PROXIED1"}
             )
@@ -907,5 +905,5 @@ async def test_disconnect_blocks_when_other_assignment_devices_claimed():
         "features.cluster.get_cluster_service", return_value=cluster
     ), patch(
         "features.cluster.api._run_worker_command", run
-    ), pytest.raises(HTTPException, match="被占用的代理设备"):
+    ), pytest.raises(ApiError, match="被占用的代理设备"):
         await service.disconnect("source-1", "worker-target")

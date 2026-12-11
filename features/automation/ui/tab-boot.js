@@ -9,14 +9,9 @@
   const modalPanes = new Set(['create', 'events']);
   let initial = '';
   try {
-    if (!window.gmsForceFirstTab) {
-      const requested = new URLSearchParams(location.search).get('tab') || '';
-      initial = panes.has(requested) ? requested : '';
-      if (!initial) {
-        const saved = window.gmsPrivateSessionStorage.getItem('gms_automation_workflow_pane') || '';
-        initial = panes.has(saved) ? saved : '';
-      }
-    }
+    const requested = new URLSearchParams(location.search).get('tab') || '';
+    const saved = window.GmsPageRefresh.tabs.read('gms_automation_workflow_pane', 'runs') || '';
+    initial = panes.has(requested) ? requested : panes.has(saved) ? saved : '';
   } catch (_error) { /* storage unavailable: fall back to the default pane */ }
   if (!initial) initial = 'runs';
   if (initial === 'events') initial = 'runs';

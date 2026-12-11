@@ -225,6 +225,44 @@ def _result_bounds(max_output_chars: int, *, text: bool = True) -> dict[str, Bou
     }
 
 
+def open_process_group(
+    args: list[str],
+    *,
+    stdin=None,
+    stdout=None,
+    stderr=None,
+    env: dict[str, str] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+    text: bool = False,
+    bufsize: int = -1,
+    close_fds: bool = True,
+    pass_fds: tuple[int, ...] = (),
+) -> subprocess.Popen:
+    """Start an argv process in its own session. The caller owns the handle.
+
+    Short commands that only need a bounded result use ``run_local_command``.
+    Streaming readers, console sessions, isolated decoders, device exports and
+    long-lived services start here, so a new session and the later group stop
+    stay in one place. This function does not accept a shell string.
+    """
+    options: dict[str, Any] = {
+        "stdin": stdin,
+        "stdout": stdout,
+        "stderr": stderr,
+        "start_new_session": True,
+        "env": env,
+        "cwd": cwd,
+        "close_fds": True if pass_fds else close_fds,
+    }
+    if text:
+        options["text"] = True
+    if bufsize != -1:
+        options["bufsize"] = bufsize
+    if pass_fds:
+        options["pass_fds"] = pass_fds
+    return subprocess.Popen(args, **options)
+
+
 def run_local_command(
     argv: list[str], timeout: int = 30, *,
     env: dict[str, str] | None = None, cwd: str | None = None,
@@ -257,16 +295,15 @@ def run_local_command(
     bounds = _result_bounds(max_output_chars, text=text)
     process = None
     try:
-        process = subprocess.Popen(
+        process = open_process_group(
             argv,
             stdin=subprocess.PIPE if input_text is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=text,
-            start_new_session=True,
             env=env,
             cwd=cwd,
-            **({'pass_fds': pass_fds} if pass_fds else {}),
+            pass_fds=pass_fds,
         )
         return _run_bounded(
             process, timeout=timeout, bounds=bounds,
@@ -322,6 +359,37 @@ def run_checked_command(
     if check and result.code != 0:
         raise subprocess.CalledProcessError(result.code, argv, stdout, stderr)
     return result
+
+
+def run_output_file(
+    argv: list[str],
+    output,
+    *,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+) -> subprocess.CompletedProcess:
+    """Run an argv command and write stdout to an already-open binary file.
+
+    Device exports can be larger than the in-memory capture used by
+    ``run_checked_command``. A timeout kills the process group and still
+    raises ``subprocess.TimeoutExpired``. A missing executable raises
+    ``OSError``.
+    """
+    process = open_process_group(
+        argv, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.PIPE,
+        env=env, cwd=cwd,
+    )
+    try:
+        _, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(process)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    return subprocess.CompletedProcess(argv, process.returncode if process.returncode is not None else -1, None, stderr)
 
 
 def run_local_shell_command(
@@ -387,8 +455,8 @@ def run_local_stream(
             logger.debug('Command output listener failed')
 
     try:
-        process = subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+        process = open_process_group(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
         deadline = time.monotonic() + timeout
         fd = process.stdout.fileno()
@@ -448,13 +516,8 @@ def start_detached_process(
     env: dict[str, str] | None = None,
 ) -> subprocess.Popen:
     """Start a long-lived local process and reap it when it exits."""
-    process = subprocess.Popen(
-        args,
-        stdin=stdin,
-        stdout=stdout,
-        stderr=stderr,
-        start_new_session=True,
-        env=env,
+    process = open_process_group(
+        args, stdin=stdin, stdout=stdout, stderr=stderr, env=env,
     )
 
     def _reap() -> None:

@@ -21,8 +21,8 @@ from foundation.private_config import read_json_object, write_private_json
 from foundation.responses import error_response
 from foundation.ssh_connection import open_sftp_channel
 from foundation.uploads import (
+    TERMINAL_UPLOAD_SUBDIR,
     merge_files_to_path,
-    remote_home_file_path,
     safe_upload_target_path,
     safe_upload_token,
     save_upload_to_path,
@@ -398,12 +398,13 @@ def push_terminal_upload(ssh, local_path, directory, username, optimize):
         optimize(sftp)
         if directory and directory.strip():
             target = directory.strip().rstrip("/") or "/"
-            try:
-                sftp.stat(target)
-            except FileNotFoundError:
-                sftp.mkdir(target)
-            remote = posixpath.join(target, filename)
         else:
-            remote = remote_home_file_path(username, filename)
+            # 默认落点与文档一致（~/GMS-Suite/tmp），便于整体清理。
+            target = posixpath.join("/home", username, TERMINAL_UPLOAD_SUBDIR)
+        try:
+            sftp.stat(target)
+        except FileNotFoundError:
+            sftp.mkdir(target)
+        remote = posixpath.join(target, filename)
         sftp.put(str(local_path), remote, confirm=True)
     return remote

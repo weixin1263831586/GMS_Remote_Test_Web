@@ -33,6 +33,13 @@ from .storage import (
     validate_newline,
     validate_port_key,
 )
+from .task_contract import (
+    begin_device_log,
+    capture_execution_current,
+    fail_device_log,
+    finish_device_log,
+    request_stop_device_log,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -211,6 +218,7 @@ class SerialConsoleService:
         self.retention_days = max(1, int(retention_days))
         self.retry_interval = max(0.01, float(retry_interval))
         self._lock = threading.RLock()
+        self._binding_lock = threading.RLock()
         self._runtimes: dict[str, _PortRuntime] = {}
         self._port_cache: dict[str, dict[str, Any]] = {}
         self._devname_to_key: dict[str, str] = {}
@@ -369,40 +377,100 @@ class SerialConsoleService:
         result.sort(key=_port_display_key)
         return result
 
-    def update_binding(self, port_key: str, value: dict[str, Any]) -> dict[str, Any]:
+    def update_binding(
+        self, port_key: str, value: dict[str, Any], *, owner_id: str = "", actor_id: str = "",
+    ) -> dict[str, Any]:
+        with self._binding_lock:
+            return self._update_binding(port_key, value, owner_id=owner_id, actor_id=actor_id)
+
+    def _update_binding(
+        self, port_key: str, value: dict[str, Any], *, owner_id: str, actor_id: str,
+    ) -> dict[str, Any]:
         key = validate_port_key(port_key)
         previous = self.store.get(key)
-        binding = self.store.upsert(key, value)
+        was_enabled = bool(previous and previous.get("capture_enabled"))
+        will_enable = bool(value.get("capture_enabled"))
+        value = dict(value)
+        started = None
+        if will_enable and not was_enabled:
+            if previous and previous.get("capture_task_id") and self._worker_stopped(key):
+                self._close_capture_task(key)
+            started = begin_device_log(key, owner_id, actor_id)
+            if started is not None:
+                value["capture_task_id"] = started.task_id
+                value["capture_owner_id"] = owner_id
+                value["capture_actor_id"] = actor_id
+        elif was_enabled and not will_enable:
+            request_stop_device_log(key)
+            if previous and previous.get("capture_task_id"):
+                value["capture_task_id"] = previous.get("capture_task_id") or ""
+                value["capture_owner_id"] = previous.get("capture_owner_id") or ""
+                value["capture_actor_id"] = previous.get("capture_actor_id") or ""
+        elif previous and previous.get("capture_task_id"):
+            value.setdefault("capture_task_id", previous.get("capture_task_id"))
+            value.setdefault("capture_owner_id", previous.get("capture_owner_id") or "")
+            value.setdefault("capture_actor_id", previous.get("capture_actor_id") or "")
+        try:
+            binding = self.store.upsert(key, value)
+        except Exception:
+            if started is not None:
+                fail_device_log(key, started, "binding_write_failed")
+            raise
         needs_restart = previous and (
             previous.get("baudrate") != binding["baudrate"]
             or previous.get("capture_enabled") != binding["capture_enabled"]
         )
         if needs_restart:
             self._stop_worker(key)
+        if was_enabled and not will_enable:
+            self._close_capture_task(key)
+            binding = self.store.get(key) or binding
         if binding["capture_enabled"] or self._subscriber_count(key):
             self._ensure_worker(key)
         return binding
 
+    def _close_capture_task(self, port_key: str) -> None:
+        """Confirm the capture task only after the reader thread has exited."""
+        if not finish_device_log(port_key, worker_stopped=self._worker_stopped(port_key)):
+            return
+        current = self.store.get(port_key)
+        if not current or not current.get("capture_task_id"):
+            return
+        current["capture_task_id"] = ""
+        current["capture_owner_id"] = ""
+        current["capture_actor_id"] = ""
+        self.store.upsert(port_key, current)
+
+    def _worker_stopped(self, port_key: str) -> bool:
+        thread = self._runtime(port_key).thread
+        return thread is None or not thread.is_alive()
+
     def delete_binding(self, port_key: str) -> bool:
         key = validate_port_key(port_key)
+        request_stop_device_log(key)
         deleted = self.store.delete(key)
         if not deleted:
             return False
         self._stop_worker(key)
+        finish_device_log(key, worker_stopped=self._worker_stopped(key))
         with self._lock:
             subscribers = list(self._runtime(key).subscribers.values())
         signal_subscriber_close(subscribers)
         return True
 
-    def set_capture(self, port_key: str, enabled: bool) -> dict[str, Any]:
+    def set_capture(
+        self, port_key: str, enabled: bool, *, owner_id: str = "", actor_id: str = "",
+    ) -> dict[str, Any]:
         key = validate_port_key(port_key)
         binding = self.store.get(key)
         if not binding:
             raise KeyError("请先绑定串口")
         binding["capture_enabled"] = bool(enabled)
-        updated = self.update_binding(key, binding)
+        updated = self.update_binding(key, binding, owner_id=owner_id, actor_id=actor_id)
         if not enabled and not self._subscriber_count(key):
             self._stop_worker(key)
+            self._close_capture_task(key)
+            updated = self.store.get(key) or updated
         return updated
 
     def _subscriber_count(self, port_key: str) -> int:
@@ -412,9 +480,10 @@ class SerialConsoleService:
 
     def _desired(self, port_key: str) -> bool:
         binding = self.store.get(port_key)
-        return bool(binding and binding.get("capture_enabled")) or bool(
-            self._subscriber_count(port_key)
-        )
+        return bool(
+            binding and binding.get("capture_enabled")
+            and capture_execution_current(port_key, binding.get("capture_task_id", ""))
+        ) or bool(self._subscriber_count(port_key))
 
     def _serial_constructor(self):
         if self.serial_factory is not None:
@@ -429,6 +498,8 @@ class SerialConsoleService:
         key = validate_port_key(port_key)
         if not self.store.get(key):
             raise KeyError("请先绑定串口")
+        if not self._desired(key):
+            return
         runtime = self._runtime(key)
         with self._lock:
             if runtime.thread and runtime.thread.is_alive():
@@ -545,7 +616,8 @@ class SerialConsoleService:
             with contextlib.suppress(RuntimeError):
                 subscriber.loop.call_soon_threadsafe(self._offer, subscriber.queue, text)
         binding = self.store.get(port_key)
-        if binding and binding.get("capture_enabled"):
+        if (binding and binding.get("capture_enabled")
+                and capture_execution_current(port_key, binding.get("capture_task_id", ""))):
             try:
                 self._append_log(port_key, runtime, data)
             except OSError:
@@ -682,7 +754,14 @@ class SerialConsoleService:
             runtime.subscribers.pop(subscriber_id, None)
         schedule_idle_stop(self, key)
 
-    def write(self, port_key: str, data: str, *, append_newline: bool = False) -> int:
+    def write(
+        self,
+        port_key: str,
+        data: str,
+        *,
+        append_newline: bool = False,
+        claim=None,
+    ) -> int:
         key = validate_port_key(port_key)
         binding = self.store.get(key)
         if not binding:
@@ -693,16 +772,22 @@ class SerialConsoleService:
         encoded = value.encode("utf-8")
         if not encoded or len(encoded) > 4096:
             raise ValueError("单次串口输入必须为 1 到 4096 字节")
+        from .access import writer_claim_is_current
+
+        if not writer_claim_is_current(claim):
+            raise RuntimeError("串口写入租约已失效")
         runtime = self._runtime(key)
         with self._lock:
             handle = runtime.handle
         if handle is None:
             raise RuntimeError(runtime.error or "串口尚未连接")
-        try:
-            with runtime.io_lock:
+        with runtime.io_lock:
+            if not writer_claim_is_current(claim):
+                raise RuntimeError("串口写入租约已失效")
+            try:
                 return int(handle.write(encoded))
-        except Exception as exc:
-            raise RuntimeError(friendly_serial_error(exc)) from exc
+            except Exception as exc:
+                raise RuntimeError(friendly_serial_error(exc)) from exc
 
     def handle_udev_event(self, action: str, device) -> None:
         devname = str(getattr(device, "device_node", "") or "")
@@ -737,8 +822,21 @@ class SerialConsoleService:
         self.logs_root.mkdir(parents=True, exist_ok=True)
         self._physical_ports()
         for key, binding in self.store.list().items():
-            if binding.get("capture_enabled"):
+            if not binding.get("capture_enabled"):
+                continue
+            started = None
+            try:
+                started = begin_device_log(
+                    key, binding.get("capture_owner_id", ""), binding.get("capture_actor_id", ""),
+                )
+                if started is not None:
+                    binding["capture_task_id"] = started.task_id
+                    self.store.upsert(key, binding)
                 self._ensure_worker(key)
+            except Exception:
+                if started is not None:
+                    fail_device_log(key, started, "capture_restore_failed")
+                logger.exception("Serial capture restoration rejected for %s", key)
         try:
             context = self.udev_context_factory()
             monitor = pyudev.Monitor.from_netlink(context)
@@ -760,7 +858,9 @@ class SerialConsoleService:
             keys = list(self._runtimes)
             self._started = False
         for key in keys:
+            request_stop_device_log(key)
             self._stop_worker(key)
+            finish_device_log(key, worker_stopped=self._worker_stopped(key))
 
 
 serial_console_service = SerialConsoleService(settings.data_root)

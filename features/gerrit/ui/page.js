@@ -141,7 +141,7 @@ async function confirmUserAction(title, message) {
 }
 function saveGerritProfileState() {
   try {
-    window.gmsPrivateSessionStorage.setItem('gerritCurrentTab', currentTab || 'personal');
+    window.GmsPageRefresh.tabs.write('gerritCurrentTab', currentTab || 'personal');
     window.gmsPrivateSessionStorage.setItem('gerritPersonalProfileId', currentPersonalProfileId || '');
     window.gmsPrivateSessionStorage.setItem('gerritDepartmentProfileId', currentDepartmentProfileId || '');
     window.gmsPrivateSessionStorage.setItem('gerritQueryProfileId', document.getElementById('profile') ? document.getElementById('profile').value : '');
@@ -163,7 +163,7 @@ function restoreGerritProfileState() {
   currentPersonalProfileId = q.get('personal_profile') || currentPersonalProfileId || '';
   currentDepartmentProfileId = q.get('dept_profile') || currentDepartmentProfileId || '';
   try {
-    if (!t) currentTab = window.gmsPrivateSessionStorage.getItem('gerritCurrentTab') || currentTab;
+    if (!t) currentTab = window.GmsPageRefresh.tabs.read('gerritCurrentTab', 'department') || currentTab;
     if (!currentPersonalProfileId) currentPersonalProfileId = window.gmsPrivateSessionStorage.getItem('gerritPersonalProfileId') || '';
     if (!currentDepartmentProfileId) currentDepartmentProfileId = window.gmsPrivateSessionStorage.getItem('gerritDepartmentProfileId') || '';
     // 默认显示“全部部门”（排在下拉最前），除非用户记忆或 URL 指定了其它部门。
@@ -178,7 +178,6 @@ function restoreGerritProfileState() {
 }
 function renderGerritTabSelection() {
   const tabs = Array.from(document.querySelectorAll('.workspace-tabs > .workspace-tab'));
-  const focusedTab = document.activeElement;
   const selectedTab = tabs.find(tab => tab.dataset.tab === currentTab);
   tabs.forEach(tab => {
     const active = tab === selectedTab;
@@ -188,10 +187,7 @@ function renderGerritTabSelection() {
   document.querySelectorAll('.tab-content').forEach(panel => {
     panel.classList.toggle('active', panel.id === 'tab-' + currentTab);
   });
-  // 配置恢复可能发生在 Shell 已聚焦默认页签之后。
-  if (selectedTab && selectedTab !== focusedTab && tabs.includes(focusedTab)) {
-    selectedTab.focus({preventScroll: true});
-  }
+  window.GmsWorkspaceTabs.reconcileSelection(document.querySelector('.workspace-header .workspace-tabs'));
 }
 function switchTab(tab, force) {
   window.GmsEmbeddedWorkspace.activateView(tab);
@@ -210,22 +206,6 @@ function switchTab(tab, force) {
   return Promise.resolve();
 }
 
-// ARIA tablist 方向键导航（←/→ 循环，Home/End 跳转）。
-function gerritTabKeydown(event) {
-  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
-  if (!tabs.length) return;
-  var index = tabs.indexOf(document.activeElement);
-  if (index === -1) return;
-  var next = null;
-  if (event.key === 'ArrowLeft') next = tabs[(index - 1 + tabs.length) % tabs.length];
-  else if (event.key === 'ArrowRight') next = tabs[(index + 1) % tabs.length];
-  else if (event.key === 'Home') next = tabs[0];
-  else if (event.key === 'End') next = tabs[tabs.length - 1];
-  if (!next) return;
-  event.preventDefault();
-  next.focus();
-  if (next.dataset.tab !== currentTab) switchTab(next.dataset.tab);
-}
 function viewMemberInPersonal(owner) {
   owner = String(owner || '').trim();
   if (!owner) return;
@@ -236,62 +216,17 @@ function viewMemberInPersonal(owner) {
   withRefreshButtonBusy(function() { return switchTab('personal', true); });
   window.scrollTo({top: 0, behavior: 'smooth'});
 }
-// 将趋势标签转换为 Gerrit 日期查询范围。
-function utcDateText(date) {
-  return date.toISOString().slice(0, 10);
-}
-function utcDate(year, monthIndex, day) {
-  return new Date(Date.UTC(year, monthIndex, day));
-}
-function trendLabelToDateRange(granularity, label) {
-  label = String(label || '');
-  if (granularity === 'date') {
-    var parts = label.split('-').map(function(v) { return parseInt(v, 10); });
-    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
-    var d = utcDate(parts[0], parts[1] - 1, parts[2]);
-    if (isNaN(d.getTime())) return null;
-    return [label, utcDateText(new Date(d.getTime() + 86400000))];
-  }
-  if (granularity === 'month') {
-    var mp = label.split('-').map(function(v) { return parseInt(v, 10); });
-    if (mp.length !== 2 || !mp[0] || !mp[1]) return null;
-    var m = utcDate(mp[0], mp[1] - 1, 1);
-    if (isNaN(m.getTime())) return null;
-    return [label + '-01', utcDateText(utcDate(mp[0], mp[1], 1))];
-  }
-  if (granularity === 'year') {
-    var y = parseInt(label, 10);
-    if (!y) return null;
-    return [y + '-01-01', (y + 1) + '-01-01'];
-  }
-  if (granularity === 'week') {
-    var match = /^(\d{4})-W(\d{2})$/.exec(label);
-    if (!match) return null;
-    var year = parseInt(match[1], 10), week = parseInt(match[2], 10);
-    var jan4 = utcDate(year, 0, 4);
-    var dow = (jan4.getUTCDay() + 6) % 7;
-    var week1Monday = new Date(jan4.getTime() - dow * 86400000);
-    var ws = new Date(week1Monday.getTime() + (week - 1) * 7 * 86400000);
-    return [utcDateText(ws), utcDateText(new Date(ws.getTime() + 7 * 86400000))];
-  }
-  return null;
-}
-function displayTrendRange(range) {
-  var parts = String(range[1] || '').split('-').map(function(v) { return parseInt(v, 10); });
-  var end = parts.length === 3 && parts[0] && parts[1] && parts[2] ? utcDate(parts[0], parts[1] - 1, parts[2]) : null;
-  var displayEnd = end ? utcDateText(new Date(end.getTime() - 86400000)) : range[1];
-  return range[0] + ' 至 ' + displayEnd;
-}
+// 趋势标签 → Gerrit 日期查询范围由公共 GmsCalendar 提供。
 async function showGerritTrendDetail(granularity, label) {
   var owners = (trendOwners && trendOwners.length) ? trendOwners : (trendOwner ? [trendOwner] : []);
   if (!owners.length) { notifyUser('无法查看提交明细', '未获取到当前看板的 owner', 'warning'); return; }
-  var range = trendLabelToDateRange(granularity, label);
+  var range = window.GmsCalendar.trendLabelToDateRange(granularity, label);
   if (!range) { notifyUser('无法解析时段', label, 'warning'); return; }
   var modal = document.getElementById('trendDetailModal');
   var title = document.getElementById('trendDetailTitle');
   var body = document.getElementById('trendDetailBody');
   if (!modal || !title || !body) return;
-  title.textContent = '提交明细：' + label + '（' + displayTrendRange(range) + '）';
+  title.textContent = '提交明细：' + label + '（' + window.GmsCalendar.displayTrendRange(range) + '）';
   body.innerHTML = '<div class="muted">查询中…</div>';
   showModal('trendDetailModal');
   try {
@@ -533,7 +468,7 @@ async function checkGerritRoute() {
         body.innerHTML = '<div class="muted">Gerrit 未配置 ssh_host/base_url，请先在设置里填写。</div>';
         return;
       }
-      const okLabel = function(ok, extra) { return ok ? '<span style="color:var(--ok)">✅ ' + (extra || '通') + '</span>' : '<span style="color:var(--bad)">❌ 不通</span>'; };
+      const okLabel = function(ok, extra) { return ok ? '<span style="color:var(--success-color)">✅ ' + (extra || '通') + '</span>' : '<span style="color:var(--danger-color)">❌ 不通</span>'; };
       var rows = [];
       rows.push('<div style="display:grid;gap:10px">');
       rows.push('<div style="font-size:var(--ui-type-size-section);font-weight:var(--ui-type-weight-semibold)">' + (data.level === 'ok' ? '✅ ' : '⚠️ ') + esc(data.verdict || '') + '</div>');
@@ -552,15 +487,11 @@ async function checkGerritRoute() {
     parts.push('HTTPS: ' + (data.https_ok ? data.https_code : '不通'));
     if (detail) detail.textContent = parts.join('  |  ');
   } catch (e) {
-    if (body) body.innerHTML = '<div style="color:var(--bad)">⚠️ 探测失败: ' + esc(e.message) + '</div>';
+    if (body) body.innerHTML = '<div style="color:var(--danger-color)">⚠️ 探测失败: ' + esc(e.message) + '</div>';
     if (msg) msg.textContent = '⚠️ 探测失败: ' + e.message;
   }
 }
 restoreGerritProfileState();
-if (window.gmsForceFirstTab) {
-  currentTab = 'department';
-  saveGerritProfileState();
-}
 // tab-boot.js already resolved and painted this tab on the header before
 // the frame was revealed; the render calls below make the panels follow.
 if (window.__gerritInitialTab) currentTab = window.__gerritInitialTab;
@@ -600,7 +531,7 @@ function startGerritInitialization() {
 }
 startGerritInitialization();
 let gerritWasVisible = window.GmsEmbeddedWorkspace.isVisible();
-window.addEventListener('gms:embedded-visibility', event => {
+window.GmsResources.listen(window, 'gms:embedded-visibility', event => {
   const visible = event.detail.visible;
   if (visible && !gerritWasVisible) Promise.resolve(switchTab(currentTab)).catch(() => {});
   gerritWasVisible = visible;

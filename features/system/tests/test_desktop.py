@@ -1,7 +1,13 @@
+import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from features.system.host.desktop import (
+    _read_local_novnc_asset,
+    _relay_novnc_tcp,
     build_novnc_upstream_url,
     create_novnc_client_session,
     default_novnc_upstream_http,
@@ -56,13 +62,49 @@ class DesktopProxyTests(unittest.TestCase):
             b"if (!this._isAvailable) return false;",
         )
 
-        self.assertIn(b"gms_asset=20261116-desktop-keyboard-v2", entry)
-        self.assertIn(b"gms_asset=20261116-desktop-keyboard-v2", ui)
-        self.assertIn(b"gms_asset=20261116-desktop-keyboard-v2", rfb)
+        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v4", entry)
+        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v4", ui)
+        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v4", rfb)
         self.assertIn(b'keyboard.js?gms_asset=', rfb)
         self.assertIn(b'util.js?gms_asset=', keyboard)
         self.assertIn(b'domkeytable.js?gms_asset=', keyboard_util)
         self.assertIn(b"!document.hasFocus()", clipboard)
+
+    def test_novnc_visibility_pause_bridge_is_injected(self):
+        ui = novnc_asset_override(
+            "app/ui.js",
+            b'import RFB from "../core/rfb.js";\n'
+            b'UI.rfb.addEventListener("connect", UI.connectFinished);',
+        )
+        rfb = novnc_asset_override(
+            "core/rfb.js",
+            b'if (ret && !this._enabledContinuousUpdates) {\n'
+            b'export default class RFB {}',
+        )
+        self.assertIn(b"gms-novnc-visibility", ui)
+        self.assertIn(b"__gmsDesktopVisible", ui)
+        self.assertIn(b"window.frameElement && window.parent.location.origin", ui)
+        self.assertIn(b"UI.updateBeforeUnload = clearLeaveGuard", ui)
+        self.assertIn(b"window.removeEventListener('beforeunload', UI.handleBeforeUnload)", ui)
+        self.assertIn(b"window.__gmsDisposeNovnc", ui)
+        self.assertIn(b"UI.inhibitReconnect = true", ui)
+        self.assertIn(b"UI.disconnect()", ui)
+        self.assertIn(b"!this._gmsPaused", rfb)
+        self.assertIn(b"_gmsSetVisible", rfb)
+
+    def test_read_local_novnc_asset_serves_files_and_blocks_traversal(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "vnc.html").write_bytes(b'import UI from "./app/ui.js";')
+            outside = root.parent / "secret.txt"
+            outside.write_text("nope", encoding="utf-8")
+            with patch("features.system.host.desktop.vnc_manager._find_local_novnc_web_dir", return_value=str(root)):
+                found = _read_local_novnc_asset("vnc.html")
+                self.assertIsNotNone(found)
+                body, media_type = found
+                self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v4", body)
+                self.assertIn("text/html", media_type)
+                self.assertIsNone(_read_local_novnc_asset("../secret.txt"))
 
 
 class DesktopProxyPoolTests(unittest.IsolatedAsyncioTestCase):
@@ -83,6 +125,54 @@ class DesktopProxyPoolTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(session.closed)
         finally:
             await session.close()
+
+    async def test_relay_novnc_tcp_forwards_both_directions_and_closes(self):
+        class FakeWebSocket:
+            def __init__(self):
+                self.incoming = [
+                    {"type": "websocket.receive", "bytes": b"RFB 003.008\n"},
+                    {"type": "websocket.disconnect"},
+                ]
+                self.sent = []
+                self.closed = None
+
+            async def receive(self):
+                if self.incoming:
+                    return self.incoming.pop(0)
+                await asyncio.Event().wait()
+
+            async def send_bytes(self, data):
+                self.sent.append(data)
+
+            async def close(self, code=1000):
+                self.closed = code
+
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"RFB 003.008\n")
+        reader.feed_eof()
+        written = []
+
+        class FakeWriter:
+            def __init__(self):
+                self.closed = False
+
+            def write(self, data):
+                written.append(data)
+
+            async def drain(self):
+                return None
+
+            def close(self):
+                self.closed = True
+
+            async def wait_closed(self):
+                return None
+
+        ws = FakeWebSocket()
+        writer = FakeWriter()
+        await _relay_novnc_tcp(ws, reader, writer)
+        self.assertEqual(ws.sent, [b"RFB 003.008\n"])
+        self.assertTrue(writer.closed)
 
 
 if __name__ == "__main__":

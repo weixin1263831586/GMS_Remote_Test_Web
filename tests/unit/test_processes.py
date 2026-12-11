@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -8,8 +9,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from foundation.processes import (
+    open_process_group,
     run_local_command,
     run_local_stream,
+    run_output_file,
     start_async_process,
     start_detached_process,
     stop_detached_process,
@@ -18,6 +21,14 @@ from foundation.processes import (
 
 
 class ProcessHelperTests(unittest.TestCase):
+    def test_checked_command_exposes_same_exit_code_under_both_result_accessors(self):
+        from foundation.processes import run_checked_command
+
+        result = run_checked_command([sys.executable, "-c", "raise SystemExit(7)"])
+        self.assertEqual(result.code, 7)
+        self.assertEqual(result.returncode, result.code)
+        self.assertFalse(result.ok)
+
     def test_local_command_isolates_environment_and_working_directory(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"GMS_PROCESS_PARENT_MARKER": "parent"}):
             result = run_local_command([
@@ -96,6 +107,27 @@ class ProcessHelperTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertTrue(result.timed_out)
         self.assertEqual(result.stdout, "progress")
+
+    def test_open_process_group_starts_a_new_session(self):
+        process = Mock()
+        with patch("foundation.processes.subprocess.Popen", return_value=process) as popen:
+            returned = open_process_group(["true"], stdout=subprocess.DEVNULL)
+        self.assertIs(returned, process)
+        self.assertEqual(popen.call_args.args[0], ["true"])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        self.assertIs(popen.call_args.kwargs["stdout"], subprocess.DEVNULL)
+
+    def test_run_output_file_kills_the_group_when_the_write_times_out(self):
+        process = Mock(pid=9)
+        process.communicate.side_effect = subprocess.TimeoutExpired(["adb"], 1)
+        with (
+            patch("foundation.processes.open_process_group", return_value=process),
+            patch("foundation.processes._kill_process_group") as kill,
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            run_output_file(["adb"], Mock(), timeout=1)
+        kill.assert_called_once_with(process)
+        process.wait.assert_called_once_with(timeout=5)
 
     def test_start_detached_process_starts_reaper_thread(self):
         process = Mock()

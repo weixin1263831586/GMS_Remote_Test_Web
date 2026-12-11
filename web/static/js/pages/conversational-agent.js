@@ -25,7 +25,7 @@ function renderAgentQuestion(message, session) {
     }).join('');
     return `<div class="agent-question" id="agent-question-${escapeHtml(message.id)}">${controls}
         <div class="agent-actions"><button class="btn-xs" data-click="submitAgentQuestion" data-a0="${escapeHtml(message.id)}"
-            ${active ? '' : 'disabled'}>提交选择，继续规划</button></div></div>`;
+            ${active ? '' : 'disabled'} data-busy-size="long">提交选择，继续规划</button></div></div>`;
 }
 
 function updateAgentQuestionValue(messageId, name, value) {
@@ -463,7 +463,7 @@ function renderAgentAnswerFeedback(message) {
             <select class="combo-box ui-control ui-control--dense" aria-label="问题类型" required><option value="">请选择问题类型</option>
             ${Object.entries(AGENT_FEEDBACK_REASONS).map(([value, label]) =>
                 `<option value="${value}" ${data.answer_feedback?.reason === value ? 'selected' : ''}>${label}</option>`).join('')}
-            </select><button type="submit" class="btn-xs ui-control ui-control--dense">保存标记</button>
+            </select><button type="submit" class="btn-xs ui-control ui-control--dense" data-busy-size="plain">保存标记</button>
         </form>
     </details>`;
 }
@@ -530,18 +530,18 @@ function renderAgentMessages(session) {
             // 多阶段工作流：重新规划走显式 plan 操作（保留实体并升版本）。
             actions += `
                 <div class="agent-actions">
-                    <button class="btn-xs" data-click="sendAgentMessage" data-a0="false" data-a1="重新规划">重新规划</button>
-                    <button class="btn-xs" data-click="sendAgentMessage" data-a0="false" data-a1="取消计划">取消计划</button>
+                    <button class="btn-xs" data-click="sendAgentMessage" data-a0="false" data-a1="重新规划" data-busy-size="plain">重新规划</button>
+                    <button class="btn-xs" data-click="sendAgentMessage" data-a0="false" data-a1="取消计划" data-busy-size="plain">取消计划</button>
                     <button class="btn-xs" data-click="confirmAgentPlan" ${planReady ? '' : 'disabled'}
-                        title="${escapeHtml(session.status === 'thinking' ? 'Agent 正在规划，请稍候' : planReady ? '确认后执行当前计划' : blockers)}">确认执行</button>
+                        title="${escapeHtml(session.status === 'thinking' ? 'Agent 正在规划，请稍候' : planReady ? '确认后执行当前计划' : blockers)}" data-busy-size="plain">确认执行</button>
                 </div>
                 ${plan.preflight?.ready ? '' : `<div class="agent-plan-note">暂不可执行：${escapeHtml(blockers)}。解决后点击“重新规划”刷新。</div>`}
             `;
         } else if (plan && session.status === 'planning') {
             actions += `
                 <div class="agent-actions">
-                    <button class="btn-xs" data-click="confirmAgentPlan">确认执行</button>
-                    <button class="btn-xs" data-click="sendAgentMessage" data-a0="false" data-a1="重新规划">重新规划</button>
+                    <button class="btn-xs" data-click="confirmAgentPlan" data-busy-size="plain">确认执行</button>
+                    <button class="btn-xs" data-click="sendAgentMessage" data-a0="false" data-a1="重新规划" data-busy-size="plain">重新规划</button>
                 </div>
             `;
         }
@@ -549,9 +549,9 @@ function renderAgentMessages(session) {
         if (reportTimestamp) {
             actions += `
                 <div class="agent-actions">
-                    <button class="btn-xs" data-click="openAgentReportAnalysis" data-a0="${escapeJsAttr(reportTimestamp)}">打开报告分析</button>
+                    <button class="btn-xs" data-click="openAgentReportAnalysis" data-a0="${escapeJsAttr(reportTimestamp)}" data-busy-size="long">打开报告分析</button>
                     <button class="btn-xs" data-click="switchPage" data-a0="reports" data-a1="null">报告管理</button>
-                    ${apkTaskId ? `<button class="btn-xs" data-click="openAgentApkAnalysis" data-a0="${escapeJsAttr(apkTaskId)}">打开APK分析</button>` : ''}
+                    ${apkTaskId ? `<button class="btn-xs" data-click="openAgentApkAnalysis" data-a0="${escapeJsAttr(apkTaskId)}" data-busy-size="long">打开APK分析</button>` : ''}
                 </div>
             `;
         }
@@ -586,7 +586,7 @@ function renderAgentMessages(session) {
             const query = encodeURIComponent(data.gms_policy_lookup);
             actions += `<div class="agent-actions"><button type="button" class="btn-xs"
                 data-gms-policy-query="${escapeHtml(query)}" data-policy-message-id="${escapeHtml(message.id || '')}"
-                ${data.gms_policy_with_cdd ? 'data-policy-with-cdd' : ''}>读取 GMS 政策原文</button>
+                ${data.gms_policy_with_cdd ? 'data-policy-with-cdd' : ''} data-busy-size="long">读取 GMS 政策原文</button>
                 </div>
                 <div class="agent-policy-evidence" aria-live="polite"></div>`;
         }
@@ -619,7 +619,7 @@ function renderAgentMessages(session) {
                     + (source.background_only ? ' · 机制背景 · ' + escapeHtml(source.license || '') : '') + '</span>'
                     + (source.doc_id ? '<button type="button" class="btn-xs" data-click="openAgentPageAction" data-a0="notes" data-a1="'
                         + escapeJsAttr(JSON.stringify({doc_id: source.doc_id, revision: source.revision || '',
-                            heading: source.heading})) + '">打开引用文档</button>' : '')
+                            heading: source.heading})) + '" data-busy-size="long">打开引用文档</button>' : '')
                     + (typeof source.source_url === 'string' && source.source_url.startsWith('https://source.android.com/docs/')
                         ? '<a target="_blank" rel="noopener noreferrer" href="' + escapeHtml(source.source_url) + '">打开原文</a>' : '')
                     + '</div>').join('') + '</details>' : '';
@@ -1268,18 +1268,21 @@ function openAgentRedmineAnalysis(runId, issueId) {
     frame.setAttribute('aria-hidden', 'true');
     const query = new URLSearchParams({analysis_view: '1', analysis_run_id: target, analysis_issue_id: String(issue)});
     frame.src = '/redmine-agent?' + query.toString();
+    const pageScope = window.GmsPageLifecycle?.scopeFor('agent');
+    const modalScope = (pageScope && !pageScope.disposed ? pageScope : window.GmsResources.document).child('redmine-modal');
+    modalScope.iframe(frame);
     modal.append(frame);
     const failLoading = () => {
         if (!modal.isConnected || !loading.isConnected) return;
         ModalManager.close(modalId);
         showToast('加载 Redmine 分析超时或失败，请重新打开。后台分析不受影响。', 'warning');
     };
-    const timeout = setTimeout(failLoading, 30000);
-    frame.addEventListener('error', failLoading);
+    const cancelTimeout = modalScope.timeout(failLoading, 30000);
+    modalScope.listen(frame, 'error', failLoading);
     const onMessage = event => {
         if (!modal.isConnected || event.origin !== location.origin || event.source !== frame.contentWindow) return;
         if (event.data?.type === 'redmine-analysis-view-ready' && loading.isConnected) {
-            clearTimeout(timeout);
+            cancelTimeout();
             loading.remove();
             modal.removeAttribute('aria-busy');
             frame.removeAttribute('aria-hidden');
@@ -1293,12 +1296,8 @@ function openAgentRedmineAnalysis(runId, issueId) {
             showToast([event.data.title, event.data.message].filter(Boolean).join('：'), event.data.level || 'info');
         }
     };
-    window.addEventListener('message', onMessage);
-    ModalManager.onClose(modalId, () => {
-        clearTimeout(timeout);
-        window.removeEventListener('message', onMessage);
-        frame.removeEventListener('error', failLoading);
-    });
+    modalScope.listen(window, 'message', onMessage);
+    ModalManager.onClose(modalId, () => modalScope.dispose());
     modal.addEventListener('click', event => {
         if (event.target === modal) ModalManager.close(modalId);
     });
@@ -1414,7 +1413,7 @@ function openAgentApkAnalysis(taskId) {
     window.apkNotifiedTaskId = taskId;
     setApkUploadEmpty(false);
     if ($('apk-analysis-status')) $('apk-analysis-status').style.display = 'block';
-    if ($('apk-analysis-result')) $('apk-analysis-result').style.display = 'block';
+    if ($('apk-analysis-result')) $('apk-analysis-result').style.display = 'flex';
     if ($('apk-analysis-state')) $('apk-analysis-state').textContent = '正在加载 Agent 反编译任务...';
     pollApkStatus();
 }

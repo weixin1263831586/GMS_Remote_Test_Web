@@ -2,13 +2,14 @@
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from features.auth import (
     CurrentUser,
     require_authenticated_user_when_auth_required,
 )
+from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 
 
@@ -40,15 +41,15 @@ UTILITY_TOOL_MANIFEST = {
 def _resolve_allowed_utility_tool(tool_id: str) -> Path:
     entry = UTILITY_TOOL_MANIFEST.get(tool_id or '')
     if entry is None:
-        raise HTTPException(status_code=403, detail='Tool is not available for download')
+        raise ApiError.forbidden('Tool is not available for download')
 
     full_path = (UTILITY_TOOLS_DIR / entry['path']).resolve()
     try:
         full_path.relative_to(UTILITY_TOOLS_DIR.resolve())
     except ValueError as error:
-        raise HTTPException(status_code=403, detail='Access denied') from error
+        raise ApiError.forbidden('Access denied') from error
     if not full_path.is_file():
-        raise HTTPException(status_code=404, detail='File not found')
+        raise ApiError.not_found('File not found')
     return full_path
 
 
@@ -67,7 +68,7 @@ async def list_utility_tools():
     for tool_id in sorted(UTILITY_TOOL_MANIFEST):
         try:
             entry = _resolve_allowed_utility_tool(tool_id)
-        except HTTPException:
+        except ApiError:
             continue
         stat = entry.stat()
         files.append(
@@ -99,7 +100,7 @@ async def browse_utility_tools(
     for tool_id in sorted(UTILITY_TOOL_MANIFEST):
         try:
             entry = _resolve_allowed_utility_tool(tool_id)
-        except HTTPException:
+        except ApiError:
             continue
         files.append(
             {

@@ -39,7 +39,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             expect(page.locator("[data-kb-title-text]")).to_have_text("duplicate.md")
             expect(page.locator("#kb-doc-preview h1")).to_have_text("Duplicate browser guide")
             page.locator("#kb-search-input").fill("Duplicate browser guide")
-            page.locator('#page-notes [data-click="kbSearch"]').click()
+            page.locator("#kb-search-input").press("Enter")
             expect(page.locator("#kb-doc-list .kb-nav-label").filter(has_text="duplicate.md")).to_have_count(1)
         finally:
             page.close()
@@ -186,6 +186,37 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             expect(page.locator("#kb-doc-preview")).not_to_contain_text("Delete browser content")
             expect(listing.locator('[data-click="kbSelectSpace"].is-selected')).to_have_count(1)
             self.assertEqual(page.request.get(base + "docs/" + doc_id).status, 404)
+        finally:
+            page.close()
+
+    def test_public_library_stays_first_but_default_selection_is_server_directed(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            base = self.base_url + "/api/knowledge/"
+            created = page.request.post(base + "spaces", data={"name": "Preferred private library"})
+            self.assertTrue(created.ok, created.text())
+            private = created.json()["data"]["space_id"]
+            public = "public_knowledge"
+
+            def ordinary_spaces(route):
+                response = route.fetch()
+                payload = response.json()
+                payload["data"]["default_space_id"] = private
+                for space in payload["data"]["spaces"]:
+                    if space["space_id"] == public:
+                        space["can_manage"] = False
+                route.fulfill(response=response, json=payload)
+
+            page.route("**/api/knowledge/spaces", ordinary_spaces)
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); }")
+            listing = page.locator("#kb-space-list")
+            rows = listing.locator('[data-click="kbSelectSpace"]')
+            expect(rows.first).to_have_attribute("data-a0", public)
+            expect(listing.locator('[data-click="kbSelectSpace"].is-selected')).to_have_attribute("data-a0", private)
+            listing.locator(f'[data-click="kbSelectSpace"][data-a0="{public}"]').click()
+            page.evaluate("() => kbRefreshAll()")
+            expect(listing.locator('[data-click="kbSelectSpace"].is-selected')).to_have_attribute("data-a0", public)
         finally:
             page.close()
 
@@ -800,6 +831,83 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_long_outline_selection_stays_inside_compact_control(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                switchPage('notes', null);
+                kbApplyDocumentMode({doc_id: 'long-outline', title: '文档标题', read_only: true,
+                    content_md: '# ' + 'Rockchip Android GMS用户配置指南及非常长的章节标题'.repeat(3), tags: []});
+            }""")
+            outline = page.locator('#kb-doc-outline')
+            expect(outline).to_be_visible()
+            for width, height in ((1920, 1080), (1280, 720), (1024, 768), (390, 844)):
+                page.set_viewport_size({'width': width, 'height': height})
+                outline.select_option('0')
+                geometry = outline.evaluate("""el => {
+                    const label = el.querySelector('selectedcontent');
+                    const box = el.getBoundingClientRect();
+                    const rect = label.getBoundingClientRect();
+                    const style = getComputedStyle(label);
+                    return {
+                        nowrap: style.whiteSpace === 'nowrap',
+                        ellipsis: style.textOverflow === 'ellipsis',
+                        clipped: label.scrollWidth > label.clientWidth,
+                        inside: rect.top >= box.top - .5 && rect.bottom <= box.bottom + .5 &&
+                            rect.left >= box.left - .5 && rect.right < box.right,
+                        singleLine: label.scrollHeight <= label.clientHeight + 1,
+                        fullText: label.textContent === el.selectedOptions[0].textContent,
+                        overflow: el.scrollWidth > el.clientWidth + 1,
+                    };
+                }""")
+                with self.subTest(width=width):
+                    for key in ('nowrap', 'ellipsis', 'inside', 'singleLine', 'fullText'):
+                        self.assertTrue(geometry[key], geometry)
+                    self.assertFalse(geometry['overflow'], geometry)
+                    self.assertTrue(geometry['clipped'], geometry)
+        finally:
+            page.close()
+
+    def test_outline_picker_expands_for_chapter_labels(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                switchPage('notes', null);
+                kbApplyDocumentMode({doc_id: 'wide-outline', title: '配置指南', read_only: true,
+                    content_md: '# Rockchip Android GMS用户配置指南\\n\\n## 版本发布类型 (IR / MR / LR / SMR)\\n\\n## PX30 / RK3568 认证说明', tags: []});
+            }""")
+            outline = page.locator('#kb-doc-outline')
+            for width, height in ((1920, 1080), (1792, 856), (1280, 720)):
+                page.set_viewport_size({'width': width, 'height': height})
+                outline.click()
+                page.wait_for_function("document.getElementById('kb-doc-outline').matches(':open')")
+                page.evaluate("""async () => {
+                    await Promise.all(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {})));
+                }""")
+                geometry = outline.evaluate("""el => {
+                    const box = el.getBoundingClientRect();
+                    const options = [...el.options].map(option => {
+                        const rect = option.getBoundingClientRect();
+                        return {left: rect.left, right: rect.right, height: rect.height};
+                    });
+                    return {trigger: box.width, picker: parseFloat(getComputedStyle(el, '::picker(select)').width),
+                        rowHeight: options[0].height, options, viewport: innerWidth};
+                }""")
+                with self.subTest(width=width):
+                    self.assertGreater(geometry['picker'], geometry['trigger'], geometry)
+                    self.assertLessEqual(geometry['picker'], 560, geometry)
+                    for row in geometry['options']:
+                        self.assertAlmostEqual(row['height'], geometry['rowHeight'], delta=.5, msg=str(geometry))
+                        self.assertGreaterEqual(row['left'], 0, geometry)
+                        self.assertLessEqual(row['right'], geometry['viewport'], geometry)
+                outline.press('Escape')
+            outline.select_option('1')
+            self.assertEqual(outline.input_value(), '1')
+        finally:
+            page.close()
+
     def test_document_resources_duplicate_anchors_and_scroll_follow(self):
         page = self.new_page()
         try:
@@ -986,6 +1094,51 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_pdf_recovered_code_preserves_copy_and_outline(self):
+        page = self.new_page()
+        code = ("device:/ $ getprop | grep api_level\n"
+                "[ro.board.first_api_level]: [34]    # Vendor API Level\n"
+                "## Code annotation, not a heading\n"
+                "[ro.llndk.api_level]: [202404]\n")
+        fence = "\x60" * 3
+        diff = ("src$ git diff Camera.cpp\n"
+                "-    facing = EXTERNAL;\n"
+                "+    facing = FRONT; ## keep annotation\n"
+                "     update(facing);\n")
+        markdown = ("# Guide\n## GRF validation\n\n" + fence + "shell\n" + code + fence
+                    + "\n\n" + fence + "diff\n" + diff + fence + "\n\n## Next section\n")
+        try:
+            self.goto_shell(page)
+            page.evaluate("""markdown => {
+                switchPage('notes', null);
+                Object.defineProperty(navigator, 'clipboard', {
+                    configurable: true,
+                    value: {writeText: async value => { window.copiedPdfCode = value; }}
+                });
+                kbApplyDocumentMode({doc_id: 'recovered-pdf', title: 'Guide.pdf',
+                    read_only: true, content_md: markdown, tags: []});
+            }""", markdown)
+            preview = page.locator("#kb-doc-preview")
+            blocks = preview.locator(".markdown-code")
+            expect(blocks).to_have_count(2)
+            block = blocks.first
+            self.assertEqual(block.locator("pre code").text_content(), code)
+            expect(block.locator(".markdown-code-language")).to_have_text("shell")
+            self.assertNotIn("Code annotation", page.locator("#kb-doc-outline").inner_text())
+            self.assertNotIn("Code annotation", preview.locator("h1,h2,h3,h4,h5,h6").all_text_contents())
+            block.get_by_role("button", name="复制代码").click()
+            page.wait_for_function("() => window.copiedPdfCode !== undefined")
+            self.assertEqual(page.evaluate("() => window.copiedPdfCode"), code)
+            patch = blocks.nth(1)
+            expect(patch.locator(".markdown-code-language")).to_have_text("diff")
+            expect(patch.locator("pre code .hljs-deletion")).to_contain_text("-    facing = EXTERNAL;")
+            expect(patch.locator("pre code .hljs-addition")).to_contain_text("+    facing = FRONT;")
+            self.assertEqual(patch.locator("pre code").text_content(), diff)
+            patch.get_by_role("button", name="复制代码").click()
+            page.wait_for_function("value => window.copiedPdfCode === value", arg=diff)
+        finally:
+            page.close()
+
     def test_rockchip_original_long_document_reader(self):
         source = os.environ.get("GMS_ROCKCHIP_READER_FIXTURE")
         if not source:
@@ -1082,6 +1235,12 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             row = page.locator('[data-kb-source="gms_requirements"]')
             expect(row.locator("td").nth(3)).to_have_text("0")
             expect(row.locator("td").nth(4)).to_have_text("同步失败")
+            source_form = page.locator("[data-kb-source-form]")
+            url = source_form.get_by_role("textbox", name="知识源网址")
+            url.fill("https://docs.partner.android.com/gms/policies/domains/reqs")
+            source_form.get_by_role("button", name="添加").click()
+            expect(url).to_have_value("")
+            self.assertEqual(requests, [])
             row.get_by_role("button", name="同步", exact=True).click()
             expect(row.locator("td").nth(4)).to_have_text("同步中 0%")
             expect(row.get_by_role("button", name="同步", exact=True)).to_be_disabled()
@@ -1137,7 +1296,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             page.evaluate("switchPage('notes', null)")
             page.locator('#page-notes [data-kb-view="external"]').click()
             table = page.locator("#page-notes .kb-source-table")
-            expect(table.locator("tbody tr")).to_have_count(4)
+            expect(table.locator("tbody tr")).to_have_count(2)
             expect(table.locator("tbody tr").first.get_by_role("button")).to_have_count(6)
             for width in (1920, 1440, 1024):
                 page.set_viewport_size({"width": width, "height": 960})
@@ -1216,7 +1375,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                             restored: button.textContent === label && !button.disabled};
                     });
                 }""")
-                self.assertGreaterEqual(len(stable), 5)
+                self.assertEqual(len(stable), 3)
                 for item in stable:
                     self.assertTrue(item["busy"] and item["stable"] and item["restored"], item)
             page.set_viewport_size({"width": 1920, "height": 960})
@@ -1258,14 +1417,33 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             page.route("**/api/knowledge/external/web-sources", lambda route: reply(route, {"sources": []}))
             page.route("**/api/gms-update-center/requirements/coverage", lambda route: reply(route, {}))
             page.route("**/api/gms-update-center/scan/status", lambda route: reply(route, {}))
+            page.route("**/api/knowledge/semantic-index", lambda route: reply(route, {
+                "status": "ready", "indexed": 1, "total": 1, "coverage_complete": True,
+            }))
             page.route("**/api/knowledge/external/wiki-semantic-index", lambda route: reply(route, state))
             page.route("**/api/knowledge/external/wiki-semantic-index?batch_size=128", sync)
             self.goto_shell(page)
             page.evaluate("switchPage('notes', null)")
-            page.locator('#page-notes [data-kb-view="external"]').click()
+            root = page.locator("#page-notes")
+            personal = root.locator("[data-kb-personal-index]")
+            expect(personal).to_be_visible()
+            with page.expect_response("**/api/knowledge/semantic-index"):
+                personal.get_by_role("button", name="语义索引").click()
+            root.get_by_role("tab", name="外部知识源").click()
+            web_sources = root.locator("[data-kb-external]")
+            expect(web_sources.locator('[data-kb-source="gms_requirements"]')).to_be_visible()
+            expect(web_sources.get_by_text("Android Internals Wiki", exact=True)).to_have_count(0)
+            expect(personal).to_be_hidden()
+            form = web_sources.locator("[data-kb-source-form]")
+            form.get_by_role("textbox", name="知识源网址").fill("https://github.com/Gracker/android-internals-wiki")
+            form.get_by_role("button", name="添加").click()
+            expect(root.get_by_role("tab", name="Android 机制 Wiki")).to_have_attribute("aria-selected", "true")
+            wiki = root.locator("[data-kb-wiki]")
+            expect(web_sources).to_be_hidden()
+            expect(wiki.get_by_role("link", name="GitHub 上游")).to_have_attribute(
+                "href", "https://github.com/Gracker/android-internals-wiki")
             page.evaluate("window.showConfirmDialog = async () => true")
-            row = page.locator(".kb-source-table tr").filter(has_text="Android Internals Wiki")
-            button = row.get_by_role("button", name="语义索引", exact=True)
+            button = wiki.get_by_role("button", name="语义索引", exact=True)
             with page.expect_response(lambda response: response.url.endswith("?batch_size=128")
                                       and state["coverage_complete"]):
                 button.click()

@@ -12,7 +12,7 @@
                     <div class="analysis-upload-title">拖拽测试报告到此处</div>
                     <div class="upload-instructions">支持报告 ZIP / XML 与 host_log 同时上传，也支持文件夹、Redmine 附件拖拽</div>
                 </div>
-                <button class="btn-xs" type="button" data-click="_actClickById" data-a0="report-file-input">
+                <button class="btn-xs" type="button" data-click="_actClickById" data-a0="report-file-input" data-busy-size="plain">
                     上传报告
                 </button>
             </div>
@@ -25,10 +25,10 @@
                     <div id="report-analysis-activity-detail" class="report-analysis-activity-detail">请保持页面打开</div>
                     <div id="report-analysis-activity-time" class="report-analysis-activity-time" aria-hidden="true">已等待 00:00</div>
                 </div>
-                <button type="button" class="btn-xs report-analysis-cancel" data-click="resetReportAnalysis" title="取消等待并清除当前分析（已提交服务器的处理可能继续）">取消等待</button>
+                <button type="button" class="btn-xs report-analysis-cancel" data-click="resetReportAnalysis" title="取消等待并清除当前分析（已提交服务器的处理可能继续）" data-busy-size="plain">取消等待</button>
             </div>
-            <div class="report-upload-progress analysis-upload-progress" id="report-upload-progress">
-                <div class="report-upload-progress-bar analysis-upload-progress-fill" id="report-progress-fill" style="width:0%"></div>
+            <div class="ui-upload-progress progress-bar analysis-upload-progress" id="report-upload-progress" aria-hidden="true">
+                <div class="progress-fill" id="report-progress-fill" style="width:0%"></div>
             </div>
         </div>
         <div id="report-active-file" class="report-active-file analysis-status-card" hidden>
@@ -46,25 +46,26 @@
     </div>
 
     <div id="report-analysis-result" class="report-workbench-result" style="display:none">
-        <section class="report-result-card report-overview">
+        <section class="report-overview ui-workspace-toolbar-panel ui-workspace-panel">
             <!-- One compact row: stats, report metadata and icon-only actions. -->
-            <div class="report-overview-line">
-                <div id="report-summary" class="report-summary-grid"></div>
-                <div class="report-overview-actions" role="group" aria-label="报告操作">
-                    <button class="btn-xs ui-icon-button" type="button" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg></button>
-                    <button class="btn-xs ui-icon-button" type="button" data-click="resetReportAnalysis" aria-label="清除" title="清除当前报告"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#close"></use></svg></button>
+            <div class="report-overview-line ui-workspace-toolbar ui-workspace-toolbar--filter">
+                <div id="report-summary" class="ui-detail-strip" role="region" aria-label="报告统计及元数据" tabindex="0"></div>
+                <div class="report-overview-actions ui-toolbar-actions" role="group" aria-label="报告操作">
+                    <button class="btn-xs ui-icon-button ui-workspace-control" type="button" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg></button>
+                    <button class="btn-xs ui-icon-button ui-workspace-control" type="button" data-click="resetReportAnalysis" aria-label="清除" title="清除当前报告"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#close"></use></svg></button>
                 </div>
             </div>
             <div id="report-details" class="report-details"></div>
         </section>
-        <section id="report-failures" class="report-result-card report-failure-workspace" style="display:none">
-            <div class="report-section-head report-failure-heading">
+        <section id="report-failures" class="report-failure-workspace" style="display:none">
+            <div class="report-section-head report-failure-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-panel-frame">
                 <div id="report-failures-title">失败用例</div>
-                <div id="report-failure-header-actions" class="report-failure-header-actions" role="group" aria-label="选中失败用例操作"></div>
+                <div id="report-failure-header-actions" class="report-failure-header-actions ui-toolbar-actions" role="group" aria-label="选中失败用例操作"></div>
             </div>
-            <div class="report-failure-layout">
-                <div id="report-failure-list" class="report-failure-list" aria-label="失败用例列表"></div>
-                <section id="report-failure-detail" class="report-failure-detail" aria-label="失败用例详情" hidden>
+            <div class="report-failure-layout ui-workspace-grid ui-workspace-grid--navigation ui-workspace-resizable ui-workspace-resizable--stack-900">
+                <div id="report-failure-list" class="report-failure-list ui-workspace-panel ui-sidebar-list ui-workspace-scroll" aria-label="失败用例列表"></div>
+                {% include 'components/workspace-resizer.html' %}
+                <section id="report-failure-detail" class="report-failure-detail ui-workspace-panel" aria-label="失败用例详情" hidden>
                     <div id="report-failure-detail-content"></div>
                 </section>
             </div>

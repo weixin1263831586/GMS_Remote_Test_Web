@@ -746,11 +746,14 @@ class RuntimeAoaScreenGridTests(RuntimeUiHarness):
                 if url.endswith('/record/input') and (post.get('input') or {}).get('action') == 'calibrate':
                     state["calibrations"] += 1
                     if state["calibrations"] == 1:
-                        # 首次：worker 回执带结构化缺失标记 → 502 detail 透传
+                        # 首次：ApiError 信封把缺失标记放在 details，aoaApi 据此引导部署。
                         route.fulfill(status=502, content_type='application/json',
-                                      body=json.dumps({"detail": {
-                                          "message": "AOA 标定失败：请检查安全标定应用、独立验证点及 USB 状态",
-                                          "calibration_app_missing": True}}))
+                                      body=json.dumps({
+                                          "success": False,
+                                          "error": "AOA 标定失败：请检查安全标定应用、独立验证点及 USB 状态",
+                                          "code": "UPSTREAM_FAILURE",
+                                          "details": {"calibration_app_missing": True},
+                                      }))
                     else:
                         route.fulfill(content_type='application/json', body=json.dumps({
                             "success": True, "serial": "REC", "action": "calibrate",

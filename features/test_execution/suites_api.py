@@ -22,14 +22,15 @@ from starlette.concurrency import run_in_threadpool
 
 from features.auth import (
     CurrentUser,
-    principal_owner_id,
     require_authenticated_user_when_auth_required,
+    require_identity_context,
 )
 from features.devices import ssh_connection_failed_response
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
 from foundation.responses import ApiResponse
+from foundation.runtime_env import env_get
 from foundation.ssh_connection import acquire_ssh_async, open_sftp_channel, sftp_session
 from foundation.tasks import run_owned_thread
 
@@ -190,8 +191,15 @@ def _build_suite_remote_path(suite_path: str, path: str | None, config: dict[str
 def _run_suite_file_script(
     ssh, script: str, suite_root: str, remote_path: str, timeout: int = 20,
     *, extra_args: tuple[str, ...] = (), ssh_manager=None,
+    env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    cmd = shlex.join(["python3", "-c", script, suite_root, remote_path, *extra_args])
+    argv = ["python3", "-c", script, suite_root, remote_path, *extra_args]
+    if env:
+        # Only Controller-chosen scratch locations travel this way; the values
+        # are shlex-quoted with the rest of the command so no shell parsing
+        # applies to them.
+        argv = ["env", *(f"{key}={value}" for key, value in sorted(env.items())), *argv]
+    cmd = shlex.join(argv)
     manager = runtime.ssh_manager if ssh_manager is None else ssh_manager
     result = manager.execute_command(ssh, cmd, timeout=timeout)
     if not result.ok:
@@ -217,7 +225,7 @@ def suite_dir_zip_timeout() -> int:
     脚本；默认 600s，可用 GMS_SUITE_ZIP_TIMEOUT_SECONDS 按主机磁盘速度调整。
     """
     try:
-        return max(60, int(os.getenv("GMS_SUITE_ZIP_TIMEOUT_SECONDS", "600")))
+        return max(60, int(env_get("GMS_SUITE_ZIP_TIMEOUT_SECONDS", "600")))
     except ValueError:
         return 600
 
@@ -511,6 +519,15 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
 
     manager = runtime.ssh_manager
     operation = uuid.uuid4().hex
+    # 与 Controller 同机时 zip 暂存必须落在 data 树内；远端主机保持其自身
+    # 临时区，避免把 Controller 的路径写死在别人的文件系统上。
+    staging_env = None
+    if is_config_host_local(config):
+        from foundation.config_paths import runtime_tmp_root
+
+        staging = runtime_tmp_root() / "suite-downloads"
+        staging.mkdir(parents=True, exist_ok=True)
+        staging_env = {"GMS_SUITE_DOWNLOAD_DIR": str(staging)}
     sftp = remote_file = None
     info = {}
     started = closed = False
@@ -536,6 +553,7 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
                 result = _run_suite_file_script(
                     ssh, SUITE_DIR_CLEANUP_SCRIPT, suite_root, remote_path,
                     timeout=10, extra_args=(operation,), ssh_manager=manager,
+                    env=staging_env,
                 )
                 if not result.get("success"):
                     logger.warning("Remote archive cancellation is pending its timeout/stale cleanup")
@@ -553,6 +571,7 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
         info = _run_suite_file_script(
             ssh, SUITE_DIR_ZIP_SCRIPT, suite_root, remote_path,
             timeout=timeout, ssh_manager=manager,
+            env=staging_env,
             extra_args=(operation,
                         str(_zip_setting("GMS_SUITE_ZIP_MAX_BYTES", 8 * 1024 ** 3)),
                         str(_zip_setting("GMS_SUITE_ZIP_MAX_FILES", 100000)),
@@ -644,6 +663,7 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
 @handle_api_errors
 async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: Request):
     """Copy an APK from test suite for APK analysis."""
+    identity = require_identity_context(request)
     config = runtime.config_manager.load_config()
     try:
         suite_root, _, remote_path = _build_suite_remote_path(req.suite_path, req.path, config)
@@ -672,7 +692,8 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
             _copy_suite_apk,
             info["name"],
             req.path,
-            principal_owner_id(request),
+            identity.owner_id,
+            identity.actor_id,
             lambda destination: shutil.copyfile(info["real_path"], destination),
         )
 
@@ -701,7 +722,8 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
             _copy_suite_apk,
             info.get("name") or os.path.basename(remote_path),
             req.path,
-            principal_owner_id(request),
+            identity.owner_id,
+            identity.actor_id,
             download,
         )
     except ValueError as e:
@@ -710,7 +732,7 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
         runtime.ssh_manager.return_connection(ssh)
 
 
-def _copy_suite_apk(name, source_path, owner_id, copy):
+def _copy_suite_apk(name, source_path, owner_id, actor_id, copy):
     task_id = str(uuid.uuid4())
     filename = runtime.normalize_apk_filename(name)
     task_dir = runtime.safe_join(runtime.apk_upload_dir, task_id)
@@ -722,7 +744,7 @@ def _copy_suite_apk(name, source_path, owner_id, copy):
         size = os.path.getsize(apk_path)
         if size > runtime.apk_max_file_size:
             return ApiResponse.error(f"File too large, max {runtime.apk_max_file_size // (1024*1024)}MB", status_code=400)
-        runtime.create_apk_task(task_id, apk_path, filename, owner_id)
+        runtime.create_apk_task(task_id, apk_path, filename, owner_id, actor_id=actor_id)
         registered = True
         return ApiResponse.success({
             "task_id": task_id, "filename": filename, "size": size, "source_path": source_path,

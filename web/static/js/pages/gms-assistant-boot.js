@@ -49,7 +49,8 @@
             timer = setTimeout(failed, 20000);
             next.src = next.dataset.src;
         });
-        window.GmsEmbeddedWorkspace.trackInitialData(task).then(() => {
+        const tracked = window.GmsEmbeddedWorkspace?.trackInitialData?.(task) || task;
+        tracked.then(() => {
             if (!signal.aborted) boot.classList.add('done');
         }, error => {
             if (signal.aborted) return;
@@ -62,6 +63,7 @@
 
     retry.addEventListener('click', start);
     window.addEventListener('pagehide', () => controller?.abort());
-    window.GmsEmbeddedWorkspace.markReady();
+    // embedded-workspace.js owns the ready handshake; run standalone when it failed to load.
+    window.GmsEmbeddedWorkspace?.markReady?.();
     start();
 })();

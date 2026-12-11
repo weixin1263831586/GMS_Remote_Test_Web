@@ -51,6 +51,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246",
             "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"],
             "suite_key": "CTS:17_r1",
         })
@@ -79,6 +80,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246",
             "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"],
             "suite_key": "CTS:17_r1",
         })
@@ -96,7 +98,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["detail"], "invalid filename")
+        self.assertEqual(response.json()["error"], "invalid filename")
 
     def test_transfer_upload_enforces_total_capacity_before_completion(self):
         transfer = self.repo.create_transfer("worker-246", owner_id="admin-id")
@@ -264,6 +266,18 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
             [item["kind"] for item in command["payload"]["files"]],
             ["vendor"],
         )
+        self.assertIs(command["payload"]["gki"], True)
+
+    def test_non_gki_vendor_only_stages_boot_partition_mode(self):
+        response = self.client.post(
+            "/api/cluster/gsi/stage",
+            data={"worker_id": "worker-246", "devices": "ABC", "gki": "false"},
+            files={"vendor_file": ("vendor_boot.img", b"boot")},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        command = self.repo.get_command(response.json()["command_id"])
+        self.assertIs(command["payload"]["gki"], False)
+        self.assertEqual([item["kind"] for item in command["payload"]["files"]], ["vendor"])
 
     def test_terminal_flash_ack_removes_controller_staging(self):
         stage_id = "fw-" + "a" * 32
@@ -273,7 +287,8 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         command = self.repo.create_command({
             "worker_id": "worker-246",
             "command_type": "flash_firmware",
-            "payload": {"stage_id": stage_id},
+            "actor_id": "tester-1",
+            "payload": {"stage_id": stage_id, "owner_id": "tester-1"},
         })
 
         response = self.client.post(
@@ -289,6 +304,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         command = self.repo.create_command({
             "worker_id": "worker-246",
             "command_type": "flash_gsi",
+            "actor_id": "tester-1",
             "payload": {
                 "stage_id": "fw-" + "d" * 32,
                 "files": [],
@@ -318,6 +334,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         command = self.repo.create_command({
             "worker_id": "worker-246",
             "command_type": "file_transfer",
+            "actor_id": "tester-1",
             "payload": {
                 "transfer_id": "transfer-" + "e" * 32,
                 "source_path": "/srv/gsi/system.img",
@@ -345,6 +362,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         command = self.repo.create_command({
             "worker_id": "worker-246",
             "command_type": "file_transfer",
+            "actor_id": "tester-1",
             "payload": {
                 "transfer_id": "transfer-" + "f" * 32,
                 "source_path": "/srv/gsi/system.img",
@@ -386,6 +404,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         self.repo.create_job_with_leases({
             "worker_id": "worker-246",
             "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["ABC"],
             "suite_key": "CTS:17_r1",
         })
@@ -400,7 +419,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 409)
-        self.assertIn("already claimed", response.json()["detail"])
+        self.assertIn("already claimed", response.json()["error"])
 
     def test_plain_user_can_act_on_free_worker_device(self):
         """普通用户对空闲设备的常规操作放行，不再有 use_leased 403 门。
@@ -461,7 +480,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
                 "action": "aoa_sequence", "aoa_commands": ["home"],
             })
         self.assertEqual(reboot.status_code, 409)
-        self.assertIn("unresponsive", reboot.json()["detail"])
+        self.assertIn("unresponsive", reboot.json()["error"])
         self.assertEqual(recovered.status_code, 200, recovered.text)
 
     def test_automation_replay_deduplicates_remote_command(self):
@@ -519,9 +538,9 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         )
 
         self.assertEqual(action.status_code, 409)
-        self.assertIn("no local USB/Fastboot", action.json()["detail"])
+        self.assertIn("no local USB/Fastboot", action.json()["error"])
         self.assertEqual(gsi.status_code, 409)
-        self.assertIn("local USB", gsi.json()["detail"])
+        self.assertIn("local USB", gsi.json()["error"])
 
     def test_agent_backed_endpoints_reject_controller_local_worker(self):
         self.repo.register_worker({
@@ -628,7 +647,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 409)
-        self.assertIn("tests are running", response.json()["detail"])
+        self.assertIn("tests are running", response.json()["error"])
 
     def test_regular_user_cannot_delete_worker(self):
         with patch("features.auth.access.authentication_required", return_value=True):
@@ -665,12 +684,14 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
                 "devices": "ABC",
                 "source_worker_id": "worker-246",
                 "system_path": "/home/user/images/system.img",
+                "gki": "false",
             },
         )
 
         self.assertEqual(response.status_code, 200, response.text)
         command = self.repo.get_command(response.json()["command_id"])
         self.assertEqual(command["command_type"], "flash_gsi")
+        self.assertIs(command["payload"]["gki"], False)
         self.assertEqual(
             command["payload"]["local_sources"],
             [{"kind": "system", "path": "/home/user/images/system.img"}],
@@ -705,6 +726,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
                 "devices": "ABC",
                 "source_worker_id": "worker-src",
                 "system_path": "/srv/gsi/system.img",
+                "gki": "false",
             },
         )
         self.assertEqual(staged.status_code, 200, staged.text)
@@ -733,12 +755,19 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         )
         self.assertEqual(completed.status_code, 200, completed.text)
 
+        mismatch = self.client.post(
+            "/api/cluster/gsi/stage-from-transfer",
+            data={"worker_id": "worker-246", "devices": "ABC", "transfer_ids": transfer_id, "gki": "true"},
+        )
+        self.assertEqual(mismatch.status_code, 409, mismatch.text)
+
         finalized = self.client.post(
             "/api/cluster/gsi/stage-from-transfer",
             data={
                 "worker_id": "worker-246",
                 "devices": "ABC",
                 "transfer_ids": transfer_id,
+                "gki": "false",
             },
         )
 
@@ -749,6 +778,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
             [item["kind"] for item in command["payload"]["files"]],
             ["system"],
         )
+        self.assertIs(command["payload"]["gki"], False)
         stage_dir = self.repo.db_path.parent / "firmware" / finalized.json()["stage_id"]
         self.assertEqual((stage_dir / "system.img").read_bytes(), payload)
         self.assertIsNotNone(self.repo.claims.active_claim("worker-246:ABC"))
@@ -791,6 +821,7 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         command = self.repo.create_command({
             "worker_id": "worker-246",
             "command_type": "device_action",
+            "actor_id": "user-1",
             "payload": {
                 "action": "wifi",
                 "ssid": "corp-net",

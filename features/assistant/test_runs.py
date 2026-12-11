@@ -215,7 +215,7 @@ async def _monitor_agent_run(
                             session, session.get("active_run") or {},
                             status="warning", detail="恢复后读取集群任务失败。",
                         )
-                        _finish_run_state(session, "error")
+                        _finish_run_state(session, "error", monitor_token=monitor_token)
                         _append_step(session, "读取集群任务", "error", f"任务不存在: {cluster_job_id}")
                     return
 
@@ -281,7 +281,7 @@ async def _monitor_agent_run(
                     )
                     if not payload.get("success"):
                         if _monitor_run_is_current(session, monitor_token):
-                            _finish_run_state(session, "error")
+                            _finish_run_state(session, "error", monitor_token=monitor_token)
                             _append_message(
                                 session, "assistant",
                                 f"retry 启动失败：{payload.get('error') or payload.get('message')}",
@@ -310,7 +310,7 @@ async def _monitor_agent_run(
                         },
                     )
                 if _monitor_run_is_current(session, monitor_token):
-                    _finish_run_state(session, "done")
+                    _finish_run_state(session, "done", monitor_token=monitor_token)
                 return
 
             # Older assistant runs lack a durable job ID. Only their saved
@@ -348,7 +348,7 @@ async def _monitor_agent_run(
                 payload = await _start_test_with_plan(session, request_shim, plan, latest_report_timestamp)
                 if not payload.get("success"):
                     if _monitor_run_is_current(session, monitor_token):
-                        _finish_run_state(session, "error")
+                        _finish_run_state(session, "error", monitor_token=monitor_token)
                         _append_message(session, "assistant", f"retry 启动失败：{payload.get('error') or payload.get('message')}")
                     return
                 baseline_report_timestamp = latest_report_timestamp
@@ -369,16 +369,16 @@ async def _monitor_agent_run(
                 _append_message(session, "assistant", f"测试完成，未检测到失败报告。最近报告：{latest_report_timestamp or '未找到'}")
 
             if _monitor_run_is_current(session, monitor_token):
-                _finish_run_state(session, "done")
+                _finish_run_state(session, "done", monitor_token=monitor_token)
             return
     except asyncio.CancelledError:
         if _monitor_run_is_current(session, monitor_token):
-            _finish_run_state(session, "cancelled")
+            _finish_run_state(session, "cancelled", monitor_token=monitor_token)
             _append_step(session, "Agent 监控已停止", "warning", "用户取消了 Agent 后台监控")
         raise
     except Exception:
         if _monitor_run_is_current(session, monitor_token):
-            _finish_run_state(session, "error")
+            _finish_run_state(session, "error", monitor_token=monitor_token)
             err = record_internal_error(logger, "Agent 监控", "[Agent] monitor failed")
             _append_step(session, "Agent 监控异常", "error", err)
             _append_message(session, "assistant", err)
@@ -453,17 +453,21 @@ async def execute_plan_start(
         if not _monitor_run_is_current(session, monitor_token):
             return superseded_plan_result()
         if not result.get("success"):
-            _finish_run_state(session, "error")
+            _finish_run_state(session, "error", monitor_token=monitor_token)
             return result
         result = await start_test(session, request, plan)
         if not _monitor_run_is_current(session, monitor_token):
             return superseded_plan_result(result)
         if not result.get("success"):
-            _finish_run_state(session, "error")
+            _finish_run_state(session, "error", monitor_token=monitor_token)
         return result
     except (asyncio.CancelledError, Exception) as exc:
         if _monitor_run_is_current(session, monitor_token):
-            _finish_run_state(session, "cancelled" if isinstance(exc, asyncio.CancelledError) else "error")
+            _finish_run_state(
+                session,
+                "cancelled" if isinstance(exc, asyncio.CancelledError) else "error",
+                monitor_token=monitor_token,
+            )
         raise
 
 

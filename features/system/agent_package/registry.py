@@ -40,6 +40,7 @@ from fastapi.responses import Response
 from features.system.agent_package.builder import build_package_bytes, payload_files
 from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response
+from foundation.runtime_env import env_get
 
 
 try:
@@ -575,12 +576,11 @@ async def agent_ca_cert(request: Request):
     解析顺序: GMS_CONTROLLER_CA_FILE > secrets/certs/gms-local-ca.crt
     (正规 CA 部署) > secrets/certs/gms-local.crt(旧叶子自签部署)。
     """
-    import os
 
     from foundation.config_paths import certificates_path
 
     candidates: list[Path] = []
-    env_file = os.environ.get("GMS_CONTROLLER_CA_FILE", "")
+    env_file = env_get("GMS_CONTROLLER_CA_FILE", "")
     if env_file:
         candidates.append(Path(env_file))
     cert_dir = Path(certificates_path(str(PROJECT_ROOT)))

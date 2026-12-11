@@ -34,11 +34,19 @@ from typing import Any
 
 from foundation.database import open_write_sqlite
 from foundation.files import sha256_file
+from foundation.runtime_env import env_get
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
+    TaskScope,
     is_terminal,
     register_task_kind,
+)
+from foundation.task_mirror import (
+    ensure_task_outbox,
+    flush_task_outbox,
+    register_task_outbox_glob,
+    stage_task_mirror,
 )
 from foundation.timestamps import (
     as_utc,
@@ -52,13 +60,14 @@ from .. import users as _users
 
 
 logger = logging.getLogger(__name__)
+register_task_outbox_glob("redmine/by_user/*/evidence.sqlite3")
 
 
 # 证据快照的生命周期由本契约声明：状态词汇、终态与可恢复性只有这一份来源，
 # 保留策略与启动对账都从它派生，避免"新增状态忘了加进终态集合"这类漂移。
 EVIDENCE_SNAPSHOT = register_task_kind(TaskKindContract(
     kind="evidence_snapshot",
-    owner_required=True,
+    scope=TaskScope.ACCOUNT,
     transitions={
         "queued": {"fetching", "interrupted", "failed"},
         "fetching": {"downloading", "failed", "partial", "ready", "interrupted"},
@@ -91,7 +100,7 @@ ORPHAN_SNAPSHOT_DIR_MIN_AGE_SECONDS = 24 * 60 * 60
 def _evidence_retention_config() -> dict[str, int]:
     def _int_env(name: str, default: int, minimum: int) -> int:
         try:
-            value = int(os.getenv(name, "") or default)
+            value = int(env_get(name, "") or default)
         except ValueError:
             value = default
         return max(minimum, value)
@@ -154,6 +163,7 @@ class EvidenceStore:
                     downloaded_count INTEGER DEFAULT 0,
                     download_policy TEXT DEFAULT 'none',
                     error_json TEXT DEFAULT '[]',
+                    actor_id TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_evidence_snapshots_issue
@@ -185,6 +195,35 @@ class EvidenceStore:
                 """
             )
             self._migrate_derived_status(conn)
+            self._migrate_snapshot_actor(conn)
+            ensure_task_outbox(conn)
+
+    def _migrate_snapshot_actor(self, conn: sqlite3.Connection) -> None:
+        """Idempotent cross-process migration: add the snapshot actor column.
+
+        A snapshot table created before actor attribution has no ``actor_id``
+        while the registry projection reads it on every status change, so the
+        legacy column is added under the same write lock used by the other
+        migrations. Historical rows keep an empty actor and stay out of the
+        shared registry rather than borrowing the owner's identity.
+        """
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {
+                str(row["name"])
+                for row in conn.execute(
+                    "PRAGMA table_info(redmine_evidence_snapshots)"
+                )
+            }
+            if "actor_id" not in columns:
+                conn.execute(
+                    "ALTER TABLE redmine_evidence_snapshots "
+                    "ADD COLUMN actor_id TEXT NOT NULL DEFAULT ''"
+                )
+        except Exception:
+            conn.rollback()
+            raise
+        conn.commit()
 
     def _migrate_derived_status(self, conn: sqlite3.Connection) -> None:
         """Idempotent cross-process migration: add derived_status, backfill.
@@ -404,18 +443,27 @@ class EvidenceStore:
         *,
         issue_id: int,
         download_policy: str = "none",
+        actor_id: str = "",
     ) -> dict[str, Any]:
+        # A snapshot nobody acted on cannot be addressed by the shared registry,
+        # and the fetch it starts would have no principal to attribute its
+        # downloads to. Refuse it here rather than committing an anonymous row.
+        actor = str(actor_id or "").strip()
+        if not actor:
+            raise ValueError("Evidence snapshot requires an explicit acting principal")
         snapshot_id = new_snapshot_id()
         created = utc_iso()
         with self._lock, contextlib.closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO redmine_evidence_snapshots (
-                    snapshot_id, issue_id, status, download_policy, created_at
-                ) VALUES (?, ?, 'queued', ?, ?)
+                    snapshot_id, issue_id, status, download_policy, actor_id, created_at
+                ) VALUES (?, ?, 'queued', ?, ?, ?)
                 """,
-                (snapshot_id, int(issue_id), str(download_policy or "none"), created),
+                (snapshot_id, int(issue_id), str(download_policy or "none"), actor, created),
             )
+            self._stage_snapshot(conn, snapshot_id, "queued")
+        flush_task_outbox(self.db_path)
         maybe_apply_retention(self)
         return self.get_snapshot(snapshot_id) or {"snapshot_id": snapshot_id, "status": "queued"}
 
@@ -451,6 +499,27 @@ class EvidenceStore:
                 f"UPDATE redmine_evidence_snapshots SET {assignments} WHERE snapshot_id = ?",
                 values,
             )
+            if "status" in updates:
+                self._stage_snapshot(conn, snapshot_id, str(updates["status"]))
+        if "status" in updates:
+            flush_task_outbox(self.db_path)
+
+    def _stage_snapshot(self, conn: sqlite3.Connection, snapshot_id: str, status: str) -> None:
+        owner_id = self.owner_root.name
+        row = conn.execute(
+            "SELECT actor_id FROM redmine_evidence_snapshots WHERE snapshot_id=?", (snapshot_id,),
+        ).fetchone()
+        actor_id = str(row["actor_id"] if row is not None else "").strip()
+        # A legacy snapshot has no acting principal. The domain update still
+        # commits, and the row stays out of the shared registry.
+        if not str(owner_id or "").strip() or not actor_id:
+            return
+        stage_task_mirror(
+            conn, "evidence_snapshot", str(snapshot_id),
+            owner_id=owner_id,
+            actor_id=actor_id,
+            status=str(status or ""),
+        )
 
     @staticmethod
     def _reject_terminal_revival(conn: sqlite3.Connection, snapshot_id: str, target: str) -> None:

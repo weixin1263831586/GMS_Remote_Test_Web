@@ -52,7 +52,7 @@ def references(tmp_path, monkeypatch):
                         lambda identifiers, **kwargs: recall_mainline_references(identifiers, data_root=data_root))
     monkeypatch.setattr(reference_recall, "recall_web_references", lambda query, **kwargs: None)
     store = EvidenceStore(owners / "owner-a")
-    snapshot = store.create_snapshot(issue_id=661620, download_policy="all")
+    snapshot = store.create_snapshot(issue_id=661620, download_policy="all", actor_id="actor:fixture")
     store.update_snapshot(snapshot["snapshot_id"], status="ready",
                           manifest_json={"subject": "BTS warning", "description": "", "journals": []})
     return data_root, store, snapshot["snapshot_id"]

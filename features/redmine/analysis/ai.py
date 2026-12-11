@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 from collections.abc import Callable
 from typing import Any
 
 import requests
 
-from features.kkagent import build_chat_request, parse_response_text, post_chat
+from features.kkagent import (
+    ModelCallStoppedError,
+    build_chat_request,
+    interpret_chat_response,
+    output_budget,
+    post_chat,
+)
 from features.redmine.analysis import AI_MODEL_MAX_TOKENS, AI_MODEL_TIMEOUT, _truncate
 from features.redmine.config import config_manager
 from foundation import runtime_env
@@ -25,125 +30,195 @@ class IssueModelAnalysis:
     def __init__(self, ai_analyzer_factory: Callable[..., Any] | None):
         self.ai_analyzer_factory = ai_analyzer_factory
         self._ai_config_cache: dict[str, Any] | None = None
+        self.last_stop_confirmed: bool | None = None
+        self.last_call_status: str = ''
+        self.unconfirmed_stops: int = 0
 
-    async def summarize_issue(self, issue_payload: dict[str, Any], failures: list[dict[str, Any]], references: list[dict[str, Any]]) -> dict[str, Any]:
+    async def summarize_issue(
+        self,
+        issue_payload: dict[str, Any],
+        failures: list[dict[str, Any]],
+        references: list[dict[str, Any]],
+        *,
+        stop: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
         config = self.load_config()
         if self.ai_analyzer_factory is None:
-            return {"success": False, "error": "AI model not configured"}
+            return {'success': False, 'error': 'AI model not configured'}
         analyzer = self.ai_analyzer_factory(config)
         provider_name = analyzer.get_primary_provider()
         if not provider_name:
-            return {"success": False, "error": "AI model not configured"}
-        provider = config.get("providers", {}).get(provider_name, {})
+            return {'success': False, 'error': 'AI model not configured'}
+        provider = config.get('providers', {}).get(provider_name, {})
         prompt = self._build_ai_prompt(issue_payload, failures, references)
         try:
-            return await asyncio.to_thread(self._call_model, analyzer, provider_name, provider, prompt)
+            return await asyncio.to_thread(
+                self._call_model,
+                analyzer,
+                provider_name,
+                provider,
+                prompt,
+                stop=stop,
+            )
         except Exception as exc:
-            return {"success": False, "error": str(exc)}
+            return {'success': False, 'error': str(exc)}
 
     def load_config(self) -> dict[str, Any]:
         if self._ai_config_cache is not None:
             return self._ai_config_cache
 
-        config = config_manager.load_config().get("ai_models", {}) or {}
-        env_base_url = os.getenv("ANTHROPIC_BASE_URL", "").strip()
-        env_model = os.getenv("ANTHROPIC_MODEL", "").strip()
+        config = config_manager.load_config().get('ai_models', {}) or {}
+        env_base_url = runtime_env.env_text('ANTHROPIC_BASE_URL')
+        env_model = runtime_env.env_text('ANTHROPIC_MODEL')
         env_token = runtime_env.anthropic_auth_token()
         if not (env_base_url or env_model or env_token):
             self._ai_config_cache = config
             return config
 
-        provider = dict((config.get("providers") or {}).get(config.get("primary_provider") or "", {}))
-        provider.update({
-            "name": "GLM-5.1 Local",
-            "enabled": True,
-            "api_format": "anthropic",
-        })
+        provider = dict((config.get('providers') or {}).get(config.get('primary_provider') or '', {}))
+        provider.update(
+            {
+                'name': 'GLM-5.1 Local',
+                'enabled': True,
+                'api_format': 'anthropic',
+            }
+        )
         if env_base_url:
-            provider["base_url"] = env_base_url
+            provider['base_url'] = env_base_url
         if env_model:
-            provider["model"] = env_model
+            provider['model'] = env_model
         if env_token:
-            provider["api_key"] = env_token
+            provider['api_key'] = env_token
 
         result = {
             **config,
-            "enabled": True,
-            "primary_provider": "env_anthropic",
-            "providers": {"env_anthropic": provider},
+            'enabled': True,
+            'primary_provider': 'env_anthropic',
+            'providers': {'env_anthropic': provider},
         }
         self._ai_config_cache = result
         return result
 
-    def _call_model(self, analyzer: Any, provider_name: str, provider: dict[str, Any], prompt: str) -> dict[str, Any]:
+    def _call_model(
+        self,
+        analyzer: Any,
+        provider_name: str,
+        provider: dict[str, Any],
+        prompt: str,
+        *,
+        stop: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
         """Call the AI model and parse the structured seven-field JSON response."""
-        raw = self.call_model_raw(provider_name, provider, prompt)
+        raw = self.call_model_raw(provider_name, provider, prompt, stop=stop)
+        if self.last_call_status in {'stopped', 'stop_unconfirmed'}:
+            return {
+                'success': False,
+                'stopped': True,
+                'exit_confirmed': self.last_stop_confirmed is not False,
+                'status': self.last_call_status,
+                'provider': provider_name,
+                'summary': '',
+                'reply_draft': '',
+                **({'unconfirmed_exit': True} if self.last_stop_confirmed is False else {}),
+            }
         try:
-            match = re.search(r"\{.*\}", raw, re.S)
+            match = re.search(r'\{.*\}', raw, re.S)
             result = json.loads(match.group(0) if match else raw)
             if isinstance(result, str):
                 result = json.loads(result)
             # Handle nested summary in old format
-            if isinstance(result.get("summary"), str) and result["summary"].lstrip().startswith("{"):
-                nested = json.loads(result["summary"])
-                nested["success"] = True
-                nested["provider"] = provider_name
+            if isinstance(result.get('summary'), str) and result['summary'].lstrip().startswith('{'):
+                nested = json.loads(result['summary'])
+                nested['success'] = True
+                nested['provider'] = provider_name
                 return nested
-            result["success"] = True
-            result["provider"] = provider_name
+            result['success'] = True
+            result['provider'] = provider_name
             return result
         except Exception:
-            return {"success": False, "provider": provider_name, "summary": raw[:1200], "reply_draft": ""}
+            return {'success': False, 'provider': provider_name, 'summary': raw[:1200], 'reply_draft': ''}
 
-    def call_model_raw(self, provider_name: str, provider: dict[str, Any], prompt: str) -> str:
+    def call_model_raw(self, provider_name: str, provider: dict[str, Any], prompt: str, stop=None) -> str:
         """Return one prompt's raw model text through the shared model gateway.
 
-        Endpoint, credential header, payload and the thinking-control fallback
-        come from ``features.kkagent`` so Redmine analysis cannot drift from the
-        gateway other model callers use; the response text is parsed by the same
-        shared parser. The provider chain is resolved by the caller, which owns
-        failover.
+        Endpoint, credential header, payload, output budget and the
+        thinking-control fallback come from ``features.kkagent``. The caller
+        owns provider failover. ``stop`` is checked before the request, while
+        the POST is open, and again before the body is accepted. A stop closes
+        the provider connection instead of waiting out the read timeout.
         """
-        base_url = provider.get("base_url") or ""
-        model = provider.get("model") or ""
+        self.last_stop_confirmed = None
+        self.last_call_status = ''
+        if stop is not None and stop():
+            self.last_stop_confirmed = True
+            self.last_call_status = 'stopped'
+            logger.info('[RedmineAgent] model call stopped before the request')
+            return ''
+        base_url = provider.get('base_url') or ''
+        model = provider.get('model') or ''
         if not base_url or not model:
-            return ""
+            return ''
         try:
             url, headers, data, api_format = build_chat_request(
                 provider_name,
                 provider,
-                messages=[{"role": "user", "content": prompt}],
-                max_tokens=AI_MODEL_MAX_TOKENS,
+                messages=[{'role': 'user', 'content': prompt}],
+                max_tokens=output_budget(provider, AI_MODEL_MAX_TOKENS),
             )
         except ValueError as exc:
             # auth_headers reports an unconfigured credential by name only.
-            logger.error("[RedmineAgent] model provider unavailable: %s", exc)
-            return ""
+            logger.error('[RedmineAgent] model provider unavailable: %s', exc)
+            return ''
 
         try:
-            response = post_chat(url, headers, data, api_format, timeout=AI_MODEL_TIMEOUT)
+            response = post_chat(url, headers, data, api_format, timeout=AI_MODEL_TIMEOUT, stop=stop)
+        except ModelCallStoppedError as exc:
+            self.last_stop_confirmed = bool(exc.exited)
+            if exc.exited:
+                self.last_call_status = 'stopped'
+                logger.info('[RedmineAgent] model call stopped while the request was open')
+            else:
+                self.last_call_status = 'stop_unconfirmed'
+                self.unconfirmed_stops += 1
+                logger.warning(
+                    '[RedmineAgent] model call stop unconfirmed for %s (transport still open)',
+                    provider_name,
+                )
+            return ''
         except requests.exceptions.RequestException as exc:
-            logger.error("[RedmineAgent] model request failed: %s", exc)
-            return ""
-        if response.status_code != 200:
-            logger.error("[RedmineAgent] model HTTP %s: %s", response.status_code, response.text[:300])
-            return ""
-        try:
-            payload = response.json()
-        except ValueError:
-            logger.error("[RedmineAgent] model response is not JSON")
-            return ""
-        return parse_response_text(payload, api_format)
+            logger.error('[RedmineAgent] model request failed: %s', exc)
+            return ''
+        if stop is not None and stop():
+            self.last_stop_confirmed = True
+            self.last_call_status = 'stopped'
+            logger.info('[RedmineAgent] model call stopped before accepting the response')
+            return ''
+        completion = interpret_chat_response(response, api_format)
+        if not completion.success:
+            logger.error(
+                '[RedmineAgent] model completion %s HTTP %s: %s',
+                completion.state,
+                completion.status_code,
+                (completion.error or '')[:300],
+            )
+            return ''
+        if completion.truncated:
+            logger.warning(
+                '[RedmineAgent] model output truncated (finish_reason=%s)',
+                completion.finish_reason,
+            )
+        return completion.text
 
-    def _build_ai_prompt(self, issue_payload: dict[str, Any], failures: list[dict[str, Any]], references: list[dict[str, Any]]) -> str:
-        journals = issue_payload.get("journals_json") or []
-        journals_text = "\n".join(
-            f"[{j.get('created_on', '')}] {j.get('user', '')}: {j.get('notes', '')}"
-            for j in journals[-5:]
+    def _build_ai_prompt(
+        self, issue_payload: dict[str, Any], failures: list[dict[str, Any]], references: list[dict[str, Any]]
+    ) -> str:
+        journals = issue_payload.get('journals_json') or []
+        journals_text = '\n'.join(
+            f'[{j.get("created_on", "")}] {j.get("user", "")}: {j.get("notes", "")}' for j in journals[-5:]
         )[:2000]
 
-        ref_text = "\n".join(
-            f"- #{r.get('issue_id')} ({r.get('similarity_level', '')} 相似度{r.get('score', 0)}) {r.get('subject', '')} | {r.get('reason', '')}"
+        ref_text = '\n'.join(
+            f'- #{r.get("issue_id")} ({r.get("similarity_level", "")} 相似度{r.get("score", 0)}) {r.get("subject", "")} | {r.get("reason", "")}'
             for r in (references or [])[:5]
         )
 

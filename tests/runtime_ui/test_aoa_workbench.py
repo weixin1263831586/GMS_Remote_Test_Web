@@ -1,6 +1,7 @@
 """Browser contract for the three-column Web AOA recording workbench."""
 
 import json
+import re
 
 from playwright.sync_api import expect
 
@@ -44,6 +45,10 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
             expect(page.locator('#aoa-panel')).to_be_visible()
             expect(page.locator('#device-group-toolbar')).to_be_hidden()
             header = page.locator('.aoa-config-column > .aoa-column-heading')
+            expect(page.locator('#aoa-panel > :first-child')).to_have_class('aoa-workbench-grid')
+            expect(page.locator('.aoa-workbench-header')).to_have_count(0)
+            expect(header.locator('#aoa-run-status')).to_have_text('待机')
+            expect(header.locator('#aoa-run-status')).to_be_visible()
             expect(header.locator('#aoa-record-start')).to_be_visible()
             expect(header.locator('#aoa-record-stop')).to_be_visible()
             expect(header.locator('#aoa-playback-pause')).to_be_hidden()
@@ -68,8 +73,65 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
                         const ordinary = [...document.querySelectorAll('#aoa-panel .ui-control--dense')]
                             .filter(el => rect(el).height > 0);
                         const fields = [...document.querySelectorAll('.aoa-config-name-row > *')];
+                        const recorder = document.querySelector('.aoa-record-selectors');
+                        const recorderFields = [...recorder.querySelectorAll('label')];
                         return {
-                            headerContained: actions.every(el => rect(el).bottom <= frameTop
+                            screenToolbar: (() => {
+                                const toolbar = document.querySelector('.aoa-screen-toolbar');
+                                const stage = document.getElementById('aoa-screen-stage');
+                                const input = document.querySelector('.aoa-text-input');
+                                return {
+                                    above: rect(toolbar).bottom <= rect(stage).top,
+                                    belowSelectors: rect(recorder).bottom <= rect(toolbar).top,
+                                    inputBelow: rect(stage).bottom <= rect(input).top,
+                                    statusHeight: rect(document.getElementById('aoa-screen-status')).height,
+                                    buttons: [...toolbar.querySelectorAll('button')].length,
+                                    contained: [...toolbar.querySelectorAll('button')].every(button =>
+                                        rect(button).left >= rect(toolbar).left - toolbar.scrollLeft - 1 &&
+                                        rect(button).right <= rect(toolbar).left - toolbar.scrollLeft + toolbar.scrollWidth + 1 &&
+                                        rect(button).height === 24),
+                                    scrollable: toolbar.scrollWidth <= toolbar.clientWidth + 1 ||
+                                        getComputedStyle(toolbar).overflowX === 'auto',
+                                    height: rect(toolbar).height,
+                                    verticalPlacement: [...toolbar.querySelectorAll('button')].every(button => {
+                                        const b = rect(button), t = rect(toolbar);
+                                        if (toolbar.clientHeight < t.height - 1) {
+                                            return b.top >= t.top - 1 && b.bottom <= t.bottom + 1;
+                                        }
+                                        return Math.abs(t.bottom - b.bottom - 2) <= 1;
+                                    }),
+                                };
+                            })(),
+                            surfaceAlignment: (() => {
+                                const stage = rect(document.getElementById('aoa-screen-stage'));
+                                const list = rect(document.getElementById('aoa-command-list'));
+                                const table = rect(document.querySelector('.aoa-command-table'));
+                                const input = rect(document.querySelector('.aoa-text-input'));
+                                const add = rect(document.querySelector('.aoa-command-add'));
+                                return {top: stage.top - list.top, bottom: stage.bottom - table.bottom,
+                                    inputTop: input.top - add.top, inputBottom: input.bottom - add.bottom};
+                            })(),
+                            sidebarPadding: getComputedStyle(document.querySelector('.sidebar-nav')).padding,
+                            recorderFieldsContained: recorderFields.every(field => {
+                                const label = rect(field.querySelector('span'));
+                                const control = rect(field.querySelector('select'));
+                                const bounds = rect(field);
+                                return control.width > 0
+                                    && label.left >= bounds.left
+                                    && control.left >= label.right + 4
+                                    && control.right <= bounds.right
+                                    && bounds.right <= rect(recorder).right
+                                    && Math.abs(label.top + label.height / 2
+                                        - control.top - control.height / 2) <= 0.5;
+                            }),
+                            recorderFieldsSeparated: rect(recorderFields[0]).right + 8
+                                <= rect(recorderFields[1]).left,
+                            gridStartsAtPanel: rect(document.querySelector('.aoa-workbench-grid')).top
+                                === rect(document.querySelector('#aoa-panel')).top,
+                            headingStartsAtColumn: [...document.querySelectorAll('.aoa-column-heading')]
+                                .every(el => rect(el).top === rect(el.parentElement).top
+                                    + parseFloat(getComputedStyle(el.parentElement).borderTopWidth)),
+                            headerContained: actions.every(el => rect(el).bottom === frameTop + 1
                                 && rect(el).right <= rect(pageHeader).right + 1
                                 && rect(el).top >= rect(pageHeader).top - 1),
                             ordinaryHeights: ordinary.map(el => rect(el).height),
@@ -85,23 +147,50 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
                             overflow: row.some(el => el.scrollWidth > el.clientWidth + 1),
                         }))};
                     }""")
+                    self.assertTrue(geometry["recorderFieldsContained"], geometry)
+                    self.assertTrue(geometry["recorderFieldsSeparated"], geometry)
+                    self.assertTrue(geometry["gridStartsAtPanel"], geometry)
+                    self.assertTrue(geometry["headingStartsAtColumn"], geometry)
                     self.assertTrue(geometry["headerContained"], geometry)
                     self.assertTrue(geometry["ordinaryHeights"], geometry)
                     for value in geometry["ordinaryHeights"]:
-                        self.assertAlmostEqual(value, 28, delta=1)
+                        self.assertEqual(value, 24, geometry)
+                    self.assertEqual(geometry["screenToolbar"], {
+                        "above": True, "belowSelectors": True, "inputBelow": True,
+                        "statusHeight": 0, "buttons": 5, "contained": True,
+                        "scrollable": True, "height": 36, "verticalPlacement": True,
+                    }, geometry)
+                    for edge, delta in geometry["surfaceAlignment"].items():
+                        self.assertAlmostEqual(delta, 0, delta=1, msg=str((edge, geometry)))
+                    self.assertEqual(geometry["sidebarPadding"], "6px 2px", geometry)
                     centers = geometry["configNameCenters"]
                     self.assertLessEqual(max(centers) - min(centers), 1, geometry)
-                    for row in geometry["rows"]:
-                        self.assertLessEqual(max(row["tops"]) - min(row["tops"]), 1, geometry)
-                        for value in row["heights"]:
-                            self.assertAlmostEqual(value, 36, delta=1)
+                    for index, row in enumerate(geometry["rows"]):
+                        tolerance = 0 if index == 0 else 1
+                        self.assertLessEqual(max(row["tops"]) - min(row["tops"]), tolerance, geometry)
+                        expected_heights = [36, 36, 36] if index == 0 else [24, 24]
+                        self.assertEqual(row["heights"], expected_heights, geometry)
                         for control in row["controls"]:
-                            self.assertAlmostEqual(control["height"], 28, delta=1)
-                            self.assertAlmostEqual(control["center"], 0, delta=1)
+                            self.assertEqual(control["height"], 24, geometry)
+                            self.assertAlmostEqual(control["center"], 0, delta=tolerance)
                         self.assertFalse(row["overflow"], geometry)
+            page.evaluate("aoaSetStatus('回放状态测试：' + '长消息'.repeat(100), 'running')")
+            expect(header.locator('#aoa-run-status')).to_have_attribute('data-type', 'running')
+            expect(header.locator('#aoa-run-status')).to_have_attribute('title', '回放状态测试：' + '长消息' * 100)
+            expect(header.locator('#aoa-record-stop')).to_be_visible()
+            self.assertEqual(header.evaluate('el => el.getBoundingClientRect().height'), 36)
+            page.evaluate("aoaSetStatus('待机')")
             page.set_viewport_size({'width': 390, 'height': 844})
             expect(page.locator('#aoa-record-worker')).to_be_visible()
             expect(page.locator('#aoa-record-device')).to_be_visible()
+            self.assertTrue(page.locator('.aoa-record-selectors').evaluate("""row => {
+                const bounds = row.getBoundingClientRect();
+                return [...row.querySelectorAll('label')].every(field => {
+                    const label = field.querySelector('span').getBoundingClientRect();
+                    const control = field.querySelector('select').getBoundingClientRect();
+                    return control.left >= label.right + 4 && control.right <= bounds.right;
+                });
+            }"""))
             expect(page.locator('#aoa-record-start')).to_be_visible()
         finally:
             page.close()
@@ -781,9 +870,10 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
                     return {x: r.x, y: r.y, width: r.width, height: r.height, right: r.right};
                 };
                 return {
-                    header: rect('.aoa-workbench-header'), intro: rect('.aoa-workbench-header > div'),
+                    header: rect('.aoa-config-column > .aoa-column-heading'),
+                    intro: rect('.aoa-config-column > .aoa-column-heading > div'),
                     status: rect('#aoa-run-status'), grid: rect('.aoa-workbench-grid'),
-                    title: rect('.aoa-workbench-title'), description: rect('.aoa-workbench-header .aoa-muted'),
+                    title: rect('#aoa-config-heading'), state: rect('#aoa-record-state'),
                 };
             }""")
 
@@ -812,8 +902,8 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
                 self.assertAlmostEqual(after['grid']['y'], before['grid']['y'], delta=1)
                 self.assertLessEqual(after['status']['right'], after['header']['right'] + 1)
                 self.assertAlmostEqual(after['title']['y'] + after['title']['height'] / 2,
-                                       after['description']['y'] + after['description']['height'] / 2, delta=1)
-                self.assertLessEqual(after['title']['right'], after['description']['x'])
+                                       after['state']['y'] + after['state']['height'] / 2, delta=1)
+                self.assertLessEqual(after['title']['right'], after['state']['x'])
                 self.assertEqual(page.locator('#aoa-run-status').get_attribute('title'), '回放失败：' + error)
                 self.assertTrue(page.locator('#aoa-result').evaluate(
                     '(node) => node.clientHeight <= 180 && node.scrollHeight > node.clientHeight '
@@ -875,6 +965,8 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
             page.locator('#aoa-record-worker').select_option('worker-a')
             page.locator('#aoa-record-device').select_option('REC')
             expect(page.locator('#aoa-screen-status')).to_contain_text('正在连接')
+            expect(page.locator('#aoa-screen-status')).to_be_hidden()
+            expect(page.locator('#aoa-toggle-live')).to_have_attribute('title', re.compile('停止实时投屏'))
             self.assertIsNone(page.evaluate('aoaPanelState.calibration'))
             self.assertEqual(layout(), before)
             for width, height in ((800, 1280), (1920, 1080)):

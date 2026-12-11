@@ -26,6 +26,7 @@ def test_prepare_gsi_command_keeps_decisions_in_python() -> None:
             system_img="/suite/system.img",
             misc_img="/suite/misc.img",
             vendor_img="/suite/boot-debug.img",
+            gki=False,
             on_transport_reset=transport_reset,
         )
 
@@ -42,3 +43,17 @@ def test_prepare_gsi_command_keeps_decisions_in_python() -> None:
         "boot",
         "/suite/boot-debug.img",
     ]
+
+
+def test_prepare_gsi_command_explicit_gki_overrides_filename() -> None:
+    with patch("features.firmware.gsi_burn.FastbootPreparer") as preparer:
+        preparer.return_value.prepare_gsi_fastbootd.return_value = SimpleNamespace(
+            oem_argument=lambda action: "board:unlock"
+        )
+        for mode, partition in ((True, "vendor_boot"), (False, "boot")):
+            command = prepare_gsi_command(
+                ssh=object(), ssh_manager=SimpleNamespace(), remote_script="/suite/run_GSI_Burn.sh",
+                device="DEVICE", system_img="", misc_img="/suite/misc.img",
+                vendor_img="/suite/vendor.img", gki=mode,
+            )
+            assert shlex.split(command)[-2:] == [partition, "/suite/vendor.img"]

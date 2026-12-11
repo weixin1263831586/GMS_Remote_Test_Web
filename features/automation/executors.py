@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -22,9 +21,11 @@ from features.automation.jenkins_client import JenkinsClient
 from features.automation.recovery_executor import RecoveryExecutorMixin
 
 # 活跃态清单唯一事实源（与 cluster state_machine 同源设计）；内联副本已收口。
-from foundation.cluster_port import ACTIVE_JOB_STATUSES
+from foundation import cluster_port
+from foundation.cluster_port import ACTIVE_JOB_STATUSES, worker_devices, worker_suites
 from foundation.outbound import create_http_session
 from foundation.private_config import atomic_binary_output
+from foundation.runtime_env import env_get
 from foundation.test_execution_options import matches_device_selector, validate_execution_options
 
 
@@ -77,7 +78,7 @@ def _artifact_stage_target(run_id: str, filename: str) -> Path:
 def _artifact_limit_bytes() -> int:
     return max(
         1,
-        int(os.getenv("GMS_AUTOMATION_ARTIFACT_MAX_BYTES", str(20 * 1024**3))),
+        int(env_get("GMS_AUTOMATION_ARTIFACT_MAX_BYTES", str(20 * 1024**3))),
     )
 
 
@@ -95,11 +96,11 @@ def _cluster_tls_profile() -> tuple[str, str]:
 
     root = Path(__file__).resolve().parents[2]
     default_path = cluster_config_path(root)
-    if not default_path.is_file() and "GMS_CLUSTER_CONFIG" not in os.environ:
+    if not default_path.is_file() and env_get("GMS_CLUSTER_CONFIG") is None:
         from foundation.config_paths import example_config_path
 
         default_path = example_config_path(root, "cluster.json")
-    path = Path(os.getenv("GMS_CLUSTER_CONFIG", default_path))
+    path = Path(env_get("GMS_CLUSTER_CONFIG", default_path))
     raw: dict[str, Any] = {}
     if path.is_file():
         try:
@@ -107,7 +108,7 @@ def _cluster_tls_profile() -> tuple[str, str]:
         except (OSError, ValueError):
             raw = {}
     controller_url = str(raw.get("controller_url") or "").strip()
-    controller_ca = os.getenv(
+    controller_ca = env_get(
         "GMS_CONTROLLER_CA", str(raw.get("controller_ca") or "")
     ).strip()
     return controller_url, controller_ca
@@ -121,7 +122,7 @@ def _local_tls_certificate() -> str:
     """
     from foundation.config_paths import certificates_path
 
-    override = os.getenv("GMS_CONTROLLER_CA_FILE", "").strip()
+    override = env_get("GMS_CONTROLLER_CA_FILE", "").strip()
     if override:
         return str(Path(override).expanduser())
     certificate = certificates_path(Path(__file__).resolve().parents[2]) / "gms-local-ca.crt"
@@ -207,11 +208,11 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         device_manager: Any = None,
         authority_provider: Any = None,
     ):
-        port = os.environ.get("GMS_PORT", "5001")
+        port = env_get("GMS_PORT", "5001")
         controller_url, controller_ca = _cluster_tls_profile()
         self.base_url = (
             base_url
-            or os.environ.get("GMS_AUTOMATION_BASE_URL")
+            or env_get("GMS_AUTOMATION_BASE_URL")
             or controller_url
             or f"http://127.0.0.1:{port}"
         ).rstrip("/")
@@ -282,9 +283,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                         # ADR 0010/0012: the build belongs to the creating
                         # ACCOUNT (created_by stores the platform account id),
                         # so the account keeps owning it across token rotation.
-                        "owner": str(
-                            run.get("created_by") or run.get("owner") or ""
-                        ),
+                        "owner": str(run.get("created_by") or ""),
+                        "actor_id": f"automation:{run['id']}",
                         "automation_run_id": run.get("id", ""),
                     },
                     start=True,
@@ -430,9 +430,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
 
     def select_devices(self, run: dict[str, Any]) -> dict[str, Any]:
         try:
-            from features.cluster import get_cluster_service
 
-            cluster = get_cluster_service()
+            cluster = cluster_port.get_cluster_service()
             plan = _run_test_plan(run)
             worker_id = str(
                 plan.get("worker_id") or run.get("worker_id")
@@ -451,7 +450,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if existing:
                 inventory = {
                     item["id"]: item
-                    for item in cluster.repository.list_devices(existing["worker_id"])
+                    for item in worker_devices(cluster, existing["worker_id"])
                 }
                 unsupported = [
                     item["id"] for item in existing["devices"]
@@ -485,7 +484,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if worker_id == "auto":
                 suite_path = str(plan.get("test_suite") or "")
                 suite = next(
-                    (item for item in cluster.repository.list_suites()
+                    (item for item in worker_suites(cluster)
                      if item.get("tools_path") == suite_path and item.get("available")),
                     None,
                 )
@@ -510,7 +509,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 ]
                 inventory = {
                     item["id"]: item
-                    for item in cluster.repository.list_devices(worker_id)
+                    for item in worker_devices(cluster, worker_id)
                 }
                 unsupported = [
                     device_id for device_id in normalized
@@ -535,7 +534,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 prefix = str(selector.get("serial_prefix") or "")
                 board = str(selector.get("board") or "").lower()
                 candidates = []
-                for item in cluster.repository.list_devices(worker_id):
+                for item in worker_devices(cluster, worker_id):
                     properties = item.get("properties") or {}
                     product_board = str(
                         properties.get("board") or properties.get("product") or ""
@@ -588,21 +587,26 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         reservation_id = str(run.get("device_reservation_id") or "")
         if not reservation_id:
             return {"success": True, "released": False}
-        from features.cluster import get_cluster_service
 
-        repository = get_cluster_service().repository
+        repository = cluster_port.get_cluster_service().repository
         run_id = str(run.get("id") or "")
         reservation = repository.get_reservation(reservation_id)
         if not run_id or not reservation or reservation.get("source_id") != run_id:
             return {"success": False, "error": "无法确认设备预约属于当前 Run，已保留占用"}
-        if run.get("status") == "completed":
-            for command_id in {run.get("flash_command_id"), run.get("aoa_command_id")} - {None, ""}:
-                command = repository.get_command(command_id)
-                if not command or command.get("status") not in {"completed", "failed", "cancelled"}:
-                    return {"success": False, "error": "关联设备命令尚未确认结束，已保留预约"}
-            released = repository.release_reservation(reservation_id, "released", expected_source_id=run_id)
-        else:
-            released = repository.release_reservation(reservation_id, "cancelled", expected_source_id=run_id)
+        for command_id in {run.get("flash_command_id"), run.get("aoa_command_id")} - {None, ""}:
+            command = repository.get_command(command_id)
+            if not command or command.get("status") not in {"completed", "failed", "cancelled"}:
+                return {"success": False, "error": "关联设备命令尚未确认结束，已保留预约"}
+            cmd_result = command.get("result") or {}
+            if cmd_result.get("remote_confirmation") == "unconfirmed" or cmd_result.get("retain_device_lock"):
+                return {"success": False, "error": "关联远端操作尚未确认退出，已保留设备锁与预约"}
+        target_status = "released" if run.get("status") == "completed" else "cancelled"
+        try:
+            released = repository.release_reservation(
+                reservation_id, target_status, expected_source_id=run_id
+            )
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
         return {"success": True, "released": released}
 
     def flash(self, run: dict[str, Any]) -> dict[str, Any]:
@@ -617,9 +621,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         if not reservation_id:
             return {"success": False, "error": "ATS device reservation is missing"}
         try:
-            from features.cluster import get_cluster_service
 
-            cluster = get_cluster_service()
+            cluster = cluster_port.get_cluster_service()
             if not cluster.repository.renew_reservation(reservation_id):
                 return {"success": False, "error": "ATS device reservation expired before flash"}
         except Exception as exc:
@@ -932,10 +935,9 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         plan = _run_test_plan(run)
         worker_id = str(run.get("worker_id") or plan.get("worker_id") or "")
         if not worker_id:
-            from features.cluster import get_cluster_service
 
             try:
-                worker_id = get_cluster_service().config.local_worker_id
+                worker_id = cluster_port.get_cluster_service().config.local_worker_id
             except (AttributeError, RuntimeError):
                 return {"success": False, "error": "Local Worker is not configured"}
         redmine = plan.get("redmine") if isinstance(plan.get("redmine"), dict) else {}
@@ -1051,9 +1053,22 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             )
             result = self._json_response(response)
             if result.get("success"):
-                cleanup = self.release_resources(run)
-                if not cleanup["success"]:
-                    return cleanup
+                payload = result.get("response") or result
+                job_info = payload.get("job") or {}
+                job_status = str(job_info.get("status") or "")
+                already_terminal = bool(payload.get("already_terminal")) or (
+                    job_status in {"completed", "failed", "cancelled"}
+                )
+                if already_terminal:
+                    cleanup = self.release_resources(run)
+                    if not cleanup["success"]:
+                        return cleanup
+                else:
+                    return {
+                        **result,
+                        "stop_requested": True,
+                        "remote_confirmation": "unconfirmed",
+                    }
             return result
         if status in {"jenkins_queued", "jenkins_building"}:
             try:

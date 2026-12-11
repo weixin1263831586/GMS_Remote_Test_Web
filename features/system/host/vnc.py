@@ -23,6 +23,7 @@ from foundation.config import config_manager, get_ubuntu_user
 from foundation.networking import is_local_host
 from foundation.novnc import NOVNC_WEB_PORT, novnc_http_ready, novnc_url
 from foundation.processes import command_reports_running, run_checked_command, start_detached_process
+from foundation.runtime_env import env_get
 from foundation.ssh_connection import sftp_session
 
 from .ssh import ssh_manager
@@ -44,6 +45,14 @@ def x11vnc_display_pattern(display: str = VNC_DISPLAY) -> str:
     return f'x11vnc.*{display}'
 
 
+def x0vncserver_port_pattern(port: int = VNC_PORT) -> str:
+    return f'(X0tigervnc|x0vncserver).*-rfbport {port}'
+
+
+def x0vncserver_display_pattern(display: str = VNC_DISPLAY) -> str:
+    return f'(X0tigervnc|x0vncserver).*{display}'
+
+
 def websockify_pattern(web_port: int = NOVNC_WEB_PORT) -> str:
     return f'websockify.*{web_port}'
 
@@ -54,15 +63,39 @@ def vnc_password_temp_path() -> str:
 
 LOCAL_X11VNC_PATTERN = x11vnc_port_pattern()
 X11VNC_DISPLAY_PATTERN = x11vnc_display_pattern()
+LOCAL_X0VNCSERVER_PATTERN = x0vncserver_port_pattern()
+X0VNCSERVER_DISPLAY_PATTERN = x0vncserver_display_pattern()
 WEBSOCKIFY_PATTERN = websockify_pattern()
 
 # x11vnc 性能参数：合成型窗口管理器（GNOME/KDE）下 XDamage 事件风暴会让
-# x11vnc 卡顿甚至停顿，改用快速轮询检测变化；降低 wait/defer 提高刷新率
-# 并降低延迟；-threads 让每个客户端的输入/输出在独立线程处理。
-# Some desktop sessions exhaust their MIT-SHM allocation even though :0 is
-# otherwise reachable.  -noshm keeps x11vnc alive by using XGetImage polling.
-X11VNC_PERF_FLAGS = ('-threads', '-noxdamage', '-wait', '5', '-defer', '5', '-noshm')
+# x11vnc 卡顿，保留 -noxdamage；使用 -onetile 仅占用至多 3 个 MIT-SHM
+# 共享内存段，兼顾零拷贝抓屏速度与防止 SHM 段耗尽（异常环境自动降级 -noshm）；
+# -wait 15 -defer 10 匹配 60Hz 显示器并合并脏块；-nonap -sb 0 禁止默认空闲
+# 休眠节流（避免无输入 60s 后退化为 ~1.5s/帧卡顿）；去掉实验性的 -threads
+# 避免 libvncserver 锁竞争与偶发假死。
+X11VNC_PERF_FLAGS = ('-noxdamage', '-wait', '15', '-defer', '10', '-onetile', '-nonap', '-sb', '0')
+X11VNC_NOSHM_FALLBACK_FLAGS = ('-noxdamage', '-wait', '15', '-defer', '10', '-noshm', '-nonap', '-sb', '0')
 X11VNC_PERF_ARGS = ' '.join(X11VNC_PERF_FLAGS)
+
+# TigerVNC X0tigervnc/x0vncserver 支持 RFB ContinuousUpdates 与 libjpeg-turbo
+# Tight 编码，在跨网/VPN/scrcpy 高动态画面下帧率与跟手度显著优于 x11vnc。
+# 本机代理与健康探测均从 127.0.0.1 建连，须关闭 UseBlacklist 防止本地回环被误拉黑。
+X0VNCSERVER_PERF_FLAGS = (
+    '-AlwaysShared=1',
+    '-UseBlacklist=0',
+    '-PollingCycle=15',
+    '-MaxProcessorUsage=50',
+    '-FrameRate=60',
+)
+X0VNCSERVER_PERF_ARGS = ' '.join(X0VNCSERVER_PERF_FLAGS)
+
+
+def preferred_vnc_engine() -> str:
+    """Return configured VNC engine policy: 'auto', 'x0vncserver', or 'x11vnc'."""
+    value = str(env_get('GMS_VNC_ENGINE', 'auto') or 'auto').strip().lower()
+    if value in {'x0vncserver', 'x11vnc', 'auto'}:
+        return value
+    return 'auto'
 
 # x11vnc 默认 -norepeat 会在有 VNC 客户端时关闭 X11 自动重复，导致方向键
 # 等按键长按只触发一次。noVNC 能正确转发重复 keydown，因此显式保留 X11
@@ -153,9 +186,10 @@ sudo git clone https://github.com/novnc/websockify.git noVNC/utils/websockify'''
         # 预先创建日志目录，避免后台服务因目录缺失启动失败。
         ssh_manager.execute_command(ssh, "mkdir -p ~/logs ~/.vnc", timeout=5)
 
-        # 检查并启动x11vnc
+        # 检查并启动 VNC 服务（优先 x0vncserver，回退 x11vnc）
         check_x11_cmd = (
-            f"pgrep -f -- {shlex.quote(X11VNC_DISPLAY_PATTERN)} >/dev/null "
+            f"(pgrep -f -- {shlex.quote(X11VNC_DISPLAY_PATTERN)} >/dev/null "
+            f"|| pgrep -f -- {shlex.quote(X0VNCSERVER_DISPLAY_PATTERN)} >/dev/null) "
             f"&& ss -ltn | grep -q ':{VNC_PORT} ' "
             "&& echo 'RUNNING' || echo 'NOT_RUNNING'"
         )
@@ -179,25 +213,55 @@ sudo git clone https://github.com/novnc/websockify.git noVNC/utils/websockify'''
                 time.sleep(0.5)
                 x11vnc_running = False
 
-        # x11vnc/websockify 已在运行时不会执行启动命令，两个结果变量
+        # VNC/websockify 已在运行时不会执行启动命令，两个结果变量
         # 预置 None，失败诊断分支按“是否真的启动过”取 stderr。
         x11_result = None
         novnc_result = None
+        remote_engine = 'x11vnc'
         if not x11vnc_running:
-            auth_param = "-rfbauth ~/.vnc/passwd" if vnc_password else ""
-            x11vnc_cmd = (
-                f"export DISPLAY={VNC_DISPLAY} && "
-                f"export XAUTHORITY=/home/{quoted_ubuntu_user}/.Xauthority && "
-                f"x11vnc -display {VNC_DISPLAY} -forever -shared "
-                f"-rfbport {VNC_PORT} {auth_param} {X11VNC_PERF_ARGS} {X11VNC_INPUT_ARGS} {X11VNC_KEYMAP_ARGS} "
-                f"-bg -o ~/logs/x11vnc.log && xset -display {VNC_DISPLAY} r on"
-            )
-            x11_result = ssh_manager.execute_command(
-                ssh, x11vnc_cmd, timeout=15
-            )
+            engine_policy = preferred_vnc_engine()
+            use_x0vnc = False
+            if engine_policy != 'x11vnc' and not vnc_password:
+                probe_x0 = ssh_manager.execute_command(
+                    ssh,
+                    "command -v X0tigervnc >/dev/null 2>&1 && echo 'X0TIGERVNC_AVAILABLE' "
+                    "|| (command -v x0vncserver >/dev/null 2>&1 && echo 'X0VNC_AVAILABLE' || echo 'X0VNC_MISSING')",
+                    timeout=5,
+                )
+                probe_out = probe_x0.stdout or ''
+                if 'X0TIGERVNC_AVAILABLE' in probe_out:
+                    use_x0vnc = True
+                    remote_x0_bin = 'X0tigervnc'
+                elif 'X0VNC_AVAILABLE' in probe_out:
+                    use_x0vnc = True
+                    remote_x0_bin = 'x0vncserver -fg'
+
+            if use_x0vnc:
+                remote_engine = 'x0vncserver'
+                x0vnc_cmd = (
+                    f"export DISPLAY={VNC_DISPLAY} && "
+                    f"export XAUTHORITY=/home/{quoted_ubuntu_user}/.Xauthority && "
+                    f"nohup {remote_x0_bin} -display {VNC_DISPLAY} -rfbport {VNC_PORT} "
+                    f"-SecurityTypes None {X0VNCSERVER_PERF_ARGS} "
+                    f"> ~/logs/x0vncserver.log 2>&1 & "
+                    f"xset -display {VNC_DISPLAY} r on"
+                )
+                x11_result = ssh_manager.execute_command(ssh, x0vnc_cmd, timeout=15)
+            else:
+                auth_param = "-rfbauth ~/.vnc/passwd" if vnc_password else ""
+                x11vnc_cmd = (
+                    f"export DISPLAY={VNC_DISPLAY} && "
+                    f"export XAUTHORITY=/home/{quoted_ubuntu_user}/.Xauthority && "
+                    f"x11vnc -display {VNC_DISPLAY} -forever -shared "
+                    f"-rfbport {VNC_PORT} {auth_param} {X11VNC_PERF_ARGS} {X11VNC_INPUT_ARGS} {X11VNC_KEYMAP_ARGS} "
+                    f"-bg -o ~/logs/x11vnc.log && xset -display {VNC_DISPLAY} r on"
+                )
+                x11_result = ssh_manager.execute_command(
+                    ssh, x11vnc_cmd, timeout=15
+                )
             if not x11_result.ok:
                 logger.warning(
-                    "[VNC] Remote x11vnc start failed: %s", x11_result.stderr
+                    "[VNC] Remote %s start failed: %s", remote_engine, x11_result.stderr
                 )
 
         # 检查并启动websockify
@@ -375,11 +439,13 @@ class VNCManager:
                     'error': 'noVNC未安装',
                     'instructions': 'sudo apt-get install -y x11vnc novnc websockify'
                 }
-            if not shutil.which('x11vnc'):
+            x0vnc_bin = self._find_local_x0vncserver()
+            x11vnc_bin = shutil.which('x11vnc')
+            if not x0vnc_bin and not x11vnc_bin:
                 return {
                     'success': False,
                     'error': 'x11vnc未安装',
-                    'instructions': 'sudo apt-get install -y x11vnc'
+                    'instructions': 'sudo apt-get install -y tigervnc-scraping-server x11vnc'
                 }
             if not self._has_local_websockify():
                 return {
@@ -391,17 +457,20 @@ class VNCManager:
             local_ip = CommonUtils.get_local_ip() or 'localhost'
 
             x11vnc_running = websockify_running = False
+            running_engine = self._detect_running_local_engine()
             # 强制重启时清理现有 VNC 进程。
             if force_restart:
-                logger.info("[VNC] Force restart: killing old x11vnc and websockify processes...")
+                logger.info("[VNC] Force restart: killing old VNC and websockify processes...")
                 self._kill_local_processes(LOCAL_X11VNC_PATTERN, force=True)
+                self._kill_local_processes(LOCAL_X0VNCSERVER_PATTERN, force=True)
                 self._kill_local_processes(WEBSOCKIFY_PATTERN, force=True)
                 time.sleep(1)
+                running_engine = None
                 logger.info("[VNC] Old processes killed")
             else:
-                # 检查x11vnc是否运行
+                # 检查本地 VNC 服务（x0vncserver 或 x11vnc）是否运行且 RFB 握手健康
                 x11vnc_running = (
-                    self._is_local_process_running(X11VNC_DISPLAY_PATTERN)
+                    running_engine is not None
                     and self._is_local_port_listening(VNC_PORT)
                     and self._is_local_rfb_healthy()
                 )
@@ -413,7 +482,7 @@ class VNCManager:
                 )
 
                 # 如果x11vnc正在运行，检查是否使用了密码模式
-                if x11vnc_running:
+                if x11vnc_running and running_engine == 'x11vnc':
                     check_password_mode = self._is_local_process_running('x11vnc.*-rfbauth')
 
                     if check_password_mode:
@@ -421,18 +490,23 @@ class VNCManager:
                         self._kill_local_processes(X11VNC_DISPLAY_PATTERN)
                         time.sleep(1)
                         x11vnc_running = False
+                        running_engine = None
 
-                # Check the RFB greeting; stop only a matching x11vnc process.
-                if (
-                    not x11vnc_running
-                    and self._is_local_process_running(X11VNC_DISPLAY_PATTERN)
-                ):
+                # Check the RFB greeting; stop only a matching stuck VNC server process.
+                if not x11vnc_running and running_engine is not None:
                     logger.warning(
-                        "[VNC] x11vnc is listening on %s but its RFB handshake failed; restarting it",
+                        "[VNC] %s is listening on %s but its RFB handshake failed; restarting it",
+                        running_engine,
                         VNC_PORT,
                     )
-                    self._kill_local_processes(X11VNC_DISPLAY_PATTERN, force=True)
+                    stuck_pattern = (
+                        X0VNCSERVER_DISPLAY_PATTERN
+                        if running_engine == 'x0vncserver'
+                        else X11VNC_DISPLAY_PATTERN
+                    )
+                    self._kill_local_processes(stuck_pattern, force=True)
                     time.sleep(0.5)
+                    running_engine = None
 
                 if not websockify_running and self._is_local_process_running(WEBSOCKIFY_PATTERN):
                     self._kill_local_processes(WEBSOCKIFY_PATTERN, force=True)
@@ -445,28 +519,19 @@ class VNCManager:
                         'message': '✅ VNC服务已在运行(本地)',
                         'x11vnc_running': True,
                         'websockify_running': True,
+                        'engine': running_engine,
                         'vnc_port': VNC_PORT,
                         'web_port': NOVNC_WEB_PORT,
                         'url': novnc_url(local_ip),
                         'local': True
                     }
 
+            selected_engine = running_engine
             if not x11vnc_running:
-                x11vnc_cmd = [
-                    'x11vnc',
-                    '-display', VNC_DISPLAY,
-                    '-forever',
-                    '-shared',
-                    '-rfbport', str(VNC_PORT),
-                    '-localhost',
-                    '-nopw',
-                    *X11VNC_PERF_FLAGS,
-                    *X11VNC_INPUT_FLAGS,
-                    *X11VNC_KEYMAP_FLAGS,
-                    '-bg'
-                ]
-                run_checked_command(x11vnc_cmd, timeout=10)
-                logger.info("[VNC] Started x11vnc")
+                selected_engine = self._launch_local_vnc_server(
+                    x0vnc_bin=x0vnc_bin,
+                    x11vnc_bin=x11vnc_bin,
+                )
                 repeat_result = run_checked_command(
                     ['xset', '-display', VNC_DISPLAY, 'r', 'on'], timeout=5,
                 )
@@ -486,8 +551,9 @@ class VNCManager:
                 time.sleep(0.5)
 
             for attempt in range(5):
+                running_engine = self._detect_running_local_engine()
                 x11vnc_running = (
-                    self._is_local_process_running(X11VNC_DISPLAY_PATTERN)
+                    running_engine is not None
                     and self._is_local_port_listening(VNC_PORT)
                     and self._is_local_rfb_healthy()
                 )
@@ -500,12 +566,27 @@ class VNCManager:
                 if attempt < 4:
                     time.sleep(0.5)
 
+            # MIT-SHM 不可用时，x11vnc -onetile 可能启动失败或握手失败，自动降级到 -noshm 重试一次。
+            if not x11vnc_running and selected_engine == 'x11vnc' and x11vnc_bin:
+                logger.warning("[VNC] x11vnc -onetile failed RFB readiness; retrying with -noshm fallback")
+                self._kill_local_processes(X11VNC_DISPLAY_PATTERN, force=True)
+                time.sleep(0.3)
+                self._launch_local_x11vnc(perf_flags=X11VNC_NOSHM_FALLBACK_FLAGS)
+                time.sleep(0.5)
+                running_engine = self._detect_running_local_engine()
+                x11vnc_running = (
+                    running_engine is not None
+                    and self._is_local_port_listening(VNC_PORT)
+                    and self._is_local_rfb_healthy()
+                )
+
             if x11vnc_running and websockify_running:
                 return {
                     'success': True,
                     'message': '✅ VNC服务已启动(本地)',
                     'x11vnc_running': True,
                     'websockify_running': True,
+                    'engine': running_engine or selected_engine,
                     'vnc_port': VNC_PORT,
                     'web_port': NOVNC_WEB_PORT,
                     'url': novnc_url(local_ip),
@@ -520,6 +601,89 @@ class VNCManager:
         except Exception as e:
             logger.error(f"Error starting local VNC: {e}")
             return {'success': False, 'error': str(e)}
+
+    @staticmethod
+    def _find_local_x0vncserver() -> str:
+        """Return TigerVNC scraping binary (X0tigervnc or x0vncserver) when installed."""
+        if preferred_vnc_engine() == 'x11vnc':
+            return ''
+        for name in ('X0tigervnc', 'x0vncserver'):
+            binary = shutil.which(name)
+            if binary and os.path.basename(binary) == name:
+                return binary
+        return ''
+
+    def _detect_running_local_engine(self) -> str | None:
+        """Return which local VNC server engine is running, if any."""
+        if self._is_local_process_running(X11VNC_DISPLAY_PATTERN):
+            return 'x11vnc'
+        if self._is_local_process_running(X0VNCSERVER_DISPLAY_PATTERN):
+            return 'x0vncserver'
+        return None
+
+    @staticmethod
+    def _build_local_x0vncserver_cmd(binary: str = 'X0tigervnc') -> list[str]:
+        cmd = [binary]
+        if os.path.basename(binary) == 'x0vncserver':
+            # Debian/Ubuntu 的 x0vncserver 是 Perl 包装脚本，传 -fg 防止二次后台分叉。
+            cmd.append('-fg')
+        cmd.extend([
+            '-display', VNC_DISPLAY,
+            '-rfbport', str(VNC_PORT),
+            '-localhost',
+            '-SecurityTypes', 'None',
+            *X0VNCSERVER_PERF_FLAGS,
+        ])
+        return cmd
+
+    @staticmethod
+    def _build_local_x11vnc_cmd(
+        *,
+        perf_flags: tuple[str, ...] = X11VNC_PERF_FLAGS,
+    ) -> list[str]:
+        return [
+            'x11vnc',
+            '-display', VNC_DISPLAY,
+            '-forever',
+            '-shared',
+            '-rfbport', str(VNC_PORT),
+            '-localhost',
+            '-nopw',
+            *perf_flags,
+            *X11VNC_INPUT_FLAGS,
+            *X11VNC_KEYMAP_FLAGS,
+            '-bg',
+        ]
+
+    def _launch_local_x11vnc(
+        self,
+        *,
+        perf_flags: tuple[str, ...] = X11VNC_PERF_FLAGS,
+    ) -> None:
+        run_checked_command(self._build_local_x11vnc_cmd(perf_flags=perf_flags), timeout=10)
+        logger.info("[VNC] Started x11vnc (%s)", ' '.join(perf_flags))
+
+    def _launch_local_vnc_server(
+        self,
+        *,
+        x0vnc_bin: str | None,
+        x11vnc_bin: str | None,
+    ) -> str:
+        policy = preferred_vnc_engine()
+        if x0vnc_bin and policy in {'auto', 'x0vncserver'}:
+            cmd = self._build_local_x0vncserver_cmd(x0vnc_bin)
+            start_detached_process(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                name=f'x0vncserver_{VNC_PORT}',
+            )
+            logger.info("[VNC] Started x0vncserver (%s)", X0VNCSERVER_PERF_ARGS)
+            return 'x0vncserver'
+        if not x11vnc_bin:
+            raise RuntimeError("No supported VNC server binary available")
+        self._launch_local_x11vnc()
+        return 'x11vnc'
 
     @staticmethod
     def _find_local_novnc_web_dir() -> str:
@@ -637,6 +801,7 @@ class VNCManager:
                     return {"success": False, "error": "VNC operation already in progress"}
                 try:
                     self._kill_local_processes(X11VNC_DISPLAY_PATTERN)
+                    self._kill_local_processes(X0VNCSERVER_DISPLAY_PATTERN)
                     self._kill_local_processes(WEBSOCKIFY_PATTERN)
                     return {'success': True, 'message': '✅ 本地VNC已停止'}
                 finally:
@@ -648,6 +813,7 @@ class VNCManager:
                     return {'success': False, 'error': 'SSH连接失败'}
 
                 self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(X11VNC_DISPLAY_PATTERN)}")
+                self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(X0VNCSERVER_DISPLAY_PATTERN)}")
                 self.ssh_manager.execute_command(ssh, f"pkill -f -- {shlex.quote(WEBSOCKIFY_PATTERN)}")
 
                 self.ssh_manager.return_connection(ssh)
@@ -668,8 +834,9 @@ class VNCManager:
                 # The Controller commonly points ubuntu_host at one of its own
                 # LAN addresses. Avoid an SSH round trip back into the same
                 # machine on every cold desktop mount.
+                engine = self._detect_running_local_engine()
                 x11vnc_running = (
-                    self._is_local_process_running(X11VNC_DISPLAY_PATTERN)
+                    engine is not None
                     and self._is_local_port_listening(VNC_PORT)
                     and self._is_local_rfb_healthy()
                 )
@@ -680,6 +847,7 @@ class VNCManager:
                 return {
                     'running': x11vnc_running and websockify_running,
                     'vnc_count': int(x11vnc_running),
+                    'engine': engine,
                     'port_listening': websockify_running,
                     'host': host,
                     'url': novnc_url(host, autoconnect=False),

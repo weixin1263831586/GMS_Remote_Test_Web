@@ -55,13 +55,15 @@ function scheduleDailyBriefAutoRefresh(data) {
     );
   });
   if ((!batchRunning && !agentIssueRunning) || dailyBriefManualPoll) {
-    clearTimeout(dailyBriefAutoPollTimer);
+    dailyBriefAutoPollTimer?.();
     dailyBriefAutoPollTimer = null;
     return;
   }
   if (dailyBriefAutoPollTimer) return;
   if (window.GmsEmbeddedWorkspace?.isVisible?.() === false) return;
-  dailyBriefAutoPollTimer = setTimeout(async function() {
+  const viewScope = window.GmsEmbeddedWorkspace?.viewScope?.('daily-brief');
+  const scope = viewScope && !viewScope.disposed ? viewScope : window.GmsResources.document;
+  dailyBriefAutoPollTimer = scope.timeout(async function() {
     dailyBriefAutoPollTimer = null;
     if (currentTab !== 'daily-brief'
         || window.GmsEmbeddedWorkspace?.isVisible?.() === false) return;
@@ -156,7 +158,7 @@ function renderDailyBriefInner(data) {
   }
   if (!data || !data.run) {
     if (controls) controls.innerHTML = '<span class="muted">暂无每日晨报</span>'
-      + '<button class="ka-btn" data-click="startDailyBriefRun">▶ 生成每日晨报</button>';
+      + '<button class="ka-btn" data-click="startDailyBriefRun" data-busy-size="long">▶ 生成每日晨报</button>';
     return '';
   }
   var run = data.run || {};
@@ -179,16 +181,16 @@ function renderDailyBriefInner(data) {
   }
   var actionBtn;
   if (dailyBriefRunStarting) {
-    actionBtn = '<span class="daily-brief-action"><button class="ka-btn" disabled>⏳ 启动中…</button></span>';
+    actionBtn = '<span class="daily-brief-action ui-toolbar-actions"><button class="ka-btn" disabled data-busy-size="long">⏳ 启动中…</button></span>';
   } else if (inflight) {
     var liveLabel = ({ pending: '排队中…', snapshotting: '生成快照中…', analyzing: '分析中…' })[run.status] || '处理中…';
-    actionBtn = '<span class="daily-brief-action"><button class="ka-btn" disabled>⏳ ' + esc(liveLabel) + '</button>'
+    actionBtn = '<span class="daily-brief-action ui-toolbar-actions"><button class="ka-btn" disabled data-busy-size="long">⏳ ' + esc(liveLabel) + '</button>'
       + (stopping
-        ? '<button class="ka-btn" disabled>⏳ 停止中…</button>'
-        : '<button class="ka-btn" data-click="stopDailyBriefRun">■ 停止分析</button>')
+        ? '<button class="ka-btn" disabled data-busy-size="long">⏳ 停止中…</button>'
+        : '<button class="ka-btn" data-click="stopDailyBriefRun" data-busy-size="long">■ 停止分析</button>')
       + '</span>';
   } else if (run.status === 'completed' || run.status === 'partial' || run.status === 'failed' || run.status === 'cancelled') {
-    actionBtn = '<span class="daily-brief-action"><button class="ka-btn" data-click="startDailyBriefRun">'
+    actionBtn = '<span class="daily-brief-action ui-toolbar-actions"><button class="ka-btn" data-click="startDailyBriefRun" data-busy-size="long">'
       + (run.status === 'failed' || run.status === 'cancelled' ? '重试全部分析' : '重新分析全部') + '</button></span>';
   } else {
     actionBtn = '';
@@ -206,12 +208,12 @@ function renderDailyBriefInner(data) {
     + '</div></div>';
   if (run.status === 'failed' && run.error) {
     head += '<div class="daily-brief-warning daily-brief-error"><span>❌ ' + esc(run.error) + '</span>'
-      + (profileRequiredError ? '<button class="ka-btn" data-click="showSettingsModal">立即设置</button>' : '')
+      + (profileRequiredError ? '<button class="ka-btn" data-click="showSettingsModal" data-busy-size="plain">立即设置</button>' : '')
       + '</div>';
   }
   if (profileMissing && !profileRequiredError) {
     head += '<div class="daily-brief-warning"><span>⚠️ 每日晨报必须先绑定取证 Agent Profile，才能完成 Redmine 只读取证与分析。</span>'
-      + '<button class="ka-btn" data-click="showSettingsModal">立即设置</button></div>';
+      + '<button class="ka-btn" data-click="showSettingsModal" data-busy-size="plain">立即设置</button></div>';
   }
   if (!issues.length) return head;
   var issueStateHtml = function (issue) {
@@ -290,21 +292,21 @@ function renderDailyBriefInner(data) {
             : (stopping && issueRunning
               ? '<span class="daily-brief-state">⏳ 停止中…</span>'
               : issueStateHtml(issue)))
-      + '<div class="daily-brief-row-actions"><button type="button" class="ka-btn" data-click="showDailyBriefIssue" data-a0="' + esc(issue.issue_id) + '" data-prevent data-stop>查看分析</button>'
-      + '<button class="ka-btn" data-click="openRedmineIssue" data-a0="' + esc(issue.issue_id) + '">打开 Redmine</button>'
-      + '<button class="ka-btn" data-click="showDailyBriefIssueStatistics" data-a0="' + esc(issue.issue_id) + '">AI 统计</button>'
+      + '<div class="daily-brief-row-actions ui-table-actions"><button type="button" class="ka-btn ui-control ui-control--dense" data-click="showDailyBriefIssue" data-a0="' + esc(issue.issue_id) + '" data-prevent data-stop data-busy-size="plain">查看分析</button>'
+      + '<button class="ka-btn ui-control ui-control--dense" data-click="openRedmineIssue" data-a0="' + esc(issue.issue_id) + '" data-busy-size="long">打开 Redmine</button>'
+      + '<button class="ka-btn ui-control ui-control--dense" data-click="showDailyBriefIssueStatistics" data-a0="' + esc(issue.issue_id) + '" data-busy-size="plain">AI 统计</button>'
       + (overlayRunning
         ? // 联动的单号分析 run：停止必须指向该独立 run，而不是晨报 run。
-          '<button class="ka-btn" data-daily-brief-overlay-stop="' + esc(overlayRun.run_id) + '"'
+          '<button class="ka-btn ui-control ui-control--dense" data-busy-size="plain" data-daily-brief-overlay-stop="' + esc(overlayRun.run_id) + '"'
           + (overlayStopping ? ' disabled' : '') + '>' + (overlayStopping ? '⏳ 停止中…' : '停止分析') + '</button>'
         : issueRunning
-          ? '<button class="ka-btn" data-click="stopDailyBriefRun"' + (stopping ? ' disabled' : '') + '>' + (stopping ? '⏳ 停止中…' : '停止分析') + '</button>'
-          : '<select class="single-issue-reanalysis-mode" data-daily-brief-reanalysis-mode'
+          ? '<button class="ka-btn ui-control ui-control--dense" data-busy-size="plain" data-click="stopDailyBriefRun"' + (stopping ? ' disabled' : '') + '>' + (stopping ? '⏳ 停止中…' : '停止分析') + '</button>'
+          : '<select class="single-issue-reanalysis-mode ui-control ui-control--dense" data-daily-brief-reanalysis-mode'
             + ' aria-label="#' + esc(issue.issue_id) + ' 重新分析方式"'
             + (inflight ? ' disabled title="晨报批次仍在执行，等待结束后再重分析此项"' : '') + '>'
             + '<option value="incremental">增量</option><option value="full">全量</option></select>'
-            + '<button class="ka-btn" data-daily-brief-reanalyze="' + esc(issue.issue_id) + '"'
-            + (inflight ? ' disabled title="晨报批次仍在执行，等待结束后再重分析此项"' : '') + '>重新分析</button>')
+            + '<button class="ka-btn ui-control ui-control--dense" data-daily-brief-reanalyze="' + esc(issue.issue_id) + '"'
+            + (inflight ? ' disabled title="晨报批次仍在执行，等待结束后再重分析此项"' : '') + ' data-busy-size="plain">重新分析</button>')
       + '</div>'
       + '</div>';
   }).join('');
@@ -369,7 +371,7 @@ function showDailyBriefIssueStatistics(issueId) {
     + '<div class="modal-header tech-dialog-header">' + window.DialogFrameMarkup.headerRule + '<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">AI 统计 · #' + esc(issueId) + '</span></div>'
     + '<button type="button" class="modal-close" aria-label="关闭" data-click="removeDynamicModal" data-a0="' + modalId + '">&times;</button></div>'
     + '<div class="modal-body daily-brief-modal-body">' + body + '</div>'
-    + '<div class="modal-buttons daily-brief-modal-footer"><button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '">关闭</button></div></div>';
+    + '<div class="modal-buttons daily-brief-modal-footer"><button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '" data-busy-size="short">关闭</button></div></div>';
   window.EmbeddedModalController.registerDynamic(modal, {group: 'redmine-ai-statistics'});
 }
 
@@ -391,8 +393,8 @@ function showDailyBriefIssueFallback(issueId) {
     + '<div class="modal-header tech-dialog-header">' + window.DialogFrameMarkup.headerRule + '<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">每日晨报 · #' + esc(issueId) + '</span></div>'
     + '<button type="button" class="modal-close" aria-label="关闭" data-click="removeDynamicModal" data-a0="' + modalId + '">&times;</button></div>'
     + '<div class="modal-body daily-brief-modal-body"><div class="muted">该历史分析结果包含旧格式字段，暂无法完整呈现。重新分析此项后会生成兼容的完整结果。</div></div>'
-    + '<div class="modal-buttons daily-brief-modal-footer"><button data-daily-brief-reanalyze="' + esc(issueId) + '">深度分析此项</button>'
-    + '<button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '">关闭</button></div></div>';
+    + '<div class="modal-buttons daily-brief-modal-footer"><button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '" data-busy-size="short">关闭</button>'
+    + '<button class="primary" data-busy-size="long" data-daily-brief-reanalyze="' + esc(issueId) + '">深度分析</button></div></div>';
   showDailyBriefAnalysisModal(modal);
 }
 
@@ -464,7 +466,7 @@ async function reanalyzeDailyBriefIssue(issueId, button) {
   }
 }
 
-document.addEventListener('click', function (event) {
+window.GmsResources.listen(document, 'click', function (event) {
   // 晨报行联动的是「单号分析」独立 run，行级停止精确指向该 run。
   var overlayStop = event.target.closest('[data-daily-brief-overlay-stop]');
   if (overlayStop) {

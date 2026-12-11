@@ -51,7 +51,7 @@ class WorkerAdbProxyTests(unittest.TestCase):
                 ),
                 patch.object(adb_proxy.subprocess, "run"),
                 patch.object(
-                    adb_proxy.subprocess, "Popen", side_effect=fake_popen
+                    adb_proxy, "open_process_group", side_effect=fake_popen
                 ) as popen,
                 patch.object(adb_proxy, "_write_pid"),
                 # The early-exit/bind-error observer polls in real time;

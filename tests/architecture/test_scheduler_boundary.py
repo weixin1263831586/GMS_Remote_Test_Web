@@ -60,6 +60,8 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("features/firmware/usbip_transport.py", "wait_for_single_rockusb_loader"): (CONDITION, "waits for exactly one rockusb loader", "features/firmware/tests"),
     ("features/firmware/usbip_transport.py", "wait_for_rockusb_loader_exit"): (CONDITION, "waits for the loader device to leave", "features/firmware/tests"),
     ("features/firmware/usbip_transport.py", "wait_for_adb_devices"): (CONDITION, "waits for adb devices to reappear", "features/firmware/tests"),
+    ("features/kkagent/http_client.py", "post_chat"): (OPERATION_POLL, "watches one provider POST in flight so a stop can close the session early", "features/kkagent/tests"),
+    ("features/kkagent/session.py", "_poll_stop"): (HEARTBEAT, "watches one headless invocation for its stop signal", "features/kkagent/tests"),
     ("features/redmine/analysis/kkagent/analyzer.py", "_run_configured_stream"): (PUMP, "reads stdout/stderr of one analyzer process until EOF or deadline", "features/redmine/tests"),
     ("features/redmine/analysis/kkagent/evidence_preflight.py", "_wait_cancel_flag"): (HEARTBEAT, "watches one preflight process for cancellation", "features/redmine/tests"),
     ("features/redmine/daily_brief/cancellation.py", "analyze_with_persisted_cancel"): (HEARTBEAT, "watches one analysis for a persisted cancel flag", "features/redmine/tests"),

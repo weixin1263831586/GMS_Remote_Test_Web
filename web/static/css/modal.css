@@ -18,7 +18,7 @@
     z-index: var(--modal-z-index, 10000);
     padding: clamp(8px, 2.5vw, 20px);
     box-sizing: border-box;
-    background: rgba(0, 0, 0, 0.72);
+    background: var(--ui-modal-backdrop);
     overflow: hidden;
     overscroll-behavior: contain;
 }
@@ -55,7 +55,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+    box-shadow: var(--ui-modal-shadow);
 }
 
 .modal-content.modal-xs {
@@ -159,7 +159,9 @@
     align-items: center;
     gap: 12px;
     min-width: 0;
-    padding: 14px 20px;
+    box-sizing: border-box;
+    min-height: var(--ui-modal-header-height);
+    padding: calc((var(--ui-modal-header-height) - var(--ui-modal-close-size)) / 2) var(--ui-spacing-lg);
     border-bottom: 1px solid var(--border-color);
     flex-shrink: 0;
     position: relative;
@@ -184,9 +186,10 @@
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
-    width: 32px;
-    min-width: 32px;
-    min-height: 32px;
+    width: var(--ui-modal-close-size);
+    min-width: var(--ui-modal-close-size);
+    height: var(--ui-modal-close-size);
+    min-height: var(--ui-modal-close-size);
     border-radius: 6px;
 
 
@@ -207,7 +210,7 @@
 }
 
 .modal-body {
-    padding: 20px;
+    padding: var(--ui-spacing-lg) var(--ui-spacing-lg) var(--ui-spacing-md);
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
@@ -238,32 +241,90 @@
 
 .modal-body > *,
 .modal-header > *,
-.modal-buttons > *,
-.modal-footer > *,
-.modal-actions > * {
+.modal-buttons > :not(button),
+.modal-footer > :not(button),
+.modal-actions > :not(button),
+.tech-dialog-footer > :not(button),
+.agent-access-form-actions > :not(button) {
     min-width: 0;
     max-width: 100%;
 }
 
 .modal-buttons,
 .modal-footer,
-.modal-actions {
+.modal-actions,
+.tech-dialog-footer,
+.agent-access-form-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--ui-spacing-sm, 8px);
+    gap: var(--ui-spacing-sm);
     justify-content: flex-end;
     flex-shrink: 0;
-    margin-top: 16px;
+    margin-top: var(--ui-spacing-lg);
+}
+
+/* Hidden actions must not participate in any footer layout. */
+:is(.modal-buttons,.modal-footer,.modal-actions,.tech-dialog-footer,.agent-access-form-actions)[hidden],
+:is(.modal-buttons,.modal-footer,.modal-actions,.tech-dialog-footer,.agent-access-form-actions) > [hidden] {
+    display: none !important;
+}
+
+/* Nested action groups wrap within the same shared footer, not outside it. */
+:is(.modal-buttons,.modal-footer,.modal-actions,.tech-dialog-footer,.agent-access-form-actions) > :has(> button) {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .modal-content > .modal-buttons,
 .modal-content > .modal-footer,
-.modal-content > .modal-actions {
+.modal-content > .modal-actions,
+.modal-content > .tech-dialog-footer,
+.modal-content > .agent-access-form-actions {
+    position: relative;
     margin-top: 0;
-    padding: 12px 20px 16px;
+    min-height: var(--ui-modal-actions-min-height);
+    /* Keep the controls clear of the frame and its cut corners. */
+    padding: var(--ui-spacing-md) max(var(--ui-spacing-lg), calc(var(--tech-corner-cut, 0px) + var(--ui-spacing-xs)));
     border-top: 1px solid var(--border-color);
     background: var(--light-bg);
+}
+
+/* Footer decoration participates in the same layout as actions. The visual
+   skin only paints its trace; it must not decide where controls wrap. */
+.tech-dialog .tech-footer-decoration {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 38%;
+    margin-inline-end: auto;
+    align-self: flex-end;
+    height: 11px;
+}
+@media (max-width: 700px) {
+    .tech-dialog .tech-footer-decoration {
+        order: 1;
+        flex: 0 0 100%;
+        max-width: 100%;
+        margin-inline-end: 0;
+    }
+}
+
+/* Shared dialog result surface: state colours and semantic content remain local. */
+.modal-result-card {
+    min-width: 0;
+    padding: var(--ui-spacing-sm);
+    border-radius: var(--ui-radius-card);
+    overflow-wrap: anywhere;
+}
+.modal-result-card > :is(h4,p,ul) { margin-block: 0 var(--ui-spacing-xs); }
+.modal-result-card > :last-child { margin-bottom: 0; }
+@media (max-width: 800px) {
+    .modal-body { padding: var(--ui-spacing-md); }
+    .modal-content > :is(.modal-buttons,.modal-footer,.modal-actions,.tech-dialog-footer,.agent-access-form-actions) {
+        /* Framed dialogs retain the corner clearance even on narrow screens. */
+        padding-inline: max(var(--ui-spacing-md), calc(var(--tech-corner-cut, 0px) + var(--ui-spacing-xs)));
+    }
 }
 
 html.modal-open,
@@ -271,7 +332,14 @@ body.modal-open {
     overflow: hidden;
 }
 
+@media (max-width: 768px) {
+    .modal-form-row:not(.tech-field-card):not(.tech-tailscale-row) { flex-wrap: wrap; }
+    .modal-form-row:not(.tech-field-card):not(.tech-tailscale-row) > label { min-width: 100%; }
+}
+
 @media (max-width: 700px) {
+    .modal,
+    .modal-backdrop { padding: 8px; }
     .modal-content:not(.modal-fill) {
         --modal-viewport-width: calc(100vw - 16px);
     }
@@ -288,12 +356,13 @@ body.modal-open {
 @media (max-height: 560px) {
     .modal,
     .modal-backdrop {
-        align-items: stretch;
+        padding: 8px;
     }
 
     .modal-content:not(.modal-fill) {
         max-height: calc(100dvh - 16px);
     }
+    .modal-body { padding-block: var(--ui-spacing-md); }
 }
 
 /* Workspace and content state recipes. Outer dimensions remain owned by size tiers. */
@@ -302,6 +371,12 @@ body.modal-open {
     flex-direction: column;
     gap: var(--ui-spacing-sm);
     overflow: hidden;
+}
+/* Data workspaces put their toolbar directly against the header and table.
+   Form and document workareas retain the regular body spacing. */
+.modal-body.modal-workarea--compact {
+    padding-block-start: 0;
+    gap: 0;
 }
 .modal-scroll-panel {
     flex: 1 1 auto;
@@ -355,37 +430,17 @@ body.modal-open {
     align-items: center;
     gap: var(--ui-spacing-sm);
     width: 100%;
-    height: calc(var(--ui-control-height-dense) + 14px);
+    min-height: calc(var(--ui-control-height-dense) + 14px);
     padding: 6px;
-    background: var(--bg-color, var(--light-bg));
+    background: var(--light-bg);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
-    box-shadow: 0 8px 24px rgba(0,0,0,0.32);
+    box-shadow: var(--shadow-md);
 }
 
-.modal-minimized-chip > button {
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-    height: var(--ui-control-height-dense);
-    min-height: var(--ui-control-height-dense);
-    padding: 0 var(--ui-button-inset-compact);
-    white-space: nowrap;
-}
-.modal-minimized-chip > .btn-primary {
-    width: 100px;
-    min-width: 100px;
-    padding-inline: var(--ui-spacing-xs);
-    gap: var(--ui-spacing-xs);
-}
+.modal-minimized-chip > button { flex: 0 0 auto; }
 .modal-minimized-chip > .btn-primary > .ui-icon {
     margin: 0;
-}
-.modal-minimized-chip > .btn-xxs {
-    width: var(--ui-action-width-short);
-    min-width: var(--ui-action-width-short);
 }
 .modal-minimized-title {
     flex: 1 1 0;
@@ -424,15 +479,8 @@ body.modal-open {
     min-width: 0;
     max-width: 100%;
     background: var(--darker-bg);
-    border: 1px solid var(--border-color);
-    border-radius: var(--ui-radius-control);
     color: var(--text-primary);
 
-}
-
-.modal-form-row input:focus {
-    outline: none;
-    border-color: var(--primary-color);
 }
 
 .modal-form-row input.readonly {
@@ -441,13 +489,9 @@ body.modal-open {
     cursor: not-allowed;
 }
 
-.modal-buttons button:not([data-busy-size]) {
-    min-width: var(--ui-action-width-plain);
-}
-
 .modal-info-text {
     padding: 10px;
-    background: rgba(255, 152, 0, 0.1);
+    background: color-mix(in srgb, var(--warning-color) var(--ui-status-bg-percent), transparent);
     border-left: 3px solid var(--warning-color);
     border-radius: 4px;
     color: var(--warning-color);
@@ -459,7 +503,7 @@ body.modal-open {
 /* 中性说明文案：与 .modal-info-text(警告)区分，用于帮助/上下文提示 */
 .modal-hint-text {
     padding: 8px 10px;
-    background: rgba(127, 127, 127, 0.08);
+    background: color-mix(in srgb, var(--text-secondary) var(--ui-status-bg-percent), transparent);
     border-left: 3px solid var(--border-light);
     border-radius: 4px;
     color: var(--text-secondary);

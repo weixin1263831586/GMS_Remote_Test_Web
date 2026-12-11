@@ -15,7 +15,7 @@ const APK_ANALYSIS_TAB_STORAGE_KEY = 'gms_apk_analysis_tab';
 const APK_ANALYSIS_TABS = new Set(['manifest', 'permissions', 'source']);
 
 function storedApkAnalysisTab() {
-    const saved = window.gmsReadPrivateStorage(APK_ANALYSIS_TAB_STORAGE_KEY, true);
+    const saved = window.GmsPageRefresh.tabs.read(APK_ANALYSIS_TAB_STORAGE_KEY, 'manifest');
     return APK_ANALYSIS_TABS.has(saved) ? saved : 'manifest';
 }
 
@@ -49,26 +49,28 @@ function initApkAnalysisPage() {
     if (!uploadZone || !fileInput) return;
 
     setApkUploadEmpty(!window.apkCurrentTaskId);
-    initApkSourceResizer();
     switchApkTab(storedApkAnalysisTab(), {persist: false});
     const history = loadApkTaskHistory(false);
 
     if (uploadZone.dataset.initialized === 'true') return history;
     uploadZone.dataset.initialized = 'true';
-    const tabBar = document.querySelector('#page-apk-analysis [role="tablist"]');
-    tabBar?.addEventListener('keydown', (event) => {
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-        const tabs = [...tabBar.querySelectorAll('[data-apk-tab]')];
-        const current = tabs.indexOf(document.activeElement);
-        if (current < 0) return;
-        const next = event.key === 'Home' ? 0
-            : event.key === 'End' ? tabs.length - 1
-            : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-        event.preventDefault();
-        switchApkTab(tabs[next].dataset.apkTab);
-        tabs[next].focus({preventScroll: true});
+    const taskHistory = $('apk-task-history');
+    const retryHistory = () => {
+        if (taskHistory.dataset.historyFailed === 'true') void loadApkTaskHistory(true);
+    };
+    taskHistory?.addEventListener('focus', retryHistory);
+    taskHistory?.addEventListener('pointerdown', retryHistory);
+    taskHistory?.addEventListener('keydown', event => {
+        if (['Enter', ' ', 'ArrowDown', 'ArrowUp', 'F4'].includes(event.key)) retryHistory();
     });
-
+    const tabBar = document.querySelector('#page-apk-analysis .workspace-tabs--content');
+    window.GmsWorkspaceTabs.bind(tabBar, tab => switchApkTab(tab.dataset.apkTab));
+    const fileTabs = $('apk-file-tabs');
+    window.GmsWorkspaceTabs.bind(fileTabs, tab => {
+        const path = tab.dataset.apkFilePath;
+        activateApkFileTab(path);
+        return Array.from(fileTabs.children).find(item => item.dataset.apkFilePath === path);
+    });
     // 绑定拖拽事件
     uploadZone.addEventListener('dragover', (e) => {
         e.preventDefault();
@@ -103,19 +105,19 @@ const APK_TASK_STATUS_LABELS = {
 
 async function loadApkTaskHistory(force = false) {
     const select = $('apk-task-history');
-    const refresh = $('apk-task-history-refresh');
     if (!select) return [];
     if (window.apkTaskHistoryPromise) return window.apkTaskHistoryPromise;
 
     const previous = window.apkCurrentTaskId || select.value;
     select.setAttribute('aria-busy', 'true');
-    setActionButtonBusy(refresh, true, '刷新中');
     window.apkTaskHistoryPromise = (async () => {
         try {
             const result = await apiCall('/api/apk/tasks');
             if (!result.success) throw new Error(result.error || '任务列表读取失败');
             const tasks = Array.isArray(result.data?.tasks) ? result.data.tasks : [];
             window.apkTaskHistory = tasks;
+            delete select.dataset.historyFailed;
+            select.removeAttribute('title');
             select.replaceChildren();
             select.add(new Option(tasks.length ? '选择最近任务…' : '暂无历史任务', ''));
             tasks.forEach(task => {
@@ -135,12 +137,17 @@ async function loadApkTaskHistory(force = false) {
             }
             return tasks;
         } catch (error) {
-            select.replaceChildren(new Option('任务列表读取失败', ''));
+            select.dataset.historyFailed = 'true';
+            select.title = '任务列表读取失败，重新打开下拉框可重试';
+            // Preserve the last successful task list and selected task on a
+            // transient failure; an empty history offers an explicit retry hint.
+            if (!window.apkTaskHistory.length) {
+                select.replaceChildren(new Option('读取失败，点击重试', ''));
+            }
             if (force) showToast(`APK任务刷新失败: ${error.message}`, 'error');
             return [];
         } finally {
             select.setAttribute('aria-busy', 'false');
-            setActionButtonBusy(refresh, false);
             window.apkTaskHistoryPromise = null;
         }
     })();
@@ -195,42 +202,6 @@ async function restoreApkTask(taskId, options = {}) {
     }
 }
 
-function initApkSourceResizer() {
-    const layout = $('apk-tab-source')?.querySelector('.apk-source-layout');
-    const resizer = $('apk-source-resizer');
-    if (!layout || !resizer || resizer.dataset.initialized === 'true') return;
-
-    resizer.dataset.initialized = 'true';
-    const savedWidth = Number(localStorage.getItem('apk_source_tree_width') || 0);
-    if (savedWidth) {
-        layout.style.setProperty('--apk-source-tree-width', `${Math.min(620, Math.max(180, savedWidth))}px`);
-    }
-
-    let dragging = false;
-    const stopDrag = () => {
-        if (!dragging) return;
-        dragging = false;
-        document.body.classList.remove('apk-resizing');
-    };
-
-    resizer.addEventListener('mousedown', (event) => {
-        if (window.matchMedia('(max-width: 980px)').matches) return;
-        event.preventDefault();
-        dragging = true;
-        document.body.classList.add('apk-resizing');
-    });
-
-    document.addEventListener('mousemove', (event) => {
-        if (!dragging) return;
-        const rect = layout.getBoundingClientRect();
-        const width = Math.min(620, Math.max(180, event.clientX - rect.left));
-        layout.style.setProperty('--apk-source-tree-width', `${width}px`);
-        localStorage.setItem('apk_source_tree_width', String(Math.round(width)));
-    });
-    document.addEventListener('mouseup', stopDrag);
-    document.addEventListener('mouseleave', stopDrag);
-}
-
 // APK/JAR 文件扩展名常量
 const SUPPORTED_APK_EXTENSIONS = ['.apk', '.jar'];
 
@@ -250,7 +221,10 @@ async function handleApkFile(file) {
 
     const uploadProgress = $('apk-upload-progress');
     const uploadProgressFill = $('apk-progress-fill');
-    if (uploadProgress) uploadProgress.style.opacity = '1';
+    if (uploadProgress) {
+        uploadProgress.style.opacity = '1';
+        uploadProgress.setAttribute('aria-hidden', 'false');
+    }
     if (uploadProgressFill) uploadProgressFill.style.width = '0%';
 
     try {
@@ -289,7 +263,10 @@ async function handleApkFile(file) {
         showToast(`上传失败: ${e.message}`, 'error');
     } finally {
         setTimeout(() => {
-            if (uploadProgress) uploadProgress.style.opacity = '0';
+            if (uploadProgress) {
+                uploadProgress.style.opacity = '0';
+                uploadProgress.setAttribute('aria-hidden', 'true');
+            }
             if (uploadProgressFill) uploadProgressFill.style.width = '0%';
         }, 500);
     }
@@ -406,7 +383,7 @@ async function pollApkStatus(pollSignal) {
                     'warning'
                 );
             }
-            $('apk-analysis-result').style.display = 'block';
+            $('apk-analysis-result').style.display = 'flex';
             void loadApkTaskHistory(true);
 
             loadApkManifest();
@@ -479,7 +456,7 @@ async function loadApkManifest() {
         if (stale()) return false;
 
         if (!data.success) {
-            $('apk-manifest-info').innerHTML = `<div style="color: var(--danger-color);">加载失败: ${escapeHtml(data.error)}</div>`;
+            $('apk-manifest-info').innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(data.error)}</div>`;
             return false;
         }
 
@@ -504,20 +481,17 @@ async function loadApkManifest() {
             fields.push({ label: '启动 Activity', value: manifest.launchActivity, icon: '🚀' });
         }
 
-        $('apk-manifest-info').innerHTML = `<div class="apk-manifest-row">
-            <div class="apk-manifest-label">📦 包名</div>
-            <div class="apk-manifest-value">${escapeHtml(manifest.package || '-')}</div>
-            <div class="apk-manifest-label">🏷️ 版本</div>
-            <div class="apk-manifest-value">${escapeHtml(version)}</div>
-            <div class="apk-manifest-label">📱 SDK</div>
-            <div class="apk-manifest-value">${escapeHtml(sdk)}</div>
-        </div>`;
+        $('apk-manifest-info').innerHTML = '<div class="ui-panel-frame ui-workspace-toolbar">' +
+            '<div class="ui-detail-strip ui-detail-strip--fill" role="region" aria-label="Manifest 信息" tabindex="0">' + fields.map(field =>
+            '<div class="ui-detail-pair ui-detail-pair--compact"><span class="apk-manifest-label ui-meta">' + field.icon + ' ' + escapeHtml(field.label) +
+            '</span><span class="apk-manifest-value ui-name">' + escapeHtml(field.value) + '</span></div>'
+        ).join('') + '</div></div>';
 
         $('apk-raw-xml').textContent = rawXml;
         return true;
     } catch (e) {
         if (stale() || isApiRequestCancelled(e, signal)) return false;
-        $('apk-manifest-info').innerHTML = `<div style="color: var(--danger-color);">加载失败: ${escapeHtml(e.message)}</div>`;
+        $('apk-manifest-info').innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(e.message)}</div>`;
         return false;
     } finally {
         apkReads.finish(key, signal);
@@ -549,12 +523,12 @@ async function loadApkPermissions() {
         }
 
         $('apk-permissions-list').innerHTML = permissions.map((p, i) =>
-            `<div class="apk-permission-item">
-                <div class="apk-perm-left">
-                    <span class="apk-perm-index">${i + 1}.</span>
-                    <span class="apk-perm-name">${escapeHtml(p.name)}</span>
+            `<div class="apk-permission-item ui-detail-row">
+                <div class="apk-perm-left ui-detail-row-main">
+                    <span class="apk-perm-index ui-meta">${i + 1}.</span>
+                    <span class="apk-perm-name ui-name">${escapeHtml(p.name)}</span>
                 </div>
-                <span class="apk-perm-short">${escapeHtml(p.short_name)}</span>
+                <span class="apk-perm-short ui-meta">${escapeHtml(p.short_name)}</span>
             </div>`
         ).join('');
         return true;
@@ -594,7 +568,7 @@ async function loadApkSourceTree(path = '') {
             $('apk-source-tree').innerHTML = '';
             renderApkSourceItems(items, $('apk-source-tree'), '');
         } else {
-            const container = document.querySelector(`[data-apk-path="${path}"]`);
+            const container = document.querySelector(`[data-apk-path="${CSS.escape(path)}"]`);
             if (container) {
                 const childContainer = container.nextElementSibling;
                 if (childContainer && childContainer.classList.contains('apk-tree-children')) {
@@ -618,22 +592,39 @@ function renderApkSourceItems(items, container, parentPath) {
     items.forEach(item => {
         const itemDiv = document.createElement('div');
 
-        const itemHeader = document.createElement('div');
-        itemHeader.className = `apk-tree-item ${item.type}`;
+        const itemHeader = document.createElement('button');
+        itemHeader.type = 'button';
+        itemHeader.className = `apk-tree-item ui-sidebar-entry ui-tree-entry ${item.type}`;
+        if (item.type === 'dir') itemHeader.setAttribute('aria-expanded', 'false');
+        itemHeader.title = item.name;
         itemHeader.classList.toggle('selected', item.type === 'file' && item.path === window.apkActiveFilePath);
+        itemHeader.classList.toggle('is-selected', item.type === 'file' && item.path === window.apkActiveFilePath);
         itemHeader.setAttribute('data-apk-path', item.path);
 
+        const marker = document.createElement('span');
+        marker.className = 'ui-tree-marker';
+        marker.setAttribute('aria-hidden', 'true');
+        itemHeader.appendChild(marker);
+        const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        icon.setAttribute('class', 'ui-icon');
+        icon.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('href', '/static/icons/ui.svg#' + (item.type === 'dir' ? 'folder' : 'book'));
+        icon.appendChild(use);
+        itemHeader.appendChild(icon);
         const nameSpan = document.createElement('span');
+        nameSpan.className = 'ui-sidebar-label';
         nameSpan.textContent = item.name;
         itemHeader.appendChild(nameSpan);
 
         if (item.type === 'dir') {
             const childContainer = document.createElement('div');
-            childContainer.className = 'apk-tree-children';
+            childContainer.className = 'apk-tree-children ui-tree-children';
 
             itemHeader.addEventListener('click', async () => {
                 if (childContainer.classList.contains('expanded')) {
                     childContainer.classList.remove('expanded');
+                    itemHeader.setAttribute('aria-expanded', 'false');
                     return;
                 }
 
@@ -642,6 +633,7 @@ function renderApkSourceItems(items, container, parentPath) {
                 }
 
                 childContainer.classList.add('expanded');
+                itemHeader.setAttribute('aria-expanded', 'true');
             });
 
             itemDiv.appendChild(itemHeader);
@@ -670,25 +662,27 @@ function renderApkFileTabs() {
     window.apkOpenFiles.forEach((file, path) => {
         const tab = document.createElement('button');
         tab.type = 'button';
-        tab.className = `apk-file-tab${path === window.apkActiveFilePath ? ' active' : ''}`;
+        tab.className = `apk-file-tab workspace-tab${path === window.apkActiveFilePath ? ' active' : ''}`;
         tab.title = path;
+        tab.dataset.apkFilePath = path;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-controls', 'apk-file-content');
+        tab.setAttribute('aria-selected', String(path === window.apkActiveFilePath));
+        tab.tabIndex = path === window.apkActiveFilePath ? 0 : -1;
 
-        const label = document.createElement('span');
-        label.className = 'apk-file-tab-label';
-        label.textContent = getApkFileLabel(path);
-        tab.appendChild(label);
-
-        const closeBtn = document.createElement('span');
-        closeBtn.className = 'apk-file-tab-close';
-        closeBtn.textContent = '×';
-        closeBtn.title = '关闭文件';
-        closeBtn.addEventListener('click', (event) => {
-            event.stopPropagation();
-            closeApkFileTab(path);
+        window.GmsWorkspaceTabs.appendClosable(tab, {
+            label: getApkFileLabel(path),
+            title: '关闭文件',
+            onClose: () => {
+                closeApkFileTab(path);
+                return tabsEl.querySelector('[aria-selected="true"]') || $('apk-source-tree').querySelector('button');
+            },
         });
-        tab.appendChild(closeBtn);
 
-        tab.addEventListener('click', () => activateApkFileTab(path));
+        tab.addEventListener('click', () => {
+            activateApkFileTab(path);
+            Array.from(tabsEl.children).find(item => item.dataset.apkFilePath === path)?.focus({preventScroll: true});
+        });
         tabsEl.appendChild(tab);
     });
 
@@ -697,6 +691,7 @@ function renderApkFileTabs() {
     if (placeholder) placeholder.hidden = window.apkOpenFiles.size > 0;
     document.querySelectorAll('#apk-source-tree .apk-tree-item.file').forEach(item => {
         item.classList.toggle('selected', item.dataset.apkPath === window.apkActiveFilePath);
+        item.classList.toggle('is-selected', item.dataset.apkPath === window.apkActiveFilePath);
     });
 }
 
@@ -793,8 +788,8 @@ function renderApkCodeContent(content, filePath) {
             html += escapeHtml(line.slice(lastIndex));
         }
 
-        return `<div class="apk-code-line" id="apk-code-line-${lineNo}" data-line="${lineNo}">
-            <span class="apk-code-line-no">${lineNo}</span><span class="apk-code-text">${html || ' '}</span>
+        return `<div class="apk-code-line ui-source-line" id="apk-code-line-${lineNo}" data-line="${lineNo}">
+            <span class="apk-code-line-no ui-source-line-number">${lineNo}</span><span class="apk-code-text ui-source-line-text">${html || ' '}</span>
         </div>`;
     }).join('');
 }
@@ -949,7 +944,7 @@ function switchApkTab(tabName, {persist = true} = {}) {
     const target = APK_ANALYSIS_TABS.has(tabName) ? tabName : 'manifest';
     window.GmsPageLifecycle?.activateView('apk-analysis', target);
     if (persist) {
-        window.gmsWritePrivateStorage(APK_ANALYSIS_TAB_STORAGE_KEY, target, true);
+        window.GmsPageRefresh.tabs.write(APK_ANALYSIS_TAB_STORAGE_KEY, target);
     }
     document.querySelectorAll('[data-apk-tab]').forEach(btn => {
         const active = btn.dataset.apkTab === target;
@@ -959,8 +954,8 @@ function switchApkTab(tabName, {persist = true} = {}) {
     });
 
     $('apk-tab-manifest').style.display = target === 'manifest' ? 'flex' : 'none';
-    $('apk-tab-permissions').style.display = target === 'permissions' ? 'block' : 'none';
-    $('apk-tab-source').style.display = target === 'source' ? 'block' : 'none';
+    $('apk-tab-permissions').style.display = target === 'permissions' ? 'flex' : 'none';
+    $('apk-tab-source').style.display = target === 'source' ? 'grid' : 'none';
 
     if (target === 'permissions' && !$('apk-permissions-list').dataset.loaded) {
         const panel = $('apk-permissions-list');
@@ -970,14 +965,11 @@ function switchApkTab(tabName, {persist = true} = {}) {
         });
     }
     if (target === 'source' && !$('apk-source-tree').dataset.loaded) {
-        initApkSourceResizer();
         const panel = $('apk-source-tree');
         const taskId = window.apkCurrentTaskId;
         loadApkSourceTree('').then(ok => {
             if (ok && taskId === window.apkCurrentTaskId) panel.dataset.loaded = 'true';
         });
-    } else if (target === 'source') {
-        initApkSourceResizer();
     }
 }
 
@@ -1003,6 +995,7 @@ function resetApkAnalysis() {
     $('apk-analysis-result').style.display = 'none';
     $('apk-file-input').value = '';
     $('apk-upload-progress').style.opacity = '0';
+    $('apk-upload-progress').setAttribute('aria-hidden', 'true');
     $('apk-progress-fill').style.width = '0%';
     $('apk-analysis-progress-container').style.display = 'none';
     $('apk-analysis-progress-bar').style.width = '0%';
@@ -1052,21 +1045,13 @@ async function filterApkFiles() {
     resultsEl.innerHTML = '';
     for (const file of matches) {
         const item = document.createElement('div');
-        item.className = 'apk-search-result-item';
+        item.className = 'apk-search-result-item ui-detail-row';
         item.onclick = () => jumpToApkFile(file.path);
         item.innerHTML = `<span class="apk-search-result-name">${escapeHtml(file.name)}</span><span class="apk-search-result-path">${escapeHtml(file.path)}</span>`;
         resultsEl.appendChild(item);
     }
     resultsEl.style.display = 'block';
 
-    const searchEl = $('apk-file-search');
-    if (searchEl) {
-        const rect = searchEl.getBoundingClientRect();
-        resultsEl.style.position = 'absolute';
-        resultsEl.style.top = (rect.bottom + window.scrollY) + 'px';
-        resultsEl.style.left = (rect.left + window.scrollX) + 'px';
-        resultsEl.style.width = rect.width + 'px';
-    }
 }
 
 const debounceFilterApkFiles = debounce(filterApkFiles, 300);
@@ -1108,11 +1093,12 @@ function expandApkTreeToPath(filePath) {
             : container?.querySelector('.apk-tree-children');
         if (childContainer?.classList.contains('apk-tree-children')) {
             childContainer.classList.add('expanded');
+            container?.setAttribute('aria-expanded', 'true');
         }
     }
 }
 
-document.addEventListener('click', (event) => {
+window.GmsResources.listen(document, 'click', (event) => {
     const resultsEl = $('apk-search-results');
     const searchEl = $('apk-file-search');
     if (resultsEl && searchEl && !resultsEl.contains(event.target) && event.target !== searchEl) {

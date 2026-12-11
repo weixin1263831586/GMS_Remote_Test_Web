@@ -16,6 +16,7 @@ from features.automation.executors import HttpAutomationExecutor
 from features.automation.profiles import save_profiles
 from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
+from features.automation.tests.run_seed import seed_run
 from tests.contract.snapshot_tools import read_page_bundle, read_shell_bundle
 
 
@@ -98,13 +99,30 @@ class AutomationApiTests(unittest.TestCase):
                 },
             }
 
-            run = service.create_run(request)
+            run = service.create_run(request, created_by='id-alice', actor_id='id-alice')
 
             self.assertEqual(
                 request['test_plan']['build']['server_password'],
                 'session-secret',
             )
             self.assertNotIn('session-secret', run['test_plan_json'])
+
+    def test_create_requires_authenticated_owner_not_display_metadata(self):
+        with TemporaryDirectory() as tmp:
+            service = build_service(tmp)
+            body = {
+                'owner': 'gerrit-display-name',
+                'artifact_path': '/tmp/update.img',
+                'test_plan': {'test_type': 'CTS'},
+            }
+            with self.assertRaisesRegex(ValueError, 'owner id is required'):
+                service.create_run(body)
+            principal = self.request_for('alice', role='device_operator').state.current_user
+            with self.assertRaisesRegex(ValueError, 'does not match authenticated owner'):
+                service.create_run(body, created_by='id-bob', principal=principal)
+            run = service.create_run(body, principal=principal)
+            self.assertEqual((run['created_by'], run['actor_id']), ('id-alice', 'id-alice'))
+            self.assertEqual(run['owner'], 'gerrit-display-name')
 
     def test_create_rejects_run_without_build_or_firmware(self):
         with TemporaryDirectory() as tmp:
@@ -127,8 +145,8 @@ class AutomationApiTests(unittest.TestCase):
                 'devices': ['ABC123'],
                 'test_plan': {'test_type': 'CTS'},
                 'build_server_password': 'session-secret',
-            })
-            service.store.update_run(
+            }, created_by='id-alice', actor_id='id-alice')
+            seed_run(service.store,
                 original['id'], status='completed', current_stage='completed'
             )
 
@@ -157,7 +175,7 @@ class AutomationApiTests(unittest.TestCase):
                 'artifact_path': '/tmp/update.img',
                 'devices': ['ABC123'],
                 'test_plan': {'test_type': 'CTS'},
-            }, created_by='id-alice')
+            }, created_by='id-alice', actor_id='id-alice')
             with patch.object(automation_api, 'automation_service', service):
                 response = asyncio.run(
                     automation_api.retry_automation_run(
@@ -186,7 +204,7 @@ class AutomationApiTests(unittest.TestCase):
             # 该计划无 build 阶段，能力并集不含 build.*；提权授予其余全部
             expected_caps = [c for c in AUTOMATION_PLAN_CAPABILITIES if not c.startswith('build.')]
             self.assertEqual(original['granted_capabilities'], ','.join(expected_caps))
-            service.store.update_run(original['id'], status='completed', current_stage='completed')
+            seed_run(service.store, original['id'], status='completed', current_stage='completed')
 
             with patch.object(automation_api, 'automation_service', service):
                 # 提权过期后（同一普通用户、无提权）：403 且不产生新 Run
@@ -222,8 +240,8 @@ class AutomationApiTests(unittest.TestCase):
                 'artifact_path': '/tmp/update.img',
                 'devices': ['ABC123'],
                 'test_plan': {'test_type': 'CTS'},
-            }, created_by='id-alice')
-            service.store.update_run(
+            }, created_by='id-alice', actor_id='id-alice')
+            seed_run(service.store,
                 original['id'], status='completed', current_stage='completed'
             )
             agent = CurrentUser(id='id-agent', username='agent-bot', role='agent')
@@ -245,14 +263,15 @@ class AutomationApiTests(unittest.TestCase):
                 'artifact_path': '/tmp/update.img',
                 'devices': ['ABC123'],
                 'test_plan': {'test_type': 'CTS'},
-            }, created_by='id-alice')
-            service.store.update_run(
+            }, created_by='id-alice', actor_id='id-alice')
+            seed_run(service.store,
                 original['id'], status='completed', current_stage='completed'
             )
             admin = CurrentUser(id='id-bob', username='bob', role='admin')
             retried = service.retry_run(original['id'], admin)
             self.assertEqual(retried['created_by'], 'id-alice')
             self.assertEqual(retried['requested_by'], 'bob')
+            self.assertEqual(retried['actor_id'], 'id-bob')
 
     def test_create_list_get_and_events(self):
         with TemporaryDirectory() as tmp:
@@ -300,8 +319,8 @@ class AutomationApiTests(unittest.TestCase):
                 'artifact_path': '/tmp/update.img',
                 'devices': ['ABC123'],
                 'test_plan': {'test_type': 'CTS'},
-            }, created_by='id-alice')
-            service.store.update_run(run['id'], cluster_job_id='job-1')
+            }, created_by='id-alice', actor_id='id-alice')
+            seed_run(service.store, run['id'], cluster_job_id='job-1')
             repository = SimpleNamespace(list_timeline=lambda **_kwargs: [{
                 'id': 10,
                 'created_at': '2099-01-01T00:00:01Z',
@@ -891,7 +910,7 @@ class HumanOnlyRunSurfaceTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             service = build_service(tmp)
             run = service.create_run(
-                self._run_payload(), created_by='id-human'
+                self._run_payload(), created_by='id-human', actor_id='automation:gerrit',
             )
             with patch.object(automation_api, 'automation_service', service):
                 with self.assertRaises(HTTPException) as cancel_raised:
@@ -963,5 +982,10 @@ class HumanOnlyRunSurfaceTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         service.preflight(payload, principal=principal)
             # None：dev 模式与系统触发（Gerrit/计划重放）的既有信任级别。
-            run = service.create_run(payload, created_by='id-human', principal=None)
+            # A system trigger declares its acting identity; it is never
+            # derived from the run's owner.
+            run = service.create_run(
+                payload, created_by='id-human', principal=None, actor_id='automation:gerrit',
+            )
+            self.assertEqual(run['actor_id'], 'automation:gerrit')
             self.assertTrue(run['id'])

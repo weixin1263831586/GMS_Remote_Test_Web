@@ -1,0 +1,21 @@
+{# Stable first-paint loading surface, shared by every lazy iframe. #}
+<div class="embedded-frame-loading" role="status" aria-label="页面仍在准备中" data-loading-text="页面仍在准备中…">
+    <div class="embedded-frame-skeleton" aria-hidden="true">
+        <div class="embedded-frame-skeleton-bar"></div>
+        <div class="embedded-frame-skeleton-cards">
+            <div class="embedded-frame-skeleton-card"></div>
+            <div class="embedded-frame-skeleton-card"></div>
+            <div class="embedded-frame-skeleton-card"></div>
+            <div class="embedded-frame-skeleton-card"></div>
+        </div>
+        <div class="embedded-frame-skeleton-panels">
+            <div class="embedded-frame-skeleton-panel"></div>
+            <div class="embedded-frame-skeleton-panel"></div>
+        </div>
+        <span class="loading-orbit-text">页面仍在准备中…</span>
+    </div>
+    <span class="embedded-frame-loading-chip">
+        <span class="embedded-frame-loading-spinner" aria-hidden="true"></span>
+        <span class="embedded-frame-loading-text">页面仍在准备中…</span>
+    </span>
+</div>

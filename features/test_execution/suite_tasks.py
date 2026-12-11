@@ -7,21 +7,45 @@ import contextlib
 import json
 import logging
 import os
+import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from foundation.archives import (
+    derive_suite_dir_name_from_archive,
+    is_complete_archive_file,
+    sanitize_suite_dir_name,
+)
+from foundation.artifact_commit import (
+    backup_path,
+    pending_path,
+    publish_directory,
+    publish_file,
+    reconcile_published_directory,
+    reconcile_published_file,
+)
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.processes import settle_reader_future, start_async_process, terminate_process_tree
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
+    TaskScope,
+    normalize_progress,
     register_task_kind,
     task_identity,
     validate_transition,
 )
+from foundation.task_mirror import (
+    ensure_task_outbox,
+    flush_task_outbox,
+    register_task_outbox_path,
+    stage_task_mirror,
+)
+from foundation.tasks import run_owned_task
 
 from . import runtime
 from .suite_archives import extract_archive_local_with_progress
@@ -31,6 +55,9 @@ from .suite_download_security import (
 from .suite_download_security import (
     resolve_suite_download_target as _resolve_suite_download_target,
 )
+
+
+register_task_outbox_path('test_execution/suite_tasks.sqlite3')
 
 
 SUITE_TRANSFER = register_task_kind(TaskKindContract(
@@ -53,7 +80,7 @@ SUITE_TRANSFER = register_task_kind(TaskKindContract(
     terminal=frozenset({"completed", "error", "interrupted"}),
     resumable=frozenset({"queued", "downloading", "recovering"}),
     progress_field="progress",
-    owner_required=True,
+    scope=TaskScope.ACCOUNT,
 ))
 
 
@@ -75,6 +102,7 @@ class SuiteTaskStore:
                     owner_id TEXT NOT NULL,
                     kind TEXT NOT NULL CHECK(kind IN ('download', 'extract')),
                     status TEXT NOT NULL,
+                    execution_generation INTEGER NOT NULL DEFAULT 1,
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
                     payload_json TEXT NOT NULL
@@ -85,6 +113,16 @@ class SuiteTaskStore:
                     ON suite_tasks(kind, status, updated_at DESC);
                 """
             )
+            connection.execute("BEGIN IMMEDIATE")
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(suite_tasks)")
+            }
+            if "execution_generation" not in columns:
+                connection.execute(
+                    "ALTER TABLE suite_tasks ADD COLUMN execution_generation "
+                    "INTEGER NOT NULL DEFAULT 1"
+                )
+            ensure_task_outbox(connection)
         os.chmod(self.db_path, 0o600)
 
     def _open_connection(self) -> sqlite3.Connection:
@@ -105,9 +143,13 @@ class SuiteTaskStore:
 
     @staticmethod
     def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
-        return json.loads(str(row["payload_json"])) if row else None
+        if row is None:
+            return None
+        task = json.loads(str(row["payload_json"]))
+        task["execution_generation"] = int(row["execution_generation"])
+        return task
 
-    def create(self, task: dict[str, Any]) -> None:
+    def create(self, task: dict[str, Any]) -> int:
         identity = task_identity("suite_transfer", task)
         task_id, owner_id = identity.task_id, identity.owner_id
         kind = str(task.get("kind") or "").strip()
@@ -115,14 +157,21 @@ class SuiteTaskStore:
             raise ValueError("suite transfer kind must be download or extract")
         created_at = float(task.get("created_at") or time.time())
         payload = {**task, "task_id": task_id, "owner_id": owner_id, "kind": kind}
+        payload["actor_id"] = str(payload.get("actor_id") or "").strip()
+        if not payload["actor_id"]:
+            # A suite transfer belongs to (owner, actor); the caller declares
+            # the acting principal instead of inheriting the owner.
+            raise ValueError("suite transfer requires an explicit acting principal")
+        payload["status"] = str(payload.get("status") or "queued")
+        payload["execution_generation"] = 1
         payload["created_at"] = created_at
         payload["updated_at"] = float(payload.get("updated_at") or created_at)
         with sqlite_transaction(self._connect()) as connection:
             connection.execute(
                 """INSERT INTO suite_tasks
-                       (task_id, owner_id, kind, status, created_at,
-                        updated_at, payload_json)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       (task_id, owner_id, kind, status, execution_generation,
+                        created_at, updated_at, payload_json)
+                   VALUES (?, ?, ?, ?, 1, ?, ?, ?)""",
                 (
                     task_id,
                     owner_id,
@@ -133,41 +182,115 @@ class SuiteTaskStore:
                     json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
                 ),
             )
+            self._stage(connection, payload)
+        flush_task_outbox(self.db_path)
+        return 1
 
-    def update(self, task_id: str, **updates: Any) -> dict[str, Any] | None:
+    def holds(self, task_id: str, generation: int) -> bool:
+        """True only while this generation still owns a non-terminal transfer."""
+        with sqlite_transaction(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT status, execution_generation FROM suite_tasks WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+        if row is None or row["status"] in SUITE_TRANSFER.terminal:
+            return False
+        return int(row["execution_generation"]) == int(generation)
+
+    def reclaim(self, task_id: str) -> dict[str, Any] | None:
+        """Issue the next generation. A terminal transfer is not reopened."""
+        now = time.time()
+        with sqlite_transaction(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            terminal = tuple(sorted(SUITE_TRANSFER.terminal))
+            placeholders = ",".join("?" for _ in terminal)
+            cursor = connection.execute(
+                f"""UPDATE suite_tasks
+                    SET execution_generation=execution_generation+1, updated_at=?
+                    WHERE task_id=? AND status NOT IN ({placeholders})""",
+                (now, task_id, *terminal),
+            )
+            if cursor.rowcount != 1:
+                return None
+            row = connection.execute(
+                "SELECT payload_json, execution_generation FROM suite_tasks WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            task = self._decode(row)
+            if task is None:
+                return None
+            task["updated_at"] = now
+            connection.execute(
+                "UPDATE suite_tasks SET payload_json=? WHERE task_id=? AND execution_generation=?",
+                (
+                    json.dumps(task, ensure_ascii=False, separators=(",", ":")),
+                    task_id,
+                    int(task["execution_generation"]),
+                ),
+            )
+        return task
+
+    def update(self, task_id: str, *, expected_generation: int, **updates: Any) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT payload_json FROM suite_tasks WHERE task_id=?", (task_id,)
+                "SELECT payload_json, execution_generation FROM suite_tasks WHERE task_id=?",
+                (task_id,),
             ).fetchone()
             task = self._decode(row)
             if task is None:
                 connection.rollback()
                 return None
+            if int(row["execution_generation"]) != int(expected_generation):
+                return task
             current = str(task.get("status") or "queued")
             if current in SUITE_TRANSFER.terminal or (
                 "status" in updates and not validate_transition("suite_transfer", current, updates["status"])
             ):
                 return task
+            if any(key in updates and updates[key] != task.get(key)
+                   for key in ("task_id", "owner_id", "actor_id", "kind", "execution_generation")):
+                raise ValueError("Suite transfer identity is immutable")
+            previous_progress = normalize_progress("suite_transfer", task)
             task.update(updates)
+            task["execution_generation"] = int(expected_generation)
             task["updated_at"] = time.time()
-            connection.execute(
+            cursor = connection.execute(
                 """UPDATE suite_tasks
                    SET status=?, updated_at=?, payload_json=?
-                   WHERE task_id=?""",
+                   WHERE task_id=? AND execution_generation=?""",
                 (
                     str(task.get("status") or "queued"),
                     float(task["updated_at"]),
                     json.dumps(task, ensure_ascii=False, separators=(",", ":")),
                     task_id,
+                    int(expected_generation),
                 ),
             )
+            if cursor.rowcount != 1:
+                return self._decode(connection.execute(
+                    "SELECT payload_json, execution_generation FROM suite_tasks WHERE task_id=?",
+                    (task_id,),
+                ).fetchone())
+            progress = normalize_progress("suite_transfer", task)
+            if task.get("status") != current or (progress is not None and
+                    (previous_progress is None or progress > previous_progress)):
+                self._stage(connection, task)
+        flush_task_outbox(self.db_path)
         return task
+
+    @staticmethod
+    def _stage(connection: sqlite3.Connection, task: dict[str, Any]) -> None:
+        stage_task_mirror(
+            connection, "suite_transfer", task["task_id"],
+            owner_id=task["owner_id"], actor_id=str(task["actor_id"]),
+            status=task["status"], progress=normalize_progress("suite_transfer", task),
+        )
 
     def get(self, task_id: str, owner_id: str) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as connection:
             row = connection.execute(
-                """SELECT payload_json FROM suite_tasks
+                """SELECT payload_json, execution_generation FROM suite_tasks
                    WHERE task_id=? AND owner_id=?""",
                 (task_id, owner_id),
             ).fetchone()
@@ -177,7 +300,7 @@ class SuiteTaskStore:
         placeholders = ",".join("?" for _ in self.ACTIVE_STATES)
         with sqlite_transaction(self._connect()) as connection:
             rows = connection.execute(
-                f"""SELECT payload_json FROM suite_tasks
+                f"""SELECT payload_json, execution_generation FROM suite_tasks
                     WHERE status IN ({placeholders}) ORDER BY created_at""",
                 tuple(sorted(self.ACTIVE_STATES)),
             ).fetchall()
@@ -211,8 +334,219 @@ MAX_SUITE_ARCHIVE_BYTES = 50 * 1024 * 1024 * 1024
 _last_suite_cleanup = 0.0
 
 
-def update_suite_task(task_id: str, **updates):
-    runtime.suite_task_store.update(task_id, **updates)
+def update_suite_task(task_id: str, *, generation: int, **updates):
+    store = runtime.suite_task_store
+    if store is None:
+        return None
+    return store.update(task_id, expected_generation=generation, **updates)
+
+
+def commit_downloaded_archive(
+    task_id: str,
+    archive_path: str,
+    *,
+    generation: int,
+    filename: str,
+    store: SuiteTaskStore | None = None,
+) -> bool:
+    """Publish completion only for the current generation and a readable archive."""
+    task_store = store if store is not None else runtime.suite_task_store
+    if task_store is None or not task_store.holds(task_id, generation):
+        return False
+    if not is_complete_archive_file(archive_path):
+        task_store.update(
+            task_id,
+            expected_generation=generation,
+            status="error",
+            error="Downloaded archive could not be read",
+            retryable=False,
+        )
+        return False
+    updated = task_store.update(
+        task_id,
+        expected_generation=generation,
+        status="completed",
+        progress=100,
+        downloaded_size=os.path.getsize(archive_path),
+        archive_path=archive_path,
+        speed_bps=0,
+        message=f"Download complete: {filename}",
+    )
+    return bool(
+        updated
+        and updated.get("status") == "completed"
+        and int(updated.get("execution_generation") or 0) == int(generation)
+    )
+
+
+def _suite_archive_snapshot(store: SuiteTaskStore, task_id: str) -> tuple[str, int] | None:
+    with sqlite_transaction(store._connect()) as connection:
+        row = connection.execute(
+            "SELECT status, execution_generation FROM suite_tasks WHERE task_id=?",
+            (task_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return str(row["status"]), int(row["execution_generation"])
+
+
+def reconcile_downloaded_archive(archive_path: str) -> bool:
+    """Resolve a crashed download publication before the next read or publish.
+
+    A readable archive is the surviving artifact: drop its backup. Anything
+    else restores the previous archive and parks the interrupted bytes at
+    ``.part``. Returns True when the visible archive was rolled back.
+    """
+    part_path = archive_path + ".part"
+    has_backup = os.path.lexists(backup_path(part_path))
+    has_marker = os.path.lexists(pending_path(part_path))
+    if not has_backup and not has_marker:
+        return False
+    accepted = is_complete_archive_file(archive_path)
+    reconcile_published_file(
+        part_path,
+        archive_path,
+        committed=accepted,
+        readable=is_complete_archive_file,
+    )
+    return not accepted
+
+
+def publish_downloaded_archive(
+    task_id: str,
+    archive_path: str,
+    *,
+    generation: int,
+    filename: str,
+    store: SuiteTaskStore | None = None,
+) -> bool:
+    """Put the downloaded part in place only when this generation commits it.
+
+    A rejected commit restores the previous archive and leaves the part file
+    where the downloader can resume. A changed generation does not count as
+    this attempt's commit.
+    """
+    task_store = store if store is not None else runtime.suite_task_store
+    if task_store is None:
+        return False
+    reconcile_downloaded_archive(archive_path)
+    part_path = archive_path + ".part"
+    if not os.path.isfile(part_path):
+        return False
+
+    def commit() -> bool:
+        return commit_downloaded_archive(
+            task_id,
+            archive_path,
+            generation=generation,
+            filename=filename,
+            store=task_store,
+        )
+
+    def committed() -> bool | None:
+        snapshot = _suite_archive_snapshot(task_store, task_id)
+        if snapshot is None:
+            return None
+        status, current = snapshot
+        if current != int(generation):
+            return False
+        return status == "completed"
+
+    try:
+        return publish_file(part_path, archive_path, commit=commit, committed=committed)
+    except ValueError:
+        return False
+
+
+def _single_suite_segment(name: str) -> bool:
+    return bool(name) and name not in {".", ".."} and os.path.basename(name) == name
+
+
+def _recorded_extract_stage(stage_dir: str, extract_dir: str) -> bool:
+    """A stage path may be reconciled only when this task recorded it inside the extract root."""
+    if (
+        not stage_dir
+        or not extract_dir
+        or os.path.islink(stage_dir)
+        or os.path.islink(extract_dir)
+    ):
+        return False
+    stage_name = os.path.basename(os.path.normpath(stage_dir))
+    if not stage_name.startswith(".suite-stage-"):
+        return False
+    try:
+        root = os.path.realpath(extract_dir)
+        parent = os.path.realpath(os.path.dirname(os.path.normpath(stage_dir)))
+    except OSError:
+        return False
+    return os.path.isdir(root) and parent == root
+
+
+def restore_interrupted_extract(stage_dir: str, extract_dir: str, target_dir_name: str) -> str:
+    """Settle a crashed extract publication and remove its stage directory.
+
+    Returns ``restored`` when an in-flight swap was rolled back, ``cleared``
+    when only an unfinished stage was removed, and ``kept`` when the recorded
+    path was unsafe or the publication was ambiguous.
+    """
+    if not _recorded_extract_stage(stage_dir, extract_dir) or not _single_suite_segment(target_dir_name):
+        return "kept"
+    staged = os.path.join(stage_dir, target_dir_name)
+    target = os.path.join(extract_dir, target_dir_name)
+    had_sidecar = os.path.lexists(backup_path(staged)) or os.path.lexists(pending_path(staged))
+    try:
+        reconcile_published_directory(
+            staged, target, committed=False, readable=os.path.isdir,
+        )
+    except OSError:
+        logger.exception("suite extract publication left an ambiguous tree at %s", target)
+        return "kept"
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    return "restored" if had_sidecar else "cleared"
+
+
+def publish_extracted_suite(
+    task_id: str,
+    staged: str,
+    target: str,
+    *,
+    generation: int,
+    result: dict[str, Any],
+    store: SuiteTaskStore | None = None,
+) -> bool:
+    """Swap an extracted tree into place only when this generation commits it."""
+    task_store = store if store is not None else runtime.suite_task_store
+    if task_store is None:
+        return False
+    payload = {**result, "extracted_path": target}
+
+    def commit() -> bool:
+        updated = task_store.update(
+            task_id,
+            expected_generation=generation,
+            status="completed",
+            progress=100,
+            **payload,
+        )
+        return bool(
+            updated
+            and updated.get("status") == "completed"
+            and int(updated.get("execution_generation") or 0) == int(generation)
+        )
+
+    def committed() -> bool | None:
+        snapshot = _suite_archive_snapshot(task_store, task_id)
+        if snapshot is None:
+            return None
+        status, current = snapshot
+        if current != int(generation):
+            return False
+        return status == "completed"
+
+    try:
+        return publish_directory(staged, target, commit=commit, committed=committed)
+    except ValueError:
+        return False
 
 
 def cleanup_old_suite_tasks():
@@ -242,7 +576,7 @@ def _parse_curl_size(s: str) -> float:
     return float(s)
 
 
-async def run_suite_download_task(task_id: str, url: str, archive_path: str):
+async def run_suite_download_task(task_id: str, url: str, archive_path: str, *, generation: int):
     part_path = archive_path + ".part"
     filename = os.path.basename(archive_path)
     # 禁止重定向，防止 Location 绕过 SSRF 地址校验。
@@ -251,6 +585,7 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
     except ValueError as exc:
         update_suite_task(
             task_id,
+            generation=generation,
             status="error",
             error=f"Download target rejected: {exc}",
             retryable=False,
@@ -259,7 +594,16 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
     # --fail：HTTP 4xx/5xx 时 curl 以 22 退出而不是把错误页 body 存成
     # “下载完成”的归档；--max-redirs 0 防止 Location 绕过 SSRF 校验。
     cmd = ["curl", "--proto", "=http,https", "--fail", "--max-redirs", "0", *_curl_resolve_arguments(target), "-C", "-", "--max-filesize", str(MAX_SUITE_ARCHIVE_BYTES), "--connect-timeout", "30", "--max-time", "7200", "--retry", "3", "--retry-delay", "5", "-o", part_path, target.url]
-    update_suite_task(task_id, status="downloading", progress=0, message=f"Downloading: {filename}")
+    started = update_suite_task(
+        task_id, generation=generation, status="downloading", progress=0,
+        message=f"Downloading: {filename}",
+    )
+    if (
+        started is None
+        or started.get("status") != "downloading"
+        or int(started.get("execution_generation") or 0) != int(generation)
+    ):
+        return
 
     process = None
     try:
@@ -283,7 +627,17 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
                         speed = _parse_curl_size(parts[-1])
                         downloaded = total * pct / 100
                         progress = pct if pct > 0 else 0
-                        update_suite_task(task_id, progress=min(progress, 99.0), downloaded_size=int(downloaded), total_size=int(total), speed_bps=int(speed))
+                        current = update_suite_task(
+                            task_id, generation=generation, progress=min(progress, 99.0),
+                            downloaded_size=int(downloaded), total_size=int(total), speed_bps=int(speed),
+                        )
+                        if (
+                            current is None
+                            or int(current.get("execution_generation") or 0) != int(generation)
+                        ):
+                            if process.returncode is None:
+                                await terminate_process_tree(process, grace=0.1)
+                            return
                     except (ValueError, ZeroDivisionError):
                         pass
 
@@ -297,6 +651,7 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
                     os.remove(part_path)
             update_suite_task(
                 task_id,
+                generation=generation,
                 status="error",
                 progress=0,
                 error=f"Download failed (exit code {process.returncode})",
@@ -304,9 +659,11 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
             )
             return
 
-        os.replace(part_path, archive_path)
-        file_size = os.path.getsize(archive_path)
-        update_suite_task(task_id, status="completed", progress=100, downloaded_size=file_size, archive_path=archive_path, speed_bps=0, message=f"Download complete: {filename}")
+        if runtime.suite_task_store is None or not runtime.suite_task_store.holds(task_id, generation):
+            return
+        publish_downloaded_archive(
+            task_id, archive_path, generation=generation, filename=filename,
+        )
     except asyncio.CancelledError:
         if process and process.returncode is None:
             draining = asyncio.create_task(process.communicate())
@@ -316,6 +673,7 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
                 await settle_reader_future(draining)
         update_suite_task(
             task_id,
+            generation=generation,
             status="recovering",
             message="Download paused during Controller shutdown",
             resumable=os.path.exists(part_path),
@@ -331,27 +689,81 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
         # 任务 error 会随任务状态接口回传给所有者：原文只进日志。
         logger.error(f"[Suite Download] Failed: {e}", exc_info=True)
         update_suite_task(
-            task_id, status="error", error="套件下载失败（详见服务端日志）"
+            task_id, generation=generation, status="error", error="套件下载失败（详见服务端日志）"
         )
 
 
-def _extract_archive_with_progress(archive_path: str, extract_dir: str, target_dir_name: str, task_id: str | None = None) -> dict:
+def _extract_archive_with_progress(
+    archive_path: str,
+    extract_dir: str,
+    target_dir_name: str,
+    task_id: str | None = None,
+    progress_callback=None,
+) -> dict:
     return extract_archive_local_with_progress(
         archive_path,
         extract_dir,
         target_dir_name,
         task_id,
-        update_suite_task,
+        progress_callback or update_suite_task,
     )
 
 
-async def run_suite_extract_task(task_id: str, archive_path: str, extract_dir: str, target_dir_name: str):
-    try:
-        update_suite_task(task_id, status="extracting", progress=0, message="Extracting...")
-        result = await asyncio.to_thread(
-            _extract_archive_with_progress,
-            archive_path, extract_dir, target_dir_name, task_id)
-        update_suite_task(task_id, status="completed", progress=100, **result)
-    except Exception as e:
-        logger.error(f"[Suite Extract] Failed: {e}")
-        update_suite_task(task_id, status="error", error=f"Extraction failed: {e!s}")
+async def run_suite_extract_task(
+    task_id: str, archive_path: str, extract_dir: str, target_dir_name: str, *, generation: int,
+):
+    def publish(current_task_id: str, **updates: Any) -> dict[str, Any] | None:
+        return update_suite_task(current_task_id, generation=generation, **updates)
+
+    # An omitted directory name still has one visible suite directory. Members
+    # written straight into the suites root cannot be rolled back.
+    resolved_name = target_dir_name or sanitize_suite_dir_name(
+        "", derive_suite_dir_name_from_archive(archive_path),
+    )
+
+    async def extract_and_settle():
+        try:
+            if not _single_suite_segment(resolved_name) or os.path.islink(extract_dir):
+                publish(task_id, status="error", error="Suite extract directory is not available")
+                return
+            if not os.path.isdir(extract_dir):
+                if os.path.lexists(extract_dir):
+                    publish(task_id, status="error", error="Suite extract directory is not a directory")
+                    return
+                parent = os.path.dirname(os.path.abspath(extract_dir))
+                if os.path.islink(parent) or not os.path.isdir(parent):
+                    publish(task_id, status="error", error="Suite extract directory is not available")
+                    return
+                os.makedirs(extract_dir, mode=0o755)
+            staged_parent = tempfile.mkdtemp(prefix=".suite-stage-", dir=extract_dir)
+            try:
+                recorded = publish(
+                    task_id,
+                    status="extracting",
+                    progress=0,
+                    message="Extracting...",
+                    stage_dir=staged_parent,
+                    target_dir_name=resolved_name,
+                )
+                if not recorded or recorded.get("stage_dir") != staged_parent:
+                    return
+                result = await asyncio.to_thread(
+                    _extract_archive_with_progress,
+                    archive_path, staged_parent, resolved_name, task_id, publish)
+                publish_extracted_suite(
+                    task_id,
+                    os.path.join(staged_parent, resolved_name),
+                    os.path.join(extract_dir, resolved_name),
+                    generation=generation,
+                    result=result,
+                )
+            finally:
+                shutil.rmtree(staged_parent, ignore_errors=True)
+        except Exception as e:
+            logger.error(f"[Suite Extract] Failed: {e}")
+            publish(task_id, status="error", error=f"Extraction failed: {e!s}")
+
+    # The archive worker writes to the destination from a thread. Shutdown
+    # must drain both the worker and its terminal transaction before the
+    # Controller releases ownership; cancelling to_thread alone cannot stop it.
+    await run_owned_task(extract_and_settle())

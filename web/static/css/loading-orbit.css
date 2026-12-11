@@ -1,5 +1,5 @@
 /* 超新星加载动画（页面加载 + 数据区加载共用）。
-   - .embedded-frame-skeleton：嵌入页整页加载舞台（shell-page-switching.js 注入）；
+   - .embedded-frame-skeleton：嵌入页整页加载舞台（公共 Shell 静态模板）；
    - .loading-orbit：数据区占位舞台（utils.js loadingOrbitHtml 注入，
      redmine/gerrit 看板等慢接口首屏）。
    6s 叙事：引力汇聚 → 压缩过热 → 爆发冲击波 → 星环重生；
@@ -9,7 +9,7 @@
    爆发冲击波 → 星环重生。全部尺寸由 --stage 派生；
    prefers-reduced-motion 退化为静态星图。
    两种舞台（同一尺度，占满所在容器）：
-   - .embedded-frame-skeleton：嵌入页整页加载（shell 注入）；
+   - .embedded-frame-skeleton：嵌入页整页加载（公共 Shell 静态模板）；
    - .loading-orbit：数据区加载占位（utils.js/core.js loadingOrbitHtml 注入，
      redmine/gerrit/cluster/automation 看板）。共用同一套节点结构与 keyframes。 */
 /* Redmine/Gerrit 的视口预留量与 shell 的滚动条探针一致。
@@ -299,7 +299,7 @@
     width: 18px;
     height: 18px;
     margin: -9px 0 0 -9px;
-    background: radial-gradient(circle at 50% 40%, #fff, var(--primary-light) 46%, var(--primary-color) 78%);
+    background: radial-gradient(circle at 50% 40%, var(--text-on-accent), var(--primary-light) 46%, var(--primary-color) 78%);
     box-shadow: 0 0 24px color-mix(in srgb, var(--primary-color) 55%, transparent);
     animation: embedded-frame-core-overheat 6s ease-in-out infinite;
 }

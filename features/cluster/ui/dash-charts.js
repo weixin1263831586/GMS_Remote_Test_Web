@@ -1,5 +1,22 @@
 // Cluster dashboard charts chunk (ECharts gauges/pie/trend); loaded by page.html in dependency order.
-const dashColor={text:'#9299a8',green:'#48c78e',yellow:'#e5b94f',red:'#ef6572',blue:'#4f8cff',purple:'#a78bfa',muted:'#6b7280'};
+function dashThemeHelper(){
+ const helper=window.GmsThemeColor;
+ if(!helper||typeof helper.resolve!=='function'||typeof helper.withAlpha!=='function')throw new Error('GmsThemeColor is unavailable');
+ return helper;
+}
+function dashPalette(){
+ const {resolve}=dashThemeHelper();
+ return {
+  text:resolve('--text-secondary'),
+  green:resolve('--success-color'),
+  yellow:resolve('--warning-color'),
+  red:resolve('--danger-color'),
+  blue:resolve('--info-color'),
+  purple:resolve('--primary-color'),
+  muted:resolve('--text-muted'),
+  border:resolve('--border-color')
+ };
+}
 function scheduleDashboardChartsResize(){
  if(dashResizeFrame)return;
  dashResizeFrame=requestAnimationFrame(()=>{
@@ -11,17 +28,17 @@ function scheduleDashboardChartsResize(){
 function initDashChartContainers(){
  const resource=document.querySelector('#dash-gauges');
  if(resource&&!resource.dataset.init){
-  resource.innerHTML='<div class="dash-panel-title"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#monitor"></use></svg>主机资源概览<span class="dash-panel-sub">CPU / 内存 / 磁盘实时利用率</span></div><div class="dash-gauges-host-tabs" id="dash-gauges-host-tabs"></div><div id="dash-gauges-chart" class="dash-resource-list"></div><div id="dash-gauges-detail" class="resource-summary"></div>';
+  resource.innerHTML='<div class="dash-panel-title ui-panel-heading"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#monitor"></use></svg>主机资源概览<span class="dash-panel-sub">CPU / 内存 / 磁盘实时利用率</span></div><div class="dash-gauges-host-tabs ui-workspace-toolbar ui-workspace-toolbar--filter" id="dash-gauges-host-tabs"></div><div id="dash-gauges-chart" class="dash-resource-list"></div><div id="dash-gauges-detail" class="resource-summary"></div>';
   resource.dataset.init='1';
  }
  const devices=document.querySelector('#dash-device-pie');
  if(devices&&!devices.dataset.init){
-  devices.innerHTML='<div class="dash-panel-title"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#device"></use></svg><span id="dash-pie-title">设备状态分布</span><span id="dash-device-legend" class="dash-device-legend"></span></div><div id="dash-pie-hosts" class="device-distribution"></div>';
+  devices.innerHTML='<div class="dash-panel-title ui-panel-heading"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#device"></use></svg><span id="dash-pie-title">设备状态分布</span><span id="dash-device-legend" class="dash-device-legend"></span></div><div id="dash-pie-hosts" class="device-distribution"></div>';
   devices.dataset.init='1';
  }
  const trend=document.querySelector('#dash-trend');
  if(trend&&!trend.dataset.init){
-  trend.innerHTML='<div class="dash-panel-title"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#trend"></use></svg>资源趋势 · 最近 24 小时<span class="dash-chart-legend"><span class="chart-legend-item"><i class="chart-legend-line" style="--line-color:#5b9af0"></i>CPU %</span><span class="chart-legend-item"><i class="chart-legend-line" style="--line-color:#3acb98"></i>内存 %</span></span></div><div id="dash-trend-tabs" class="dash-trend-tabs"></div><div class="dash-trend-chart-box"><div id="dash-trend-chart" style="width:100%;height:100%"></div></div>';
+  trend.innerHTML='<div class="dash-panel-title ui-panel-heading"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#trend"></use></svg>资源趋势 · 最近 24 小时<span class="dash-chart-legend"><span class="chart-legend-item"><i class="chart-legend-line" style="--line-color:var(--info-color)"></i>CPU %</span><span class="chart-legend-item"><i class="chart-legend-line" style="--line-color:var(--success-color)"></i>内存 %</span></span></div><div id="dash-trend-tabs" class="dash-trend-tabs ui-workspace-toolbar ui-workspace-toolbar--filter"></div><div class="dash-trend-chart-box"><div id="dash-trend-chart" style="width:100%;height:100%"></div></div>';
   trend.dataset.init='1';
  }
 }
@@ -51,7 +68,7 @@ function updateDashGauges(){
   const valid=value!==null&&value!==undefined&&value!==''&&Number.isFinite(Number(value));
   if(!valid)return '<span class="dash-empty ui-empty-state ui-empty-state--inline">未上报</span>';
   const number=Math.max(0,Math.min(100,Number(value))),display=number.toFixed(1).replace(/\.0$/,'');
-  const color=number>=85?'#ef6572':number>=70?'#e8b956':type==='cpu'?'#5b9af0':'#3acb98';
+  const color=number>=85?'var(--danger-color)':number>=70?'var(--warning-color)':type==='cpu'?'var(--info-color)':'var(--success-color)';
   return `<span class="resource-progress"><span class="resource-track"><span class="resource-fill" style="--progress:${number}%;--bar-color:${color}"></span></span><strong>${display}%</strong></span>`;
  };
  const row=worker=>{
@@ -67,7 +84,7 @@ function updateDashGauges(){
  `共 ${workers.length} 台主机 · 实时数据分别来自各 Worker · 无数据时显示未上报`;
 }
 
-const dashStateColors={available:'#48c78e',external_busy:'#e5b94f',allocated:'#a78bfa',fastboot:'#4f8cff',offline:'#ef6572',unknown:'#6b7280'};
+const dashStateColors={available:'var(--success-color)',external_busy:'var(--warning-color)',allocated:'var(--primary-color)',fastboot:'var(--info-color)',offline:'var(--danger-color)',unknown:'var(--text-muted)'};
 const dashStateNames={available:'可用',external_busy:'外部占用',allocated:'已分配',fastboot:'Fastboot',unknown:'未知'};
 
 function updateDashDevicePie(){
@@ -123,14 +140,16 @@ async function updateDashTrend(force=false){
  const cpu=data.map(m=>Math.round(Number(m.cpu_percent)*10)/10);
  const mem=data.map(m=>Math.round(Number(m.memory_percent)*10)/10);
  const chart=getDashChart('trend','#dash-trend-chart');if(!chart)return;
+ const palette=dashPalette();
+ const {withAlpha}=dashThemeHelper();
  chart.setOption({
   tooltip:{trigger:'axis',formatter:params=>{const m=data[params[0].dataIndex];const ts=m?(()=>{try{return formatLocalTimestamp(m.recorded_at,{precision:'minute'})}catch(e){return m.recorded_at}})():'';return ts+'<br/>'+params.map(p=>p.marker+' '+p.seriesName+': '+p.value+'%').join('<br/>')}},
   grid:{left:35,right:15,top:8,bottom:25},
-  xAxis:{type:'category',data:times,axisLabel:{color:dashColor.muted,fontSize:9,interval:0,formatter:val=>val||' '},axisLine:{lineStyle:{color:'#303642'}},axisTick:{alignWithLabel:false}},
-  yAxis:{type:'value',max:100,axisLabel:{color:dashColor.muted,fontSize:9},splitLine:{lineStyle:{color:'rgba(48,54,66,.5)'}}},
+  xAxis:{type:'category',data:times,axisLabel:{color:palette.muted,fontSize:9,interval:0,formatter:val=>val||' '},axisLine:{lineStyle:{color:palette.border}},axisTick:{alignWithLabel:false}},
+  yAxis:{type:'value',max:100,axisLabel:{color:palette.muted,fontSize:9},splitLine:{lineStyle:{color:withAlpha(palette.border,.5)}}},
   series:[
-   {name:'CPU %',type:'line',data:cpu,smooth:true,symbol:'none',lineStyle:{width:2,color:dashColor.blue},areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:'rgba(79,140,255,.25)'},{offset:1,color:'rgba(79,140,255,0)'}]}}},
-   {name:'内存 %',type:'line',data:mem,smooth:true,symbol:'none',lineStyle:{width:2,color:dashColor.green},areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:'rgba(72,199,142,.2)'},{offset:1,color:'rgba(72,199,142,0)'}]}}},
+   {name:'CPU %',type:'line',data:cpu,smooth:true,symbol:'none',lineStyle:{width:2,color:palette.blue},areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:withAlpha(palette.blue,.25)},{offset:1,color:withAlpha(palette.blue,0)}]}}},
+   {name:'内存 %',type:'line',data:mem,smooth:true,symbol:'none',lineStyle:{width:2,color:palette.green},areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:withAlpha(palette.green,.2)},{offset:1,color:withAlpha(palette.green,0)}]}}},
   ]
  });
 }

@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import urllib.parse
 from datetime import date, datetime, timedelta
@@ -33,7 +32,10 @@ from foundation.config import config_manager
 from foundation.error_model import record_internal_error
 from foundation.outbound import UnsafeOutboundURL, resolve_outbound_target
 from foundation.outbound_aiohttp import pinned_http_session
+from foundation.request_cancel import request_cancellation
 from foundation.responses import error_response, success_response
+from foundation.runtime_env import env_get
+from foundation.tasks import run_owned_thread
 from foundation.timestamps import try_parse_utc, utc_iso
 
 
@@ -1111,13 +1113,17 @@ async def get_weekly_report_ai_summary(
 
     system_prompt = "你是资深 Android 系统工程师，擅长把零散的工单、代码提交、移植任务与 GMS 认证测试结果归纳成清晰的中文周报。"
     # 优先使用本地模型 glm_local；若未启用则回退到通用主 provider
-    result = await asyncio.to_thread(
-        analyzer.generate,
-        user_prompt=user_prompt,
-        system_prompt=system_prompt,
-        max_tokens=2500,
-        preferred_provider="glm_local",
-    )
+    async with request_cancellation(request) as stop:
+        result = await run_owned_thread(
+            analyzer.generate,
+            user_prompt=user_prompt,
+            system_prompt=system_prompt,
+            max_tokens=2500,
+            preferred_provider="glm_local",
+            stop=stop,
+        )
+    if result.get("stopped"):
+        return error_response("AI 周报生成已取消（客户端已断开）", status_code=409, code="STATE_CONFLICT")
     if not result.get("success"):
         return error_response(result.get("error") or "AI 生成失败", status_code=502)
 
@@ -1142,7 +1148,7 @@ def android17_sheet_url() -> str:
     configured = (runtime.get("weekly_report") or {}).get("android17_sheet_url")
     if not configured:
         configured = (config_manager.load_config().get("weekly_report") or {}).get("android17_sheet_url")
-    return str(os.getenv("GMS_ANDROID17_SHEET_URL") or configured or DEFAULT_ANDROID17_SHEET_URL).strip()
+    return str(env_get("GMS_ANDROID17_SHEET_URL") or configured or DEFAULT_ANDROID17_SHEET_URL).strip()
 
 
 def android17_default_owner() -> str:
@@ -1150,7 +1156,7 @@ def android17_default_owner() -> str:
     configured = (runtime.get("weekly_report") or {}).get("android17_default_owner")
     if not configured:
         configured = (config_manager.load_config().get("weekly_report") or {}).get("android17_default_owner")
-    return str(os.getenv("GMS_ANDROID17_DEFAULT_OWNER") or configured or DEFAULT_ANDROID17_OWNER).strip()
+    return str(env_get("GMS_ANDROID17_DEFAULT_OWNER") or configured or DEFAULT_ANDROID17_OWNER).strip()
 
 
 # ---- merged from foundation/time.py ----

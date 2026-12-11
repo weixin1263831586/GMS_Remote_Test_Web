@@ -50,6 +50,7 @@ from features.assistant.workflow_draft import (
     summarize_draft,
     update_draft,
 )
+from foundation.cluster_port import worker_devices
 from foundation.error_model import record_internal_error
 from foundation.execution_spec import suite_type_for_test
 from foundation.tasks import finish_keyed_task
@@ -205,10 +206,11 @@ def workflow_preflight_lookups(
         }
 
     def device_lookup(serial: str, worker_id: str | None) -> dict[str, Any]:
+
         from features.cluster import get_cluster_service
 
         try:
-            rows = get_cluster_service().repository.list_devices()
+            rows = worker_devices(get_cluster_service())
         except Exception:
             # 预检 reason 会回显给 Agent：异常细节（含 DB 路径等）只进日志。
             logger.warning("[Agent] device inventory unavailable during preflight", exc_info=True)
@@ -608,7 +610,7 @@ async def monitor_workflow_run(
                     clear_monitor_recovery(
                         session, active, status="warning", detail="恢复后读取 ATS 工作流失败。",
                     )
-                    _finish_run_state(session, "error")
+                    _finish_run_state(session, "error", monitor_token=monitor_token)
                     _append_step(session, "读取 ATS 工作流", "error", f"运行不存在: {run_id}")
                 return
             if not workspace_linked and run.get("cluster_job_id"):
@@ -650,7 +652,10 @@ async def monitor_workflow_run(
                 "automation_run_id": run_id,
             })
             _save_session_anchor(session)
-        _finish_run_state(session, "warning" if cancelled else ("error" if failed else "done"))
+        _finish_run_state(
+            session, "warning" if cancelled else ("error" if failed else "done"),
+            monitor_token=monitor_token,
+        )
         closing_hint = (
             "可在 GMS ATS 页查看时间线。" if not failed and not cancelled
             else "Run 已取消，可在 GMS ATS 页确认设备与任务状态。"
@@ -666,12 +671,12 @@ async def monitor_workflow_run(
         )
     except asyncio.CancelledError:
         if _monitor_run_is_current(session, monitor_token):
-            _finish_run_state(session, "cancelled")
+            _finish_run_state(session, "cancelled", monitor_token=monitor_token)
             _append_step(session, "Agent 监控已停止", "warning", "用户取消了工作流监控；Run 本身未取消，可在 GMS ATS 页停止")
         raise
     except Exception:
         if _monitor_run_is_current(session, monitor_token):
-            _finish_run_state(session, "error")
+            _finish_run_state(session, "error", monitor_token=monitor_token)
             err = record_internal_error(logger, "工作流监控", "[Agent] workflow monitor failed")
             _append_step(session, "工作流监控异常", "error", err)
     finally:

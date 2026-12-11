@@ -39,11 +39,11 @@ function openSingleIssueAnalysisHint() {
   modal.innerHTML = '<div class="modal-content modal-m single-issue-analysis-hint-modal tech-dialog tech-dialog--analysis-hint">' + window.DialogFrameMarkup.perimeter + ''
     + '<div class="modal-header tech-dialog-header">' + window.DialogFrameMarkup.headerRule + '<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">辅助分析说明</span></div>'
     + '<button type="button" class="modal-close" aria-label="关闭" data-click="removeDynamicModal" data-a0="' + modalId + '">&times;</button></div>'
-    + '<div class="modal-body modal-stack"><label for="' + modalId + '-text">提供已观察的现象、复现结果或希望重点核查的实际值；kkagent 会将其作为待验证线索。</label>'
+    + '<div class="modal-body modal-stack"><div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#edit"></use></svg></span><label for="' + modalId + '-text">提供已观察的现象、复现结果或希望重点核查的实际值；kkagent 会将其作为待验证线索。</label>'
     + '<textarea id="' + modalId + '-text" maxlength="4000" placeholder="例如：经验证补丁无效，需要查看设备上的实际值 notification_custom_view_max_image_width。">' + esc(singleIssueAnalysisHint) + '</textarea>'
-    + '<div class="muted">最多 4000 个字符。</div></div>'
-    + '<div class="modal-footer tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '">取消</button>'
-    + '<button type="button" class="ka-btn primary" data-single-issue-save-hint>保存</button></div></div>';
+    + '<div class="tech-form-help">最多 4000 个字符。</div></div></div>'
+    + '<div class="modal-footer tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '" data-busy-size="short">取消</button>'
+    + '<button type="button" class="ka-btn primary" data-single-issue-save-hint data-busy-size="short">保存</button></div></div>';
   window.EmbeddedModalController.registerDynamic(modal, {group: 'redmine-analysis-hint'});
   modal.querySelector('[data-single-issue-save-hint]').addEventListener('click', function () {
     singleIssueAnalysisHint = String(modal.querySelector('textarea').value || '').trim();
@@ -239,22 +239,22 @@ function renderSingleIssueAnalysisHistory() {
         + (subject ? ' ' + esc(subject) : '') + '<span class="single-issue-analysis-meta">' + meta + '</span></span></div>'
         + '<span class="daily-brief-state ' + (displayStatus === 'failed' ? 'failed' : '') + '">' + esc(stateLabel) + '</span>'
         + '<div class="daily-brief-row-actions">'
-        + '<button class="ka-btn" data-single-issue-view="' + esc(run.run_id) + '">查看分析</button>'
-        + '<button class="ka-btn" data-click="openRedmineIssue" data-a0="' + esc(issue.issue_id) + '">打开 Redmine</button>'
-        + '<button class="ka-btn" data-single-issue-statistics="' + esc(run.run_id) + '">AI 统计</button>'
+        + '<button class="ka-btn" data-single-issue-view="' + esc(run.run_id) + '" data-busy-size="plain">查看分析</button>'
+        + '<button class="ka-btn" data-click="openRedmineIssue" data-a0="' + esc(issue.issue_id) + '" data-busy-size="long">打开 Redmine</button>'
+        + '<button class="ka-btn" data-single-issue-statistics="' + esc(run.run_id) + '" data-busy-size="plain">AI 统计</button>'
         + '<select class="single-issue-reanalysis-mode" data-single-issue-reanalysis-mode aria-label="#' + esc(issue.issue_id) + ' 重新分析方式"' + (running ? ' disabled' : '') + '>'
         + '<option value="incremental">增量</option><option value="full">全量</option></select>'
         + (running
           ? '<button class="ka-btn" data-single-issue-cancel="' + esc(run.run_id) + '"' + (stopping ? ' disabled' : '') + '>' + (stopping ? '停止中…' : '停止分析') + '</button>'
-          : '<button class="ka-btn danger" data-single-issue-delete="' + esc(issue.issue_id) + '" data-single-issue-delete-run="' + esc(run.run_id) + '">删除</button>'
-            + '<button class="ka-btn" data-single-issue-reanalyze="' + esc(run.run_id) + '" data-single-issue-id="' + esc(issue.issue_id) + '">重新分析</button>')
+          : '<button class="ka-btn danger" data-single-issue-delete="' + esc(issue.issue_id) + '" data-single-issue-delete-run="' + esc(run.run_id) + '" data-busy-size="short">删除</button>'
+            + '<button class="ka-btn" data-single-issue-reanalyze="' + esc(run.run_id) + '" data-single-issue-id="' + esc(issue.issue_id) + '" data-busy-size="plain">重新分析</button>')
         + '</div></div></article>';
     }).join('');
   if (pagination) {
     pagination.innerHTML = pageCount > 1
-      ? '<button class="ka-btn" data-single-issue-page="' + (singleIssueAnalysisPage - 1) + '"' + (singleIssueAnalysisPage === 1 ? ' disabled' : '') + '>上一页</button>'
+      ? '<button class="ka-btn" data-single-issue-page="' + (singleIssueAnalysisPage - 1) + '"' + (singleIssueAnalysisPage === 1 ? ' disabled' : '') + ' data-busy-size="plain">上一页</button>'
         + '<span class="muted">' + singleIssueAnalysisPage + ' / ' + pageCount + '</span>'
-        + '<button class="ka-btn" data-single-issue-page="' + (singleIssueAnalysisPage + 1) + '"' + (singleIssueAnalysisPage === pageCount ? ' disabled' : '') + '>下一页</button>'
+        + '<button class="ka-btn" data-single-issue-page="' + (singleIssueAnalysisPage + 1) + '"' + (singleIssueAnalysisPage === pageCount ? ' disabled' : '') + ' data-busy-size="plain">下一页</button>'
       : '';
   }
 }
@@ -267,10 +267,11 @@ function focusSingleIssueHistory(issueId) {
   });
   if (index < 0) return false;
   singleIssueIndexedHistoryId = target;
-  clearTimeout(singleIssueIndexedHistoryTimer);
+  singleIssueIndexedHistoryTimer?.();
   singleIssueAnalysisPage = Math.floor(index / SINGLE_ISSUE_ANALYSIS_PAGE_SIZE) + 1;
   renderSingleIssueAnalysisHistory();
-  singleIssueIndexedHistoryTimer = setTimeout(function () {
+  singleIssueIndexedHistoryTimer = window.GmsResources.timeout(function () {
+    singleIssueIndexedHistoryTimer = null;
     if (singleIssueIndexedHistoryId !== target) return;
     singleIssueIndexedHistoryId = '';
     renderSingleIssueAnalysisHistory();
@@ -374,12 +375,12 @@ function openSingleIssueReportModal(item, statisticsOnly) {
     + '<div class="modal-body daily-brief-modal-body">' + body + '</div>'
     + '<div class="modal-buttons daily-brief-modal-footer">'
     + (statisticsOnly ? '' : '<button class="secondary" data-click="openSingleIssueAnalysisTimeline" data-a0="' + esc(issue.issue_id) + '" data-a1="' + esc(item.run.run_id) + '" data-a2="' + esc(subject) + '"'
-      + (hasHistory ? '' : ' disabled title="' + esc(singleIssueAnalysisHistoryDisabledHint(item.run, issue)) + '"') + '>执行过程</button>')
+      + (hasHistory ? '' : ' disabled title="' + esc(singleIssueAnalysisHistoryDisabledHint(item.run, issue)) + '"') + ' data-busy-size="plain">执行过程</button>')
     + (hasSession
       ? '<button class="secondary" data-click="showIssueFullSession" data-a0="' + esc(item.run.run_id)
-        + '" data-a1="' + esc(issue.issue_id) + '" data-a2="' + esc(subject) + '" data-prevent>会话回放</button>'
+        + '" data-a1="' + esc(issue.issue_id) + '" data-a2="' + esc(subject) + '" data-prevent data-busy-size="plain">会话回放</button>'
       : '')
-    + '<button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '">关闭</button></div></div>';
+    + '<button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '" data-busy-size="short">关闭</button></div></div>';
   if (statisticsOnly) {
     window.EmbeddedModalController.registerDynamic(modal, {group: 'redmine-ai-statistics'});
   } else {
@@ -454,7 +455,8 @@ async function loadSingleIssueAnalysisHistory() {
 async function loadSingleIssueAnalysis() {
   var runId = singleIssueAnalysisRunId;
   if (!runId) return;
-  clearTimeout(singleIssueAnalysisTimer);
+  singleIssueAnalysisTimer?.();
+  singleIssueAnalysisTimer = null;
   try {
     var data = await api('/api/redmine-agent/daily-brief/runs/' + encodeURIComponent(runId)) || {};
     if (singleIssueAnalysisRunId !== runId) return;
@@ -465,7 +467,7 @@ async function loadSingleIssueAnalysis() {
     var busy = ['pending', 'snapshotting', 'analyzing'].indexOf(run.status) >= 0;
     setSingleIssueAnalysisBusy(busy);
     if (busy) {
-      singleIssueAnalysisTimer = setTimeout(loadSingleIssueAnalysis, 5000);
+      singleIssueAnalysisTimer = window.GmsResources.timeout(loadSingleIssueAnalysis, 5000);
     }
   } catch (e) {
     if (singleIssueAnalysisRunId !== runId) return;
@@ -477,7 +479,7 @@ async function loadSingleIssueAnalysis() {
       setSingleIssueAnalysisBusy(false);
       return;
     }
-    singleIssueAnalysisTimer = setTimeout(loadSingleIssueAnalysis, 5000);
+    singleIssueAnalysisTimer = window.GmsResources.timeout(loadSingleIssueAnalysis, 5000);
   }
 }
 
@@ -572,7 +574,8 @@ async function reanalyzeSavedSingleIssue(runId, issueId) {
 async function loadSingleIssueHistoryRun(runId) {
   var id = String(runId || '');
   if (!id) return;
-  clearTimeout(singleIssueHistoryRunTimers[id]);
+  singleIssueHistoryRunTimers[id]?.();
+  delete singleIssueHistoryRunTimers[id];
   try {
     var data = await api('/api/redmine-agent/daily-brief/runs/' + encodeURIComponent(id)) || {};
     var run = data.run || {};
@@ -581,7 +584,8 @@ async function loadSingleIssueHistoryRun(runId) {
     upsertSingleIssueAnalysis(data);
     renderSingleIssueAnalysisHistory();
     if (singleIssueAnalysisIsRunning(run, issue)) {
-      singleIssueHistoryRunTimers[id] = setTimeout(function () {
+      singleIssueHistoryRunTimers[id] = window.GmsResources.timeout(function () {
+        delete singleIssueHistoryRunTimers[id];
         loadSingleIssueHistoryRun(id);
       }, 5000);
     } else {
@@ -590,7 +594,8 @@ async function loadSingleIssueHistoryRun(runId) {
       renderSingleIssueAnalysisHistory();
     }
   } catch (_) {
-    singleIssueHistoryRunTimers[id] = setTimeout(function () {
+    singleIssueHistoryRunTimers[id] = window.GmsResources.timeout(function () {
+      delete singleIssueHistoryRunTimers[id];
       loadSingleIssueHistoryRun(id);
     }, 5000);
   }
@@ -651,7 +656,8 @@ async function deleteSavedSingleIssueHistory(issueId, runId, button) {
         return String(((item.run || {}).run_id) || '') === String(singleIssueAnalysisRunId);
       })) {
       rememberSingleIssueAnalysisRun('');
-      clearTimeout(singleIssueAnalysisTimer);
+      singleIssueAnalysisTimer?.();
+      singleIssueAnalysisTimer = null;
       setSingleIssueAnalysisBusy(false);
     }
     notifyUser('已删除', '已删除 #' + id + ' 的 ' + ((result && result.deleted_runs) || 0) + ' 条分析记录。', 'success');
@@ -662,7 +668,7 @@ async function deleteSavedSingleIssueHistory(issueId, runId, button) {
   }
 }
 
-document.addEventListener('pointerdown', function (event) {
+window.GmsResources.listen(document, 'pointerdown', function (event) {
   var cancel = event.target.closest('[data-single-issue-cancel]');
   if (!cancel || cancel.disabled) return;
   // Start cancellation before a concurrent 5-second poll can replace this
@@ -670,7 +676,7 @@ document.addEventListener('pointerdown', function (event) {
   stopSavedSingleIssueAnalysis(cancel.dataset.singleIssueCancel, cancel);
 });
 
-document.addEventListener('click', function (event) {
+window.GmsResources.listen(document, 'click', function (event) {
   var cancel = event.target.closest('[data-single-issue-cancel]');
   if (cancel) {
     stopSavedSingleIssueAnalysis(cancel.dataset.singleIssueCancel, cancel);
@@ -712,14 +718,16 @@ document.addEventListener('click', function (event) {
   renderSingleIssueAnalysisHistory();
 });
 
-document.addEventListener('input', function (event) {
+window.GmsResources.listen(document, 'input', function (event) {
   if (event.target.id !== 'singleIssueAnalysisId') return;
   // 只定位不过滤：不重绘列表；纯数字输入按单号翻页/滚动/高亮，
   // 未命中时历史列表保持原样。
-  clearTimeout(singleIssueHistoryLookupTimer);
+  singleIssueHistoryLookupTimer?.();
+  singleIssueHistoryLookupTimer = null;
   var value = String(event.target.value || '').trim();
   if (!/^[0-9]+$/.test(value)) return;
-  singleIssueHistoryLookupTimer = setTimeout(function () {
+  singleIssueHistoryLookupTimer = window.GmsResources.timeout(function () {
+    singleIssueHistoryLookupTimer = null;
     if (value !== String((document.getElementById('singleIssueAnalysisId') || {}).value || '').trim()) return;
     if (value === singleIssueHistoryLookupValue && findSingleIssueAnalysisByIssueId(value)) return;
     singleIssueHistoryLookupValue = value;
@@ -800,7 +808,7 @@ async function loadSingleIssueDevices() {
 }
 window.loadSingleIssueDevices = loadSingleIssueDevices;
 
-document.addEventListener('change', function (event) {
+window.GmsResources.listen(document, 'change', function (event) {
   var picker = event.target.closest && event.target.closest('#singleIssueAnalysisDevice');
   if (!picker) return;
   var none = picker.querySelector('[data-device-none]');
@@ -812,7 +820,7 @@ document.addEventListener('change', function (event) {
   syncSingleIssueDevicePickerLabel();
 });
 
-document.addEventListener('click', function (event) {
+window.GmsResources.listen(document, 'click', function (event) {
   var picker = document.getElementById('singleIssueAnalysisDevice');
   if (!picker) return;
   var toggle = event.target.closest && event.target.closest('[data-device-toggle]');
@@ -826,13 +834,13 @@ document.addEventListener('click', function (event) {
   if (!picker.contains(event.target)) setSingleIssueDevicePickerOpen(false);
 });
 
-document.addEventListener('keydown', function (event) {
+window.GmsResources.listen(document, 'keydown', function (event) {
   if (event.key === 'Escape') setSingleIssueDevicePickerOpen(false);
 });
 
 if (!window.singleIssueAnalysisSubmitBound) {
   window.singleIssueAnalysisSubmitBound = true;
-  document.addEventListener('keydown', function (event) {
+  window.GmsResources.listen(document, 'keydown', function (event) {
     if (event.target.id !== 'singleIssueAnalysisId' || event.key !== 'Enter') return;
     event.preventDefault();
     if (document.getElementById('singleIssueAnalysisStart').disabled) return;
@@ -844,7 +852,7 @@ if (!window.singleIssueAnalysisSubmitBound) {
       analyzeSingleIssueFromInput(true);
     })();
   });
-  document.addEventListener('submit', function (event) {
+  window.GmsResources.listen(document, 'submit', function (event) {
     if (event.target.id !== 'singleIssueAnalysisForm') return;
     event.preventDefault();
     if (document.getElementById('singleIssueAnalysisStart').disabled) return;

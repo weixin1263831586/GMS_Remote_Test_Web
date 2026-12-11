@@ -48,6 +48,7 @@ from foundation.config import settings
 from foundation.config_paths import build_servers_path
 from foundation.error_model import API_ERROR_CODES, ApiError
 from foundation.errors import handle_api_errors
+from foundation.runtime_env import env_get
 from foundation.timestamps import parse_utc
 
 from .source_provider import reload_source_runtime, user_source_store
@@ -321,16 +322,11 @@ _VERIFY_EXECUTOR: ThreadPoolExecutor | None = None
 
 
 def _error_response(exc: Exception) -> JSONResponse:
-    if isinstance(exc, UserSourceStoreError):
-        code = next((name for name, status in API_ERROR_CODES.items()
-                     if status == exc.status_code), None)
-        if code:
-            message = str(exc) if exc.status_code < 500 else "SDK 源远端服务暂不可用。"
-            if exc.status_code == 502 and "已自动重试仍超时" in str(exc):
-                message = "SSH 命令执行失败；已自动重试仍超时，请稍后重试或检查服务器负载。"
-            return JSONResponse(status_code=exc.status_code, content={
-                "success": False, "error": message, "code": code,
-            })
+    if isinstance(exc, UserSourceStoreError) and exc.status_code in API_ERROR_CODES.values():
+        message = str(exc) if exc.status_code < 500 else "SDK 源远端服务暂不可用。"
+        if exc.status_code == 502 and "已自动重试仍超时" in str(exc):
+            message = "SSH 命令执行失败；已自动重试仍超时，请稍后重试或检查服务器负载。"
+        return ApiError.from_status(message, exc.status_code).to_response()
     logger.error("SDK source management failed (%s)", type(exc).__name__, exc_info=True)
     return ApiError.internal("SDK 源服务发生内部错误，请查看服务端日志。").to_response()
 
@@ -554,7 +550,6 @@ def _discover_via_target(
 
 def _probe_local_path(repo_root: str) -> dict[str, Any]:
     """本机 local_git 路径的本地探测（不 SSH；仅存在性 + git 证据）。"""
-    import os
 
     root = validate_repo_root(repo_root)
     exists = os.path.isdir(root)
@@ -712,7 +707,7 @@ def _resolve_password_by_target(
     for item in _load_build_servers():
         if (item["host"], item["username"], item["port"]) == (host, username, port):
             if item.get("auth_env"):
-                return os.getenv(item["auth_env"], "")
+                return env_get(item["auth_env"], "")
     return ""
 
 
@@ -724,7 +719,7 @@ def _probe_via_server(
     validate_repo_root(repo_root)
     password = provided_password
     if not password and server.get("auth_env"):
-        password = os.getenv(server["auth_env"], "")
+        password = env_get(server["auth_env"], "")
     if not password:
         password = _resolve_password_by_target(
             server["host"], server["username"], int(server["port"]), "",

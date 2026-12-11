@@ -33,7 +33,6 @@ class RuntimeLoadingOrbitHandoffTests(RuntimeUiHarness):
             page = self.new_page()
             held_documents, held_api = [], []
             page.set_viewport_size({'width': width, 'height': height})
-            page.add_init_script("sessionStorage.setItem('gms_cluster_active_tab', 'management')")
 
             def hold_api(route, _request, pending=held_api):
                 path = route.request.url.split('?', 1)[0]
@@ -52,6 +51,7 @@ class RuntimeLoadingOrbitHandoffTests(RuntimeUiHarness):
                 page.route(f'**/api/{domain}/**', hold_api)
             try:
                 self.goto_shell(page)
+                page.evaluate("gmsPrivateSessionStorage.setItem('gms_cluster_active_tab', 'management')")
                 centers = []
                 for name, frame_id in (
                     ('redmine-agent', 'redmine-agent-frame'),

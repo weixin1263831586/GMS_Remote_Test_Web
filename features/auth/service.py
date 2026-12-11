@@ -3,16 +3,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
-import os
 import secrets
 import sqlite3
 import threading
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import open_write_sqlite
+from foundation.database import connect_readonly, open_write_sqlite
+from foundation.runtime_env import env_get
+from foundation.timestamps import utc_iso_stored, utc_now
 from foundation.websocket_registry import websocket_registry
 
 from .agent_enrollment import AgentTokenEnrollmentMixin
@@ -28,7 +30,7 @@ from .constants import (  # noqa: F401  (re-exported for back-compat)
 )
 from .rate_limit import AuthRateLimitMixin
 from .schema import initialize_auth_schema
-from .timestamps import seen_recently, to_utc_iso, utc_now
+from .timestamps import seen_recently
 
 
 AUTH_COOKIE_NAME = "gms_session"
@@ -65,12 +67,12 @@ _UNKNOWN_USER_DUMMY_HASH = "$".join((
 # Cookie expiry is also bounded on the server, even while polling keeps it active.
 DEFAULT_SESSION_ABSOLUTE_HOURS = 24
 SESSION_ABSOLUTE_HOURS = int(
-    os.getenv("GMS_SESSION_ABSOLUTE_HOURS", str(DEFAULT_SESSION_ABSOLUTE_HOURS))
+    env_get("GMS_SESSION_ABSOLUTE_HOURS", str(DEFAULT_SESSION_ABSOLUTE_HOURS))
 )
-SESSION_IDLE_HOURS = int(os.getenv("GMS_SESSION_IDLE_HOURS", "12"))
+SESSION_IDLE_HOURS = int(env_get("GMS_SESSION_IDLE_HOURS", "12"))
 # 管理员二次认证（提权）使用固定时长，不做滑动续期：普通会话的轮询
 # 会不断刷新 idle 超时，若提权跟随会话生命周期，会在整个工作日内保持。
-ELEVATION_MINUTES = int(os.getenv("GMS_ADMIN_ELEVATION_MINUTES", "30"))
+ELEVATION_MINUTES = int(env_get("GMS_ADMIN_ELEVATION_MINUTES", "30"))
 # 二次认证状态绑定当前会话，并随会话失效或重新登录清除。
 
 
@@ -187,7 +189,7 @@ class AuthService(
         self._validate_password(password)
         if role not in {"admin", "device_operator", "user"}:
             raise ValueError("角色必须是 admin、device_operator 或 user")
-        now = to_utc_iso(utc_now())
+        now = utc_iso_stored(utc_now())
         # Account identity is immutable and unrelated to login/SSH names.
         user_id = "usr_" + secrets.token_hex(16)
         with self._lock, self._connect() as conn:
@@ -218,7 +220,7 @@ class AuthService(
         username = self._validate_username(username)
         self._validate_password(password)
         cleaned_display_name = display_name.strip()
-        now = to_utc_iso(utc_now())
+        now = utc_iso_stored(utc_now())
         user_id = "usr_" + secrets.token_hex(16)
         with self._lock, self._connect() as conn:
             # Serialize the emptiness check with the insert across processes.
@@ -321,7 +323,7 @@ class AuthService(
             # The revocation and new session are committed atomically.
             if replace_token:
                 conn.execute("UPDATE platform_sessions SET revoked_at=? WHERE token_hash=?",
-                             (to_utc_iso(now), self.hash_token(replace_token)))
+                             (utc_iso_stored(now), self.hash_token(replace_token)))
             # Sessions are otherwise append-only. Opportunistic cleanup on
             # login bounds the table without requiring a scheduler.
             conn.execute(
@@ -331,7 +333,7 @@ class AuthService(
                    OR expires_at <= ?
                    OR idle_expires_at <= ?
                 """,
-                (to_utc_iso(now), to_utc_iso(now)),
+                (utc_iso_stored(now), utc_iso_stored(now)),
             )
             conn.execute(
                 """
@@ -343,10 +345,10 @@ class AuthService(
                 (
                     token_hash,
                     user_id,
-                    to_utc_iso(now),
-                    to_utc_iso(now),
-                    to_utc_iso(expires_at),
-                    to_utc_iso(idle_expires_at),
+                    utc_iso_stored(now),
+                    utc_iso_stored(now),
+                    utc_iso_stored(expires_at),
+                    utc_iso_stored(idle_expires_at),
                 ),
             )
             conn.commit()
@@ -360,7 +362,7 @@ class AuthService(
         with self._connect() as conn:
             conn.execute(
                 "UPDATE platform_sessions SET revoked_at = ? WHERE token_hash = ?",
-                (to_utc_iso(utc_now()), token_hash),
+                (utc_iso_stored(utc_now()), token_hash),
             )
             conn.commit()
         websocket_registry.revoke_sessions((token_hash,))
@@ -378,7 +380,7 @@ class AuthService(
                 SET revoked_at = ?
                 WHERE user_id = ? AND revoked_at IS NULL
                 """,
-                (to_utc_iso(utc_now()), user_id),
+                (utc_iso_stored(utc_now()), user_id),
             )
             conn.commit()
         websocket_registry.revoke_sessions(keys)
@@ -437,7 +439,7 @@ class AuthService(
                     next_role,
                     next_display_name,
                     next_disabled,
-                    to_utc_iso(utc_now()),
+                    utc_iso_stored(utc_now()),
                     user_id,
                 ),
             )
@@ -481,7 +483,7 @@ class AuthService(
                 SET password_hash = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (self._hash_password(password), to_utc_iso(utc_now()), user_id),
+                (self._hash_password(password), utc_iso_stored(utc_now()), user_id),
             )
             if cursor.rowcount == 0:
                 raise ValueError("用户不存在")
@@ -517,37 +519,49 @@ class AuthService(
                   AND EXISTS (SELECT 1 FROM platform_users WHERE id = ? AND role = 'admin' AND disabled = 0)
                 """,
                 (
-                    to_utc_iso(deadline),
+                    utc_iso_stored(deadline),
                     admin_user.id,
                     token_hash,
-                    to_utc_iso(now),
-                    to_utc_iso(now),
+                    utc_iso_stored(now),
+                    utc_iso_stored(now),
                     admin_user.id,
                 ),
             )
             conn.commit()
             return cur.rowcount > 0
 
+    def _connect_readonly(self):
+        """Open a fast read-only connection without WAL/schema write-path probes."""
+        self._ensure_initialized()
+        return connect_readonly(self.db_path)
+
+    def _query_elevation_grant(self, conn: sqlite3.Connection, token: str, now: str):
+        return conn.execute(
+            """
+            SELECT s.elevated_until, s.elevated_by_user_id
+            FROM platform_sessions s
+            JOIN platform_users actor ON actor.id = s.user_id
+            JOIN platform_users authorizer ON authorizer.id = s.elevated_by_user_id
+            WHERE s.token_hash = ? AND s.revoked_at IS NULL
+              AND s.expires_at > ? AND s.idle_expires_at > ?
+              AND s.elevated_until > ?
+              AND actor.disabled = 0
+              AND authorizer.role = 'admin' AND authorizer.disabled = 0
+            """,
+            (self.hash_token(token), now, now, now),
+        ).fetchone()
+
     def get_elevation_grant(self, token: str | None) -> dict[str, str] | None:
         """Return a live grant only while its authorizing admin remains enabled."""
         if not token:
             return None
-        now = to_utc_iso(utc_now())
-        with self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT s.elevated_until, s.elevated_by_user_id
-                FROM platform_sessions s
-                JOIN platform_users actor ON actor.id = s.user_id
-                JOIN platform_users authorizer ON authorizer.id = s.elevated_by_user_id
-                WHERE s.token_hash = ? AND s.revoked_at IS NULL
-                  AND s.expires_at > ? AND s.idle_expires_at > ?
-                  AND s.elevated_until > ?
-                  AND actor.disabled = 0
-                  AND authorizer.role = 'admin' AND authorizer.disabled = 0
-                """,
-                (self.hash_token(token), now, now, now),
-            ).fetchone()
+        now = utc_iso_stored(utc_now())
+        try:
+            with self._connect_readonly() as conn:
+                row = self._query_elevation_grant(conn, token, now)
+        except sqlite3.OperationalError:
+            with closing(self._connect()) as conn:
+                row = self._query_elevation_grant(conn, token, now)
         if not row:
             return None
         return {
@@ -577,50 +591,57 @@ class AuthService(
             conn.commit()
         return cursor.rowcount > 0
 
+    def _query_session_user(self, conn: sqlite3.Connection, token_hash: str, now):
+        return conn.execute(
+            """
+            SELECT u.*, s.last_seen_at AS session_last_seen_at
+            FROM platform_sessions s
+            JOIN platform_users u ON u.id = s.user_id
+            WHERE s.token_hash = ?
+              AND s.revoked_at IS NULL
+              AND u.disabled = 0
+              AND s.expires_at > ?
+              AND s.idle_expires_at > ?
+              AND s.created_at > ?
+            """,
+            (token_hash, utc_iso_stored(now), utc_iso_stored(now),
+             utc_iso_stored(now - timedelta(hours=SESSION_ABSOLUTE_HOURS))),
+        ).fetchone()
+
     def get_user_for_token(self, token: str | None, *, refresh: bool = True) -> CurrentUser | None:
         if not token:
             return None
         token_hash = self.hash_token(token)
         now = utc_now()
-        with self._lock, self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT u.*, s.last_seen_at AS session_last_seen_at
-                FROM platform_sessions s
-                JOIN platform_users u ON u.id = s.user_id
-                WHERE s.token_hash = ?
-                  AND s.revoked_at IS NULL
-                  AND u.disabled = 0
-                  AND s.expires_at > ?
-                  AND s.idle_expires_at > ?
-                  AND s.created_at > ?
-                """,
-                (token_hash, to_utc_iso(now), to_utc_iso(now),
-                 to_utc_iso(now - timedelta(hours=SESSION_ABSOLUTE_HOURS))),
-            ).fetchone()
-            if not row:
-                return None
-            if refresh:
-                # 节流：last_seen 距上次刷新不足 60s 时跳过 UPDATE。
-                # 轮询类请求（/test/status、/notifications 等）每 1~2s 一次，
-                # 每次都写认证库会把读请求全变成 SQLite 写热点。
-                idle_deadline = to_utc_iso(now + timedelta(hours=SESSION_IDLE_HOURS))
-                if not seen_recently(row["session_last_seen_at"], now):
-                    conn.execute(
-                        """
-                        UPDATE platform_sessions
-                        SET last_seen_at = ?, idle_expires_at = ?
-                        WHERE token_hash = ?
-                          AND last_seen_at < ?
-                        """,
-                        (
-                            to_utc_iso(now),
-                            idle_deadline,
-                            token_hash,
-                            to_utc_iso(now - timedelta(seconds=60)),
-                        ),
-                    )
-                    conn.commit()
+        try:
+            with self._connect_readonly() as conn:
+                row = self._query_session_user(conn, token_hash, now)
+        except sqlite3.OperationalError:
+            with self._lock, closing(self._connect()) as conn:
+                row = self._query_session_user(conn, token_hash, now)
+        if not row:
+            return None
+        if refresh and not seen_recently(row["session_last_seen_at"], now):
+            # 节流：last_seen 距上次刷新不足 60s 时跳过 UPDATE。
+            # 轮询类请求（/test/status、/notifications 等）每 1~2s 一次，
+            # 每次都写认证库会把读请求全变成 SQLite 写热点。
+            idle_deadline = utc_iso_stored(now + timedelta(hours=SESSION_IDLE_HOURS))
+            with self._lock, closing(self._connect()) as conn:
+                conn.execute(
+                    """
+                    UPDATE platform_sessions
+                    SET last_seen_at = ?, idle_expires_at = ?
+                    WHERE token_hash = ?
+                      AND last_seen_at < ?
+                    """,
+                    (
+                        utc_iso_stored(now),
+                        idle_deadline,
+                        token_hash,
+                        utc_iso_stored(now - timedelta(seconds=60)),
+                    ),
+                )
+                conn.commit()
         return self._row_to_user(row)
 
 
@@ -641,7 +662,7 @@ class AuthService(
                 GROUP BY u.id
                 ORDER BY username
                 """,
-                (to_utc_iso(utc_now()), to_utc_iso(utc_now())),
+                (utc_iso_stored(utc_now()), utc_iso_stored(utc_now())),
             ).fetchall()
         return [dict(row) for row in rows]
 

@@ -48,6 +48,28 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_dynamic_report_provenance_uses_shared_dense_controls(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.evaluate("switchPage('report-analysis', null)")
+            page.evaluate("""() => displayReportAnalysis({
+                report_name: 'provenance-fixture.xml',
+                summary: {total: 1, pass: 1, fail: 0, pass_rate: '100%'},
+                provenance: {cluster_job_id: 'job', automation_run_id: 'run',
+                    gerrit_change_id: 'change', redmine_issue_id: '123'},
+                failures: []
+            })""")
+            controls = page.locator("#report-details [data-provenance-page]")
+            expect(controls).to_have_count(4)
+            for control in controls.all():
+                expect(control).to_be_visible()
+                self.assertEqual(control.bounding_box()["height"], 24)
+                self.assertIn("ui-control--dense", control.get_attribute("class"))
+        finally:
+            page.close()
+
     def test_report_failure_selection_and_reentry(self):
         page = self.new_page()
         page_errors = []
@@ -161,6 +183,25 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                             ).height,
                             summaryHeight: rect('.report-overview-line').height,
                             overviewHeight: rect('.report-overview').height,
+                            logLeftGap: rect('.report-stack').left - detail.left,
+                            logRightGap: detail.right - rect('.report-stack').right,
+                            logBottomGap: detail.bottom - rect('.report-stack').bottom,
+                            logTopGap: rect('.report-stack').top - rect('.report-detail-heading').bottom,
+                            logNumberShared: document.querySelector('.report-stack-number').classList.contains('ui-source-line-number'),
+                            groupDisplays: [...document.querySelectorAll('#report-summary > .ui-detail-strip-group')].map(node => getComputedStyle(node).display),
+                            summaryDisplay: getComputedStyle(document.querySelector('#report-summary')).display,
+                            summaryMargin: getComputedStyle(document.querySelector('#report-summary')).marginBottom,
+                            paneGap: detail.left - list.right,
+                            headingHeight: rect('.report-failure-heading').height,
+                            headingGap: list.top - rect('.report-failure-heading').bottom,
+                            paneOrigin: list.left - rect('.report-overview').left,
+                            paneRightInset: rect('.report-overview').right - detail.right,
+                            splitterOrigin: rect('.report-failure-layout > .ui-workspace-resizer').left - rect('.report-overview').left,
+                            rightPaneOrigin: detail.left - rect('.report-overview').left,
+                            splitterWidth: rect('.report-failure-layout > .ui-workspace-resizer').width,
+                            listBorder: getComputedStyle(document.querySelector('#report-failure-list')).borderRight,
+                            detailBorder: getComputedStyle(document.querySelector('#report-failure-detail')).borderLeft,
+                            detailBorderWidth: parseFloat(getComputedStyle(document.querySelector('#report-failure-detail')).borderLeftWidth),
                             summaryItems: [...document.querySelectorAll(
                                 '#report-summary .report-summary-stats > div,'
                                 + '#report-summary .report-summary-context > div'
@@ -177,7 +218,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                             reportNameWrap: getComputedStyle(document.querySelector(
                                 '#report-summary .report-summary-report'
                             )).whiteSpace,
-                            actionTop: rect('.report-overview-actions').top,
+                            actionTop: rect('.report-overview-actions > button').top,
                             summaryWidth: rect('#report-summary').width,
                             summaryContentRight: rect('#report-summary .report-summary-report').right,
                             summaryRight: rect('#report-summary').right,
@@ -195,9 +236,30 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                             rootOverflow: document.documentElement.scrollWidth - innerWidth
                         };
                     }""")
-                    self.assertEqual(metrics["control"], "32px", metrics)
-                    self.assertLessEqual(metrics["summaryHeight"], 46, metrics)
-                    self.assertLessEqual(metrics["overviewHeight"], 50, metrics)
+                    self.assertEqual(metrics["control"], "24px", metrics)
+                    # The parent frame contributes its two border pixels.
+                    self.assertEqual(metrics["summaryHeight"], 34, metrics)
+                    self.assertEqual(metrics["overviewHeight"], 36, metrics)
+                    self.assertEqual(metrics["groupDisplays"], ["contents", "contents"], metrics)
+                    self.assertEqual(metrics["summaryDisplay"], "flex", metrics)
+                    self.assertEqual(metrics["summaryMargin"], "0px", metrics)
+                    self.assertEqual(metrics["paneGap"], metrics["splitterWidth"], metrics)
+                    self.assertEqual(metrics["paneGap"], 8, metrics)
+                    self.assertEqual(metrics["headingHeight"], 36, metrics)
+                    self.assertEqual(metrics["headingGap"], 0, metrics)
+                    self.assertEqual(metrics["paneOrigin"], 0, metrics)
+                    self.assertEqual(metrics["paneRightInset"], 0, metrics)
+                    self.assertEqual(metrics["splitterOrigin"], 250, metrics)
+                    self.assertEqual(metrics["rightPaneOrigin"], 258, metrics)
+                    self.assertEqual(metrics["listBorder"], metrics["detailBorder"], metrics)
+                    self.assertEqual(metrics["detailBorderWidth"], 1, metrics)
+                    # A single public frame pixel, with no additional content margin.
+                    for key in ("logLeftGap", "logRightGap", "logBottomGap"):
+                        self.assertEqual(metrics[key], 1, metrics)
+                    self.assertEqual(metrics["logTopGap"], 0, metrics)
+                    self.assertTrue(metrics["logNumberShared"], metrics)
+                    for item in metrics["summaryItems"]:
+                        self.assertEqual(item["height"], 24, metrics)
                     self.assertEqual(len(metrics["summaryItems"]), 9, metrics)
                     # Fail / pass-rate cells are 130px, the test-type cell is
                     # 190px, and every other semantic cell stays at 150px.
@@ -217,10 +279,10 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                         self.assertTrue(metrics["summaryOverflow"], metrics)
                     self.assertLessEqual(
                         max(item["top"] for item in metrics["summaryItems"])
-                        - min(item["top"] for item in metrics["summaryItems"]), 1, metrics
+                        - min(item["top"] for item in metrics["summaryItems"]), 0, metrics
                     )
                     self.assertLessEqual(
-                        abs(metrics["summaryItems"][0]["top"] - metrics["actionTop"]), 12, metrics
+                        abs(metrics["summaryItems"][0]["top"] - metrics["actionTop"]), 0, metrics
                     )
                     self.assertLessEqual(metrics["uploadSameRow"], 2, metrics)
                     self.assertGreater(metrics["summaryWidth"], 550, metrics)
@@ -228,13 +290,15 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     self.assertLessEqual(abs(metrics["headerActionsTop"] - metrics["headingTop"]), 14, metrics)
                     if not metrics["summaryOverflow"]:
                         self.assertLessEqual(metrics["summaryRight"] - metrics["summaryContentRight"], 16, metrics)
-                    self.assertLessEqual(metrics["listSameRow"], 2, metrics)
-                    self.assertGreater(metrics["listWidth"], 180, metrics)
+                    self.assertEqual(metrics["listSameRow"], 0, metrics)
+                    self.assertEqual(metrics["listWidth"], 250, metrics)
                     self.assertGreater(metrics["detailWidth"], 220, metrics)
-                    self.assertLessEqual(
-                        metrics["listWidth"] / (metrics["listWidth"] + metrics["detailWidth"]),
-                        0.24, metrics
-                    )
+                    handle = page.locator('.report-failure-layout > .ui-workspace-resizer')
+                    handle.focus()
+                    handle.press('ArrowRight')
+                    self.assertEqual(page.locator('#report-failure-list').bounding_box()['width'], 266)
+                    handle.press('Home')
+                    self.assertEqual(page.locator('#report-failure-list').bounding_box()['width'], 250)
                     self.assertEqual(page.locator(
                         "#report-failure-detail .report-stack-text"
                     ).first.evaluate("el => getComputedStyle(el).whiteSpace"), "pre-wrap")
@@ -451,9 +515,9 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                 self.assertLessEqual(geometry["centerY"], 1, geometry)
                 self.assertTrue(geometry["instructionsVisible"], geometry)
             for geometry in active.values():
-                self.assertAlmostEqual(geometry["height"], 84, delta=1, msg=geometry)
-                self.assertAlmostEqual(geometry["statusHeight"], geometry["height"], delta=1, msg=geometry)
-                self.assertLessEqual(geometry["statusTopDelta"], 1, geometry)
+                self.assertEqual(geometry["height"], 80, msg=geometry)
+                self.assertEqual(geometry["statusHeight"], geometry["height"], msg=geometry)
+                self.assertEqual(geometry["statusTopDelta"], 0, geometry)
                 self.assertLessEqual(geometry["centerY"], 1, geometry)
                 self.assertAlmostEqual(geometry["gap"], 8, delta=1, msg=geometry)
                 self.assertEqual(geometry["statusIcon"], 36)

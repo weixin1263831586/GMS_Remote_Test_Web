@@ -1,8 +1,9 @@
 """Authorization helpers for user-owned USB/IP client hosts."""
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from features.auth import CurrentUser, get_authenticated_user, is_elevated
+from foundation.error_model import ApiError
 
 
 def usbip_request_user(request: Request) -> CurrentUser | None:
@@ -30,4 +31,7 @@ def enforce_usbip_host_access(
         and explicit_host
         and explicit_host != request_host
     ):
-        raise HTTPException(403, "USB/IP host belongs to another client")
+        raise ApiError.forbidden(
+            "USB/IP host belongs to another client",
+            next_actions=({"action": "Authenticate as administrator or operate from the owning host"},),
+        )

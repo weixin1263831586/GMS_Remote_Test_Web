@@ -3,17 +3,23 @@
 const UT_STORAGE_KEY = 'gms_utility_tools_categories';
 const UT_CATEGORY_META_KEY = 'gms_utility_tools_category_meta';
 const UT_DEFAULT_CATEGORIES = {
-    'Gerrit工具': { icon: '📦', color: '#34a853' },
-    '设备工具': { icon: '📱', color: '#4285f4' },
-    '烧写工具': { icon: '🔥', color: '#ea4335' },
-    '测试工具': { icon: '✅', color: '#7c3aed' },
-    '报告工具': { icon: '📅', color: '#0ea5e9' },
-    '其他工具': { icon: '🔧', color: '#8e8e93' },
+    'Gerrit工具': { icon: '📦', color: 'var(--success-color)' },
+    '设备工具': { icon: '📱', color: 'var(--info-color)' },
+    '烧写工具': { icon: '🔥', color: 'var(--danger-color)' },
+    '测试工具': { icon: '✅', color: 'var(--primary-color)' },
+    '报告工具': { icon: '📅', color: 'var(--ui-icon-cyan)' },
+    '其他工具': { icon: '🔧', color: 'var(--text-muted)' },
 };
 
 // 网址与工具卡片按分类位置共用强调色，分类图标保留各自颜色。
 const TOOLS_CATEGORY_PALETTE = [
-    '#4285f4', '#34a853', '#ea4335', '#7c3aed', '#0ea5e9', '#ff9500', '#8e8e93',
+    'var(--info-color)',
+    'var(--success-color)',
+    'var(--danger-color)',
+    'var(--primary-color)',
+    'var(--ui-icon-cyan)',
+    'var(--warning-color)',
+    'var(--text-muted)',
 ];
 function toolsCategoryColor(catIndex) {
     const i = Number.isInteger(catIndex) && catIndex >= 0 ? catIndex : 0;
@@ -138,7 +144,7 @@ const ut_scanController = GmsScanController.create({
 // 与周报功能无关，移回本模块（file-size budget 拆分）。
 // 依赖：本文件头部的 UT_* 常量与状态，以及全局 showToast/state。
 function ut_getCategoryInfo(category) {
-    return ut_categoryMeta[category] || UT_DEFAULT_CATEGORIES[category] || { icon: '📁', color: '#8e8e93' };
+    return ut_categoryMeta[category] || UT_DEFAULT_CATEGORIES[category] || { icon: '📁', color: 'var(--text-muted)' };
 }
 
 function ut_loadToolsList() {
@@ -377,14 +383,7 @@ function ut_createToolCard(tool, category, index, cardColor) {
                 </button>`);
     }
     if (!tool.builtin_id) {
-        actions.push(`
-                <button type="button" class="btn-act act-edit" aria-label="编辑工具" data-tools-action="edit-tool" data-category="${escapeIconAttr(category)}" data-index="${index}">
-                    ✏️
-                </button>`);
-        actions.push(`
-                <button type="button" class="btn-act act-danger" aria-label="删除工具" data-tools-action="delete-tool" data-category="${escapeIconAttr(category)}" data-index="${index}">
-                    🗑️
-                </button>`);
+        actions.push(toolsRenderEditDeleteActions(category, index));
     }
     // Built-in tools get a hide button so users can remove them.
     if (tool.builtin_id) {

@@ -409,7 +409,7 @@ class DeviceOperationsTests(unittest.TestCase):
         device_lock_manager.force_unlock_device(serial)
         observed = {}
 
-        def reboot(device_id, _ssh=None, _wait_for_online=True):
+        def reboot(device_id, _ssh=None, _wait_for_online=True, _claim=None):
             claim = device_lock_manager.get_lock_status(device_id)
             observed.update(claim or {})
             return {"success": True}

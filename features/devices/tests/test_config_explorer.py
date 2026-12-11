@@ -8,6 +8,49 @@ from foundation.command_result import CommandResult
 
 
 class ConfigExplorerTests(unittest.TestCase):
+    def test_installed_package_detail_keeps_user_permission_boundaries(self):
+        output = """Packages:
+  Package [com.example.app] (123):
+    codePath=/data/app/example
+    versionCode=42 minSdk=23 targetSdk=35
+    versionName=2.4
+    requested permissions:
+      android.permission.CAMERA
+      android.permission.INTERNET
+    install permissions:
+      android.permission.INTERNET: granted=true
+    User 0: installed=true
+      runtime permissions:
+        android.permission.CAMERA: granted=true, flags=[ USER_SET ]
+    User 10: installed=false
+      runtime permissions:
+        android.permission.CAMERA: granted=false
+Hidden system packages:
+  Package [com.example.app] (321):
+    versionCode=1
+"""
+        completed = CommandResult(code=0, stdout=output, stderr='')
+        with patch.object(config_explorer, '_adb_argv', return_value=completed) as adb:
+            result = config_explorer.installed_package_detail('SERIAL', 'com.example.app')
+        self.assertEqual(result['version_code'], 42)
+        self.assertEqual(result['version_name'], '2.4')
+        self.assertEqual(result['install_permissions'], {'android.permission.INTERNET': True})
+        self.assertEqual(result['users']['0']['runtime_permissions'], {'android.permission.CAMERA': True})
+        self.assertEqual(result['users']['10']['runtime_permissions'], {'android.permission.CAMERA': False})
+        self.assertFalse(result['users']['10']['installed'])
+        self.assertEqual(adb.call_args.args[:3], ('SERIAL', 'shell', 'dumpsys'))
+
+    def test_installed_package_detail_rejects_nonexact_or_unsafe_package(self):
+        completed = CommandResult(
+            code=0, stdout='Packages:\n  Package [com.example.other] (123):\n    versionCode=1\n', stderr=''
+        )
+        with patch.object(config_explorer, '_adb_argv', return_value=completed) as adb:
+            with self.assertRaises(ValueError):
+                config_explorer.installed_package_detail('SERIAL', 'com.example;id')
+            adb.assert_not_called()
+            with self.assertRaises(LookupError):
+                config_explorer.installed_package_detail('SERIAL', 'com.example')
+
     def test_aapt2_path_accepts_separate_build_tools_config(self):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / "aapt2"

@@ -269,12 +269,9 @@ def test_temp_directory_enumeration_budget_reports_partial(tmp_path, monkeypatch
     for i in range(8):
         (synthetic / f"unrelated-{i}").mkdir()
     monkeypatch.setattr(disk_artifacts, "MAX_TEMP_DISCOVERY_ENTRIES", 3)
-    original_scandir = disk_artifacts.os.scandir
-
-    def fake_scandir(path):
-        return original_scandir(synthetic if str(path) == "/tmp" else path)
-
-    monkeypatch.setattr(disk_artifacts.os, "scandir", fake_scandir)
+    monkeypatch.setattr(
+        disk_artifacts, "runtime_tmp_root", lambda: synthetic,
+    )
     roots, note = disk_artifacts._additional_roots(
         root, test_log_root=None, worker_root=None, requested_data_root=False,
     )
@@ -303,10 +300,13 @@ def test_temp_report_directory_limit_marks_partial(tmp_path, monkeypatch):
         disk_artifacts, "upload_temp_root",
         lambda namespace="gms_uploads": str(root / "uploads" / namespace),
     )
+    monkeypatch.setattr(
+        disk_artifacts, "runtime_tmp_root", lambda: synthetic,
+    )
     real_scandir = disk_artifacts.os.scandir
 
     def fake_scandir(path):
-        return real_scandir(synthetic if str(path) == "/tmp" else path)
+        return real_scandir(path)
 
     monkeypatch.setattr(disk_artifacts.os, "scandir", fake_scandir)
     result = disk_artifacts.collect_disk_artifacts()

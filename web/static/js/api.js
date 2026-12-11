@@ -106,18 +106,15 @@ async function _apiCallOnce(url, method, data, opts) {
             state.clientId = result.client_id;
 
             if (result.client_id.startsWith('unknown@')) {
-                debugLog(`[apiCall] Detected unknown client: ${result.client_id}`);
 
                 if (!state.usernameDetectShown) {
                     state.usernameDetectShown = true;
-                    debugLog('[apiCall] Showing username detect modal for:', result.ip);
 
-                    setTimeout(() => {
+                    window.GmsResources.timeout(() => {
                         if (!window.GmsDocumentAbort.signal.aborted) showUsernameDetectModal(result.ip);
                     }, 500);
                 }
             } else if (oldClientId !== result.client_id) {
-                debugLog(`[apiCall] Updated state.clientId: ${oldClientId} -> ${result.client_id}`);
             }
         }
 
@@ -134,7 +131,6 @@ async function _apiCallOnce(url, method, data, opts) {
                 && !opts.background
                 && (opts.shouldRetry?.() ?? true)
             ) {
-                debugLog('[apiCall] 403 elevation_required — prompting for admin credentials');
                 const granted = await (window.requestElevatedAccess
                     ? window.requestElevatedAccess('需要管理员权限执行此操作')
                     : Promise.resolve(false));
@@ -177,7 +173,6 @@ async function _apiCallOnce(url, method, data, opts) {
         return result;
     } catch (error) {
         if (isApiRequestCancelled(error, opts.signal)) throw error;
-        debugLog('API Error:', error);
         if (!error.suppressToast && !opts.silentToast) {
             showToast(error.message, 'error');
         }
@@ -201,7 +196,7 @@ function runAfterAuthReady(callback) {
         invoke();
         return;
     }
-    window.addEventListener('gms:auth-ready', invoke, {once: true});
+    window.GmsResources.listen(window, 'gms:auth-ready', invoke, {once: true});
 }
 
 function showAuthGate(setupRequired = false) {
@@ -251,7 +246,7 @@ function showAuthGate(setupRequired = false) {
     if (title) title.textContent = setupRequired ? '初始化管理员账户' : '登录';
     if (submit) submit.textContent = setupRequired ? '创建管理员并进入' : '登录';
     const needsBootstrapToken = setupRequired && state.authBootstrapTokenRequired !== false;
-    if (bootstrapTokenRow) bootstrapTokenRow.style.display = needsBootstrapToken ? 'flex' : 'none';
+    if (bootstrapTokenRow) bootstrapTokenRow.style.display = needsBootstrapToken ? '' : 'none';
     if (bootstrapTokenHelp) bootstrapTokenHelp.hidden = !needsBootstrapToken;
     if (bootstrapTokenInput) bootstrapTokenInput.required = needsBootstrapToken;
     if (usernameInput) {
@@ -311,7 +306,7 @@ function showAuthGate(setupRequired = false) {
         prefillAuthUsernameFromClient().finally(checkClientSshAtGate);
     }
     if (!wasVisible && !focusInsideGate) {
-        setTimeout(() => {
+        window.GmsResources.timeout(() => {
             if (document.activeElement && gate.contains(document.activeElement)) return;
             const usernameInput = document.getElementById('auth-username');
             const passwordInput = document.getElementById('auth-password');
@@ -360,7 +355,6 @@ async function prefillAuthUsernameFromClient() {
             usernameInput.placeholder = `用户名@${clientIp}，例如 gms@${clientIp}`;
         }
     } catch (error) {
-        debugLog('[Auth] client identity prefill failed:', error);
     } finally {
         if (usernameInput.placeholder.includes('正在读取客户端身份')) {
             usernameInput.placeholder = defaultPlaceholder;
@@ -397,7 +391,7 @@ function closeAuthGate() {
     if (state.authReady) continueAppInitialization();
 }
 
-document.addEventListener('keydown', event => {
+window.GmsResources.listen(document, 'keydown', event => {
     if (event.key !== 'Escape') return;
     const gate = document.getElementById('auth-gate');
     if (gate && gate.style.display === 'flex') {
@@ -420,8 +414,8 @@ function hideClientSshWarning() {
 function scheduleClientSshCheck() {
     clientSshCheckGeneration += 1;
     hideClientSshWarning();
-    if (clientSshCheckTimer) clearTimeout(clientSshCheckTimer);
-    clientSshCheckTimer = setTimeout(() => {
+    clientSshCheckTimer?.();
+    clientSshCheckTimer = window.GmsResources.timeout(() => {
         clientSshCheckTimer = null;
         checkClientSshAtGate();
     }, 350);
@@ -443,7 +437,6 @@ async function checkClientSshAtGate() {
         const response = await window.GmsApi.requestRaw('/api/auth/client-ssh-status', { credentials: 'same-origin' });
         if (response.ok) result = await response.json();
     } catch (error) {
-        debugLog('[Auth] client SSH probe failed:', error);
     }
     if (generation !== clientSshCheckGeneration) return;
     // 只解释“当前浏览器来源主机”的客户端 SSH 登录。管理员账号或
@@ -591,7 +584,6 @@ async function resolveClientAccountIdentity() {
             return identity;
         }
     } catch (error) {
-        debugLog('[Auth] client identity resolution failed:', error);
     }
     return '';
 }
@@ -723,6 +715,17 @@ function applyRoleBasedUiAccess() {
 function isPlatformAdmin() {
     return state.currentUser ? state.currentUser.role === 'admin' : !state.authRequired;
 }
+
+// /api/config/read returns deployment topology and needs a live elevation. A
+// caller that already knows the session cannot read it must not issue the
+// request: the browser reports every refusal as a console error and the caller
+// gets no value back. Endpoints stay authoritative — a stale "yes" here only
+// means the caller's own 403 handling runs as before.
+function canReadDeploymentConfig() {
+    return !state.authRequired || isPlatformAdmin() || state.elevated === true;
+}
+
+window.gmsCanReadDeploymentConfig = canReadDeploymentConfig;
 
 window.AnalysisMode = AnalysisMode;
 window.createFormData = createFormData;

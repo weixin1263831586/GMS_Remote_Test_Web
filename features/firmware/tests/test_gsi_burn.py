@@ -10,20 +10,26 @@
 
 import asyncio
 import contextlib
+import json
 import threading
 import unittest
 from contextlib import asynccontextmanager
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.requests import Request as StarletteRequest
 
 from features.auth import CurrentUser
-from features.firmware import api, gsi_burn, runtime
+from features.firmware import api, gsi_burn, runtime, task_contract
 from foundation.command_result import CommandResult
+from foundation.database import connect_readonly
 from foundation.error_model import ApiError
+from foundation.task_mirror import bind_task_registry
+from foundation.task_registry import TaskRegistry
 
 
 class FakeConfigManager:
@@ -52,6 +58,12 @@ class LockTracker:
     async def release(self, client_id, devices):
         self.released.append((client_id, list(devices)))
 
+    def get_lock_status(self, device: str):
+        for client_id, devices in reversed(self.locked):
+            if device in devices:
+                return {"lease_id": f"lease-{device}", "generation": 1, "source_id": f"firmware:{client_id}"}
+        return None
+
 
 def _ok_partition(_ssh, devices):
     return list(devices), []
@@ -69,6 +81,9 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
     def setUp(self):
         self.locks = LockTracker()
         self.runtime_directory = TemporaryDirectory()
+        self.registry = TaskRegistry(Path(self.runtime_directory.name) / "tasks.db")
+        bind_task_registry(self.registry)
+        self.addCleanup(bind_task_registry, None)
         runtime.configure_runtime(
             config_manager=FakeConfigManager(),
             ssh_manager=FakeSshManager(),
@@ -144,6 +159,10 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
             gsi_burn, "_resolve_gsi_remote_image",
             new=lambda *_args: ("/remote/system.img", None),
         ))
+        stack.enter_context(patch.object(
+            gsi_burn, "device_lock_manager",
+            new=self.locks,
+        ))
 
     def test_exception_after_lock_releases_device_locks(self):
         async def exploding_routes(_devices):
@@ -155,7 +174,7 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json()["code"], "INTERNAL_ERROR")
-        self.assertEqual(self.locks.released, [("codex@127.0.0.1", ["D1"])])
+        self.assertEqual(self.locks.released, [("id-codex", ["D1"])])
 
     def test_cancelled_http_waiter_does_not_release_live_burn_lock(self):
         async def run():
@@ -167,7 +186,15 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
                 await proceed.wait()
                 return CommandResult(stdout="", stderr="", code=0)
 
-            request = SimpleNamespace()
+            request = StarletteRequest({
+                "type": "http", "method": "POST", "path": "/api/burn/gsi",
+                "headers": [], "query_string": b"",
+            })
+            # 该用例直接驱动协程（不经过鉴权中间件），因此显式给出调用主体，
+            # 让设备 claim 属主解析与真实请求一致。
+            request.state.current_user = CurrentUser(
+                id="id-codex", username="codex", role="user"
+            )
             req = gsi_burn.GSIBurnRequest(
                 devices=["D1"], script_path="/tmp/run.sh", system_img="/tmp/system.img"
             )
@@ -193,7 +220,7 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
                     proceed.set()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-            self.assertEqual(self.locks.released, [("codex@127.0.0.1", ["D1"])])
+            self.assertEqual(self.locks.released, [("id-codex", ["D1"])])
 
         asyncio.run(run())
 
@@ -241,8 +268,9 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
         self.assertIn("部分设备烧写失败", body["error"])
         self.assertIn("timed out", body["results"][0]["error"])
         self.assertFalse(body["results"][0]["success"])
-        # 单设备失败后锁仍按正常路径释放。
-        self.assertEqual(self.locks.released, [("codex@127.0.0.1", ["D1"])])
+        # 超时没有观察到远端退出，设备锁保留到租约过期，不交给下一个任务。
+        released_devices = [device for _client, devices in self.locks.released for device in devices]
+        self.assertNotIn("D1", released_devices)
 
     def test_remote_fastboot_failure_returns_502_envelope(self):
         async def failed_run_stream(*_args, **_kwargs):
@@ -257,6 +285,28 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json()['code'], 'UPSTREAM_FAILURE')
         self.assertIn('部分设备烧写失败', response.json()['error'])
+
+    def test_gsi_burn_shares_the_firmware_burn_task_record(self):
+        async def failed_run_stream(*_args, **_kwargs):
+            return CommandResult(stdout='', stderr='remote fastboot failed', code=1)
+
+        with contextlib.ExitStack() as stack:
+            self._patch_common(stack)
+            stack.enter_context(patch.object(gsi_burn, 'prepare_gsi_command', return_value='/remote/run.sh'))
+            stack.enter_context(patch.object(gsi_burn, 'ssh_executor',
+                                            new=SimpleNamespace(run_stream=failed_run_stream)))
+            self._post_burn()
+
+        with connect_readonly(self.registry.path) as conn:
+            rows = conn.execute("SELECT * FROM tasks WHERE kind=?", (task_contract.KIND,)).fetchall()
+        self.assertEqual(1, len(rows))
+        row = rows[0]
+        self.assertEqual(task_contract.FAILED, row['status'])
+        # 归属与固件烧写一致：资源属主（设备 claim 身份）+ 认证的执行主体。
+        # 浏览器 client_id 只是传输句柄，不能当作审计主体。
+        self.assertEqual('id-codex', row['owner_id'])
+        self.assertEqual('id-codex', row['actor_id'])
+        self.assertEqual(['D1'], json.loads(row['payload_json'])['devices'])
 
     def test_shell_metacharacter_device_serial_rejected_before_remote_work(self):
         """设备序列号先过 sanitize_device_ids：注入串直接 400，不触远端。"""

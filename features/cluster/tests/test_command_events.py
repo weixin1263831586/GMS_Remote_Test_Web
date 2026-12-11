@@ -6,11 +6,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from features.cluster import commands_api
 from features.cluster.repository import ClusterRepository
+from foundation import task_mirror
+from foundation.error_model import ApiError, register_api_error_handler
+from foundation.task_registry import TaskRegistry
 
 
 def _repository(tmp: str) -> ClusterRepository:
@@ -134,6 +137,70 @@ class CommandEventsRepositoryTests(unittest.TestCase):
             self.assertEqual(remaining, 0)
 
 
+class CommandOutboxTests(unittest.TestCase):
+    def test_unavailable_registry_replays_delivery_and_late_ack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repository(tmp)
+            registry = TaskRegistry(Path(tmp) / "tasks.sqlite3")
+            with mock.patch.object(task_mirror, "_registry", None):
+                command = repo.create_command({
+                    "worker_id": "worker-A",
+                    "command_type": "flash_gsi",
+                    "payload": {"owner_id": "owner-A"},
+                    "actor_id": "automation:run-1",
+                })
+                command_id = command["id"]
+                repo.poll_commands("worker-A")
+                with repo.connect() as conn:
+                    conn.execute(
+                        "UPDATE cluster_commands SET delivered_at='2000-01-01' WHERE id=?",
+                        (command_id,),
+                    )
+                repo.poll_commands("worker-A", limit=0, redelivery_seconds=1)
+                repo.ack_command("worker-A", command_id, {"status": "completed"})
+                repo.ack_command("worker-A", command_id, {"status": "running"})
+                self.assertEqual(repo.get_command(command_id)["status"], "completed")
+                with repo.connect() as conn:
+                    rows = conn.execute(
+                        "SELECT status,actor_id FROM task_status_outbox WHERE task_id=? ORDER BY seq",
+                        (command_id,),
+                    ).fetchall()
+                self.assertEqual(
+                    [row[0] for row in rows], ["queued", "delivered", "queued", "completed"]
+                )
+                self.assertEqual({row[1] for row in rows}, {"automation:run-1"})
+            with mock.patch.object(task_mirror, "_registry", registry):
+                self.assertEqual(repo.flush_task_status_events(), 4)
+                self.assertEqual(repo.flush_task_status_events(), 0)
+            records = registry.list_tasks(owner_id="owner-A", kind="device_command")
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].status, "completed")
+            self.assertEqual(records[0].actor_id, "automation:run-1")
+
+    def test_outbox_insert_failure_rolls_back_command_ack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repository(tmp)
+            with mock.patch.object(task_mirror, "_registry", None):
+                command = repo.create_command({
+                    "worker_id": "worker-A",
+                    "command_type": "flash_gsi",
+                    "actor_id": "actor-A",
+                    "payload": {"owner_id": "owner-A"},
+                })
+                with mock.patch(
+                    "features.cluster.repository.commands.stage_task_mirror",
+                    side_effect=RuntimeError("injected outbox failure"),
+                ), self.assertRaisesRegex(RuntimeError, "injected outbox"):
+                    repo.ack_command("worker-A", command["id"], {"status": "completed"})
+                self.assertEqual(repo.get_command(command["id"])["status"], "queued")
+                with repo.connect() as conn:
+                    rows = conn.execute(
+                        "SELECT status FROM task_status_outbox WHERE task_id=? ORDER BY seq",
+                        (command["id"],),
+                    ).fetchall()
+                self.assertEqual([row[0] for row in rows], ["queued"])
+
+
 class CommandAccessOwnerTests(unittest.TestCase):
     def test_job_owner_is_authoritative_even_when_payload_spoofs_other_owner(self):
         repository = mock.Mock()
@@ -146,7 +213,7 @@ class CommandAccessOwnerTests(unittest.TestCase):
         with mock.patch.object(commands_api, "get_authenticated_user", return_value=browser), \
              mock.patch.object(commands_api, "is_elevated", return_value=False), \
              mock.patch.object(commands_api, "service", return_value=fake_service):
-            with self.assertRaises(HTTPException) as rejected:
+            with self.assertRaises(ApiError) as rejected:
                 commands_api._require_command_access(request, command)
             self.assertEqual(rejected.exception.status_code, 404)
             repository.get_job.assert_called_with("job-one")
@@ -157,7 +224,7 @@ class CommandAccessOwnerTests(unittest.TestCase):
             # A deleted or inaccessible job cannot delegate access to its
             # stale command payload.
             repository.get_job.return_value = None
-            with self.assertRaises(HTTPException) as missing:
+            with self.assertRaises(ApiError) as missing:
                 commands_api._require_command_access(request, command)
             self.assertEqual(missing.exception.status_code, 404)
 
@@ -180,6 +247,7 @@ class CommandEventsApiTests(unittest.TestCase):
         patch 全部 stop 掉，端点请求时 service 已被还原成未配置状态。
         """
         app = FastAPI()
+        register_api_error_handler(app)
         app.include_router(commands_api.router, prefix="/api/cluster")
         holder = mock.Mock()
         holder.return_value.repository = repo
@@ -189,6 +257,52 @@ class CommandEventsApiTests(unittest.TestCase):
             item.start()
         self.addCleanup(lambda: [item.stop() for item in started])
         return TestClient(app)
+
+    def test_session_header_accepts_current_generation_and_rejects_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = ClusterRepository(Path(tmp) / "cluster.sqlite3")
+            repo.register_worker({
+                "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+                "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+                "session_id": "session-a", "capabilities": {},
+            })
+            command = repo.create_command({
+                "worker_id": "worker-246", "command_type": "refresh_devices",
+                "payload": {},
+            })
+            repo.register_worker({
+                "worker_id": "worker-246", "name": "remote", "hostname": "ats-246",
+                "address": "172.16.14.246", "agent_version": "1", "max_jobs": 1,
+                "session_id": "session-b", "capabilities": {},
+            })
+            client = self._client(repo, [
+                mock.patch.object(commands_api, "_authenticate", return_value=None),
+            ])
+            current = client.post(
+                f"/api/cluster/workers/worker-246/commands/{command['id']}/events",
+                headers={
+                    "Authorization": "Bearer token",
+                    "X-GMS-Worker-Session": "session-b",
+                    "X-GMS-Worker-Generation": "2",
+                },
+                json={"events": [{"sequence": 0, "message": "live"}]},
+            )
+            self.assertEqual(current.status_code, 200, current.text)
+            self.assertEqual(current.json()["inserted"], 1)
+            stale = client.post(
+                f"/api/cluster/workers/worker-246/commands/{command['id']}/events",
+                headers={
+                    "Authorization": "Bearer token",
+                    "X-GMS-Worker-Session": "session-a",
+                    "X-GMS-Worker-Generation": "1",
+                },
+                json={"events": [{"sequence": 1, "message": "stale"}]},
+            )
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(
+                [item["message"] for item in repo.list_command_events(command["id"])],
+                ["live"],
+            )
 
     def test_worker_events_endpoint_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -244,3 +358,47 @@ class CommandEventsApiTests(unittest.TestCase):
             self.assertTrue(data["success"])
             self.assertEqual([e["sequence"] for e in data["events"]], [1])
             self.assertEqual(data["command"], {"id": "cmd-1", "status": "running"})
+
+    def test_create_command_rejects_incomplete_identity_and_unattached_job_inheritance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repository(tmp)
+            repo.heartbeat("worker-A", {
+                "agent_version": "1",
+                "running_jobs": [],
+                "devices": [{"serial": "DEV-1", "state": "available"}],
+                "suites": [],
+            })
+            job = repo.create_job_with_leases({
+                "worker_id": "worker-A",
+                "owner_id": "owner-A",
+                "actor_id": "actor-job",
+                "devices": ["worker-A:DEV-1"],
+            })
+            # Non-host command without owner+actor must be refused before DB insert.
+            with self.assertRaises(ApiError):
+                repo.create_command({
+                    "worker_id": "worker-A",
+                    "command_type": "flash_gsi",
+                    "payload": {"owner_id": "owner-A"},
+                })
+            # Targeting a job without attach_to_job must not implicitly borrow job['actor_id'].
+            with self.assertRaises(ApiError):
+                repo.create_command({
+                    "worker_id": "worker-A",
+                    "command_type": "stop_test",
+                    "job_id": job["id"],
+                    "payload": {},
+                })
+            with repo.connect() as conn:
+                rows = conn.execute(
+                    "SELECT COUNT(*) FROM cluster_commands WHERE id != 'cmd-1' "
+                    "AND command_type IN ('flash_gsi', 'stop_test')"
+                ).fetchone()
+            self.assertEqual(rows[0], 0)
+            # Explicit host command remains allowed without account identity.
+            host_cmd = repo.create_command({
+                "worker_id": "worker-A",
+                "command_type": "refresh_suites",
+                "payload": {},
+            })
+            self.assertEqual(host_cmd["status"], "queued")

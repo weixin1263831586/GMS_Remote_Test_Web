@@ -3,14 +3,13 @@
 import asyncio
 import ipaddress
 import json
-import os
 import re
 import subprocess
 import threading
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import (
@@ -21,10 +20,12 @@ from features.auth import (
 )
 from foundation import runtime_env
 from foundation.error_model import ApiError
+from foundation.errors import handle_api_errors
 from foundation.gms_assistant_url import normalize_assistant_url
 from foundation.private_config import atomic_write_json
 from foundation.processes import run_checked_command
 from foundation.responses import error_response, success_response
+from foundation.runtime_env import env_get
 from foundation.static_routes import apply_static_routes
 
 from . import runtime
@@ -138,10 +139,10 @@ def _get_tailscale_ip() -> str:
 
 def _build_tailscale_url(ip: str, request: Request | None = None) -> str:
     """Build Tailscale access URL from IP and GMS port."""
-    port = os.environ.get('GMS_PORT', '5001')
+    port = env_get('GMS_PORT', '5001')
     scheme = (
-        os.environ.get('GMS_TAILSCALE_SCHEME')
-        or os.environ.get('GMS_PUBLIC_SCHEME')
+        env_get('GMS_TAILSCALE_SCHEME')
+        or env_get('GMS_PUBLIC_SCHEME')
         or (request.headers.get('x-forwarded-proto') if request else None)
         or (request.url.scheme if request else None)
         or 'http'
@@ -155,7 +156,7 @@ def _build_tailscale_url(ip: str, request: Request | None = None) -> str:
 def normalize_sidebar_order(raw_order: Any) -> list[str]:
     """校验并去重侧边栏排序，丢弃不属于当前页面的历史残留名。"""
     if not isinstance(raw_order, list):
-        raise HTTPException(status_code=400, detail="order 必须是数组")
+        raise ApiError.malformed_request("order 必须是数组")
 
     order = []
     seen = set()
@@ -169,7 +170,7 @@ def normalize_sidebar_order(raw_order: Any) -> list[str]:
             seen.add(page)
 
     if not order:
-        raise HTTPException(status_code=400, detail="order 不能为空")
+        raise ApiError.malformed_request("order 不能为空")
     if 'devices' in seen and 'devices-console' in seen:
         order.remove('devices-console')
         order.insert(order.index('devices') + 1, 'devices-console')
@@ -264,7 +265,7 @@ def _config_view(request: Request) -> dict:
         safe_config["wifi"].pop("encrypted_password", None)
         safe_config["wifi"]["password"] = ""
         safe_config["wifi"]["has_password"] = bool(
-            os.getenv("GMS_WIFI_PASSWORD")
+            env_get("GMS_WIFI_PASSWORD")
             or wifi.get("encrypted_password")
             or wifi.get("password")
         )
@@ -304,6 +305,7 @@ async def get_opengrok_config(
 
 
 @router.get("/api/tailscale/status")
+@handle_api_errors
 async def get_tailscale_status(
     request: Request,
     _user: CurrentUser | None = Depends(
@@ -315,6 +317,7 @@ async def get_tailscale_status(
 
 
 @router.post("/api/tailscale/ensure")
+@handle_api_errors
 async def ensure_tailscale_url(
     request: Request,
     _admin: CurrentUser = Depends(require_elevated_admin),
@@ -534,6 +537,7 @@ async def update_static_routes_config(
 
 
 @router.get("/api/sidebar-order")
+@handle_api_errors
 async def get_sidebar_order(
     request: Request,
     _user: CurrentUser | None = Depends(
@@ -552,6 +556,7 @@ async def get_sidebar_order(
 
 
 @router.post("/api/sidebar-order")
+@handle_api_errors
 async def save_sidebar_order(
     request: Request,
     req: dict = Body(default={}),
@@ -614,5 +619,8 @@ def save_navigation_preferences(
         for key in ("order", "visible_pages"):
             if key in updates:
                 current[key] = list(updates[key])
-        atomic_write_json(path, current)
+        try:
+            atomic_write_json(path, current)
+        except OSError as exc:
+            raise ApiError.dependency_unavailable("保存导航偏好失败") from exc
     return current

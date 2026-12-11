@@ -160,6 +160,182 @@ def test_retry_after_staging_is_idempotent_and_does_not_recreate_chunks():
         assert not list(session.glob("chunk_*"))
 
 
+def _sampled_fingerprint(body: bytes, file_name="update.img", last_modified=0):
+    """按浏览器（file-browser.js::getFirmwareUploadFingerprint）的公式算摘要。"""
+    import hashlib
+
+    sample = 64 * 1024
+    size = len(body)
+    offsets = [0, max(0, (size - sample) // 2), max(0, size - sample)]
+    digest = hashlib.sha256(
+        f"{file_name}\0{size}\0{last_modified}\0".encode()
+    )
+    for offset in offsets:
+        digest.update(body[offset:offset + sample])
+    return digest.hexdigest()
+
+
+def _sampled_form(content: bytes, **overrides):
+    fields = {
+        "fingerprint_scheme": chunk_uploads.SAMPLED_FINGERPRINT_SCHEME,
+        "file_last_modified": "1733900000000",
+    }
+    fields.update(overrides)
+    return _chunk_form(content, **fields)
+
+
+def test_sampled_fingerprint_from_the_browser_is_accepted():
+    last_modified = 1733900000000
+    body = b"12345678"
+    fingerprint = _sampled_fingerprint(body, last_modified=last_modified)
+    state = _state()
+    with TemporaryDirectory() as root:
+        asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _sampled_form(body[:4], content_fingerprint=fingerprint),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        accepted, merged = asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _sampled_form(body[4:], chunk_index="1", content_fingerprint=fingerprint),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        assert accepted.status_code == 200
+        assert _payload(accepted)["staged"] is True
+        assert merged is None
+        staged, error = chunk_uploads.load_staged_upload(root, "alice", "upload-1")
+        assert error is None
+        assert staged["size"] == len(body)
+
+
+def test_sampled_fingerprint_mismatch_keeps_chunks_for_retry():
+    """内容与声明摘要不符时，分片必须保留，客户端重传少量分片即可恢复。"""
+    body = b"12345678"
+    wrong = "ab" * 32
+    state = _state()
+    with TemporaryDirectory() as root:
+        asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _sampled_form(body[:4], content_fingerprint=wrong),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        rejected, merged = asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _sampled_form(body[4:], chunk_index="1", content_fingerprint=wrong),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        assert rejected.status_code == 400
+        assert "fingerprint" in _payload(rejected)["error"].lower()
+        assert merged is None
+        session = Path(chunk_uploads.upload_session_dir(root, "alice", "upload-1"))
+        assert sorted(path.name for path in session.glob("chunk_*")) == [
+            "chunk_00000",
+            "chunk_00001",
+        ]
+        assert not list(session.glob("staged-*"))
+
+        # 分片仍在，用正确摘要重传最后一块即可完成暂存。
+        fingerprint = _sampled_fingerprint(body, last_modified=1733900000000)
+        recovered, _ = asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _sampled_form(
+                    body[4:], chunk_index="1", content_fingerprint=fingerprint,
+                ),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        assert recovered.status_code == 400  # 会话摘要已固定为错误值
+        assert "metadata does not match" in _payload(recovered)["error"].lower()
+
+
+def test_declared_fingerprint_without_a_scheme_is_rejected_before_staging():
+    """无方案的旧式声明无法核对；必须在删分片前拒绝，而不是静默通过。"""
+    import hashlib
+
+    body = b"12345678"
+    digest = hashlib.sha256(body).hexdigest()
+    state = _state()
+    with TemporaryDirectory() as root:
+        asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _chunk_form(b"1234", content_fingerprint=digest),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        rejected, merged = asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _chunk_form(b"5678", chunk_index="1", content_fingerprint=digest),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        assert rejected.status_code == 400
+        assert "scheme" in _payload(rejected)["error"].lower()
+        assert merged is None
+        session = Path(chunk_uploads.upload_session_dir(root, "alice", "upload-1"))
+        assert len(list(session.glob("chunk_*"))) == 2
+
+
+def test_session_metadata_upgrades_with_the_fingerprint_scheme():
+    """旧会话缺方案/修改时间时，后续分片补齐即可，不能整体判为冲突。"""
+    last_modified = 1733900000000
+    body = b"12345678"
+    fingerprint = _sampled_fingerprint(body, last_modified=last_modified)
+    state = _state()
+    with TemporaryDirectory() as root:
+        asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _chunk_form(b"1234", content_fingerprint=fingerprint),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        upgraded, merged = asyncio.run(
+            chunk_uploads.handle_chunk_upload(
+                _sampled_form(
+                    body[4:], chunk_index="1", content_fingerprint=fingerprint,
+                ),
+                "alice",
+                root,
+                state,
+                3600,
+            )
+        )
+        assert upgraded.status_code == 200
+        assert _payload(upgraded)["staged"] is True
+        assert merged is None
+        session = Path(chunk_uploads.upload_session_dir(root, "alice", "upload-1"))
+        metadata = json.loads((session / "upload_metadata.json").read_text(encoding="utf-8"))
+        assert metadata["fingerprint_scheme"] == chunk_uploads.SAMPLED_FINGERPRINT_SCHEME
+        assert metadata["file_last_modified"] == last_modified
+
+
 def test_content_fingerprint_prevents_stale_resume_for_same_file_metadata():
     state = _state()
     first_fingerprint = "a" * 64
@@ -420,3 +596,157 @@ def test_maybe_cleanup_rate_limits_repeated_calls():
         )
         assert second == 0
         assert stale_again.exists()
+
+
+def _age_session(session: Path, seconds: int) -> None:
+    """Backdate a session directory and every file inside it."""
+    stamp = time.time() - seconds
+    for item in [session, *session.rglob('*')]:
+        os.utime(item, (stamp, stamp))
+
+
+def test_staging_sweep_reclaims_idle_merged_session():
+    """烧写失败/中断后残留的 merged 镜像由周期 janitor 回收。"""
+    with TemporaryDirectory() as root:
+        session = Path(chunk_uploads.upload_session_dir(root, 'client', 'abandoned'))
+        session.mkdir(parents=True)
+        (session / 'staged-update.img').write_bytes(b'firmware' * 4096)
+        _age_session(session, 7200)
+
+        result = chunk_uploads.sweep_staging_sessions(root, max_age=3600)
+
+        assert result['removed_sessions'] == 1
+        assert result['freed_bytes'] == len(b'firmware' * 4096)
+        assert not session.exists()
+
+
+def test_staging_sweep_keeps_session_with_recent_upload_progress():
+    """分片续传会刷新文件 mtime：未超窗口的会话不得被回收。"""
+    with TemporaryDirectory() as root:
+        session = Path(chunk_uploads.upload_session_dir(root, 'client', 'resuming'))
+        session.mkdir(parents=True)
+        _age_session(session, 7200)
+        # 目录已旧，但分片仍在写 → 会话活跃。
+        (session / 'chunk_00000').write_bytes(b'fresh')
+        result = chunk_uploads.sweep_staging_sessions(root, max_age=3600)
+
+        assert result['removed_sessions'] == 0
+        assert session.exists()
+
+
+def test_staging_sweep_keeps_live_burn_lock_holder():
+    """烧写可长达 90 分钟且不刷新文件 mtime，靠锁持有者 PID 保护。"""
+    with TemporaryDirectory() as root:
+        session = Path(chunk_uploads.upload_session_dir(root, 'client', 'burning'))
+        session.mkdir(parents=True)
+        (session / 'staged-update.img').write_bytes(b'firmware')
+        (session / '.burn.lock').write_text(str(os.getpid()), encoding='ascii')
+        _age_session(session, 7200)
+
+        result = chunk_uploads.sweep_staging_sessions(root, max_age=3600)
+
+        assert result['removed_sessions'] == 0
+        assert session.exists()
+
+
+def test_staging_sweep_lock_files_are_not_activity():
+    """janitor 自己的锁文件 mtime 不得把已废弃会话判成活跃。"""
+    with TemporaryDirectory() as root:
+        session = Path(chunk_uploads.upload_session_dir(root, 'client', 'stale-locks'))
+        session.mkdir(parents=True)
+        (session / 'staged-update.img').write_bytes(b'firmware')
+        (session / '.merge.lock').write_text('', encoding='ascii')
+        _age_session(session, 7200)
+        # 锁文件被刚访问过（例如上一次 janitor 探活）。
+        os.utime(session / '.merge.lock', None)
+
+        result = chunk_uploads.sweep_staging_sessions(root, max_age=3600)
+
+        assert result['removed_sessions'] == 1
+        assert not session.exists()
+
+
+def test_staging_sweep_dry_run_reports_without_deleting():
+    with TemporaryDirectory() as root:
+        session = Path(chunk_uploads.upload_session_dir(root, 'client', 'idle'))
+        session.mkdir(parents=True)
+        (session / 'staged-update.img').write_bytes(b'firmware' * 8)
+        _age_session(session, 7200)
+
+        result = chunk_uploads.sweep_staging_sessions(root, max_age=3600, dry_run=True)
+
+        assert result == {'removed_sessions': 1, 'freed_bytes': 64}
+        assert session.exists()
+
+
+def test_staging_sweep_missing_root_is_a_noop():
+    with TemporaryDirectory() as root:
+        result = chunk_uploads.sweep_staging_sessions(
+            os.path.join(root, 'absent'), max_age=3600
+        )
+        assert result == {'removed_sessions': 0, 'freed_bytes': 0}
+
+
+def test_staging_sweep_reclaims_across_clients():
+    with TemporaryDirectory() as root:
+        first = Path(chunk_uploads.upload_session_dir(root, 'client-a', 'one'))
+        second = Path(chunk_uploads.upload_session_dir(root, 'client-b', 'two'))
+        for session in (first, second):
+            session.mkdir(parents=True)
+            (session / 'staged-update.img').write_bytes(b'firmware')
+            _age_session(session, 7200)
+
+        result = chunk_uploads.sweep_staging_sessions(root, max_age=3600)
+
+        assert result['removed_sessions'] == 2
+        assert not first.exists() and not second.exists()
+
+
+def test_staging_session_max_age_is_bounded_by_env(monkeypatch):
+    monkeypatch.setenv('GMS_FIRMWARE_STAGING_MAX_AGE_HOURS', '0')
+    assert chunk_uploads.staging_session_max_age() == 3600
+    monkeypatch.setenv('GMS_FIRMWARE_STAGING_MAX_AGE_HOURS', 'not-a-number')
+    assert chunk_uploads.staging_session_max_age() == 24 * 3600
+    monkeypatch.setenv('GMS_FIRMWARE_STAGING_MAX_AGE_HOURS', '6')
+    assert chunk_uploads.staging_session_max_age() == 6 * 3600
+
+
+
+def test_staging_sweep_post_lock_recheck_ignores_refreshed_dir_mtime():
+    """janitor 自己创建 .merge.lock 会刷新会话目录 mtime。
+
+    加锁后的二次校验若仍看目录 mtime，就会把刚判定为可回收的会话重新
+    判成活跃，`gms_firmware_uploads` 于是永远清不掉。
+    """
+    with TemporaryDirectory() as root:
+        session = Path(chunk_uploads.upload_session_dir(root, 'client', 'dir-mtime'))
+        session.mkdir(parents=True)
+        (session / 'staged-update.img').write_bytes(b'firmware')
+        _age_session(session, 7200)
+        cutoff = time.time() - 3600
+        assert chunk_uploads._reclaimable_session(str(session), cutoff)
+
+        lock = chunk_uploads.try_acquire_sync_lock(session / '.merge.lock')
+        assert lock is not None
+        try:
+            # 目录 mtime 已被锁文件刷新，但会话本身没有新的上传进度。
+            assert chunk_uploads._session_last_activity(str(session)) >= cutoff
+            assert chunk_uploads._reclaimable_session(
+                str(session), cutoff, include_dir_mtime=False
+            )
+        finally:
+            chunk_uploads.release_sync_lock(lock)
+
+
+def test_staging_sweep_prunes_emptied_client_dir():
+    """回收后不留空 client 目录污染 staging root。"""
+    with TemporaryDirectory() as root:
+        session = Path(chunk_uploads.upload_session_dir(root, 'client', 'only'))
+        session.mkdir(parents=True)
+        (session / 'staged-update.img').write_bytes(b'firmware')
+        _age_session(session, 7200)
+
+        chunk_uploads.sweep_staging_sessions(root, max_age=3600)
+
+        assert not (Path(root) / chunk_uploads.safe_upload_token('client')).exists()
+        assert Path(root).is_dir()

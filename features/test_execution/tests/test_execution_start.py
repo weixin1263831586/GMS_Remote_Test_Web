@@ -130,6 +130,7 @@ class TestDurableStartTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, sentinel)
         self.assertEqual(start.call_args.args[1], "alice")
+        self.assertEqual(start.call_args.kwargs["actor_id"], "agent:token-1")
 
     async def test_configured_local_worker_id_is_not_dispatched_as_remote(self):
         with tempfile.TemporaryDirectory() as directory:

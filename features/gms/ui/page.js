@@ -4,7 +4,7 @@
     const allTabs = [...monitorTabs, ...issueTabs];
     let initialTab = new URLSearchParams(window.location.search).get('tab') || '';
     if (!allTabs.includes(initialTab)) {
-      initialTab = window.gmsReadPrivateStorage(TAB_STORAGE_KEY, true) || '';
+      initialTab = window.GmsPageRefresh.tabs.read(TAB_STORAGE_KEY, allTabs[0]) || '';
     }
     let tab = allTabs.includes(initialTab) ? initialTab : 'changes';
     let globalSearchActive = false;
@@ -63,9 +63,9 @@
     const criticalFilterIds = ['critical_year', 'critical_month', 'critical_version', 'critical_kind'];
     const gerritStatusTone = status => ({merged:'is-success',partial:'is-warning',open:'is-info',missing:'is-danger'})[status] || '';
     const GERRIT_LABELS = {merged: '已合入', partial: '部分合入', open: '评审中', missing: '未合入', unknown: '未能核对'};
-    const criticalFilterState = new Map();
-    let activeCriticalFilter = null;
-    let criticalFilterPanel;
+    const criticalFilters = window.GmsMultiSelectFilters.create({
+      id: 'critical-filter-panel', onChange: () => setGerritFilter(),
+    });
     let gerritByPatch = null;
     // 全局搜索（跨三类）统一聚合列规范，与 GMS Update Monitor 相同。
     const GLOBAL_HEADERS = ['类别', '标识', '摘要', '时间/发布', '操作'];
@@ -352,7 +352,7 @@
     }
     function rememberTab() {
       try {
-        window.gmsWritePrivateStorage(TAB_STORAGE_KEY, tab, true);
+        window.GmsPageRefresh.tabs.write(TAB_STORAGE_KEY, tab);
       } catch (_) {}
     }
     function setTab(next) {
@@ -379,7 +379,7 @@
       loadAll(true);
     }
     function syncFilterVisibility() {
-      closeCriticalFilter();
+      criticalFilters.close();
       const groups = [
         [['issue_type', 'product_section', 'exemption_id'], tab === 'exemptions'],
         [['gerrit_status', 'gerrit-refresh', 'critical-legacy-toggle', ...criticalFilterIds], tab === 'critical'],
@@ -446,115 +446,17 @@
       ].filter(Boolean).join(' · '));
     }
     function selectedCriticalValues(id) {
-      return [...(criticalFilterState.get(id)?.selected || [])];
-    }
-    function updateCriticalFilterButton(id) {
-      const state = criticalFilterState.get(id);
-      const button = document.getElementById(id);
-      const labels = state.options.filter(option => state.selected.has(option.value)).map(option => option.label);
-      button.textContent = labels.length === 0 ? state.title : labels.length === 1 ? labels[0] : '已选 ' + labels.length + ' 项';
-      button.setAttribute('aria-label', state.name + '：' + (labels.join('、') || state.title));
+      return criticalFilters.selected(id);
     }
     function filterOptions(id, values, title, label = x => x) {
-      const previous = criticalFilterState.get(id);
-      const options = values.map(value => ({value, label: label(value)}));
-      const selected = new Set(values.filter(value => previous?.selected.has(value)));
-      if (activeCriticalFilter === id && JSON.stringify(previous?.options) !== JSON.stringify(options)) closeCriticalFilter();
-      criticalFilterState.set(id, {
-        name: previous?.name || document.getElementById(id).getAttribute('aria-label'),
-        title, options, selected,
-      });
-      updateCriticalFilterButton(id);
-    }
-    function closeCriticalFilter(restoreFocus=false) {
-      if (!activeCriticalFilter) return;
-      const button = document.getElementById(activeCriticalFilter);
-      activeCriticalFilter = null;
-      criticalFilterPanel.hidden = true;
-      button.setAttribute('aria-expanded', 'false');
-      if (restoreFocus && !button.disabled) button.focus();
-    }
-    function openCriticalFilter(id) {
-      const button = document.getElementById(id);
-      if (button.disabled) return;
-      if (activeCriticalFilter === id) { closeCriticalFilter(); return; }
-      closeCriticalFilter();
-      const state = criticalFilterState.get(id);
-      if (!state) return;
-      const panel = criticalFilterPanel;
-      panel.replaceChildren();
-      panel.setAttribute('aria-label', state.name);
-      const clear = document.createElement('button');
-      clear.type = 'button';
-      clear.className = 'critical-filter-clear';
-      clear.textContent = state.title;
-      const checkboxes = [];
-      const sync = () => {
-        const current = criticalFilterState.get(id);
-        clear.setAttribute('aria-pressed', String(current.selected.size === 0));
-        checkboxes.forEach(input => { input.checked = current.selected.has(input.value); });
-        updateCriticalFilterButton(id);
-      };
-      clear.addEventListener('click', () => {
-        criticalFilterState.get(id).selected.clear();
-        sync();
-        setGerritFilter();
-      });
-      panel.append(clear);
-      state.options.forEach(option => {
-        const row = document.createElement('label');
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.value = option.value;
-        input.addEventListener('change', () => {
-          const selected = criticalFilterState.get(id).selected;
-          if (input.checked) selected.add(option.value);
-          else selected.delete(option.value);
-          sync();
-          setGerritFilter();
-        });
-        checkboxes.push(input);
-        const label = document.createElement('span');
-        label.textContent = option.label;
-        row.append(input, label);
-        panel.append(row);
-      });
-      sync();
-      activeCriticalFilter = id;
-      button.setAttribute('aria-expanded', 'true');
-      const rect = button.getBoundingClientRect();
-      panel.style.width = rect.width + 'px';
-      panel.style.left = rect.left + 'px';
-      panel.hidden = false;
-      const height = panel.offsetHeight;
-      panel.style.top = Math.max(8, Math.min(rect.bottom + 4 + height <= innerHeight - 8 ? rect.bottom + 4 : rect.top - height - 4, innerHeight - height - 8)) + 'px';
-      clear.focus();
+      criticalFilters.setOptions(document.getElementById(id), values, title, label);
     }
     function initCriticalFilters() {
-      criticalFilterPanel = document.createElement('div');
-      criticalFilterPanel.id = 'critical-filter-panel';
-      criticalFilterPanel.className = 'critical-filter-panel';
-      criticalFilterPanel.hidden = true;
-      criticalFilterPanel.setAttribute('role', 'group');
-      document.body.append(criticalFilterPanel);
       for (const id of criticalFilterIds) {
         const button = document.getElementById(id);
         filterOptions(id, [], button.textContent);
       }
       filterOptions('gerrit_status', ['missing','partial','open','merged','unknown'], '全部状态', value => GERRIT_LABELS[value]);
-      for (const id of [...criticalFilterIds, 'gerrit_status']) {
-        document.getElementById(id).addEventListener('click', () => openCriticalFilter(id));
-      }
-      const outside = event => {
-        if (activeCriticalFilter && !criticalFilterPanel.contains(event.target) &&
-            !document.getElementById(activeCriticalFilter).contains(event.target)) closeCriticalFilter();
-      };
-      document.addEventListener('pointerdown', outside);
-      document.addEventListener('focusin', outside);
-      document.addEventListener('keydown', event => {
-        if (activeCriticalFilter && event.key === 'Escape') { event.preventDefault(); closeCriticalFilter(true); }
-      });
-      window.addEventListener('resize', () => closeCriticalFilter());
     }
     function populateCriticalFilters() {
       const rows = criticalItems || [];
@@ -573,7 +475,7 @@
       const statuses = selectedCriticalValues('gerrit_status');
       statusControl.title = selectedVersions.length ? '按所选适用 Android 版本的合入状态筛选（任一匹配）' : '按总体合入状态筛选';
       statusControl.disabled = !criticalGerritReady;
-      if (statusControl.disabled && activeCriticalFilter === 'gerrit_status') closeCriticalFilter();
+      if (statusControl.disabled && criticalFilters.activeId === 'gerrit_status') criticalFilters.close();
       const matches = (values, value) => !values.length || values.includes(value);
       const filtered = criticalItems.filter(item => {
         if (!matches(years, String(item.year)) || !matches(months, item.bulletin_month) || !matches(kinds, item.patch_kind)) return false;
@@ -910,6 +812,7 @@
         frame.name = 'suite-direct-download-frame';
         frame.style.display = 'none';
         document.body.appendChild(frame);
+        window.GmsResources.document.iframe(frame);
       }
       frame.src = safeUrl;
       showToast('已开始下载套件');

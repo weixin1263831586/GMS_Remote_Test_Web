@@ -204,8 +204,6 @@ class ReportFilesApiTests(unittest.TestCase):
                     archive.writestr(f"{run_folder}/{filename}", kind)
 
             class FakeRepository:
-                db_path = root / "cluster.sqlite3"
-
                 @staticmethod
                 def get_worker(_worker_id):
                     return {"status": "online"}
@@ -238,6 +236,7 @@ class ReportFilesApiTests(unittest.TestCase):
 
             cluster = SimpleNamespace(
                 config=SimpleNamespace(local_worker_id="ats-worker-controller"),
+                data_root=root,
                 repository=FakeRepository(),
                 has_command_agent=lambda _worker_id: True,
             )
@@ -256,6 +255,7 @@ class ReportFilesApiTests(unittest.TestCase):
                 bundle = asyncio.run(create_remote_report_bundle(
                     report,
                     owner_id=CURRENT_USER.id,
+                    actor_id=CURRENT_USER.actor_id,
                     timeout_seconds=1,
                 ))
 
@@ -542,16 +542,16 @@ class ResolveReportAttachmentsCleanupTests(unittest.TestCase):
     def setUp(self):
         self.tmp = TemporaryDirectory()
         self.created_dirs: list[Path] = []
-        self._real_mkdtemp = files_api.tempfile.mkdtemp
+        real_scratch = files_api.make_runtime_scratch_dir
 
-        def tracking_mkdtemp(*args, **kwargs):
-            path = Path(self._real_mkdtemp(*args, **kwargs))
+        def tracking_scratch(prefix, project_root=None):
+            path = Path(real_scratch(prefix, project_root))
             self.created_dirs.append(path)
-            return str(path)
+            return path
 
         self._patches = [
             patch.object(
-                files_api.tempfile, "mkdtemp", side_effect=tracking_mkdtemp
+                files_api, "make_runtime_scratch_dir", side_effect=tracking_scratch
             ),
             patch(
                 "features.reports.files_api.require_authenticated_user",

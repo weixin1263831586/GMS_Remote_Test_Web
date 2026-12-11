@@ -55,12 +55,7 @@ def ensure_schema(
 ) -> None:
     """Check file/schema identity; initializers version migrations with user_version."""
     path = Path(path).resolve()
-    identity = _identity(conn, path)
     with _lock:
-        if _initialized.get(path) == identity:
-            _initialized.move_to_end(path)
-            return
-        # Another reader may have initialized this file while we waited.
         identity = _identity(conn, path)
         if _initialized.get(path) == identity:
             _initialized.move_to_end(path)

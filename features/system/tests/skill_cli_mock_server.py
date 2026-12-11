@@ -22,6 +22,35 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        if self.path in {
+            "/api/devices/aoa/profiles", "/api/devices/aoa/profiles/profile-1",
+            "/api/devices/aoa/certifications", "/api/knowledge/spaces",
+            "/api/knowledge/docs?space_id=&limit=100",
+            "/api/knowledge/docs/doc-1?revision=",
+            "/api/knowledge/docs/doc-1/versions?limit=100",
+            "/api/firmware-shares", "/api/reports/diagnosis/diag-1",
+            "/api/cluster/suites/files?worker_id=worker-a&suite_path=suite&path=",
+            "/api/cluster/suites/search?worker_id=worker-a&suite_path=suite&query=apk&limit=30",
+            "/api/gerrit-dashboard/changes?query=status%3Aopen",
+            "/api/gerrit-dashboard/review-queue?owner=",
+        }:
+            self._write_json(200, {"success": True, "data": {}})
+            return
+        if self.path == "/api/cluster/commands/cmd-partial":
+            self._write_json(200, {"success": True, "command": {
+                "id": "cmd-partial", "status": "completed",
+                "result": {"summary": {"failed": 1}, "results": [{"success": False}]},
+            }})
+            return
+        if self.path == "/api/cluster/commands/cmd-1":
+            self._write_json(200, {"success": True, "command": {"id": "cmd-1", "status": "completed"}})
+            return
+        if self.path == "/api/cluster/commands/cmd-1/events?after=-1&limit=500":
+            self._write_json(200, {"success": True, "events": []})
+            return
+        if self.path == "/api/test/logs/list":
+            self._write_json(200, {"success": True, "logs": []})
+            return
         if self.path == "/api/auth/status":
             self._write_json(
                 200,
@@ -161,6 +190,9 @@ class ApiHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if self.path == "/api/config-explorer/packages-with-path?device_id=SERIAL-1&package=com.example":
+            self._write_json(200, {"success": True, "data": {"package": "com.example", "version_code": 42}})
+            return
         if self.path == "/api/cluster/jobs?limit=100":
             self._write_json(
                 200,
@@ -178,6 +210,26 @@ class ApiHandler(BaseHTTPRequestHandler):
                     "job": {"id": "job-complete", "status": "completed"},
                 },
             )
+            return
+        if self.path in {"/api/cluster/jobs/job-follow", "/api/cluster/jobs/job-follow-denied"}:
+            self._write_json(200, {
+                "success": True, "job": {"id": self.path.rsplit("/", 1)[-1],
+                "status": "completed", "current_attempt_id": "attempt-1"},
+            })
+            return
+        if self.path == "/api/cluster/jobs/job-follow/events?after=-1&limit=100":
+            self._write_json(200, {"success": True, "events": [{"sequence": 3}]})
+            return
+        if self.path == "/api/cluster/jobs/job-follow-denied/events?after=-1&limit=100":
+            self._write_json(403, {"detail": "Forbidden"})
+            return
+        if self.path == "/api/reports/list?cluster_job_id=job-follow&attempt_id=attempt-1&limit=2":
+            self._write_json(200, {"has_more": False, "reports": [{
+                "report_id": "report-1", "cluster_job_id": "job-follow", "attempt_id": "attempt-1",
+            }]})
+            return
+        if self.path == "/api/reports/failure-summary?report_id=report-1":
+            self._write_json(200, {"success": True, "failed": 1, "cases": [{"name": "testCase"}]})
             return
         if self.path == "/api/cluster/jobs/job-failed":
             self._write_json(
@@ -211,6 +263,12 @@ class ApiHandler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             parsed_body = {}
         self.__class__.requests.append((self.path, parsed_body))
+        if self.path == "/api/cluster/suite-library/a.zip/fingerprint":
+            self._write_json(200, {"success": True, "data": {"sha256": "a" * 64}})
+            return
+        if self.path in {"/api/cluster/suites/download", "/api/cluster/suites/extract"}:
+            self._write_json(200, {"success": True, "accepted": True, "command_id": "cmd-1"})
+            return
         if self.path == "/api/config/update":
             self._write_json(409, {"detail": "Configuration is busy"})
             return
@@ -245,6 +303,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._write_json(200, {"success": True})
             return
         if self.path in {
+            "/api/devices/factory-reset",
+            "/api/devices/reboot",
+            "/api/devices/wake-screen",
+            "/api/cluster/devices/actions",
             "/api/devices/bootloader-lock",
             "/api/devices/bootloader-unlock",
             "/api/devices/bootloader-status",
@@ -276,6 +338,28 @@ class ApiHandler(BaseHTTPRequestHandler):
                     },
                 },
             )
+            return
+        if self.path == "/api/test/parse-args":
+            params = parsed_body.get("params") or []
+            if "parse-denied" in params:
+                self._write_json(403, {"detail": "Forbidden"})
+                return
+            self._write_json(
+                200,
+                {
+                    "success": True,
+                    "device": params[0],
+                    "test_type": params[1],
+                    "test_module": params[2],
+                    "test_suite": params[-1],
+                },
+            )
+            return
+        if self.path == "/api/test/start":
+            response = {"success": True}
+            if parsed_body.get("test_module") != "missing-job-id":
+                response["data"] = {"cluster_job_id": "job-complete"}
+            self._write_json(200, response)
             return
         if self.path == "/api/cluster/jobs/job-complete/cancel":
             self._write_json(

@@ -1,90 +1,24 @@
 <!doctype html>
-<html lang="zh-CN" data-ui-type-root="data-table">
+<html lang="zh-CN" data-ui-type-root="data-table" data-refresh-workspace="gms-assistant" data-refresh-query="tab">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GMS 更新中心</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
-  <link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
-  <link rel="stylesheet" href="/static/css/data-table-page.css?v=0f269a3678dc">
-  <link rel="stylesheet" href="/static/css/modal.css?v=5198d36d6b52">
-  <link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
-  <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
+  <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
+  <link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
+  <link rel="stylesheet" href="/static/css/data-table-page.css?v=8d614f6e7603">
+  <link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
+  <link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
+  <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
+  <script src="/static/js/embedded-ui/resource-registry.js"></script>
   <script src="/static/js/modal-lifecycle.js?v=661d0d988030" defer></script>
-  <script src="/static/js/dialog-frame.js?v=f1ae96eaf2ee" defer></script>
-  <script src="/static/js/utils.js?v=21d0f4ebab7a"></script>
-  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=167b1470836d">
-  <style>
-    :root { color-scheme: dark; --border:var(--border-color); --muted:var(--text-secondary); --bg:var(--dark-bg); --text:var(--text-primary); --head:var(--light-bg); --card:var(--card-bg); --primary:var(--primary-color); }
-    /* All eight tabs share one left-aligned navigation and right-aligned action bar. */
-    .mainline-toolbar { flex:0 0 auto; flex-wrap:wrap; justify-content:space-between; margin-bottom:var(--ui-spacing-sm); }
-    .mainline-toolbar > .tabs { flex:0 1 auto; max-width:100%; }
-    .mainline-toolbar > .filters { flex:0 1 auto; justify-content:flex-end; max-width:100%; margin:0 0 0 auto; }
-    .mainline-toolbar .filters > :not([data-busy-size]) { flex:0 0 auto; min-width:0; max-width:100%; width:auto; box-sizing:border-box; }
-    .mainline-toolbar .filters #q { width:240px; }
-    .mainline-toolbar .filters #critical_year { width:94px; }
-    .mainline-toolbar .filters #critical_month { width:112px; }
-    .mainline-toolbar .filters #critical_version { width:112px; }
-    .mainline-toolbar .filters #critical_kind { width:112px; }
-    .mainline-toolbar .filters #gerrit_status { width:112px; }
-    .mainline-toolbar .filters #source_key { width:150px; }
-    .mainline-toolbar .filters #type_filter { width:150px; }
-    .mainline-toolbar .filters :is(#monitor_version,#requirement_kind,#change_kind,#cve_year) { width:112px; }
-    .mainline-toolbar .filters #cve_module { width:144px; }
-    .mainline-toolbar .filters #exemption_id { width:110px; }
-    .mainline-toolbar .filters #issue_type { width:100px; }
-    .mainline-toolbar .filters #product_section { width:120px; }
-    .mainline-toolbar :is(.filters,.tabs) button:not([data-busy-size]) { padding-inline:var(--ui-spacing-sm); white-space:nowrap; }
-    .mainline-toolbar .filters .critical-filter { position:relative; text-align:left; padding-right:24px; overflow:hidden; text-overflow:ellipsis; background:var(--bg); color:var(--text); border:1px solid var(--border); }
-    .critical-filter::after { content:""; position:absolute; right:10px; top:50%; width:6px; height:6px; border-right:1px solid currentColor; border-bottom:1px solid currentColor; transform:translateY(-70%) rotate(45deg); pointer-events:none; }
-    .critical-filter[aria-expanded="true"]::after { transform:translateY(-25%) rotate(225deg); }
-    .critical-filter-panel { position:fixed; z-index:100; box-sizing:border-box; max-height:min(320px, calc(100vh - 16px)); overflow-x:hidden; overflow-y:auto; padding:2px; background:var(--bg); border:1px solid var(--border); border-radius:var(--ui-radius-control); box-shadow:0 6px 18px #0005; }
-    .critical-filter-panel[hidden] { display:none; }
-    .critical-filter-panel label, .critical-filter-panel .critical-filter-clear { display:flex; align-items:center; gap:4px; box-sizing:border-box; min-width:0; padding:var(--ui-spacing-sm) 4px; width:100%; text-align:left; cursor:pointer; color:var(--text); white-space:normal; overflow-wrap:anywhere; }
-    .critical-filter-panel label:hover, .critical-filter-panel .critical-filter-clear:hover { background:var(--head); }
-    .critical-filter-panel .critical-filter-clear { background:transparent; border:0; border-bottom:1px solid var(--border); border-radius:0; }
-    .critical-filter-panel .critical-filter-clear[aria-pressed="true"] { color:var(--primary); }
-    .critical-filter-panel input[type="checkbox"] { flex:0 0 14px; width:14px; min-width:0; height:14px; min-height:0; margin:0; padding:0; accent-color:var(--primary); }
-    .critical-filter-panel label span { min-width:0; overflow-wrap:anywhere; }
-    #section-badge { flex:0 0 auto; margin-bottom:var(--ui-spacing-sm); text-align:right; white-space:normal; overflow-wrap:anywhere; }
-    #section-badge[hidden] { display:none; }
-    @media (max-width:600px) {
-      .mainline-toolbar > .filters { width:100%; }
-      .mainline-toolbar .filters #q { flex:1 1 100%; width:100%; }
-    }
-    .table-detail-link { display:block; max-width:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; background:transparent; color:inherit; border:0; height:auto; padding:0; font:inherit; cursor:pointer; }
-    .table-detail-link:hover { text-decoration:underline; }
-    .table-detail-link:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
-    #critical-detail-copy[hidden] { display:none; }
-    .critical-description { white-space: normal; overflow-wrap: anywhere; }
-    .critical-description details .wrap { white-space: normal; overflow-wrap: anywhere; }
-    .critical-kind, .critical-version { white-space: nowrap; }
-    .critical-matrix-group, .critical-matrix-status, .critical-source { text-align: center; }
-    .critical-matrix-status, .critical-matrix-group { border-left: 1px solid var(--border); }
-    .critical-matrix-table tbody tr:hover { background: var(--lighter-bg); }
-    .critical-matrix-table .critical-exemptions { white-space: normal; overflow-wrap: anywhere; }
-    .critical-text-button { background: transparent; color: inherit; border: 0; padding: 0; height: auto; text-align: inherit; white-space: normal; overflow-wrap: anywhere; font: inherit; cursor: pointer; }
-    .critical-text-button:hover { text-decoration: underline; }
-    .critical-text-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-    .critical-evidence-record { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; border: 1px solid var(--border); border-radius: 6px; margin: 4px 0; }
-    #critical-detail-dialog { margin: 0; border: 0; max-width: none; max-height: none; }
-    #critical-detail-dialog:not([open]) { display: none; }
-    #critical-detail-dialog::backdrop { background: transparent; }
-    .critical-matrix .gerrit-badge { white-space: nowrap; }
-    .critical-status-stack { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:calc(24px + 1.4em); line-height:1.4; }
-    .critical-status-stack > button.critical-text-button { display:flex; align-items:center; min-height:0; }
-    .critical-status-stack > .muted { line-height:1.4; }
-    #critical-legacy-toggle { flex: 0 0 auto; white-space: nowrap; background: var(--light-bg); color: var(--text-secondary); border: 1px solid var(--border-color); }
-    #critical-legacy-toggle[aria-pressed="true"] { color: var(--primary-light); border-color: var(--primary-color); }
-    #critical-legacy-toggle:disabled { opacity: .55; cursor: default; }
-    .toast { position:fixed; left:50%; bottom:46px; transform:translateX(-50%); max-width:min(720px, calc(100vw - 32px)); background:var(--lighter-bg); color:#fff; border:1px solid var(--border); border-radius:var(--ui-radius-control); padding:9px 12px; box-shadow:0 8px 24px rgba(0,0,0,.35);  z-index:9999; display:none; }
-    .toast.show { display:block; }
-    .toast.error { background:#3b1118; border-color:#7f1d1d; }
-      .tabs [data-tab].scan-active { position: relative; }
-    .tabs [data-tab].scan-active::after { content: ""; position: absolute; right: 2px; top: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--primary-light); }
-</style>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
-    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
+  <script src="/static/js/dialog-frame.js?v=75098fde466a" defer></script>
+  <script src="/static/js/utils.js?v=c899c8346ef7"></script>
+  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
+  <link rel="stylesheet" href="/static/css/gms-update-workbench.css?v=75b771b82a6d">
+  <link rel="stylesheet" href="/static/css/multi-select-filter.css?v=9083f0a4a262">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
+    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
 </head>
 <body class="ui-data-table-controls">
   <header class="ui-page-edge">
@@ -109,7 +43,7 @@
         <button data-tab="patch" data-click="setTab" data-a0="patch">Mainline包安全补丁</button>
         <button data-tab="critical" data-click="setTab" data-a0="critical">Critical_Patch</button>
       </div>
-      <div class="filters ui-toolbar-actions">
+      <div class="filters ui-toolbar-actions ui-workspace-toolbar ui-workspace-toolbar--filter">
         <input id="q" placeholder="全局搜索" aria-label="全局搜索全部八类数据" title="跨八个表格搜索">
         <select id="source_key" aria-label="数据来源" style="display:none">
           <option value="">全部来源</option>
@@ -130,11 +64,11 @@
         <select id="issue_type"><option value="">全部类型</option><option>CTS</option><option>MTS</option><option>GTS</option></select>
         <select id="product_section"><option value="">全部小节</option><option>Android</option><option>Android Go</option></select>
         <input id="exemption_id" placeholder="豁免ID">
-        <button type="button" class="critical-filter" id="critical_year" aria-label="年份" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部年份</button>
-        <button type="button" class="critical-filter" id="critical_month" aria-label="月份" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部月份</button>
-        <button type="button" class="critical-filter" id="critical_version" aria-label="Android版本" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部版本</button>
-        <button type="button" class="critical-filter" id="critical_kind" aria-label="补丁类型" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部类型</button>
-        <button type="button" class="critical-filter" id="gerrit_status" aria-label="Gerrit合入状态" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none" disabled>全部状态</button>
+        <button type="button" class="ui-multi-select-trigger" id="critical_year" aria-label="年份" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部年份</button>
+        <button type="button" class="ui-multi-select-trigger" id="critical_month" aria-label="月份" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部月份</button>
+        <button type="button" class="ui-multi-select-trigger" id="critical_version" aria-label="Android版本" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部版本</button>
+        <button type="button" class="ui-multi-select-trigger" id="critical_kind" aria-label="补丁类型" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部类型</button>
+        <button type="button" class="ui-multi-select-trigger" id="gerrit_status" aria-label="Gerrit合入状态" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none" disabled>全部状态</button>
         <button id="gerrit-refresh" style="display:none" class="secondary" data-busy-size="plain" data-click="refreshCriticalGerrit">重新核对</button>
         <button id="gms-query-btn" data-busy-size="short" data-click="runQuery" data-a0="true">查询</button>
         <button type="button" id="critical-legacy-toggle" style="display:none" aria-pressed="false" title="显示 Android 14 以下版本列，不改变合入统计">显示历史版本</button>
@@ -160,12 +94,13 @@
         <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
       </div>
       <div class="modal-body" id="critical-detail-body"></div>
-      <div class="modal-footer"><button type="button" class="secondary" id="critical-detail-copy" hidden>复制详情</button><button type="button" class="secondary" id="critical-detail-done">关闭</button></div>
+      <div class="modal-footer"><button type="button" class="secondary" id="critical-detail-copy" hidden data-busy-size="plain">复制详情</button><button type="button" class="secondary" id="critical-detail-done" data-busy-size="short">关闭</button></div>
     </div>
   </dialog>
-  <script src="/static/js/shell/act-bridge.js?v=c144ccedfe3a" defer></script>
-  <script src="/static/js/gms-scan-controller.js?v=47e29de4d013"></script>
+  <script src="/static/js/shell/act-bridge.js?v=84bafd3a1bda" defer></script>
+  <script src="/static/js/gms-scan-controller.js?v=96e8eb81ac90"></script>
   <script src="/static/js/toast.js"></script>
+  <script src="/static/js/embedded-ui/multi-select-filter.js?v=645291188220"></script>
   <script src="/gms-update-center/page.js?v=20261203"></script>
 </body>
 </html>

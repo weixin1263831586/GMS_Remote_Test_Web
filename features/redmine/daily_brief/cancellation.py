@@ -128,7 +128,9 @@ def converge_reanalysis_run(repository: Any, run: Any, summarize: Any) -> None:
         summarize(latest)
 
 
-def mark_reanalysis_cancelled(repository: Any, run: Any, issue_id: int) -> dict[str, Any]:
+def mark_reanalysis_cancelled(
+    repository: Any, run: Any, issue_id: int, *, lease_token: str | None = None,
+) -> dict[str, Any]:
     """Converge a cancelled single-issue job without classifying it as failure.
 
     语义（2850cff 定版）：被停止的单条分析收敛为 ``cancelled``——它与
@@ -145,7 +147,7 @@ def mark_reanalysis_cancelled(repository: Any, run: Any, issue_id: int) -> dict[
     run.status = "cancelled"
     run.error = ""
     run.finished_at = utc_iso()
-    repository.update_run(run)
+    repository.update_run(run, lease_token=lease_token)
     return {"run_id": run.run_id, "issue_id": issue_id, "status": "cancelled"}
 
 

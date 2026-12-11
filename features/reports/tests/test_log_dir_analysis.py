@@ -115,6 +115,7 @@ class AnalyzeLogDirEndpointTests(unittest.TestCase):
             json={"username": "admin", "password": "strongpass1"},
         )
         owner_id = setup.json()["user"]["id"]
+        self.owner_id = owner_id
 
         class OwnedReportStore:
             @staticmethod
@@ -165,6 +166,34 @@ class AnalyzeLogDirEndpointTests(unittest.TestCase):
         self.assertEqual(body["mode"], "suite_log_dir")
         self.assertEqual(body["data"]["report_type"], "log")
         self.assertEqual(body["data"]["report_name"], "2026.06.25_10.57.05")
+
+    def test_suite_log_analysis_registers_account_owned_task(self):
+        from foundation.task_mirror import bind_task_registry, bound_task_registry
+        from foundation.task_registry import TaskRegistry
+
+        registry = TaskRegistry(Path(self.tmp.name) / "report-tasks.sqlite3")
+        previous = bound_task_registry()
+        bind_task_registry(registry)
+        try:
+            response = self.client.post(
+                "/api/reports/analyze-log-dir",
+                data={
+                    "suite_path": f"{self.suite_root}/tools",
+                    "path": "logs/2026.06.25_10.57.05",
+                },
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            records = registry.list_tasks(owner_id=self.owner_id, kind="report_parse")
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].actor_id, self.owner_id)
+            self.assertEqual(records[0].status, "completed")
+            self.assertTrue(str(records[0].payload["report_id"]).startswith("suite-log:"))
+            self.assertEqual(
+                [event["status"] for event in registry.events(records[0].task_id, owner_id=self.owner_id)],
+                ["queued", "parsing", "summary_ready", "completed"],
+            )
+        finally:
+            bind_task_registry(previous)
 
     def test_authenticated_user_can_analyze_unregistered_manual_run(self):
         """手工 tradefed run 未注册报告时，套件日志目录分析不应 404。"""

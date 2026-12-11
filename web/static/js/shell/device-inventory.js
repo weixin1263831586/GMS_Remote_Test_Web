@@ -90,13 +90,11 @@ window.GmsDeviceInventory = (() => {
             selectAll.indeterminate = count > 0 && count < keys.size;
         }
         if (field('selected-count')) field('selected-count').textContent = String(selected.size);
-        for (const name of ['create-group', 'clear-selection']) {
-            if (field(name)) field(name).disabled = !selected.size;
-        }
+        if (field('clear-selection')) field('clear-selection').disabled = !selected.size;
     }
 
     function selectionCell(device) {
-        return `<td class="inventory-select-cell"><input type="checkbox" class="inventory-device-select"`
+        return `<td class="inventory-select-cell ui-table-cell--compact"><input type="checkbox" class="inventory-device-select"`
             + ` data-device-key="${GmsUi.escape(key(device))}" aria-label="选择设备 ${GmsUi.escape(device.serial_no || device.device_id)}"`
             + ' data-change="selectInventoryDevice" data-r0="dataset.deviceKey" data-r1="checked"></td>';
     }
@@ -105,6 +103,9 @@ window.GmsDeviceInventory = (() => {
     window.filterDeviceInventory = () => { page = 1; selected.clear(); refresh(); };
     window.resetDeviceInventoryFilters = () => {
         for (const name of Object.keys(filters())) if (field(name)) field(name).value = '';
+        const group = document.getElementById('device-group-filter');
+        if (group) group.value = '';
+        state.groupFilter = '';
         filterDeviceInventory();
     };
     window.changeInventoryPage = number => {
@@ -129,9 +130,8 @@ window.GmsDeviceInventory = (() => {
     window.clearInventorySelection = () => { selected.clear(); syncSelection(); };
     window.createInventoryGroup = () => {
         const ids = [...new Set(allDevices.filter(device => selected.has(key(device))).map(mgmtDeviceKey))];
-        if (!ids.length) return;
         openCreateGroupModal();
-        renderGroupDevicePicker(ids);
+        if (ids.length) renderGroupDevicePicker(ids);
     };
     return Object.freeze({prepare, syncSelection, selectionCell, groupsFor});
 })();

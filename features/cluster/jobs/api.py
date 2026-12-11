@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from uuid import NAMESPACE_URL, uuid5
+
+from fastapi import APIRouter, Depends, Header, Query, Request
 
 from features.auth import (
     CurrentUser,
@@ -8,6 +10,7 @@ from features.auth import (
     ensure_agent_device_allowed,
     ensure_agent_worker_allowed,
     get_authenticated_user,
+    principal_actor_id,
     require_authenticated_user,
     require_permission_when_auth_required,
     require_resource_owner_when_auth_required,
@@ -15,6 +18,12 @@ from features.auth import (
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError
 from foundation.job_env import filter_job_env
+from foundation.remote_execution import (
+    begin_remote_execution,
+    load_remote_execution,
+    public_remote_execution,
+    request_remote_stop,
+)
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..models import ClusterJobCreate, JobEventBatch
@@ -67,7 +76,7 @@ def _require_job_access(request: Request, job: dict) -> None:
         user.role != "admin"
         and str(job.get("owner_id") or "") != user.resource_owner_id
     ):
-        raise HTTPException(404, "job not found")
+        raise ApiError.not_found("job not found")
 
 
 def _job_response(job: dict) -> dict:
@@ -196,9 +205,9 @@ def _create_job(body: ClusterJobCreate, request: Request, receipt: dict):
     # argv 是服务端从 execution_spec 派生的数据，不是浏览器可提交的输入；
     # 接受 raw argv 会让 ExecutionSpec 校验（test_type/suite/设备绑定）被绕过。
     if body.argv:
-        raise HTTPException(
-            400,
+        raise ApiError.malformed_request(
             "raw argv is not accepted from browsers; supply execution_spec",
+            next_actions=({"action": "Submit structured execution_spec instead of raw argv"},),
         )
     local_worker_id = service().config.local_worker_id
     _require_cluster_enabled(
@@ -208,7 +217,7 @@ def _create_job(body: ClusterJobCreate, request: Request, receipt: dict):
         body.worker_id == local_worker_id
         and not service().has_command_agent(local_worker_id)
     ):
-        raise HTTPException(503, "local Worker Agent is offline")
+        raise ApiError.dependency_unavailable("local Worker Agent is offline")
     data = {**body.model_dump(), **receipt}
     data["trace_id"] = str(getattr(request.state, "trace_id", "") or "")
     # job env 到达 Worker 后会进入 Bash 启动环境，未列入白名单的键
@@ -216,14 +225,16 @@ def _create_job(body: ClusterJobCreate, request: Request, receipt: dict):
     # 必须在入队前拒绝，而不是等到 Worker 端静默丢弃。
     allowed_env, rejected_env_keys = filter_job_env(data.get("env"))
     if rejected_env_keys:
-        raise HTTPException(
-            400,
+        raise ApiError.malformed_request(
             "env contains keys outside the job allowlist: "
             + ", ".join(sorted(rejected_env_keys)),
+            next_actions=({"action": "Remove disallowed environment variables from env"},),
         )
     data["env"] = allowed_env
     # 所有者必须取自认证账户，不接受浏览器传入值。
     data["owner_id"] = _request_owner_id(request)
+    # The acting principal is authenticated by the route, never inferred from the owner.
+    data["actor_id"] = principal_actor_id(request)
     data["owner_username"] = _request_owner_username(request)
     _resolve_job_placement(data)
     # Agent Token 的 Worker/设备 ACL 在最终身份解析完成后统一授权，
@@ -243,8 +254,7 @@ def _create_job(body: ClusterJobCreate, request: Request, receipt: dict):
     if spec and spec.get("test_type"):
         requested_path = str(spec.get("suite_path") or "")
         if data.get("suite_path") and data["suite_path"] != requested_path:
-            raise HTTPException(
-                409,
+            raise ApiError.conflict(
                 "execution_spec suite_path does not match the job suite_path",
             )
         suites = [
@@ -257,7 +267,10 @@ def _create_job(body: ClusterJobCreate, request: Request, receipt: dict):
                 item for item in suites if item["suite_key"] == data["suite_key"]
             ]
         if not suites:
-            raise HTTPException(409, "suite is not available on worker")
+            raise ApiError.conflict(
+                "suite is not available on worker",
+                next_actions=({"action": "Refresh Worker suites or choose an available suite"},),
+            )
         selected_suite = suites[0]
         data["suite_path"] = selected_suite["tools_path"]
         data["suite_key"] = selected_suite["suite_key"]
@@ -305,11 +318,11 @@ def _create_job(body: ClusterJobCreate, request: Request, receipt: dict):
         data.get("env") or {},
     )
     if incompatible:
-        raise HTTPException(
-            409,
+        raise ApiError.conflict(
             f"所选测试需要真实USB/Fastboot通道，不能使用ADB Proxy设备: "
             f"{', '.join(incompatible)}；请改用USB/IP或在设备来源Worker本地执行。"
             f"原因：{policy['reason']}",
+            next_actions=({"action": "Switch the selected devices to USB/IP or schedule on the source Worker"},),
         )
     try:
         job = service().repository.create_job_with_leases(data)
@@ -350,7 +363,7 @@ def _create_job(body: ClusterJobCreate, request: Request, receipt: dict):
             "command": command,
         }
     except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise ApiError.conflict(str(exc)) from exc
 
 
 @router.get("/jobs")
@@ -395,7 +408,7 @@ def list_jobs(
 def get_job(job_id: str, request: Request):
     job = service().repository.get_job(job_id)
     if not job:
-        raise HTTPException(404, "job not found")
+        raise ApiError.not_found("job not found")
     _require_job_access(request, job)
     return {"success": True, "job": _job_response(job)}
 
@@ -404,7 +417,7 @@ def get_job(job_id: str, request: Request):
 def delete_job(job_id: str, request: Request):
     job = service().repository.get_job(job_id)
     if not job:
-        raise HTTPException(404, "job not found")
+        raise ApiError.not_found("job not found")
     _require_job_access(request, job)
     # History deletion is a mutation, not a jobs.read capability.
     if get_authenticated_user(request) is not None:
@@ -412,9 +425,12 @@ def delete_job(job_id: str, request: Request):
 
         require_agent_scope("tests.cancel")(request)
     if job["status"] not in {"completed", "failed", "cancelled"}:
-        raise HTTPException(409, "only completed history can be deleted")
+        raise ApiError.conflict(
+            "only completed history can be deleted",
+            next_actions=({"action": "Cancel or wait for the job to reach a terminal state before deleting"},),
+        )
     if not service().repository.delete_job(job_id):
-        raise HTTPException(409, "job could not be deleted")
+        raise ApiError.conflict("job could not be deleted")
     return {"success": True, "deleted": job_id}
 
 
@@ -424,19 +440,26 @@ def add_job_events(
     body: JobEventBatch,
     worker_id: str = Header(alias="X-GMS-Worker-ID"),
     authorization: str | None = Header(default=None),
+    worker_session: str = Header(default="", alias="X-GMS-Worker-Session"),
+    worker_generation: int = Header(default=0, alias="X-GMS-Worker-Generation"),
 ):
     _authenticate(worker_id, authorization)
+    from ..commands_api import _require_worker_session
+
+    _require_worker_session(worker_id, worker_session, worker_generation)
     job = service().repository.get_job(job_id)
     if (
         not job
         or job["assigned_worker_id"] != worker_id
         or job["current_attempt_id"] != body.attempt_id
     ):
-        raise HTTPException(404, "job attempt not found for worker")
+        raise ApiError.not_found("job attempt not found for worker")
     inserted = service().repository.add_events(
         job_id,
         body.attempt_id,
         [item.model_dump() for item in body.events],
+        expected_generation=worker_generation,
+        worker_id=worker_id,
     )
     return {"success": True, "inserted": inserted}
 
@@ -450,7 +473,7 @@ def list_job_events(
 ):
     job = service().repository.get_job(job_id)
     if not job:
-        raise HTTPException(404, "job not found")
+        raise ApiError.not_found("job not found")
     _require_job_access(request, job)
     return {
         "success": True,
@@ -471,7 +494,7 @@ def cancel_job(job_id: str, request: Request):
     repository = service().repository
     job = repository.get_job(job_id)
     if not job:
-        raise HTTPException(404, "job not found")
+        raise ApiError.not_found("job not found")
     _require_job_cancel_access(request, job)
     require_permission_when_auth_required("tests.cancel")(request)
     request.state.device_lease_tokens = [
@@ -487,35 +510,51 @@ def cancel_job(job_id: str, request: Request):
     ]
     if job["status"] in {"completed", "failed", "cancelled"}:
         return {"success": True, "job": job, "already_terminal": True}
-    worker_job_id = (
-        (job.get("attempt") or {}).get("worker_job_id", "") or f"wj-{job_id}"
-    )
     operation_id = f"{job['current_attempt_id']}:stop_test"
     while previous := repository.get_command_by_operation(job["assigned_worker_id"], operation_id):
         if previous["status"] not in {"failed", "cancelled"}:
             break
         operation_id = f"{job['current_attempt_id']}:stop_test:{previous['id']}"
-    command = repository.create_command({
-        "worker_id": job["assigned_worker_id"],
-        "command_type": "stop_test",
-        "job_id": job_id,
-        "attempt_id": job["current_attempt_id"],
-        "operation_id": operation_id,
-        "payload": {
-            "worker_job_id": worker_job_id,
-            "trace_id": job.get("trace_id", ""),
-            "lease_tokens": [
-                {
-                    "lease_id": lease["id"],
-                    "device_id": lease["device_id"],
-                    "generation": lease["generation"],
-                    "attempt_id": lease["attempt_id"],
-                }
-                for lease in job.get("leases") or []
-                if lease.get("status") in {"active", "orphaned"}
-            ],
-        },
-    })
+    if previous:
+        command = previous
+    else:
+        attempt = job.get("attempt") or {}
+        tokens = request.state.device_lease_tokens
+        primary_lease = tokens[0] if tokens else {}
+        # The command and its receipt share the attempt's idempotency key.
+        execution_id = uuid5(NAMESPACE_URL, f"gms-cluster-stop:{job_id}:{operation_id}").hex
+        receipt = load_remote_execution(execution_id)
+        if receipt is None:
+            receipt = begin_remote_execution(
+                "cluster_job_stop", execution_id=execution_id,
+                claim_id=str(primary_lease.get("lease_id") or ""),
+                claim_generation=primary_lease.get("generation"),
+                task_id=job_id,
+                task_generation=attempt.get("attempt_number"),
+                source_id=f"job:{job_id}",
+            )
+        request_remote_stop(receipt)
+        command = repository.create_command({
+            "worker_id": job["assigned_worker_id"],
+            "command_type": "stop_test",
+            "actor_id": principal_actor_id(request),
+            "job_id": job_id,
+            "attempt_id": job["current_attempt_id"],
+            "operation_id": operation_id,
+            "payload": {
+                "worker_job_id": attempt.get("worker_job_id") or f"wj-{job_id}",
+                "trace_id": job.get("trace_id", ""),
+                "remote_execution_id": execution_id,
+                "stop_requested": True,
+                "lease_tokens": [{k: v for k, v in token.items() if k != "owner_id"} for token in tokens],
+            },
+        })
+    execution_id = str((command.get("payload") or {}).get("remote_execution_id") or "")
+    receipt = load_remote_execution(execution_id) if execution_id else None
+    stop_fields = public_remote_execution(receipt) if receipt is not None else {
+        "stop_requested": True, "remote_confirmation": "unconfirmed",
+        **({"execution_id": execution_id} if execution_id else {}),
+    }
     # 与终态判定（上方 already_terminal 检查）存在竞态：Worker 可能恰在
     # 此间隙把任务转入 completed/failed。transition_job 会按状态机拒绝
     # 该过渡；此时返回刷新后的终态任务（幂等取消语义）而不是 500。
@@ -527,7 +566,7 @@ def cancel_job(job_id: str, request: Request):
             message="Cancellation requested",
             operation_id=command.get("operation_id", command["id"]),
             worker_id=job["assigned_worker_id"],
-            payload={"command_id": command["id"]},
+            payload={"command_id": command["id"], **stop_fields},
         )
     except InvalidJobTransitionError:
         refreshed = repository.get_job(job_id)
@@ -539,4 +578,5 @@ def cancel_job(job_id: str, request: Request):
         "success": True,
         "job": repository.get_job(job_id),
         "command": command,
+        **stop_fields,
     }

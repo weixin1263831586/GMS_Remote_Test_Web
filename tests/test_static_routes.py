@@ -1,4 +1,4 @@
-"""static_routes 单元测试：全部 mock subprocess，不改真实路由。"""
+"""static_routes 单元测试：全部 mock 公共进程执行器，不改真实路由。"""
 
 import ipaddress
 from unittest import mock
@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 
 from foundation import static_routes
+from foundation.command_result import CommandResult
 
 
 def _config(enabled=True, routes=None):
@@ -93,11 +94,11 @@ def test_apply_skips_invalid_entries_but_processes_rest(mock_matches, mock_repla
     assert results[0]['destination'] == '10.10.10.206/32'
 
 
-@mock.patch.object(static_routes.subprocess, 'run')
+@mock.patch.object(static_routes, 'run_checked_command')
 @mock.patch.object(static_routes.os, 'geteuid', return_value=1000)
 @mock.patch.object(static_routes.shutil, 'which', return_value='/usr/bin/sudo')
 def test_replace_route_uses_sudo_for_non_root(mock_which, mock_euid, mock_run):
-    mock_run.return_value = mock.Mock(returncode=0, stdout='', stderr='')
+    mock_run.return_value = CommandResult(code=0, stdout='', stderr='')
     ok, error = static_routes._replace_route('10.10.10.0/24', '172.16.14.1')
     assert ok is True
     assert error == ''
@@ -107,10 +108,10 @@ def test_replace_route_uses_sudo_for_non_root(mock_which, mock_euid, mock_run):
     ]
 
 
-@mock.patch.object(static_routes.subprocess, 'run')
+@mock.patch.object(static_routes, 'run_checked_command')
 @mock.patch.object(static_routes.os, 'geteuid', return_value=0)
 def test_replace_route_direct_as_root(mock_euid, mock_run):
-    mock_run.return_value = mock.Mock(returncode=0, stdout='', stderr='')
+    mock_run.return_value = CommandResult(code=0, stdout='', stderr='')
     ok, _ = static_routes._replace_route('10.10.10.0/24', '172.16.14.1')
     assert ok is True
     command = mock_run.call_args[0][0]
@@ -127,6 +128,6 @@ def test_replace_route_direct_as_root(mock_euid, mock_run):
     ('', False),
 ])
 def test_route_matches(stdout, expected):
-    with mock.patch.object(static_routes.subprocess, 'run') as mock_run:
-        mock_run.return_value = mock.Mock(returncode=0, stdout=stdout, stderr='')
+    with mock.patch.object(static_routes, 'run_checked_command') as mock_run:
+        mock_run.return_value = CommandResult(code=0, stdout=stdout, stderr='')
         assert static_routes._route_matches('10.10.10.0/24', '172.16.14.1') is expected

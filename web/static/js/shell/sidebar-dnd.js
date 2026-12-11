@@ -202,16 +202,16 @@ function initSidebarDragDrop() {
     });
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+window.GmsResources.listen(document, 'DOMContentLoaded', function() {
 
     // 初始化拖拽功能
-    setTimeout(initSidebarDragDrop, 50);
+    window.GmsResources.timeout(initSidebarDragDrop, 50);
     runAfterAuthReady(loadSidebarConfigFromBackend);
 
     // 初始化默认页面的组件（如果默认是 APK 分析页面）
     const defaultPage = localStorage.getItem('gms_current_page') || readCurrentPageCookie() || 'test';
     if (defaultPage === 'apk-analysis') {
-        setTimeout(() => {
+        window.GmsResources.timeout(() => {
             if (typeof window.initApkAnalysisPage === 'function') {
                 window.initApkAnalysisPage();
             }

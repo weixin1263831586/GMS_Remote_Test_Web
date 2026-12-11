@@ -57,6 +57,7 @@
         }
     }
     const resize = new ResizeObserver(entries => entries.forEach(entry => draw(entry.target)));
+    window.GmsResources.observe(resize);
     function frames(root) {
         if (!(root instanceof Element || root instanceof Document)) return [];
         const found = [...root.querySelectorAll('.tech-frame,.tech-header-rule')];
@@ -77,4 +78,5 @@
     });
     frames(document).forEach(svg => { resize.observe(svg); draw(svg); });
     changes.observe(document.documentElement, {childList: true, characterData: true, subtree: true});
+    window.GmsResources.observe(changes);
 })();

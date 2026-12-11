@@ -4,13 +4,17 @@ from pathlib import Path
 
 from foundation.config import settings
 from foundation.database import open_initialized_sqlite
+from foundation.task_mirror import ensure_task_outbox, register_task_outbox_path
 
 from .mainline_records import init_db as init_mainline
 from .update_records import init_db as init_updates
 
 
+register_task_outbox_path('gms_update.sqlite3')
+
+
 DB_PATH = settings.data_root / 'gms_update.sqlite3'
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def init_db(conn):
@@ -56,6 +60,7 @@ def init_db(conn):
         status_code INTEGER NOT NULL, content_hash TEXT NOT NULL, state TEXT NOT NULL,
         attempts INTEGER NOT NULL, PRIMARY KEY(run_id, source_key, url))''')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_update_source_results ON gms_update_source_results(source_key,run_id)')
+    ensure_task_outbox(conn)
     conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
     conn.commit()
 

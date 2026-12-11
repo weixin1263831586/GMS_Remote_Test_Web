@@ -1,34 +1,36 @@
 
 <!doctype html>
-<html lang="zh-CN" class="loading-orbit-page ui-dashboard" data-ui-type-root="redmine">
+<html lang="zh-CN" class="loading-orbit-page ui-dashboard" data-ui-type-root="redmine" data-refresh-workspace="redmine-agent" data-refresh-query="tab issue q case_view" data-refresh-exclude-query="analysis_view=1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RedmineAgent</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
-  <link rel="stylesheet" href="/static/css/markdown.css?v=1b6c12ba3d05">
+  <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
+  <link rel="stylesheet" href="/static/css/markdown.css?v=dbb923c3b85a">
   <style>
 {{REDMINE_CSS}}
   </style>
-  <link rel="stylesheet" href="/redmine-agent/assets/case-library.css?v=20261205-control-insets-v4">
-  <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css?v=20261128-component-audit">
-  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=6a07290aa46e">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=167b1470836d">
-<link rel="stylesheet" href="/static/css/modal.css?v=5198d36d6b52">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
-<script src="/static/js/password-controls.js?v=3e79274f7905" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=ad791225362c">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
-<script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
-    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
+  <link rel="stylesheet" href="/redmine-agent/assets/case-library.css?v=20261209-shared-palette">
+  <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css?v=20261209-shared-palette">
+  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=c50b08f4d157">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
+<link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
+<script src="/static/js/password-controls.js?v=a21d75b1428d" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
+<script src="/static/js/embedded-ui/resource-registry.js"></script>
+<script src="/static/js/workspace-tabs.js?v=fe73bbc69f40"></script>
+<script src="/static/js/shell/act-bridge.js?v=84bafd3a1bda"></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
+    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
 </head>
 <body>
 <!-- REDMINE_WORKSPACE_START -->
 <header class="workspace-header">
-  <nav class="tabs workspace-tabs" role="tablist" aria-label="看板视图" data-keydown="redmineTabKeydown" data-key="ArrowLeft,ArrowRight,Home,End" data-r0="event">
+  <nav class="tabs workspace-tabs" role="tablist" aria-label="看板视图">
     <button type="button" class="tab workspace-tab" role="tab" aria-selected="false" data-tab="department" data-click="switchTab" data-a0="department">🏢 部门看板</button>
     <button type="button" class="tab active workspace-tab" role="tab" aria-selected="true" data-tab="stats" data-click="switchTab" data-a0="stats"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trend"></use></svg> 个人看板</button>
     <button type="button" class="tab workspace-tab" role="tab" aria-selected="false" data-tab="project" data-click="switchTab" data-a0="project">🧩 项目看板</button>
@@ -66,8 +68,8 @@
   <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧页签；page.js 复用同一结果。 -->
   <script src="/redmine-agent/assets/tab-boot.js?v=20261204-first-tab-paint"></script>
 </header>
-<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" data-embedded-header></script>
-<script src="/static/js/workspace-resizer.js?v=49079c282397" defer></script>
+<script src="/static/js/embedded-workspace.js?v=51f19fe7e869" data-embedded-header></script>
+<script src="/static/js/workspace-resizer.js?v=0ac12e2b5b99" defer></script>
 
 <!-- Reset confirmation modal -->
 <div id="resetModal" class="modal">
@@ -83,8 +85,8 @@
       </label>
     </div>
     <div class="modal-footer tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-      <button class="secondary" data-click="hideResetModal">取消</button>
-      <button class="danger btn-danger" data-click="confirmReset">确认重置</button>
+      <button class="secondary" data-click="hideResetModal" data-busy-size="short">取消</button>
+      <button class="danger btn-danger" data-click="confirmReset" data-busy-size="plain">确认重置</button>
     </div>
   </div>
 </div>
@@ -106,7 +108,7 @@
   <div class="ui-workspace-grid ui-workspace-grid--navigation ui-workspace-resizable ui-workspace-resizable--stack-900">
     <section class="ui-workspace-panel ui-sidebar-list">
       <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading"><strong class="ui-sidebar-title">📚 知识库</strong></div>
-      <div class="ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
+      <div class="ui-workspace-toolbar ui-workspace-divider ui-sidebar-controls">
         <div class="ui-segmented">
           <button id="viewBtnFacts" class="btn-xs active" data-click="switchCaseView" data-a0="facts"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 工单事实</button>
           <button id="viewBtnCases" class="btn-xs" data-click="switchCaseView" data-a0="cases"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#layout"></use></svg> 成熟案例</button>
@@ -150,9 +152,9 @@
            每日晨报时「单号分析」工具栏随本节滚走，始终只有当前视口区块
            的工具栏吸附在页头下缘。 -->
       <div class="daily-brief-single-section">
-        <div class="daily-brief-toolbar">
+        <div class="daily-brief-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
           <span class="daily-brief-title">🤖 Redmine 单号分析</span>
-          <form id="singleIssueAnalysisForm" class="daily-brief-single-form">
+          <form id="singleIssueAnalysisForm" class="daily-brief-single-form ui-toolbar-actions">
             <label for="singleIssueAnalysisId" class="sr-only">Redmine 单号</label>
             <input id="singleIssueAnalysisId" type="text" inputmode="numeric" pattern="[0-9]+" required placeholder="Redmine 单号，如 647338">
             <button id="singleIssueAnalysisHintButton" type="button" class="ka-btn" data-click="openSingleIssueAnalysisHint" aria-haspopup="dialog">辅助说明</button>
@@ -160,7 +162,7 @@
               <option value="incremental">增量分析</option>
               <option value="full">全量分析</option>
             </select>
-            <div id="singleIssueAnalysisDevice" class="daily-brief-device-picker">
+            <div id="singleIssueAnalysisDevice" class="daily-brief-device-picker ui-toolbar-actions">
               <button type="button" data-device-toggle aria-expanded="false" aria-controls="singleIssueAnalysisDeviceOptions">
                 <span data-device-label>不使用实机验证</span><span aria-hidden="true">▾</span>
               </button>
@@ -169,16 +171,16 @@
                 <span data-device-list></span>
               </div>
             </div>
-            <button id="singleIssueAnalysisStart" type="submit" class="ka-btn primary">开始分析</button>
+            <button id="singleIssueAnalysisStart" type="submit" class="ka-btn primary" data-busy-size="plain">开始分析</button>
           </form>
         </div>
         <div id="singleIssueAnalysisPagination" class="pagination ui-pagination single-issue-analysis-pagination"></div>
         <div id="singleIssueAnalysisHistory" class="single-issue-analysis-history" aria-live="polite"></div>
       </div>
       <section class="daily-brief-summary" aria-label="每日晨报">
-        <div class="daily-brief-toolbar">
+        <div class="daily-brief-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
           <span class="daily-brief-title">🤖 每日晨报 · 待回复事项</span>
-          <div id="dailyBriefRunControls" class="daily-brief-run-controls"></div>
+          <div id="dailyBriefRunControls" class="daily-brief-run-controls ui-toolbar-actions"></div>
         </div>
         <div id="dailyBriefCard"><div class="muted" style="padding:16px">🤖 每日晨报加载中…</div></div>
       </section>
@@ -225,8 +227,8 @@
     </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-        <button class="secondary" data-click="hideAddUserModal">取消</button>
-        <button data-click="submitAddUser">确定</button>
+        <button class="secondary" data-click="hideAddUserModal" data-busy-size="short">取消</button>
+        <button data-click="submitAddUser" data-busy-size="short">确定</button>
       </div>
 </div>
 </div>
@@ -252,8 +254,8 @@
     </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-        <button class="secondary" data-click="hideAddDepartmentModal">取消</button>
-        <button data-click="submitAddDepartment">确定</button>
+        <button class="secondary" data-click="hideAddDepartmentModal" data-busy-size="short">取消</button>
+        <button data-click="submitAddDepartment" data-busy-size="short">确定</button>
       </div>
 </div>
 </div>
@@ -278,8 +280,8 @@
     </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-        <button class="secondary" data-click="hideAddProjectModal">取消</button>
-        <button data-click="submitAddProject">确定</button>
+        <button class="secondary" data-click="hideAddProjectModal" data-busy-size="short">取消</button>
+        <button data-click="submitAddProject" data-busy-size="short">确定</button>
       </div>
 </div>
 </div>
@@ -305,9 +307,9 @@
     </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-        <button class="secondary" data-click="clearTrendStartDate">不限</button>
-        <button class="secondary" data-click="hideTrendStartModal">取消</button>
-        <button data-click="saveTrendStartDate">保存并刷新</button>
+        <button class="secondary" data-click="clearTrendStartDate" data-busy-size="short">不限</button>
+        <button class="secondary" data-click="hideTrendStartModal" data-busy-size="short">取消</button>
+        <button data-click="saveTrendStartDate" data-busy-size="long">保存并刷新</button>
       </div>
 </div>
 </div>
@@ -323,26 +325,26 @@
 
 <!-- REDMINE_WORKSPACE_END -->
 <script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
-<script src="/static/js/dialog-prompts.js?v=ff25eeb0b9ed"></script>
-<script src="/static/js/utils.js?v=21d0f4ebab7a"></script>
-<script src="/static/js/toast.js?v=85469d097bf4"></script>
-<script src="/static/js/dialog-frame.js?v=f1ae96eaf2ee"></script>
-<script src="/static/js/shell/act-bridge.js?v=c144ccedfe3a" defer></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=c8e02319321d"></script>
+<script src="/static/js/dialog-prompts.js?v=d30e54c4b4c9"></script>
+<script src="/static/js/utils.js?v=c899c8346ef7"></script>
+<script src="/static/js/toast.js?v=e34988db4f15"></script>
+<script src="/static/js/dialog-frame.js?v=75098fde466a"></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=a984388c9a04"></script>
+<script src="/static/js/embedded-ui/calendar-ranges.js?v=d53257ca8316"></script>
 <script src="/static/vendor/markdown/markdown-it.min.js?v=4c647a9d66ef"></script>
 <script src="/static/vendor/markdown/purify.min.js?v=8053ee2a6a09"></script>
 <script src="/static/vendor/markdown/highlight.min.js?v=8ab71eb09c51"></script>
-<script src="/static/js/markdown-renderer.js?v=4672debd1945"></script>
-<script src="/redmine-agent/assets/core.js?v=20261204-lifecycle-closure"></script>
+<script src="/static/js/markdown-renderer.js?v=9df6fa21fc65"></script>
+<script src="/redmine-agent/assets/core.js?v=20261207-control-density"></script>
 <script src="/redmine-agent/assets/settings.js"></script>
-<script src="/redmine-agent/assets/issues.js?v=20261204-lifecycle-closure"></script>
-<script src="/redmine-agent/assets/statistics.js"></script>
+<script src="/redmine-agent/assets/issues.js?v=20261207-control-density"></script>
+<script src="/redmine-agent/assets/statistics.js?v=20261207-control-density"></script>
 <script src="/redmine-agent/assets/knowledge.js?v=20261205-enter-search"></script>
-<script src="/redmine-agent/assets/daily-brief-session.js?v=20261202-modal-residue"></script>
+<script src="/redmine-agent/assets/daily-brief-session.js?v=e589716963d5"></script>
 <script src="/redmine-agent/assets/daily-brief-timeline.js"></script>
-<script src="/redmine-agent/assets/analysis-timeline.js?v=20261202-modal-residue"></script>
-<script src="/redmine-agent/assets/single-issue.js?v=20261203"></script>
-<script src="/redmine-agent/assets/daily-brief.js?v=20261203-live-actions"></script>
+<script src="/redmine-agent/assets/analysis-timeline.js?v=263852adfebc"></script>
+<script src="/redmine-agent/assets/single-issue.js?v=7f22c1cac44e"></script>
+<script src="/redmine-agent/assets/daily-brief.js?v=9c4ad7e4b421"></script>
 <script src="/redmine-agent/assets/page.js?v=20261204-first-tab-paint"></script>
 <!-- REDMINE_SCRIPTS_END -->
 
@@ -364,9 +366,9 @@
     </div>
 
 <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-        <button class="secondary" data-click="hideModal" data-a0="batchImportModal">取消</button>
-        <button class="secondary" data-click="submitImportRecent" data-a0="20"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#download"></use></svg> 导入最近20个(我的指派)</button>
-        <button data-click="submitBatchImport">按工单号导入</button>
+        <button class="secondary" data-click="hideModal" data-a0="batchImportModal" data-busy-size="short">取消</button>
+        <button class="secondary" data-click="submitImportRecent" data-a0="20" data-busy-size="long"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#download"></use></svg> 导入最近20个(我的指派)</button>
+        <button data-click="submitBatchImport" data-busy-size="long">按工单号导入</button>
       </div>
 </div>
 </div>
@@ -380,7 +382,7 @@
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body modal-stack" id="knowledgeBody"><div class="muted">加载中…</div></div>
     <div class="modal-buttons tech-dialog-actions" id="knowledgeFooter" style="display:none"><span class="tech-footer-decoration" aria-hidden="true"></span>
-      <button class="secondary" data-click="hideModal" data-a0="knowledgeModal">关闭</button>
+      <button class="secondary" data-click="hideModal" data-a0="knowledgeModal" data-busy-size="short">关闭</button>
     </div>
   </div>
 </div>
@@ -403,7 +405,7 @@
 
     </div>
 
-<div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button class="secondary" data-click="hideModal" data-a0="internalCreateModal">取消</button><button id="internalConfirmBtn" data-click="confirmInternalCreate">确认创建</button></div>
+<div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button class="secondary" data-click="hideModal" data-a0="internalCreateModal" data-busy-size="short">取消</button><button id="internalConfirmBtn" data-click="confirmInternalCreate" data-busy-size="plain">确认创建</button></div>
 </div>
 </div>
 </body>

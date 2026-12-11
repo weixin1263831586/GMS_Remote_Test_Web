@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
-from foundation.error_model import error_code_for_status
+from foundation.error_model import ApiError, error_code_for_status
 
 
 def success_response(
@@ -27,11 +27,14 @@ def error_response(
     detail: Any = None,
     **extra_fields,
 ) -> JSONResponse:
-    content = {
-        'success': False,
-        'error': error,
-        'code': extra_fields.pop('code', error_code_for_status(status_code)),
-    }
+    """Build the shared failure envelope and keep the caller's HTTP status.
+
+    ``{success, error, code}`` comes from ``ApiError.envelope()``. ``detail``
+    stays the legacy key. Extra fields are copied as given. The HTTP status is
+    the caller's, even when it differs from the code's canonical status.
+    """
+    code = extra_fields.pop('code', None) or error_code_for_status(status_code)
+    content = ApiError(code=code, message=error).envelope()
     if detail is not None:
         content['detail'] = detail
     content.update(extra_fields)

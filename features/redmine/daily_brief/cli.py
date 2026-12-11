@@ -33,9 +33,12 @@ def _owner_service(owner_id: str):
     """取 owner 的 DailyBriefService（config 走该 owner 的 runtime config）。"""
     from features.redmine.api import get_redmine_service_for_owner
     from features.redmine.daily_brief.service import DailyBriefService
+    from features.redmine.daily_brief.worker import SCHEDULER_ACTOR
 
     service = get_redmine_service_for_owner(owner_id)
-    return DailyBriefService(owner_id, config_manager=service.agent.config_manager)
+    return DailyBriefService(
+        owner_id, config_manager=service.agent.config_manager, actor_id=SCHEDULER_ACTOR,
+    )
 
 
 def _enabled_owner_ids(

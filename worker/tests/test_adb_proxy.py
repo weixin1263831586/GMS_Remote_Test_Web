@@ -93,7 +93,7 @@ def test_source_start_persists_selection_but_not_pair_code(tmp_path):
     ), patch(
         "worker.adb_proxy._wait_tcp", return_value=True
     ), patch(
-        "worker.adb_proxy.subprocess.Popen", return_value=process
+        "worker.adb_proxy.open_process_group", return_value=process
     ) as popen:
         result = execute_adb_proxy_action(
             "source_start",
@@ -271,7 +271,7 @@ def test_restart_hub_retries_once_on_bind_port_race(tmp_path):
         # finally, so the fake log handle must be a closeable mock.
         "worker.adb_proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.subprocess.Popen",
+        "worker.adb_proxy.open_process_group",
         side_effect=lambda *a, **k: next(processes),
     ) as popen, patch(
         "worker.adb_proxy._tail_log",
@@ -311,7 +311,7 @@ def test_restart_hub_reports_bind_failure_without_long_wait(tmp_path):
         # finally, so the fake log handle must be a closeable mock.
         "worker.adb_proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.subprocess.Popen", return_value=crashed
+        "worker.adb_proxy.open_process_group", return_value=crashed
     ), patch(
         "worker.adb_proxy._tail_log",
         return_value=["adb-hub error: local adb server error: start-server failed"],
@@ -377,7 +377,7 @@ def test_restart_hub_retries_when_daemon_masks_bind_failure(tmp_path):
         # finally, so the fake log handle must be a closeable mock.
         "worker.adb_proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.subprocess.Popen",
+        "worker.adb_proxy.open_process_group",
         side_effect=_spawn_daemon_hub(tmp_path, {1}, {2}),
     ) as popen, patch(
         "worker.adb_proxy.time.sleep"
@@ -410,7 +410,7 @@ def test_restart_hub_retries_once_when_hub_stalls_before_listening(tmp_path):
         # finally, so the fake log handle must be a closeable mock.
         "worker.adb_proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.subprocess.Popen",
+        "worker.adb_proxy.open_process_group",
         side_effect=_spawn_daemon_hub(tmp_path, set(), {2}),
     ) as popen, patch(
         "worker.adb_proxy._hub_startup_exited",
@@ -446,7 +446,7 @@ def test_restart_hub_fails_fast_when_hub_never_reaches_listening(tmp_path):
         # finally, so the fake log handle must be a closeable mock.
         "worker.adb_proxy._process_log", return_value=MagicMock()
     ), patch(
-        "worker.adb_proxy.subprocess.Popen",
+        "worker.adb_proxy.open_process_group",
         side_effect=_spawn_daemon_hub(tmp_path, set()),
     ) as popen, patch(
         "worker.adb_proxy._hub_startup_exited",

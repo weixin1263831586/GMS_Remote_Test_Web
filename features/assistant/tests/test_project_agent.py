@@ -12,6 +12,7 @@ from features.assistant import project_agent as agent
 from features.assistant import session_log
 from features.assistant.kkagent_bridge import BridgeTurnResult
 from features.assistant.response import ToolResult
+from foundation.error_model import ApiError
 
 
 @pytest.fixture
@@ -162,7 +163,11 @@ async def test_confirmed_model_tool_plan_submits_only_once(model, monkeypatch):
         body = api.AgentChatRequest(session_id="s-confirm", message="确认执行", execute=True)
         first = asyncio.create_task(api.agent_chat(_bare_request(), body))
         await entered.wait()
-        await api.agent_chat(_bare_request(), body)
+        # A second concurrent request must not inherit the in-flight turn; the
+        # durable turn record rejects it before any model or tool work.
+        with pytest.raises(ApiError) as conflict:
+            await api.agent_chat(_bare_request(), body)
+        assert conflict.value.status_code == 409
         release.set()
         await first
         assert execute.await_count == 1

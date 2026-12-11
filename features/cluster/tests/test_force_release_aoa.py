@@ -3,7 +3,11 @@ from unittest.mock import patch
 
 import pytest
 
-from features.cluster.device_operations.execution import fenced_local_payload
+from features.cluster.device_operations.execution import (
+    execute_local_operation,
+    fenced_local_payload,
+    release_current_operation_claim,
+)
 
 from .test_unified_device_claims import _repository
 
@@ -27,7 +31,7 @@ def operation(repo, *, action="aoa_sequence", release=True):
     records = repo.acquire_device_operation_claim(WORKER, [KEY], owner_id="alice",
         source_type="cluster-device-action", source_id="operation:replay", ttl_seconds=3600)
     command = repo.create_command({"worker_id": WORKER, "command_type": "device_action",
-        "operation_id": "replay", "initial_status": "accepted", "payload": {
+        "actor_id": "alice", "operation_id": "replay", "initial_status": "accepted", "payload": {
             "action": action, "devices": [KEY], "owner_id": "alice", "playback_control_id": "pb-test",
             "claim_source_id": "operation:replay", "release_claim_on_terminal": release,
             "lease_tokens": repo.claim_fencing_tokens(records, "replay", device_ids={KEY}),
@@ -95,6 +99,99 @@ def test_worker_delivered_command_cannot_be_revoked_through_shared_local_fence(r
         conn.execute("UPDATE cluster_commands SET delivered_at=? WHERE id=?", ("2026-11-04T06:00:00Z", command["id"]))
     assert not repository.force_release_local_aoa_operation(KEY, WORKER)[0]
     assert repository.claims.active_claim(KEY) is not None
+
+
+@pytest.mark.parametrize("payload_tokens", [None, []])
+def test_missing_lease_tokens_keep_a_reused_source(repository, payload_tokens):
+    repo = repository
+    repo.acquire_device_operation_claim(
+        WORKER, [KEY], owner_id="alice", source_type="cluster-device-action",
+        source_id="operation:replay", ttl_seconds=3600,
+    )
+    repo.claims.release("operation:replay")
+    repo.acquire_device_operation_claim(
+        WORKER, [KEY], owner_id="bob", source_type="cluster-device-action",
+        source_id="operation:replay", ttl_seconds=3600,
+    )
+    successor = repo.claims.active_claim(KEY)
+    payload = {"claim_source_id": "operation:replay"}
+    if payload_tokens is not None:
+        payload["lease_tokens"] = payload_tokens
+    release_current_operation_claim(repo, payload, status="failed")
+    active = repo.claims.active_claim(KEY)
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert int(active["generation"]) == int(successor["generation"])
+    assert active["owner_id"] == "bob"
+
+
+def test_missing_lease_tokens_keep_the_claim_this_operation_still_holds(repository):
+    repo = repository
+    records = repo.acquire_device_operation_claim(
+        WORKER, [KEY], owner_id="alice", source_type="cluster-device-action",
+        source_id="operation:replay", ttl_seconds=3600,
+    )
+    original = records[0]
+    release_current_operation_claim(repo, {"claim_source_id": "operation:replay"})
+    active = repo.claims.active_claim(KEY)
+    assert active is not None
+    assert active["id"] == original["id"]
+    assert active["owner_id"] == "alice"
+
+
+def test_recorded_lease_token_still_releases_the_current_claim(repository):
+    repo = repository
+    records = repo.acquire_device_operation_claim(
+        WORKER, [KEY], owner_id="alice", source_type="cluster-device-action",
+        source_id="operation:replay", ttl_seconds=3600,
+    )
+    release_current_operation_claim(repo, {
+        "claim_source_id": "operation:replay",
+        "lease_tokens": repo.claim_fencing_tokens(records, "replay", device_ids={KEY}),
+    })
+    assert repo.claims.active_claim(KEY) is None
+
+
+def test_operation_release_checks_all_targets_inside_the_write_transaction(repository):
+    repo = repository
+    other_key = f"{WORKER}:OTHER"
+    source_id = "operation:multi"
+    records = repo.acquire_device_operation_claim(
+        WORKER, [KEY, other_key], owner_id="alice",
+        source_type="cluster-device-action", source_id=source_id,
+    )
+    snapshot = {key: repo.claims.active_claim(key) for key in (KEY, other_key)}
+    old = snapshot[other_key]
+    assert repo.claims.release_lease_if_current(other_key, old["id"], old["generation"], source_id)
+    repo.acquire_device_operation_claim(
+        WORKER, [other_key], owner_id="alice", source_type="cluster-device-action", source_id=source_id,
+    )
+    successor = repo.claims.active_claim(other_key)
+    assert old["id"] != successor["id"]
+    with patch.object(repo.claims, "active_claim", side_effect=snapshot.__getitem__):
+        release_current_operation_claim(repo, {
+            "claim_source_id": source_id,
+            "lease_tokens": repo.claim_fencing_tokens(records, "multi", device_ids={KEY, other_key}),
+        })
+    assert repo.claims.active_claim(other_key)["id"] == successor["id"]
+    assert repo.claims.active_claim(KEY)["id"] == snapshot[KEY]["id"]
+
+
+def test_stale_local_execution_does_not_release_a_reused_source(repository):
+    repo = repository
+    command = operation(repo)
+    repo.claims.release("operation:replay")
+    repo.acquire_device_operation_claim(
+        WORKER, [KEY], owner_id="bob", source_type="cluster-device-action",
+        source_id="operation:replay",
+    )
+    successor = repo.claims.active_claim(KEY)
+    execute_local_operation(repo, command, lambda *_args, **_kwargs: {"success": True})
+    active = repo.claims.active_claim(KEY)
+    assert active is not None
+    assert active["id"] == successor["id"]
+    assert int(active["generation"]) == int(successor["generation"])
+    assert active["owner_id"] == "bob"
 
 
 def test_changed_lease_is_never_released_even_with_reused_source_id(repository):

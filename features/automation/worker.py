@@ -9,13 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import threading
 import time
 from typing import Any
 
 from foundation.automation_port import AutomationWorkerStatus
 from foundation.config import config_manager
+from foundation.runtime_env import env_get
 from foundation.tasks import run_periodic
 from foundation.test_execution_options import validate_execution_options
 from foundation.timestamps import elapsed_seconds, utc_iso
@@ -38,23 +38,23 @@ def _load_worker_config() -> dict[str, Any]:
     """从 config.json 加载 automation_worker 配置，支持环境变量覆盖。"""
     cfg = config_manager.load_config().get("automation_worker", {})
     return {
-        "enabled": os.getenv("ATS_WORKER_ENABLED", str(cfg.get("enabled", True))).lower()
+        "enabled": str(env_get("ATS_WORKER_ENABLED", str(cfg.get("enabled", True)))).lower()
         not in ("0", "false", "no", "off"),
-        "interval_seconds": max(1, int(os.getenv("ATS_WORKER_INTERVAL", cfg.get("interval_seconds", 15)))),
+        "interval_seconds": max(1, int(env_get("ATS_WORKER_INTERVAL", cfg.get("interval_seconds", 15)))),
         "build_poll_interval_seconds": max(1, int(
-            os.getenv("ATS_WORKER_BUILD_POLL_INTERVAL", cfg.get("build_poll_interval_seconds", 10))
+            env_get("ATS_WORKER_BUILD_POLL_INTERVAL", cfg.get("build_poll_interval_seconds", 10))
         )),
-        "executor": os.getenv("ATS_WORKER_EXECUTOR", cfg.get("executor", "http")),
-        "stale_build_seconds": max(1, int(os.getenv("ATS_STALE_BUILD_SECONDS", cfg.get("stale_build_seconds", 7200)))),
-        "stale_run_seconds": max(1, int(os.getenv("ATS_STALE_RUN_SECONDS", cfg.get("stale_run_seconds", 86400)))),
+        "executor": env_get("ATS_WORKER_EXECUTOR", cfg.get("executor", "http")),
+        "stale_build_seconds": max(1, int(env_get("ATS_STALE_BUILD_SECONDS", cfg.get("stale_build_seconds", 7200)))),
+        "stale_run_seconds": max(1, int(env_get("ATS_STALE_RUN_SECONDS", cfg.get("stale_run_seconds", 86400)))),
         "waiting_device_timeout_seconds": max(1, int(
-            os.getenv("ATS_WAITING_DEVICE_TIMEOUT", cfg.get("waiting_device_timeout_seconds", 1800))
+            env_get("ATS_WAITING_DEVICE_TIMEOUT", cfg.get("waiting_device_timeout_seconds", 1800))
         )),
         "test_timeout_seconds": max(1, int(
-            os.getenv("ATS_TEST_TIMEOUT", cfg.get("test_timeout_seconds", 86400))
+            env_get("ATS_TEST_TIMEOUT", cfg.get("test_timeout_seconds", 86400))
         )),
         "report_collection_timeout_seconds": max(1, int(
-            os.getenv(
+            env_get(
                 "ATS_REPORT_COLLECTION_TIMEOUT",
                 cfg.get("report_collection_timeout_seconds", 1800),
             )
@@ -129,23 +129,30 @@ def stale_sweep_once(
         return {"builds_marked": 0, "runs_cancelled": 0}
 
     from features.automation.models import TERMINAL_STATUSES
-    from features.build import JOB_FAILED, JOB_QUEUED, JOB_RUNNING
+    from features.build import JOB_CANCELLED, JOB_FAILED, JOB_QUEUED, JOB_RUNNING
 
     threshold_build = cfg["stale_build_seconds"]
     threshold_run = cfg["stale_run_seconds"]
     builds_marked = 0
     runs_cancelled = 0
 
-    for status in (JOB_RUNNING, JOB_QUEUED):
+    for status, terminal in ((JOB_RUNNING, JOB_FAILED), (JOB_QUEUED, JOB_CANCELLED)):
         for job in build_svc.list_jobs(status=status, limit=500):
             age = elapsed_seconds(job.get("started_at") or job.get("created_at") or "")
-            if age is not None and age > threshold_build:
-                build_svc.store.update_job(
-                    job["id"],
-                    status=JOB_FAILED,
-                    error="stale before worker start",
-                    finished_at=utc_iso(),
-                )
+            if age is None or age <= threshold_build:
+                continue
+            # Close the generation that was listed. A completion that lands
+            # first keeps its status, and an unclaimed queue entry is cancelled.
+            updated = build_svc.store.update_job(
+                job["id"],
+                expected_status=status,
+                expected_generation=job.get("attempt_generation"),
+                expected_token=str(job.get("execution_token") or ""),
+                status=terminal,
+                error="stale before worker start",
+                finished_at=utc_iso(),
+            )
+            if updated and updated.get("status") == terminal:
                 builds_marked += 1
 
     for run in auto_svc.list_runs(limit=500):

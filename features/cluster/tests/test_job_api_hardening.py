@@ -230,6 +230,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         command = self.repo.create_command({
             "worker_id": job["assigned_worker_id"], "job_id": job["id"],
             "attempt_id": job["current_attempt_id"], "command_type": "start_test",
+            "actor_id": job["actor_id"],
             "operation_id": f"{job['current_attempt_id']}:start_test",
             "payload": {"devices": job["request"]["devices"]},
         })
@@ -287,6 +288,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         job = self.repo.list_jobs(1)[0]
         command = self.repo.create_command({
             "worker_id": "worker-246", "job_id": job["id"], "command_type": "start_test",
+            "actor_id": job["actor_id"],
             "attempt_id": job["current_attempt_id"], "payload": {},
         })
         running = self.repo.ack_command("worker-246", command["id"], {"status": "running"})
@@ -338,6 +340,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         job = self.repo.list_jobs(1)[0]
         command = self.repo.create_command({
             "worker_id": "worker-246", "job_id": job["id"], "command_type": "start_test",
+            "actor_id": job["actor_id"],
             "attempt_id": job["current_attempt_id"], "payload": {},
         })
         self.repo.claims.release(f"job:{job['id']}", status="expired")
@@ -501,6 +504,8 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         self.previous_service = cluster_api.cluster_service
         cluster_api.cluster_service = ClusterService(self.repo)
         app = FastAPI()
+        from foundation.error_model import register_api_error_handler
+        register_api_error_handler(app)
 
         @app.middleware("http")
         async def admin_identity(request: Request, call_next):
@@ -576,6 +581,17 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         self.assertEqual(created.status_code, 200, created.text)
         job = created.json()["job"]
         self.assertEqual(job["owner_id"], "alice-id")
+        spoofed = self.repo.create_command({
+            "worker_id": "worker-246", "command_type": "stop_test",
+            "actor_id": job["actor_id"],
+            "job_id": job["id"], "payload": {"owner_id": "bob-id"},
+        })
+        for name, status in (("alice", 200), ("bob", 404)):
+            result = self.client.get(
+                f"/api/cluster/commands/{spoofed['id']}",
+                headers={"X-Test-User": name, "X-Test-Role": "user"},
+            )
+            self.assertEqual(result.status_code, status, result.text)
 
         hidden = self.client.get(
             f"/api/cluster/jobs/{job['id']}",
@@ -644,7 +660,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("raw argv is not accepted", response.json()["detail"])
+        self.assertIn("raw argv is not accepted", response.json()["error"])
         self.assertIsNone(self.repo.list_jobs(1)[0]["id"] if self.repo.list_jobs(1) else None)
 
     def test_structured_job_uses_inventory_suite_and_leased_devices(self):
@@ -719,6 +735,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246",
             "owner_id": "N387pLbIBhpMw5JsWUL9hg",
+            "actor_id": "N387pLbIBhpMw5JsWUL9hg",
             "devices": ["worker-246:ABC"],
             "suite_key": "CTS:17_r1",
         })

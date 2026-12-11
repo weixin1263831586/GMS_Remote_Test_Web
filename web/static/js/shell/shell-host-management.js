@@ -5,18 +5,9 @@
         let clusterHostDirectory = {hosts: [], loadedAt: 0, promise: null};
 
         function createTerminalTheme() {
-            const theme = getComputedStyle(document.documentElement);
-            return {
-                background: theme.getPropertyValue('--darker-bg').trim(),
-                foreground: theme.getPropertyValue('--text-primary').trim(),
-                cursor: theme.getPropertyValue('--text-primary').trim(),
-                cursorAccent: theme.getPropertyValue('--darker-bg').trim(),
-                // xterm 默认灰色选区会压低 ANSI 彩色文本的对比度；固定前景色后，
-                // 鼠标拖选路径和命令时仍能清楚辨认内容及选区边界。
-                selectionBackground: 'rgba(124, 92, 255, 0.55)',
-                selectionForeground: '#ffffff',
-                selectionInactiveBackground: 'rgba(124, 92, 255, 0.35)'
-            };
+            return typeof window.GmsTerminalRuntime?.theme === 'function'
+                ? window.GmsTerminalRuntime.theme()
+                : {};
         }
 
         function workspaceHostForWorker(workerId = '') {
@@ -121,10 +112,13 @@
             }, {source: `${originPage}-host`});
         }
 
-        async function requestNovncAccess(workerId = '') {
-            const result = await apiCall('/api/desktop/novnc/access', 'POST', {
+        async function requestNovncAccess(workerId = '', options = {}) {
+            const payload = {
                 worker_id: workerId || workspaceLocalWorkerId()
-            });
+            };
+            if (Number.isInteger(options.quality)) payload.quality = options.quality;
+            if (Number.isInteger(options.compression)) payload.compression = options.compression;
+            const result = await apiCall('/api/desktop/novnc/access', 'POST', payload);
             if (!result.success || !result.url) {
                 throw new Error(result.error || result.detail || '无法获取桌面访问授权');
             }

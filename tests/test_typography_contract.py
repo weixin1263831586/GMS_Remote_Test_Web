@@ -62,7 +62,7 @@ class TypographyContractTests(unittest.TestCase):
         self.assertEqual(
             shared.count(
                 'html[data-ui-type-root="architecture"] '
-                ".architecture-v2 .arch-v2-timeline li { font-size:"
+                ".architecture-v2 .arch-scene-legend li { font-size:"
             ),
             1,
         )
@@ -208,6 +208,12 @@ class TypographyContractTests(unittest.TestCase):
         for css in (STYLE.parent / "typography").glob("*.css"):
             with self.subTest(css=css.name):
                 self.assertNotRegex(css.read_text(encoding="utf-8"), r"\.xterm(?:-helpers|-rows|-screen)?\b")
+        runtime = ROOT / "web/static/js/terminal-runtime.js"
+        shared = runtime.read_text(encoding="utf-8")
+        self.assertIn("getPropertyValue('--ui-type-font-terminal')", shared)
+        for option in ("fontSize: 13", "fontWeight: '400'", "fontWeightBold: '700'",
+                       "letterSpacing: 0", "lineHeight: 1"):
+            self.assertIn(option, shared)
         for path in (
             "features/devices/ui/page.js",
             "web/static/js/shell/shell-terminal.js",
@@ -215,8 +221,15 @@ class TypographyContractTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
-                self.assertIn("getPropertyValue('--ui-type-font-terminal')", source)
-                self.assertNotIn('"DejaVu Sans Mono"', source)
+                self.assertIn("GmsTerminalRuntime.create(", source)
+                self.assertNotRegex(source, r"\b(?:fontFamily|fontSize|fontWeight|fontWeightBold|letterSpacing|lineHeight)\s*:")
+                self.assertNotIn('--ui-type-font-terminal', source)
+        for path in (*((ROOT / "web/static/js").rglob("*.js")),
+                     *((ROOT / "features").rglob("*.js"))):
+            if path != runtime:
+                self.assertNotRegex(path.read_text(encoding="utf-8"),
+                                    r"new\s+(?:window\.)?(?:Terminal|FitAddon\.FitAddon)\s*\(",
+                                    str(path))
 
     def test_canonical_entrypoint_owns_only_tokens_and_imports(self):
         entry = STYLE.read_text(encoding="utf-8")

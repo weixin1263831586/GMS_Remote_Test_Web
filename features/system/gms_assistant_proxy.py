@@ -25,6 +25,7 @@ from fastapi.responses import (
 )
 from yarl import URL
 
+from features.auth import browser_session_page
 from foundation import runtime_env
 from foundation.browser_assets import version_browser_assets
 from foundation.config import config_manager
@@ -83,9 +84,9 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GMS助手</title>
-<link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
-<link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
-<link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
+<link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
+<link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
+<link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
 <style>
   html, body { margin: 0; height: 100%; background: var(--page-background);
       }
@@ -102,9 +103,9 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
   #assistant-boot.error .boot-spinner { display: none; }
   @keyframes boot-spin { to { transform: rotate(360deg); } }
   #assistant-boot-retry { margin-top: 14px; min-height: var(--ui-control-height); min-width: var(--ui-action-width-short); padding: 0 var(--ui-button-inset);
-      border: 1px solid var(--border-color); border-radius: var(--ui-radius-control); background: var(--primary-gradient); color: var(--text-on-accent);
+      border: 1px solid var(--primary-color); border-radius: var(--ui-radius-control); background: var(--primary-strong); color: var(--text-on-accent);
       cursor: pointer; }
-  #assistant-boot-retry:hover { background: var(--primary-gradient-hover); }
+  #assistant-boot-retry:hover { background: var(--ui-primary-hover-bg); border-color: var(--primary-light); }
 </style>
 </head>
 <body>
@@ -115,8 +116,9 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
   <div id="assistant-boot-text">正在连接 GMS 助手…</div>
   <button id="assistant-boot-retry" type="button" hidden>重试</button>
 </div></div>
-<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" defer></script>
-<script src="/static/js/pages/gms-assistant-boot.js?v=9f519c2c3eb7" defer></script>
+<script src="/static/js/embedded-ui/resource-registry.js?v=956bdf6c55c1" defer></script>
+<script src="/static/js/embedded-workspace.js?v=51f19fe7e869" defer></script>
+<script src="/static/js/pages/gms-assistant-boot.js?v=4a0fb6d16172" defer></script>
 </body>
 </html>
 """
@@ -131,8 +133,14 @@ _EXTERNAL_GOOGLE_FONT_LINK_RE = re.compile(
 )
 
 
-def _gms_assistant_boot_shell() -> str:
-    return version_browser_assets(_ASSISTANT_BOOT_SHELL)
+def _gms_assistant_boot_shell(request: Request) -> HTMLResponse:
+    """Render the boot shell inside the canonical browser document wrapper.
+
+    The shared workspace runtime reads ``GmsDocumentAbort`` and the document
+    actor meta tag, so this document is served through the same wrapper as
+    every other Controller page instead of hand-rolling its own head.
+    """
+    return browser_session_page(request, version_browser_assets(_ASSISTANT_BOOT_SHELL))
 
 
 def _gms_assistant_entry_url() -> str:
@@ -301,7 +309,7 @@ async def _proxy_gms_assistant_path(path: str, request: Request, proxy_base: str
         if path.startswith("public/agents/") and path.endswith("/chat"):
             return HTMLResponse(
                 """<!doctype html><html lang='zh-CN' data-ui-type-root='assistant-unconfigured'><meta charset='utf-8'>
-<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8"><link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28"><style>
+<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6"><link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a"><style>
 body{margin:0;color:var(--text-primary);background:var(--page-background)}
 main{max-width:640px;margin:8vh auto;padding:28px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px}
 code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
@@ -495,14 +503,14 @@ async def proxy_gms_assistant(path: str, request: Request):
         and request.method == "GET"
         and _ASSISTANT_UPSTREAM_BOOT_QUERY not in request.url.query
     ):
-        return HTMLResponse(_gms_assistant_boot_shell())
+        return _gms_assistant_boot_shell(request)
     return await _proxy_gms_assistant_path(path, request, proxy_base="/gms-assistant")
 
 
 @router.get("/gms-assistant", include_in_schema=False, response_class=HTMLResponse)
-async def gms_assistant_root():
+async def gms_assistant_root(request: Request):
     """Local boot shell for the exact /gms-assistant URL (no redirect)."""
-    return HTMLResponse(_gms_assistant_boot_shell())
+    return _gms_assistant_boot_shell(request)
 
 
 # BrowserRouter owns the native document pathname; API and module assets

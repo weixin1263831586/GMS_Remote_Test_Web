@@ -37,6 +37,7 @@ from features.system.websocket_security import (
 from features.system.websocket_security import (
     get_websocket_client_ip as _get_websocket_client_ip,
 )
+from features.users import load_workspace_context, owner_id_from_request
 from features.users import runtime as users_runtime
 from foundation.cluster_port import get_local_worker_id as _get_local_worker_id
 from foundation.config import PROJECT_ROOT, config_manager
@@ -115,6 +116,13 @@ async def root(request: Request):
         config["ubuntu_host"] = request_host
     saved_page = request.cookies.get("gms_current_page") or "test"
     initial_title = SHELL_PAGE_TITLES.get(saved_page, SHELL_PAGE_TITLES["test"])
+    user = get_authenticated_user(request)
+    # The initial scope is a presentation hint only. The browser must still
+    # resolve the authenticated workspace context before any scoped operation.
+    initial_scope = (
+        load_workspace_context(owner_id_from_request(request))["scope_mode"]
+        if user is not None else "pending"
+    )
 
     # local_worker_id: 单一真值, 随页面注入前端 (shell.html bootstrap)。
     # ubuntu_user/ubuntu_host: 同一真值通道，供静态终端脚本读取默认
@@ -122,7 +130,8 @@ async def root(request: Request):
     response = _templates.TemplateResponse(
         request=request, name="shell.html",
         context={"config": config, "initial_title": initial_title,
-                 "document_actor": browser_actor_key(get_authenticated_user(request)),
+                 "document_actor": browser_actor_key(user),
+                 "initial_workspace_scope": initial_scope,
                  "local_worker_id": _get_local_worker_id(),
                  "ubuntu_user": config["ubuntu_user"],
                  "ubuntu_host": config["ubuntu_host"]},
@@ -159,18 +168,18 @@ async def download_skills_zip(
         logger.info(f"[SKILLS_DOWNLOAD] 请求下载技能包: {skill_name}")
 
         if skill_name != "gms-remote-test":
-            return JSONResponse(
-                content={'success': False, 'error': f'未知技能：{skill_name}'},
-                status_code=404
+            return error_response(
+                f'未知技能：{skill_name}',
+                status_code=404,
             )
         skills_dir = os.path.realpath(
             os.path.join(PROJECT_ROOT, "agent", "gms-remote-test", "skill")
         )
         if not os.path.isdir(skills_dir):
             logger.error(f"[SKILLS_DOWNLOAD] 技能源目录不存在：{skills_dir}")
-            return JSONResponse(
-                content={'success': False, 'error': f'技能目录不存在：{skill_name}'},
-                status_code=404
+            return error_response(
+                f'技能目录不存在：{skill_name}',
+                status_code=404,
             )
 
         zip_filename = f"{skill_name}-skills.zip"
@@ -182,9 +191,9 @@ async def download_skills_zip(
         )
 
         if result is None:
-            return JSONResponse(
-                content={'success': False, 'error': 'ZIP 文件创建失败：目录为空'},
-                status_code=500
+            return error_response(
+                'ZIP 文件创建失败：目录为空',
+                status_code=503,
             )
 
         zip_data, _file_count = result

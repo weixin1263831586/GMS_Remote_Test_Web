@@ -1,288 +1,6 @@
-/* ==================== APK Analysis ==================== */
-.apk-task-history-controls {
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0;
-    color: var(--text-secondary);
-}
-
-#apk-task-history {
-    width: min(360px, 42vw);
-    min-width: 180px;
-    min-height: var(--ui-control-height-dense);
-    height: var(--ui-control-height-dense);
-}
-
-#apk-analysis-status .section-title {
-
-
-    margin-bottom: 12px;
-}
-
-@media (max-width: 700px) {
-
-    .apk-task-history-controls {
-        justify-content: flex-start;
-        flex-wrap: nowrap;
-    }
-
-    #apk-task-history {
-        flex: 1 1 180px;
-        width: auto;
-    }
-}
-
-/* APK 分析进度条 */
-#apk-analysis-progress-bar { width: 0%; }
-
-/* Manifest 信息 */
-#apk-manifest-info {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    margin-bottom: 10px;
-    background: var(--darker-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    overflow: hidden;
-}
-/* Manifest 信息 - 一行 6 列固定宽度左对齐 */
-.apk-manifest-row {
-    display: grid;
-    grid-template-columns: 80px 1fr 80px 1fr 80px 1fr;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border-color);
-    background: var(--light-bg);
-    border-radius: 6px;
-    margin-bottom: 8px;
-}
-.apk-manifest-row:last-child {
-    border-bottom: none;
-    margin-bottom: 0;
-}
-.apk-manifest-label {
-
-    color: var(--text-secondary);
-    display: flex;
-    align-items: center;
-    gap: 4px;
-
-    justify-content: flex-start;
-    white-space: nowrap;
-}
-.apk-manifest-value {
-
-
-    color: var(--text-primary);
-    word-break: break-all;
-
-    text-align: left;
-    min-width: 0;
-}
-
-/* 权限列表 */
-.apk-permission-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--border-color);
-
-    transition: background 0.15s ease;
-}
-.apk-permission-item:hover {
-    background: var(--lighter-bg);
-}
-.apk-permission-item:last-child {
-    border-bottom: none;
-}
-.apk-perm-index {
-    color: var(--text-secondary);
-    min-width: 30px;
-}
-.apk-perm-name {
-
-
-    word-break: break-all;
-}
-.apk-perm-short {
-    color: var(--text-secondary);
-
-    white-space: nowrap;
-    margin-left: 10px;
-}
-.apk-perm-left {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-/* 源码树 */
-.apk-tree-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    cursor: pointer;
-    border-radius: 6px;
-    transition: all 0.15s ease;
-
-}
-.apk-tree-item:hover {
-    background: var(--lighter-bg);
-    transform: translateX(2px);
-}
-.apk-tree-item.dir {
-    color: var(--warning-color);
-
-}
-.apk-tree-item.dir::before {
-    content: '📁';
-
-}
-.apk-tree-item.file {
-    color: var(--text-secondary);
-}
-.apk-tree-item.file::before {
-    content: '📄';
-
-}
-.apk-tree-item.file:hover {
-    color: var(--text-primary);
-}
-.apk-tree-children {
-    padding-left: 24px;
-    display: none;
-}
-.apk-tree-children.expanded {
-    display: block;
-    animation: slideDown 0.2s ease;
-}
-
-/* 文件查看器 */
-.apk-file-path {
-
-
-    color: var(--text-secondary);
-    padding: 4px 8px;
-    background: var(--darker-bg);
-    border-radius: 4px;
-    margin-bottom: 8px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.apk-code-line {
-    display: flex;
-    min-height: 18px;
-}
-
-.apk-code-line:hover {
-    background: rgba(255, 255, 255, 0.04);
-}
-
-.apk-code-line-no {
-    flex: 0 0 48px;
-    padding-right: 10px;
-    color: var(--text-secondary);
-    opacity: 0.55;
-    text-align: right;
-    user-select: none;
-}
-
-.apk-code-text {
-    flex: 1;
-}
-
-.apk-code-keyword {
-    color: var(--info-color);
-}
-
-.apk-code-symbol {
-    cursor: default;
-}
-
-.apk-code-symbol:hover {
-    color: var(--primary-color);
-    text-decoration: underline;
-    cursor: pointer;
-}
-
-.apk-code-line-target {
-    background: rgba(34, 197, 94, 0.18);
-    outline: 1px solid rgba(34, 197, 94, 0.45);
-}
-
-.apk-source-layout {
-    display: grid;
-    grid-template-columns: minmax(180px, var(--apk-source-tree-width, 280px)) 6px minmax(0, 1fr);
-    gap: 8px;
-    align-items: stretch;
-    height: 100%;
-    min-height: 0;
-}
-
-.apk-source-resizer {
-    width: 6px;
-    height: 100%;
-    min-height: 0;
-    border-radius: 4px;
-    cursor: col-resize;
-    background: transparent;
-    transition: background 0.15s ease;
-}
-
-.apk-source-resizer:hover,
-.apk-resizing .apk-source-resizer {
-    background: var(--border-color);
-}
-
-body.apk-resizing {
-    cursor: col-resize;
-    user-select: none;
-}
-
-.apk-source-tree {
-
-
-    height: 100%;
-    min-height: 0;
-    overflow-y: auto;
-    border: 1px solid var(--border-color);
-    border-radius: var(--ui-radius-card);
-    padding: 8px;
-    background: var(--darker-bg);
-}
-
-
-/* APK 文件搜索结果 */
-.apk-search-result-item {
-    padding: 8px 12px;
-    cursor: pointer;
-    border-bottom: 1px solid var(--border-color);
-
-    transition: background-color 0.15s ease;
-}
-
-.apk-search-result-item:hover {
-    background: var(--lighter-bg);
-}
-
-.apk-search-result-item:last-child {
-    border-bottom: none;
-}
-
-
-.apk-search-result-path {
-    color: var(--text-secondary);
-
-    margin-left: 8px;
-}
+/* APK task selector: business content width; controls use the shared role. */
+.apk-task-history-controls { display: flex; min-width: 0; align-items: center; max-width: 100%; }
+#apk-task-history { width: 300px; max-width: 100%; min-width: 0; height: var(--ui-control-height-dense); }
 
 /* Redmine 附件文件列表 */
 .redmine-file-item {
@@ -316,33 +34,6 @@ body.apk-resizing {
     background: color-mix(in srgb, var(--primary-color) 8%, transparent);
 }
 
-/* APK 搜索输入框 */
-
-
-/* APK 搜索结果下拉框 */
-.apk-search-results {
-    display: none;
-    position: absolute;
-    z-index: 1000;
-    background: var(--light-bg);
-    border-radius: 6px;
-    border: 1px solid var(--border-color);
-    max-height: 200px;
-    overflow-y: auto;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-}
-
-
-@media (max-width: 980px) {
-    .apk-source-layout {
-        grid-template-columns: 1fr;
-    }
-
-    .apk-source-resizer {
-        display: none;
-    }
-}
-
 /* 动画 */
 @keyframes fadeIn {
     from { opacity: 0; transform: translateY(10px); }
@@ -358,9 +49,9 @@ body.apk-resizing {
     margin: auto;
     max-width: 560px;
     line-height: 1.7;
-    border: 1px dashed var(--border-color);
+    border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
-    background: rgba(255, 255, 255, 0.02);
+    background: color-mix(in srgb, var(--text-primary) 2%, transparent);
 }
 
 .agent-message-row {
@@ -386,7 +77,7 @@ body.apk-resizing {
 }
 
 .agent-message.user {
-    background: color-mix(in srgb, var(--primary-color) 16%, transparent);
+    background: var(--ui-nav-selected-bg);
     border-color: color-mix(in srgb, var(--primary-light) 42%, transparent);
 }
 
@@ -438,7 +129,7 @@ body.apk-resizing {
 }
 
 .agent-message.user .agent-message-body {
-    color: #eaf2ff;
+    color: var(--text-primary);
 }
 
 .agent-plan-grid {
@@ -529,7 +220,7 @@ body.apk-resizing {
 }
 
 .agent-run-stage-bar .stage-cell.current {
-    background: var(--primary-gradient);
+    background: var(--primary-color);
     animation: agentStagePulse 1.4s ease-in-out infinite;
 }
 
@@ -549,10 +240,6 @@ body.apk-resizing {
     flex-wrap: wrap;
 }
 
-.agent-actions .btn-xs {
-    min-height: var(--ui-control-height-icon);
-    padding: 0 var(--ui-button-inset);
-}
 
 .agent-typing {
     align-self: flex-start;
@@ -655,7 +342,7 @@ body.apk-resizing {
 }
 
 .users-table tbody tr:hover {
-    background: color-mix(in srgb, var(--primary-color) 5%, transparent);
+    background: var(--ui-row-hover-bg);
 }
 
 .users-col-identity { width: 200px; }
@@ -665,29 +352,6 @@ body.apk-resizing {
 .users-col-time { width: 100px; }
 .users-col-actions { width: 300px; }
 
-.user-actions-grid {
-    display: grid;
-    grid-template-columns: 44px 44px;
-    gap: 6px;
-    align-items: center;
-    justify-content: center;
-}
-
-.user-actions-grid > * {
-    width: 44px;
-    min-width: 44px;
-}
-
-.user-action-placeholder {
-    color: var(--text-secondary);
-    text-align: center;
-}
-
-.user-remove-button {
-    background: var(--danger-color, #e74c3c);
-}
-
-
 #agent-chat-messages {
     flex: 1;
     display: flex;
@@ -695,7 +359,7 @@ body.apk-resizing {
     gap: 10px;
     padding: 14px;
     overflow-y: auto;
-    background: rgba(0, 0, 0, 0.08);
+    background: color-mix(in srgb, var(--page-background) 8%, transparent);
 }
 #kb-editor {
     display: flex;
@@ -837,17 +501,15 @@ body.apk-resizing {
 }
 #kb-side-info .kb-editor-tags input { min-width: 0; }
 #kb-side-info [data-kb-doc-history] { margin-top: var(--ui-spacing-sm); }
-.filter-btn.tone-primary { background: var(--primary-gradient); color: #fff; }
-.filter-btn.tone-success { background: var(--success-color); color: #fff; }
 #suite-download-url { width: 100%; }
 .suite-progress-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-.suite-progress-status { min-width: 80px; color: var(--text-muted);  }
-.suite-progress-track { flex: 1; height: 6px; overflow: hidden; border-radius: 4px; background: var(--border-color); }
+.suite-progress-status { min-width: 80px; color: var(--ui-progress-label);  }
+.suite-progress-track { flex: 1; height: 6px; overflow: hidden; border-radius: 4px; background: var(--ui-progress-track-bg); }
 .suite-progress-percent { min-width: 40px; color: var(--success-color);  text-align: right; }
 #suite-progress-bar {
     width: 0%;
     height: 100%;
-    background: linear-gradient(90deg, var(--success-color), var(--info-color));
+    background: var(--ui-progress-fill-bg);
     transition: width 0.3s;
 }
 .suite-browser-actions { display: flex; gap: 6px; align-items: center; }
@@ -897,10 +559,6 @@ body.apk-resizing {
         display: none;
     }
 
-    .users-stats {
-        grid-template-columns: 1fr !important;
-    }
-
     #page-test,
     #page-users,
     #page-security-audit,
@@ -914,9 +572,10 @@ body.apk-resizing {
     .input-table,
     .input-table tbody,
     .input-table tr,
-    .input-table td {
+    .input-table td,
+    .input-table td:is(:first-child, :nth-child(2), :last-child) {
         display: block;
-        width: 100% !important;
+        width: 100%;
     }
 
     .input-table td {
@@ -956,11 +615,18 @@ body.apk-resizing {
         flex-wrap: wrap;
     }
 
-    .users-stats,
-    .audit-stats {
-        display: grid !important;
+    .users-stats.page-stat-row,
+    .audit-stats.page-stat-row {
+        display: grid;
+        gap: 8px;
+    }
+
+    .audit-stats.page-stat-row {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px !important;
+    }
+
+    .users-stats.page-stat-row {
+        grid-template-columns: 1fr;
     }
 
 
@@ -1024,7 +690,7 @@ body.apk-resizing {
 }
 
 .ui-ctrl-el.hover-soft:hover {
-    background: var(--hover-bg, rgba(0, 0, 0, 0.04));
+    background: var(--ui-row-hover-bg);
 }
 
 /* Knowledge version history. */

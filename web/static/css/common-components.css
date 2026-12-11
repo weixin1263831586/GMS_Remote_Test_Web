@@ -34,13 +34,6 @@
     margin: 0;
 }
 
-.entry-field:focus {
-    outline: none;
-    border-color: var(--primary-color);
-    box-shadow: var(--shadow-glow);
-    background: var(--light-bg);
-}
-
 .entry-field.readonly {
     background: var(--darker-bg);
     color: var(--text-secondary);
@@ -50,11 +43,11 @@
 
 .entry-field:disabled,
 select:disabled {
-    background: var(--darker-bg) !important;
-    color: var(--text-secondary) !important;
+    background: var(--darker-bg);
+    color: var(--text-secondary);
     cursor: not-allowed;
     border-color: var(--border-color);
-    opacity: 0.6;
+    opacity: var(--ui-disabled-opacity);
 }
 
 /* 修复浏览器自动填充导致的白色背景 */
@@ -84,18 +77,18 @@ select:disabled:focus {
 
 /* 禁用状态下的按钮 */
 button:disabled {
-    opacity: 0.5;
+    opacity: var(--ui-disabled-opacity);
     cursor: not-allowed;
 }
 
 /* 确保 select 元素在各种状态下保持正确的背景色 */
 select {
-    background-color: var(--darker-bg) !important;
-    color: var(--text-primary) !important;
+    background-color: var(--darker-bg);
+    color: var(--text-primary);
 }
 
 select:focus {
-    background-color: var(--light-bg) !important;
+    background-color: var(--light-bg);
 }
 
 select option {
@@ -106,16 +99,11 @@ select option {
 /* ==================== Drop Zone ==================== */
 .drop-zone {
     flex: 1;
-    padding: 4px 8px; /* further reduce vertical padding */
+    padding-inline: var(--ui-field-inset);
     background: var(--darker-bg);
-    border: 2px dashed var(--border-color);
-    border-radius: 6px;
     color: var(--text-secondary);
-     /* slightly smaller text */
     transition: var(--transition-normal);
     cursor: pointer;
-    min-height: 20px; /* lower minimum height */
-    max-height: 48px; /* tighter cap */
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -125,8 +113,7 @@ select option {
 }
 
 .drop-zone:hover {
-    border-color: var(--primary-color);
-    background: color-mix(in srgb, var(--primary-color) 5%, transparent);
+    background: var(--ui-row-hover-bg);
 }
 
 .drop-zone.drag-over {
@@ -145,7 +132,7 @@ select option {
 
 
     word-break: break-all;
-    max-height: 28px;
+    max-height: var(--ui-control-height-dense);
     overflow: hidden;
 }
 
@@ -167,9 +154,7 @@ select option {
     align-items: center;
     min-width: 0;
 }
-/* Standard modal path controls must share the same height as their action. */
-.tech-dialog .input-with-btn { --ui-compound-height: var(--ui-control-height); }
-
+.input-with-btn > input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color])),
 .input-with-btn .entry-field {
     flex: 1;
     height: var(--ui-compound-height);
@@ -179,138 +164,105 @@ select option {
 
 .input-with-btn .btn-small {
     margin: 0;
-    white-space: nowrap;
-    height: var(--ui-compound-height);
-    min-height: var(--ui-compound-height);
     align-self: center;
 }
 
 /* ==================== Progress Bar ==================== */
-.progress-container {
-    display: flex !important;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.progress-bar {
-    width: 100%;
-    height: 20px;
-    background: var(--darker-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
+/* Embedded file transfers share the dense control border-box; modal and task indicators are separate roles. */
+.ui-upload-progress {
+    box-sizing: border-box;
+    height: var(--ui-control-height-dense);
+    min-height: var(--ui-control-height-dense);
+    max-height: var(--ui-control-height-dense);
+    padding-block: 0;
     overflow: hidden;
-    box-shadow: inset 0 1px 3px rgba(0,0,0,0.3);
-    display: flex;
-    align-items: center;
-    position: relative;
 }
-
+.ui-upload-progress:not(.drop-zone) { border-radius: var(--ui-radius-control); }
+.drop-zone:has(> .progress-container) {
+    position: relative;
+    isolation: isolate;
+    min-width: 0;
+}
+.drop-zone:has(> .progress-container).drag-over {
+    transform: none;
+}
+.drop-zone:has(> .progress-container) :is(.drop-zone-text, .drop-zone-filename) {
+    max-width: 100%;
+    margin: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.drop-zone:has(.progress-info:not(:empty)) :is(.drop-zone-text, .drop-zone-filename) {
+    visibility: hidden;
+}
+.drop-zone[aria-disabled="true"] { cursor: progress; }
+.drop-zone:has(.progress-fill[data-tone="warning"]) { border-color: var(--warning-color); }
+.drop-zone:has(.progress-fill[data-tone="danger"]) { border-color: var(--danger-color); }
+.drop-zone:has(.progress-fill[data-tone="success"]) { border-color: var(--success-color); }
+.progress-container {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-width: 0;
+    isolation: isolate;
+}
+.progress-container:has(.progress-info:empty) { display: none; }
+.progress-bar {
+    grid-area: 1 / 1;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--ui-progress-overlay-track);
+}
 .progress-fill {
     height: 100%;
-    background: var(--primary-gradient);
     width: 0%;
+    background: var(--ui-progress-overlay-fill);
     transition: width 0.3s ease;
-    box-shadow: 0 0 10px color-mix(in srgb, var(--primary-color) 50%, transparent);
-    position: absolute;
-    left: 0;
-    top: 0;
-    z-index: 1;
 }
-
+.progress-fill[data-tone="success"] { background: var(--ui-progress-overlay-success); }
+.progress-fill[data-tone="warning"] { background: var(--ui-progress-overlay-warning); }
+.progress-fill[data-tone="danger"] { background: var(--ui-progress-overlay-danger); }
 .progress-info {
-
-    color: var(--text-muted);
-
-    position: relative;
-    z-index: 2;
-    padding-left: 8px;
+    grid-area: 1 / 1;
+    z-index: 1;
+    align-self: center;
+    min-width: 0;
+    padding-inline: var(--ui-field-inset-compact);
+    text-align: center;
+    color: var(--ui-progress-label);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+    .progress-fill { transition: none; }
 }
 
 /* ==================== Buttons ==================== */
 
-.btn-xxs {
-    min-height: var(--ui-control-height-dense);
-    min-width: var(--ui-action-width-short);
-}
-
-.btn-xs {
-    min-height: var(--ui-control-height-dense);
-}
-
-.btn-small {
-    min-height: var(--ui-control-height-dense);
-}
-
-:is(.btn-xxs, .btn-xs, .btn-small):hover:not(:disabled) {
-    transform: none;
-    box-shadow: none;
-    background: var(--lighter-bg);
-    border-color: var(--primary-light);
-}
-
-.btn-tone-info, .btn-tone-info:hover:not(:disabled) { background: var(--info-color); color: var(--text-on-accent); }
-.btn-tone-warning, .btn-tone-warning:hover:not(:disabled) { background: var(--warning-color); color: var(--text-on-accent); }
-.btn-tone-success, .btn-tone-success:hover:not(:disabled) { background: var(--success-color); color: var(--text-on-accent); }
-:is(.btn-tone-info, .btn-tone-warning, .btn-tone-success):hover:not(:disabled) { filter: brightness(1.12); }
-
-/* 共享固件操作列：收窄 .btn-xxs（紧凑操作宽度），作用域限定。 */
-.firmware-share-actions .btn-xxs {
-    min-width: 0;
+/* Shared compact filter toggle, using the normal button chrome. */
+.btn-xs.ui-filter-button {
+    gap: var(--ui-control-icon-gap);
     padding-inline: var(--ui-button-inset-compact);
-
 }
-
-:is(.btn-xxs, .btn-xs, .btn-small, .btn-primary, .btn-danger):disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-    transform: none;
-}
-
-.btn-primary, .btn-danger {
-    border-radius: var(--ui-radius-control);
-    transition: color .15s ease, border-color .15s ease, background-color .15s ease;
-    color: var(--text-on-accent);
-    border: 1px solid transparent;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: var(--ui-control-line-height);
-}
-
-.btn-primary {
-    background: var(--primary-strong);
+.btn-xs.ui-filter-button .ui-icon { width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); }
+.btn-xs.ui-filter-button[aria-pressed="true"] {
+    background: var(--ui-filter-selected-bg);
     border-color: var(--primary-color);
-    color: var(--text-on-accent);
-    box-shadow: none;
-
+    color: var(--primary-light);
+}
+.btn-xs.ui-filter-button:focus-visible {
+    outline: 2px solid var(--primary-light);
+    outline-offset: -2px;
 }
 
-.btn-primary:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--primary-strong) 80%, var(--primary-color));
-    transform: none;
-    box-shadow: none;
-}
-
-.btn-danger {
-    background: color-mix(in srgb, var(--danger-color) 12%, var(--card-bg));
-    border-color: color-mix(in srgb, var(--danger-color) 65%, var(--border-color));
-    color: var(--danger-color);
-    box-shadow: none;
-}
-
-.btn-danger:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--danger-color) 22%, var(--card-bg));
-    transform: none;
-    box-shadow: none;
-}
-
-.btn-lg {
-    padding: 10px 20px;
-
-    border-radius: var(--ui-radius-control);
-    min-height: var(--ui-control-height-large);
-}
+.btn-tone-info, .btn-tone-info:hover:not(:disabled) { background: var(--info-color); color: var(--darker-bg); }
+.btn-tone-warning, .btn-tone-warning:hover:not(:disabled) { background: var(--warning-color); color: var(--darker-bg); }
+.btn-tone-success, .btn-tone-success:hover:not(:disabled) { background: var(--success-color); color: var(--darker-bg); }
+:is(.btn-tone-info, .btn-tone-warning, .btn-tone-success):hover:not(:disabled) { filter: brightness(1.12); }
 
 .adb-proxy-section-title {
     margin: 0 0 6px;
@@ -336,7 +288,7 @@ select option {
 }
 
 .adb-proxy-assignments {
-    min-height: 32px;
+    min-height: var(--ui-control-height);
     max-height: 104px;
     margin: 7px 0 10px;
     padding: 6px 8px;
@@ -373,7 +325,7 @@ select option {
     border-radius: 3px;
 
     white-space: nowrap;
-    background: var(--bg-color, var(--darker-bg));
+    background: var(--darker-bg);
     border: 1px solid var(--border-color);
     color: var(--text-secondary);
 }
@@ -392,7 +344,7 @@ select option {
     padding: 10px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
-    background: var(--bg-color, var(--darker-bg));
+    background: var(--darker-bg);
     color: var(--text-primary);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -525,15 +477,6 @@ select option {
 
 }
 
-#device-config-modal .dcfg-body {
-    padding: 12px 16px;
-    display: flex;
-    flex-direction: column;
-    flex: 1;          /* 撑满 .modal-content 减去 header 后的剩余高度 */
-    min-height: 0;    /* 允许在 flex 父级内收缩，是内部滚动链生效的前提 */
-    overflow: hidden;
-}
-
 #device-config-modal .dcfg-tab {
     flex: 1;
     min-height: 0;
@@ -554,7 +497,7 @@ select option {
 #device-config-modal #dcfg-feat-results,
 #device-config-modal #dcfg-prop-results,
 #device-config-modal #dcfg-ovr-results {
-    padding: 0 !important;
+    padding: 0;
     overflow-y: auto;
     overflow-x: auto;
     flex: 1 1 auto;
@@ -587,17 +530,6 @@ select option {
 }
 
 /* configs tab 的查询控件栏与其他 tab 对齐：统一高度与间距，并防止过滤时换行导致弹框高度变化 */
-#device-config-modal .dcfg-toolbar {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    margin-bottom: 8px;
-    flex-shrink: 0;
-    min-height: var(--ui-control-height-dialog);
-    overflow: visible;
-    flex-wrap: wrap;
-}
-
 #device-config-modal .dcfg-toolbar input,
 #device-config-modal .dcfg-toolbar select {
     min-width: 0;
@@ -616,11 +548,6 @@ select option {
     min-width: 0;
 }
 
-#device-config-modal .dcfg-toolbar .btn-xxs:not([data-busy-size]) {
-    flex-shrink: 0;
-    min-width: auto;
-}
-
 #device-config-modal .dcfg-toolbar .dcfg-label {
 
     color: var(--text-secondary);
@@ -633,13 +560,6 @@ select option {
 /* 响应式：窄 viewport 下 nowrap + overflow:hidden 会把
  * 240px/200px min-width 的输入框直接裁掉。允许换行并解除 min-width。 */
 @media (max-width: 700px) {
-    #device-config-modal .dcfg-toolbar {
-        flex-wrap: wrap;
-        overflow: visible;
-        min-height: 0;
-        max-height: none;
-    }
-
     #device-config-modal .dcfg-toolbar input,
     #device-config-modal .dcfg-toolbar select {
         flex: 1 1 140px;
@@ -687,8 +607,15 @@ select option {
     border-collapse: collapse;
     table-layout: fixed;
 }
+#device-config-modal .dcfg-tab table:has(.dcfg-action-column) {
+    --dcfg-action-column-width: calc(var(--ui-action-width-icon) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+}
+#device-config-modal #dcfg-ovr-results table:has(.dcfg-action-column) {
+    --dcfg-action-column-width: calc(var(--ui-action-width-short) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+}
+#device-config-modal .dcfg-action-column { width: var(--dcfg-action-column-width); }
 #device-config-modal #dcfg-results table:has(th:nth-child(7)) { min-width: 960px; }
-#device-config-modal .dcfg-tab table tr:hover td { background: color-mix(in srgb, var(--primary-color) 5%, transparent); }
+#device-config-modal .dcfg-tab table tr:hover td { background: var(--ui-row-hover-bg); }
 
 #device-config-modal .dcfg-tab table td .dcell {
 
@@ -750,7 +677,7 @@ select option {
 }
 
 #device-config-modal .dcfg-ovr-ok {
-    color: var(--success-color, #2e7d32);
+    color: var(--success-color);
 }
 
 #device-config-modal .dcfg-ovr-bad {
@@ -762,13 +689,13 @@ select option {
     padding: 6px 10px;
     margin-top: 4px;
     border-radius: 4px;
-    background: rgba(255, 193, 7, 0.12);
-    color: #b8860b;
+    background: color-mix(in srgb, var(--warning-color) var(--ui-status-bg-percent), transparent);
+    color: var(--warning-color);
 
 }
 
 #device-config-modal .dcfg-ovr-warn code {
-    background: var(--darker-bg, #000);
+    background: var(--darker-bg);
     padding: 1px 5px;
     border-radius: 3px;
 
@@ -809,7 +736,7 @@ select option {
 #device-config-modal .dcfg-ovr-pre {
     max-height: 360px;
     overflow: auto;
-    background: var(--darker-bg, #000);
+    background: var(--darker-bg);
     color: var(--text-secondary);
     padding: 8px 10px;
     border-radius: 4px;
@@ -880,30 +807,39 @@ select option {
 /* 各块区分色：左边框 + 标题竖条同一 accent，扫一眼即知所处区块。 */
 .config-section-accent-deploy { --accent: var(--primary-color); }
 .config-section-accent-logs { --accent: var(--success-color); }
-.config-section-accent-email { --accent: #a78bfa; }
+.config-section-accent-email { --accent: var(--primary-light); }
 .config-section-accent-creds { --accent: var(--warning-color); }
-.config-section-accent-routes { --accent: #22d3ee; }
+.config-section-accent-routes { --accent: var(--ui-icon-cyan); }
 
 /* 烧写弹框：目标设备回显 */
 #firmware-modal .modal-body { scrollbar-gutter: stable; }
 #firmware-modal #firmware-aoa-hint { max-height: 6em; overflow: auto; }
 #firmware-modal #firmware-aoa-hint[data-state="error"] { color: var(--warning-color); }
 
-.firmware-target-list {
+/* A compact read-only list shares the field surface and dense minimum,
+   but grows for multiple values instead of clipping them to a single line. */
+.ui-readonly-list {
+    box-sizing: border-box;
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px 10px;
-    background: rgba(127, 127, 127, 0.08);
-    border-radius: 4px;
+    align-items: center;
+    align-content: center;
+    gap: var(--ui-spacing-xs);
+    min-width: 0;
+    min-height: var(--ui-control-height-dense);
+    padding: 0 var(--ui-field-inset);
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-control);
+    background: var(--darker-bg);
     color: var(--text-primary);
-
-
+    line-height: var(--ui-control-line-height);
     overflow-wrap: anywhere;
 }
-
-.firmware-target-chip {
-    white-space: nowrap;
+.ui-readonly-list > * {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* 烧写弹框：AOA 恢复选项分组 */
@@ -912,32 +848,18 @@ select option {
 }
 
 .firmware-aoa-options.is-disabled {
-    opacity: 0.55;
+    opacity: var(--ui-disabled-opacity);
 }
 
 .modal-ssh-info {
     padding: 10px;
-    background: rgba(52, 152, 219, 0.1);
+    background: color-mix(in srgb, var(--info-color) var(--ui-status-bg-percent), transparent);
     border-left: 3px solid var(--primary-color);
     border-radius: 4px;
     color: var(--primary-color);
 
     margin-top: 10px;
     overflow-wrap: anywhere;
-}
-
-@media (max-height: 560px) {
-    .modal {
-        align-items: stretch;
-    }
-
-    .modal-header {
-        padding-block: 9px;
-    }
-
-    .modal-body {
-        padding-block: 12px;
-    }
 }
 
 /* ==================== File Browser ==================== */
@@ -999,7 +921,7 @@ select option {
 }
 
 .file-browser-item.selected {
-    background: var(--primary-gradient);
+    background: var(--ui-nav-selected-bg);
     color: var(--text-primary);
 }
 
@@ -1029,9 +951,10 @@ select option {
     background: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: 12px;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+    box-shadow: var(--ui-modal-shadow);
     opacity: 0;
     visibility: hidden;
+    pointer-events: none;
     transition: var(--transition-normal);
     transition-property: opacity, transform;
     /* Notifications must remain above the authentication gate (20000). */
@@ -1052,22 +975,22 @@ select option {
 
 .toast.success {
     border-left: 5px solid var(--success-color);
-    background: linear-gradient(135deg, color-mix(in srgb, var(--success-color) 10%, transparent) 0%, var(--card-bg) 100%);
+    background: color-mix(in srgb, var(--success-color) var(--ui-status-bg-percent), var(--card-bg));
 }
 
 .toast.error {
     border-left: 5px solid var(--danger-color);
-    background: linear-gradient(135deg, color-mix(in srgb, var(--danger-color) 10%, transparent) 0%, var(--card-bg) 100%);
+    background: color-mix(in srgb, var(--danger-color) var(--ui-status-bg-percent), var(--card-bg));
 }
 
 .toast.info {
     border-left: 5px solid var(--primary-color);
-    background: linear-gradient(135deg, color-mix(in srgb, var(--primary-color) 10%, transparent) 0%, var(--card-bg) 100%);
+    background: color-mix(in srgb, var(--primary-color) var(--ui-status-bg-percent), var(--card-bg));
 }
 
 .toast.warning {
     border-left: 5px solid var(--warning-color);
-    background: linear-gradient(135deg, color-mix(in srgb, var(--warning-color) 10%, transparent) 0%, var(--card-bg) 100%);
+    background: color-mix(in srgb, var(--warning-color) var(--ui-status-bg-percent), var(--card-bg));
 }
 
 .notification-panel {
@@ -1176,7 +1099,7 @@ select option {
     height: 8px;
     border-radius: 50%;
     margin-top: 7px;
-    background: var(--primary-gradient);
+    background: var(--primary-color);
 }
 
 .notification-item.success .notification-level-dot { background: var(--success-color); }

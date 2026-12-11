@@ -92,6 +92,18 @@ def test_snapshot_merge_rolls_back_issue_and_index_together(tmp_path, monkeypatc
 
 
 class RedmineDashboardStatsTests(unittest.TestCase):
+    def _run_shared_calendar(self, page, function, args, *, as_json=False):
+        root = Path(__file__).resolve().parents[4]
+        html = (root / page).read_text(encoding="utf-8")
+        self.assertIn('/static/js/embedded-ui/calendar-ranges.js', html)
+        self.assertIn(f"window.GmsCalendar.{function}(", read_page_scripts(page))
+        calendar = root / "web/static/js/embedded-ui/calendar-ranges.js"
+        expression = f"window.GmsCalendar.{function}(...{json.dumps(args)})"
+        if as_json:
+            expression = f"JSON.stringify({expression})"
+        script = "globalThis.window = {GmsResources: {listen: () => {}}}; require(process.argv[1]); console.log(" + expression + ");"
+        return subprocess.check_output(["node", "-e", script, str(calendar)], text=True).strip()
+
     def test_mixed_offset_issue_order_and_closed_range(self):
         with TemporaryDirectory() as tmp:
             db = _db(tmp)
@@ -1031,26 +1043,24 @@ class RedmineDashboardStatsTests(unittest.TestCase):
             self.assertEqual(issues[0]["resolved_on"][:10], "2026-06-12")
 
     def test_redmine_week_trend_click_uses_iso_week_start(self):
-        source = read_page_scripts("features/redmine/ui/page.html")
-        match = re.search(r"function utcDateText\(date\) \{.*?function trendLabelToDateRange\(granularity, label\) \{.*?\n\}", source, re.S)
-        self.assertIsNotNone(match)
-        script = match.group(0) + "\nconsole.log(JSON.stringify(trendLabelToDateRange('week', '2026-W24')));"
-        output = subprocess.check_output(["node", "-e", script], text=True).strip()
+        output = self._run_shared_calendar(
+            "features/redmine/ui/page.html", "trendLabelToDateRange",
+            ["week", "2026-W24"], as_json=True,
+        )
         self.assertEqual(output, '["2026-06-08","2026-06-15"]')
 
     def test_redmine_daily_trend_click_uses_next_day_as_exclusive_end(self):
-        source = read_page_scripts("features/redmine/ui/page.html")
-        match = re.search(r"function utcDateText\(date\) \{.*?function trendLabelToDateRange\(granularity, label\) \{.*?\n\}", source, re.S)
-        self.assertIsNotNone(match)
-        script = match.group(0) + "\nconsole.log(JSON.stringify(trendLabelToDateRange('date', '2026-06-12')));"
-        output = subprocess.check_output(["node", "-e", script], text=True).strip()
+        output = self._run_shared_calendar(
+            "features/redmine/ui/page.html", "trendLabelToDateRange",
+            ["date", "2026-06-12"], as_json=True,
+        )
         self.assertEqual(output, '["2026-06-12","2026-06-13"]')
 
     def test_redmine_markdown_link_href_has_scheme_whitelist(self):
         """Exercise the shared URL policy, including legacy Redmine issue URLs."""
         renderer = Path(__file__).resolve().parents[4] / "web/static/js/markdown-renderer.js"
         script = """
-globalThis.window = {};
+globalThis.window = {GmsResources: {listen: () => {}}};
 globalThis.location = {origin: 'https://gms.example.com'};
 globalThis.document = {addEventListener() {}};
 require(process.argv[1]);
@@ -1072,11 +1082,10 @@ console.log(JSON.stringify(cases.map(value => window.GmsMarkdown.safeHref(value,
         ])
 
     def test_redmine_trend_detail_title_displays_inclusive_end_date(self):
-        source = read_page_scripts("features/redmine/ui/page.html")
-        match = re.search(r"function utcDateText\(date\) \{.*?function displayTrendRange\(range\) \{.*?\n\}", source, re.S)
-        self.assertIsNotNone(match)
-        script = match.group(0) + "\nconsole.log(displayTrendRange(['2026-06-12', '2026-06-13']));"
-        output = subprocess.check_output(["node", "-e", script], text=True).strip()
+        output = self._run_shared_calendar(
+            "features/redmine/ui/page.html", "displayTrendRange",
+            [["2026-06-12", "2026-06-13"]],
+        )
         self.assertEqual(output, "2026-06-12 至 2026-06-12")
 
     def test_personal_trend_uses_meta_owner_names_when_selected_name_is_empty(self):
@@ -1120,21 +1129,17 @@ console.log(JSON.stringify(cases.map(value => window.GmsMarkdown.safeHref(value,
         self.assertIn("'#' + id", source)
 
     def test_gerrit_week_trend_click_uses_iso_week_start(self):
-        # CSP 前置迁移后页面脚本外置为 features/gerrit/ui/page.js。
-        source = Path("features/gerrit/ui/page.js").read_text(encoding="utf-8")
-        match = re.search(r"function utcDateText\(date\) \{.*?function trendLabelToDateRange\(granularity, label\) \{.*?\n\}", source, re.S)
-        self.assertIsNotNone(match)
-        script = match.group(0) + "\nconsole.log(JSON.stringify(trendLabelToDateRange('week', '2026-W24')));"
-        output = subprocess.check_output(["node", "-e", script], text=True).strip()
+        output = self._run_shared_calendar(
+            "features/gerrit/ui/page.html", "trendLabelToDateRange",
+            ["week", "2026-W24"], as_json=True,
+        )
         self.assertEqual(output, '["2026-06-08","2026-06-15"]')
 
     def test_gerrit_trend_detail_title_displays_inclusive_end_date(self):
-        # CSP 前置迁移后页面脚本外置为 features/gerrit/ui/page.js。
-        source = Path("features/gerrit/ui/page.js").read_text(encoding="utf-8")
-        match = re.search(r"function utcDateText\(date\) \{.*?function displayTrendRange\(range\) \{.*?\n\}", source, re.S)
-        self.assertIsNotNone(match)
-        script = match.group(0) + "\nconsole.log(displayTrendRange(['2026-06-08', '2026-06-15']));"
-        output = subprocess.check_output(["node", "-e", script], text=True).strip()
+        output = self._run_shared_calendar(
+            "features/gerrit/ui/page.html", "displayTrendRange",
+            [["2026-06-08", "2026-06-15"]],
+        )
         self.assertEqual(output, "2026-06-08 至 2026-06-14")
 
     def test_gerrit_trend_detail_uses_created_date_endpoint(self):

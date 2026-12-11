@@ -12,7 +12,14 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import require_elevated_admin
-from foundation.error_model import record_internal_error
+from foundation import cluster_port
+from foundation.cluster_port import (
+    acquire_operation_claim,
+    claim_fencing_tokens,
+    device_claims,
+    worker_record,
+)
+from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response
 from foundation.ssh import find_device_host_password
 
@@ -156,8 +163,28 @@ def _rollback_local_usbip_attach(
         "errors": errors,
     }
 
+def _exception_text(exc: Exception) -> str:
+    """Read a failure message from HTTPException.detail or ApiError.message."""
+    parts = []
+    detail = getattr(exc, "detail", None)
+    if detail:
+        parts.append(str(detail))
+    message = getattr(exc, "message", None)
+    if isinstance(message, str) and message:
+        parts.append(message)
+    details = getattr(exc, "details", None)
+    if details:
+        parts.append(str(details))
+    return " ".join(parts) if parts else str(exc)
+
+
+def _exception_status(exc: Exception) -> int | None:
+    status = getattr(exc, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
 def _is_usbip_recoverable_attach_error(exc: Exception) -> bool:
-    detail = str(getattr(exc, "detail", "") or exc).lower()
+    detail = _exception_text(exc).lower()
     return (
         "busy (exported)" in detail
         or "残留usb/ip会话占用" in detail
@@ -166,7 +193,7 @@ def _is_usbip_recoverable_attach_error(exc: Exception) -> bool:
     )
 
 def _is_usbip_export_busy(exc: Exception) -> bool:
-    detail = str(getattr(exc, "detail", "") or exc).lower()
+    detail = _exception_text(exc).lower()
     return "busy (exported)" in detail or "残留usb/ip会话占用" in detail
 
 def _usbip_worker_command_timeout(busids: list[str]) -> int:
@@ -174,10 +201,9 @@ def _usbip_worker_command_timeout(busids: list[str]) -> int:
     return 120 + 25 * max(1, len(busids))
 
 def _preserve_usbip_assignment_after_error(exc: Exception) -> str:
-    detail = str(getattr(exc, "detail", "") or exc)
-    if isinstance(exc, HTTPException) and exc.status_code == 504:
+    if _exception_status(exc) == 504:
         return "unknown"
-    if "回滚未完成" in detail:
+    if "回滚未完成" in _exception_text(exc):
         return "cleanup_required"
     return ""
 
@@ -270,11 +296,10 @@ async def start_usbip(
         source_devices: dict[str, str] = {}
         unknown_busids: list[str] = []
         if worker_id:
-            from foundation.cluster_port import get_cluster_service
             from foundation.cluster_port import require_cluster_enabled as _require_cluster_enabled
             from foundation.cluster_port import run_worker_command as _run_worker_command
 
-            cluster = get_cluster_service()
+            cluster = cluster_port.get_cluster_service()
             adb_proxy_routes = _adb_proxy_target_assignments(worker_id)
             if busids:
                 list_source_devices = getattr(
@@ -378,7 +403,7 @@ async def start_usbip(
                     )
             if worker_id != cluster.config.local_worker_id:
                 _require_cluster_enabled(remote=True)
-                worker = cluster.repository.get_worker(worker_id) or {}
+                worker = worker_record(cluster, worker_id) or {}
                 if not (worker.get("capabilities") or {}).get("usbip_client"):
                     return error_response(
                         f"{worker_id} 尚未安装Worker USB/IP能力，请重新部署Worker",
@@ -560,7 +585,7 @@ async def start_usbip(
                             attach_payload,
                             timeout=command_timeout,
                         )
-                    except HTTPException as attach_exc:
+                    except (HTTPException, ApiError) as attach_exc:
                         if (
                             not request_data.get("manual_connect")
                             or not _is_usbip_recoverable_attach_error(attach_exc)
@@ -580,12 +605,10 @@ async def start_usbip(
                             device_password,
                         )
                         if not recovery.get("success"):
-                            raise HTTPException(
-                                status_code=409,
-                                detail=(
-                                    "USB/IP残留会话自动清理失败: "
-                                    f"{recovery.get('error') or attach_exc.detail}"
-                                ),
+                            raise ApiError.conflict(
+                                "USB/IP残留会话自动清理失败: "
+                                f"{recovery.get('error') or _exception_text(attach_exc)}",
+                                next_actions=({"action": "Detach stale USB/IP sessions on the source host and retry"},),
                             ) from attach_exc
                         rebound = await asyncio.to_thread(
                             usbip_manager.bind_source_devices,
@@ -602,12 +625,10 @@ async def start_usbip(
                             not rebound.get("success")
                             or set(rebound_busids) != set(prepared["busids"])
                         ):
-                            raise HTTPException(
-                                status_code=409,
-                                detail=(
-                                    "USB/IP源设备恢复绑定失败: "
-                                    f"{rebound.get('error') or attach_exc.detail}"
-                                ),
+                            raise ApiError.conflict(
+                                "USB/IP源设备恢复绑定失败: "
+                                f"{rebound.get('error') or _exception_text(attach_exc)}",
+                                next_actions=({"action": "Rebind the USB/IP devices on the source host"},),
                             ) from attach_exc
                         prepared.update({
                             "source_host": rebound.get("source_host")
@@ -670,7 +691,10 @@ async def start_usbip(
                         )
                         if rollback_error:
                             detail += f"；回滚需要人工确认: {rollback_error}"
-                        raise HTTPException(status_code=409, detail=detail)
+                        raise ApiError.conflict(
+                            detail,
+                            next_actions=({"action": "Disconnect conflicting ADB Proxy routes and retry"},),
+                        )
                 except Exception as exc:
                     with _usbip_assignment_lock:
                         assignments = _usbip_assignments()
@@ -696,13 +720,15 @@ async def start_usbip(
                                 else:
                                     assignments.pop(key, None)
                         _save_usbip_assignments(assignments)
-                    detail = str(getattr(exc, "detail", "") or exc)
+                    detail = _exception_text(exc)
                     if (
-                        isinstance(exc, HTTPException)
-                        and exc.status_code in {409, 502}
+                        _exception_status(exc) in {409, 502}
                         and _is_usbip_export_busy(exc)
                     ):
-                        raise HTTPException(status_code=409, detail=detail) from exc
+                        raise ApiError.conflict(
+                            detail,
+                            next_actions=({"action": "Detach existing USB/IP export before attaching"},),
+                        ) from exc
                     raise
                 with _usbip_assignment_lock:
                     assignments = _usbip_assignments()
@@ -1005,7 +1031,7 @@ async def start_usbip(
 
         return JSONResponse(content=result)
 
-    except HTTPException:
+    except (HTTPException, ApiError):
         raise
     except Exception:
         # 未知异常的 str(e) 可能内嵌主机名/SSH 命令/路径，不得回显客户端；
@@ -1013,6 +1039,28 @@ async def start_usbip(
         # 携带策划文案返回，走到这里的都是意外错误。
         message = record_internal_error(logger, "启动 USB/IP", "Error starting USB/IP")
         return error_response(message, status_code=500)
+
+
+def _release_recorded_usbip_claim(cluster, source: str, tokens, *, status: str) -> None:
+    """Release only the leases this detach recorded.
+
+    A later holder that reused the same source stays. Missing lease id,
+    device, or generation does not fall back to a source-wide release.
+    """
+    if not source:
+        return
+    claims = device_claims(cluster)
+    for token in tokens or []:
+        if not isinstance(token, dict):
+            continue
+        lease_id = str(token.get("lease_id") or "")
+        device_id = str(token.get("device_id") or "")
+        generation = token.get("generation")
+        if not lease_id or not device_id or generation is None or generation == "":
+            continue
+        claims.release_lease_if_current(
+            device_id, lease_id, int(generation), source, status=status,
+        )
 
 
 @router.post("/api/usbip/disconnect")
@@ -1031,11 +1079,10 @@ async def stop_usbip(
     tailscale_mode = False
 
     if req and req.worker_id:
-        from foundation.cluster_port import get_cluster_service
         from foundation.cluster_port import run_worker_command as _run_worker_command
 
         try:
-            cluster = get_cluster_service()
+            cluster = cluster_port.get_cluster_service()
         except (AttributeError, RuntimeError) as exc:
             logger.warning("[USB/IP Stop] cluster service unavailable: %s", exc)
             return error_response(
@@ -1051,7 +1098,7 @@ async def stop_usbip(
                 return error_response(
                     "远端 Worker 断开需要 device_host 和 busids", status_code=400
                 )
-            worker = cluster.repository.get_worker(req.worker_id) or {}
+            worker = worker_record(cluster, req.worker_id) or {}
             if worker.get("status") not in {"online", "busy"}:
                 return error_response("worker is not online", status_code=409)
             with _usbip_assignment_lock:
@@ -1093,7 +1140,8 @@ async def stop_usbip(
                 claim_source = f"operation:{operation_id}"
                 try:
                     claim_records = (
-                        cluster.repository.acquire_device_operation_claim(
+                        acquire_operation_claim(
+                            cluster,
                             req.worker_id,
                             claimed_serials,
                             # ADR 0010: canonical resource-owner accessor.
@@ -1106,9 +1154,7 @@ async def stop_usbip(
                     )
                 except ValueError as exc:
                     return error_response(str(exc), status_code=409)
-                lease_tokens = cluster.repository.claim_fencing_tokens(
-                    claim_records, operation_id
-                )
+                lease_tokens = claim_fencing_tokens(cluster, claim_records, operation_id)
             else:
                 lease_tokens = []
             source_host = req.source_host or _usbip_remote_host(req.device_host)
@@ -1144,14 +1190,14 @@ async def stop_usbip(
                     command_payload,
                     timeout=90,
                 )
-            except HTTPException as exc:
+            except (HTTPException, ApiError) as exc:
                 _mark_usbip_detach_unknown(
                     req.device_host, req.busids, req.worker_id,
                     disconnect_generation,
                 )
-                if claim_source and exc.status_code != 504:
-                    cluster.repository.claims.release(
-                        claim_source, status="failed"
+                if claim_source and _exception_status(exc) != 504:
+                    _release_recorded_usbip_claim(
+                        cluster, claim_source, lease_tokens, status="failed",
                     )
                 raise
             except Exception:
@@ -1160,8 +1206,8 @@ async def stop_usbip(
                     disconnect_generation,
                 )
                 if claim_source:
-                    cluster.repository.claims.release(
-                        claim_source, status="failed"
+                    _release_recorded_usbip_claim(
+                        cluster, claim_source, lease_tokens, status="failed",
                     )
                 raise
             already_detached = bool(result.get("already_detached"))
@@ -1252,14 +1298,9 @@ async def stop_usbip(
             selected_busids,
         ) if selected_busids else False
         if not devices_to_remove and device_lock_manager.get_all_locks():
-            return JSONResponse(
-                content={
-                    "success": False,
-                    "error": (
-                        "USB/IP inventory is incomplete while device leases are active; "
-                        "disconnect was refused"
-                    ),
-                },
+            return error_response(
+                "USB/IP inventory is incomplete while device leases are active; "
+                "disconnect was refused",
                 status_code=409,
             )
         claim_source_id, claim_records, conflict = acquire_device_operation_claim(
@@ -1396,7 +1437,7 @@ async def stop_usbip(
         )
         return response
 
-    except HTTPException:
+    except (HTTPException, ApiError):
         # Windows 不可连接时仅清理连接和设备来源状态。
         if not devices_to_remove:
             devices_to_remove = _usbip_devices_for_host(config["device_host"])
@@ -1443,7 +1484,7 @@ async def stop_usbip(
             )
         raise
     finally:
-        release_device_operation_claim(claim_source_id)
+        release_device_operation_claim(claim_source_id, claim_records)
 
 
 __all__ = [

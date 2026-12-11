@@ -196,6 +196,10 @@ class WebKnowledgeProvider:
         url, name = url.strip(), name.strip()
         host = validate_url(url)
         path = urlsplit(url).path
+        if not source_id and host.lower().rstrip('.') == 'github.com' and re.match(
+            r'/gracker/android-internals-wiki(?:\.git)?(?:/|$)', path, re.IGNORECASE
+        ):
+            raise ValueError('Android Internals Wiki is indexed from its local Git clone')
         match = re.fullmatch(r'/docs/compatibility/(\d+)/android-\1-cdd', path) if host == 'source.android.com' else None
         version = int(match.group(1)) if match else None
         kind = 'cdd' if version else 'document'

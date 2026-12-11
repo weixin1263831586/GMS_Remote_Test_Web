@@ -10,9 +10,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import paramiko
-from fastapi import HTTPException
 
 from foundation.command_result import CommandResult
+from foundation.error_model import ApiError
 
 
 class WorkerDeploymentTests(unittest.TestCase):
@@ -106,11 +106,12 @@ class WorkerDeploymentTests(unittest.TestCase):
         ), patch(
             "features.cluster.deployment.api.utc_now",
             return_value="2026-01-01T00:00:01Z",
-        ), self.assertRaises(HTTPException) as raised:
+        ), self.assertRaises(ApiError) as raised:
             asyncio.run(deploy_worker(self._body()))
 
         self.assertEqual(raised.exception.status_code, 502)
-        self.assertIn("未产生新心跳", raised.exception.detail)
+        self.assertEqual(raised.exception.code, "UPSTREAM_FAILURE")
+        self.assertIn("未产生新心跳", raised.exception.message)
 
     def test_reports_authentication_failure_with_target(self):
         from features.cluster.deployment.api import deploy_worker
@@ -118,13 +119,14 @@ class WorkerDeploymentTests(unittest.TestCase):
         with patch(
             "features.system.ssh_manager.create_connection",
             side_effect=paramiko.AuthenticationException(),
-        ), self.assertRaises(HTTPException) as raised:
+        ), self.assertRaises(ApiError) as raised:
             asyncio.run(deploy_worker(self._body()))
 
         self.assertEqual(raised.exception.status_code, 502)
+        self.assertEqual(raised.exception.code, "UPSTREAM_FAILURE")
         self.assertIn(
             "SSH authentication failed for user@192.0.2.10",
-            raised.exception.detail,
+            raised.exception.message,
         )
 
     def test_installer_expands_quoted_home_relative_suite_root(self):
@@ -461,8 +463,9 @@ class DeploymentFailureMappingTests(unittest.TestCase):
         )
 
         self.assertEqual(raised.status_code, 504)
-        self.assertNotIn("secret-banner", raised.detail)
-        self.assertIn("192.0.2.10", raised.detail)
+        self.assertEqual(raised.code, "DEPENDENCY_TIMEOUT")
+        self.assertNotIn("secret-banner", raised.message)
+        self.assertIn("192.0.2.10", raised.message)
 
     def test_connect_refused_is_502_without_exception_text(self):
         from features.cluster.deployment.api import _ssh_connect_error
@@ -475,7 +478,8 @@ class DeploymentFailureMappingTests(unittest.TestCase):
         )
 
         self.assertEqual(raised.status_code, 502)
-        self.assertNotIn("connection refused", str(raised.detail).lower())
+        self.assertEqual(raised.code, "UPSTREAM_FAILURE")
+        self.assertNotIn("connection refused", raised.message.lower())
 
     def test_installer_timeout_and_failure_hide_output(self):
         from features.cluster.deployment.api import _installer_failure
@@ -595,7 +599,7 @@ class LocalSoftwareReconfigurationTests(unittest.TestCase):
         ), patch(
             "features.cluster.deployment.api._local_worker_has_active_tests",
             return_value=True,
-        ), self.assertRaises(HTTPException) as raised:
+        ), self.assertRaises(ApiError) as raised:
             asyncio.run(reconfigure_local_worker_software())
 
         self.assertEqual(raised.exception.status_code, 409)

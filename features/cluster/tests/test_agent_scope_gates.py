@@ -78,6 +78,9 @@ class ClusterAgentScopeGateTests(unittest.TestCase):
                 )
             return await call_next(request)
 
+        from foundation.error_model import register_api_error_handler
+
+        register_api_error_handler(app)
         app.include_router(cluster_api.router)
         self.client = TestClient(app)
 
@@ -94,7 +97,7 @@ class ClusterAgentScopeGateTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 403, response.text)
                 self.assertEqual(
-                    response.json()["detail"]["scope_required"], "devices.read"
+                    response.json()["details"]["scope_required"], "devices.read"
                 )
 
     def test_agent_with_devices_read_lists_workers_and_hosts(self):
@@ -120,7 +123,7 @@ class ClusterAgentScopeGateTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 403, response.text)
                 self.assertEqual(
-                    response.json()["detail"]["scope_required"], "suites.read"
+                    response.json()["details"]["scope_required"], "suites.read"
                 )
 
     def test_human_sessions_and_anonymous_dev_calls_stay_usable(self):

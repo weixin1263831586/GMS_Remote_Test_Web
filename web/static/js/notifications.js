@@ -172,14 +172,13 @@ function toggleNotificationPanel() {
     $('notification-dismiss-layer')?.classList.add('show');
     loadNotifications();
     if (notificationPanelEscHandler) {
-        document.removeEventListener('keydown', notificationPanelEscHandler);
+        notificationPanelEscHandler();
     }
-    notificationPanelEscHandler = (e) => {
+    notificationPanelEscHandler = window.GmsResources.listen(document, 'keydown', (e) => {
         if (e.key === 'Escape') {
             closeNotificationPanel();
         }
-    };
-    document.addEventListener('keydown', notificationPanelEscHandler);
+    });
 }
 
 function closeNotificationPanel() {
@@ -187,7 +186,7 @@ function closeNotificationPanel() {
     if (panel) panel.classList.remove('show');
     $('notification-dismiss-layer')?.classList.remove('show');
     if (notificationPanelEscHandler) {
-        document.removeEventListener('keydown', notificationPanelEscHandler);
+        notificationPanelEscHandler();
         notificationPanelEscHandler = null;
     }
 }
@@ -207,9 +206,7 @@ if (notificationToggle) {
     notificationToggle.addEventListener('click', toggleNotificationPanel);
     notificationToggle.disabled = false;
 }
-document.addEventListener('click', dismissNotificationPanelFromPointer);
-document.addEventListener('auxclick', dismissNotificationPanelFromPointer);
-document.addEventListener('contextmenu', dismissNotificationPanelFromPointer);
+['click', 'auxclick', 'contextmenu'].forEach(type => window.GmsResources.listen(document, type, dismissNotificationPanelFromPointer));
 
 async function requestBrowserNotificationPermission() {
     if (!('Notification' in window)) {

@@ -88,7 +88,7 @@ class CompactModalLayoutTests(RuntimeUiHarness):
             self.close_initial_modals(page)
             for modal_id in ("elevate-modal", "username-detect-modal", "device-password-modal",
                              "wifi-modal", "vpn-credential-modal", "firmware-share-password-modal",
-                             "extract-suite-modal"):
+                             "extract-suite-modal", "ut-category-modal", "category-modal", "tool-modal", "ut-tool-modal"):
                 with self.subTest(modal=modal_id):
                     page.set_viewport_size({"width": 1440, "height": 960})
                     page.evaluate("id => ModalManager.open(id)", modal_id)
@@ -96,7 +96,7 @@ class CompactModalLayoutTests(RuntimeUiHarness):
                     expect(group).to_be_visible()
                     geometry = group.evaluate("""el => [...el.querySelectorAll(':scope > .tech-field-card')].map(row => {
                       const label = row.querySelector(':scope > label');
-                      const field = row.querySelector(':scope > input:not([type=hidden]),:scope > select,:scope > .password-input-wrap');
+                      const field = row.querySelector(':scope > input:not([type=hidden]),:scope > select,:scope > textarea,:scope > .password-input-wrap,:scope > .input-with-btn');
                       const range = document.createRange();
                       range.selectNodeContents(label);
                       const text = range.getBoundingClientRect();

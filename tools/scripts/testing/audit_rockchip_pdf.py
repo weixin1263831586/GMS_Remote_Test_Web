@@ -81,6 +81,40 @@ def native_coverage(path, sections):
             "affected_pages": affected}
 
 
+def code_blocks(markdown, *, language=None):
+    """Return fenced code contents without mistaking comments for headings."""
+    blocks = []
+    fence = None
+    info = ""
+    lines = []
+    for line in markdown.splitlines():
+        match = re.match(r"^ {0,3}(\x60{3,}|~{3,})(.*)$", line)
+        if fence is None:
+            if match:
+                fence = match[1]
+                info = match[2].strip().casefold()
+                lines = []
+        elif match and match[1][0] == fence[0] and len(match[1]) >= len(fence) and not match[2].strip():
+            if language is None or info == language:
+                blocks.append(lines)
+            fence = None
+        else:
+            lines.append(line)
+    return blocks
+
+
+def contains_code_lines(markdown, expected, *, language=None):
+    """Require the full consecutive logical lines inside a single code fence."""
+    def normalize(line):
+        return re.sub(r"\s+", " ", line).strip()
+    expected = list(map(normalize, expected))
+    for block in code_blocks(markdown, language=language):
+        lines = list(map(normalize, block))
+        if any(lines[i:i+len(expected)] == expected for i in range(len(lines)-len(expected)+1)):
+            return True
+    return False
+
+
 def audit(path):
     if digest(path) != SOURCE_SHA256:
         raise ValueError("Source digest mismatch")
@@ -121,6 +155,52 @@ def audit(path):
             r"run cts -m CtsMediaTestCases[ \t]+\\\n[ \t]*--module-arg",
             sections.get(60, ""))) and bool(re.search(
             r"run gts[ \t]+\\\n[ \t]*--module-arg", sections.get(60, ""))),
+        "grf_page_12_code_output": contains_code_lines(sections.get(12, ""), [
+            "console:/ $ getprop | grep api_level",
+            "[ro.board.first_api_level]: [34] # Vendor API Level (Android 14)",
+            "[ro.llndk.api_level]: [202404]",
+            "[ro.product.first_api_level]: [35] # Product API Level (Android 15)",
+            "[ro.vendor.api_level]: [34] # 与 ro.board.first_api_level 一致",
+        ]),
+        "makefile_page_20_logical_assignment": contains_code_lines(sections.get(20, ""), [
+            "+BOARD_SUPER_PARTITION_SIZE := 4294967296",
+            "+BOARD_ROCKCHIP_DYNAMIC_PARTITIONS_SIZE := $(shell expr $(BOARD_SUPER_PARTITION_SIZE) - 4194304)",
+        ]),
+        "selinux_page_22_code_output": contains_code_lines(sections.get(22, ""), [
+            "netd_integration_test",
+            "NetdSELinuxTest#CheckProperMTULabels",
+            "SuspendSepolicyTests",
+            "SuspendSepolicyTests#SuspendSepolicyTests",
+            "CtsSecurityHostTestCases",
+            "android.security.cts.SELinuxHostTest#testNoBugreportDenials ## 需要打开宏",
+            "BOARD_SELINUX_ENFORCING ?= true",
+        ]),
+        "camera_page_31_code_output": contains_code_lines(sections.get(31, ""), [
+            "console:/ $ pm list features | grep camera",
+            "feature:android.hardware.camera ## 后摄Camera",
+            "feature:android.hardware.camera.any ## 必须(只要有Camera必须申明该feature)",
+            "feature:android.hardware.camera.external ## Usb Camera",
+            "feature:android.hardware.camera.front ## 前摄Camera",
+        ]),
+        "fstab_page_31_logical_record": contains_code_lines(sections.get(31, ""), [
+            "/dev/block/by-name/userdata /data f2fs noatime,nosuid,nodev,discard,reserve_root=32768,resgid=1065",
+        ]),
+        "camera_page_31_diff_annotation": contains_code_lines(sections.get(31, ""), [
+            "- const uint8_t facing = ANDROID_LENS_FACING_EXTERNAL;",
+            "+ const uint8_t facing = ANDROID_LENS_FACING_FRONT; ## 后摄配置 ANDROID_LENS_FACING_BACK",
+            "UPDATE(ANDROID_LENS_FACING, &facing, 1);",
+        ], language="diff"),
+        "camera_page_31_java_diff_language": any(
+            any("VideoModule.java" in line and "git diff" in line for line in block)
+            and any(line.startswith("-") for line in block)
+            and any(line.startswith("+") for line in block)
+            for block in code_blocks(sections.get(31, ""), language="diff")),
+        "makefile_page_62_nested_expression": contains_code_lines(sections.get(62, ""), [
+            "BOARD_ROCKCHIP_DYNAMIC_PARTITIONS_SIZE := $(shell expr $(BOARD_SUPER_PARTITION_SIZE) - 4194304)",
+        ]),
+        "code_comments_not_headings": not any(re.search(
+            r"(?m)^#{1,6}\s+(?:Vendor API Level|Product API Level|与 ro\.board\.first_api_level|必须\(只要有Camera)", sections.get(page, ""))
+            for page in (12, 31)),
         "all_88_pages": result.structure["page_count"] == 88 and len(sections) == 88,
         "real_page_progress": [event.get("completed") for event in events
                                if event["phase"] == "exporting"] == list(range(89)),

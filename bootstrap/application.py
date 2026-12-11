@@ -49,6 +49,7 @@ from foundation.product import (
     APPLICATION_VERSION,
 )
 from foundation.responses import error_response
+from foundation.routing_introspection import bind_app_routes
 from foundation.runtime_settings import allowed_origins, runtime_environment
 from foundation.security_audit import classify_request_source, security_audit_logger
 
@@ -524,6 +525,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             style_bundle=templates.style_bundle,
         ), name='static')
     include_routes(app, templates, services)
+    bind_app_routes(app)
 
     def secured_openapi():
         if app.openapi_schema is not None:

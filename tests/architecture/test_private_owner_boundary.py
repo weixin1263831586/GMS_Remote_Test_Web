@@ -41,7 +41,14 @@ def test_sensitive_browser_state_uses_account_storage():
         for key in keys:
             pattern = rf"""(?:localStorage|sessionStorage)\.(?:getItem|setItem|removeItem)\(\s*['"]{key}['"]"""
             assert not re.search(pattern, source), (path, key)
-            assert "gmsReadPrivateStorage" in source or "gmsWritePrivateStorage" in source or "gmsRemovePrivateStorage" in source
+        assert any(name in source for name in (
+            "gmsReadPrivateStorage", "gmsWritePrivateStorage", "gmsRemovePrivateStorage",
+            "GmsPageRefresh.tabs.readState", "GmsPageRefresh.tabs.writeState",
+            "GmsPageRefresh.tabs.read", "GmsPageRefresh.tabs.write",
+        )), path
+    owner = (ROOT / "web/static/js/browser-session.js").read_text(encoding="utf-8")
+    assert "window.gmsReadPrivateStorage(key, session)" in owner
+    assert "window.gmsWritePrivateStorage(key, JSON.stringify(value), session)" in owner
 
 
 def test_business_identity_adapters_delegate_to_public_context():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
+from features.devices import manager as device_manager_module
 from features.devices.manager import _blocked_adb_from_ps, has_blocked_adb_process
 from foundation.command_result import CommandResult
 
@@ -51,16 +52,28 @@ class BlockedAdbFromPsTests(unittest.TestCase):
         output = _ps("D          9 /opt/tools/adb_helper devices", "S 5 bash -c ps")
         self.assertFalse(_blocked_adb_from_ps(output))
 
+    def setUp(self):
+        device_manager_module._blocked_adb_cache = (0.0, False)
+
     def test_has_blocked_adb_process_reads_ps(self):
         healthy = CommandResult(stdout=_ps('S 11568 adb track-devices --proto-text'))
         with patch('features.devices.manager.run_local_command', return_value=healthy):
             self.assertFalse(has_blocked_adb_process())
 
+        device_manager_module._blocked_adb_cache = (0.0, False)
         blocked = CommandResult(stdout=_ps('D 120 adb devices'))
         with patch('features.devices.manager.run_local_command', return_value=blocked):
             self.assertTrue(has_blocked_adb_process())
 
+    def test_ps_scan_is_reused_within_cache_window(self):
+        healthy = CommandResult(stdout=_ps('S 11568 adb track-devices --proto-text'))
+        with patch('features.devices.manager.run_local_command', return_value=healthy) as run:
+            for _ in range(5):
+                has_blocked_adb_process()
+        self.assertEqual(run.call_count, 1)
+
     def test_ps_failure_degrades_to_healthy(self):
+        device_manager_module._blocked_adb_cache = (0.0, False)
         with patch('features.devices.manager.run_local_command', return_value=CommandResult(code=-1)):
             self.assertFalse(has_blocked_adb_process())
 

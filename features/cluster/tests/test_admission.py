@@ -143,6 +143,7 @@ class AdmissionConsistencyTests(ClusterRepositoryTests):
             with self.assertRaises(ValueError) as ctx:
                 self.repo.create_job_with_leases({
                     "worker_id": "worker-246", "owner_id": "tester",
+                    "actor_id": "tester",
                     "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
                 })
             self.assertIn("low_disk", str(ctx.exception))
@@ -155,6 +156,7 @@ class AdmissionConsistencyTests(ClusterRepositoryTests):
         self.assertFalse(service.list_workers()[0]["admission_blocked"])
         job = self.repo.create_job_with_leases({
             "worker_id": "worker-246", "owner_id": "tester",
+            "actor_id": "tester",
             "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
         })
         self.assertEqual(job["assigned_worker_id"], "worker-246")

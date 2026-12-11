@@ -13,6 +13,7 @@ from features.auth import (
     CurrentUser,
     get_authenticated_user,
     is_elevated,
+    principal_actor_id,
     principal_owner_id,
     require_authenticated_user_when_auth_required,
     require_permission,
@@ -167,6 +168,7 @@ async def create_build_job(
     try:
         body = dict(req or {})
         body["owner"] = principal_owner_id(request)
+        body["actor_id"] = principal_actor_id(request)
         job = await run_in_threadpool(build_service.create_job, body, start=start)
     except (BuildExecutionError, BuildNotFoundError, ValueError) as exc:
         return error_response(str(exc), 400)

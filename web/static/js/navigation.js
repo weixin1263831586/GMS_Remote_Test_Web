@@ -39,22 +39,13 @@ const USBIP_RECONNECT_INITIAL_DELAY_MS = 1500;
 const USBIP_MANUAL_DISCONNECT_SUPPRESS_MS = 5 * 60 * 1000;
 const DEVICE_ROUTING_REFRESH_INTERVAL_MS = 3000;
 
-const PARAM_TYPES = {
-    STRING: 'string',
-    NUMBER: 'number',
-    ARRAY: 'array',
-    BOOLEAN: 'boolean',
-    FILE: 'file',
-    OBJECT: 'object'
-};
-
 const CURL_PLACEHOLDERS = Object.freeze({
-    [PARAM_TYPES.STRING]: 'VALUE',
-    [PARAM_TYPES.NUMBER]: 123,
-    [PARAM_TYPES.ARRAY]: ['Serial'],
-    [PARAM_TYPES.BOOLEAN]: true,
-    [PARAM_TYPES.FILE]: '/path/to/file.img',
-    [PARAM_TYPES.OBJECT]: {}
+    string: 'VALUE',
+    number: 123,
+    array: ['Serial'],
+    boolean: true,
+    file: '/path/to/file.img',
+    object: {}
 });
 
 // 页面生命周期内不变的服务端信息。
@@ -69,65 +60,41 @@ const REPORTS_REFRESH_INTERVAL = 15000;
 let wakeTestStatusPolling = () => {};
 let stopTestStatusPolling = () => {};
 
-function validateDeviceSelection() {
+function validateSelectedDevices(predicate, formatMessage) {
     if (state.selectedDevices.size === 0) {
         showToast('请先选择设备', 'warning');
         return false;
     }
     const unavailable = Array.from(state.selectedDevices).filter(deviceId => {
-        const device = state.devices.find(item => {
-            const id = typeof item === 'string' ? item : item.device_id;
-            return id === deviceId;
-        });
-        return device && !isSelectableTestDevice(device);
+        const device = state.devices.find(item => (typeof item === 'string' ? item : item.device_id) === deviceId);
+        return !device || !predicate(device);
     });
     if (unavailable.length > 0) {
-        showToast(`所选设备当前不可执行 ADB/测试操作: ${unavailable.join(', ')}`, 'warning');
+        showToast(formatMessage(unavailable), 'warning');
         return false;
     }
     return true;
 }
 
-function validateRebootDeviceSelection() {
-    if (state.selectedDevices.size === 0) {
-        showToast('请先选择设备', 'warning');
-        return false;
-    }
-    const unavailable = Array.from(state.selectedDevices).filter(deviceId => {
-        const device = state.devices.find(item => {
-            const id = typeof item === 'string' ? item : item.device_id;
-            return id === deviceId;
-        });
-        return device && !isSelectableRebootDevice(device);
-    });
-    if (unavailable.length > 0) {
-        showToast(`所选设备当前不可执行重启操作: ${unavailable.join(', ')}`, 'warning');
-        return false;
-    }
-    return true;
-}
+const validateDeviceSelection = () => validateSelectedDevices(
+    isSelectableTestDevice,
+    ids => `所选设备当前不可执行 ADB/测试操作: ${ids.join(', ')}`
+);
 
-function validateBootloaderDeviceSelection() {
-    if (state.selectedDevices.size === 0) {
-        showToast('请先选择设备', 'warning');
-        return false;
-    }
-    const unavailable = Array.from(state.selectedDevices).filter(deviceId => {
-        const device = state.devices.find(item => {
-            const id = typeof item === 'string' ? item : item.device_id;
-            return id === deviceId;
-        });
-        return device && !isSelectableBootloaderDevice(device);
-    });
-    if (unavailable.length > 0) {
+const validateRebootDeviceSelection = () => validateSelectedDevices(
+    isSelectableRebootDevice,
+    ids => `所选设备当前不可执行重启操作: ${ids.join(', ')}`
+);
+
+const validateBootloaderDeviceSelection = () => validateSelectedDevices(
+    isSelectableBootloaderDevice,
+    ids => {
         const proxyDevices = selectedAdbProxyDeviceIds();
-        showToast(proxyDevices.length
+        return proxyDevices.length
             ? `ADB Proxy远程设备没有本地USB/Fastboot通道，不能锁定或解锁: ${proxyDevices.join(', ')}`
-            : `所选设备当前不可执行 Bootloader 锁定/解锁: ${unavailable.join(', ')}`, 'warning');
-        return false;
+            : `所选设备当前不可执行 Bootloader 锁定/解锁: ${ids.join(', ')}`;
     }
-    return true;
-}
+);
 
 function selectedAdbProxyDeviceIds() {
     return Array.from(state.selectedDevices).filter(deviceId => {
@@ -215,19 +182,16 @@ let _appInitStarted = false;
 function scheduleDeferredPagePreload(initialPage) {
     const preload = () => {
         if (initialPage !== 'terminal' && typeof loadXTermScripts === 'function') {
-            loadXTermScripts().catch(error =>
-                debugLog('[Preload] xterm assets unavailable:', error));
+            loadXTermScripts().catch(() => {});
         }
         if (typeof window.loadClusterHostDirectory === 'function') {
-            window.loadClusterHostDirectory().catch(error =>
-                debugLog('[Preload] host directory unavailable:', error));
+            window.loadClusterHostDirectory().catch(() => {});
         }
         if (initialPage !== 'reports' && typeof window.preloadTestReports === 'function') {
-            window.preloadTestReports(false).catch(error =>
-                debugLog('[Preload] reports unavailable:', error));
+            window.preloadTestReports(false).catch(() => {});
         }
     };
-    setTimeout(() => {
+    window.GmsResources.timeout(() => {
         if (typeof window.requestIdleCallback === 'function') {
             window.requestIdleCallback(preload, {timeout: 3000});
         } else {
@@ -258,24 +222,15 @@ async function continueAppInitialization() {
             state.clientId = userData.client_id;
             state.clientDisplayId = userData.display_client_id || userData.client_id;
             if (userData.user) state.currentUser = userData.user;
-            debugLog('[Init] ✅ Set state.clientId from /api/users/current:', state.clientId);
 
-            // 检查是否是 unknown 用户（apiCall 中会统一处理弹框）
-            if (userData.client_id.startsWith('unknown@')) {
-                debugLog('[Init] Detected unknown client, will show username modal via apiCall');
-            } else {
+            if (!userData.client_id.startsWith('unknown@')) {
                 loadNotifications();
-                // 已获取到正确的用户名，延迟检查 USB/IP 和 VPN 状态（避免阻塞关键请求）
-                setTimeout(() => {
-                    const statusChecks = [checkUsbipStatus(), checkVpnStatus()];
-                    Promise.all(statusChecks).catch(error => {
-                        debugLog('[Init] Background status check failed:', error);
-                    });
+                window.GmsResources.timeout(() => {
+                    Promise.all([checkUsbipStatus(), checkVpnStatus()]).catch(() => {});
                 }, 3000);
             }
         }
     } catch (error) {
-        debugLog('[Init] Error getting current user:', error);
     }
 
     // 🔌 现在初始化WebSocket（需要clientId）
@@ -290,7 +245,6 @@ async function continueAppInitialization() {
 
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.get('refresh') === 'true') {
-        debugLog('[Init] Force refresh API docs due to URL parameter');
         if (window.loadApiDocs) {
             await window.loadApiDocs(true);
         }
@@ -352,21 +306,10 @@ function checkPendingFirmwareUpload() {
 
         // 显示进度条为警告状态（黄色）
         if (progress > 0 && totalSize > 0) {
-            const progressFill = document.getElementById('upload-progress-fill');
-            const progressInfo = document.getElementById('progress-info');
-
-            if (progressFill && progressInfo) {
-                progressFill.style.width = progress + '%';
-                progressFill.style.background = 'var(--warning-color)';
-                progressInfo.textContent = `⚠️ ${fileName} 上传中断于 ${progress.toFixed(1)}%`;
-
-                setTimeout(() => {
-                    if (window.gmsPrivateSessionStorage.getItem('firmwareUploadInterrupted') !== 'true') return;
-                    progressFill.style.width = '0%';
-                    progressFill.style.background = '';
-                    progressInfo.textContent = '';
-                }, 10000);
-            }
+            const revision = setFileProgress(progress, `⚠️ ${fileName} 上传中断于 ${progress.toFixed(1)}%`, 'warning');
+            window.GmsResources.timeout(() => {
+                if (window.gmsPrivateSessionStorage.getItem('firmwareUploadInterrupted') === 'true') clearFileProgress(revision);
+            }, 10000);
         }
 
         window.gmsPrivateSessionStorage.setItem('firmwareUploadInterrupted', 'true');
@@ -380,7 +323,6 @@ async function loadConfig() {
         const config = await apiCall('/api/config/client', 'GET', null, {background: true});
         state.config = config;
     } catch (error) {
-        debugLog('Failed to load config:', error);
         state.config = {};
     }
 }
@@ -509,114 +451,47 @@ function autoSelectTestSuite(testType, {persist = true} = {}) {
     // （有效性判定见 currentTestSuiteStillValid）。
     const selectElement = document.getElementById('test-suite');
     const currentSelection = selectElement?.value || '';
-    if (currentTestSuiteStillValid(currentSelection, testType)) {
-        debugLog('[autoSelectTestSuite] keeping user selection:', currentSelection);
-        return;
-    }
-    // 特殊处理：GSI使用CTS的测试套件，GTS-ROOT/GTS-INTERACTIVE和APTS使用GTS的测试套件
-    let matchingSuites;
+    if (currentTestSuiteStillValid(currentSelection, testType)) return;
     const testTypeLower = testType.toLowerCase();
-
+    let targetType = testTypeLower;
     if (testTypeLower === 'gsi') {
-        matchingSuites = testSuitesCache.filter(suite =>
-            suite.test_type.toLowerCase() === 'cts'
-        );
+        targetType = 'cts';
         addLogEntry('GSI使用CTS测试套件', 'info');
     } else if (testTypeLower === 'gts-root') {
-        matchingSuites = testSuitesCache.filter(suite =>
-            suite.test_type.toLowerCase() === 'gts'
-        );
+        targetType = 'gts';
         addLogEntry('GTS-ROOT使用GTS测试套件', 'info');
     } else if (testTypeLower === 'gts-interactive') {
-        // GTS-INTERACTIVE 通过 gts-tradefed run gts-interactive 执行，使用 GTS 套件
-        matchingSuites = testSuitesCache.filter(suite =>
-            suite.test_type.toLowerCase() === 'gts'
-        );
+        targetType = 'gts';
         addLogEntry('GTS-INTERACTIVE使用GTS测试套件', 'info');
     } else if (testTypeLower === 'apts') {
-        // APTS使用GTS套件（APTS测试通过gts-tradefed执行）
-        matchingSuites = testSuitesCache.filter(suite =>
-            suite.test_type.toLowerCase() === 'gts'
-        );
+        targetType = 'gts';
         addLogEntry('APTS使用GTS测试套件', 'info');
-    } else {
-        matchingSuites = testSuitesCache.filter(suite =>
-            suite.test_type.toLowerCase() === testTypeLower
-        );
     }
-
-    debugLog(`[autoSelectTestSuite] 测试类型: ${testType}, 找到 ${matchingSuites.length} 个匹配套件`);
+    const matchingSuites = testSuitesCache.filter(suite => suite.test_type.toLowerCase() === targetType);
 
     if (matchingSuites.length > 0) {
-        // 按版本号排序，选择版本号最大的
+        const extractVersion = version => {
+            const versionStr = (version || '').replace(/^[^-]+-[^-]+-/, '');
+            const marker = versionStr.includes('_r') ? '_r' : (versionStr.includes('-R') ? '-R' : '');
+            const [mainVersion, revText] = marker ? versionStr.split(marker) : [versionStr, ''];
+            const revision = parseInt(revText, 10) || 0;
+            const main = mainVersion.includes('.')
+                ? mainVersion.split('.').map(Number)
+                : [parseInt(mainVersion, 10) || 0];
+            return {main, revision};
+        };
         matchingSuites.sort((a, b) => {
-            // 更精确的版本号提取和比较
-            // 支持多种格式:
-            // android-cts-16.1_r2 -> 主版本: 16.1, 修订版: 2
-            // android-gts-13.1-R1 -> 主版本: 13.1, 修订版: 1
-            const extractVersion = (version) => {
-                // 移除前缀，保留版本部分
-                let versionStr = (version || '').replace(/^[^-]+-[^-]+-/, '');
-
-                let mainVersion = versionStr;
-                let revision = 0;
-
-                // 分离主版本和修订版 (支持 _r 和 -R 格式)
-                // 先尝试 _r 格式 (CTS格式)
-                if (versionStr.includes('_r')) {
-                    const parts = versionStr.split('_r');
-                    mainVersion = parts[0];
-                    revision = parseInt(parts[1]) || 0;
-                }
-                // 再尝试 -R 格式 (GTS格式)
-                else if (versionStr.includes('-R')) {
-                    const parts = versionStr.split('-R');
-                    mainVersion = parts[0];
-                    revision = parseInt(parts[1]) || 0;
-                }
-
-                // 解析主版本号 (支持 "16.1", "16" 等格式)
-                let mainParts;
-                if (mainVersion.includes('.')) {
-                    mainParts = mainVersion.split('.').map(Number);
-                } else {
-                    const num = parseInt(mainVersion);
-                    mainParts = isNaN(num) ? [0] : [num];
-                }
-
-                return {
-                    main: mainParts,
-                    revision: revision
-                };
-            };
-
             const versionA = extractVersion(a.version);
             const versionB = extractVersion(b.version);
-
-            debugLog(`[版本比较] ${a.version} ->`, versionA, `vs ${b.version} ->`, versionB);
-
-            // 先比较主版本号
             const maxMainLength = Math.max(versionA.main.length, versionB.main.length);
             for (let i = 0; i < maxMainLength; i++) {
                 const numA = versionA.main[i] || 0;
                 const numB = versionB.main[i] || 0;
-                if (numA !== numB) {
-                    return numB - numA; // 降序排列
-                }
+                if (numA !== numB) return numB - numA;
             }
-
-            // 主版本相同，比较修订版
-            return versionB.revision - versionA.revision; // 降序排列
+            return versionB.revision - versionA.revision;
         });
-
-        const latestSuite = matchingSuites[0];
-        publishSelectedSuite(latestSuite.tools_path, persist);
-
-        debugLog(`[autoSelectTestSuite] 已选择套件:`, {
-            version: latestSuite.version,
-            path: latestSuite.tools_path,
-            all_suites: matchingSuites.map(s => ({ version: s.version, path: s.tools_path }))
-        });
+        publishSelectedSuite(matchingSuites[0].tools_path, persist);
     } else {
         addLogEntry(`未找到 ${testType} 类型的测试套件`, 'warning');
         publishSelectedSuite('', persist);
@@ -660,29 +535,32 @@ function initDragDrop() {
     const dropZoneText = document.getElementById('drop-zone-text');
     const dropZoneFilename = document.getElementById('drop-zone-filename');
 
+    const selectLocalFile = file => {
+        clearFileProgress();
+        dropZoneText.style.display = 'none';
+        dropZoneFilename.title = dropZoneFilename.textContent = `📄 ${file.name}`;
+        dropZoneFilename.style.display = 'block';
+        addLogEntry(`已选择文件: ${file.name}`, 'info');
+    };
+
     dropZone.addEventListener('click', (event) => {
-        if (event.target !== fileInput) fileInput.click();
+        if (!isFileProgressBusy() && event.target !== fileInput) fileInput.click();
     });
     dropZone.addEventListener('keydown', (event) => {
         if (event.target !== dropZone || !['Enter', ' '].includes(event.key)) return;
         event.preventDefault();
-        fileInput.click();
+        if (!isFileProgressBusy()) fileInput.click();
     });
 
     fileInput.addEventListener('change', (e) => {
         const file = e.target.files[0];
-        if (file) {
-            dropZoneText.style.display = 'none';
-            dropZoneFilename.textContent = `📄 ${file.name}`;
-            dropZoneFilename.style.display = 'block';
-            addLogEntry(`已选择文件: ${file.name}`, 'info');
-        }
+        if (file && !isFileProgressBusy()) selectLocalFile(file);
     });
 
     dropZone.addEventListener('dragover', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        dropZone.classList.add('drag-over');
+        if (!isFileProgressBusy()) dropZone.classList.add('drag-over');
     });
 
     dropZone.addEventListener('dragleave', (e) => {
@@ -697,15 +575,11 @@ function initDragDrop() {
         dropZone.classList.remove('drag-over');
 
         const files = e.dataTransfer.files;
-        if (files.length > 0) {
+        if (!isFileProgressBusy() && files.length > 0) {
             const dataTransfer = new DataTransfer();
             dataTransfer.items.add(files[0]);
             fileInput.files = dataTransfer.files;
-
-            dropZoneText.style.display = 'none';
-            dropZoneFilename.textContent = `📄 ${files[0].name}`;
-            dropZoneFilename.style.display = 'block';
-            addLogEntry(`已选择文件: ${files[0].name}`, 'info');
+            selectLocalFile(files[0]);
         }
     });
 }
@@ -720,74 +594,31 @@ function renderUserRemoveCell(user, normalizedStatus) {
             ? '集群任务所有者不是客户端配置，不能在此移除'
             : '临时在线会话没有持久配置，断开后会自动清理'));
     if (removable) {
-        return `<button class="btn-xxs user-remove-button" data-remove-user="${escapeHtml(user.ip || '')}">移除</button>`;
+        return `<button class="btn-xxs btn-danger user-remove-button" data-remove-user="${escapeHtml(user.ip || '')}">移除</button>`;
     }
-    return `<button class="btn-xxs user-remove-button" type="button" disabled aria-disabled="true" title="${escapeHtml(reason)}">移除</button>`;
+    return `<button class="btn-xxs btn-danger user-remove-button" type="button" disabled aria-disabled="true" title="${escapeHtml(reason)}">移除</button>`;
 }
 
 // Cluster workspace/device inventory lives in shell/workspace-devices.js.
 // ==================== 全局函数暴露 ====================
 // 将 HTML onclick 需要的函数暴露到 window 对象
-window.refreshDevices = refreshDevices;
-window.refreshTestSuites = refreshTestSuites;
-window.selectAllDevices = selectAllDevices;
-window.rebootDevices = rebootDevices;
-window.wakeDevices = wakeDevices;
-window.remountDevices = remountDevices;
-window.connectWifi = connectWifi;
-window.setupUsbipForward = setupUsbipForward;
-window.closeUsbipAttachModal = closeUsbipAttachModal;
-window.submitUsbipAttach = submitUsbipAttach;
-window.loadUsbipSourceDevices = loadUsbipSourceDevices;
-window.checkSshd = checkSshd;
-window.checkRouting = checkRouting;
-window.connectVpn = connectVpn;
-window.checkVpnStatus = checkVpnStatus;
-window.closeVpnCredentialModal = closeVpnCredentialModal;
-window.handleVpnCredentialKeyPress = handleVpnCredentialKeyPress;
-window.submitVpnCredential = submitVpnCredential;
-window.startTest = startTest;
-window.wakeTestStatusPolling = () => wakeTestStatusPolling();
-window.stopTest = stopTest;
-window.selectReportSource = selectReportSource;
-window.deleteReport = deleteReport;
-window.downloadReport = downloadReport;
-window.retryReportWithSuite = retryReportWithSuite;
-window.analyzeReport = analyzeReport;
-window.handleReportDataTransfer = handleReportDataTransfer;
-window.loadTestReports = loadTestReports;
-window.showSshdInstallGuide = showSshdInstallGuide;
-window.closeSshdInstallGuide = closeSshdInstallGuide;
-window.autoInstallUsbipd = autoInstallUsbipd;
-window.resetReportAnalysis = resetReportAnalysis;
-window.sendReportAnalysisEmail = sendReportAnalysisEmail;
-window.openReportDiagnosisModal = openReportDiagnosisModal;
-window.closeReportDiagnosisWorkbench = closeReportDiagnosisWorkbench;
-window.minimizeReportDiagnosisWorkbench = minimizeReportDiagnosisWorkbench;
-window.restoreReportDiagnosisWorkbench = restoreReportDiagnosisWorkbench;
-window.requestElevatedAccess = requestElevatedAccess;
-window.submitElevateForm = submitElevateForm;
-window.cancelElevate = cancelElevate;
-window.rerunReportDiagnosis = rerunReportDiagnosis;
-window.copyReportDiagnosis = copyReportDiagnosis;
-window.saveDiagnosisToWiki = saveDiagnosisToWiki;
-window.openReportDiagnosisSourcePreview = openReportDiagnosisSourcePreview;
-window.openReportDiagnosisSuiteBrowser = openReportDiagnosisSuiteBrowser;
-window.openReportDiagnosisArtifactCandidate = openReportDiagnosisArtifactCandidate;
-window.openReportDiagnosisSourceFile = openReportDiagnosisSourceFile;
-window.openReportDiagnosisApkAnalysis = openReportDiagnosisApkAnalysis;
-window.openRedmineReplyModal = openRedmineReplyModal;
-window.initAgentPage = initAgentPage;
-window.sendAgentMessage = sendAgentMessage;
-window.sendAgentAction = sendAgentAction;
-window.confirmAgentPlan = confirmAgentPlan;
-window.newAgentSession = newAgentSession;
-window.cancelAgentSession = cancelAgentSession;
-window.openAgentReportAnalysis = openAgentReportAnalysis;
-window.openAgentApkAnalysis = openAgentApkAnalysis;
-window.showTailscaleInfoModal = showTailscaleInfoModal;
-window.copyDeployCommand = copyDeployCommand;
-window.copyTailscaleAccessUrl = copyTailscaleAccessUrl;
+Object.assign(window, {
+    refreshDevices, refreshTestSuites, selectAllDevices, rebootDevices, wakeDevices, remountDevices,
+    connectWifi, setupUsbipForward, closeUsbipAttachModal, submitUsbipAttach, loadUsbipSourceDevices,
+    checkSshd, checkRouting, connectVpn, checkVpnStatus, closeVpnCredentialModal,
+    handleVpnCredentialKeyPress, submitVpnCredential, startTest,
+    wakeTestStatusPolling: () => wakeTestStatusPolling(),
+    stopTest, selectReportSource, deleteReport, downloadReport, retryReportWithSuite, analyzeReport,
+    handleReportDataTransfer, loadTestReports, showSshdInstallGuide, closeSshdInstallGuide,
+    autoInstallUsbipd, resetReportAnalysis, sendReportAnalysisEmail, openReportDiagnosisModal,
+    closeReportDiagnosisWorkbench, minimizeReportDiagnosisWorkbench, restoreReportDiagnosisWorkbench,
+    requestElevatedAccess, submitElevateForm, cancelElevate, rerunReportDiagnosis, copyReportDiagnosis,
+    saveDiagnosisToWiki, openReportDiagnosisSourcePreview, openReportDiagnosisSuiteBrowser,
+    openReportDiagnosisArtifactCandidate, openReportDiagnosisSourceFile, openReportDiagnosisApkAnalysis,
+    openRedmineReplyModal, initAgentPage, sendAgentMessage, sendAgentAction, confirmAgentPlan,
+    newAgentSession, cancelAgentSession, openAgentReportAnalysis, openAgentApkAnalysis,
+    showTailscaleInfoModal, copyDeployCommand, copyTailscaleAccessUrl,
+});
 
 // Set only after the complete navigation bundle has evaluated successfully.
 window.GmsNavigationReady = true;

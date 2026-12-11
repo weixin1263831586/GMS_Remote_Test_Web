@@ -8,35 +8,50 @@ is rejected instead of silently accepted.
 
 import asyncio
 import unittest
+from unittest.mock import patch
 
+from foundation import task_lifecycle
 from foundation.task_lifecycle import (
     TaskIdentity,
     TaskKindContract,
     TaskPhase,
     TaskResourceScope,
+    TaskScope,
     advance_progress,
     idempotency_key,
     normalize_progress,
     register_task_kind,
     task_identity,
 )
+from foundation.tasks import LeaseLostError, TaskLeaseScope
 
 
-PERCENT_TASK = register_task_kind(TaskKindContract(
+PERCENT_TASK = TaskKindContract(
     kind="test_percent",
+    scope=TaskScope.ACCOUNT,
     transitions={"queued": {"completed"}},
     phases={"queued": TaskPhase.QUEUED, "completed": TaskPhase.SUCCEEDED},
     terminal=frozenset({"completed"}),
     global_targets=frozenset({"completed"}),
     progress_field="progress",
-    owner_required=True,
-))
-NO_PERCENT_TASK = register_task_kind(TaskKindContract(
+)
+NO_PERCENT_TASK = TaskKindContract(
     kind="test_no_percent",
+    scope=TaskScope.SYSTEM,
     transitions={"running": {"completed"}},
     phases={"running": TaskPhase.RUNNING, "completed": TaskPhase.SUCCEEDED},
     terminal=frozenset({"completed"}),
-))
+)
+
+
+# Synthetic contracts must not enter the deployment registry during collection.
+# The ownership gate inspects the complete production registry, not a test allowlist.
+def setUpModule():
+    registry_patch = patch.dict(task_lifecycle._CONTRACTS)
+    registry_patch.start()
+    unittest.addModuleCleanup(registry_patch.stop)
+    register_task_kind(PERCENT_TASK)
+    register_task_kind(NO_PERCENT_TASK)
 
 
 class ProgressTests(unittest.TestCase):
@@ -68,17 +83,30 @@ class ContractValidationTests(unittest.TestCase):
     def test_unknown_source_cannot_use_global_targets(self):
         self.assertFalse(PERCENT_TASK.allows("unknown", "completed"))
 
+    def test_terminal_status_is_not_an_idempotent_write(self):
+        contract = TaskKindContract(
+            kind="idempotent_probe",
+            scope=TaskScope.SYSTEM,
+            transitions={"running": {"done"}},
+            phases={"running": TaskPhase.RUNNING, "done": TaskPhase.SUCCEEDED},
+            terminal=frozenset({"done"}),
+            idempotent_updates=True,
+        )
+        self.assertTrue(contract.allows("running", "running"))
+        self.assertFalse(contract.allows("done", "done"))
+        self.assertFalse(contract.allows("done", "running"))
+
     def test_status_without_a_phase_is_rejected(self):
         with self.assertRaises(ValueError):
             TaskKindContract(
-                kind="t", transitions={"a": {"b"}}, phases={"a": TaskPhase.QUEUED},
+                kind="t", scope=TaskScope.SYSTEM, transitions={"a": {"b"}}, phases={"a": TaskPhase.QUEUED},
                 terminal=frozenset({"b"}),
             )
 
     def test_terminal_status_with_outgoing_transitions_is_rejected(self):
         with self.assertRaises(ValueError):
             TaskKindContract(
-                kind="t", transitions={"a": {"b"}, "b": {"a"}},
+                kind="t", scope=TaskScope.SYSTEM, transitions={"a": {"b"}, "b": {"a"}},
                 phases={"a": TaskPhase.QUEUED, "b": TaskPhase.SUCCEEDED},
                 terminal=frozenset({"b"}),
             )
@@ -86,25 +114,25 @@ class ContractValidationTests(unittest.TestCase):
     def test_terminal_status_cannot_be_resumable_or_cancellable(self):
         with self.assertRaises(ValueError):
             TaskKindContract(
-                kind="t", transitions={"a": {"b"}}, phases={"a": TaskPhase.QUEUED, "b": TaskPhase.SUCCEEDED},
+                kind="t", scope=TaskScope.SYSTEM, transitions={"a": {"b"}}, phases={"a": TaskPhase.QUEUED, "b": TaskPhase.SUCCEEDED},
                 terminal=frozenset({"b"}), resumable=frozenset({"b"}),
             )
 
     def test_unknown_status_in_terminal_or_flags_is_rejected(self):
         with self.assertRaises(ValueError):
             TaskKindContract(
-                kind="t", transitions={"a": {"b"}}, phases={"a": TaskPhase.QUEUED, "b": TaskPhase.SUCCEEDED},
+                kind="t", scope=TaskScope.SYSTEM, transitions={"a": {"b"}}, phases={"a": TaskPhase.QUEUED, "b": TaskPhase.SUCCEEDED},
                 terminal=frozenset({"b", "ghost"}),
             )
         with self.assertRaises(ValueError):
             TaskKindContract(
-                kind="t", transitions={"a": {"b"}}, phases={"a": TaskPhase.QUEUED, "b": TaskPhase.SUCCEEDED},
+                kind="t", scope=TaskScope.SYSTEM, transitions={"a": {"b"}}, phases={"a": TaskPhase.QUEUED, "b": TaskPhase.SUCCEEDED},
                 terminal=frozenset({"b"}), cancellable=frozenset({"ghost"}),
             )
 
     def test_re_registering_a_kind_with_a_different_contract_is_rejected(self):
         other = TaskKindContract(
-            kind="test_percent", transitions={"a": {"b"}},
+            kind="test_percent", scope=TaskScope.ACCOUNT, transitions={"a": {"b"}},
             phases={"a": TaskPhase.QUEUED, "b": TaskPhase.SUCCEEDED}, terminal=frozenset({"b"}),
         )
         with self.assertRaises(ValueError):
@@ -184,3 +212,14 @@ class AsyncResourceScopeTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TaskLeaseFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_heartbeat_exception_invalidates_scope(self):
+        def renew():
+            raise OSError("registry unavailable")
+
+        with self.assertRaises(LeaseLostError):
+            async with TaskLeaseScope(renew, interval=0) as scope:
+                await asyncio.wait_for(scope._heartbeat, timeout=2)
+                self.assertTrue(scope.lost)
+                scope.check()

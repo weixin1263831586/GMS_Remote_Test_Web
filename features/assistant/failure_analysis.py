@@ -10,6 +10,7 @@ from typing import Any
 from features.assistant.executor import _json_body
 from features.assistant.session_log import _append_message, _append_step, update_step
 from features.assistant.session_registry import AgentRequestShim
+from features.auth import principal_actor_id
 from features.reports import ReportDiagnosisRequest, test_report_db
 from features.test_execution import SuiteApkAnalyzeRequest
 from features.users import owner_id_from_request
@@ -104,10 +105,17 @@ async def _analyze_saved_report(
         if not report:
             update_step(session, step_id, "warning", "报告不存在或不属于当前用户")
             return None
+        actor_id = (
+            principal_actor_id(request)
+            if request is not None
+            else str(session.get("actor_id") or owner_id)
+        )
         analysis = await run_owned_thread(
             test_report_manager.analyze_report_by_id,
             str(report["report_id"]),
             owner_id=owner_id,
+            actor_id=actor_id,
+            task_owner_id=owner_id,
         )
         if not analysis:
             update_step(session, step_id, "warning", "报告存在，但未能解析 test_result.xml")

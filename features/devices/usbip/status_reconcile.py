@@ -25,6 +25,9 @@ import time
 import uuid
 from typing import Any
 
+from foundation import cluster_port
+from foundation.cluster_port import worker_record
+
 from .support import _normalize_host as _normalize_host
 
 
@@ -77,7 +80,7 @@ async def verify_remote_usbip_assignments(
     assignments: list[dict],
 ) -> None:
     """Re-verify remote ``unknown`` assignments through idempotent attach."""
-    from foundation.cluster_port import get_cluster_service, run_worker_command
+    from foundation.cluster_port import run_worker_command
 
     from ..integrations_api import (
         _local_worker_id,
@@ -97,7 +100,7 @@ async def verify_remote_usbip_assignments(
         return
 
     try:
-        cluster = get_cluster_service()
+        cluster = cluster_port.get_cluster_service()
     except (RuntimeError, AttributeError):
         return
 
@@ -138,7 +141,7 @@ async def _verify_worker_assignments(
     assignment_lock,
     load_assignments,
 ) -> None:
-    worker = cluster.repository.get_worker(worker_id) or {}
+    worker = worker_record(cluster, worker_id) or {}
     if str(worker.get("status") or "") not in {"online", "busy"}:
         logger.info(
             "[USB/IP Verify] skip offline worker %s for %s", worker_id, device_host,

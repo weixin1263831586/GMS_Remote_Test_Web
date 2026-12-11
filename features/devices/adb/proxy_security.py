@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from foundation.config import settings
+from foundation.runtime_env import env_get
 
 
 def pair_code_for_worker(
@@ -83,7 +84,7 @@ def _source_secret(source_worker_id: str, local_worker_id: str) -> bytes:
 
 
 def _local_secret() -> bytes:
-    configured = os.getenv("GMS_ADB_PROXY_SECRET_FILE", "").strip()
+    configured = env_get("GMS_ADB_PROXY_SECRET_FILE", "").strip()
     path = (
         Path(configured)
         if configured

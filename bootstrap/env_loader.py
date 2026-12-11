@@ -8,10 +8,11 @@ from pathlib import Path
 
 from foundation.config_paths import runtime_environment_path, secret_environment_path
 from foundation.private_config import read_json_object
+from foundation.runtime_env import env_get
 
 
 def _project_root() -> Path:
-    compiled_root = os.environ.get("GMS_PROJECT_ROOT", "").strip()
+    compiled_root = env_get("GMS_PROJECT_ROOT", "").strip()
     return Path(compiled_root).resolve() if compiled_root else Path(__file__).resolve().parents[1]
 
 
@@ -25,7 +26,7 @@ def _expand_project_root(value: str, base_root: Path) -> str:
 
 def _candidate_paths() -> list[Path]:
     root = _project_root()
-    env_root = os.getenv("GMS_DATA_ROOT")
+    env_root = env_get("GMS_DATA_ROOT")
     paths = [runtime_environment_path(root)]
     if env_root:
         data_root = Path(env_root).resolve()
@@ -49,7 +50,7 @@ def load_runtime_env() -> dict[str, str]:
     applied: dict[str, str] = {}
     # Test harnesses set this to prevent the deployment environment JSON from
     # leaking production settings into the test environment.
-    if os.getenv("GMS_SKIP_RUNTIME_ENV"):
+    if env_get("GMS_SKIP_RUNTIME_ENV"):
         return applied
     for path in _candidate_paths():
         base_root = path.parent.parent.parent if path.parent.name == "local" else path.parent.parent

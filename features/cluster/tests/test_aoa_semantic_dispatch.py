@@ -46,7 +46,7 @@ class AoaSemanticDispatchTests(ClusterApiHardeningFixture, unittest.TestCase):
                              "class_certificate_ids": [self.proof["id"]]}}
 
     def test_reviewed_semantic_plan_survives_real_dispatch(self):
-        with patch("features.cluster.device_operations.api.threading.Thread"):
+        with patch("features.cluster.device_operations.api.Thread"):
             response = self.client.post("/api/devices/aoa/recover", json=self.request_body())
         assert response.status_code == 200, response.text
         payload = self.repo.get_command(response.json()["command_id"])["payload"]
@@ -75,7 +75,7 @@ class AoaSemanticDispatchTests(ClusterApiHardeningFixture, unittest.TestCase):
     def test_reference_endpoint_uses_existing_fenced_action_channel(self):
         worker = self.repo.get_worker("worker-246")
         worker["capabilities"]["aoa_record_input_v1"] = True
-        with patch.object(self.repo, "get_worker", return_value=worker), patch("features.cluster.device_operations.api.threading.Thread"):
+        with patch.object(self.repo, "get_worker", return_value=worker), patch("features.cluster.device_operations.api.Thread"):
             response = self.client.post("/api/devices/aoa/certifications/verify", json={"worker_id": "worker-246", "device": "ABC"})
         assert response.status_code == 200, response.text
         payload = self.repo.get_command(response.json()["command_id"])["payload"]
@@ -83,7 +83,7 @@ class AoaSemanticDispatchTests(ClusterApiHardeningFixture, unittest.TestCase):
         assert payload["lease_tokens"] and payload["usb_port_path"] == "1-2"
 
     def test_local_reference_verification_keeps_a_durable_receipt(self):
-        with patch("features.cluster.device_operations.api.service") as service, patch("features.cluster.device_operations.api.threading.Thread"):
+        with patch("features.cluster.device_operations.api.service") as service, patch("features.cluster.device_operations.api.Thread"):
             service.return_value.repository = self.repo
             service.return_value.config.local_worker_id = "worker-246"
             response = self.client.post("/api/devices/aoa/certifications/verify", json={"worker_id": "worker-246", "device": "ABC"})

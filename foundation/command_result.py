@@ -16,6 +16,9 @@ class CommandResult:
     stderr_bytes: bytes = b""
     code: int = 0
     timed_out: bool = False
+    # The executor sets this false when it closes the channel without seeing
+    # a remote exit status. A caller that already has an exit code leaves it true.
+    remote_exit_confirmed: bool = True
     # Set when the captured output exceeded the executor's retention limit and
     # the middle of the stream was dropped (head and tail are both kept).
     truncated: bool = False
@@ -40,3 +43,12 @@ class CommandResult:
         """
         return self.code
 
+
+def remote_work_unconfirmed(result: CommandResult) -> bool:
+    """The remote process may still be running, so a device lock must stay.
+
+    A timeout, or a channel closed before an exit status, is not proof that
+    the device operation finished. Callers that already observed an exit
+    status leave ``remote_exit_confirmed`` true.
+    """
+    return bool(result.timed_out) or not result.remote_exit_confirmed

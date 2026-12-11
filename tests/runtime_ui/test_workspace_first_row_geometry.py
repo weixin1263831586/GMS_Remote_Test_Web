@@ -53,13 +53,31 @@ class WorkspaceFirstRowGeometryTests(RuntimeUiHarness):
                     ("terminal", ".host-workspace-pane-header"),
                     ("reports", ".list-table thead"),
                     ("test-suites", ".suite-download-section"),
+                    ("websites", ".category-header"),
+                    ("tools", ".category-header"),
                 ):
                     page.evaluate("(name) => switchPage(name, null)", name)
                     if name == "notes":
                         page.locator('#page-notes [data-kb-view="personal"]').click()
                     if name in ("desktop", "terminal"):
+                        # Cluster scope owns the per-pane header and the layout
+                        # group; single scope hides both behind the status bar.
+                        page.evaluate(
+                            "async () => { applyClusterMode(true);"
+                            " await new Promise(r => setTimeout(r, 200)); }"
+                        )
                         attr = "workspace" if name == "desktop" else "terminal"
                         page.locator(f'#page-{name} [data-{attr}-layout="single"]').click()
+                    if name in ("websites", "tools"):
+                        page.evaluate("""name => {
+                            const grid = document.querySelector('#page-' + name + ' .tools-grid-frame');
+                            if (!grid.querySelector('.category-header')) {
+                                grid.innerHTML = toolsRenderCategorySection({
+                                    category: 'Geometry fixture', catIndex: 0,
+                                    icon: '📁', count: 0, cardsHtml: '',
+                                });
+                            }
+                        }""", name)
                     row = page.locator(f"#page-{name} {selector}").first
                     row.wait_for(state="visible")
                     boxes[name] = row.evaluate("""row => {
@@ -83,9 +101,9 @@ class WorkspaceFirstRowGeometryTests(RuntimeUiHarness):
                         self.assertEqual(box["top"], box["frameTop"], boxes)
                         self.assertEqual(box["top"], boxes["agent"]["top"], boxes)
                         self.assertEqual(box["bottom"], boxes["agent"]["bottom"], boxes)
-                        if name in ("desktop", "terminal", "test-suites"):
+                        if name in ("desktop", "terminal", "test-suites", "websites", "tools"):
                             self.assertTrue(box["controls"], boxes)
                             for control in box["controls"]:
-                                self.assertEqual(control, {"height": 28, "top": 4, "bottom": 4}, boxes)
+                                self.assertEqual(control, {"height": 24, "top": 6, "bottom": 6}, boxes)
         finally:
             page.close()

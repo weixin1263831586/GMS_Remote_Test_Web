@@ -51,47 +51,47 @@ async function checkRouting(targetHost) {
                 <button type="button" class="modal-close route-check-close" aria-label="关闭">&times;</button>
                 ${window.DialogFrameMarkup.headerRule}
             </div>
-            <div class="modal-body modal-stack route-check-form">
-                <div class="form-group route-probe-row">
+            <div class="modal-body modal-stack route-check-form tech-aligned-fields">
+                <div class="tech-field-card tech-structured-row">
+                    <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#monitor"></use></svg></span>
                     <label for="test-host-ip">测试主机IP:</label>
-                    <div class="route-check-field">
-                        <span class="route-check-field-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="12" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-                        <input type="text" id="test-host-ip" placeholder="例如: 192.168.1.100" />
-                    </div>
-                    <small>从配置文件读取的 ubuntu_host</small>
+                    <input type="text" id="test-host-ip" placeholder="例如: 192.168.1.100" aria-describedby="test-host-ip-help" />
+                    <small class="tech-form-help" id="test-host-ip-help">从配置文件读取的 ubuntu_host</small>
                 </div>
-                <div class="form-group route-probe-row">
+                <div class="tech-field-card tech-structured-row">
+                    <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#monitor"></use></svg></span>
                     <label for="client-ip">客户端IP:</label>
-                    <div class="route-check-field">
-                        <span class="route-check-field-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="5" y="5" width="14" height="9" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 18.5h18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-                        <input type="text" id="client-ip" placeholder="例如: 192.168.2.100" />
-                    </div>
-                    <small>您当前浏览器的 IP 地址</small>
+                    <input type="text" id="client-ip" placeholder="例如: 192.168.2.100" aria-describedby="client-ip-help" />
+                    <small class="tech-form-help" id="client-ip-help">您当前浏览器的 IP 地址</small>
                 </div>
                 <section class="tech-section route-probe-results"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#network"></use></svg>探测结果</h3><div id="ping-result" class="ping-result" role="status" aria-live="polite">填写两端 IP 后开始检测。</div></section><div class="tech-notice"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg>检测两端网络可达性，结果来自实际检测响应。</div>
             </div>
             <div class="route-check-actions modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
-                <button id="ping-test-btn" class="btn-xxs btn-primary" type="button"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.8 14.8 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>测试连通性</button>
-                <button id="close-dialog-btn" class="btn-xxs" type="button">关闭</button>
+                <button id="close-dialog-btn" class="btn-xxs" data-busy-size="short" type="button">关闭</button>
+                <button id="ping-test-btn" class="btn-xxs btn-primary" data-busy-size="long" type="button"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.8 14.8 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>测试连通性</button>
             </div>
         </div>
     `;
 
     ModalManager.registerDynamic(dialog);
 
-    try {
-        const config = await apiCall('/api/config/read', 'GET');
-        if (config.ubuntu_host) {
-            const testHostIp = document.getElementById('test-host-ip');
-            testHostIp.value = config.ubuntu_host.split('@').pop(); // 提取IP部分
+    // 部署拓扑只对管理员或已提权会话可见：其余会话不去请求
+    // /api/config/read（必然 403，且浏览器会把它记成资源错误）。
+    if (window.gmsCanReadDeploymentConfig()) {
+        try {
+            const config = await apiCall('/api/config/read', 'GET');
+            if (config.ubuntu_host) {
+                const testHostIp = document.getElementById('test-host-ip');
+                testHostIp.value = config.ubuntu_host.split('@').pop(); // 提取IP部分
+            }
+        } catch (error) {
+            debugLog('测试主机地址读取失败:', error);
         }
-        // 从固件错误页调用时，自动填入目标主机 IP
-        if (targetHost) {
-            const clientIp = document.getElementById('client-ip');
-            clientIp.value = targetHost.split('@').pop();
-        }
-    } catch (error) {
-        console.error('获取配置失败:', error);
+    }
+    // 从固件错误页调用时传入的目标主机与配置读取无关，必须无条件预填。
+    if (targetHost) {
+        const clientIp = document.getElementById('client-ip');
+        clientIp.value = targetHost.split('@').pop();
     }
 
     if (!dialog.isConnected) return;
@@ -134,7 +134,7 @@ async function checkRouting(targetHost) {
             return;
         }
 
-        pingResult.innerHTML = '<div class="ping-testing">🔄 正在测试连通性，请稍候...</div>';
+        pingResult.innerHTML = '<div class="ping-testing modal-result-card">🔄 正在测试连通性，请稍候...</div>';
 
         try {
             let result;
@@ -146,7 +146,7 @@ async function checkRouting(targetHost) {
             } catch (postError) {
                 // POST 失败时降级为本地 /24 网段比较（不调用接口）：
                 debugLog('POST API不可用，使用GET API作为后备');
-                pingResult.innerHTML = '<div class="ping-testing">🔄 使用备用方法测试中...</div>';
+                pingResult.innerHTML = '<div class="ping-testing modal-result-card">🔄 使用备用方法测试中...</div>';
 
                 const testNetwork = testHostIp.split('.').slice(0, 3).join('.') + '.0';
                 const clientNetwork = clientIp.split('.').slice(0, 3).join('.') + '.0';
@@ -201,7 +201,7 @@ async function checkRouting(targetHost) {
                 if (result.fallback) {
                     // Ping API 不可用的降级路径：仅做网段比较。
                     pingResult.innerHTML = `
-                        <div class="ping-warning tech-notice--warning">
+                        <div class="ping-warning tech-notice--warning modal-result-card">
                             <h4>⚠️ 无法执行真实连通性检测</h4>
                             <p>Ping 服务不可用，本次仅比较了两个地址是否处于同一 /24 网段。</p>
                             <p><strong>测试主机:</strong> ${escapeHtml(testHostIp)}（网段 ${escapeHtml(result.test_network)}）</p>
@@ -216,7 +216,7 @@ async function checkRouting(targetHost) {
                 }
                 if (result.reachable) {
                     pingResult.innerHTML = `
-                        <div class="ping-success">
+                        <div class="ping-success modal-result-card">
                             <h4>✅ 连通性测试通过</h4>
                             <p><strong>测试主机:</strong> ${escapeHtml(result.test_host_ip || testHostIp)}</p>
                             <p><strong>测试主机网段:</strong> ${escapeHtml(result.test_network || 'N/A')}</p>
@@ -229,7 +229,7 @@ async function checkRouting(targetHost) {
                     `;
                 } else {
                     pingResult.innerHTML = `
-                        <div class="ping-failure">
+                        <div class="ping-failure modal-result-card">
                             <h4>❌ 连通性测试失败</h4>
                             <p><strong>测试主机:</strong> ${escapeHtml(result.test_host_ip || testHostIp)}</p>
                             <p><strong>测试主机网段:</strong> ${escapeHtml(result.test_network || 'N/A')}</p>
@@ -399,7 +399,7 @@ function updateVpnStatus(connected) {
 // ==================== Worker 切换联动 ====================
 // VPN 状态属于单台测试主机（本地或远端 Worker 各自维护）。切换测试主机后
 // 旧状态不再有效：先重置为"未知"避免误导，再按新主机重新查询。
-window.addEventListener('gms:workspace-context', event => {
+window.GmsResources.listen(window, 'gms:workspace-context', event => {
     const context = event.detail?.context || {};
     const previous = event.detail?.previous || {};
     const workerId = String(context.worker_id || '');

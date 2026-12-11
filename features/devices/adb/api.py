@@ -15,7 +15,7 @@ from features.auth import (
     require_permission_when_auth_required,
 )
 from foundation.cluster_port import authenticate_worker
-from foundation.error_model import record_internal_error
+from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response
 
 from ..models import (
@@ -160,7 +160,7 @@ async def worker_adb_proxy_pair_code(
             body.access_token,
         )
     except (RuntimeError, ValueError) as exc:
-        raise HTTPException(403, str(exc)) from exc
+        raise ApiError.forbidden(str(exc)) from exc
     # Use an already-redacted response key so middleware cannot persist the
     # short-lived infrastructure credential in an audit response body.
     return JSONResponse(

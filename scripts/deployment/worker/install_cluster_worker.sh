@@ -103,13 +103,17 @@ mkdir -p "${INSTALL_ROOT}" "${CONFIG_ROOT}" "${UNIT_ROOT}" \
 GMS_WORKER_SOFTWARE_PREPARED=1 GMS_GTS_CREDENTIAL_FILE="${GTS_CREDENTIAL_FILE}" \
     bash "${PROJECT_ROOT}/scripts/deployment/worker/configure_worker_software.sh" "${PROJECT_ROOT}" "${HOME}"
 
-# 安装 Worker 桌面功能依赖。
+# 安装 Worker 桌面功能依赖（优先额外安装 tigervnc-scraping-server 以启用 x0vncserver）。
 if ! command -v x11vnc >/dev/null 2>&1 || \
         ! command -v websockify >/dev/null 2>&1 || \
         ! command -v Xvfb >/dev/null 2>&1; then
     sudo apt-get update
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
         x11vnc xvfb novnc websockify
+fi
+if ! command -v x0vncserver >/dev/null 2>&1; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+        tigervnc-scraping-server || true
 fi
 if ! command -v usbip >/dev/null 2>&1; then
     sudo apt-get update
@@ -314,7 +318,31 @@ for candidate in \
     fi
 done
 
-args=(-display "${display}" -forever -shared -rfbport 5900 -localhost -nopw -threads -noxdamage -wait 5 -defer 5 -clear_all -remap Caps_Lock-None)
+engine="${GMS_VNC_ENGINE:-auto}"
+if [[ "${engine}" != "x11vnc" ]]; then
+    x0_bin=""
+    x0_extra=()
+    if command -v X0tigervnc >/dev/null 2>&1; then
+        x0_bin="$(command -v X0tigervnc)"
+    elif command -v x0vncserver >/dev/null 2>&1; then
+        x0_bin="$(command -v x0vncserver)"
+        x0_extra=(-fg)
+    fi
+    if [[ -n "${x0_bin}" ]]; then
+        if [[ "${display}" != ":99" && -n "${auth}" && -r "${auth}" ]]; then
+            export XAUTHORITY="${auth}"
+        fi
+        exec "${x0_bin}" "${x0_extra[@]}" -display "${display}" -rfbport 5900 -localhost \
+            -SecurityTypes None -AlwaysShared=1 -UseBlacklist=0 -PollingCycle=15 -MaxProcessorUsage=50 -FrameRate=60
+    fi
+fi
+
+# Xvfb 无合成器事件风暴，保留 XDamage；真实 X11 桌面保留 -noxdamage。
+# -onetile 仅使用单个 MIT-SHM 共享内存段兼顾性能与稳定性。
+args=(-display "${display}" -forever -shared -rfbport 5900 -localhost -nopw -wait 15 -defer 10 -onetile -nonap -sb 0 -repeat -clear_mods -skip_lockkeys)
+if [[ "${display}" != ":99" ]]; then
+    args+=(-noxdamage)
+fi
 if [[ "${display}" != ":99" && -n "${auth}" && -r "${auth}" ]]; then
     args+=(-auth "${auth}")
 elif [[ "${display}" != ":99" ]]; then

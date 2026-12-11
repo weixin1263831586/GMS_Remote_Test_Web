@@ -9,6 +9,7 @@ KNOWLEDGE_REQUIRED_TABLES = frozenset({
     "knowledge_spaces", "knowledge_nodes", "knowledge_docs", "knowledge_tags",
     "knowledge_doc_tags", "knowledge_attachments", "knowledge_links",
     "knowledge_fts", "knowledge_doc_versions", "knowledge_structure", "knowledge_document_artifacts",
+    "knowledge_import_receipts",
 })
 
 
@@ -104,6 +105,19 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
             parser_revision TEXT NOT NULL,
             payload TEXT NOT NULL,
             PRIMARY KEY(user_id, doc_id, original_sha256, markdown_sha256)
+        );
+        CREATE TABLE IF NOT EXISTS knowledge_import_receipts (
+            task_id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            generation INTEGER NOT NULL,
+            document_owner_id TEXT NOT NULL,
+            doc_id TEXT NOT NULL,
+            original_sha256 TEXT NOT NULL,
+            markdown_sha256 TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            import_status TEXT NOT NULL,
+            policy_import INTEGER NOT NULL
         );
         CREATE TRIGGER IF NOT EXISTS knowledge_document_artifacts_delete
             AFTER DELETE ON knowledge_docs

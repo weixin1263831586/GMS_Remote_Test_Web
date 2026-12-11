@@ -155,6 +155,29 @@ class RebootDeviceFastbootPathTests(unittest.TestCase):
             ['adb -s ADB001 reboot', 'adb -s ADB001 get-state'],
         )
 
+    def test_factory_reset_refuses_without_claim_or_journal_before_ssh(self):
+        from foundation.error_model import ApiError
+        from foundation.remote_execution import bind_remote_execution_journal
+
+        ssh_manager = _FakeSshManager({})
+        manager = DeviceManager(
+            ssh_manager=ssh_manager,
+            config_manager=_FakeConfigManager(),
+        )
+        with self.assertRaises(ApiError) as missing_claim:
+            manager.factory_reset_device('ADB001')
+        self.assertEqual(missing_claim.exception.status_code, 409)
+        self.assertEqual(ssh_manager.commands, [])
+
+        bind_remote_execution_journal(None)
+        with self.assertRaises(ApiError) as unbound:
+            manager.factory_reset_device(
+                'ADB001',
+                claim={'lease_id': 'lease-1', 'generation': 1, 'source_id': 'op-1'},
+            )
+        self.assertEqual(unbound.exception.status_code, 503)
+        self.assertEqual(ssh_manager.commands, [])
+
 
 if __name__ == '__main__':
     unittest.main()

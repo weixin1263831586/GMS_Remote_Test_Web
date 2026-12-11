@@ -14,13 +14,14 @@ from typing import Any
 import paramiko
 
 from foundation.processes import run_checked_command
+from foundation.runtime_env import env_get
 
 
 _KNOWN_HOSTS_LOCK = threading.Lock()
 
 
 def known_hosts_path() -> Path:
-    configured = os.getenv("GMS_SSH_KNOWN_HOSTS", "").strip()
+    configured = env_get("GMS_SSH_KNOWN_HOSTS", "").strip()
     return Path(configured).expanduser() if configured else Path.home() / ".ssh/known_hosts"
 
 

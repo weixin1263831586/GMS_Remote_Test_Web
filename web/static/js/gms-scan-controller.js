@@ -53,7 +53,8 @@
         function refresh() {
             if (pending) return pending;
             stopped = false;
-            clearTimeout(timer);
+            timer?.();
+            timer = null;
             pending = (async () => {
                 try {
                     const result = (await request(endpoint + '/status')).data?.status;
@@ -94,7 +95,7 @@
                 } finally {
                     pending = null;
                     emit();
-                    if (!stopped) timer = setTimeout(refresh, Math.min(30000, 3000 * 2 ** Math.min(failures, 4)));
+                    if (!stopped) timer = window.GmsResources.timeout(refresh, Math.min(30000, 3000 * 2 ** Math.min(failures, 4)));
                 }
                 return unavailable ? null : status;
             })();
@@ -136,9 +137,9 @@
             }
         }
 
-        function stop() { stopped = true; clearTimeout(timer); }
-        window.addEventListener('pagehide', stop);
-        window.addEventListener('pageshow', event => { if (event.persisted && status) refresh(); });
+        function stop() { stopped = true; timer?.(); timer = null; }
+        window.GmsResources.listen(window, 'pagehide', stop);
+        window.GmsResources.listen(window, 'pageshow', event => { if (event.persisted && status) refresh(); });
         return {refresh, start, stop, keysFor, isBusy, canStart,
             get status() { return status; }, get unavailable() { return unavailable; }};
     }

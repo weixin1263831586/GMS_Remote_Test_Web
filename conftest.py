@@ -38,3 +38,37 @@ def _isolate_agent_session_anchor_store(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, 'default_sessions_path', lambda: store_path)
     monkeypatch.setattr(session_store, 'default_transcripts_dir', lambda: tmp_path / 'agent_transcripts')
     yield store_path
+
+
+# Programs that change this host (services, firewall, routing, power state).
+# The Controller host doubles as the vpn-proxy host in production, and a test
+# that really shells out to `sudo systemctl stop rk-vpn-proxy` takes the proxy
+# and its kill switch down for every client. Mocking is the only supported way;
+# a genuinely host-touching test must opt in explicitly.
+_PRIVILEGED_PROGRAMS = frozenset({
+    'sudo', 'su', 'systemctl', 'service', 'nft', 'iptables', 'ip6tables', 'ufw',
+    'reboot', 'poweroff', 'shutdown', 'mount', 'umount',
+})
+
+
+@pytest.fixture(autouse=True)
+def _block_privileged_host_commands(monkeypatch):
+    """Fail fast instead of letting a test change the running host."""
+    if os.environ.get('GMS_ALLOW_PRIVILEGED_TEST_COMMANDS') == '1':
+        return
+
+    import subprocess
+
+    real_popen = subprocess.Popen
+
+    def guarded_popen(args, *pargs, **kwargs):
+        program = args if isinstance(args, str) else (args[0] if args else '')
+        name = os.path.basename(str(program)).split()[0] if program else ''
+        if name in _PRIVILEGED_PROGRAMS:
+            raise RuntimeError(
+                f'test attempted privileged host command {name!r}: mock it, or set '
+                'GMS_ALLOW_PRIVILEGED_TEST_COMMANDS=1 for a deliberate host test'
+            )
+        return real_popen(args, *pargs, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'Popen', guarded_popen)

@@ -104,11 +104,12 @@ class RuntimeAutomationTests(RuntimeUiHarness):
                             && box.bottom <= outer.bottom + 0.5
                             && box.left >= outer.left - 0.5
                             && box.right <= outer.right + 0.5;
-                        return {direction: getComputedStyle(card).flexDirection,
+                        return {height: outer.height, direction: getComputedStyle(card).flexDirection,
                             horizontal: icon.right <= copy.left + 0.5,
                             contained: [icon, copy, value, label].every(contained)};
                     })""")
                     for item in geometry:
+                        self.assertEqual(item["height"], 80, geometry)
                         self.assertEqual(item["direction"], "row", geometry)
                         self.assertTrue(item["horizontal"], geometry)
                         self.assertTrue(item["contained"], geometry)

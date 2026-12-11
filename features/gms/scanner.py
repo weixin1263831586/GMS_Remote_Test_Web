@@ -1,13 +1,16 @@
 """Unified, source-transactional GMS scanner; no legacy database reads."""
 import argparse
 import json
+import logging
+import sqlite3
 from collections import Counter
 from contextlib import closing
 from dataclasses import asdict
 from urllib.parse import urlsplit
 
 from foundation.redaction import redact_sensitive_text
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind, validate_transition
+from foundation.task_mirror import flush_task_outbox, stage_task_mirror
 from foundation.timestamps import utc_iso_offset as utc_now
 
 from . import mainline_records as mr
@@ -25,6 +28,7 @@ from .update_records import bulletin_detail_coverage, record_change, sync_source
 # stopped without completing is reported as interrupted, never as a success.
 GMS_UPDATE_SCAN = register_task_kind(TaskKindContract(
     kind='gms_update_scan',
+    scope=TaskScope.SYSTEM,
     transitions={'running': {'completed', 'partial', 'failed', 'interrupted'}},
     phases={
         'running': TaskPhase.RUNNING,
@@ -37,6 +41,16 @@ GMS_UPDATE_SCAN = register_task_kind(TaskKindContract(
     resumable=frozenset({'running'}),
     cancellable=frozenset({'running'}),
 ))
+
+
+def flush_scan_events(path) -> None:
+    """Deliver committed scan states without changing the domain outcome."""
+    if not path:
+        return
+    try:
+        flush_task_outbox(path)
+    except (OSError, sqlite3.Error):
+        logging.getLogger(__name__).exception("GMS scan task event delivery failed; retained for replay")
 
 
 # Bump whenever parser semantics change. A new parser is a reindex, not
@@ -59,10 +73,22 @@ def recover_interrupted(conn, keys):
 
 
 def interrupt_run(conn, run_id, error='scan interrupted'):
+    if not validate_transition('gms_update_scan', 'running', 'interrupted'):
+        raise ValueError('invalid gms update scan transition: running -> interrupted')
     conn.execute("""UPDATE gms_update_source_results SET state='interrupted',error=?
                     WHERE run_id=? AND state IN ('pending','running')""", (error, run_id))
-    conn.execute("""UPDATE gms_update_scan_runs SET state='interrupted',finished_at=?,success=0,
+    updated = conn.execute("""UPDATE gms_update_scan_runs SET state='interrupted',finished_at=?,success=0,
                     error=? WHERE id=? AND state='running'""", (utc_now(), error, run_id))
+    if updated.rowcount == 1:
+        stage_task_mirror(conn, "gms_update_scan", str(run_id), owner_id="", status="interrupted")
+
+
+def run_is_executing(conn, run_id) -> bool:
+    """Catalog and source writes belong only to the run that is still executing."""
+    row = conn.execute(
+        'SELECT state FROM gms_update_scan_runs WHERE id=?', (run_id,),
+    ).fetchone()
+    return row is not None and row[0] == 'running'
 
 
 def begin_run(conn, mode, sources, trigger):
@@ -79,6 +105,8 @@ def begin_run(conn, mode, sources, trigger):
         run_id = cursor.lastrowid
         conn.executemany("""INSERT INTO gms_update_source_results(run_id,source_key,state)
                          VALUES(?,?,'pending')""", [(run_id, s.key) for s in sources])
+        stage_task_mirror(conn, "gms_update_scan", str(run_id), owner_id="", status="running")
+    flush_scan_events(conn.execute("PRAGMA database_list").fetchone()[2])
     return run_id
 
 
@@ -228,16 +256,22 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                     fetcher.begin_source()
                     def on_document(url,evidence,source_key=source.key):
                         with conn:
+                            if not run_is_executing(conn, run_id):
+                                return
                             record_documents(conn,run_id,source_key,{url:evidence})
                             conn.execute('''UPDATE gms_update_source_results SET discovered=?,fetched=?
                                 WHERE run_id=? AND source_key=?''',
                                 (len(fetcher.documents),sum(v[2] in ('ready','parse_failed') for v in fetcher.documents.values()),run_id,source_key))
                     fetcher.on_document=on_document
                     with conn:
+                        if not run_is_executing(conn, run_id):
+                            break
                         conn.execute("UPDATE gms_update_source_results SET state='running' WHERE run_id=? AND source_key=?",
                                      (run_id,source.key))
                     try:
                         fetched = fetch_source(fetcher,source,timeout)
+                        if not run_is_executing(conn, run_id):
+                            break
                         if fetcher.documents[canonical_url(source.url)][2] != 'ready':
                             raise ValueError('source document redirected or missing article')
                         previous = conn.execute("""SELECT r.fingerprint,s.parser_version FROM gms_update_source_results r
@@ -250,6 +284,8 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                                 and previous['fingerprint']==stable_hash(sorted((u,v[1]) for u,v in fetcher.documents.items()))):
                             from .update_records import upsert_source
                             with conn:
+                                if not run_is_executing(conn, run_id):
+                                    break
                                 upsert_source(conn,fetched,utc_now())
                                 record_documents(conn,run_id,source.key,fetcher.documents)
                                 conn.execute("""UPDATE gms_update_source_results SET state='unchanged',discovered=1,
@@ -281,6 +317,8 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                         elif source.key=='gms_requirements':
                             def on_progress(done, total, *, source_key=source.key):
                                 with conn:
+                                    if not run_is_executing(conn, run_id):
+                                        return
                                     conn.execute('''UPDATE gms_update_source_results
                                         SET progress_done=?,progress_total=? WHERE run_id=? AND source_key=?''',
                                         (done,total,run_id,source_key))
@@ -293,6 +331,8 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                                 else 'source_changed')
                         stamp=utc_now()
                         with conn:
+                            if not run_is_executing(conn, run_id):
+                                break
                             _, changes, parsed=sync_source(conn,run_id,fetched,force=True,timestamp=stamp,
                                                            parsed=parsed,mainline_depth=mainline_depth)
                             extra=0
@@ -322,6 +362,8 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                         counts['sections']+=len(parsed.requirement_sections)
                         counts['rows']+=len(parsed.requirement_table_rows)
                     except Exception as exc:
+                        if not run_is_executing(conn, run_id):
+                            break
                         if isinstance(exc, PartnerSessionUnverifiedError):
                             url = canonical_url(source.url)
                             code, digest, _, attempts = fetcher.documents[url]
@@ -329,6 +371,8 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                         error=redact_sensitive_text(str(exc))[:1000]
                         errors[source.key]=error
                         with conn:
+                            if not run_is_executing(conn, run_id):
+                                break
                             record_documents(conn,run_id,source.key,fetcher.documents)
                             conn.execute("""UPDATE gms_update_source_results SET state='failed',discovered=?,fetched=?,error=?
                                 WHERE run_id=? AND source_key=?""",(len(fetcher.documents),
@@ -337,13 +381,31 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
             errors['scanner']=redact_sensitive_text(str(exc))[:1000]
         finally:
             state='completed' if not errors else 'partial' if (counts['scanned']+counts['skipped'] or conn.execute("SELECT 1 FROM gms_update_source_results WHERE run_id=? AND state='partial'",(run_id,)).fetchone()) else 'failed'
+            if not validate_transition('gms_update_scan', 'running', state):
+                raise ValueError(f'invalid gms update scan transition: running -> {state}')
             with conn:
-                conn.execute("""UPDATE gms_update_source_results SET state='failed',error='scan not executed'
-                    WHERE run_id=? AND state IN ('pending','running')""",(run_id,))
-                conn.execute("""UPDATE gms_update_scan_runs SET finished_at=?,sources_scanned=?,sources_skipped=?,
-                    artifacts_total=?,packages_total=?,requirement_sections_total=?,requirement_table_rows_total=?,
-                    changes_total=?,success=?,error=?,state=? WHERE id=?""",
-                    (utc_now(),counts['scanned'],counts['skipped'],counts['artifacts'],counts['packages'],
-                     counts['sections'],counts['rows'],counts['changes'],int(not errors),
-                     json.dumps(errors,ensure_ascii=False),state,run_id))
+                # A recovered or interrupted run already has a terminal projection.
+                # The executor that lost it must not rewrite sources or stage another.
+                if not run_is_executing(conn, run_id):
+                    persisted=conn.execute(
+                        'SELECT state FROM gms_update_scan_runs WHERE id=?', (run_id,),
+                    ).fetchone()
+                    if persisted:
+                        state=persisted[0]
+                else:
+                    conn.execute("""UPDATE gms_update_source_results SET state='failed',error='scan not executed'
+                        WHERE run_id=? AND state IN ('pending','running')""",(run_id,))
+                    updated=conn.execute("""UPDATE gms_update_scan_runs SET finished_at=?,sources_scanned=?,sources_skipped=?,
+                        artifacts_total=?,packages_total=?,requirement_sections_total=?,requirement_table_rows_total=?,
+                        changes_total=?,success=?,error=?,state=? WHERE id=? AND state='running'""",
+                        (utc_now(),counts['scanned'],counts['skipped'],counts['artifacts'],counts['packages'],
+                         counts['sections'],counts['rows'],counts['changes'],int(not errors),
+                         json.dumps(errors,ensure_ascii=False),state,run_id))
+                    if updated.rowcount != 1:
+                        persisted=conn.execute('SELECT state FROM gms_update_scan_runs WHERE id=?',(run_id,)).fetchone()
+                        if persisted:
+                            state=persisted[0]
+                    else:
+                        stage_task_mirror(conn, "gms_update_scan", str(run_id), owner_id="", status=state)
+            flush_scan_events(path)
     return {'run_id':run_id,'state':state,'errors':errors,**counts}

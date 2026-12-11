@@ -659,22 +659,6 @@ gms-rt-users-current() {
     api_call "/users/current" | jq '.'
 }
 
-# Detect user
-gms-rt-users-detect() {
-    local ip="$1"
-    local username="${2:-}"
-    local password
-    password=$(_secret_value "${3:-${GMS_REMOTE_DEVICE_PASSWORD:-}}")
-    check_jq
-    echo "🔍 Detecting user for $ip..."
-    local data
-    data=$(GMS_RT_JSON_SECRET="$password" jq -cn --arg ip "$ip" --arg username "$username" \
-        '{ip: $ip, username: $username, password: env.GMS_RT_JSON_SECRET}
-         | with_entries(select(.value != ""))')
-    local response=$(api_call "/users/detect" "POST" "$data")
-    echo "$response" | jq '.'
-}
-
 # List users
 gms-rt-users-list() {
     check_jq
@@ -682,17 +666,6 @@ gms-rt-users-list() {
     api_call "/users/list" | jq '.'
 }
 
-# Set username
-gms-rt-users-set-username() {
-    local username="${1:-$(whoami)}"
-    [ -z "$username" ] && { error "Username required. Usage: gms-rt-users-set-username [username]"; return 1; }
-    check_jq
-    echo "👤 Setting username to $username..."
-    local data
-    data=$(jq -cn --arg username "$username" '{username: $username}')
-    local response=$(api_call "/users/set-username" "POST" "$data")
-    echo "$response" | jq '.'
-}
 
 # ==============================================================================
 # Agent-facing environment self-check

@@ -380,6 +380,11 @@ class FastbootPreparer:
         return prepared
 
 
-def vendor_partition(image_path: str) -> str:
+def vendor_partition(image_path: str, *, gki: bool | None = None) -> str:
+    """Explicit GKI selection survives staging renames; infer only for legacy callers."""
+    if gki is not None:
+        if type(gki) is not bool:
+            raise ValueError("GKI mode must be a boolean")
+        return "vendor_boot" if gki else "boot"
     name = PurePath(image_path).name.lower()
     return "boot" if name.startswith("boot") else "vendor_boot"

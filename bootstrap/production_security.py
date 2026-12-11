@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import os
 from urllib.parse import urlsplit
 
 from features.auth import authentication_required, secure_cookies_enabled
 from features.cluster import worker_tokens
 from features.system.agent_package.signing import skill_verify_key_b64
-from features.system.metrics import metrics_token
+from foundation.runtime_env import bootstrap_token, env_secret, env_text, metrics_token
 from foundation.runtime_settings import allowed_origins, is_production_environment
 from foundation.secrets import validate_secret_configuration
 from foundation.security_audit import security_audit_logger
@@ -44,7 +43,7 @@ def validate_production_security_configuration() -> None:
         raise RuntimeError("GMS_AUTH_REQUIRED cannot be disabled in production")
     if not secure_cookies_enabled():
         raise RuntimeError("GMS_SECURE_COOKIES cannot be disabled in production")
-    if len(os.getenv("GMS_BOOTSTRAP_TOKEN", "").strip()) < 32:
+    if len(bootstrap_token()) < 32:
         raise RuntimeError(
             "GMS_BOOTSTRAP_TOKEN must be set (>= 32 chars) in production "
             "to protect first-run admin setup"
@@ -65,9 +64,9 @@ def validate_production_security_configuration() -> None:
     _require_secret("GMS_METRICS_TOKEN", metrics_token())
     _require_secret(
         "GMS_AUTOMATION_WEBHOOK_TOKEN",
-        os.getenv("GMS_AUTOMATION_WEBHOOK_TOKEN", ""),
+        env_secret("GMS_AUTOMATION_WEBHOOK_TOKEN"),
     )
-    if not os.getenv("GMS_AUTOMATION_OWNER_ID", "").strip():
+    if not env_text("GMS_AUTOMATION_OWNER_ID"):
         raise RuntimeError("GMS_AUTOMATION_OWNER_ID is required in production")
 
     tokens = worker_tokens()

@@ -8,30 +8,25 @@
 .page-ui-rework .page-header-row > .section-title { color: var(--text-primary); }
 .page-ui-rework :is(.page-title-icon, .section-title .ui-icon) { color: var(--primary-light); }
 .page-ui-rework :is(.suite-browser-filter, .suite-file-search, .apk-search-input) {
-    border: 1px solid var(--border-color);
-    background: var(--darker-bg); color: var(--text-primary);
-    border-radius: var(--ui-radius-control); box-shadow: none;
-}
-.page-ui-rework :is(.entry-field, .combo-box, .suite-browser-filter, .suite-file-search, .apk-search-input):focus-visible {
-    outline: 2px solid var(--primary-color); outline-offset: 1px;
+    background: var(--darker-bg); color: var(--text-primary); box-shadow: none;
 }
 .page-ui-rework :is(.pane-title, .suite-browser-title, .report-section-head) {
     color: var(--text-primary);
 }
 /* 设备管理同构 KPI：复用 page-stat-* 字段，按钮筛选交互保持原样。 */
 /* 表格和日志：公共行高、悬浮高亮及 sticky 表头。 */
-.page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) {
+.page-ui-rework :is(.list-table, .users-table, .agent-access-table) {
     width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums;
 }
-.page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) thead th {
+.page-ui-rework :is(.list-table, .users-table, .agent-access-table) thead th {
     position: sticky; top: 0; z-index: 1;
 
 }
-.page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) tbody td {
+.page-ui-rework :is(.list-table, .users-table, .agent-access-table) tbody td {
     border-bottom: 1px solid var(--border-color);
 }
-.page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) tbody tr:hover {
-    background: color-mix(in srgb, var(--primary-color) 5%, var(--card-bg));
+.page-ui-rework :is(.list-table, .users-table, .agent-access-table) tbody tr:hover {
+    background: var(--ui-row-hover-bg);
 }
 /* 测试工作台：保留三列配置、设备/操作两列、双日志 Tab 与所有按钮。 */
 #page-test.page-ui-rework :is(.input-container, .adb-frame, .control-frame, .log-frame) {
@@ -60,12 +55,13 @@
     }
 }
 #page-test.page-ui-rework :is(.adb-frame, .control-frame, .log-frame) { padding: 7px 9px; }
-/* Compact title bars while keeping the follow filter and log tabs fully visible. */
-#page-test.page-ui-rework .adb-frame > .page-title-row {
-    min-height: 24px;
+/* All three test panel headings use the shared compact heading geometry.
+   Keep the minimum rather than clipping wrapped content on narrow screens. */
+#page-test.page-ui-rework :is(.adb-frame > .page-title-row, .control-frame > .section-title, .log-frame-header) {
+    min-height: var(--ui-compact-heading-height);
+    flex-shrink: 0;
 }
 #page-test.page-ui-rework .control-frame > .section-title {
-    min-height: 24px;
     border-bottom: 1px solid var(--border-color);
     margin-bottom: 0;
     padding-bottom: 0;
@@ -73,7 +69,6 @@
 /* The log content already has a top border. Don't draw a second divider
    under the log title/tabs: it looked like two horizontal lines. */
 #page-test.page-ui-rework .log-frame-header {
-    min-height: var(--ui-control-height-dense);
     border-bottom: 0;
     padding-bottom: 0;
     margin-bottom: 2px;
@@ -98,11 +93,6 @@
 #page-test.page-ui-rework .control-frame .upload-frame {
     gap: 4px;
 }
-/* The shared progress bar has display:flex!important; avoid an empty 20px
-   reserved row while idle, but reveal it as soon as progress text is updated. */
-#page-test.page-ui-rework .upload-frame .progress-container:has(#progress-info:empty) {
-    display: none !important;
-}
 #page-test.page-ui-rework .vpn-btn-frame { gap: 5px; }
 /* ADB/VNC 动作按钮的宽度、内距与间距统一在 ui-foundations.css 定义，
    这里不再覆盖它们的 .btn-xxs，避免后加载的规则把两行宽度拆散。 */
@@ -112,17 +102,6 @@
 #page-test.page-ui-rework .test-btn-frame {
     display: flex; flex-wrap: wrap; align-items: center;
     gap: 8px; margin-top: 0; padding-top: 6px; border-top: 1px solid var(--border-color);
-}
-/* Start, starting, stop and stopping share one fixed action footprint. */
-#page-test.page-ui-rework .test-btn-frame #test-toggle-btn {
-    flex: 0 0 auto;
-    box-sizing: border-box;
-    width: 90px;
-    min-width: 90px;
-    min-height: var(--ui-control-height-dialog);
-    padding: 0 var(--ui-button-inset);
-    white-space: nowrap;
-    line-height: var(--ui-control-line-height);
 }
 /* 主机桌面/终端：不干预 noVNC、xterm 节点尺寸与连接逻辑。 */
 #page-desktop.page-ui-rework .host-workspace-title-state,
@@ -144,15 +123,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
 }
-/* 报告分析 / APK：强化上传/结果/失败列表层级，保留原 tab 和内容容器。 */
-#page-apk-analysis.page-ui-rework .apk-source-frame {
-    border: 1px solid var(--border-color); border-radius: var(--ui-radius-card);
-    background: var(--card-bg); box-shadow: none;
-}
-#page-apk-analysis.page-ui-rework :is(.apk-file-tabs, .apk-section-title) {
-    background: var(--light-bg); border-bottom: 1px solid var(--border-color);
-}
-#page-apk-analysis.page-ui-rework .apk-source-tree { border-right: 1px solid var(--border-color); }
 /* 套件浏览器：左目录右文件，沿用原筛选和文件操作。 */
 #page-test-suites.page-ui-rework .suite-file-row.active {
     border-color: var(--primary-color);
@@ -168,14 +138,15 @@
 #page-notes .kb-source-table col:nth-child(3) { width: 80px; }
 #page-notes .kb-source-table col:nth-child(4) { width: 100px; }
 #page-notes .kb-source-table col:nth-child(5) { width: 180px; }
-#page-notes .kb-source-table col:nth-child(6) { width: 460px; }
+#page-notes .kb-source-table col:nth-child(6) {
+    width: calc(4 * var(--ui-action-width-short) + 2 * var(--ui-action-width-plain) + 5 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+}
 #page-notes .kb-source-table :is(th, td) {
     text-align: center; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
 }
 #page-notes .kb-source-table :is(th, td):nth-child(-n+2) { text-align: left; }
 #page-notes .kb-source-table td:last-child { text-align: right; }
-#page-notes .kb-source-actions > button { flex-shrink: 0; }
 #page-notes :is(.kb-layout, [data-kb-reset], .kb-directory-heading > [hidden])[hidden] { display: none; }
 
 /* 知识空间目录和搜索结果共用单行导航。 */
@@ -210,13 +181,7 @@
     min-height: 0; border: 0; padding: 12px;
     background: var(--card-bg); color: var(--text-primary); line-height: 1.65;
 }
-/* 常用网址/工具以及嵌入 iframe 的统一面板外壳。 */
-#page-websites.page-ui-rework .tools-container,
-#page-tools.page-ui-rework .tools-container {
-    /* The full-size page already has a single frame; do not double-frame it. */
-    border: 0 !important;
-    border-radius: var(--ui-radius-card); background: var(--card-bg); box-shadow: none;
-}
+/* 嵌入 iframe 的统一面板外壳。 */
 .page-ui-rework .embedded-frame-shell {
     min-width: 0; min-height: 0;
     background: var(--card-bg); border-radius: var(--ui-radius-card); overflow: hidden;
@@ -237,14 +202,10 @@
         transition-duration: .01ms !important;
     }
 }
-:is(#page-tools,#page-websites).page-ui-rework .tools-grid { gap:8px; }
-:is(#page-tools,#page-websites).page-ui-rework .category-header {
-  min-height:var(--ui-control-height-dense); margin-bottom:var(--ui-spacing-xs); padding-bottom:var(--ui-spacing-xs);
-}
 
 /* Security audit: a real-log console, no synthetic risk scoring or timeseries. */
 #page-security-audit.page-ui-rework {
-    --audit-web: #70a6ff; --audit-cli: #9a75f3; --audit-other: #747b93;
+    --audit-web: var(--info-color); --audit-cli: var(--primary-color); --audit-other: var(--text-muted);
     --audit-edge: color-mix(in srgb, var(--primary-color) 15%, var(--border-color));
 }
 #page-security-audit .audit-integrity-check:focus-visible {
@@ -254,10 +215,10 @@
     display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
 }
 #page-security-audit .audit-stat-card { position: relative; overflow: hidden; }
-#page-security-audit .audit-stat-primary { --audit-accent: #a57df2; }
-#page-security-audit .audit-stat-web { --audit-accent: #65abfc; }
-#page-security-audit .audit-stat-cli { --audit-accent: #4bcbb6; }
-#page-security-audit .audit-stat-error { --audit-accent: #eb829d; }
+#page-security-audit .audit-stat-primary { --audit-accent: var(--ui-icon-violet); }
+#page-security-audit .audit-stat-web { --audit-accent: var(--ui-icon-blue); }
+#page-security-audit .audit-stat-cli { --audit-accent: var(--ui-icon-cyan); }
+#page-security-audit .audit-stat-error { --audit-accent: var(--danger-color); }
 #page-security-audit .audit-stat-card .workbench-stat-icon {
     color: var(--audit-accent); background: color-mix(in srgb, var(--audit-accent) 17%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--audit-accent) 20%, transparent);
@@ -320,15 +281,17 @@
     display: flex; align-items: center; gap: 12px; padding: 15px 14px; min-width: 0;
 }
 #page-security-audit .audit-integrity-copy { min-width: 0; flex: 1 1 auto; }
-#page-security-audit .audit-integrity-state { display: flex; align-items: center; gap: var(--ui-spacing-sm); color: #ebbf74; }
+#page-security-audit .audit-integrity-state { display: flex; align-items: center; gap: var(--ui-spacing-sm); color: var(--warning-color); }
 #page-security-audit .audit-integrity-mark { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-#page-security-audit .audit-integrity-state[data-state="valid"] { color: #70d7a9; }
-#page-security-audit .audit-integrity-state[data-state="checking"] { color: #a8a6ec; }
-#page-security-audit .audit-integrity-state[data-state="invalid"] { color: #fa899d; }
-#page-security-audit .audit-integrity-state[data-state="error"] { color: #f6c376; }
+#page-security-audit .audit-integrity-state[data-state="valid"] { color: var(--success-color); }
+#page-security-audit .audit-integrity-state[data-state="checking"] { color: var(--info-color); }
+#page-security-audit .audit-integrity-state[data-state="invalid"] { color: var(--danger-color); }
+#page-security-audit .audit-integrity-state[data-state="error"] { color: var(--warning-color); }
 #page-security-audit .audit-integrity-summary { margin: 7px 0 0;  line-height: 1.5; color: var(--text-secondary); }
 #page-security-audit .audit-integrity-check {
-    display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-height: 34px; padding: 6px 12px;
+    display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    height: var(--ui-control-height-dense); min-height: var(--ui-control-height-dense);
+    padding: 0 var(--ui-button-inset);
     color: var(--text-primary); background: color-mix(in srgb, var(--primary-color) 22%, var(--card-bg));
     border-color: color-mix(in srgb, var(--primary-color) 55%, var(--border-color));
 }
@@ -378,10 +341,10 @@
     border-radius:var(--ui-radius-control); padding:3px 7px;
      border:1px solid transparent;
 }
-#page-security-audit .audit-mail-state.sent { color:#73d9a3; background:rgba(70,177,113,.12); border-color:rgba(70,177,113,.24); }
-#page-security-audit .audit-mail-state.failed { color:#ff91a5; background:rgba(240,104,129,.14); border-color:rgba(240,104,129,.29); }
+#page-security-audit .audit-mail-state.sent { color:var(--success-color); background:color-mix(in srgb, var(--success-color) var(--ui-status-bg-percent), transparent); border-color:color-mix(in srgb, var(--success-color) var(--ui-status-border-percent), transparent); }
+#page-security-audit .audit-mail-state.failed { color:var(--danger-color); background:color-mix(in srgb, var(--danger-color) var(--ui-status-bg-percent), transparent); border-color:color-mix(in srgb, var(--danger-color) var(--ui-status-border-percent), transparent); }
 #page-security-audit .audit-mail-recent-value.page-stat-value {  white-space:nowrap; }
-#page-security-audit .audit-mail-donut { --audit-web:#9a75f3; --audit-cli:#eb829d; }
+#page-security-audit .audit-mail-donut { --audit-web:var(--primary-color); --audit-cli:var(--danger-color); }
 #page-security-audit .audit-mail-facts { display:flex; flex-direction:column; gap:10px; padding:13px 14px; }
 #page-security-audit .audit-mail-facts > div { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
 #page-security-audit .audit-mail-facts span { color:var(--text-secondary); flex:0 0 auto; }
@@ -400,8 +363,10 @@
 /* Test suite resource browser — scoped to this page, using the same shell
    surfaces, type scale and icon semantics as the other reworked workbenches. */
 #page-test-suites.page-ui-rework {
-    --suite-table-cols: minmax(195px, 2fr) minmax(130px, 1.15fr) 65px 75px minmax(260px, 1.4fr);
-    --suite-row-gap: 12px;
+    --suite-action-width: calc(2 * var(--ui-action-width-short) + 2 * var(--ui-action-width-plain) + 3 * var(--ui-spacing-xs));
+    --suite-row-gap: var(--ui-spacing-md);
+    --suite-table-cols: minmax(195px, 2fr) minmax(130px, 1.15fr) 65px 75px minmax(var(--suite-action-width), 1.4fr);
+    --suite-table-min-width: calc(465px + var(--suite-action-width) + 4 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
 }
 #page-test-suites .suite-download-label {
     flex: 0 0 116px; display: flex; align-items: center; gap: 8px;
@@ -423,7 +388,7 @@
 }
 #page-test-suites .suite-suite-item { cursor: pointer; }
 #page-test-suites .suite-type-badge {
-    min-width: 46px; border: 0;
+    min-width: 46px;
 }
 
 #page-test-suites .suite-browser-main { container-type: inline-size; container-name: suite-panel; }
@@ -431,9 +396,6 @@
 #page-test-suites .suite-browser-identity {
     display: flex; align-items: center; gap: 10px;
     flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap;
-}
-#page-test-suites .suite-header-type {
-    padding: 4px 7px; border-radius: var(--ui-radius-control); flex-shrink: 0;
 }
 #page-test-suites .suite-header-type[hidden] { display: none; }
 #page-test-suites .suite-browser-title {
@@ -444,10 +406,7 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
      color: var(--text-muted);
 }
-#page-test-suites .suite-browser-actions { flex: 0 0 auto; gap: 6px; white-space: nowrap; }
-#page-test-suites .suite-browser-actions .btn-xs {
-    white-space: nowrap;
-}
+#page-test-suites .suite-browser-actions { flex: 0 0 auto; flex-wrap: nowrap; white-space: nowrap; }
 /* Keep breadcrumbs, bounded search, and contextual actions in independent
    zones. A run action is never a breadcrumb button. */
 #page-test-suites .suite-search-bar {
@@ -470,7 +429,7 @@
 #page-test-suites .suite-browser-breadcrumb > button {
     flex: 0 0 auto; max-width: 210px; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
-    min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
+    padding-inline: var(--ui-button-inset-compact);
 }
 #page-test-suites .suite-browser-breadcrumb:empty { display: none; }
 #page-test-suites .suite-search-field {
@@ -486,8 +445,7 @@
 }
 #page-test-suites .suite-context-actions,
 #page-test-suites .suite-run-actions {
-    display: flex; align-items: center; gap: 6px;
-    min-width: 0; white-space: nowrap;
+    flex-wrap: nowrap; min-width: 0; white-space: nowrap;
 }
 #page-test-suites .suite-context-actions {
     grid-column: 3; grid-row: 1; justify-content: flex-end;
@@ -496,7 +454,7 @@
 #page-test-suites .suite-context-actions:has(.suite-run-actions:empty) { display: none; }
 #page-test-suites .suite-run-actions:empty { display: none; }
 #page-test-suites .suite-run-action {
-    flex: 0 0 auto; min-height: var(--ui-control-height-dense); padding: 4px 8px;
+    flex: 0 0 auto; padding-inline: var(--ui-button-inset-compact);
 }
 #page-test-suites .suite-retry-action {
     color: var(--primary-light);
@@ -504,7 +462,11 @@
     border-color: color-mix(in srgb, var(--primary-color) 50%, var(--border-color));
 }
 #page-test-suites .suite-file-table {
-    display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto;
+    display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1 1 auto;
+    overflow: auto;
+}
+#page-test-suites .suite-file-table > :is(.suite-file-table-head, .suite-file-list) {
+    box-sizing: border-box; min-width: var(--suite-table-min-width);
 }
 #page-test-suites .suite-file-table-head,
 #page-test-suites.page-ui-rework .suite-file-row {
@@ -512,12 +474,12 @@
     align-items: center; column-gap: var(--suite-row-gap);
 }
 #page-test-suites .suite-file-table-head {
-    flex: 0 0 auto;
-     border-bottom: 1px solid var(--border-color);
+    flex: 0 0 auto; position: sticky; top: 0; z-index: 1;
+    background: var(--ui-table-header-bg); border-bottom: 1px solid var(--border-color);
 
 }
 #page-test-suites .suite-file-table-head > :last-child { text-align: center; }
-#page-test-suites .suite-file-list { min-height: 0; overflow-y: auto; overflow-x: hidden; }
+#page-test-suites .suite-file-list { min-height: 0; flex: 0 0 auto; overflow: visible; }
 #page-test-suites.page-ui-rework .suite-file-row {
     border-radius: 0;
     border: 0; border-bottom: 1px solid var(--border-color);
@@ -546,21 +508,12 @@
     display: block; min-width: 0; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis; color: var(--text-muted);
 }
-#page-test-suites .suite-file-type {
-    display: inline-block; justify-self: start; min-width: 39px;
-    padding: 2px 6px; border-radius: 4px; text-align: center;
-    background: color-mix(in srgb, var(--primary-color) 17%, transparent);
-    color: var(--primary-light);
+#page-test-suites .suite-file-type.ui-status {
+    --status-color: var(--primary-light);
+    justify-self: start; justify-content: center; min-width: 39px;
 }
 #page-test-suites .suite-file-type[data-type="directory"] {
-    color: var(--ui-icon-blue); background: rgba(106,166,255,.11);
-}
-#page-test-suites .suite-file-actions {
-    display: flex; justify-content: flex-end; align-items: center; gap: 5px;
-    min-width: 0; white-space: nowrap;
-}
-#page-test-suites .suite-file-actions .btn-xs {
-    flex: 0 0 auto; min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
+    --status-color: var(--ui-icon-blue);
 }
 @container suite-panel (max-width: 960px) {
     #page-test-suites.page-ui-rework .suite-browser-header {
@@ -578,7 +531,10 @@
     }
 }
 @container suite-panel (max-width: 800px) {
-    #page-test-suites .suite-file-table { --suite-table-cols: minmax(195px, 2fr) minmax(115px,1fr) 60px minmax(205px,1.5fr); }
+    #page-test-suites .suite-file-table {
+        --suite-table-cols: minmax(195px, 2fr) minmax(115px,1fr) 60px minmax(var(--suite-action-width),1.5fr);
+        --suite-table-min-width: calc(370px + var(--suite-action-width) + 3 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
+    }
     #page-test-suites .suite-file-table-head > :nth-child(4),
     #page-test-suites .suite-file-size { display: none; }
 }
@@ -601,7 +557,10 @@
 }
 @media (max-width: 600px) {
 
-    #page-test-suites .suite-file-table { --suite-table-cols: minmax(150px,1.7fr) 54px minmax(160px,1fr); }
+    #page-test-suites .suite-file-table {
+        --suite-table-cols: minmax(150px,1.7fr) 54px minmax(var(--suite-action-width),1fr);
+        --suite-table-min-width: calc(204px + var(--suite-action-width) + 2 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
+    }
     #page-test-suites .suite-file-table-head > :nth-child(2),
     #page-test-suites .suite-file-description { display: none; }
 }
@@ -615,7 +574,9 @@
 #page-users .users-table th:nth-child(4),#page-users .users-table th:nth-child(5) {width:175px}
 #page-users .users-col-status {width:145px}
 #page-users .users-col-time {width:145px}
-#page-users .users-col-actions {width:125px}
+#page-users .users-col-actions {
+    width: calc(2 * var(--ui-action-width-short) + var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+}
 #page-users :is(.users-table,.agent-token-table,.sdk-source-table) :is(th,td) {
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
@@ -631,7 +592,9 @@
 #page-users .agent-token-table th:nth-child(4) {width:88px}
 #page-users .agent-token-table th:nth-child(5) {width:340px}
 #page-users .agent-token-table th:nth-child(8) {width:152px}
-#page-users .agent-token-table th:nth-child(11) {width:94px}
+#page-users .agent-token-table th:nth-child(11) {
+    width: calc(var(--ui-action-width-short) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+}
 #page-users .agent-token-table :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(9),:nth-child(10)) {text-align:center}
 #page-users .agent-token-id,#page-users .agent-token-cell-name strong {
     display:inline-block;max-width:100%;margin:0;overflow:hidden;
@@ -639,4 +602,91 @@
 }
 #page-users .sdk-source-table .agent-access-status-badge {
     max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;
+}
+
+/* Test workspace console: action buttons keep their eleven-column pitch and
+   the emoji/SVG glyph hierarchy. Every rule is scoped to #page-test so the
+   shared foundations file stays free of page-specific layout. */
+#page-test :is(.adb-button-frame, .vnc-button-frame, .vpn-btn-frame) button > svg.ui-icon {
+  box-sizing: content-box; padding: 2px; border-radius: 5px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+/* Color emoji retain the old test-console visual hierarchy while native SVG
+   stays available for actions whose symbol is more semantically precise. */
+#page-test .test-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25em;
+  height: 1.25em;
+  margin-right: 4px;
+  vertical-align: -0.16em;
+
+  line-height: 1;
+
+}
+#page-test button:disabled > .test-action-icon { opacity: .55; }
+/* Device reboot uses the danger color beside the other power actions. */
+#page-test .adb-button-frame .reboot-icon > .ui-icon {
+  color: var(--danger-color);
+}
+#page-test .adb-button-frame button:disabled .reboot-icon > .ui-icon { color: var(--text-muted); }
+/* Both groups share the eleven-column pitch at desktop widths.
+   When space is insufficient, wrap whole buttons instead of scrolling or clipping. */
+#page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) {
+  --device-action-gap: 2px;
+  --device-action-min-width: 76px;
+  --device-action-width: min(100%, max(var(--device-action-min-width), calc((100% - 10 * var(--device-action-gap)) / 11)));
+  flex-wrap: wrap;
+  gap: var(--device-action-gap);
+  min-width: 0;
+  max-width: 100%;
+}
+#page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .btn-xxs {
+  width: var(--device-action-width);
+  min-width: var(--device-action-width);
+  max-width: var(--device-action-width);
+  flex: 0 0 var(--device-action-width);
+  /* The eleven-column pitch is horizontal; the row height stays the dense
+     control role and the glyph sits inside it without growing the line box. */
+  height: var(--ui-control-height-dense);
+  min-height: var(--ui-control-height-dense);
+  padding: 0 3px;
+  gap: 2px;
+  line-height: 1;
+  white-space: nowrap;
+}
+#page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .btn-xxs > :is(.test-action-icon, .reboot-icon, svg.ui-icon) {
+  margin-right: 0;
+}
+#page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
+  width: 1.15em;
+  height: 1.15em;
+}
+#page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) button > svg.ui-icon {
+  width: 1.08em;
+  height: 1.08em;
+  padding: 1px;
+}
+@media (min-width: 1200px) and (max-width: 1799.98px) {
+    #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
+        width: 1em;
+        height: 1em;
+    }
+    #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) button > svg.ui-icon {
+        width: 1em;
+        height: 1em;
+    }
+}
+@media (min-width: 1200px) and (max-width: 1299.98px) {
+    #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) { --device-action-gap: 1px; }
+    #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
+        width: 0.9em;
+        height: 0.9em;
+    }
+}
+
+@media (min-width: 981px) {
+    #page-test .middle-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    #page-test .middle-row > :is(.adb-frame, .control-frame) { min-width: 0; }
 }

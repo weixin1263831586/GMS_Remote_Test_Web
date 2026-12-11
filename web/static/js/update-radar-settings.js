@@ -83,6 +83,6 @@
     // 编辑入口统一走工具页 data-tools-action="radar-edit" 委托按钮
     //（web/static/js/shell/utility-tools.js）；此处只暴露 open/builtinTool。
     window.GmsUpdateRadarSettings = {open, builtinTool};
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, {once: true});
+    if (document.readyState === 'loading') window.GmsResources.listen(document, 'DOMContentLoaded', bind, {once: true});
     else bind();
 })();

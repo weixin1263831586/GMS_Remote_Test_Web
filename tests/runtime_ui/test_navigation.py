@@ -10,6 +10,63 @@ from tests.runtime_ui.harness import REPO_ROOT, RuntimeUiHarness, expect
 
 class RuntimeNavigationTests(RuntimeUiHarness):
 
+    def test_inactive_view_never_falls_back_to_document_scope(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                switchPage('notes');
+                const lifecycle = GmsPageLifecycle;
+                lifecycle.activateView('notes', 'contract-a');
+                const first = lifecycle.viewSignalFor('notes', 'contract-a');
+                lifecycle.activateView('notes', 'contract-b');
+                const second = lifecycle.viewSignalFor('notes', 'contract-b');
+                const firstCancelled = first.aborted && !second.aborted;
+                switchPage('users');
+                return [firstCancelled, second.aborted,
+                    lifecycle.viewSignalFor('notes', 'contract-b').aborted,
+                    GmsDocumentAbort.signal.aborted];
+            }""")
+            self.assertEqual(result, [True, True, True, False])
+        finally:
+            page.close()
+
+    def test_page_scope_and_explicit_signal_both_cancel_request(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""async () => {
+                const original = window.GmsPageLifecycle;
+                const results = [];
+                try {
+                    for (const source of ['page', 'caller']) {
+                        const pageController = new AbortController();
+                        const caller = new AbortController();
+                        window.GmsPageLifecycle = {signalFor: () => pageController.signal};
+                        const promise = GmsApi.requestJson('/api/probe', {
+                            page: 'notes', signal: caller.signal,
+                            transport: async (_url, {signal}) => {
+                                (source === 'page' ? pageController : caller).abort();
+                                return {ok: true, json: async () => ({success: true}), signal};
+                            },
+                        });
+                        try {
+                            await promise;
+                            results.push(false);
+                        } catch (error) {
+                            results.push(error.name === 'AbortError');
+                        }
+                    }
+                } finally {
+                    window.GmsPageLifecycle = original;
+                }
+                return results;
+            }""")
+            self.assertEqual(result, [True, True])
+        finally:
+            page.close()
+
+
     def test_knowledge_tabs_and_external_source_refresh(self):
         page = self.new_page()
         try:
@@ -56,15 +113,18 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             def assert_tabs_geometry():
                 bounds = group.evaluate("""group => {
                     const g = group.getBoundingClientRect();
-                    const [a, b] = [...group.querySelectorAll('[role=tab]')].map(el => el.getBoundingClientRect());
-                    return {display: getComputedStyle(group).display,
-                        height: g.height, aligned: Math.abs(a.top-b.top) <= 1,
-                        ordered: a.right <= b.left + 1,
-                        contained: a.top >= g.top-1 && b.bottom <= g.bottom+1 &&
-                                   a.left >= g.left-1 && b.right <= g.right+1};
+                    const tabs = [...group.querySelectorAll('[role=tab]')].map(el => el.getBoundingClientRect());
+                    const style = getComputedStyle(group);
+                    return {display: style.display, count: tabs.length, height: g.height,
+                        expectedHeight: parseFloat(style.getPropertyValue('--ui-control-height-dense')),
+                        aligned: tabs.every(tab => Math.abs(tab.top - tabs[0].top) <= 1),
+                        ordered: tabs.slice(1).every((tab, i) => tabs[i].right <= tab.left + 1),
+                        contained: tabs.every(tab => tab.top >= g.top - 1 && tab.bottom <= g.bottom + 1 &&
+                                                    tab.left >= g.left - 1 && tab.right <= g.right + 1)};
                 }""")
                 self.assertEqual(bounds["display"], "flex", bounds)
-                self.assertAlmostEqual(bounds["height"], 28, delta=1)
+                self.assertEqual(bounds["count"], 3)
+                self.assertAlmostEqual(bounds["height"], bounds["expectedHeight"], delta=1)
                 self.assertTrue(bounds["aligned"] and bounds["ordered"] and bounds["contained"], bounds)
             assert_tabs_geometry()
             page.evaluate("""() => {
@@ -286,6 +346,11 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                               'client_access': {'available': True,
                                                 'disabled': sorted(disabled),
                                                 'error': None},
+                              'client_rows': [{'client': '172.16.14.66', 'kind': 'ip',
+                                               'connections': 0 if disabled else 2,
+                                               'networks': ['172.16.14.0/24'],
+                                               'access': 'disabled' if disabled else 'allowed',
+                                               'can_toggle': True}],
                               'clients': {'connected': connected, 'recent': [],
                                           'sources': {'connections': True,
                                                       'access_log': True}},
@@ -309,19 +374,18 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             page.route('**/api/tools/vpn-proxy/client-control', control)
             page.evaluate('() => { window.showConfirmDialog = async () => true; }')
             page.evaluate('openVpnProxyPanel()')
-            row = page.locator('#vpn-proxy-connected tr').filter(
+            row = page.locator('#vpn-proxy-clients tr').filter(
                 has_text='172.16.14.66'
             )
             expect(row).to_have_count(1)
-            expect(row.locator('.vpn-proxy-client-toggle')).to_have_text('禁用')
-            row.locator('.vpn-proxy-client-toggle').click()
+            row.get_by_role('button', name='禁用').click()
             expect(row.locator('.vpn-proxy-client-state')).to_have_text('已禁用')
-            expect(row.locator('.vpn-proxy-client-toggle')).to_have_text('启用')
+            expect(row.get_by_role('button', name='启用')).to_be_enabled()
             self.assertEqual(requests[-1], {'client': '172.16.14.66',
                                             'action': 'disable'})
             # The disabled client has no TCP connections, yet remains listed.
-            self.assertEqual(row.locator('td').nth(1).inner_text(), '—')
-            row.locator('.vpn-proxy-client-toggle').click()
+            self.assertEqual(row.locator('td').nth(1).inner_text(), '0')
+            row.get_by_role('button', name='启用').click()
             expect(row.locator('.vpn-proxy-client-state')).to_have_text('允许访问')
             self.assertEqual(requests[-1]['action'], 'enable')
         finally:
@@ -666,6 +730,18 @@ class RuntimeNavigationTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_client_identity_initialization_waits_for_explicit_host_registration(self):
+        page = self.new_page()
+        mutations = []
+        page.on("request", lambda request: mutations.append(request.url)
+                if request.method == "POST" and request.url.rsplit("/", 1)[-1] in {"detect", "set-username"} else None)
+        try:
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            expect(page.locator("#username-detect-modal")).to_be_visible()
+            self.assertEqual(mutations, [])
+        finally:
+            page.close()
+
     def test_sidebar_page_transitions_do_not_create_large_layout_shifts(self):
         page = self.new_page()
         try:
@@ -872,8 +948,8 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                   const shell = document.createElement('div');
                   shell.className = 'embedded-frame-shell';
                   shell.dataset.frameState = 'loading';
-                  const status = document.createElement('div');
-                  status.className = 'embedded-frame-loading';
+                  const status = document.querySelector('#cluster-frame').closest('.embedded-frame-shell')
+                    .querySelector('.embedded-frame-loading').cloneNode(true);
                   status.dataset.loadingText = '页面仍在准备中…';
                   const frame = document.createElement('iframe');
                   // Keep the synthetic frame pending so the delay can be
@@ -908,9 +984,8 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                   const result = {
                     progress: shell.dataset.frameProgress,
                     chipVisibility: getComputedStyle(chip).visibility,
-                    text: chip.textContent,
+                    text: chip.querySelector('.embedded-frame-loading-text').textContent,
                   };
-                  if (frame.__surfaceProgressTimer) clearTimeout(frame.__surfaceProgressTimer);
                   shell.remove();
                   delete window.__deferredFrameFixture;
                   return result;
@@ -1396,6 +1471,51 @@ class RuntimeNavigationTests(RuntimeUiHarness):
 
         self.assertNotIn("fonts.font.im", html)
         self.assertNotIn("fonts.googleapis.com", html)
+
+    def test_all_22_sidebar_pages_support_continuous_vertical_keyboard_navigation(self):
+        """Traverse both directions with real keyboard events, not switchPage calls."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({'width': 1440, 'height': 960})
+            # Exercise navigation, not the separately tested elevation dialog.
+            # The fixture session is already authenticated by RuntimeUiHarness.
+            page.evaluate("""async () => {
+                await GmsWorkspace.ready;
+                state.elevated = true;
+                state.elevatedUntil = Date.now() + 120000;
+            }""")
+            sidebar = page.locator('#sidebar-nav')
+            pages = sidebar.locator('.sidebar-item:visible').evaluate_all(
+                "nodes => nodes.map(node => node.dataset.page)")
+            self.assertEqual(len(set(pages)), 22)
+            sidebar.locator('[data-page="' + pages[0] + '"]').click()
+            expect(sidebar.locator('[data-page="' + pages[0] + '"]')).to_have_class(re.compile(r'\bactive\b'))
+            for key, sequence in (
+                ('ArrowDown', pages[1:] + pages[:1]),
+                ('ArrowUp', list(reversed(pages[1:])) + pages[:1]),
+            ):
+                for name in sequence:
+                    with self.subTest(key=key, page=name):
+                        page.keyboard.press(key)
+                        expect(sidebar.locator('[data-page="' + name + '"]')).to_have_class(re.compile(r'\bactive\b'))
+                        expect(page.locator('#page-' + name)).to_have_class(re.compile(r'\bactive\b'))
+                        self.assertEqual(page.evaluate('currentPage'), name)
+                        # Include the child-owned keyboard path after the
+                        # initial focus transfer, not only rapid Shell keys.
+                        frame_id = {
+                            'cluster': 'cluster-frame', 'automation': 'automation-frame',
+                            'devices-console': 'devices-console-frame', 'architecture': 'architecture-iframe',
+                            'redmine-agent': 'redmine-agent-frame', 'gerrit-dashboard': 'gerrit-dashboard-frame',
+                        }.get(name)
+                        if frame_id:
+                            frame = self.frame_for(page, '#' + frame_id)
+                            frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                            active_tab = page.frame_locator('#' + frame_id).locator(
+                                '.workspace-header .workspace-tabs [role="tab"][aria-selected="true"]')
+                            expect(active_tab).to_be_focused()
+        finally:
+            page.close()
 
     def test_arrow_key_navigation_persists_page_for_reload(self):
         page = self.new_page()
