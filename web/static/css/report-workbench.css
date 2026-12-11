@@ -207,8 +207,7 @@
     min-width: 0;
     min-height: 0;
     max-height: none;
-    overflow: auto;
-    padding: var(--ui-spacing-sm);
+    padding-block: var(--ui-spacing-sm);
     background: var(--report-surface);
     scrollbar-width: thin;
     overscroll-behavior: contain;

@@ -305,7 +305,8 @@ button[data-busy-size="long"] { --ui-action-reserved-width: var(--ui-action-widt
     width: 100%;
     min-width: 0;
 }
-.ui-sidebar-list > .ui-sidebar-body {
+.ui-sidebar-list > .ui-sidebar-body,
+.ui-sidebar-list.ui-workspace-scroll {
     box-sizing: border-box;
     min-width: 0;
     min-height: 0;
@@ -512,6 +513,10 @@ button.ui-compact-list-copy {
     min-width: 0;
     overflow: auto;
     scrollbar-gutter: stable;
+}
+/* Navigation lists use the full available width until they actually overflow. */
+.ui-workspace-scroll:is(.ui-sidebar-body, .ui-sidebar-list) {
+    scrollbar-gutter: auto;
 }
 .ui-workspace-divider {
     border-bottom: 1px solid var(--border-color);

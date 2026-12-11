@@ -69,7 +69,7 @@
 
 外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。所有桌面工作区搜索、筛选及操作栏统一使用 `.ui-workspace-toolbar--filter`：控件 24px，单行外框总高 36px（含边框），控件相对外框上下各 6px。自身带边框的工具栏使用 5px 上下内距；外层面板带边框时内行 34px、上下各 5px。取消独立紧凑变体，不再保留 42px 桌面筛选栏。普通非工具栏表单控件仍为 36px。移动端保留 40px 触控目标及自然换行，下载进度另行展示，不限制面板扩展。分栏内的紧凑工具栏总高 36px，内部控件 24px。公共顶部 Tab 与紧凑工具栏使用同一 36px 高度来源，普通页签宽度仍为 110px，窄屏操作区允许另起一行，不压缩字体或内部控件。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件24px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间、测试套件和 APK 源码浏览的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识空间使用两栏布局，左侧目录内切换搜索结果，右侧文档编辑区占用剩余宽度；Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
 
-Redmine 的成熟案例（工单事实 / 成熟案例）与扫描记录同样复用公共侧栏列表、紧凑控件、工作区面板及 `workspace-resizer.html` / `workspace-resizer.js`。侧栏行按职责分为 `.ui-sidebar-heading`（标题）、`.ui-sidebar-controls`（视图切换或动作组）、`.ui-sidebar-search`（搜索输入）与 `.ui-sidebar-body`（列表），四类行共用同一紧凑内距，只在行内放一类内容。默认左列 250px，拖拽只修改当前工作区的临时宽度，双击恢复，刷新不持久化；900px 及以下堆叠并隐藏分隔条。
+Redmine 的成熟案例（工单事实 / 成熟案例）与扫描记录同样复用公共侧栏列表、紧凑控件、工作区面板及 `workspace-resizer.html` / `workspace-resizer.js`。侧栏行按职责分为 `.ui-sidebar-heading`（标题）、`.ui-sidebar-controls`（视图切换或动作组）、`.ui-sidebar-search`（搜索输入）与 `.ui-sidebar-body`（列表），四类行共用同一紧凑内距，只在行内放一类内容。导航列表左右内距统一为 4px，公共侧栏滚动区只在内容实际溢出时占用滚动条空间；普通正文、日志与表格滚动区保留稳定占位策略。默认左列 250px，拖拽只修改当前工作区的临时宽度，双击恢复，刷新不持久化；900px 及以下堆叠并隐藏分隔条。
 
 短文字动作预留 56px（刷新、查询及三个汉字状态），普通文字动作预留 72px；图标及长文字动作保留 82/92px。状态文字必须完整显示且不改变按钮几何。
 
