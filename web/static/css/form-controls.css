@@ -52,14 +52,6 @@
     box-shadow: none;
 }
 
-/* Keep keyboard focus visible inside the icon hit area, without crossing
-   the surrounding input border or changing the input's own focus style. */
-.password-input-wrap > button.password-visibility-toggle:focus-visible,
-:is(.auth-gate, .modal, .modal-backdrop) .modal-content .password-input-wrap > button.password-visibility-toggle:focus-visible {
-    outline: 2px solid var(--primary-light);
-    outline-offset: -2px;
-}
-
 /* Column forms must not stretch the password wrapper vertically. */
 .agent-access-field > .password-input-wrap {
     flex: 0 1 auto;
@@ -200,31 +192,6 @@ button:where(
     opacity: var(--ui-disabled-opacity);
     cursor: not-allowed;
     transform: none;
-}
-button:where(
-    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
-    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
-    .tech-row-action, .ui-more-dropdown button,
-    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
-    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
-    .modal-content .modal-buttons button, .modal-content .modal-footer button,
-    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
-    .agent-access-form-actions button
-):not(:where(
-    [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
-    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
-    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
-    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
-    .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
-)):focus-visible {
-    /* Keep the keyboard focus indication inside the existing button perimeter.
-       Dense action groups must not acquire a second, overlapping outer border
-       when a dialog restores focus to its trigger. */
-    border-color: var(--primary-light);
-    outline: 2px solid var(--primary-light);
-    outline-offset: -2px;
 }
 @media (max-width: 560px) and (pointer: coarse) {
     button:where(

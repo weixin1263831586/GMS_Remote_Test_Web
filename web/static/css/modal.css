@@ -204,10 +204,6 @@
     background: var(--lighter-bg);
 }
 
-.modal-close:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
-}
 
 .modal-body {
     padding: var(--ui-spacing-lg) var(--ui-spacing-lg) var(--ui-spacing-md);

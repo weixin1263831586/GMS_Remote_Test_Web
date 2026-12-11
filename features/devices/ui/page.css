@@ -106,7 +106,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
     --danger: var(--danger-color);
 }
 :where(button):not(:disabled) { transition: color .15s, background-color .15s, border-color .15s; }
-:where(button, select, input, textarea):focus-visible {
+:where(select, input, textarea):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible {
     outline: 2px solid var(--primary); outline-offset: 2px;
 }
 :where(section, .panel, .card, .stat-card, .table-wrap) {

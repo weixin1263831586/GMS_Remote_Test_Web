@@ -254,10 +254,6 @@ select option {
     border-color: var(--primary-color);
     color: var(--primary-light);
 }
-.btn-xs.ui-filter-button:focus-visible {
-    outline: 2px solid var(--primary-light);
-    outline-offset: -2px;
-}
 
 .btn-tone-info, .btn-tone-info:hover:not(:disabled) { background: var(--info-color); color: var(--darker-bg); }
 .btn-tone-warning, .btn-tone-warning:hover:not(:disabled) { background: var(--warning-color); color: var(--darker-bg); }
@@ -1075,10 +1071,6 @@ select option {
 
 .notification-item:hover {
     background: var(--light-bg);
-}
-.notification-item:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: -2px;
 }
 #reports-table-body tr.notification-report-target {
     background: color-mix(in srgb, var(--primary-color) 12%, transparent);
