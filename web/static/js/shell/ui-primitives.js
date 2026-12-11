@@ -72,6 +72,17 @@ window.GmsUi = (() => {
         }
     }
 
-    return Object.freeze({icon, testEmoji, badge, escape, paginationVisibility,
+    // One presentation contract for determinate and unknown analysis progress.
+    function setAnalysisProgress(card, percent) {
+        const track = card?.querySelector('.analysis-status-track');
+        const fill = track?.querySelector('.analysis-status-fill');
+        if (!fill) return;
+        const value = percent == null ? NaN : Number(percent);
+        const indeterminate = !Number.isFinite(value);
+        track.classList.toggle('analysis-status-track--indeterminate', indeterminate);
+        fill.style.width = indeterminate ? '' : Math.max(0, Math.min(100, Math.round(value))) + '%';
+    }
+
+    return Object.freeze({setAnalysisProgress, icon, testEmoji, badge, escape, paginationVisibility,
         deviceLabel, deviceOption, replaceSelectOptions});
 })();
