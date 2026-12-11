@@ -263,6 +263,83 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
         finally:
             page.close()
 
+    def test_suspect_gates_concurrent_background_reads_and_reuses_probe(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("GmsService.available() && state.websocket?.readyState === WebSocket.OPEN")
+            probes = []
+            reads = []
+            page.route("**/api/auth/status", lambda route: (
+                probes.append(route.request.url),
+                route.fulfill(json={"authenticated": True, "elevated": True})
+            ))
+            page.route("**/api/suspect-fixture", lambda route: (
+                reads.append(route.request.url),
+                route.abort("connectionrefused")
+            ))
+            page.evaluate("""() => {
+                window.suspectTransitions = [];
+                GmsService.subscribe(phase => suspectTransitions.push(phase), GmsDocumentAbort.signal);
+                GmsService.suspect();
+                GmsService.suspect();
+                window.gatedReads = Promise.allSettled(Array.from({length:4}, () =>
+                    GmsApi.requestRaw('/api/suspect-fixture', {background:true})));
+            }""")
+            result = page.evaluate("async () => (await gatedReads).map(item => item.reason?.name)")
+            self.assertEqual(result, ["GmsServiceUnavailable"] * 4)
+            page.wait_for_function("GmsService.available()")
+            self.assertEqual(page.evaluate("suspectTransitions"), ["suspect", "probing", "online"])
+            self.assertEqual(len(probes), 1)
+            self.assertEqual(reads, [])
+            # The first failing background read closes admission before the
+            # next queued request can reach the transport.
+            page.evaluate("""async () => {
+                await Promise.allSettled(Array.from({length:4}, () =>
+                    GmsApi.requestRaw('/api/suspect-fixture', {background:true})));
+            }""")
+            self.assertEqual(len(reads), 1)
+            page.wait_for_function("GmsService.available()")
+        finally:
+            page.close()
+
+    def test_real_controller_restart_preserves_document_and_pauses_business_requests(self):
+        page = self.new_page()
+        cls = type(self)
+        stopped = False
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("GmsService.available() && state.websocket?.readyState === WebSocket.OPEN")
+            page.evaluate("""() => {
+                window.restartMarker = 'same-document';
+                window.restartTransitions = [];
+                GmsService.subscribe(phase => restartTransitions.push(phase), GmsDocumentAbort.signal);
+            }""")
+            requests = []
+            page.on("request", lambda req: requests.append(req.url.split("?", 1)[0])
+                    if "/api/" in req.url else None)
+            # Stop only the isolated harness process, never a deployment or
+            # a user's running Controller. Keep data directory and cookie.
+            stopped = True
+            cls.stop_server(abrupt=True)
+            page.wait_for_function("!GmsService.available()", timeout=15000)
+            requests.clear()
+            page.wait_for_timeout(2500)
+            self.assertTrue(any(url.endswith("/api/auth/status") for url in requests), requests)
+            self.assertFalse([url for url in requests if url.endswith(
+                ("/api/test/status", "/api/users/current"))], requests)
+            cls.start_server()
+            stopped = False
+            page.wait_for_function("GmsService.available() && state.websocket?.readyState === WebSocket.OPEN",
+                                   timeout=30000)
+            self.assertEqual(page.evaluate("window.restartMarker"), "same-document")
+            self.assertIn("unavailable", page.evaluate("restartTransitions"))
+            self.assertEqual(page.evaluate("restartTransitions.filter(p => p === 'online').length"), 1)
+        finally:
+            if stopped:
+                cls.start_server()
+            page.close()
+
     def test_internal_toolbar_and_lazy_panes_in_all_four_layouts(self):
         page = self.new_page()
         try:

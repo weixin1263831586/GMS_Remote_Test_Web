@@ -865,7 +865,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("m.credential_required", main_text)
         self.assertIn("showDevicePasswordModal(m.device_host,'terminal',", main_text)
         self.assertIn("recoverTerminalElevation(instance", main_text)
-        self.assertIn("refreshHostWorkspacePane(index)", main_text)
+        self.assertIn("refreshHostWorkspacePane(index, recovery)", main_text)
         self.assertIn("refreshTerminalWorkspacePane(index)", main_text)
         self.assertIn("ensureTerminalElevation(false, '打开主机桌面', '主机桌面')", main_text)
         self.assertIn("ensureTerminalElevation(true, '打开主机桌面', '主机桌面')", main_text)

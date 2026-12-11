@@ -645,7 +645,7 @@ async def create_novnc_access(
     try:
         worker_id = _novnc_worker_scope(str(payload.get("worker_id") or ""))
     except _NovncWorkerUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise ApiError('DEPENDENCY_UNAVAILABLE', str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session_token = str(request.cookies.get(AUTH_COOKIE_NAME) or "")

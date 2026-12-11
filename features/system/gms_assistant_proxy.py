@@ -116,7 +116,7 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
   <div id="assistant-boot-text">正在连接 GMS 助手…</div>
   <button id="assistant-boot-retry" type="button" hidden>重试</button>
 </div></div>
-<script src="/static/js/embedded-ui/resource-registry.js?v=10dc54b1e1be" defer></script>
+<script src="/static/js/embedded-ui/resource-registry.js?v=bb347d842a02" defer></script>
 <script src="/static/js/embedded-workspace.js?v=74cff9988bec" defer></script>
 <script src="/static/js/pages/gms-assistant-boot.js?v=4a0fb6d16172" defer></script>
 </body>

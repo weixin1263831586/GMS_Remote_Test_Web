@@ -226,6 +226,7 @@
         const controller = new AbortController();
         let cancelTimer = null;
         let running = false;
+        let recoveryWake = false;
         const serviceAvailable = () => window.GmsService?.available() !== false;
         const clearTimer = () => { if (cancelTimer) { cancelTimer(); cancelTimer = null; } };
         const stop = () => controller.abort();
@@ -242,7 +243,12 @@
             running = true;
             try { await tick(stopSignal); }
             catch (error) { if (!stopSignal.aborted && error?.name !== 'AbortError' && !(error?.network && !serviceAvailable())) console.error('Polling failed:', error); }
-            finally { running = false; schedule(typeof interval === 'function' ? interval() : interval); }
+            finally {
+                running = false;
+                const delay = recoveryWake ? 0 : (typeof interval === 'function' ? interval() : interval);
+                recoveryWake = false;
+                schedule(delay);
+            }
         }
         if (signal?.aborted || owner.disposed || docAbortSignal?.aborted) stop();
         stopSignal.addEventListener('abort', clearTimer, {once: true});
@@ -250,7 +256,10 @@
         owner.signal.addEventListener('abort', stop, {once: true, signal: stopSignal});
         signal?.addEventListener('abort', stop, {once: true, signal: stopSignal});
         owner.listen(document, 'visibilitychange', () => schedule(0), {signal: stopSignal});
-        window.GmsService?.subscribe(phase => { if (phase === 'online') schedule(0); else clearTimer(); }, stopSignal);
+        window.GmsService?.subscribe(phase => {
+            if (phase === 'online') { if (running) recoveryWake = true; else schedule(0); }
+            else { recoveryWake = false; clearTimer(); }
+        }, stopSignal);
         schedule(immediate ? 0 : (typeof interval === 'function' ? interval() : interval));
         return {stop, wake: () => schedule(0), signal: stopSignal};
     };

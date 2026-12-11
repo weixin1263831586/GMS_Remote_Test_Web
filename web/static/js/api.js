@@ -64,6 +64,7 @@ async function _apiCallOnce(url, method, data, opts) {
     try {
         const options = {
             method,
+            background: Boolean(opts.background),
             signal: opts.signal,
             headers: {}
         };

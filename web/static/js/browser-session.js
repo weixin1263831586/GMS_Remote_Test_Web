@@ -64,26 +64,41 @@
 
     function createServiceAvailability() {
         let phase = 'online';
+        let generation = 0;
         let attempt = 0;
         let cancelTimer = null;
         let authFlight = null;
+        let recoveryAuth = null;
+        let recoveryAuthUntil = 0;
+        let outageLogged = false;
+        let backgroundActive = false;
+        const backgroundQueue = new Set();
         const events = new EventTarget();
         const available = () => phase === 'online' && !lifetime.signal.aborted;
         function publish(next) {
             if (phase === next) return;
-            const wasOnline = phase === 'online';
             phase = next;
-            if (wasOnline && next === 'unavailable') console.info('[Service] 服务暂时不可用，等待自动恢复');
-            else if (next === 'online') console.info('[Service] 服务已恢复，正在恢复业务连接');
+            generation++;
+            if (next !== 'online') {
+                recoveryAuth = null;
+                for (const entry of backgroundQueue) entry.reject(unavailableError());
+            }
+            if (next === 'unavailable' && !outageLogged) {
+                outageLogged = true;
+                console.info('[Service] 服务暂时不可用，等待自动恢复');
+            } else if (next === 'online' && outageLogged) {
+                outageLogged = false;
+                console.info('[Service] 服务已恢复，正在恢复业务连接');
+            }
             events.dispatchEvent(new Event('change'));
         }
         function clearProbe() {
             cancelTimer?.();
             cancelTimer = null;
         }
-        function scheduleProbe() {
+        function scheduleProbe(immediate = false) {
             if (lifetime.signal.aborted || phase === 'online' || cancelTimer || phase === 'probing') return;
-            const delay = Math.min(1000 * 2 ** Math.min(attempt++, 6), 60000);
+            const delay = immediate ? 0 : Math.min(1000 * 2 ** Math.min(attempt++, 6), 60000);
             const callback = async () => {
                 cancelTimer = null;
                 if (lifetime.signal.aborted || phase === 'online') return;
@@ -93,8 +108,10 @@
                     // current generation rather than accepting a stale result.
                     if (authFlight) await authFlight.catch(() => {});
                     requireActiveDocument();
-                    await loadAuthStatus();
+                    const auth = await loadAuthStatus();
                     requireActiveDocument();
+                    recoveryAuth = Object.freeze({...auth});
+                    recoveryAuthUntil = performance.now() + 1000;
                     attempt = 0;
                     publish('online');
                 } catch (error) {
@@ -125,19 +142,20 @@
                     }, true);
                     if (!response.ok) throw responseError(response, null);
                     const result = await response.json();
-                    if (typeof result?.authenticated !== 'boolean' || typeof result?.elevated !== 'boolean') {
+                    if (typeof result?.authenticated !== 'boolean') {
                         throw new Error('服务认证状态响应无效');
                     }
                     requireActiveDocument();
-                    return result;
+                    return {...result, elevated: result.elevated === true};
                 })().finally(() => { authFlight = null; });
             }
             return authFlight;
         }
-        function authStatus(signal) {
+        function authStatus(signal, {reuseRecovery = false} = {}) {
             signal?.throwIfAborted();
             if (!available()) return Promise.reject(unavailableError());
-            const pending = loadAuthStatus();
+            const pending = reuseRecovery && recoveryAuth && performance.now() < recoveryAuthUntil
+                ? Promise.resolve(recoveryAuth) : loadAuthStatus();
             if (!signal) return pending;
             // A cancelled pane must not cancel other consumers of the same
             // identity check; each waiter nevertheless stops immediately.
@@ -148,18 +166,58 @@
                 pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
             });
         }
-        lifetime.signal.addEventListener('abort', clearProbe, {once: true});
+        // Only explicit background GET/HEAD reads share this admission lane.
+        // Release at response headers; never serialize uploads or user actions.
+        // Queued reads are rejected on outage, not replayed on recovery.
+        function drainBackground() {
+            if (backgroundActive || !available()) return;
+            const entry = backgroundQueue.values().next().value;
+            if (!entry) return;
+            backgroundActive = true;
+            entry.start(() => { backgroundActive = false; drainBackground(); });
+        }
+        function admitBackground(signal) {
+            signal?.throwIfAborted();
+            if (!available()) return Promise.reject(unavailableError());
+            return new Promise((resolve, reject) => {
+                const cleanup = () => {
+                    backgroundQueue.delete(entry);
+                    signal?.removeEventListener('abort', abort);
+                };
+                const entry = {
+                    start(release) { cleanup(); resolve(release); },
+                    reject(error) { cleanup(); reject(error); },
+                };
+                const abort = () => entry.reject(signal.reason);
+                backgroundQueue.add(entry);
+                signal?.addEventListener('abort', abort, {once: true});
+                if (signal?.aborted) abort();
+                drainBackground();
+            });
+        }
+        lifetime.signal.addEventListener('abort', () => {
+            clearProbe();
+            for (const entry of backgroundQueue) entry.reject(lifetime.signal.reason);
+        }, {once: true});
         return Object.freeze({
             available,
             state: () => phase,
+            generation: () => generation,
             authStatus,
+            admitBackground,
+            suspect() {
+                if (!available()) return;
+                attempt = 0;
+                publish('suspect');
+                scheduleProbe(true);
+            },
             subscribe(callback, signal) {
                 if (signal?.aborted || lifetime.signal.aborted) return;
                 const ownerSignal = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
                 events.addEventListener('change', () => callback(phase), {signal: ownerSignal});
             },
             transportFailed() {
-                if (lifetime.signal.aborted || phase !== 'online') return;
+                if (lifetime.signal.aborted || !['online', 'suspect'].includes(phase)) return;
                 attempt = 0;
                 publish('unavailable');
                 scheduleProbe();
@@ -171,7 +229,7 @@
         ? parent.GmsService : createServiceAvailability();
     window.GmsService = service;
 
-    function requestRaw(input, init = {}) {
+    async function requestRaw(input, init = {}) {
         return performRaw(input, init);
     }
 
@@ -186,15 +244,24 @@
         const callerSignal = init.signal ?? (input instanceof Request ? input.signal : null);
         const signal = callerSignal && callerSignal !== lifetime.signal
             ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal;
+        const {background, ...fetchInit} = init;
+        const method = String(init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        const release = !recoveryProbe && background && ['GET', 'HEAD'].includes(method)
+            ? await service.admitBackground(signal) : null;
+        const generation = service.generation();
         let response;
         try {
-            response = await nativeFetch(input, {...init, headers, signal});
+            requireActiveRequest(signal);
+            if (!recoveryProbe && !service.available()) throw unavailableError();
+            response = await nativeFetch(input, {...fetchInit, headers, signal});
         } catch (error) {
             if (error instanceof TypeError && !signal.aborted) {
                 error.network = true;
-                service.transportFailed();
+                if (generation === service.generation()) service.transportFailed();
             }
             throw error;
+        } finally {
+            release?.();
         }
         if (response.headers.get('X-GMS-Identity-Changed') === '1') reloadIdentity();
         requireActiveRequest(signal);
@@ -327,6 +394,7 @@
         const controller = new AbortController();
         let timer = null;
         let running = false;
+        let recoveryWake = false;
         const clearTimer = () => {
             clearTimeout(timer);
             timer = null;
@@ -349,7 +417,9 @@
                 if (!stopSignal.aborted && error?.name !== 'AbortError' && !(error?.network && !service.available())) console.error('Polling failed:', error);
             } finally {
                 running = false;
-                schedule(typeof interval === 'function' ? interval() : interval);
+                const delay = recoveryWake ? 0 : (typeof interval === 'function' ? interval() : interval);
+                recoveryWake = false;
+                schedule(delay);
             }
         }
         if (signal?.aborted || lifetime.signal.aborted) stop();
@@ -357,7 +427,10 @@
         lifetime.signal.addEventListener('abort', stop, {once: true, signal: stopSignal});
         signal?.addEventListener('abort', stop, {once: true, signal: stopSignal});
         document.addEventListener('visibilitychange', () => schedule(0), {signal: stopSignal});
-        service.subscribe(phase => { if (phase === 'online') schedule(0); else clearTimer(); }, stopSignal);
+        service.subscribe(phase => {
+            if (phase === 'online') { if (running) recoveryWake = true; else schedule(0); }
+            else { recoveryWake = false; clearTimer(); }
+        }, stopSignal);
         schedule(immediate ? 0 : (typeof interval === 'function' ? interval() : interval));
         return {stop, wake: () => schedule(0), signal: stopSignal};
     };

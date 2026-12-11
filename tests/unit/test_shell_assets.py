@@ -92,9 +92,14 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     )
     assert len(new_scripts) == len(old_scripts) - (end - start - 1)
     # 所有 URL 的 ?v= 均为 12 位内容摘要（手工日期标签已消灭）。
+    versioner = StaticAssetVersioner(ROOT / "web/static")
     for src in new_scripts:
-        version = src.split("?v=")[-1]
+        url, version = src.rsplit("?v=", 1)
         assert re.fullmatch(r"[0-9a-f]{12}|[0-9a-f]{64}", version), src
+        if url == f"/static/{RUNTIME_PATH}":
+            assert version == asset.digest
+        else:
+            assert version == versioner.digest(url), src
     assert [path.name for path, *_ in asset.sources] == [Path(src.split("?")[0]).name for src in old_scripts[start:end]]
     assert asset.digest == hashlib.sha256(asset.content).hexdigest()
     old_styles = ScriptSources(old_source).styles

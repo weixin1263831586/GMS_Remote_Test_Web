@@ -30,7 +30,7 @@ function scheduleHostPaneRecovery(entry, immediate = false) {
         entry.controller = controller;
         const signal = controller.signal;
         try {
-            const auth = await window.GmsService.authStatus(signal);
+            const auth = await window.GmsService.authStatus(signal, {reuseRecovery: true});
             if (signal.aborted) return;
             if (!auth.authenticated || !auth.elevated) {
                 entry.blocked(!auth.authenticated ? 401 : 403);
