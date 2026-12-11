@@ -75,6 +75,31 @@
     border-radius: 50%;
     background: currentColor;
 }
+.analysis-status-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    flex-wrap: nowrap;
+}
+.analysis-status-actions > button { flex: 0 0 auto; }
+.analysis-status-card [hidden] { display: none; }
+.analysis-status-text { overflow: hidden; }
+.analysis-status-phase { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analysis-status-time { flex: 0 0 auto; white-space: nowrap; }
+.analysis-status-detail {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+}
+.analysis-status-time { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.analysis-status-card[data-phase="processing"] .analysis-status-text { color: var(--success-color); }
+.analysis-status-card[data-phase="error"] .analysis-status-text { color: var(--danger-color); }
+.analysis-status-card:is([data-phase="processing"], [data-phase="error"]) .analysis-status-text:not(.analysis-status-activity),
+.analysis-status-card:is([data-phase="processing"], [data-phase="error"]) .analysis-status-actions > button:not(.report-analysis-cancel),
+.analysis-status-card[data-phase="completed"] .report-analysis-cancel { display: none; }
 .analysis-status-progress { margin-left: 46px; }
 .analysis-status-track {
     height: 3px;
@@ -87,6 +112,14 @@
     height: 100%;
     background: var(--primary-color);
     transition: width .3s ease;
+}
+.analysis-status-track--indeterminate .analysis-status-fill {
+    width: 28%;
+    animation: analysis-status-progress-sweep 1.5s ease-in-out infinite alternate;
+}
+@keyframes analysis-status-progress-sweep { from { transform: translateX(0); } to { transform: translateX(257%); } }
+@media (prefers-reduced-motion: reduce) {
+    .analysis-status-track--indeterminate .analysis-status-fill { animation: none; }
 }
 @media (max-width: 1100px) {
     .analysis-intake:not(:has(.upload-empty)) {
