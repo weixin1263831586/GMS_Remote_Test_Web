@@ -576,6 +576,10 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     cardWidth: box.width,
                     icon: relative('.analysis-status-main > .analysis-upload-symbol'),
                     name: relative('.analysis-status-name'),
+                    titleFont: getComputedStyle(card.querySelector('.analysis-status-name')).fontSize,
+                    titleLineHeight: getComputedStyle(card.querySelector('.analysis-status-name')).lineHeight,
+                    status: relative('.analysis-status-text:not([hidden])' + (prefix === 'report' ? (card.dataset.phase === 'completed' ? ':not(.analysis-status-activity)' : '.analysis-status-activity') : '')),
+                    buttons: [...card.querySelectorAll('.analysis-status-actions > button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(); return [r.top - box.top, r.height, r.right - box.right]; }),
                     track: relative('.analysis-status-track'),
                     actions: relative('.analysis-status-actions'),
                     overflow: document.documentElement.scrollWidth - innerWidth};
@@ -612,6 +616,15 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     for key in ("icon", "track"):
                         for x, y in zip(apk[key], report[key]):
                             self.assertAlmostEqual(x, y, delta=1, msg=(key, apk, report))
+                    for key in ("titleFont", "titleLineHeight"):
+                        self.assertEqual(apk[key], report[key], (key, apk, report))
+                    self.assertEqual(report["titleFont"], "14px", report)
+                    for key in ("name", "status"):
+                        for index in (0, 1, 3):
+                            self.assertAlmostEqual(apk[key][index], report[key][index], delta=1, msg=(key, apk, report))
+                    self.assertEqual(len(apk["buttons"]), len(report["buttons"]))
+                    for x, y in zip(apk["buttons"][-1], report["buttons"][-1]):
+                        self.assertAlmostEqual(x, y, delta=1, msg=(apk, report))
                     self.assertLessEqual(report["overflow"], 1, report)
                     page.evaluate("""() => {
                         setReportAnalysisActivityPhase(window.reportGeometryToken, '正在上传 60%', '实际传输', 60);
@@ -632,6 +645,12 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     for key in ("icon", "track"):
                         for x, y in zip(report[key], done[key]):
                             self.assertAlmostEqual(x, y, delta=1, msg=(key, report, done))
+                    self.assertEqual(report["titleFont"], done["titleFont"], (report, done))
+                    for key in ("name", "status"):
+                        for index in (0, 1, 3):
+                            self.assertAlmostEqual(report[key][index], done[key][index], delta=1, msg=(key, report, done))
+                    for x, y in zip(report["buttons"][-1], done["buttons"][-1]):
+                        self.assertAlmostEqual(x, y, delta=1, msg=(report, done))
                     self.assertEqual(page.locator("#report-active-file .analysis-status-fill").evaluate(
                         "el => el.style.width"), "100%")
                     page.evaluate("resetReportAnalysis()")
