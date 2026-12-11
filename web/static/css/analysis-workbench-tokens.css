@@ -54,6 +54,7 @@
 .analysis-status-main > .analysis-upload-symbol { grid-column: 1; grid-row: 1 / 3; }
 .analysis-status-name {
     grid-column: 2;
+    line-height: 1.5;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -62,6 +63,7 @@
 }
 .analysis-status-text {
     grid-column: 2;
+    line-height: 1.5;
     min-width: 0;
     color: var(--success-color);
     display: flex;
@@ -88,7 +90,7 @@
 .analysis-status-phase { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .analysis-status-time { flex: 0 0 auto; white-space: nowrap; }
 .analysis-status-detail {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -100,7 +102,8 @@
 .analysis-status-card[data-phase="error"] .analysis-status-text { color: var(--danger-color); }
 .analysis-status-card:is([data-phase="processing"], [data-phase="error"]) .analysis-status-text:not(.analysis-status-activity),
 .analysis-status-card:is([data-phase="processing"], [data-phase="error"]) .analysis-status-actions > button[data-analysis-action="completed"],
-.analysis-status-card[data-phase="completed"] [data-analysis-action="pending"] { display: none; }
+.analysis-status-card[data-phase="completed"] [data-analysis-action="pending"],
+.analysis-status-card:not([data-phase="processing"]) [data-analysis-action="processing"] { display: none; }
 .analysis-status-progress { margin-left: 46px; }
 .analysis-status-track {
     height: 3px;
@@ -110,6 +113,7 @@
 }
 .analysis-status-fill {
     display: block;
+    width: 0%;
     height: 100%;
     background: var(--primary-color);
     transition: width .3s ease;
