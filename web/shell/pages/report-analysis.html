@@ -1,8 +1,9 @@
 <div class="container page-content page-ui-rework" id="page-report-analysis">
     {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📈</span> 报告分析{% include 'components/page-header-end.html' %}
 
-    <!-- Analysis workbench: same 84px compact intake and 29px controls as APK. -->
-    <div class="analysis-upload-frame report-workbench-upload analysis-intake">
+    <!-- Shared analysis intake: identical upload and task lanes to APK. -->
+    <div class="report-workbench-upload analysis-intake">
+        <div class="analysis-upload-frame">
         <input type="file" id="report-file-input" accept=".xml,.zip,.rar,.tar,.tar.gz,.txt,.log" multiple style="display:none">
         <input type="file" id="report-folder-input" webkitdirectory directory style="display:none">
         <div id="report-upload-zone" class="report-upload-zone analysis-upload-surface upload-empty" data-click="_actClickById" data-a0="report-file-input">
@@ -16,44 +17,41 @@
                     上传报告
                 </button>
             </div>
-            <!-- Persistent status for slow uploads / server-side parsing. Toasts
-                 are transient; this stays visible until the request settles. -->
-            <div id="report-analysis-activity" class="report-analysis-activity" role="status" aria-live="polite" aria-atomic="true" hidden>
-                <span class="report-analysis-spinner" aria-hidden="true"></span>
-                <div class="report-analysis-activity-copy">
-                    <div id="report-analysis-activity-title" class="report-analysis-activity-title">正在准备报告分析</div>
-                    <div id="report-analysis-activity-detail" class="report-analysis-activity-detail">请保持页面打开</div>
-                    <div id="report-analysis-activity-time" class="report-analysis-activity-time" aria-hidden="true">已等待 00:00</div>
-                </div>
-                <button type="button" class="btn-xs report-analysis-cancel" data-click="resetReportAnalysis" title="取消等待并清除当前分析（已提交服务器的处理可能继续）" data-busy-size="plain">取消等待</button>
-            </div>
             <div class="ui-upload-progress progress-bar analysis-upload-progress" id="report-upload-progress" aria-hidden="true">
                 <div class="progress-fill" id="report-progress-fill" style="width:0%"></div>
             </div>
         </div>
+        </div>
         <div id="report-active-file" class="report-active-file analysis-status-card" hidden>
             <div class="analysis-status-row">
-                <div class="report-active-copy analysis-status-main">
-                    <span class="report-active-icon analysis-upload-symbol" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="/static/icons/ui.svg#archive"></use></svg></span>
-                    <div id="report-active-name" class="report-active-name analysis-status-name" title=""></div>
-                    <div class="report-active-status analysis-status-text">解析完成</div>
+                <div class="analysis-status-main">
+                    <span class="analysis-upload-symbol" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="/static/icons/ui.svg#archive"></use></svg></span>
+                    <div id="report-active-name" class="analysis-status-name report-active-name" title=""></div>
+                    <div class="analysis-status-text report-active-status">解析完成</div>
+                    <div id="report-analysis-activity" class="analysis-status-text analysis-status-activity" role="status" aria-live="polite" aria-atomic="true" hidden>
+                        <span id="report-analysis-activity-title" class="analysis-status-phase">正在准备报告分析</span>
+                        <span id="report-analysis-activity-detail" class="analysis-status-detail">请保持页面打开</span>
+                        <span id="report-analysis-activity-time" class="analysis-status-time" aria-hidden="true">已等待 00:00</span>
+                    </div>
+                </div>
+                <div class="analysis-status-actions ui-action-group report-overview-actions ui-toolbar-actions" role="group" aria-label="报告操作">
+                    <button type="button" class="btn-xs report-analysis-cancel" data-click="resetReportAnalysis" title="停止等待；已经提交服务器的处理可能继续" data-busy-size="plain" hidden>取消等待</button>
+                    <button class="btn-xs ui-icon-button ui-workspace-control" type="button" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg></button>
+                    <button class="btn-xs ui-workspace-control" type="button" data-click="resetReportAnalysis" aria-label="关闭" title="清除当前报告">关闭</button>
                 </div>
             </div>
             <div class="analysis-status-progress">
-                <div class="report-active-progress analysis-status-track" aria-hidden="true"><span class="analysis-status-fill" style="width:100%"></span></div>
+                <div class="analysis-status-track" aria-hidden="true"><span class="analysis-status-fill" style="width:100%"></span></div>
             </div>
         </div>
     </div>
 
-    <div id="report-analysis-result" class="report-workbench-result" style="display:none">
+    <div id="report-analysis-result" class="report-workbench-result ui-workspace-stack ui-workspace-content" style="display:none">
         <section class="report-overview ui-workspace-toolbar-panel ui-workspace-panel">
             <!-- One compact row: stats, report metadata and icon-only actions. -->
             <div class="report-overview-line ui-workspace-toolbar ui-workspace-toolbar--filter">
                 <div id="report-summary" class="ui-detail-strip" role="region" aria-label="报告统计及元数据" tabindex="0"></div>
-                <div class="report-overview-actions ui-toolbar-actions" role="group" aria-label="报告操作">
-                    <button class="btn-xs ui-icon-button ui-workspace-control" type="button" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg></button>
-                    <button class="btn-xs ui-icon-button ui-workspace-control" type="button" data-click="resetReportAnalysis" aria-label="清除" title="清除当前报告"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#close"></use></svg></button>
-                </div>
+
             </div>
             <div id="report-details" class="report-details"></div>
         </section>
