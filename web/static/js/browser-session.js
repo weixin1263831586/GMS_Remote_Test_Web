@@ -71,13 +71,20 @@
         let recoveryAuth = null;
         let recoveryAuthUntil = 0;
         let outageLogged = false;
-        let backgroundActive = false;
+        let backgroundActive = 0;
+        const backgroundLimit = 3;
+        let softSuspect = false;
         const backgroundQueue = new Set();
         const events = new EventTarget();
         const available = () => phase === 'online' && !lifetime.signal.aborted;
+        // Socket failure is only a reachability hint. Pause background reads,
+        // but do not reject explicit HTTP actions before transport fails.
+        const canRequest = (background = false) => available() ||
+            (!background && softSuspect && !lifetime.signal.aborted);
         function publish(next) {
             if (phase === next) return;
             phase = next;
+            if (next === 'online' || next === 'unavailable') softSuspect = false;
             generation++;
             if (next !== 'online') {
                 recoveryAuth = null;
@@ -170,11 +177,18 @@
         // Release at response headers; never serialize uploads or user actions.
         // Queued reads are rejected on outage, not replayed on recovery.
         function drainBackground() {
-            if (backgroundActive || !available()) return;
-            const entry = backgroundQueue.values().next().value;
-            if (!entry) return;
-            backgroundActive = true;
-            entry.start(() => { backgroundActive = false; drainBackground(); });
+            while (backgroundActive < backgroundLimit && available()) {
+                const entry = backgroundQueue.values().next().value;
+                if (!entry) return;
+                backgroundActive++;
+                let released = false;
+                entry.start(() => {
+                    if (released) return;
+                    released = true;
+                    backgroundActive--;
+                    drainBackground();
+                });
+            }
         }
         function admitBackground(signal) {
             signal?.throwIfAborted();
@@ -201,6 +215,7 @@
         }, {once: true});
         return Object.freeze({
             available,
+            canRequest,
             state: () => phase,
             generation: () => generation,
             authStatus,
@@ -208,6 +223,7 @@
             suspect() {
                 if (!available()) return;
                 attempt = 0;
+                softSuspect = true;
                 publish('suspect');
                 scheduleProbe(true);
             },
@@ -217,7 +233,13 @@
                 events.addEventListener('change', () => callback(phase), {signal: ownerSignal});
             },
             transportFailed() {
-                if (lifetime.signal.aborted || !['online', 'suspect'].includes(phase)) return;
+                if (lifetime.signal.aborted) return;
+                if (phase === 'probing') {
+                    // The single in-flight probe will settle the outage.
+                    softSuspect = false;
+                    return;
+                }
+                if (!['online', 'suspect'].includes(phase)) return;
                 attempt = 0;
                 publish('unavailable');
                 scheduleProbe();
@@ -237,7 +259,7 @@
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         if (!sameOriginApi(url)) return nativeFetch(input, init);
         requireActiveDocument();
-        if (!recoveryProbe && !service.available()) throw unavailableError();
+        if (!recoveryProbe && !service.canRequest(Boolean(init.background))) throw unavailableError();
 
         const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
         headers.set('X-GMS-Expected-Actor', encodedActor);
@@ -252,12 +274,12 @@
         let response;
         try {
             requireActiveRequest(signal);
-            if (!recoveryProbe && !service.available()) throw unavailableError();
+            if (!recoveryProbe && !service.canRequest(Boolean(background))) throw unavailableError();
             response = await nativeFetch(input, {...fetchInit, headers, signal});
         } catch (error) {
             if (error instanceof TypeError && !signal.aborted) {
                 error.network = true;
-                if (generation === service.generation()) service.transportFailed();
+                if (generation === service.generation() || (service.canRequest() && !service.available())) service.transportFailed();
             }
             throw error;
         } finally {
@@ -517,7 +539,7 @@
             try {
                 requireActiveRequest(signal);
                 const local = sameOriginApi(new URL(url, location.href));
-                if (local && !service.available()) throw unavailableError();
+                if (local && !service.canRequest()) throw unavailableError();
                 const generation = service.generation();
                 trackApiXhr(xhr, method, url);
                 for (const [name, value] of Object.entries(headers || {})) {
@@ -544,7 +566,7 @@
                     resolve(xhr);
                 });
                 xhr.addEventListener('error', () => {
-                    if (local && !lifetime.signal.aborted && !signal?.aborted && generation === service.generation()) service.transportFailed();
+                    if (local && !lifetime.signal.aborted && !signal?.aborted && (generation === service.generation() || (service.canRequest() && !service.available()))) service.transportFailed();
                     fail(Object.assign(new Error('网络错误'), {network: true}));
                 });
                 xhr.addEventListener('abort', () => fail(new DOMException(
