@@ -3029,7 +3029,7 @@
             "type": "array"
           },
           "issue_id": {
-            "exclusiveMaximum": 9223372036854775808,
+            "exclusiveMaximum": 9223372036854776000,
             "exclusiveMinimum": 0,
             "title": "Issue Id",
             "type": "integer"
@@ -5137,11 +5137,45 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 400,
-              "maximum": 4000,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 262144,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unit",
+            "required": false,
+            "schema": {
+              "default": "lines",
+              "maxLength": 16,
+              "title": "Unit",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Sha256"
             }
           }
         ],
@@ -18669,6 +18703,35 @@
               "title": "Revision",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "byte_offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Byte Offset"
+            }
+          },
+          {
+            "in": "query",
+            "name": "byte_limit",
+            "required": false,
+            "schema": {
+              "default": 65536,
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Byte Limit",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -20411,7 +20474,7 @@
     },
     "/api/redmine-agent/artifacts/{artifact_id}/download": {
       "get": {
-        "description": "下载 artifact 原件，支持按字节范围续传（HTTP Range / If-Range）。\n\nscope、owner 归属与文件定位都在解析 Range 之前完成：越权请求先失败，\n不会借 206/416 暴露文件大小或存在性。Range 解析、206 分段、跨段\nmultipart 与 416 ``Content-Range: bytes */<size>`` 全部由 Starlette\n``FileResponse`` 实现，本路由只负责响应头。\n\n``ETag`` 复用已记录的 SHA-256（强校验器，引号包裹的小写十六进制），\n续传因此绑定内容身份而非路径；``If-Range`` 不匹配时回落到整份响应。\n``X-Evidence-SHA256`` 保持回显已存校验和，未记录时为空串——没有\n校验和就只保留 ``FileResponse`` 的 stat 校验器，不额外声明内容哈希，\n避免让未核验的附件看起来已经校验过。已认证取证内容不进共享缓存。",
+        "description": "Download original evidence, with Range and If-Range for authorized callers.",
         "parameters": [
           {
             "in": "path",
@@ -20457,6 +20520,29 @@
             "schema": {
               "title": "Artifact Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],
