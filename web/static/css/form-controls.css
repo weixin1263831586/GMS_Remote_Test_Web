@@ -96,7 +96,7 @@ button:where(
 ):not(:where(
     [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
@@ -141,7 +141,7 @@ button:where(
 ):not(:where(
     [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
@@ -154,14 +154,14 @@ button:where(
 }
 button:is(.btn-primary,.primary),
 :where(.modal-content,.tech-dialog) button[type="submit"]:not(:where(.btn-danger,.danger,.warn)),
-:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.trend-start-btn,.ui-more-dropdown button,.ui-multi-select-trigger,select > button)) {
+:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.ui-more-dropdown button,.ui-multi-select-trigger,select > button)) {
     background: var(--primary-strong);
     border-color: var(--primary-color);
     color: var(--text-on-accent);
 }
 :is(button:is(.btn-primary,.primary),
 :where(.modal-content,.tech-dialog) button[type="submit"]:not(:where(.btn-danger,.danger,.warn)),
-:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.trend-start-btn,.ui-more-dropdown button,.ui-multi-select-trigger,select > button))):hover:not(:disabled) {
+:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.ui-more-dropdown button,.ui-multi-select-trigger,select > button))):hover:not(:disabled) {
     background: var(--ui-primary-hover-bg);
     border-color: var(--primary-light);
 }
@@ -183,7 +183,7 @@ button:where(
 ):not(:where(
     [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
@@ -206,7 +206,7 @@ button:where(
 ):not(:where(
     [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,

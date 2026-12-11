@@ -50,6 +50,22 @@ button.ui-icon-button,
 }
 button.ui-icon-button:hover:not(:disabled),
 .ui-icon-select.ui-icon-button:hover { background: var(--lighter-bg); border-color: var(--primary-light); }
+/* Low-emphasis header actions share the icon button geometry and focus owner. */
+button.ui-icon-button--quiet {
+    flex-shrink: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-secondary);
+}
+button.ui-icon-button--quiet:hover:not(:disabled) {
+    background: var(--ui-hover-bg);
+    border-color: transparent;
+    color: var(--text-primary);
+}
+button.ui-icon-button--quiet:active:not(:disabled) {
+    background: var(--lighter-bg);
+    color: var(--primary-light);
+}
 button.ui-icon-button:disabled { opacity: var(--ui-disabled-opacity); cursor: not-allowed; }
 button.ui-icon-button--dialog { height: var(--ui-control-height-dialog); min-height: var(--ui-control-height-dialog); width: var(--ui-control-height-dialog); min-width: var(--ui-control-height-dialog); }
 @media (max-width: 480px) {
@@ -58,6 +74,13 @@ button.ui-icon-button--dialog { height: var(--ui-control-height-dialog); min-hei
 button.ui-icon-button--dense,
 .ui-icon-select.ui-icon-button--dense,
 .ui-dashboard .header-toolbar button.ui-icon-button { height: var(--ui-control-height-dense); width: var(--ui-control-height-dense); min-width: var(--ui-control-height-dense); }
+@media (max-width: 560px) {
+    button.ui-icon-button--dense.ui-icon-button--quiet {
+        width: var(--ui-touch-target-height);
+        min-width: var(--ui-touch-target-height);
+        height: var(--ui-touch-target-height);
+    }
+}
 button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
 /* Native select with a compact icon trigger; retain platform keyboard/menu behavior. */
 .ui-icon-select { position: relative; flex: none; }
@@ -598,16 +621,6 @@ button.ui-compact-list-copy {
 .ui-dashboard .trend-title-row {
     justify-content: space-between;
 }
-.ui-dashboard .trend-start-btn {
-    flex-shrink: 0;
-    width: var(--ui-control-height-dense);
-    min-width: var(--ui-control-height-dense);
-    height: var(--ui-control-height-dense);
-    padding: 0;
-    background: var(--lighter-bg);
-    color: var(--text-secondary);
-}
-.ui-dashboard .trend-start-btn:hover { color: var(--text-primary); }
 .ui-dashboard .trend-body {
     flex: 0 0 auto;
     height: calc(var(--ui-trend-row-height) * var(--ui-trend-visible-rows));
@@ -654,13 +667,6 @@ button.ui-compact-list-copy {
     width: 28px;
     text-align: right;
     color: var(--text-secondary);
-}
-@media (max-width: 560px) {
-    .ui-dashboard .trend-start-btn {
-        width: var(--ui-touch-target-height);
-        min-width: var(--ui-touch-target-height);
-        height: var(--ui-touch-target-height);
-    }
 }
 
 .ui-dashboard .dept-table-wrap {

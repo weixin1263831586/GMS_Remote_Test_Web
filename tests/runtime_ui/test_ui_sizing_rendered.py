@@ -1752,7 +1752,10 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                     page.set_viewport_size({"width": width, "height": height})
                     geometry = grid.evaluate("""grid => [...grid.querySelectorAll('.trend-panel')].map(panel => {
                         const body = panel.querySelector('.trend-body');
-                        const button = panel.querySelector('.trend-start-btn');
+                        const button = panel.querySelector('button[data-click="setTrendStartDate"]');
+                        const buttonStyle = getComputedStyle(button);
+                        const icon = button.querySelector('svg.ui-icon');
+                        const iconStyle = getComputedStyle(icon);
                         body.scrollTop = 0;
                         const rect = body.getBoundingClientRect();
                         const rows = [...body.querySelectorAll('.bar-row')];
@@ -1769,6 +1772,17 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                             panelHeight: panel.getBoundingClientRect().height,
                             headingHeight: panel.querySelector('.trend-title-row').getBoundingClientRect().height,
                             sharedHeading: panel.querySelector('.trend-title-row').classList.contains('ui-panel-heading'),
+                            sharedButton: ['ui-icon-button', 'ui-icon-button--dense', 'ui-icon-button--quiet'].every(role => button.classList.contains(role)),
+                            buttonBorder: buttonStyle.borderTopColor,
+                            buttonBorderWidth: buttonStyle.borderTopWidth,
+                            buttonBackground: buttonStyle.backgroundColor,
+                            buttonRadius: buttonStyle.borderTopLeftRadius,
+                            buttonColor: buttonStyle.color,
+                            iconColor: iconStyle.color,
+                            iconWidth: icon.getBoundingClientRect().width,
+                            iconHeight: icon.getBoundingClientRect().height,
+                            iconHref: icon.querySelector('use').getAttribute('href'),
+                            accessibleName: button.getAttribute('aria-label'),
                             buttonWidth: button.getBoundingClientRect().width,
                             buttonHeight: button.getBoundingClientRect().height};
                     })""")
@@ -1789,12 +1803,33 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                                 self.assertEqual(item["headingHeight"], 36, item)
                             else:
                                 self.assertGreaterEqual(item["headingHeight"], size, item)
+                            self.assertTrue(item["sharedButton"], item)
+                            self.assertEqual(item["buttonBorder"], "rgba(0, 0, 0, 0)", item)
+                            self.assertEqual(item["buttonBorderWidth"], "1px", item)
+                            self.assertEqual(item["buttonBackground"], "rgba(0, 0, 0, 0)", item)
+                            self.assertEqual(item["buttonRadius"], "6px", item)
+                            self.assertEqual(item["iconColor"], item["buttonColor"], item)
+                            self.assertEqual(item["iconWidth"], 16, item)
+                            self.assertEqual(item["iconHeight"], 16, item)
+                            self.assertEqual(item["iconHref"], "/static/icons/ui.svg#settings", item)
+                            self.assertTrue(item["accessibleName"], item)
                             self.assertEqual(item["buttonWidth"], size)
                             self.assertEqual(item["buttonHeight"], size)
                             self.assertAlmostEqual(item["panelHeight"], geometry[0]["panelHeight"], delta=0.5)
+                page.set_viewport_size({"width": 1792, "height": 856})
+                button = grid.locator('button[data-click="setTrendStartDate"]').first
+                button.hover()
+                self.assertNotEqual(button.evaluate("el => getComputedStyle(el).backgroundColor"), "rgba(0, 0, 0, 0)")
+                self.assertEqual(button.evaluate("el => getComputedStyle(el).borderTopColor"), "rgba(0, 0, 0, 0)")
+                page.keyboard.press("Tab")
+                button.focus()
+                self.assertTrue(button.evaluate("el => el.matches(':focus-visible')"))
+                self.assertEqual(button.evaluate("el => getComputedStyle(el).outlineOffset"), "-2px")
+                self.assertEqual(button.evaluate("el => getComputedStyle(el).outlineWidth"), "2px")
+                button.evaluate("el => el.blur()")
+                page.mouse.move(0, 0)
                 target = os.getenv("GMS_UI_PREVIEW_DIR")
                 if target:
-                    page.set_viewport_size({"width": 1792, "height": 856})
                     out = Path(target)
                     out.mkdir(parents=True, exist_ok=True)
                     grid.screenshot(path=str(out / f"dashboard-trends-{module}-{tab}.png"))

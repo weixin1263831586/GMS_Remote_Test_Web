@@ -530,10 +530,18 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIn(".ui-dashboard .select-with-add", shared)
         self.assertIn(".ui-dashboard .select-add-btn", shared)
         self.assertIn(".ui-dashboard .trend-panel {", foundation)
+        self.assertNotIn("trend-start-btn", shared)
+        self.assertNotIn("trend-start-btn", foundation)
+        self.assertIn("button.ui-icon-button--quiet {", foundation)
+        for path in ("features/gerrit/ui/render.js", "features/redmine/ui/statistics.js"):
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertNotIn("trend-start-btn", source)
+            self.assertIn('class="ui-icon-button ui-icon-button--dense ui-icon-button--quiet"', source)
+            self.assertIn('/static/icons/ui.svg#settings', source)
         for path in ("features/redmine/ui/page.css", "features/gerrit/ui/page.html"):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertNotRegex(source, r"(?m)^\s*\.select-(?:with-add|add-btn)\s*\{")
-            self.assertNotRegex(source, r"(?m)^\s*\.(?:trend-grid|trend-panel|trend-body|trend-start-btn|dept-table-wrap)\s*\{")
+            self.assertNotRegex(source, r"(?m)^\s*\.(?:trend-grid|trend-panel|trend-body|dept-table-wrap)\s*\{")
 
     def test_redundant_module_height_aliases_are_not_reintroduced(self):
         """Directly consume shared height roles instead of aliasing identical values."""
