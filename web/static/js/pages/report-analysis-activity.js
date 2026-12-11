@@ -30,12 +30,8 @@ function setReportAnalysisActivityPhase(token, title, detail, uploadedPercent = 
         description.title = detail;
     }
     const card = $('report-active-file');
-    const track = card?.querySelector('.analysis-status-track');
-    const fill = track?.querySelector('.analysis-status-fill');
-    const indeterminate = uploadedPercent === null && card?.dataset.phase !== 'error';
-    if (track) track.classList.toggle('analysis-status-track--indeterminate', indeterminate);
     // Transfer progress is real; parsing has no backend percentage.
-    if (fill) fill.style.width = indeterminate ? '' : uploadedPercent === null ? '0%' : Math.max(0, Math.min(100, Math.round(uploadedPercent))) + '%';
+    window.GmsUi.setAnalysisProgress(card, card?.dataset.phase === 'error' ? 0 : uploadedPercent);
 }
 
 function beginReportAnalysisActivity(title, detail, name = '测试报告') {
