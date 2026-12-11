@@ -911,6 +911,8 @@ async def cluster_novnc_http_proxy(
     try:
         worker_id = _novnc_worker_scope(worker_id, validate_remote=False)
         upstream = _cluster_novnc_upstream(worker_id)
+    except _NovncWorkerUnavailable as exc:
+        raise ApiError.dependency_unavailable(str(exc)) from exc
     except ValueError as exc:
         return error_response(str(exc), status_code=409)
     if _novnc_entry_path(path) and not _valid_novnc_access(request, user, worker_id):
