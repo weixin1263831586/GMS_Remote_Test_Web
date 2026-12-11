@@ -1,7 +1,6 @@
 /* APK-specific business semantics; geometry belongs to shared UI roles. */
 #page-apk-analysis #apk-analysis-result { position: relative; overflow: hidden; }
 #page-apk-analysis #apk-analysis-status { min-width: 0; }
-#page-apk-analysis .apk-status-actions { flex-wrap: nowrap; }
 #page-apk-analysis .apk-search-result-item { cursor: pointer; }
 #page-apk-analysis .apk-search-result-path { color: var(--text-secondary); overflow-wrap: anywhere; }
 #page-apk-analysis .apk-code-keyword { color: var(--info-color); }
@@ -10,5 +9,4 @@
 @media (max-width: 600px) {
     #page-apk-analysis .apk-task-history-controls { flex: 1 1 auto; }
     #page-apk-analysis #apk-task-history { flex: 1 1 auto; width: auto; }
-    #page-apk-analysis .apk-status-actions { flex-wrap: wrap; }
 }
