@@ -56,7 +56,7 @@
         let relative = '';
         for (const part of parts) {
             relative = relative ? relative + '/' + part : part;
-            entries.push({label: part, target: relative, title: [rootPath.replace(/\\/+$/, ''), relative].filter(Boolean).join('/')});
+            entries.push({label: part, target: relative, title: [rootPath.replace(/\/+$/, ''), relative].filter(Boolean).join('/')});
         }
         const items = entries.map((entry, index) => {
             const item = document.createElement('span');

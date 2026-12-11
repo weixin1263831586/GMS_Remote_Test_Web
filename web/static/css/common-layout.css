@@ -403,11 +403,6 @@
 .suite-browser-layout {
     overflow: hidden;
 }
-.suite-browser-header { justify-content: space-between; }
-.suite-browser-path {
-    color: var(--text-secondary);
-
-}
 .suite-file-list {
     flex: 1 1 auto;
     overflow-y: auto;
@@ -450,13 +445,6 @@
     white-space: nowrap;
 }
 .suite-suite-path { color: var(--text-secondary); }
-.suite-browser-breadcrumb {
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border-color);
-    color: var(--text-secondary);
-
-    word-break: break-all;
-}
 .suite-search-results {
     display: none;
     max-height: 160px;

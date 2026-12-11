@@ -596,9 +596,7 @@
     }
 
     .test-btn-frame,
-    .log-frame-header,
-    .suite-browser-header,
-    .suite-search-bar {
+    .log-frame-header {
         flex-wrap: wrap;
     }
 
@@ -609,11 +607,6 @@
     }
 
 
-    .suite-browser-header > div {
-        min-width: 0;
-        max-width: 100%;
-        flex-wrap: wrap;
-    }
 
     .users-stats.page-stat-row,
     .audit-stats.page-stat-row {

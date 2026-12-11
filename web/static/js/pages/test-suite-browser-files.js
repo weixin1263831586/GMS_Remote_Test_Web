@@ -7,7 +7,7 @@ function renderSuiteBreadcrumb(path) {
     runActions.replaceChildren();
     const suiteRoot = state.suiteBrowser.suiteRoot
         || getSuiteRootFromToolsPath(state.suiteBrowser.selectedSuitePath);
-    const fullPath = [String(suiteRoot || '').replace(/\\/+$/, ''), path || '']
+    const fullPath = [String(suiteRoot || '').replace(/\/+$/, ''), path || '']
         .filter(Boolean).join('/');
     window.GmsFileNavigation.renderBreadcrumb(breadcrumb, {
         parts, rootLabel: '根目录', rootPath: suiteRoot || '', fullPath,
