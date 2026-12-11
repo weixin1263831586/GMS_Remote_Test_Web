@@ -190,7 +190,7 @@ async function restoreApkTask(taskId, options = {}) {
     if ($('apk-file-name')) $('apk-file-name').textContent = task.filename || taskId;
     if ($('apk-analysis-state')) $('apk-analysis-state').textContent = '正在恢复任务状态…';
     if ($('apk-analysis-progress-container')) $('apk-analysis-progress-container').style.display = 'block';
-    if ($('apk-analysis-progress-bar')) $('apk-analysis-progress-bar').style.width = `${task.progress || 0}%`;
+    window.GmsUi.setAnalysisProgress($('apk-analysis-status'), task.progress ?? null);
     const select = $('apk-task-history');
     if (select) select.value = taskId;
 
@@ -290,7 +290,7 @@ async function startApkAnalysis() {
     }
     $('apk-analysis-state').textContent = '正在反编译 APK...';
     $('apk-analysis-progress-container').style.display = 'block';
-    $('apk-analysis-progress-bar').style.width = '5%';
+    window.GmsUi.setAnalysisProgress($('apk-analysis-status'), null);
 
     try {
         const data = await apiCall(`/api/apk/analyze/${window.apkCurrentTaskId}`, 'POST');
@@ -355,7 +355,7 @@ async function pollApkStatus(pollSignal) {
             }
             return;
         }
-        $('apk-analysis-progress-bar').style.width = status.progress + '%';
+        window.GmsUi.setAnalysisProgress($('apk-analysis-status'), status.status === 'completed' ? 100 : status.progress ?? null);
         $('apk-analysis-state').textContent =
             status.status === 'analyzing' ? `正在反编译... (${status.progress}%)` :
             status.status === 'completed'
@@ -998,7 +998,7 @@ function resetApkAnalysis() {
     $('apk-upload-progress').setAttribute('aria-hidden', 'true');
     $('apk-progress-fill').style.width = '0%';
     $('apk-analysis-progress-container').style.display = 'none';
-    $('apk-analysis-progress-bar').style.width = '0%';
+    window.GmsUi.setAnalysisProgress($('apk-analysis-status'), 0);
     const analyzeBtn = $('apk-btn-analyze');
     if (analyzeBtn) analyzeBtn.style.display = 'none';
     const history = $('apk-task-history');
