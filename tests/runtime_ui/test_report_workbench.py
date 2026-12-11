@@ -533,6 +533,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                 active[name] = measure(name, True)
 
             for geometry in empty.values():
+                self.assertEqual(geometry["height"], 250, geometry)
                 self.assertLessEqual(geometry["centerX"], 1, geometry)
                 self.assertLessEqual(geometry["centerY"], 1, geometry)
                 self.assertTrue(geometry["instructionsVisible"], geometry)
@@ -604,6 +605,8 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                 };
                 return {height: box.height, uploadHeight: upload.getBoundingClientRect().height,
                     cardWidth: box.width,
+                    uploadWidth: upload.getBoundingClientRect().width,
+                    columns: getComputedStyle(lane).gridTemplateColumns.split(' ').length,
                     icon: relative('.analysis-status-main > .analysis-upload-symbol'),
                     name: relative('.analysis-status-name'),
                     titleFont: getComputedStyle(card.querySelector('.analysis-status-name')).fontSize,
@@ -614,7 +617,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     actions: relative('.analysis-status-actions'),
                     overflow: document.documentElement.scrollWidth - innerWidth};
             }"""
-            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+            for width, height in ((1920, 1080), (1280, 720), (1024, 720), (390, 844)):
                 with self.subTest(viewport=(width, height)):
                     page.set_viewport_size({"width": width, "height": height})
                     page.evaluate("""() => {
@@ -641,6 +644,17 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     expect(page.locator("#report-active-file [data-click='sendReportAnalysisEmail']")).to_be_hidden()
                     expect(page.locator("#report-active-file .report-analysis-cancel")).to_be_visible()
                     report = page.evaluate(measure, "report")
+                    for geometry in (apk, report):
+                        if width > 850:
+                            self.assertEqual(geometry["columns"], 2, geometry)
+                            total = geometry["uploadWidth"] + geometry["cardWidth"]
+                            expected = 0.3 if width > 1100 else 0.4
+                            self.assertAlmostEqual(geometry["uploadWidth"], total * expected,
+                                                   delta=1, msg=geometry)
+                        else:
+                            self.assertEqual(geometry["columns"], 1, geometry)
+                            self.assertAlmostEqual(geometry["uploadWidth"], geometry["cardWidth"],
+                                                   delta=1, msg=geometry)
                     for key in ("height", "uploadHeight", "cardWidth"):
                         self.assertAlmostEqual(apk[key], report[key], delta=1, msg=(key, apk, report))
                     for key in ("icon", "track"):
@@ -686,5 +700,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     page.evaluate("resetReportAnalysis()")
                     expect(page.locator("#report-active-file")).to_be_hidden()
                     expect(page.locator("#report-upload-zone.upload-empty")).to_be_visible()
+                    self.assertAlmostEqual(page.locator("#report-upload-zone").bounding_box()["height"],
+                                           250, delta=1)
         finally:
             page.close()
