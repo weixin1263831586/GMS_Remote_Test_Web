@@ -5,7 +5,8 @@ function startStatusPolling() {
     const maxPollInterval = 30000;
     let pollRequested = false;
     let stopped = false;
-
+    const eventPageSize = 250;
+    let terminalObservedJob = '';
 
     const pollStatus = async documentSignal => {
         if (stopped || documentSignal.aborted) return;
@@ -22,7 +23,7 @@ function startStatusPolling() {
                 const jobCursor = state.clusterEventSequenceByJob[state.clusterJobId] ?? -1;
                 const [jobResponse, eventResponse] = await Promise.all([
                     apiCall(`/api/cluster/jobs/${jobId}`, 'GET', null, {background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true}),
-                    apiCall(`/api/cluster/jobs/${jobId}/events?after=${encodeURIComponent(String(jobCursor))}&limit=1000`, 'GET', null, {background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true})
+                    apiCall(`/api/cluster/jobs/${jobId}/events?after=${encodeURIComponent(String(jobCursor))}&limit=${eventPageSize}`, 'GET', null, {background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true})
                 ]);
                 // Stale-response guard: if the user switched jobs (or stopped
                 // polling) while these requests were in flight, drop them.
@@ -32,6 +33,7 @@ function startStatusPolling() {
                     return;
                 }
                 const job = jobResponse.job;
+                const terminalAlreadyObserved = terminalObservedJob === polledJobId;
                 // 轮询只更新 job/attempt 元数据，不覆盖用户手动选择的 worker。
                 // 否则正在运行的旧任务会反复把 worker_id 刷回它分配的主机，
                 // 导致用户切换主机后立刻被还原。
@@ -40,7 +42,8 @@ function startStatusPolling() {
                     attempt_id: job.current_attempt_id || ''
                 }, {source: 'test-poll'});
                 const currentSequence = jobCursor;
-                const events = (eventResponse.events || []).filter(
+                const receivedEvents = eventResponse.events || [];
+                const events = receivedEvents.filter(
                     event => Number(event.sequence) > currentSequence
                 );
                 const eventWorkerId = job.assigned_worker_id || workspaceWorkerId();
@@ -69,7 +72,17 @@ function startStatusPolling() {
                     state.testing = active;
                     updateTestToggleButton(active);
                 }
+                if (active) terminalObservedJob = '';
+                // Drain full pages before detaching the job. The first terminal
+                // observation also requires a subsequent event read: the parallel
+                // event response may have preceded the terminal state commit.
+                if (!active) terminalObservedJob = polledJobId;
+                if (receivedEvents.length >= eventPageSize || (!active && !terminalAlreadyObserved)) {
+                    pollRequested = true;
+                    return;
+                }
                 if (!active) {
+                    terminalObservedJob = '';
                     const level = job.status === 'completed' ? 'success' : 'error';
                     addWorkerLog(
                         eventWorkerId || job.assigned_worker_id || workspaceWorkerId(),
@@ -93,10 +106,13 @@ function startStatusPolling() {
                 pollInterval = active ? 1000 : 3000;
                 return;
             }
+            terminalObservedJob = '';
+            const workerAtPoll = workspaceWorkerId();
             const status = await apiCall('/api/test/status?logs=false', 'GET', null, {
                 background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true
             });
-            if (stopped || documentSignal.aborted) return;
+            if (stopped || documentSignal.aborted || state.clusterJobId || state.testStarting ||
+                state.testStopping || workerAtPoll !== workspaceWorkerId()) return;
 
             // Durable jobs survive a Controller restart and do not depend on
             // sessionStorage.  Recover the newest active job for the selected
@@ -144,6 +160,8 @@ function startStatusPolling() {
             // 测试导致切换到 B 主机后仍显示"测试中"。
             const currentWorkerActiveJobs = activeJobs.filter(j => j.worker_id === workspaceWorkerId());
             const currentWorkerRunning = currentWorkerActiveJobs.length > 0;
+            const stateChanged = (currentWorkerRunning !== state.testing) ||
+                (status.vpn_connected !== undefined && status.vpn_connected !== state.vpnConnected);
             if (currentWorkerRunning && !state.testing) {
                 state.testing = true;
                 updateTestToggleButton(true);
@@ -160,8 +178,6 @@ function startStatusPolling() {
             if (currentWorkerRunning) {
                 pollInterval = 2000;
             } else {
-                const stateChanged = (currentWorkerRunning !== state.testing) ||
-                                     (status.vpn_connected !== undefined && status.vpn_connected !== state.vpnConnected);
                 if (stateChanged) {
                     pollInterval = 2000;
                 } else {
