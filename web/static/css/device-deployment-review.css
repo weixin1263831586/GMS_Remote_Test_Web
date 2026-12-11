@@ -1,4 +1,4 @@
-@import url("/static/css/theme.css?v=dcba4205c7cc");
+@import url("/static/css/theme.css?v=f73ae7a7827f");
 body{margin:0;background:var(--page-background);color:var(--text-primary);}
 main{max-width:760px;margin:0 auto;padding:var(--ui-spacing-lg);background:var(--card-bg);border:1px solid var(--border-color);border-radius:var(--ui-radius-card)}
 h1{margin-top:0}

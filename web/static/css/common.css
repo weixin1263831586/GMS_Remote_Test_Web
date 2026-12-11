@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
-@import url("/static/css/theme.css?v=dcba4205c7cc");
-@import url("/static/css/apk-analysis.css?v=da0ef1bb64bd");
-@import url("/static/css/form-controls.css?v=55ec37b5dd8b");
+@import url("/static/css/theme.css?v=f73ae7a7827f");
+@import url("/static/css/apk-analysis.css?v=e3235b02bc6e");
+@import url("/static/css/form-controls.css?v=1e73d248737c");
 
 * {
     margin: 0;
@@ -9,7 +9,7 @@
     box-sizing: border-box;
 }
 
-:where(button, a[href], input, select, textarea, [tabindex]):focus-visible {
+:where(a[href], input, select, textarea, [tabindex]):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible {
     outline: 2px solid var(--primary-light);
     outline-offset: 2px;
 }
@@ -19,7 +19,7 @@
    交互元素：必须抑制它的焦点外圈——容器右缘紧贴侧栏，2px outline 会
    在侧栏/内容分界处形成一条全高「蓝线」（当前位置已有 sidebar-item
    .active 高亮指示，容器级外圈纯属视觉噪音）。容器内的真实交互元素
-   仍保留各自的 :focus-visible 外圈，键盘可达性不受影响。 */
+   仍保留公共焦点提示，键盘可达性不受影响。 */
 .page-content:focus,
 .page-content:focus-visible {
     outline: none;

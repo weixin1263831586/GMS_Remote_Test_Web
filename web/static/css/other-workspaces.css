@@ -208,9 +208,6 @@
     --audit-web: var(--info-color); --audit-cli: var(--primary-color); --audit-other: var(--text-muted);
     --audit-edge: color-mix(in srgb, var(--primary-color) 15%, var(--border-color));
 }
-#page-security-audit .audit-integrity-check:focus-visible {
-    outline:2px solid var(--primary-light); outline-offset:2px;
-}
 #page-security-audit .audit-stats.page-stat-row {
     display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
 }

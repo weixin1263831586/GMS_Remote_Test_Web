@@ -1,5 +1,5 @@
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--page-background);color:var(--text);}header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border);background:var(--panel)}h1{margin:0 0 3px}h2{margin:0}p{margin:0;color:var(--muted)}main{display:flex;flex-direction:column;gap:var(--ui-spacing-sm);height:100%;overflow:hidden}section{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:var(--ui-spacing-md)}.actions,.section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.section-head{margin-bottom:12px}.section-head h2+p{margin-top:3px;}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-spacing-sm)}.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:12px}.meta{display:block;margin-top:var(--ui-spacing-sm);color:var(--muted)}.capabilities{margin-top:9px;display:flex;gap:5px;flex-wrap:wrap}.cap{padding:2px 6px;border-radius:3px;background:var(--lighter-bg);color:var(--text-secondary);}.cap.ok{color:var(--green)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.table-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--ui-radius-card)}table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}.form-row{display:flex;gap:7px;flex-wrap:wrap}.hint{margin-top:8px;}.command-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px}.command-box code{flex:1;overflow:auto;white-space:nowrap;color:var(--text-primary)}pre{max-height:330px;overflow:auto;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px;padding:10px;white-space:pre-wrap}.deploy-progress{color:var(--yellow)}#toast{position:fixed;right:18px;bottom:18px;background:var(--lighter-bg);padding:9px 13px;border-radius:5px;display:none;z-index:10}#toast.show{display:block}@media(max-width:900px){.grid{grid-template-columns:1fr}}
-:where(button,a[href],input,select,textarea,[tabindex]):focus-visible{outline:2px solid var(--blue);outline-offset:2px}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+:where(a[href],input,select,textarea,[tabindex]):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible{outline:2px solid var(--blue);outline-offset:2px}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 .dash-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--ui-spacing-sm)}
 .dash-stat-card .num{white-space:nowrap}
 .dash-stat-card .label{color:var(--muted);white-space:nowrap;flex:none}
@@ -62,7 +62,7 @@
     --danger: var(--danger-color);
 }
 :where(button):not(:disabled) { transition: color .15s, background-color .15s, border-color .15s; }
-:where(button, select, input, textarea):focus-visible {
+:where(select, input, textarea):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible {
     outline: 2px solid var(--primary); outline-offset: 2px;
 }
 :where(section, .panel, .card, .stat-card, .table-wrap) {
@@ -170,7 +170,7 @@
 #tab-management #detail .section-head{margin:0 -12px 10px}
 #tab-management #detail .meta{display:flex;flex-wrap:wrap;gap:10px}
 #tab-management #detail pre{max-height:250px}
-.cluster-main button:focus-visible,.cluster-main input:focus-visible,.cluster-main select:focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
+.cluster-main input:not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible,.cluster-main select:focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 @media(max-width:1380px){#dashboard .dash-charts-row{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}}
 @media(max-width:1150px){#dashboard,#tab-dashboard{height:auto}#dashboard .dash-charts-row{grid-template-columns:1fr;flex:none}#dashboard .dash-panel{min-height:260px}#dashboard .dash-row-bottom>.dash-panel:first-child{min-height:330px}#dashboard .dash-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){#dashboard .dash-cards{grid-template-columns:repeat(2,minmax(0,1fr))}#cluster-toolbar{padding:0}#cluster-toolbar .compact-filter{width:115px}#tab-management .section-head-copy > p{display:none}}

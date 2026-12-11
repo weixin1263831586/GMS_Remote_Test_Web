@@ -81,7 +81,7 @@ def review_deployment(request: Request, request_id: str):
     # rendered as text by the browser, never interpolated into HTML.
     return browser_session_page(request, '''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>APK 部署审批</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=525ad435dd9e"><link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
+<title>APK 部署审批</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=09710afa8014"><link rel="stylesheet" href="/static/css/modal.css?v=bda946d00236">
 <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6"><link rel="stylesheet" href="/static/css/typography.css?v=5bb3fcb5292f">
 ''' + LOGIN_ASSETS + '''
 <script src="/static/js/pages/device-deployment-review.js?v=29ea7f8caefd" defer></script></head>
