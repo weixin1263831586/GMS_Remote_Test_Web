@@ -2,6 +2,7 @@
 
 import pytest
 
+from features.automation.execution_fence import issue_fence
 from features.automation.repository import AutomationStore
 from features.automation.tests.run_seed import seed_run
 from foundation.database import open_write_sqlite
@@ -124,7 +125,8 @@ def test_unfenced_status_write_cannot_finish_a_claimed_automation_run(tmp_path):
         store.create_run({
             "id": "run-1", "created_by": "owner-a", "actor_id": "actor-a", "status": "queued",
         })
-        assert store.claim_run("run-1", "worker-a")
+        assert store.claim_run("run-1", issue_fence)
+        worker_a = store.get_run("run-1")["lease_owner"]
         current, applied = store.update_run_if_status("run-1", "queued", status="failed")
         assert applied is False
         assert current["status"] == "queued"
@@ -135,25 +137,26 @@ def test_unfenced_status_write_cannot_finish_a_claimed_automation_run(tmp_path):
         )
         assert applied is False
         current, applied = store.update_run_if_status(
-            "run-1", "queued", expected_lease_owner="worker-a", status="waiting_device",
+            "run-1", "queued", expected_lease_owner=worker_a, status="waiting_device",
         )
         assert applied is True
         assert current["status"] == "waiting_device"
 
         seed_run(store, "run-1", lease_expires_at="2000-01-01T00:00:00Z")
-        assert store.claim_run("run-1", "worker-b")
+        assert store.claim_run("run-1", issue_fence)
         held = store.get_run("run-1")
-        assert held["lease_owner"] == "worker-b"
+        worker_b = held["lease_owner"]
+        assert worker_b != worker_a
         assert int(held["execution_generation"]) == 2
         _, applied = store.update_run_if_status("run-1", "waiting_device", status="failed")
         assert applied is False
         _, applied = store.update_run_if_status(
-            "run-1", "waiting_device", expected_lease_owner="worker-a", status="failed",
+            "run-1", "waiting_device", expected_lease_owner=worker_a, status="failed",
         )
         assert applied is False
         assert store.get_run("run-1")["status"] == "waiting_device"
         _, applied = store.update_run_if_status(
-            "run-1", "waiting_device", expected_lease_owner="worker-b", status="failed",
+            "run-1", "waiting_device", expected_lease_owner=worker_b, status="failed",
         )
         assert applied is True
         assert [record.status for record in registry.list_tasks(owner_id="owner-a", kind="automation_run")] == ["failed"]

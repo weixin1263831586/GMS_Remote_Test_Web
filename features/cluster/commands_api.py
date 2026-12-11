@@ -82,7 +82,7 @@ def synchronize_command(command: dict[str, Any]) -> None:
             reconcile_cluster_usbip_command,
         )
 
-        reconcile_cluster_usbip_command(command, service().repository)
+        reconcile_cluster_usbip_command(command, service().repository.refresh_worker_devices)
     if (
         command.get("command_type") == "refresh_suites"
         and command.get("status") == "completed"

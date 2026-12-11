@@ -1,5 +1,6 @@
 """设备工具类 - 提供设备解析、窗口计算、进程管理等通用工具函数。"""
 import logging
+import re
 import shlex
 from typing import Any
 
@@ -7,6 +8,16 @@ from foundation.security import sanitize_device_ids
 
 
 logger = logging.getLogger(__name__)
+
+
+# 投屏就绪行（scrcpy 建好视频纹理）与流中断行。远端 shell 只负责取进程状态
+# 与日志尾部，判定放在这里：日志按设备共享一个文件，进程崩溃后旧尝试的
+# 失败行会留在文件里，必须比较“最后一次就绪”与“最后一次失败”的先后。
+_SCREEN_TEXTURE_RE = re.compile(r"(?:initial |new )?texture: \d+x\d+", re.IGNORECASE)
+_SCREEN_STREAM_FAILURE_RE = re.compile(
+    r"device disconnected|server disconnected|segmentation fault|sigsegv|fatal signal",
+    re.IGNORECASE,
+)
 
 
 def _calculate_window_positions(
@@ -164,10 +175,20 @@ class DeviceUtils:
         else:
             xauthority = f"export XAUTHORITY=/home/{quoted_user}/.Xauthority"
 
+        # 行缓冲：日志按设备共享一个文件，就绪/崩溃的先后顺序就是判定依据
+        # （见 scrcpy_log_state）。重定向到文件时 stdout 默认改块缓冲，
+        # stderr 仍无缓冲，崩溃行会插到更早的 stdout 行前面，顺序即失真
+        # （实机 66df75a34ebde4a4：Segmentation fault 排在 Texture 之前，
+        # 实际是纹理建立之后才崩）。stdbuf 不可用时退回原样，判定仍然安全。
+        buffered = (
+            'BUF=""; if command -v stdbuf >/dev/null 2>&1; '
+            'then BUF="stdbuf -oL -eL"; fi; '
+        )
         return (
             "export DISPLAY=:0 && "
             f"{xauthority} && "
-            f"{adb_env}{launcher}{quoted_scrcpy} -s {quoted_device} "
+            f"{buffered}"
+            f"{adb_env}$BUF {launcher}{quoted_scrcpy} -s {quoted_device} "
             "--max-size 800 "
             f"{audio_option}"
             f"--window-title {quoted_title} "
@@ -179,8 +200,43 @@ class DeviceUtils:
         )
 
     @staticmethod
+    def scrcpy_log_state(log_text: str) -> str:
+        """Classify the newest launch attempt: ``ready`` / ``failed`` / ``starting``.
+
+        日志按设备共享一个文件，且每次启动用 ``>`` 截断，因此文件内容属于
+        当前这次尝试；但 stderr（无缓冲）与 stdout（块缓冲）会交错写入，
+        顺序只有在启动命令使用行缓冲（``stdbuf -oL -eL``）时才是时间顺序。
+        据此比较最后一次就绪行与最后一次失败行的先后：就绪行在后才算这次
+        会话已出画面；就绪之后又断开/崩溃就是 ``failed``；两者都没有就是
+        仍在启动（``starting``）。
+        """
+        last_ready = -1
+        last_failure = -1
+        for index, line in enumerate(log_text.splitlines()):
+            if _SCREEN_TEXTURE_RE.search(line):
+                last_ready = index
+            elif _SCREEN_STREAM_FAILURE_RE.search(line):
+                last_failure = index
+        if last_ready >= 0 and last_ready > last_failure:
+            return "ready"
+        if last_failure >= 0:
+            return "failed"
+        return "starting"
+
+    @staticmethod
+    def scrcpy_stream_ready(log_text: str) -> bool:
+        """True when the newest launch attempt reached a texture and is still up."""
+        return DeviceUtils.scrcpy_log_state(log_text) == "ready"
+
+    @staticmethod
     def check_scrcpy_healthy(ssh, device_id: str) -> tuple[bool, str | None]:
-        """Confirm the interactive scrcpy process has created its video texture."""
+        """Report scrcpy readiness; the second item is the PID or a state marker.
+
+        ``(False, None)`` 表示仍在启动（进程在、尚未出画面）；``(False,
+        "failed")`` 表示这次会话已经崩溃/断开（设备端编码器崩溃时主机进程
+        会随即退出，等到超时再报会把明确的崩溃说成「未就绪」）；
+        ``(False, "not-running")`` 表示查不到该设备的 scrcpy 进程。
+        """
         try:
             safe_device = _require_safe_device(device_id)
             log_path = DeviceUtils.scrcpy_log_path(device_id)
@@ -194,17 +250,25 @@ class DeviceUtils:
                 "done; "
                 'if [ -n "$pid" ] && '
                 'state=$(ps -p "$pid" -o state= 2>/dev/null | tr -d \' \'); then '
-                'case "$state" in R|S|D) '
-                f"recent=$(tail -c 2048 {shlex.quote(log_path)} 2>/dev/null); "
-                "if printf '%s\\n' \"$recent\" | grep -Eiq '(^| )(Initial |New )?texture: [0-9]+x[0-9]+' "
-                "&& ! printf '%s\\n' \"$recent\" | grep -Eiq 'Device disconnected|Server disconnected'; "
-                'then echo "$pid"; fi;; esac; fi'
+                'case "$state" in '
+                'R|S|D) printf \'%s\\n\' "$pid" ;; '
+                '*) printf \'%s\\n\' "" ;; '
+                'esac; '
+                'else printf \'%s\\n\' ""; fi; '
+                # 无论进程在不在都回日志尾部：进程刚崩掉时日志就是唯一证据。
+                f"tail -c 65536 {shlex.quote(log_path)} 2>/dev/null"
             )
             from foundation.ssh_executor import ssh_executor
 
             result = ssh_executor.run(ssh, cmd, timeout=15)
-            pid = result.stdout.strip()
-            return (bool(pid), pid or None)
+            pid, _, log_text = (result.stdout or "").partition("\n")
+            pid = pid.strip()
+            state = DeviceUtils.scrcpy_log_state(log_text)
+            if not pid:
+                return (False, "failed" if state == "failed" else "not-running")
+            if state == "ready":
+                return (True, pid)
+            return (False, "failed" if state == "failed" else None)
         except Exception as e:
             logger.error(f"Error checking scrcpy health for {device_id}: {e}")
             return (False, str(e))

@@ -176,7 +176,7 @@ async def _verify_worker_assignments(
         devices = result.get("devices")
         if isinstance(devices, list):
             try:
-                cluster.repository.refresh_worker_devices(worker_id, devices)
+                cluster_port.refresh_worker_devices(cluster, worker_id, devices)
             except Exception as exc:
                 logger.warning(
                     "[USB/IP Verify] refresh devices for %s failed: %s",

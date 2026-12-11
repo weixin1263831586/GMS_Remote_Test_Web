@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 from features.automation.artifacts import artifact_progress_callback
+from features.automation.execution_fence import issue_fence
 from features.automation.executors import AutomationExecutor
 from features.automation.models import (
     RUN_STATUS_ANALYSIS_FAILED,
@@ -73,21 +74,18 @@ class AutomationOrchestrator:
     def __init__(self, store: AutomationStore, executor: AutomationExecutor):
         self.store = store
         self.executor = executor
+        # Diagnostic label only: the execution authority is the fence token the
+        # shared registry issues for each attempt.
         self.claim_owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
-    def _new_claim_owner(self) -> str:
-        """A lease identifies one invocation, never the long-lived orchestrator."""
-        return f"{self.claim_owner}:{uuid.uuid4().hex}"
-
     def advance_next(self) -> dict[str, Any] | None:
-        claim_owner = self._new_claim_owner()
-        run = self.store.claim_next_active(claim_owner)
+        run = self.store.claim_next_active(issue_fence)
         if not run:
             return None
         try:
             return self._advance_with_heartbeat(run)
         finally:
-            self.store.release_claim(run["id"], claim_owner)
+            self.store.release_claim(run["id"], run["lease_owner"])
 
     def advance_run(self, run_id: str) -> dict[str, Any]:
         run = self.store.get_run(run_id)
@@ -96,26 +94,23 @@ class AutomationOrchestrator:
         if run["status"] in TERMINAL_STATUSES:
             return run
 
-        claim_owner = self._new_claim_owner()
-        if not self.store.claim_run(run_id, claim_owner):
+        if not self.store.claim_run(run_id, issue_fence):
             return self.store.get_run(run_id) or run
+        claimed = self.store.get_run(run_id) or run
         try:
-            current = self.store.get_run(run_id) or run
-            if current.get("lease_owner") != claim_owner:
-                return current
-            return self._advance_with_heartbeat(current)
+            return self._advance_with_heartbeat(claimed)
         finally:
-            self.store.release_claim(run_id, claim_owner)
+            self.store.release_claim(run_id, claimed.get("lease_owner") or "")
 
     def _advance_with_heartbeat(self, run: dict[str, Any]) -> dict[str, Any]:
         """Keep the run claim alive during long build, upload and analysis calls."""
         stopped = threading.Event()
-        claim_owner = run["lease_owner"]
+        fence_token = run["lease_owner"]
 
         def renew() -> None:
             while not stopped.wait(30):
                 try:
-                    if not self.store.renew_claim(run["id"], claim_owner):
+                    if not self.store.renew_claim(run["id"], fence_token):
                         return
                 except Exception:
                     logger.warning(
@@ -391,12 +386,13 @@ class AutomationOrchestrator:
             raise ValueError(f"automation run not found: {run_id}")
         if run["status"] in TERMINAL_STATUSES:
             return run
-        claim_owner = self._new_claim_owner()
-        if not self.store.claim_run(run_id, claim_owner):
+        if not self.store.claim_run(run_id, issue_fence):
             raise RuntimeError("automation run is being advanced; retry cancellation")
+        claimed = self.store.get_run(run_id) or run
+        fence_token = claimed.get("lease_owner") or ""
         try:
-            run = self.store.get_run(run_id) or run
-            if run["status"] in TERMINAL_STATUSES or run.get("lease_owner") != claim_owner:
+            run = claimed
+            if run["status"] in TERMINAL_STATUSES:
                 return run
             cancel_payload: dict[str, Any] = {}
             if cleanup:
@@ -432,20 +428,22 @@ class AutomationOrchestrator:
                 run, RUN_STATUS_CANCELLED, reason, cancel_payload, finished_at=utc_now_iso()
             )
         finally:
-            self.store.release_claim(run_id, claim_owner)
+            self.store.release_claim(run_id, fence_token)
 
     def release_completed_resources(self, run_id: str) -> dict[str, Any]:
 
         run = self.store.get_run(run_id)
         if not run or run["status"] != RUN_STATUS_COMPLETED:
             raise ValueError("仅已完成的 Run 可释放遗留预约")
-        claim_owner = self._new_claim_owner()
-        if not self.store.claim_run(run_id, claim_owner):
+        token = self.store.lease_terminal_run(run_id)
+        if not token:
             raise RuntimeError("Run 正在由其他进程处理，请稍后重试")
         try:
-            return cleanup_completed_run(self.store, self.executor, run, lease_owner=claim_owner)
+            return cleanup_completed_run(
+                self.store, self.executor, self.store.get_run(run_id) or run, lease_owner=token,
+            )
         finally:
-            self.store.release_claim(run_id, claim_owner)
+            self.store.release_claim(run_id, token)
 
     def _confirm_pending_stop(self, run: dict[str, Any]) -> dict[str, Any]:
         """Poll a requested remote stop without treating the request as the exit."""

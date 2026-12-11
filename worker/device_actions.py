@@ -309,6 +309,47 @@ def _probe_usb_only_devices(
     return discovered
 
 
+# 抑制窗口内的“上一次成功 ADB 枚举”快照。AOA 会话期间主机 adb daemon 被
+# 压制，枚举必然为空；若据此把整机清单当成 ADB 关闭（usb_only），Web 会把
+# 所有设备一起降级成「USB-HID / AOA（待验证）」并禁用选机——只有真正在
+# 回放的那台才该变状态。抑制窗口内沿用这份观测，回放目标由
+# ``active_replay_serials`` 显式排除（它确实已不在 ADB 上）。
+_LAST_ADB_PROBES: dict[str, dict[str, Any]] = {}
+_LAST_ADB_PROBES_LOCK = threading.Lock()
+
+
+def _remember_adb_probes(devices: list[dict[str, Any]]) -> None:
+    with _LAST_ADB_PROBES_LOCK:
+        _LAST_ADB_PROBES.clear()
+        for item in devices:
+            if item.get("transport") == "adb_proxy" or item.get("state") in {
+                "available", "offline", "unauthorized", "unresponsive",
+            }:
+                _LAST_ADB_PROBES[str(item["serial"])] = {
+                    "serial": item["serial"],
+                    "transport": item.get("transport") or "local_usb",
+                    "state": item.get("state") or "available",
+                    "properties": dict(item.get("properties") or {}),
+                }
+
+
+def _remembered_adb_probes() -> list[dict[str, Any]]:
+    with _LAST_ADB_PROBES_LOCK:
+        return [dict(item) for item in _LAST_ADB_PROBES.values()]
+
+
+def _replay_serials() -> set[str]:
+    """Serials held in accessory mode right now (cross-process)."""
+    try:
+        from .adb_suppression import active_replay_serials
+    except ImportError:  # pragma: no cover - defensive bundle boundary
+        return set()
+    try:
+        return active_replay_serials()
+    except (OSError, RuntimeError, ValueError):
+        return set()
+
+
 def probe_devices(
     include_details: bool = False,
     adb_server_socket: str | None = None,
@@ -328,7 +369,8 @@ def probe_devices(
     # AOA 会话独占主机 adb 守护进程（见 adb_suppression）：此窗口内跳过
     # adb 枚举，fastboot / usb_only 清单照常探测——否则 adb daemon 会与
     # accessory 模式下的 pyusb 抢设备（reset 风暴打死回放中的设备）。
-    if adb_suppressed and not adb_server_socket:
+    suppressed = adb_suppressed and not adb_server_socket
+    if suppressed:
         lines: list[str] = []
     else:
         lines = _run(
@@ -384,6 +426,26 @@ def probe_devices(
             "state": "available" if adb_state == "device" else adb_state,
             "properties": properties,
         })
+    # 正在 accessory 模式回放的 serial：它确实已不在 ADB 上，必须由下面的
+    # usb_only 探测按真实枚举上报，不得沿用旧 ADB 观测，也不得占位 known。
+    replay: set[str] = _replay_serials() if suppressed else set()
+    if suppressed:
+        # 抑制窗口沿用抑制前最后一次 ADB 观测：其余设备的 ADB 状态并没有
+        # 变化，把它们降级成 usb_only 只会让整机清单在 Web 上一起「待验证」
+        # 并禁用选机。
+        for remembered in _remembered_adb_probes():
+            serial = remembered["serial"]
+            if serial in replay:
+                continue
+            properties = dict(remembered.get("properties") or {})
+            properties.pop("aoa_context", None)
+            properties["adb_observation"] = "last_known"
+            devices.append({
+                "serial": serial,
+                "transport": remembered.get("transport") or "local_usb",
+                "state": remembered.get("state") or "available",
+                "properties": properties,
+            })
     # Fastboot-only devices must remain visible to the controller.
     known = {item["serial"] for item in devices}
     for line in _run(["fastboot", "devices"]).splitlines():
@@ -394,7 +456,11 @@ def probe_devices(
             known.add(serial)
     # USB 调试关闭的 Android 设备不会出现在 ``adb devices``，但必须继续
     # 出现在 Worker 心跳里，才能从 Web 选择它并发起无 ADB 的 AOA 回放。
-    devices.extend(_probe_usb_only_devices(known))
+    # ``known`` 已含抑制窗口沿用的观测，同 serial 不会被重复列成 usb_only；
+    # 回放目标反过来必须让出 known，否则它会从整份清单里消失。
+    devices.extend(_probe_usb_only_devices(known - replay))
+    if not suppressed:
+        _remember_adb_probes(devices)
     return devices
 
 

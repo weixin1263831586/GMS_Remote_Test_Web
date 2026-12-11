@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from features.automation.artifacts import artifact_download_progress, artifact_progress_callback
+from features.automation.execution_fence import issue_fence
 from features.automation.executor_contract import StubAutomationExecutor
 from features.automation.models import AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator
@@ -49,13 +50,13 @@ def test_download_stage_and_final_counters_survive_transition_and_list_projectio
 
 
 def test_callback_throttles_intermediate_writes_but_flushes_completion(download_run, monkeypatch):
-    store, orchestrator = download_run
-    store.claim_run("ats_download", orchestrator.claim_owner)
+    store, _orchestrator = download_run
+    store.claim_run("ats_download", issue_fence)
     clock = iter([0, 0.1, 2.1, 2.2])
     # Replace only this module’s clock; patching time.monotonic itself also
     # changes the shared SQLite deadline and every other clock in the process.
     monkeypatch.setattr("features.automation.artifacts.time", SimpleNamespace(monotonic=lambda: next(clock)))
-    report = artifact_progress_callback(store, "ats_download", orchestrator.claim_owner)
+    report = artifact_progress_callback(store, "ats_download", store.get_run("ats_download")["lease_owner"])
     report(counters(0))
     report(counters(10))
     assert artifact_download_progress(store.get_run("ats_download"))["downloaded_bytes"] == 0
@@ -75,9 +76,9 @@ def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(downl
         on_progress(counters(0))
         if lose_claim:
             claim = run["lease_owner"]
-            assert claim and claim != orchestrator.claim_owner
+            assert claim
             store.release_claim(run["id"], claim)
-            assert store.claim_run(run["id"], "other-scheduler")
+            assert store.claim_run(run["id"], issue_fence)
         else:
             store.update_run_if_status(
                 run["id"], "artifact_fetching", expected_lease_owner=run["lease_owner"],
@@ -95,7 +96,7 @@ def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(downl
 
 def test_progress_cas_rejects_a_stale_claim(download_run):
     store, _ = download_run
-    assert store.claim_run("ats_download", "new-scheduler")
+    assert store.claim_run("ats_download", issue_fence)
     _, applied = store.update_run_if_status(
         "ats_download", "artifact_fetching", expected_lease_owner="old-scheduler", result_json='{"stale":true}',
     )

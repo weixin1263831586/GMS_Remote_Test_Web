@@ -1812,3 +1812,42 @@ def test_shared_button_focus_ring_has_one_visual_owner():
     # A workspace tab uses the existing selected underline instead of a second frame.
     tabs = (CSS / "workspace-tabs.css").read_text(encoding="utf-8")
     assert re.search(r"\.workspace-tabs > \.workspace-tab:focus-visible\s*\{[^}]*outline:\s*none", tabs)
+
+
+def test_design_tokens_have_no_circular_reference():
+    """Token 只能沿基础值 → 语义 → 组件单向派生。
+
+    ``var()`` 循环会让两端都退化成 inherit/initial，浏览器里表现为尺寸或颜色
+    随机丢失而不是报错，因此用静态依赖图在提交前拦住。
+    """
+    import collections
+
+    declaration = re.compile(r"(--[a-zA-Z0-9_-]+)\s*:\s*([^;{}]+);")
+    reference = re.compile(r"var\(\s*(--[a-zA-Z0-9_-]+)")
+    graph: dict[str, set[str]] = collections.defaultdict(set)
+    declared_in: dict[str, str] = {}
+    for path in sorted(CSS.rglob("*.css")):
+        text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        for name, value in declaration.findall(text):
+            declared_in.setdefault(name, str(path.relative_to(ROOT)))
+            graph[name].update(reference.findall(value))
+
+    GREY, BLACK = 1, 2
+    state: dict[str, int] = collections.defaultdict(int)
+    cycles: list[str] = []
+
+    def walk(node: str, stack: list[str]) -> None:
+        state[node] = GREY
+        stack.append(node)
+        for target in sorted(graph.get(node, ())):
+            if state[target] == GREY:
+                cycles.append(" -> ".join([*stack[stack.index(target):], target]))
+            elif state[target] != BLACK:
+                walk(target, stack)
+        stack.pop()
+        state[node] = BLACK
+
+    for name in sorted(graph):
+        if state[name] != BLACK:
+            walk(name, [])
+    assert not cycles, f"circular design tokens: {cycles[:5]}"

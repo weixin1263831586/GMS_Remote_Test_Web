@@ -127,14 +127,17 @@ async function showDeviceScreen() {
                 });
             }
 
-            // Show results for each device
+            // Show results for each device. The backend reports per-device
+            // `started` + `error`; this page never receives `success`/`running`
+            // keys, so the reason must come from `error` (not from a ternary
+            // that silently collapsed every failure into "进程未运行").
             if (result.results && result.results.length > 0) {
                 result.results.forEach(r => {
-                    if (r.success) {
+                    if (r.started || r.already_running) {
                         addLogEntry(`  ✅ ${r.device}: 已启动`, 'success');
-                    } else {
-                        addLogEntry(`  ❌ ${r.device}: ${r.error || r.running ? '进程未运行' : '启动失败'}`, 'error');
+                        return;
                     }
+                    addLogEntry(`  ❌ ${r.device}: ${r.error || '启动失败（无就绪日志）'}`, 'error');
                 });
             }
 

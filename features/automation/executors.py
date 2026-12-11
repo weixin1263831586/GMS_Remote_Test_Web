@@ -446,7 +446,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             ) else {}
             requires_local_usb = flash_plan.get("mode") != "skip"
 
-            existing = cluster.repository.get_reservation_by_source(run["id"])
+            existing = cluster_port.reservation_by_source(cluster, run["id"])
             if existing:
                 inventory = {
                     item["id"]: item
@@ -471,12 +471,15 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                             "test-only runs"
                         ),
                     }
-                cluster.repository.renew_reservation(existing["id"])
+                cluster_port.renew_reservation(cluster, existing["id"])
                 return {
                     "success": True,
                     "worker_id": existing["worker_id"],
                     "reservation_id": existing["id"],
-                    "devices": self.snapshot_devices(cluster.repository, existing["worker_id"], existing["devices"], run),
+                    "devices": self.snapshot_devices(
+                        lambda worker_id: worker_devices(cluster, worker_id),
+                        existing["worker_id"], existing["devices"], run,
+                    ),
                     "recovered": True,
                 }
 
@@ -562,8 +565,10 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 normalized = candidates[:minimum]
 
             snapshots = self.snapshot_devices(
-                cluster.repository, worker_id, [{"id": device_id} for device_id in dict.fromkeys(normalized)], run)
-            reservation = cluster.repository.reserve_devices(
+                lambda owner_worker_id: worker_devices(cluster, owner_worker_id),
+                worker_id, [{"id": device_id} for device_id in dict.fromkeys(normalized)], run)
+            reservation = cluster_port.reserve_devices(
+                cluster,
                 worker_id,
                 normalized,
                 # ADR 0010: reservation owner is the creating ACCOUNT, not a
@@ -588,13 +593,13 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         if not reservation_id:
             return {"success": True, "released": False}
 
-        repository = cluster_port.get_cluster_service().repository
+        cluster = cluster_port.get_cluster_service()
         run_id = str(run.get("id") or "")
-        reservation = repository.get_reservation(reservation_id)
+        reservation = cluster_port.reservation_record(cluster, reservation_id)
         if not run_id or not reservation or reservation.get("source_id") != run_id:
             return {"success": False, "error": "无法确认设备预约属于当前 Run，已保留占用"}
         for command_id in {run.get("flash_command_id"), run.get("aoa_command_id")} - {None, ""}:
-            command = repository.get_command(command_id)
+            command = cluster_port.command_record(cluster, command_id)
             if not command or command.get("status") not in {"completed", "failed", "cancelled"}:
                 return {"success": False, "error": "关联设备命令尚未确认结束，已保留预约"}
             cmd_result = command.get("result") or {}
@@ -602,8 +607,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 return {"success": False, "error": "关联远端操作尚未确认退出，已保留设备锁与预约"}
         target_status = "released" if run.get("status") == "completed" else "cancelled"
         try:
-            released = repository.release_reservation(
-                reservation_id, target_status, expected_source_id=run_id
+            released = cluster_port.release_reservation(
+                cluster, reservation_id, target_status, expected_source_id=run_id
             )
         except ValueError as exc:
             return {"success": False, "error": str(exc)}
@@ -623,7 +628,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         try:
 
             cluster = cluster_port.get_cluster_service()
-            if not cluster.repository.renew_reservation(reservation_id):
+            if not cluster_port.renew_reservation(cluster, reservation_id):
                 return {"success": False, "error": "ATS device reservation expired before flash"}
         except Exception as exc:
             return {"success": False, "error": f"failed to renew device reservation: {exc}"}
@@ -634,10 +639,9 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         )
         command_id = str(run.get("flash_command_id") or "")
         recovered_stage_id = str(run.get("flash_stage_id") or "")
-        finder = getattr(cluster.repository, "find_correlated_command", None)
-        if not command_id and callable(finder):
-            existing = finder(
-                worker_id, "flash_firmware", "automation_run_id", str(run.get("id") or "")
+        if not command_id:
+            existing = cluster_port.correlated_command(
+                cluster, worker_id, "flash_firmware", "automation_run_id", str(run.get("id") or "")
             )
             if existing:
                 command_id = str(existing.get("id") or "")

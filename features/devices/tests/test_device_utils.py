@@ -60,7 +60,8 @@ class DeviceUtilsTests(unittest.TestCase):
 
         def fake_run(_ssh, cmd, timeout=0, **_kw):
             command_used["cmd"] = cmd
-            return CommandResult(stdout="1234\n", stderr="", code=0)
+            return CommandResult(
+                stdout="1234\nINFO: Texture: 448x800\n", stderr="", code=0)
 
         with unittest.mock.patch.object(ssh_executor, "run", side_effect=fake_run):
             healthy, pid = DeviceUtils.check_scrcpy_healthy(ssh, "ABC-123")
@@ -73,15 +74,46 @@ class DeviceUtilsTests(unittest.TestCase):
         self.assertIn('*" -s ABC-123 "*', command)
         self.assertIn('*" --no-control "*) continue', command)
         self.assertNotIn("pgrep -f", command)
-        self.assertIn("tail -c 2048 /tmp/scrcpy_ABC-123.log", command)
+        # 就绪/失败判定在 Python 侧（scrcpy_stream_ready）；shell 只取
+        # 进程状态与日志尾部，不再在 shell 里 grep 判定。
+        self.assertIn("tail -c 65536 /tmp/scrcpy_ABC-123.log", command)
         self.assertNotIn("[[", command)
         self.assertIn('case "$state" in R|S|D)', command)
-        self.assertIn("(Initial |New )?texture: [0-9]+x[0-9]+", command)
-        self.assertIn("Device disconnected|Server disconnected", command)
+        self.assertNotIn("grep -Eiq", command)
         self.assertEqual(
             subprocess.run(["dash", "-n", "-c", command], check=False).returncode,
             0,
         )
+
+    def test_scrcpy_stream_ready_prefers_newest_launch_outcome(self):
+        """共享日志里旧尝试的崩溃/断开不得否决新一次成功启动（66df 回归）。
+
+        实机日志：同一文件既有旧崩溃（Segmentation fault + Device
+        disconnected），也有新会话的 ``Texture: 448x800``——按“出现过失败
+        标记”判定会把正在正常投屏的会话误报成启动失败。
+        """
+        shared_log = "\n".join([
+            "/home/hcq/Software/scrcpy-linux-x86_64-v3.3.4/scrcpy-server: "
+            "1 file pushed, 0 skipped.",
+            "[server] INFO: Device: [unknown] Android GSI on ARM64 (Android 17)",
+            "WARN: Device disconnected",
+            "Segmentation fault ",
+            "scrcpy 3.3.4 <https://github.com/Genymobile/scrcpy>",
+            "INFO: ADB device found:",
+            "INFO: Renderer: opengl",
+            "INFO: Texture: 448x800",
+        ])
+        self.assertTrue(DeviceUtils.scrcpy_stream_ready(shared_log))
+        # 就绪之后才断开/崩溃：仍然判失败。
+        self.assertFalse(DeviceUtils.scrcpy_stream_ready(
+            "INFO: Texture: 448x800\nWARN: Device disconnected\n"))
+        self.assertFalse(DeviceUtils.scrcpy_stream_ready(
+            "INFO: Texture: 448x800\nSegmentation fault\n"))
+        # 只有失败标记、没有就绪行：从未就绪。
+        self.assertFalse(DeviceUtils.scrcpy_stream_ready(
+            "WARN: Device disconnected\nSegmentation fault\n"))
+        self.assertFalse(DeviceUtils.scrcpy_stream_ready(
+            "INFO: Renderer: opengl\n"))
 
     def test_scrcpy_video_probe_rejects_handshake_and_disconnected_texture(self):
         from foundation.command_result import CommandResult
@@ -115,8 +147,17 @@ class DeviceUtilsTests(unittest.TestCase):
                     self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, None))
                     log_path.write_text("INFO: Initial texture: 450x800\n")
                     self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (True, str(process.pid)))
+                    # 出画面后又断开：立即判失败（不等到轮询窗口结束），
+                    # 让上层马上带回日志原因。
                     log_path.write_text("INFO: Texture: 450x800\nWARN: Device disconnected\n")
-                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, None))
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, "failed"))
+                    # 进程消失：日志从未出画面就是 not-running，日志已崩溃就是 failed。
+                    process.terminate()
+                    process.wait(timeout=5)
+                    log_path.write_text("INFO: Renderer: opengl\n")
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, "not-running"))
+                    log_path.write_text("INFO: Texture: 450x800\nWARN: Device disconnected\n")
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, "failed"))
             finally:
                 process.terminate()
 

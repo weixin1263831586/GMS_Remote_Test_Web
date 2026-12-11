@@ -226,7 +226,10 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 "test_plan_json": '{"worker_id":"worker-246","jenkins":{"base_url":"http://jenkins"}}',
             }
             cluster = SimpleNamespace(
-                repository=SimpleNamespace(renew_reservation=lambda _reservation_id: True)
+                repository=SimpleNamespace(
+                    renew_reservation=lambda _reservation_id: True,
+                    find_correlated_command=lambda *a: None,
+                )
             )
             with patch("features.cluster.get_cluster_service", return_value=cluster), patch(
                 "foundation.config.config_manager.load_config",
@@ -460,7 +463,10 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 "test_plan_json": '{"worker_id":"worker-246","test_type":"CTS","test_module":"CtsAppSecurityHostTestCases","test_suite":"/tmp/android-cts/tools","flash":{"mode":"firmware"}}',
             }
             cluster = SimpleNamespace(
-                repository=SimpleNamespace(renew_reservation=lambda _reservation_id: True)
+                repository=SimpleNamespace(
+                    renew_reservation=lambda _reservation_id: True,
+                    find_correlated_command=lambda *a: None,
+                )
             )
             with patch("features.cluster.get_cluster_service", return_value=cluster), patch(
                 "foundation.config.config_manager.load_config",
@@ -626,7 +632,8 @@ class HttpAutomationExecutorTests(unittest.TestCase):
             }
             cluster = SimpleNamespace(
                 repository=SimpleNamespace(
-                    renew_reservation=lambda _reservation_id: True
+                    renew_reservation=lambda _reservation_id: True,
+                    find_correlated_command=lambda *a: None,
                 )
             )
             with patch(

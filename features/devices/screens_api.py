@@ -27,43 +27,78 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # Give the device time to deliver video and the host time to create the texture.
-_SCRCPY_START_POLL_ATTEMPTS = 8
+# 出画面耗时随设备浮动：Pixel Tablet ~2s，RK3588/GSI 需要更久（实测 >20s
+# 仍可能在建流）。窗口必须够宽，否则会把正在启动的会话误判为失败；真正的
+# 崩溃靠 scrcpy_log_state 的 failed 判定立即返回，不必等满窗口。
 _SCRCPY_START_POLL_INTERVAL = 0.5
+_SCRCPY_START_POLL_ATTEMPTS = 40
+
+# 设备端编码器崩溃（如 Codec2 空指针）在客户端日志里表现为段错误。
+_SCRCPY_CRASH_MARKERS = ("segmentation fault", "sigsegv", "fatal signal")
 
 
 async def _verify_scrcpy_started(ssh, device_id: str) -> tuple[bool, str]:
     """启动后确认投屏真正就绪，而不是只看进程存在。
 
-    仅凭 pgrep 会在 scrcpy 随后立即失败（设备离线/ADB 未授权/编码失败）
-    时误报成功；这里复用 check_scrcpy_healthy（进程状态 + 版本兼容的
-    就绪日志）短轮询，失败时带回日志尾部，让用户能看到真实原因。
+    仅凭 pgrep 会在 scrcpy 随后立即失败（设备端编码器崩溃/ADB 未授权/
+    编码参数被拒）时误报成功；这里复用 check_scrcpy_healthy 轮询到最多
+    ``_SCRCPY_START_POLL_ATTEMPTS × _SCRCPY_START_POLL_INTERVAL``，并区分
+    「仍在启动」与「已崩溃」：崩溃（日志给出断开/段错误，或进程已消失且
+    日志从未出画面）立即失败并带回原因，不让用户等满整个窗口。
     """
-    await asyncio.sleep(_SCRCPY_START_POLL_INTERVAL)
-    for _ in range(_SCRCPY_START_POLL_ATTEMPTS):
-        is_healthy, _pid_or_error = await asyncio.to_thread(
+    saw_process = False
+    for attempt in range(_SCRCPY_START_POLL_ATTEMPTS):
+        await asyncio.sleep(_SCRCPY_START_POLL_INTERVAL)
+        is_healthy, detail = await asyncio.to_thread(
             DeviceUtils.check_scrcpy_healthy, ssh, device_id,
         )
         if is_healthy:
             return True, ""
-        await asyncio.sleep(_SCRCPY_START_POLL_INTERVAL)
+        if detail and detail not in {"failed", "not-running"}:
+            # 执行层异常（SSH/命令失败）：继续等下去没有意义，直接带回原因。
+            return False, detail
+        if detail == "failed":
+            return False, await asyncio.to_thread(_scrcpy_log_tail, ssh, device_id)
+        if detail is None:
+            saw_process = True
+        elif saw_process:
+            # 刚才还在、现在进程没了且从未出画面：会话已失败。
+            return False, await asyncio.to_thread(_scrcpy_log_tail, ssh, device_id)
+        if attempt == _SCRCPY_START_POLL_ATTEMPTS - 1:
+            break
     return False, await asyncio.to_thread(_scrcpy_log_tail, ssh, device_id)
 
 
 def _scrcpy_log_tail(ssh, device_id: str) -> str:
-    """抓取 scrcpy 日志尾部作为失败原因（压成单行、截断）。"""
+    """抓取 scrcpy 日志尾部作为失败原因（取整行、压成单行、截断）。
+
+    按行取：``tail -c 400`` 会从词中间切入，日志变成
+    ``evice found: INFO: ...`` 这种残缺文本，反而掩盖真实原因。
+    """
     try:
         from foundation.ssh_executor import ssh_executor
 
         result = ssh_executor.run(
             ssh,
-            f"tail -c 400 {shlex.quote(DeviceUtils.scrcpy_log_path(device_id))}",
+            f"tail -n 10 {shlex.quote(DeviceUtils.scrcpy_log_path(device_id))}",
             timeout=10,
         )
         output = result.stdout or ""
-        if any(marker in output.lower() for marker in ("device disconnected", "server disconnected")):
+        lowered = output.lower()
+        tail = " ".join(output.split())[-300:]
+        # 视频流建立时崩溃也会带一行 Device disconnected，但设备是在线的：
+        # 此时提示"确认设备在线"会把排查引向错误方向，优先报告崩溃并保留证据。
+        # 实机形态（RK3562/RK3588 GSI）：设备端 Codec2 编码器在 CCodec::start
+        # 的 ION 分配器路径上空指针（logcat -b crash 可见 CodecLooper SIGSEGV），
+        # 主机 scrcpy 随之段错误退出——这是镜像问题，换设备或换镜像才能解。
+        if any(marker in lowered for marker in _SCRCPY_CRASH_MARKERS):
+            hint = ("scrcpy 建立视频流时段错误崩溃（常见为该镜像的设备端视频编码器崩溃，"
+                    "可用 `adb -s <序列号> logcat -d -b crash` 确认），"
+                    "请换一台设备或更换镜像后重试")
+            return f"{hint}：{tail}" if tail else hint
+        if any(marker in lowered for marker in ("device disconnected", "server disconnected")):
             return "设备连接在投屏画面就绪前断开，请确认设备在线后重试"
-        tail = " ".join(output.split())
-        return tail[:300]
+        return tail
     except Exception:
         return ""
 

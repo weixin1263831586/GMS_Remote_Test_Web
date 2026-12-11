@@ -91,7 +91,10 @@ def test_flash_stage_uses_local_ca_and_uploads_to_reserved_worker(tls_controller
     image.write_bytes(b"firmware-over-verified-TLS")
     monkeypatch.setattr(executors, "_validated_controller_artifact", lambda value: image)
     monkeypatch.setattr("features.cluster.get_cluster_service", lambda: SimpleNamespace(
-        repository=SimpleNamespace(renew_reservation=lambda reservation: reservation == "reservation-1"),
+        repository=SimpleNamespace(
+            renew_reservation=lambda reservation: reservation == "reservation-1",
+            find_correlated_command=lambda *a: None,
+        ),
     ))
     executor = executors.HttpAutomationExecutor()
     executor.session.trust_env = False

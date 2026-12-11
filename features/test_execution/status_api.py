@@ -89,14 +89,14 @@ async def stream_test_logs(request: Request):
             if stream_job is None:
                 yield "=== Test complete ===\n"
                 return
-            from foundation.cluster_port import get_cluster_service
+            from foundation.cluster_port import get_cluster_service, job_events, job_record
 
-            repository = get_cluster_service().repository
+            cluster = get_cluster_service()
             job_id = str(stream_job["id"])
             event_sequence = -1
             idle_ticks = 0
             while True:
-                current = await asyncio.to_thread(repository.get_job, job_id)
+                current = await asyncio.to_thread(job_record, cluster, job_id)
                 if current is None or str(current.get("owner_id") or "") != owner_id:
                     return
                 terminal = is_terminal("cluster_job", current.get("status", ""))
@@ -105,7 +105,7 @@ async def stream_test_logs(request: Request):
                 # marker. The cursor must advance even for empty messages.
                 while True:
                     events = await asyncio.to_thread(
-                        repository.list_events, job_id, after=event_sequence, limit=1000,
+                        job_events, cluster, job_id, after=event_sequence, limit=1000,
                     )
                     if not events:
                         break

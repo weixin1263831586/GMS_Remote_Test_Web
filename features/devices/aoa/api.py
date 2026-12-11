@@ -61,11 +61,13 @@ async def verify_reference(request: Request, body: dict):
 def issue_certificate(request: Request, body: dict):
     require_human_principal(request)
     try:
-        repository = cluster_port.get_cluster_service().repository
+        cluster = cluster_port.get_cluster_service()
     except RuntimeError as exc:
         raise ApiError.dependency_unavailable("类别认证回执服务不可用") from exc
-    certificate = certification_store().issue(principal_owner_id(request), body.get("label"),
-        body.get("command_ids"), repository)
+    certificate = certification_store().issue(
+        principal_owner_id(request), body.get("label"), body.get("command_ids"),
+        lambda command_id: cluster_port.command_record(cluster, command_id),
+    )
     return {"success": True, "certificate": certificate}
 
 

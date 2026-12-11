@@ -6,11 +6,13 @@ import json
 import logging
 import sqlite3
 import threading
+import uuid
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from features.automation.artifacts import artifact_download_progress
+from features.automation.execution_fence import fence_is_current
 from features.automation.models import (
     RUN_STATUS_COMPLETED,
     TERMINAL_STATUSES,
@@ -458,6 +460,7 @@ class AutomationStore:
             condition += " AND lease_owner = ? AND julianday(lease_expires_at) > julianday('now')"
             parameters.append(expected_lease_owner)
         refused_unfenced = False
+        refused_stale_fence = False
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
@@ -471,6 +474,15 @@ class AutomationStore:
             # has taken, or can still take, that lease.
             if str(current.get("lease_owner") or "") and expected_lease_owner is None:
                 refused_unfenced = True
+                applied = False
+            elif (
+                expected_lease_owner is not None
+                and target_status != expected_status
+                and not fence_is_current(current)
+            ):
+                # The registry already handed this run to another attempt; the
+                # row's own copy of the fence is not permission on its own.
+                refused_stale_fence = True
                 applied = False
             else:
                 cursor = conn.execute(
@@ -491,7 +503,7 @@ class AutomationStore:
                     )
                 if applied and target_status != expected_status:
                     self.stage_run_projection(conn, current)
-        if refused_unfenced:
+        if refused_unfenced or refused_stale_fence:
             return current, False
         flush_task_outbox(self.db_path)
         if applied and target_status in TERMINAL_STATUSES and target_status != expected_status:
@@ -532,99 +544,174 @@ class AutomationStore:
     def _lease_expiry(seconds: int) -> str:
         return utc_iso(utc_now() + timedelta(seconds=max(10, seconds)), timespec="microseconds")
 
-    def claim_next_active(self, owner: str, lease_seconds: int = 120) -> dict[str, Any] | None:
-        if not owner.strip():
-            raise ValueError("execution fence is required")
+    def _claim_candidates(
+        self, conn: sqlite3.Connection, *, run_id: str = '', now: str = '',
+    ) -> sqlite3.Row | None:
+        """Return one claimable run row, including its current lease columns."""
         terminal = sorted(TERMINAL_STATUSES)
         placeholders = ", ".join("?" for _ in terminal)
+        columns = ('id,lease_owner,lease_expires_at,trace_id,execution_generation,'
+                   'created_by,actor_id,recovery_count')
+        if run_id:
+            return conn.execute(
+                f"""SELECT {columns} FROM automation_runs
+                    WHERE id=? AND status NOT IN ({placeholders})
+                      AND (not_before='' OR not_before <= ?)""",
+                [run_id, *terminal, now],
+            ).fetchone()
+        return conn.execute(
+            f"""
+            SELECT {columns} FROM automation_runs
+            WHERE status NOT IN ({placeholders})
+              AND (not_before='' OR not_before <= ?)
+              AND (lease_owner='' OR (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?)))
+            ORDER BY updated_at ASC, created_at ASC, id ASC LIMIT 1
+            """,
+            [*terminal, now, now],
+        ).fetchone()
+
+    def claim_next_active(self, issue_fence, lease_seconds: int = 120) -> dict[str, Any] | None:
+        """Take the next run under a fence the shared registry issues.
+
+        ``issue_fence(run)`` returns the ``TaskExecution`` this attempt may
+        write under; the domain stores its generation and token but never
+        mints one itself.
+        """
         now = utc_now_iso()
-        expiry = self._lease_expiry(lease_seconds)
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                f"""
-                SELECT id,lease_owner,trace_id,execution_generation FROM automation_runs
-                WHERE status NOT IN ({placeholders})
-                  AND (not_before='' OR not_before <= ?)
-                  AND (lease_owner='' OR (lease_owner<>? AND (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?))))
-                ORDER BY updated_at ASC, created_at ASC, id ASC LIMIT 1
-                """,
-                [*terminal, now, owner, now],
-            ).fetchone()
+            row = self._claim_candidates(conn, now=now)
             if row is None:
                 return None
-            recovered = bool(row["lease_owner"] and row["lease_owner"] != owner)
+            run = self._row_to_dict(row) or {}
+        execution = issue_fence(run)
+        with sqlite_transaction(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            recovered = bool(row["lease_owner"])
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_owner=?,lease_expires_at=?,
-                          execution_generation=execution_generation+1,
+                          execution_generation=?,
                           recovery_count=recovery_count+?,
                           last_recovered_at=CASE WHEN ? THEN ? ELSE last_recovered_at END
-                   WHERE id=? AND (lease_owner='' OR (lease_owner<>? AND (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?))))""",
-                (owner, expiry, 1 if recovered else 0, 1 if recovered else 0,
-                 now, row["id"], owner, now),
+                   WHERE id=? AND status NOT IN ({terminal})
+                     AND (not_before='' OR not_before <= ?)
+                     AND (lease_owner='' OR lease_expires_at=''
+                          OR julianday(lease_expires_at)<=julianday(?))""".format(
+                    terminal=", ".join("?" for _ in TERMINAL_STATUSES),
+                ),
+                (execution.token, self._lease_expiry(lease_seconds), execution.generation,
+                 1 if recovered else 0, 1 if recovered else 0, now, row["id"],
+                 *sorted(TERMINAL_STATUSES), now, now),
             )
             if cursor.rowcount != 1:
+                # Another Controller took the run between selection and fencing.
+                # Its fence stays authoritative; this attempt writes nothing.
                 return None
             if recovered:
-                self._record_recovery(conn, row["id"], row, owner)
+                self._record_recovery(conn, row["id"], row, execution.token)
             return self._row_to_dict(conn.execute(
                 "SELECT * FROM automation_runs WHERE id=?", (row["id"],),
             ).fetchone())
 
-    def claim_run(self, run_id: str, owner: str, lease_seconds: int = 120) -> bool:
-        if not owner.strip():
-            raise ValueError("execution fence is required")
+    def claim_run(self, run_id: str, issue_fence, lease_seconds: int = 120) -> bool:
+        """Claim one named run under a registry-issued fence.
+
+        A live lease held by another attempt refuses the claim, so a second
+        caller cannot advance or cancel work that is still running. An expired
+        lease is recoverable: the new attempt gets a fresh fence and the old
+        token stops authorizing writes.
+        """
         now = utc_now_iso()
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            current = conn.execute(
-                "SELECT lease_owner,trace_id,execution_generation FROM automation_runs WHERE id=?", (run_id,)
-            ).fetchone()
-            recovered = bool(
-                current and current["lease_owner"] and current["lease_owner"] != owner
-            )
+            row = self._claim_candidates(conn, run_id=run_id, now=now)
+            if row is None:
+                return False
+            run = self._row_to_dict(row) or {}
+        if str(row["lease_owner"] or "") and not self._lease_expired(row["lease_expires_at"], now):
+            return False
+        execution = issue_fence(run)
+        with sqlite_transaction(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            recovered = bool(row["lease_owner"])
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_owner=?,lease_expires_at=?,
-                          execution_generation=execution_generation+1,
+                          execution_generation=?,
                           recovery_count=recovery_count+?,
                           last_recovered_at=CASE WHEN ? THEN ? ELSE last_recovered_at END
-                   WHERE id=? AND (lease_owner='' OR (lease_owner<>? AND (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?))))
-                     AND (not_before='' OR not_before <= ?)""",
-                (owner, self._lease_expiry(lease_seconds), 1 if recovered else 0,
-                 1 if recovered else 0, now, run_id, owner, now, now),
+                   WHERE id=? AND status NOT IN ({terminal})
+                     AND (not_before='' OR not_before <= ?)
+                     AND (lease_owner='' OR lease_expires_at=''
+                          OR julianday(lease_expires_at)<=julianday(?))""".format(
+                    terminal=", ".join("?" for _ in TERMINAL_STATUSES),
+                ),
+                (execution.token, self._lease_expiry(lease_seconds), execution.generation,
+                 1 if recovered else 0, 1 if recovered else 0, now, run_id,
+                 *sorted(TERMINAL_STATUSES), now, now),
             )
             if cursor.rowcount == 1 and recovered:
-                self._record_recovery(conn, run_id, current, owner)
+                self._record_recovery(conn, run_id, row, execution.token)
             return cursor.rowcount == 1
 
+    @staticmethod
+    def _lease_expired(lease_expires_at: str, now: str) -> bool:
+        """An empty expiry means the stored lease was never bounded."""
+        if not lease_expires_at:
+            return True
+        return lease_expires_at <= now
+
     def _record_recovery(self, conn: sqlite3.Connection, run_id: str, previous: sqlite3.Row,
-                         owner: str) -> None:
+                         token: str) -> None:
         """The recovery receipt must commit with the new execution generation."""
         self._insert_event(
             conn, run_id, "recovery", "warning",
             "Controller reclaimed an expired automation lease",
-            {"previous_owner": previous["lease_owner"], "new_owner": owner,
+            {"previous_fence": bool(previous["lease_owner"]), "new_fence": bool(token),
              "generation": previous["execution_generation"] + 1},
             trace_id=str(previous["trace_id"] or run_id), event_type="run.recovered",
-            operation_id=owner, from_status="", to_status="",
+            operation_id=token, from_status="", to_status="",
         )
 
-    def release_claim(self, run_id: str, owner: str) -> None:
+    def release_claim(self, run_id: str, token: str) -> None:
+        """Release the fence this attempt holds; a successor's fence is untouched."""
         with sqlite_transaction(self._connect()) as conn:
             conn.execute(
-                "UPDATE automation_runs SET lease_owner='',lease_expires_at='' WHERE id=? AND lease_owner=?",
-                (run_id, owner),
+                "UPDATE automation_runs SET lease_owner='',lease_expires_at='' "
+                "WHERE id=? AND lease_owner=?",
+                (run_id, token),
             )
 
-    def renew_claim(self, run_id: str, owner: str, lease_seconds: int = 120) -> bool:
+    def renew_claim(self, run_id: str, token: str, lease_seconds: int = 120) -> bool:
         with sqlite_transaction(self._connect()) as conn:
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_expires_at=?
                    WHERE id=? AND lease_owner=?
                      AND julianday(lease_expires_at) > julianday('now')""",
-                (self._lease_expiry(lease_seconds), run_id, owner),
+                (self._lease_expiry(lease_seconds), run_id, token),
             )
         return cursor.rowcount == 1
+
+    def lease_terminal_run(self, run_id: str, lease_seconds: int = 120) -> str:
+        """Take a short mutual-exclusion lease on a finished run's leftovers.
+
+        Releasing a completed run's device reservation is not a state
+        transition, so it needs no execution fence: a compare-and-swap on the
+        lease column is enough to keep two cleanups from running at once.
+        Returns the token to pass back, or ``''`` when another holder or an
+        unfinished run refuses the lease.
+        """
+        token = uuid.uuid4().hex
+        now = utc_now_iso()
+        with sqlite_transaction(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                """UPDATE automation_runs SET lease_owner=?, lease_expires_at=?
+                   WHERE id=? AND status=?
+                     AND (lease_owner='' OR lease_expires_at=''
+                          OR julianday(lease_expires_at)<=julianday(?))""",
+                (token, self._lease_expiry(lease_seconds), run_id, RUN_STATUS_COMPLETED, now),
+            )
+        return token if cursor.rowcount == 1 else ''
 
     def append_event(
         self,

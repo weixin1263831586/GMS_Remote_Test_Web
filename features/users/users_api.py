@@ -345,10 +345,11 @@ async def list_users(
     # 合并持久化 Worker 任务的所有者和设备租约。
     try:
         from foundation.cluster_port import get_cluster_service
+        from foundation.cluster_port import jobs as cluster_jobs
 
         cluster_service = get_cluster_service()
         jobs = (
-            cluster_service.repository.list_jobs(limit=500)
+            cluster_jobs(cluster_service, limit=500)
             if cluster_service is not None
             else []
         )

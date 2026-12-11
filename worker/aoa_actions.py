@@ -1326,7 +1326,7 @@ def run_aoa_sequence(
             logger.warning("adb suppression gate raised; suppression disabled", exc_info=True)
             suppress_now = False
     adb_session = (
-        _begin_adb_suppression() if suppress_now else None
+        _begin_adb_suppression(serial) if suppress_now else None
     )
     try:
         if control_id:

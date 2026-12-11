@@ -103,44 +103,45 @@ class SuiteTaskStoreTests(unittest.TestCase):
         from foundation import task_mirror
         from foundation.task_registry import TaskRegistry
 
-        self.store.create(self.task())
-        reclaimed = self.store.reclaim("task-1")
-        self.assertEqual(reclaimed["execution_generation"], 2)
-        with patch.object(task_mirror, "_registry", None):
+        registry = TaskRegistry(Path(self.temp.name) / "registry.sqlite3")
+        with patch.object(task_mirror, "_registry", registry):
+            self.store.create(self.task())
+            reclaimed = self.store.reclaim("task-1")
+            self.assertEqual(reclaimed["execution_generation"], 2)
             stale = self.store.update(
                 "task-1", expected_generation=1, status="completed", progress=100,
             )
-        self.assertEqual(stale["status"], "queued")
-        self.assertEqual(stale["execution_generation"], 2)
-        registry = TaskRegistry(Path(self.temp.name) / "registry.sqlite3")
-        with patch.object(task_mirror, "_registry", registry):
+            self.assertEqual(stale["status"], "queued")
+            self.assertEqual(stale["execution_generation"], 2)
             task_mirror.flush_task_outbox(self.path)
             record, = registry.list_tasks(owner_id="owner-1", kind="suite_transfer")
             self.assertEqual(record.status, "queued")
 
-        unread = Path(self.temp.name) / "cts.zip"
-        unread.write_bytes(b"not-a-zip")
-        self.assertFalse(commit_downloaded_archive(
-            "task-1", str(unread), generation=2, filename="cts.zip", store=self.store,
-        ))
-        self.assertEqual(self.store.get("task-1", "owner-1")["status"], "error")
+            # The fence is issued by the bound registry, so the same registry
+            # has to stay bound while the attempt commits.
+            unread = Path(self.temp.name) / "cts.zip"
+            unread.write_bytes(b"not-a-zip")
+            self.assertFalse(commit_downloaded_archive(
+                "task-1", str(unread), generation=2, filename="cts.zip", store=self.store,
+            ))
+            self.assertEqual(self.store.get("task-1", "owner-1")["status"], "error")
 
-        self.store.create(self.task(task_id="task-2"))
-        archive = Path(self.temp.name) / "suite.zip"
-        with zipfile.ZipFile(archive, "w") as handle:
-            handle.writestr("suite/plan.xml", "<suite/>")
-        reclaimed = self.store.reclaim("task-2")
-        self.assertFalse(commit_downloaded_archive(
-            "task-2", str(archive), generation=1, filename="suite.zip", store=self.store,
-        ))
-        self.assertEqual(self.store.get("task-2", "owner-1")["status"], "queued")
-        self.assertTrue(commit_downloaded_archive(
-            "task-2", str(archive), generation=reclaimed["execution_generation"],
-            filename="suite.zip", store=self.store,
-        ))
-        completed = self.store.get("task-2", "owner-1")
-        self.assertEqual(completed["status"], "completed")
-        self.assertEqual(completed["execution_generation"], 2)
+            self.store.create(self.task(task_id="task-2"))
+            archive = Path(self.temp.name) / "suite.zip"
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("suite/plan.xml", "<suite/>")
+            reclaimed = self.store.reclaim("task-2")
+            self.assertFalse(commit_downloaded_archive(
+                "task-2", str(archive), generation=1, filename="suite.zip", store=self.store,
+            ))
+            self.assertEqual(self.store.get("task-2", "owner-1")["status"], "queued")
+            self.assertTrue(commit_downloaded_archive(
+                "task-2", str(archive), generation=reclaimed["execution_generation"],
+                filename="suite.zip", store=self.store,
+            ))
+            completed = self.store.get("task-2", "owner-1")
+            self.assertEqual(completed["status"], "completed")
+            self.assertEqual(completed["execution_generation"], 2)
 
     def test_late_transfer_callback_cannot_change_a_terminal_row(self) -> None:
         self.store.create(self.task())

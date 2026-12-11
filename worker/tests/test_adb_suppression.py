@@ -17,6 +17,7 @@ from worker import adb_suppression
 def suppression_env(tmp_path, monkeypatch):
     monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
     monkeypatch.setattr(adb_suppression, "_SESSIONS", 0)
+    monkeypatch.setattr(adb_suppression, "_SESSION_SERIALS", [])
     killed: list[int] = []
     monkeypatch.setattr(adb_suppression, "_kill_adb_server", lambda: killed.append(1))
     return tmp_path, killed
@@ -58,7 +59,7 @@ def test_double_end_is_idempotent(suppression_env):
 def test_stale_flag_from_crashed_session_expires(suppression_env, monkeypatch):
     stale_time = time.time() - (adb_suppression.FLAG_TTL_SECONDS + 60)
     flag = adb_suppression._flag_path()
-    flag.write_text("999", encoding="ascii")
+    flag.write_text('{"pid": 999, "serials": []}', encoding="utf-8")
     import os
 
     os.utime(flag, (stale_time, stale_time))
@@ -143,14 +144,16 @@ def test_per_pid_flags_survive_other_process_session_end(tmp_path, monkeypatch):
 
     # 进程 A 开会话（写 pid-100 flag）
     adb_suppression._SESSIONS = 0
-    session_a = adb_suppression.begin_suppression()
+    adb_suppression._SESSION_SERIALS = []
+    session_a = adb_suppression.begin_suppression("A-1")
     assert flag_a.exists()
     assert adb_suppression.adb_daemon_suppressed() is True
 
     # 进程 B 开会话（独立计数、写 pid-200 flag）
     pid_holder["pid"] = 200
     adb_suppression._SESSIONS = 0
-    session_b = adb_suppression.begin_suppression()
+    adb_suppression._SESSION_SERIALS = []
+    session_b = adb_suppression.begin_suppression("B-1")
     assert flag_b.exists()
 
     # 进程 A 结束自己的会话：只删 pid-100，B 的抑制必须存活
@@ -167,3 +170,34 @@ def test_per_pid_flags_survive_other_process_session_end(tmp_path, monkeypatch):
     session_b.end()
     assert not flag_b.exists()
     assert adb_suppression.adb_daemon_suppressed() is False
+
+
+def test_flag_publishes_serials_under_replay(suppression_env):
+    """跨进程读者要能区分「这台在回放」和「adb 不可用」。"""
+    from foundation import adb_suppression as shared
+
+    session = adb_suppression.begin_suppression("RK3588-1")
+    try:
+        assert shared.active_serials() == {"RK3588-1"}
+        assert adb_suppression.active_replay_serials() == {"RK3588-1"}
+    finally:
+        session.end()
+
+    assert shared.active_serials() == set()
+    assert adb_suppression.adb_daemon_suppressed() is False
+
+
+def test_concurrent_sessions_track_each_serial(suppression_env):
+    """同进程并发回放两台：结束任意一台都不影响另一台的序列记录。"""
+    from foundation import adb_suppression as shared
+
+    first = adb_suppression.begin_suppression("A-1")
+    second = adb_suppression.begin_suppression("B-2")
+    try:
+        assert shared.active_serials() == {"A-1", "B-2"}
+        first.end()
+        assert shared.active_serials() == {"B-2"}
+    finally:
+        second.end()
+
+    assert shared.active_serials() == set()

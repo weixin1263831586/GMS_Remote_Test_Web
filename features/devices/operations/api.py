@@ -12,6 +12,7 @@ from features.auth import (
     require_elevated_admin,
     require_elevated_admin_when_auth_required,
 )
+from foundation import cluster_port
 from foundation.cluster_port import get_cluster_service
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
@@ -93,7 +94,7 @@ def force_release_device_lock(device_id: str) -> tuple[bool, str | None]:
             return False, "回放服务暂不可用，请恢复服务后再释放"
         if cluster.config.local_worker_id != worker_id:
             return False, "本机 Worker 配置已变化，请刷新后重试"
-        return cluster.repository.force_release_local_aoa_operation(key, worker_id)
+        return cluster_port.force_release_local_aoa_operation(cluster, key, worker_id)
     return device_lock_manager.force_unlock_device(serial)
 
 

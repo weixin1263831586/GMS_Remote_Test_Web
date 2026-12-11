@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Any
 
+from foundation import adb_suppression
 from foundation.adb_binary import adb_binary
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.error_model import ApiError
@@ -191,6 +192,28 @@ _BLOCKED_ADB_CACHE_SECONDS = 1.0
 _blocked_adb_cache: tuple[float, bool] = (0.0, False)
 
 
+# 本机最后一次成功 ``adb devices`` 的 serial 列表。AOA 回放期间 adb daemon
+# 被压制（见 foundation.adb_suppression），此时不能也不该再跑 adb；沿用
+# 这份观测，让回放目标之外的设备保持原有状态。
+_LAST_LOCAL_ADB_SERIALS: list[str] = []
+_last_local_adb_lock = threading.Lock()
+
+
+def remember_local_adb_serials(serials: list[str]) -> None:
+    with _last_local_adb_lock:
+        _LAST_LOCAL_ADB_SERIALS[:] = list(serials)
+
+
+def remembered_local_adb_serials() -> list[str]:
+    with _last_local_adb_lock:
+        return list(_LAST_LOCAL_ADB_SERIALS)
+
+
+def local_adb_suppressed() -> bool:
+    """True while an AOA session on this host holds the adb daemon."""
+    return adb_suppression.suppressed()
+
+
 def has_blocked_adb_process() -> bool:
     global _blocked_adb_cache
     now = time.monotonic()
@@ -237,6 +260,15 @@ class DeviceManager:
             try:
                 if has_blocked_adb_process():
                     return []
+                if local_adb_suppressed():
+                    # AOA 回放独占主机 adb daemon：本机任何 `adb devices`
+                    # 都会把被压制的 server 拉起来并与 pyusb 抢 accessory
+                    # 设备。沿用最后一次成功枚举——回放期间其余设备的 ADB
+                    # 状态并未变化，按空结果上报会让整机清单变「待确认」。
+                    logger.info(
+                        "[Device] Local adb scan沿用最后一次观测：AOA 回放正在抑制 adb daemon"
+                    )
+                    return remembered_local_adb_serials()
                 acquired = _local_adb_devices_lock.acquire(timeout=_local_adb_lock_wait_seconds)
                 if not acquired:
                     logger.warning("[Device] Local adb devices query skipped because a previous query is still running")
@@ -245,7 +277,9 @@ class DeviceManager:
                 if not result.ok:
                     logger.warning('[Device] Local adb devices failed: %s', result.stderr.strip())
                     return []
-                return DeviceUtils.parse_adb_devices(result.stdout)
+                serials = DeviceUtils.parse_adb_devices(result.stdout)
+                remember_local_adb_serials(serials)
+                return serials
             except Exception as e:
                 logger.error(f"[Device] Error getting local devices: {e}")
                 return []

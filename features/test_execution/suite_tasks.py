@@ -34,17 +34,20 @@ from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
+    idempotency_key,
     normalize_progress,
     register_task_kind,
     task_identity,
     validate_transition,
 )
 from foundation.task_mirror import (
+    bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
     register_task_outbox_path,
     stage_task_mirror,
 )
+from foundation.task_registry import TaskRegistryError
 from foundation.tasks import run_owned_task
 
 from . import runtime
@@ -78,7 +81,9 @@ SUITE_TRANSFER = register_task_kind(TaskKindContract(
         "interrupted": TaskPhase.FAILED,
     },
     terminal=frozenset({"completed", "error", "interrupted"}),
-    resumable=frozenset({"queued", "downloading", "recovering"}),
+    # ``extracting`` is reclaimable because a Controller restart leaves a
+    # staged tree that recovery reconciles; the extraction itself restarts.
+    resumable=frozenset({"queued", "downloading", "recovering", "extracting"}),
     progress_field="progress",
     scope=TaskScope.ACCOUNT,
 ))
@@ -122,6 +127,12 @@ class SuiteTaskStore:
                     "ALTER TABLE suite_tasks ADD COLUMN execution_generation "
                     "INTEGER NOT NULL DEFAULT 1"
                 )
+            if "fence_token" not in columns:
+                # The registry issues each attempt's fence; the row keeps a copy
+                # so a side-effect check can compare it without a registry read.
+                connection.execute(
+                    "ALTER TABLE suite_tasks ADD COLUMN fence_token TEXT NOT NULL DEFAULT ''"
+                )
             ensure_task_outbox(connection)
         os.chmod(self.db_path, 0o600)
 
@@ -147,6 +158,7 @@ class SuiteTaskStore:
             return None
         task = json.loads(str(row["payload_json"]))
         task["execution_generation"] = int(row["execution_generation"])
+        task["fence_token"] = str(row["fence_token"] or "")
         return task
 
     def create(self, task: dict[str, Any]) -> int:
@@ -190,51 +202,114 @@ class SuiteTaskStore:
         """True only while this generation still owns a non-terminal transfer."""
         with sqlite_transaction(self._connect()) as connection:
             row = connection.execute(
-                "SELECT status, execution_generation FROM suite_tasks WHERE task_id=?",
+                "SELECT status, execution_generation, fence_token, payload_json FROM suite_tasks WHERE task_id=?",
                 (task_id,),
             ).fetchone()
         if row is None or row["status"] in SUITE_TRANSFER.terminal:
             return False
-        return int(row["execution_generation"]) == int(generation)
+        if int(row["execution_generation"]) != int(generation):
+            return False
+        return self._fence_current(task_id, generation, str(row["fence_token"] or ""),
+                                   json.loads(str(row["payload_json"])))
+
+    @staticmethod
+    def _fence_current(task_id: str, generation: int, token: str, task: dict[str, Any]) -> bool:
+        """Check the recorded fence against the registry that issued it.
+
+        A transfer that was never reclaimed keeps its creation generation and
+        no token: the row's monotonic generation is then the witness, which is
+        what makes a fresh transfer runnable before any recovery happened.
+        Once recovery has issued a fence, only that exact token authorizes the
+        attempt.
+        """
+        if not token:
+            return True
+        registry = bound_task_registry()
+        if registry is None:
+            return True
+        owner_id = str(task.get('owner_id') or '').strip()
+        if not owner_id:
+            return False
+        try:
+            return registry.domain_fence_matches(
+                idempotency_key(SUITE_TRANSFER.kind, task_id, owner_id=owner_id),
+                owner_id=owner_id,
+                generation=int(generation),
+                token=token,
+            )
+        except (TaskRegistryError, OSError, sqlite3.Error):
+            return False
 
     def reclaim(self, task_id: str) -> dict[str, Any] | None:
-        """Issue the next generation. A terminal transfer is not reopened."""
+        """Issue the next generation from the shared registry.
+
+        The registry mints each attempt's fence; this store only records the
+        copy. A terminal transfer is not reopened.
+        """
         now = time.time()
+        with sqlite_transaction(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute(
+                "SELECT payload_json, execution_generation, fence_token FROM suite_tasks WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if current is None:
+                return None
+            task = json.loads(str(current["payload_json"]))
+            task["execution_generation"] = int(current["execution_generation"])
+            if str(task.get("status") or "") in SUITE_TRANSFER.terminal:
+                return None
+        registry = bound_task_registry()
+        if registry is None:
+            raise RuntimeError('suite transfer execution requires the shared task registry')
+        owner_id = str(task.get("owner_id") or "").strip()
+        actor_id = str(task.get("actor_id") or "").strip()
+        try:
+            issued = registry.issue_domain_fence(
+                idempotency_key(SUITE_TRANSFER.kind, task_id, owner_id=owner_id),
+                owner_id=owner_id,
+                actor_id=actor_id,
+                expected_generation=int(task["execution_generation"]) + 1,
+            )
+        except (TaskRegistryError, OSError, sqlite3.Error) as exc:
+            raise RuntimeError(f'suite transfer fence was not issued: {exc}') from exc
         with sqlite_transaction(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             terminal = tuple(sorted(SUITE_TRANSFER.terminal))
             placeholders = ",".join("?" for _ in terminal)
             cursor = connection.execute(
                 f"""UPDATE suite_tasks
-                    SET execution_generation=execution_generation+1, updated_at=?
-                    WHERE task_id=? AND status NOT IN ({placeholders})""",
-                (now, task_id, *terminal),
+                    SET execution_generation=?, fence_token=?, updated_at=?
+                    WHERE task_id=? AND status NOT IN ({placeholders})
+                      AND execution_generation=?""",
+                (issued.generation, issued.token, now, task_id,
+                 *terminal, int(task["execution_generation"])),
             )
             if cursor.rowcount != 1:
                 return None
             row = connection.execute(
-                "SELECT payload_json, execution_generation FROM suite_tasks WHERE task_id=?",
+                "SELECT payload_json, execution_generation, fence_token FROM suite_tasks WHERE task_id=?",
                 (task_id,),
             ).fetchone()
-            task = self._decode(row)
-            if task is None:
+            reclaimed = self._decode(row)
+            if reclaimed is None:
                 return None
-            task["updated_at"] = now
+            reclaimed["updated_at"] = now
             connection.execute(
                 "UPDATE suite_tasks SET payload_json=? WHERE task_id=? AND execution_generation=?",
                 (
-                    json.dumps(task, ensure_ascii=False, separators=(",", ":")),
+                    json.dumps(reclaimed, ensure_ascii=False, separators=(",", ":")),
                     task_id,
-                    int(task["execution_generation"]),
+                    int(reclaimed["execution_generation"]),
                 ),
             )
-        return task
+        return reclaimed
 
     def update(self, task_id: str, *, expected_generation: int, **updates: Any) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT payload_json, execution_generation FROM suite_tasks WHERE task_id=?",
+                "SELECT payload_json, execution_generation, fence_token FROM suite_tasks WHERE task_id=?",
                 (task_id,),
             ).fetchone()
             task = self._decode(row)
@@ -269,7 +344,7 @@ class SuiteTaskStore:
             )
             if cursor.rowcount != 1:
                 return self._decode(connection.execute(
-                    "SELECT payload_json, execution_generation FROM suite_tasks WHERE task_id=?",
+                    "SELECT payload_json, execution_generation, fence_token FROM suite_tasks WHERE task_id=?",
                     (task_id,),
                 ).fetchone())
             progress = normalize_progress("suite_transfer", task)
@@ -290,7 +365,7 @@ class SuiteTaskStore:
     def get(self, task_id: str, owner_id: str) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as connection:
             row = connection.execute(
-                """SELECT payload_json, execution_generation FROM suite_tasks
+                """SELECT payload_json, execution_generation, fence_token FROM suite_tasks
                    WHERE task_id=? AND owner_id=?""",
                 (task_id, owner_id),
             ).fetchone()
@@ -300,7 +375,7 @@ class SuiteTaskStore:
         placeholders = ",".join("?" for _ in self.ACTIVE_STATES)
         with sqlite_transaction(self._connect()) as connection:
             rows = connection.execute(
-                f"""SELECT payload_json, execution_generation FROM suite_tasks
+                f"""SELECT payload_json, execution_generation, fence_token FROM suite_tasks
                     WHERE status IN ({placeholders}) ORDER BY created_at""",
                 tuple(sorted(self.ACTIVE_STATES)),
             ).fetchall()

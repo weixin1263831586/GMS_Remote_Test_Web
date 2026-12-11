@@ -10,8 +10,10 @@ interface 1`` → xhci reset storm → ``device vanished`` mid-playback).
 
 While at least one AOA session is active on this host:
 
-- the Worker app and the Controller's LocalWorkerBridge skip adb device
-  enumeration (fastboot / usb_only probing is unaffected);
+- the Worker app, the Controller's LocalWorkerBridge and the Controller's own
+  Web devices scan skip adb device enumeration (fastboot / usb_only probing is
+  unaffected) and keep serving the last successful ADB inventory, so only the
+  serial under replay changes state instead of the whole inventory;
 - the adb server is killed once when the first session starts and only
   restarts after the last session ends, so AOA's own ``_wait_adb_state``
   (which runs after the session) still observes adb recovery.
@@ -22,52 +24,38 @@ no ADB Proxy import needs the adb server (see
 ``worker/app.py``); killing the server mid-test would break device
 communication for unrelated running jobs.
 
-The state is exposed across processes on the same host with one flag file
-per suppressing process (``...-<uid>-<pid>.flag``) and a TTL that outlives
-the longest permitted AOA operation, covering a Worker process that dies
-before its cleanup runs. Per-process flags keep concurrent suppressors
-independent: a process that finishes its own sessions unlinks only its own
-flag and never revokes another live process's suppression (the Worker app
-and the Controller's LocalWorkerBridge run side by side on the same host).
+The state is shared with every other local process through one flag file per
+suppressing process (``...-<uid>-<pid>.flag``, see
+``foundation.adb_suppression``) that also names the serial under replay, with a
+TTL that outlives the longest permitted AOA operation, covering a Worker
+process that dies before its cleanup runs. Per-process flags keep concurrent
+suppressors independent: a process that finishes its own sessions unlinks only
+its own flag and never revokes another live process's suppression (the Worker
+app and the Controller's LocalWorkerBridge run side by side on the same host).
 """
 
 from __future__ import annotations
 
-import os
 import subprocess
 import threading
-import time
 from pathlib import Path
 
-from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
+from foundation import adb_suppression as _shared_state
+from foundation.adb_suppression import FLAG_TTL_SECONDS  # noqa: F401  (re-export)
 from foundation.processes import run_checked_command
-from foundation.runtime_env import env_get
 
-
-# Cross-process flag TTL: one AOA session may legitimately run up to
-# MAX_AOA_OPERATION_SECONDS; anything older than that is a dead session.
-FLAG_TTL_SECONDS = MAX_AOA_OPERATION_SECONDS + 120
 
 _LOCK = threading.Lock()
 _SESSIONS = 0
-
-
-def _runtime_scratch() -> str:
-    """Local scratch root; the Worker keeps everything under its data root."""
-    from foundation.config_paths import runtime_tmp_root
-
-    return str(runtime_tmp_root())
+_SESSION_SERIALS: list[str] = []
 
 
 def _flag_path(pid: int | None = None) -> Path:
-    root = env_get("GMS_WORKER_AOA_SUPPRESSION_DIR") or _runtime_scratch()
-    uid = getattr(os, "getuid", lambda: 0)()
-    return Path(root) / f"gms-aoa-adb-suppression-{uid}-{pid if pid is not None else os.getpid()}.flag"
+    return _shared_state.flag_path(pid)
 
 
 def _suppression_dir() -> Path:
-    root = env_get("GMS_WORKER_AOA_SUPPRESSION_DIR") or _runtime_scratch()
-    return Path(root)
+    return _shared_state.suppression_dir()
 
 
 def adb_daemon_suppressed(now: float | None = None) -> bool:
@@ -79,19 +67,15 @@ def adb_daemon_suppressed(now: float | None = None) -> bool:
     with _LOCK:
         if _SESSIONS > 0:
             return True
-    current = time.time() if now is None else now
-    uid = getattr(os, "getuid", lambda: 0)()
-    try:
-        flags = list(_suppression_dir().glob(f"gms-aoa-adb-suppression-{uid}-*.flag"))
-    except OSError:
-        return False
-    for flag in flags:
-        try:
-            if (current - flag.stat().st_mtime) <= FLAG_TTL_SECONDS:
-                return True
-        except OSError:
-            continue
-    return False
+    return _shared_state.suppressed(now)
+
+
+def active_replay_serials(now: float | None = None) -> set[str]:
+    """Serials in accessory-mode replay, this process's sessions included."""
+    serials = _shared_state.active_serials(now)
+    with _LOCK:
+        serials.update(serial for serial in _SESSION_SERIALS if serial)
+    return serials
 
 
 def _kill_adb_server() -> None:
@@ -104,7 +88,8 @@ def _kill_adb_server() -> None:
 class AoaAdbSuppression:
     """Session handle returned by ``begin_suppression``; ``end`` is idempotent."""
 
-    def __init__(self, on_end) -> None:
+    def __init__(self, serial: str, on_end) -> None:
+        self.serial = serial
         self._on_end = on_end
         self._ended = False
 
@@ -112,45 +97,48 @@ class AoaAdbSuppression:
         if self._ended:
             return
         self._ended = True
-        self._on_end()
+        self._on_end(self.serial)
 
 
-def begin_suppression() -> AoaAdbSuppression:
+def begin_suppression(serial: str = "") -> AoaAdbSuppression:
     """Open one suppression session; returns a handle ending it again.
 
-    On the first concurrent session of this process the adb server is
-    killed so it does not race the accessory-mode enumeration that
-    follows, and this process's flag file is written. Sessions from other
+    ``serial`` is the device entering accessory mode. It is published in this
+    process's flag so inventory consumers can keep every other device's ADB
+    state and downgrade exactly the device under replay. On the first
+    concurrent session of this process the adb server is killed so it does not
+    race the accessory-mode enumeration that follows. Sessions from other
     processes keep their own flags; nothing here revokes them.
     """
     global _SESSIONS
 
+    target = str(serial or "")
     with _LOCK:
         _SESSIONS += 1
+        if target:
+            _SESSION_SERIALS.append(target)
+        active = tuple(_SESSION_SERIALS)
         first = _SESSIONS == 1
+    # 每次开会话都刷新本进程 flag（含本进程全部活动 serial）：同进程并发
+    # 回放另一台设备时，跨进程读者也要看到新的回放目标。
+    _shared_state.mark_suppressed(active)
     if first:
-        try:
-            flag = _flag_path()
-            flag.parent.mkdir(parents=True, exist_ok=True)
-            # Overwriting a stale flag from a crashed session of the same
-            # pid is safe: the TTL only bounds reads while no live session
-            # rewrites it. Other processes' flags are never touched here.
-            flag.write_text(str(os.getpid()), encoding="ascii")
-        except OSError:
-            pass
         _kill_adb_server()
 
-    def _end_session() -> None:
+    def _end_session(ended_serial: str) -> None:
         global _SESSIONS
         with _LOCK:
             _SESSIONS = max(0, _SESSIONS - 1)
+            # 按 serial 而非末位出栈：会话结束顺序与开始顺序无关。
+            if ended_serial in _SESSION_SERIALS:
+                _SESSION_SERIALS.remove(ended_serial)
             last = _SESSIONS == 0
+            remaining = tuple(_SESSION_SERIALS)
         if last:
             # Only unlink this process's own flag: a concurrent process
             # may still hold live sessions whose suppression must survive.
-            try:
-                _flag_path().unlink()
-            except OSError:
-                pass
+            _shared_state.clear_suppressed()
+        else:
+            _shared_state.mark_suppressed(remaining)
 
-    return AoaAdbSuppression(_end_session)
+    return AoaAdbSuppression(target, _end_session)

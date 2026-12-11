@@ -60,8 +60,9 @@ def freeze_recovery(plan: dict, owner_id: str) -> None:
 
 
 class RecoveryExecutorMixin:
-    def snapshot_devices(self, repository, worker_id: str, devices: list[dict], run: dict) -> list[dict]:
-        inventory = {item["id"]: item for item in repository.list_devices(worker_id)}
+    def snapshot_devices(self, list_devices, worker_id: str, devices: list[dict], run: dict) -> list[dict]:
+        """Freeze per-device USB/AOA identity; ``list_devices(worker_id)`` is the inventory read."""
+        inventory = {item["id"]: item for item in list_devices(worker_id)}
         snapshots = [{"serial": item["id"], "usb_port_path": str(
             (inventory.get(item["id"], {}).get("properties") or {}).get("usb") or "")}
             for item in devices]

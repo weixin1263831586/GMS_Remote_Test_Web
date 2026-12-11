@@ -36,7 +36,8 @@ def test_flash_receipt_does_not_probe_adb(tmp_path, monkeypatch):
     executor = HttpAutomationExecutor(session=session)
     executor._verify_cluster_post_flash = Mock(side_effect=AssertionError("ADB must wait for recovery"))
     monkeypatch.setattr("features.cluster.get_cluster_service", lambda: SimpleNamespace(
-        repository=SimpleNamespace(renew_reservation=lambda _: True)))
+        repository=SimpleNamespace(
+            renew_reservation=lambda _: True, find_correlated_command=lambda *a: None)))
     result = executor.flash({"id": "run", "devices_json": '[{"serial":"w:ABC"}]',
         "device_reservation_id": "r", "worker_id": "w", "flash_command_id": "cmd"})
     assert result["success"] is True and result["running"] is False
@@ -196,8 +197,11 @@ def test_dispatch_timeout_preserves_operation_for_idempotent_followup():
 def test_flash_checks_recovery_capability_before_staging(capabilities, monkeypatch):
     session = FakeSession()
     executor = HttpAutomationExecutor(session=session)
-    repository = SimpleNamespace(renew_reservation=lambda _: True,
-        get_worker=lambda _: {"capabilities": capabilities}, find_correlated_command=lambda *_: None)
+    repository = SimpleNamespace(
+        renew_reservation=lambda _: True,
+        get_worker=lambda _: {"capabilities": capabilities},
+        find_correlated_command=lambda *_: None,
+    )
     cluster = SimpleNamespace(repository=repository, config=SimpleNamespace(local_worker_id="local"))
     monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
     result = executor.flash({"id": "run", "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',

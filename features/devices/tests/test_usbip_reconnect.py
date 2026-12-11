@@ -514,7 +514,7 @@ BUSID  VID:PID    DEVICE                                                        
                     "detached_ports": ["00"],
                     "devices": [{"serial": "LOCAL001"}],
                 },
-            }, repository)
+            }, repository.refresh_worker_devices)
 
         repository.refresh_worker_devices.assert_called_once_with(
             "ats-worker-246", [{"serial": "LOCAL001"}]

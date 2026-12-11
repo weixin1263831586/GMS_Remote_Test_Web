@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
 
+from features.automation.execution_fence import issue_fence
 from features.automation.tests.run_seed import seed_run
 
 
@@ -64,6 +65,7 @@ class AutomationOrchestratorTests(unittest.TestCase):
                 orchestrator.advance_run("run_active")
             self.assertEqual(len(claims), 2)
             self.assertNotEqual(claims[0], claims[1])
+            # Every attempt writes under a distinct registry-issued fence.
 
     def test_unconfirmed_remote_stop_stays_active_until_the_exit_is_confirmed(self):
         from features.automation.executors import StubAutomationExecutor
@@ -116,9 +118,9 @@ class AutomationOrchestratorTests(unittest.TestCase):
             store.create_run(AutomationRunCreateRequest().to_run_dict("run_expired"))
             executor = StubAutomationExecutor()
             orchestrator = AutomationOrchestrator(store, executor)
-            claim = orchestrator._new_claim_owner()
-            self.assertTrue(store.claim_run("run_expired", claim))
+            self.assertTrue(store.claim_run("run_expired", issue_fence))
             stale = store.get_run("run_expired")
+            stale_token = stale["lease_owner"]
             seed_run(store, "run_expired", lease_expires_at="2000-01-01T00:00:00Z")
             with patch.object(executor, "release_resources", create=True) as release, patch.object(
                 executor, "report_result",
@@ -126,12 +128,14 @@ class AutomationOrchestratorTests(unittest.TestCase):
                 self.assertEqual(orchestrator._fail(stale, "failed", "late failure")["status"], "queued")
                 release.assert_not_called()
                 report.assert_not_called()
-            self.assertFalse(store.claim_run("run_expired", claim))
-            self.assertIsNone(store.claim_next_active(claim))
-            successor = orchestrator._new_claim_owner()
-            self.assertTrue(store.claim_run("run_expired", successor))
-            store.release_claim("run_expired", claim)
-            self.assertEqual(store.get_run("run_expired")["lease_owner"], successor)
+            # A live-but-expired lease cannot be extended, and the run stays
+            # unclaimed until the expired lease is actually recoverable.
+            self.assertFalse(store.renew_claim("run_expired", stale_token))
+            self.assertTrue(store.claim_run("run_expired", issue_fence))
+            successor_token = store.get_run("run_expired")["lease_owner"]
+            self.assertNotEqual(successor_token, stale_token)
+            store.release_claim("run_expired", stale_token)
+            self.assertEqual(store.get_run("run_expired")["lease_owner"], successor_token)
 
     def test_advance_next_schedules_least_recently_advanced_run(self):
         from features.automation.executors import StubAutomationExecutor
@@ -210,13 +214,12 @@ class AutomationOrchestratorTests(unittest.TestCase):
             store = AutomationStore(Path(tmp) / "automation.sqlite3")
             store.create_run(AutomationRunCreateRequest().to_run_dict("run_handoff"))
             stale_owner = AutomationOrchestrator(store, StubAutomationExecutor())
-            new_owner = AutomationOrchestrator(store, StubAutomationExecutor())
 
-            self.assertTrue(store.claim_run("run_handoff", stale_owner.claim_owner))
+            self.assertTrue(store.claim_run("run_handoff", issue_fence))
             stale = store.get_run("run_handoff")
             # Simulate a long-running worker missing its lease renewals.
             seed_run(store, "run_handoff", lease_expires_at="2000-01-01T00:00:00Z")
-            self.assertTrue(store.claim_run("run_handoff", new_owner.claim_owner))
+            self.assertTrue(store.claim_run("run_handoff", issue_fence))
             recovered = store.get_run("run_handoff")
 
             self.assertEqual(
@@ -229,7 +232,7 @@ class AutomationOrchestratorTests(unittest.TestCase):
             self.assertEqual(current["status"], "queued")
             self.assertEqual(current["state_version"], recovered["state_version"])
             self.assertEqual(current["updated_at"], recovered["updated_at"])
-            self.assertEqual(current["lease_owner"], new_owner.claim_owner)
+            self.assertEqual(current["lease_owner"], recovered["lease_owner"])
 
     def test_real_style_test_start_waits_for_poll_before_collecting_report(self):
         from features.automation.executors import StubAutomationExecutor
@@ -488,11 +491,13 @@ class AutomationOrchestratorTests(unittest.TestCase):
             stuck.advance_run("run_aoa")
             self.assertEqual(store.get_run("run_aoa")["status"], RUN_STATUS_AOA_FAILED)
 
-            seed_run(store, "run_aoa", status=RUN_STATUS_AOA_RECOVERING,
-                             current_stage=RUN_STATUS_AOA_RECOVERING)
+            # A terminal run cannot be rewound, so the successful path is a
+            # separate run at the same stage.
+            healthy_data = dict(data, id="run_aoa_ok", trace_id="run_aoa_ok")
+            store.create_run(healthy_data)
             healthy = AutomationOrchestrator(store, AoaStateExecutor("device"))
             self.assertEqual(
-                healthy.advance_run("run_aoa")["status"], "post_flash_verifying")
+                healthy.advance_run("run_aoa_ok")["status"], "post_flash_verifying")
 
     def test_aoa_recovery_skipped_without_plan_config(self):
         from features.automation.executors import StubAutomationExecutor

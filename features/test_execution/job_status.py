@@ -18,24 +18,24 @@ MODULE_LOG_PATTERNS = (
 )
 
 
-def _repository():
+def _service():
     try:
-        return cluster_port.get_cluster_service().repository
+        return cluster_port.get_cluster_service()
     except (RuntimeError, AttributeError):
         return None
 
 
-def _owned_active_jobs(repository, owner_id: str) -> list[dict]:
-    if repository is None or not owner_id:
+def _owned_active_jobs(service, owner_id: str) -> list[dict]:
+    if service is None or not owner_id:
         return []
     return [
-        job for job in repository.list_active_jobs_for_owner(owner_id)
+        job for job in cluster_port.active_jobs(service, owner_id)
         if job.get("owner_id") == owner_id and job.get("status") in cluster_port.ACTIVE_JOB_STATUSES
     ]
 
 
-def _owned_job(repository, owner_id: str, job_id: str, worker_id: str = ""):
-    job = repository.get_job(job_id) if repository is not None and owner_id else None
+def _owned_job(service, owner_id: str, job_id: str, worker_id: str = ""):
+    job = cluster_port.job_record(service, job_id) if service is not None and owner_id else None
     if job and job.get("owner_id") == owner_id and (
         not worker_id or job.get("assigned_worker_id") == worker_id
     ):
@@ -44,10 +44,10 @@ def _owned_job(repository, owner_id: str, job_id: str, worker_id: str = ""):
 
 
 def find_test_log_job(owner_id: str, job_id: str = ""):
-    repository = _repository()
+    service = _service()
     if job_id:
-        return _owned_job(repository, owner_id, job_id)
-    return next(iter(_owned_active_jobs(repository, owner_id)), None)
+        return _owned_job(service, owner_id, job_id)
+    return next(iter(_owned_active_jobs(service, owner_id)), None)
 
 
 def _public_jobs(jobs: list[dict]) -> list[dict]:
@@ -80,21 +80,21 @@ def read_test_status(
     owner_id: str, *, job_id: str = "", worker_id: str = "", include_logs: bool = True,
     offset: int = 0, limit: int = 1000, tail: bool = False,
 ) -> dict:
-    repository = _repository()
-    active = _owned_active_jobs(repository, owner_id)
+    service = _service()
+    active = _owned_active_jobs(service, owner_id)
     requested_worker_id = worker_id
     if worker_id == "local":
         worker_id = cluster_port.get_local_worker_id()
     if job_id:
-        job = _owned_job(repository, owner_id, job_id, worker_id)
+        job = _owned_job(service, owner_id, job_id, worker_id)
         if job is None:
             raise ApiError.not_found("Test job not found")
     else:
         job = next((item for item in active if not worker_id or item.get("assigned_worker_id") == worker_id), None)
     public_jobs = _public_jobs(active)
     terminal = bool(job and is_terminal("cluster_job", job.get("status", "")))
-    count, events = repository.test_log_snapshot(
-        job["id"], offset=offset, limit=limit if include_logs else 0, tail=tail,
+    count, events = cluster_port.job_log_snapshot(
+        service, job["id"], offset=offset, limit=limit if include_logs else 0, tail=tail,
     ) if job else (0, [])
     result = {
         "running": bool(active),

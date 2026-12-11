@@ -1,4 +1,5 @@
 """Resolve source/target mappings without treating a recording as target evidence."""
+from foundation import cluster_port
 from foundation.aoa_calibration import TouchMapping, complete_context, context_matches, mapping_options
 from foundation.aoa_certification import FAMILY_KEYS
 from foundation.aoa_display import display_contexts
@@ -12,10 +13,10 @@ from .certifications import certification_store
 
 def trusted_target_context(worker_id: str, device: str) -> dict:
     try:
-        repository = get_cluster_service().repository
+        cluster = get_cluster_service()
     except RuntimeError as exc:
         raise ApiError.dependency_unavailable("设备清单服务不可用，无法核对目标环境") from exc
-    target = repository.resolve_worker_device(worker_id, device)
+    target = cluster_port.resolve_worker_device(cluster, worker_id, device)
     if target is None:
         raise ApiError.not_found("目标设备不在所选 Worker 的设备清单中")
     context = (target.get("properties") or {}).get("aoa_context")
@@ -77,7 +78,13 @@ def semantic_options(metadata, context, owner_id, commands):
     return {"aoa_semantic_plan": plan, "aoa_direct_certificate": certificate, "aoa_mapping_policy": "direct_standard"}
 
 
-def authorize_semantic_options(options, owner_id, observed_context, repository, worker_id, automation_run_id=""):
+def authorize_semantic_options(options, owner_id, observed_context, find_command, worker_id, automation_run_id=""):
+    """Re-check a certified semantic plan against current owned evidence.
+
+    ``find_command(worker_id, command_type, key, value)`` reads the correlated
+    flash receipt; the caller owns that lookup so this module never imports
+    cluster storage.
+    """
     plan = options.get("aoa_semantic_plan")
     if plan is None:
         return options
@@ -92,7 +99,7 @@ def authorize_semantic_options(options, owner_id, observed_context, repository, 
     observed = {**(observed_context or {}), "hid_touch_mode": "direct"}
     observed = next((item for item in display_contexts(observed) if item.get("display_id") == context.get("display_id")), observed)
     if automation_run_id:
-        command = repository.find_correlated_command(worker_id, "flash_firmware", "automation_run_id", automation_run_id) or {}
+        command = find_command(worker_id, "flash_firmware", "automation_run_id", automation_run_id) or {}
         receipt_sha256 = str((command.get("payload") or {}).get("sha256") or "")
         if (command.get("status") != "completed" or (command.get("result") or {}).get("success") is not True
                 or not receipt_sha256):

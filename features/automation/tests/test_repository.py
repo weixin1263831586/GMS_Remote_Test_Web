@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from features.automation.execution_fence import issue_fence
 from features.automation.tests.run_seed import seed_run
 
 
@@ -121,6 +122,7 @@ class AutomationStoreTests(unittest.TestCase):
             self.assertEqual(entry['trace_id'], 'run_1')
 
     def test_expired_claim_recovery_is_persisted_and_observable(self):
+        from features.automation.execution_fence import issue_fence
         from features.automation.models import AutomationRunCreateRequest
         from features.automation.repository import AutomationStore
 
@@ -132,13 +134,15 @@ class AutomationStoreTests(unittest.TestCase):
                 lease_expires_at="2000-01-01T00:00:00Z",
             )
 
-            self.assertTrue(store.claim_run("run_1", "new-controller"))
+            self.assertTrue(store.claim_run("run_1", issue_fence))
             recovered = store.get_run("run_1")
             self.assertEqual(recovered["recovery_count"], 1)
             self.assertTrue(recovered["last_recovered_at"])
             event = store.list_events("run_1")[-1]
             self.assertEqual(event["event_type"], "run.recovered")
-            self.assertEqual(event["operation_id"], "new-controller")
+            # The receipt names the fence the registry issued, not a host label.
+            self.assertEqual(event["operation_id"], recovered["lease_owner"])
+            self.assertNotEqual(recovered["lease_owner"], "dead-controller")
 
     def test_recovery_generation_and_receipt_commit_or_roll_back_together(self):
         from features.automation.models import AutomationRunCreateRequest
@@ -149,7 +153,8 @@ class AutomationStoreTests(unittest.TestCase):
             path = Path(tmp) / "automation.sqlite3"
             store = AutomationStore(path)
             store.create_run(AutomationRunCreateRequest().to_run_dict("run_recovery"))
-            self.assertTrue(store.claim_run("run_recovery", "first"))
+            self.assertTrue(store.claim_run("run_recovery", issue_fence))
+            first_token = store.get_run("run_recovery")["lease_owner"]
             self.assertEqual(store.get_run("run_recovery")["execution_generation"], 1)
             seed_run(store, "run_recovery", lease_expires_at="2000-01-01T00:00:00Z")
             with connect_sqlite(path) as conn:
@@ -160,24 +165,25 @@ class AutomationStoreTests(unittest.TestCase):
                 """)
             restarted = AutomationStore(path)
             with self.assertRaisesRegex(sqlite3.IntegrityError, "recovery receipt rejected"):
-                restarted.claim_next_active("second")
+                restarted.claim_next_active(issue_fence)
             with self.assertRaisesRegex(sqlite3.IntegrityError, "recovery receipt rejected"):
-                restarted.claim_run("run_recovery", "second")
+                restarted.claim_run("run_recovery", issue_fence)
             before = restarted.get_run("run_recovery")
             self.assertEqual((before["execution_generation"], before["lease_owner"], before["recovery_count"]),
-                             (1, "first", 0))
+                             (1, first_token, 0))
             with connect_sqlite(path) as conn:
                 conn.execute("DROP TRIGGER reject_recovery")
-            recovered = restarted.claim_next_active("second")
-            self.assertEqual((recovered["execution_generation"], recovered["lease_owner"], recovered["recovery_count"]),
-                             (2, "second", 1))
-            self.assertFalse(store.renew_claim("run_recovery", "first"))
-            store.release_claim("run_recovery", "first")
-            self.assertEqual(restarted.get_run("run_recovery")["lease_owner"], "second")
+            recovered = restarted.claim_next_active(issue_fence)
+            second_token = recovered["lease_owner"]
+            self.assertEqual((recovered["execution_generation"], recovered["recovery_count"]), (2, 1))
+            self.assertNotEqual(second_token, first_token)
+            self.assertFalse(store.renew_claim("run_recovery", first_token))
+            store.release_claim("run_recovery", first_token)
+            self.assertEqual(restarted.get_run("run_recovery")["lease_owner"], second_token)
             event, = restarted.list_events("run_recovery")
             self.assertEqual(json.loads(event["payload_json"])["generation"], 2)
-            restarted.release_claim("run_recovery", "second")
-            self.assertTrue(restarted.claim_run("run_recovery", "third"))
+            restarted.release_claim("run_recovery", second_token)
+            self.assertTrue(restarted.claim_run("run_recovery", issue_fence))
             self.assertEqual(restarted.get_run("run_recovery")["execution_generation"], 3)
 
     def test_expired_worker_cannot_renew_or_publish_transition(self):
@@ -187,20 +193,23 @@ class AutomationStoreTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             store = AutomationStore(Path(tmp) / "automation.sqlite3")
             store.create_run(AutomationRunCreateRequest().to_run_dict("run_1"))
-            self.assertTrue(store.claim_run("run_1", "worker-a"))
-            self.assertTrue(store.renew_claim("run_1", "worker-a"))
+            self.assertTrue(store.claim_run("run_1", issue_fence))
+            stale_token = store.get_run("run_1")["lease_owner"]
+            self.assertTrue(store.renew_claim("run_1", stale_token))
             seed_run(store, "run_1", lease_expires_at="2000-01-01T00:00:00Z")
-            self.assertFalse(store.renew_claim("run_1", "worker-a"))
+            self.assertFalse(store.renew_claim("run_1", stale_token))
             current, applied = store.update_run_if_status(
-                "run_1", "queued", expected_lease_owner="worker-a",
+                "run_1", "queued", expected_lease_owner=stale_token,
                 status="waiting_device", transition_event=("info", "stale worker", {}),
             )
             self.assertFalse(applied)
             self.assertEqual(current["status"], "queued")
             self.assertEqual(store.list_events("run_1"), [])
-            self.assertTrue(store.claim_run("run_1", "worker-b"))
+            self.assertTrue(store.claim_run("run_1", issue_fence))
+            successor_token = store.get_run("run_1")["lease_owner"]
+            self.assertNotEqual(successor_token, stale_token)
             _, applied = store.update_run_if_status(
-                "run_1", "queued", expected_lease_owner="worker-b", status="waiting_device",
+                "run_1", "queued", expected_lease_owner=successor_token, status="waiting_device",
             )
             self.assertTrue(applied)
 
@@ -243,7 +252,7 @@ class AutomationStoreTests(unittest.TestCase):
             store.create_run(AutomationRunCreateRequest().to_run_dict("run_1"))
             with ThreadPoolExecutor(max_workers=2) as pool:
                 claimed = list(pool.map(
-                    lambda owner: store.claim_run("run_1", owner),
+                    lambda _attempt: store.claim_run("run_1", issue_fence),
                     ("worker-a", "worker-b"),
                 ))
 

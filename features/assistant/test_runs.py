@@ -194,10 +194,10 @@ async def _monitor_agent_run(
             active_run = session.get("active_run") or {}
             cluster_job_id = active_run.get("cluster_job_id") or ""
             if cluster_job_id:
-                from features.cluster import get_cluster_service
+                from foundation import cluster_port
 
-                repository = get_cluster_service().repository
-                job = await run_owned_thread(repository.get_job, cluster_job_id)
+                cluster = cluster_port.get_cluster_service()
+                job = await run_owned_thread(cluster_port.job_record, cluster, cluster_job_id)
                 if not _monitor_run_is_current(session, monitor_token):
                     return
                 if job:
@@ -205,7 +205,7 @@ async def _monitor_agent_run(
                     confirm_monitor_recovery(session, session.get("active_run") or {})
                 while job and job.get("status") in ACTIVE_JOB_STATUSES:
                     await asyncio.sleep(3)
-                    job = await run_owned_thread(repository.get_job, cluster_job_id)
+                    job = await run_owned_thread(cluster_port.job_record, cluster, cluster_job_id)
                 if not _monitor_run_is_current(session, monitor_token):
                     # 长等待期间被新一轮监控替换：不再读结果/写步骤。
                     return

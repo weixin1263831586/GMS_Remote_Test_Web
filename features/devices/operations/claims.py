@@ -11,6 +11,7 @@ from features.auth import (
     ensure_agent_worker_allowed,
     require_authenticated_user,
 )
+from foundation import cluster_port
 from foundation.cluster_port import get_cluster_service, get_local_worker_id
 from foundation.responses import error_response
 from foundation.security import sanitize_device_ids
@@ -74,7 +75,7 @@ def _machine_reservation_error(request, user, device_keys: list[str]) -> str:
         return ""
     run_id = str(user.actor_id or "").removeprefix("automation:")
     try:
-        reservation = get_cluster_service().repository.get_reservation_by_source(run_id)
+        reservation = cluster_port.reservation_by_source(get_cluster_service(), run_id)
     except (AttributeError, RuntimeError):
         reservation = None
     if not reservation or reservation.get("owner_id") != user.resource_owner_id:

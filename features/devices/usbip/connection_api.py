@@ -774,8 +774,8 @@ async def start_usbip(
                 # device without waiting for the next heartbeat (~15s lag).
                 if "devices" in result:
                     try:
-                        cluster.repository.refresh_worker_devices(
-                            worker_id, result.get("devices") or []
+                        cluster_port.refresh_worker_devices(
+                            cluster, worker_id, result.get("devices") or []
                         )
                     except Exception as exc:
                         logger.warning(
@@ -1233,8 +1233,8 @@ async def stop_usbip(
             # waiting for the next heartbeat (~15s lag).
             if "devices" in result:
                 try:
-                    cluster.repository.refresh_worker_devices(
-                        req.worker_id, result.get("devices") or []
+                    cluster_port.refresh_worker_devices(
+                        cluster, req.worker_id, result.get("devices") or []
                     )
                 except Exception as exc:
                     logger.warning(

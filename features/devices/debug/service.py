@@ -273,12 +273,15 @@ def check_live(session, *, require_baseline=False):
             current["worker_id"], current["serial"], current["package"],
         )
         raise
-    repository = cluster_port.get_cluster_service().repository
-    worker = repository.get_worker(session["worker_id"])
+    cluster = cluster_port.get_cluster_service()
+    worker = cluster_port.worker_record(cluster, session["worker_id"])
     if not worker or worker.get("status") not in {"online", "busy", "draining"}:
         raise ApiError.dependency_unavailable("调试 Worker 不在线")
     key = session["worker_id"] + ":" + session["serial"]
-    row = next((r for r in repository.list_devices(session["worker_id"]) if r["id"] == key), None)
+    row = next(
+        (r for r in cluster_port.worker_devices(cluster, session["worker_id"]) if r["id"] == key),
+        None,
+    )
     if not row or row.get("state") in {"offline", "unknown", "external_busy"}:
         raise ApiError.conflict("调试设备已离线、迁移或正在执行人工测试")
     deployment.check_claim_tokens(current.get("_lease_tokens"), session["owner_id"])

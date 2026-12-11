@@ -33,7 +33,7 @@ def test_automatic_recovery_dispatches_frozen_source_and_target_mapping(monkeypa
     session = FakeSession()
     session.queue(FakeResponse(json_data={'success': True, 'command_id': 'durable-command'}))
     executor = HttpAutomationExecutor(session=session)
-    snapshots = executor.snapshot_devices(repository, 'w', [{'id': 'w:ABC'}], run)
+    snapshots = executor.snapshot_devices(repository.list_devices, 'w', [{'id': 'w:ABC'}], run)
     run['devices_json'] = json.dumps(snapshots)
     # Changes to subsequent inventory must not affect the run's saved mapping.
     repository.list_devices = lambda _: []
@@ -49,7 +49,7 @@ def test_incompatible_target_is_rejected_before_reserving_or_flashing(monkeypatc
     repository.list_devices = lambda _: [{'id': 'w:ABC', 'properties': {
         'usb': '1-2', 'aoa_context': {'model': 'unknown'}}}]
     with pytest.raises(ValueError, match='target device model'):
-        HttpAutomationExecutor().snapshot_devices(repository, 'w', [{'id': 'w:ABC'}], run)
+        HttpAutomationExecutor().snapshot_devices(repository.list_devices, 'w', [{'id': 'w:ABC'}], run)
 
 
 def test_legacy_run_with_missing_mapping_snapshot_cannot_inject_touch(monkeypatch):
@@ -65,7 +65,7 @@ def test_legacy_run_with_missing_mapping_snapshot_cannot_inject_touch(monkeypatc
 def test_mapping_capability_is_required_before_flash(monkeypatch):
     run, repository, _, _ = prepared_run(monkeypatch)
     executor = HttpAutomationExecutor()
-    run['devices_json'] = json.dumps(executor.snapshot_devices(repository, 'w', [{'id': 'w:ABC'}], run))
+    run['devices_json'] = json.dumps(executor.snapshot_devices(repository.list_devices, 'w', [{'id': 'w:ABC'}], run))
     capabilities = dict.fromkeys(['aoa_identity_fencing_v1', 'aoa_hid_modes_v1',
                                  'aoa_usb_hid_v1', 'aoa_record_input_v1'], True)
     repository.get_worker = lambda _: {'capabilities': capabilities}
@@ -93,7 +93,7 @@ def test_invalid_mapping_does_not_leave_an_untracked_reservation(monkeypatch):
 def test_changed_firmware_declaration_cannot_reuse_a_frozen_run(monkeypatch):
     run, repository, _, _ = prepared_run(monkeypatch)
     executor = HttpAutomationExecutor(session=FakeSession())
-    run['devices_json'] = json.dumps(executor.snapshot_devices(repository, 'w', [{'id': 'w:ABC'}], run))
+    run['devices_json'] = json.dumps(executor.snapshot_devices(repository.list_devices, 'w', [{'id': 'w:ABC'}], run))
     plan = json.loads(run['test_plan_json'])
     plan['aoa']['metadata']['firmware_compatibility']['sha256'] = 'b' * 64
     run['test_plan_json'] = json.dumps(plan)

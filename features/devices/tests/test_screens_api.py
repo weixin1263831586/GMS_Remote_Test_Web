@@ -135,6 +135,26 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("</dev/null", launch)
         self.assertFalse(any("--no-control" in cmd for cmd in ssh_manager.commands))
 
+    def test_scrcpy_crash_after_disconnect_line_reports_crash(self):
+        """视频流建立时崩溃也带 Device disconnected，须报崩溃而不是"确认设备在线"。"""
+        from foundation.ssh_executor import ssh_executor
+
+        crash_log = (
+            "[server] INFO: Device: [unknown] Android GSI on ARM64 (Android 17)\n"
+            "Segmentation fault \n"
+            "WARN: Device disconnected\n"
+        )
+        with patch.object(
+            ssh_executor,
+            "run",
+            return_value=CommandResult(stdout=crash_log, stderr="", code=0),
+        ):
+            reason = screens_api._scrcpy_log_tail(object(), "ABC-123")
+
+        self.assertIn("段错误", reason)
+        self.assertNotIn("确认设备在线", reason)
+        self.assertIn("Device disconnected", reason)
+
     async def test_scrcpy_start_failure_reports_log_reason(self):
         """进程短暂存活但日志无 Connected 时不得误报成功，须带回日志原因。"""
         ssh_manager = FakeSshManager()

@@ -5,10 +5,12 @@ Covers:
 - Archive post-extraction safety for rar/7z bypass
 - Firmware password encryption at rest
 - Worker SQLite WAL + busy_timeout
+- Device claim releases that must prove the lease is still current
 """
 
 from __future__ import annotations
 
+import ast
 import os
 import tempfile
 import unittest
@@ -320,6 +322,68 @@ class TestWorkerSqliteHardening(unittest.TestCase):
                 busy = conn.execute("PRAGMA busy_timeout").fetchone()[0]
                 self.assertEqual(journal.lower(), "wal")
                 self.assertEqual(busy, 30000)
+
+
+# ---------------------------------------------------------------------------
+# P0: device claim release must be fenced against the current lease
+# ---------------------------------------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[2]
+FENCED_RELEASE_METHODS = frozenset({
+    "release_lease_if_current",
+    "release_operation_if_current",
+    "release_source_if_current",
+})
+
+
+class TestDeviceClaimReleaseFencing(unittest.TestCase):
+    """A late callback may only release the lease it can still prove it holds.
+
+    ``DeviceClaimRegistry.release(source_id=...)`` matches on the source alone,
+    so a stale timer that fires after a takeover would release the successor's
+    claim. Production paths must use the ``*_if_current`` variants, which
+    compare device key, lease id, generation and source in one transaction.
+    """
+
+    def _claim_release_calls(self):
+        offenders = []
+        for base in ("features", "foundation", "worker"):
+            for path in (ROOT / base).rglob("*.py"):
+                relative = path.relative_to(ROOT).as_posix()
+                if "/tests/" in relative or "__pycache__" in relative:
+                    continue
+                if relative == "foundation/device_claims.py":
+                    continue  # the registry defines both the checked and raw forms
+                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    func = node.func
+                    if not isinstance(func, ast.Attribute):
+                        continue
+                    if func.attr not in {"release", "force_release"}:
+                        continue
+                    receiver = func.value
+                    name = receiver.attr if isinstance(receiver, ast.Attribute) else getattr(receiver, "id", "")
+                    if name not in {"claims", "registry", "claim_registry"}:
+                        continue
+                    if func.attr == "force_release" and any(
+                        keyword.arg == "expected_claim" for keyword in node.keywords
+                    ):
+                        # An operator release may force a claim only while the
+                        # observed claim it checked is still the active one.
+                        continue
+                    offenders.append((relative, node.lineno, func.attr))
+        return offenders
+
+    def test_production_never_releases_a_claim_by_source_alone(self):
+        self.assertEqual(self._claim_release_calls(), [])
+
+    def test_fenced_release_variants_exist(self):
+        from foundation.device_claims import DeviceClaimRegistry
+
+        for name in sorted(FENCED_RELEASE_METHODS):
+            with self.subTest(name=name):
+                self.assertTrue(callable(getattr(DeviceClaimRegistry, name, None)))
 
 
 if __name__ == "__main__":

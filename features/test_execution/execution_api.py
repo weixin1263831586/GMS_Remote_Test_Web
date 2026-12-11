@@ -189,17 +189,20 @@ async def stop_test(
     owner_id = identity.owner_id
     try:
         from foundation.cluster_port import (
+            active_jobs as active_jobs_for,
+        )
+        from foundation.cluster_port import (
             cancel_durable_job,
             get_cluster_service,
         )
 
-        repository = get_cluster_service().repository
+        cluster = get_cluster_service()
     except (AttributeError, RuntimeError):
         return error_response(
             "The durable test execution service is unavailable", 503
         )
 
-    active_jobs = repository.list_active_jobs_for_owner(owner_id)
+    active_jobs = active_jobs_for(cluster, owner_id)
     if job_id:
         if not any(item.get("id") == job_id for item in active_jobs):
             return error_response("Active test job not found", 404)

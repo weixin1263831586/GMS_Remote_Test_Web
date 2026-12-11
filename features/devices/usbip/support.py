@@ -208,7 +208,7 @@ def reconcile_cluster_usbip_heartbeat(
             _save_usbip_assignments(assignments)
     return changed
 
-def reconcile_cluster_usbip_command(command: dict, repository) -> None:
+def reconcile_cluster_usbip_command(command: dict, refresh_devices) -> None:
     """Apply a terminal Worker USB/IP result even after its HTTP waiter timed out."""
     command_type = str(command.get("command_type") or "")
     status = str(command.get("status") or "")
@@ -223,7 +223,7 @@ def reconcile_cluster_usbip_command(command: dict, repository) -> None:
     result = command.get("result") or {}
     devices = result.get("devices")
     if isinstance(devices, list):
-        repository.refresh_worker_devices(worker_id, devices)
+        refresh_devices(worker_id, devices)
 
     busids = {
         str(item or "").strip()

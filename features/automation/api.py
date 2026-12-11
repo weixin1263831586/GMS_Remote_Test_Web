@@ -30,6 +30,7 @@ from features.automation.service import (
 )
 from features.cluster import get_cluster_service
 from features.users import owner_id_from_request
+from foundation import cluster_port
 from foundation.config import settings
 from foundation.config_paths import automation_profiles_path
 from foundation.error_model import ApiError
@@ -396,8 +397,8 @@ async def get_automation_run_timeline(
     cluster_job_id = str(run.get('cluster_job_id') or '')
     if cluster_job_id:
         try:
-            cluster_events = get_cluster_service().repository.list_timeline(
-                job_id=cluster_job_id, limit=effective_limit
+            cluster_events = cluster_port.job_timeline(
+                get_cluster_service(), cluster_job_id, limit=effective_limit
             )
         except Exception:
             cluster_events = []
@@ -443,8 +444,8 @@ async def get_automation_run_trace(
     cluster_job = None
     if run.get('cluster_job_id'):
         try:
-            cluster_job = get_cluster_service().repository.get_job(
-                run['cluster_job_id']
+            cluster_job = cluster_port.job_record(
+                get_cluster_service(), run['cluster_job_id']
             )
         except Exception:
             cluster_job = None

@@ -91,14 +91,14 @@ def enforce_extra_timeouts(service, cfg: dict) -> int:
             if age is not None and age > options['queue_timeout_seconds']:
                 reason = 'Run queue timeout exceeded'
         elif run['status'] == 'test_running' and options['output_idle_timeout_seconds'] and run.get('cluster_job_id'):
-            from features.cluster import get_cluster_service
+            from foundation import cluster_port
 
             try:
-                repo = get_cluster_service().repository
-                job = repo.get_job(run['cluster_job_id'])
+                cluster = cluster_port.get_cluster_service()
+                job = cluster_port.job_record(cluster, run['cluster_job_id'])
                 if not job or job.get('current_attempt_id') != run.get('attempt_id') or job.get('owner_id') != run.get('created_by'):
                     continue
-                last = repo.job_last_output_at(job['id'], run['attempt_id'])
+                last = cluster_port.job_last_output_at(cluster, job['id'], run['attempt_id'])
                 if not last:
                     # Start measuring at test acceptance, rather than firmware/build time.
                     last = next((event['created_at'] for event in service.list_events(run['id'])

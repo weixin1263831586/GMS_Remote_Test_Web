@@ -264,7 +264,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
             raise ApiError.conflict("Worker 不支持认证语义回放，请更新 Worker")
         context = (known[requested[0]].get("properties") or {}).get("aoa_context") or {}
         action_payload = authorize_semantic_options(action_payload, owner_id, context,
-            repository, body.worker_id, automation_run_id)
+            repository.find_correlated_command, body.worker_id, automation_run_id)
     digest = request_digest(body.worker_id, requested, action_payload, owner_id)
     if body.aoa_debug_session_id:
         require_human_principal(request)
