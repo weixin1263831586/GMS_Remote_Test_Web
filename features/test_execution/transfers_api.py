@@ -86,7 +86,6 @@ router = APIRouter()
 # 下载/解压是日常操作，只需登录；添加本地路径修改主机配置，需要管理员提权。
 # 套件下载/解压会占用磁盘/CPU/带宽且可写主机路径——Agent Token
 # 一律拒绝（human-only）；agent 需要套件信息时走只读的 suites 列表接口。
-_WRITE_AUTH = [Depends(require_human_principal_when_auth_required)]
 _ADD_LOCAL_ELEVATION = [Depends(require_elevated_admin_when_auth_required)]
 
 
@@ -473,13 +472,14 @@ async def list_tradefed_results(
         return error_response("Internal server error", 500)
 
 
-@router.post("/api/test/suites/download-url", dependencies=_WRITE_AUTH)
+@router.post("/api/test/suites/download-url", dependencies=[Depends(require_human_principal_when_auth_required)])
 @handle_api_errors
 async def download_test_suite_from_url(
     request: Request,
     req: TestSuiteDownloadRequest,
 ):
     """Download test suite from URL."""
+    identity = require_identity_context(request, development_resolver=runtime.get_client_id_from_request)
     config = runtime.config_manager.load_config()
     if not req.url:
         return error_response("Download URL cannot be empty", 400)
@@ -506,7 +506,6 @@ async def download_test_suite_from_url(
 
     filename = sanitize_suite_filename_from_url(download_url)
     archive_path = os.path.join(save_dir, filename)
-    identity = require_identity_context(request, development_resolver=runtime.get_client_id_from_request)
     owner_id = identity.owner_id
 
     if is_config_host_local(config):
@@ -692,12 +691,13 @@ async def list_test_suite_archives():
         return JSONResponse(content={"success": True, "archives": archives, "base_path": base_path})
 
 
-@router.post("/api/test/suites/extract-start", dependencies=_WRITE_AUTH)
+@router.post("/api/test/suites/extract-start", dependencies=[Depends(require_human_principal_when_auth_required)])
 @handle_api_errors
 async def start_test_suite_extract(
     request: Request,
     req: TestSuiteExtractRequest,
 ):
+    identity = require_identity_context(request, development_resolver=runtime.get_client_id_from_request)
     config = runtime.config_manager.load_config()
     if not req.archive_path:
         return error_response("Archive path cannot be empty", 400)
@@ -724,9 +724,7 @@ async def start_test_suite_extract(
     if not is_complete_archive_file(archive_path):
         return error_response(f"Incomplete or unsupported archive: {req.archive_path}", 400)
 
-    os.makedirs(extract_dir, exist_ok=True)
     task_id = str(uuid.uuid4())
-    identity = require_identity_context(request, development_resolver=runtime.get_client_id_from_request)
     generation = runtime.suite_task_store.create({
         "task_id": task_id,
         "owner_id": identity.owner_id,
@@ -857,10 +855,11 @@ def recover_suite_tasks() -> list[asyncio.Task]:
     return recovered
 
 
-@router.post("/api/test/suites/extract", dependencies=_WRITE_AUTH)
+@router.post("/api/test/suites/extract", dependencies=[Depends(require_human_principal_when_auth_required)])
 @handle_api_errors
 async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequest):
     """Extract test suite archive."""
+    identity = require_identity_context(request, development_resolver=runtime.get_client_id_from_request)
     config = runtime.config_manager.load_config()
     if not req.archive_path:
         return error_response("Archive path cannot be empty", 400)
@@ -886,7 +885,6 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
         task_id = ""
         generation = 0
         try:
-            os.makedirs(extract_dir, exist_ok=True)
             # Named and omitted directories share one publication. A failed
             # extract stays in the stage, so the visible tree is unchanged.
             # The stage path is on the task before the swap, so a controller
@@ -900,9 +898,6 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 or os.path.basename(resolved_name) != resolved_name
             ):
                 return error_response("Suite extract directory is not available", 400)
-            identity = require_identity_context(
-                request, development_resolver=runtime.get_client_id_from_request,
-            )
             task_id, generation = _open_suite_transfer(
                 identity,
                 kind="extract",
@@ -911,6 +906,7 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 target_dir_name=resolved_name,
                 message=f"Preparing extraction: {os.path.basename(archive_path)}",
             )
+            os.makedirs(extract_dir, exist_ok=True)
             staged_parent = tempfile.mkdtemp(prefix=".suite-stage-", dir=extract_dir)
             try:
                 recorded = runtime.suite_task_store.update(
@@ -987,9 +983,6 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 return error_response(
                     f"不支持的压缩包格式: {os.path.basename(archive_path)}", 400
                 )
-            identity = require_identity_context(
-                request, development_resolver=runtime.get_client_id_from_request,
-            )
             task_id, generation = _open_suite_transfer(
                 identity,
                 kind="extract",

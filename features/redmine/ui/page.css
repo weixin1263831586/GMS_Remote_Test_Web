@@ -339,6 +339,11 @@
     .daily-brief-analysis-overlay .analysis-doc code { color:var(--info-color); }
     .daily-brief-analysis-overlay .daily-brief-section { background:var(--card-bg); border-color:var(--lighter-bg); }
     .daily-brief-modal-footer { width:100%; }
+    @media (max-width:760px) {
+        .daily-brief-analysis-overlay .daily-brief-modal-footer {
+            --ui-filter-control-height:var(--ui-touch-target-height);
+        }
+    }
     /* 实时分析进度时间线（「查看分析」弹框优化） */
     .analysis-timeline { display:flex; flex-direction:column; gap:2px;  line-height:1.6; }
     .analysis-timeline-item { display:flex; align-items:baseline; gap:8px; padding:4px 6px; border-radius:6px; overflow-wrap:anywhere; }

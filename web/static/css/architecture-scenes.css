@@ -1,18 +1,5 @@
 /* Architecture scenes: high-fidelity node / connector visual language.
    Shared workspace-tabs.css owns all tab height/selected/hover states. */
-/* Capture the canonical role tokens before the canvas locally compensates for
-   its geometry zoom. The legend and bottom tables keep the unscaled tokens. */
-.architecture-v2{
-  --scene-base-title:var(--ui-type-size-section);
-  --scene-base-compact:var(--ui-type-size-compact);
-  --scene-base-body:var(--ui-type-size-body);
-}
-.architecture-v2 .arch-scene-canvas{
-  --ui-type-size-section:calc(var(--scene-base-title) * var(--scene-text-ratio,1));
-  --ui-type-size-page:var(--ui-type-size-section);
-  --ui-type-size-compact:calc(var(--scene-base-compact) * var(--scene-text-ratio,1));
-  --ui-type-size-body:calc(var(--scene-base-body) * var(--scene-text-ratio,1));
-}
 .architecture-v2 .arch-scene-panel{
   border:1px solid color-mix(in srgb,var(--primary-color) 28%,var(--border-color));
   background:radial-gradient(ellipse at 48% 0%,color-mix(in srgb,var(--primary-color) 12%,transparent),transparent 60%),

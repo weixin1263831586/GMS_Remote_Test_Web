@@ -13,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 from bootstrap.application import create_app
 from features.auth import auth_service
 from features.system import security_audit_logger
+from tests.websocket_fixtures import rejected_websocket_messages
 
 
 _ED25519_TEST_KEY_PEM: bytes | None = None
@@ -433,18 +434,10 @@ class SecurityBoundaryTests(SecurityBoundaryFixtureTests):
         self.assertEqual(suite_management.status_code, 403)
 
         for path in ("/api/system/websocket/terminal_browser", "/websockify"):
-            with (
-                self.assertRaises(WebSocketDisconnect) as raised,
-                self.client.websocket_connect(
-                    path,
-                    headers={
-                        "Origin": "https://testserver",
-                        "Cookie": f"gms_session={self.client.cookies.get('gms_session')}",
-                    },
-                ),
-            ):
-                pass
-            self.assertEqual(raised.exception.code, 4403)
+            self.assertEqual(
+                rejected_websocket_messages(self.client, path, origin="https://testserver"),
+                [("websocket.close", 4403)],
+            )
 
     def test_regular_user_must_elevate_before_device_burning(self):
         self.assertEqual(self._setup_admin().status_code, 200)

@@ -115,8 +115,6 @@ AUTH_ONLY_ALLOWLIST: set[tuple[str, str]] = {
     ("features/test_execution/parse_api.py", "/api/test/parse-args"),
     ("features/test_execution/suites_api.py", "/api/test/suites/apk/analyze"),
     ("features/test_execution/suites_api.py", "/api/test/suites/diagnose-target"),
-    ("features/test_execution/transfers_api.py", "/api/test/suites/download-url"),
-    ("features/test_execution/transfers_api.py", "/api/test/suites/extract-start"),
     ("features/users/config_api.py", "/api/sidebar-order"),
     ("features/users/device_groups.py", "/api/device-groups"),
     ("features/users/users_api.py", "/api/users/detect"),

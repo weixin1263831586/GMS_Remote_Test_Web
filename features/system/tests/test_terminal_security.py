@@ -21,6 +21,7 @@ from features.system.host.terminal.service import (
 )
 from features.system.state import global_state
 from foundation.device_claims import DeviceClaimRegistry
+from tests.websocket_fixtures import rejected_websocket_messages
 
 
 class _FakeChannel:
@@ -108,12 +109,12 @@ class TerminalSecurityTests(unittest.TestCase):
     def test_terminal_message_requires_elevation_even_on_non_terminal_socket_name(self):
         self.assertEqual(self._setup_admin().status_code, 200)
         self.assertEqual(self._login_operator().status_code, 200)
-        with self.assertRaises(WebSocketDisconnect) as rejected, self.client.websocket_connect(
-            "/api/system/websocket/terminal_workspace",
-            headers={"Origin": "http://testserver"},
-        ):
-            self.fail("terminal handshake unexpectedly accepted an ordinary session")
-        self.assertEqual(rejected.exception.code, 4403)
+        self.assertEqual(
+            rejected_websocket_messages(
+                self.client, "/api/system/websocket/terminal_workspace", origin="http://testserver",
+            ),
+            [("websocket.close", 4403)],
+        )
         with self.client.websocket_connect(
             "/api/system/websocket/workspace-bypass-attempt",
             headers={"Origin": "http://testserver"},

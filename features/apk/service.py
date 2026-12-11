@@ -150,6 +150,14 @@ def apk_execution(task_id: str, task: dict) -> TaskExecution:
     return TaskExecution(task_id, int(task.get('generation', 0)), str(task.get('fence_token') or ''))
 
 
+def apk_fence_current(owner_id: str, execution: TaskExecution) -> bool:
+    registry = bound_task_registry()
+    return registry is not None and registry.domain_fence_matches(
+        idempotency_key(APK_ANALYSIS.kind, execution.task_id, owner_id=owner_id),
+        owner_id=owner_id, generation=execution.generation, token=execution.token,
+    )
+
+
 def transition_apk_task_locked(task_id: str, status: str, *, execution: TaskExecution, **fields) -> bool:
     """Commit only the generation that was authorized by the durable task."""
     task = runtime.global_state.apk_analysis_tasks.get(task_id)
@@ -520,7 +528,11 @@ def _publish_jadx_output_locked(
             return False
         return None  # Ownership changed: preserve artifacts for reconciliation.
 
-    return publish_directory(tmp_output, output_dir, commit=commit, committed=committed)
+    owner_id = runtime.global_state.apk_analysis_tasks[task_id]['owner_id']
+    return publish_directory(
+        tmp_output, output_dir, commit=commit, committed=committed,
+        authorize=lambda: apk_fence_current(owner_id, execution),
+    )
 
 
 def _record_apk_receipt(

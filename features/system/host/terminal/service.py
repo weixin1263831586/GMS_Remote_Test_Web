@@ -239,7 +239,15 @@ def _terminal_device_claim_valid(session_info: dict[str, Any]) -> bool:
 def create_local_terminal_channel(command: list[str] | None = None) -> LocalPtyChannel:
     shell = os.environ.get("SHELL") or "/bin/bash"
     terminal_command = command or [shell, "-l"]
-    env = os.environ.copy()
+    # The interactive child needs the account's shell environment and Android
+    # tooling paths. Controller credentials and service configuration stay here.
+    env = {
+        key: os.environ[key]
+        for key in ("HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LANGUAGE", "LC_ALL",
+                    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
+                    "ANDROID_HOME", "ANDROID_SDK_ROOT", "ADB_SERVER_SOCKET", "JAVA_HOME", "TMPDIR")
+        if key in os.environ
+    }
     # The browser advertises xterm-256color and remote Paramiko channels use
     # the same terminal type. Do not inherit TERM=xterm/dumb from the service
     # manager, otherwise readline may choose capabilities that disagree with

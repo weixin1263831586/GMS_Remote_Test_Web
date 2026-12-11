@@ -453,7 +453,10 @@ def publish_downloaded_archive(
         return status == "completed"
 
     try:
-        return publish_file(part_path, archive_path, commit=commit, committed=committed)
+        return publish_file(
+            part_path, archive_path, commit=commit, committed=committed,
+            authorize=lambda: task_store.holds(task_id, generation),
+        )
     except ValueError:
         return False
 
@@ -544,7 +547,10 @@ def publish_extracted_suite(
         return status == "completed"
 
     try:
-        return publish_directory(staged, target, commit=commit, committed=committed)
+        return publish_directory(
+            staged, target, commit=commit, committed=committed,
+            authorize=lambda: task_store.holds(task_id, generation),
+        )
     except ValueError:
         return False
 

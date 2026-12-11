@@ -466,7 +466,7 @@
     overflow: auto;
 }
 #page-test-suites .suite-file-table > :is(.suite-file-table-head, .suite-file-list) {
-    box-sizing: border-box; min-width: var(--suite-table-min-width);
+    min-width: var(--suite-table-min-width);
 }
 #page-test-suites .suite-file-table-head,
 #page-test-suites.page-ui-rework .suite-file-row {

@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -376,25 +377,34 @@ def _run_analysis(task_id, output_dir, fake_process, monkeypatch, tmp_path, seed
     夹具必须在 create_subprocess_exec 被调用时创建，而不是预先写好。
     """
     state, task = _analysis_state(tmp_path, task_id)
+    task.update(status="uploaded", generation=0, fence_token="", progress=0)
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    _bind_registry(tmp_path, monkeypatch)
+    store.upsert(task_id, task)
     monkeypatch.setattr(runtime, "global_state", state)
-    monkeypatch.setattr(runtime, "apk_task_store", None)
+    monkeypatch.setattr(runtime, "apk_task_store", store)
     monkeypatch.setattr(runtime, "jadx_timeout", 10)
     monkeypatch.setattr(runtime, "config_manager", None)
     monkeypatch.setattr(runtime, "jadx_path", "jadx")
+    execution = apk.claim_apk_analysis_locked(task_id, output_dir)
+    assert execution is not None
+    staged = Path(apk._jadx_tmp_output_dir(output_dir, execution))
 
     async def fake_exec(*args, **kwargs):
         if seed is not None:
-            seed()
+            seed(staged)
         return fake_process
 
     async def exercise():
         with patch("asyncio.create_subprocess_exec", new=fake_exec):
             await apk.run_jadx_analysis(
                 task_id, str(tmp_path / "app.apk"), output_dir,
-                execution=TaskExecution(task_id, 1, "test-fence"),
+                execution=execution,
             )
 
     asyncio.run(exercise())
+    if task["status"] == "completed":
+        assert not staged.exists()
     return task
 
 
@@ -407,9 +417,7 @@ def test_jadx_partial_errors_with_sources_still_complete(tmp_path, monkeypatch):
     """
     task_id = "00000000-0000-0000-0000-000000000020"
     output_dir = tmp_path / "out"
-    tmp_output = tmp_path / "out.tmp-test-fence"  # run_jadx_analysis 实际写入的目录
-
-    def seed_jadx_output():
+    def seed_jadx_output(tmp_output):
         (tmp_output / "sources" / "a").mkdir(parents=True)
         (tmp_output / "sources" / "a" / "B.java").write_text("class B {}")
 
@@ -430,7 +438,6 @@ def test_jadx_partial_errors_with_sources_still_complete(tmp_path, monkeypatch):
     assert task["jadx_error_count"] == 19
     # 临时目录已原子切换为正式目录
     assert (output_dir / "sources" / "a" / "B.java").is_file()
-    assert not tmp_output.exists()
 
 
 def test_jadx_stale_output_does_not_masquerade_as_success(tmp_path, monkeypatch):
@@ -461,9 +468,7 @@ def test_jadx_success_replaces_stale_output(tmp_path, monkeypatch):
     stale = output_dir / "sources" / "old"
     stale.mkdir(parents=True)
     (stale / "Stale.java").write_text("class Stale {}")
-    tmp_output = tmp_path / "out.tmp-test-fence"
-
-    def seed_fresh_output():
+    def seed_fresh_output(tmp_output):
         fresh = tmp_output / "sources" / "new"
         fresh.mkdir(parents=True)
         (fresh / "Fresh.java").write_text("class Fresh {}")
@@ -482,16 +487,13 @@ def test_jadx_success_replaces_stale_output(tmp_path, monkeypatch):
     assert task["jadx_exit_code"] == 0
     assert (output_dir / "sources" / "new" / "Fresh.java").is_file()
     assert not (output_dir / "sources" / "old").exists()
-    assert not tmp_output.exists()
 
 
 def test_jadx_success_without_readable_sources_stays_incomplete(tmp_path, monkeypatch):
     """退出码 0 但切换后读不到 .java，不能把任务写成完成。"""
     task_id = "00000000-0000-0000-0000-000000000024"
     output_dir = tmp_path / "out"
-    tmp_output = tmp_path / "out.tmp-test-fence"
-
-    def seed_empty_output():
+    def seed_empty_output(tmp_output):
         (tmp_output / "sources").mkdir(parents=True)
 
     task = _run_analysis(

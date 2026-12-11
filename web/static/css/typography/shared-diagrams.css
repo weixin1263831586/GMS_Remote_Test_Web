@@ -135,24 +135,18 @@ html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-mini p { font-s
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-step { font-size: var(--ui-type-size-compact); }
 
 /* web/static/css/architecture-scenes.css */
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-label { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title strong { font-weight: var(--ui-type-weight-bold); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title small { font-size: var(--ui-type-size-compact); font-weight: var(--ui-type-weight-medium); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-node--control[data-scene-node="controller"] .arch-scene-title strong,
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-node--control[data-scene-node="control"] .arch-scene-title strong { font-size: var(--ui-type-size-page); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-chip { font-size: var(--ui-type-size-compact); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-label { font-size: calc(var(--ui-type-size-body) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title strong { font-size: calc(var(--ui-type-size-section) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-bold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title small { font-size: calc(var(--ui-type-size-compact) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-medium); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-chip { font-size: calc(var(--ui-type-size-compact) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-sidecard h3 { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-legend li { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-key { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-boundaries { font-size: var(--ui-type-size-compact); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card h2 { font-size: var(--ui-type-size-small); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card h2 { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card table { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card th { font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-platform-bottom .arch-v2-info-panel h2,
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card h2 { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card :is(th,td) { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-platform-bottom .arch-v2-info-panel :is(th,td) { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title strong { font-size: var(--ui-type-size-section); }
 
 /* web/static/css/data-table-page.css */
 html[data-ui-type-root="data-table"] body { font-family: var(--ui-type-font-sans); }

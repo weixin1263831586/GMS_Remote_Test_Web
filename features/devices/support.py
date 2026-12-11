@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # Shared review-page login shell used by deployment/debug approval routes;
 # request data stays behind authenticated APIs.
 LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=55ec37b5dd8b">
 <link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
 <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
 <script src="/static/js/utils.js?v=c899c8346ef7" defer></script>
@@ -99,10 +99,9 @@ def device_mutation_guard(
                 if single:
                     devices = [single]
             devices = [str(item).strip() for item in devices if str(item or "").strip()]
-            # No resolved device means there is nothing to fence. Running the
-            # handler here used to skip the claim entirely.
+            # Every mutation needs a resolved device to fence.
             if not devices:
-                return error_response("No valid device serials", status_code=400)
+                return error_response("An explicit device selection is required", status_code=400)
             source_id, records, conflict = acquire_device_operation_claim(
                 request,
                 devices,

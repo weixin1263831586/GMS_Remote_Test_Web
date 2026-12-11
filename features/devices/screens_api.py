@@ -9,7 +9,6 @@ from fastapi.responses import JSONResponse
 
 from foundation.error_model import ApiError, record_internal_error
 from foundation.novnc import novnc_url
-from foundation.responses import error_response
 from foundation.security import sanitize_device_ids
 
 from . import runtime
@@ -76,11 +75,6 @@ async def show_device_screens(req: DeviceActionRequest, request: Request):
         config = runtime.config_manager.load_config()
         ubuntu_user = runtime.config_manager.get_ubuntu_user(config)
 
-        if not devices:
-            return error_response(
-                "An explicit device selection is required",
-                status_code=400,
-            )
         conflict = device_claim_conflict_response(
             devices,
             device_fencing_owner_id(request),

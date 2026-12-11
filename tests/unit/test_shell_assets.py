@@ -25,12 +25,15 @@ class ScriptSources(HTMLParser):
         self.sources = []
         self.styles = []
         self.bundled_styles = []
+        self.runtime_scripts = []
         self.feed(source)
 
     def handle_starttag(self, tag, attributes):
         attributes = dict(attributes)
         if tag == "script" and "src" in attributes:
             self.sources.append(attributes["src"])
+            if "data-shell-runtime" in attributes:
+                self.runtime_scripts.append(attributes["src"])
         if tag == "link" and attributes.get("rel") == "stylesheet":
             self.styles.append(attributes["href"])
             if "data-shell-styles" in attributes:
@@ -59,12 +62,13 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     source = templates.env.loader.get_source(templates.env, "shell.html")[0]
     originals = create_shell_templates(ROOT / "web/shell", production=True, bundle_assets=False)
     old_source = originals.env.loader.get_source(originals.env, "shell.html")[0]
-    old_scripts = ScriptSources(old_source).sources
+    old_markup = ScriptSources(old_source)
+    old_scripts = old_markup.sources
     new_scripts = ScriptSources(source).sources
     start = next(index for index, src in enumerate(old_scripts) if "/shell-client-identity.js" in src)
     end = next(index for index, src in enumerate(old_scripts) if "/shell-main.js" in src) + 1
     asset = templates.runtime_bundle.asset
-    assert end - start == 14
+    assert old_scripts[start:end] == old_markup.runtime_scripts
     # 非 bundle 资源保持原始路径，但 ?v= 统一被 StaticAssetVersioner 重写为
     # 内容摘要（旧手工日期标签不再参与），因此断言仅比较 path 部分。
     expected_paths = [src.split("?")[0] for src in old_scripts]

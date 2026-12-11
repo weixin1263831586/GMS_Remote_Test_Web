@@ -41,19 +41,20 @@ class LocalPtyChannel:
         cwd: str | None = None,
         env: dict[str, str] | None = None,
     ):
-        self.command = command
-        self.cwd = cwd or os.path.expanduser("~")
-        self.env = env or os.environ.copy()
+        if not command or not os.path.isabs(command[0]):
+            raise ValueError("Local terminal executable must be an absolute path")
+        home = cwd or os.path.expanduser("~")
+        terminal_env = env if env is not None else {"HOME": home, "TERM": "xterm-256color"}
         self.pid, self.fd = pty.fork()
         self.closed = False
         self._reaped = False
 
         if self.pid == 0:
             try:
-                os.chdir(self.cwd)
-                # pty 子进程按设计直接 exec 用户选择的终端程序：
-                # argv 列表、无 shell 拼接，serial/用户名等动态值不经解释器。
-                os.execvpe(command[0], command, self.env)
+                os.chdir(home)
+                os.environ.clear()
+                os.environ.update(terminal_env)
+                os.execv(command[0], command)
             except Exception as exc:
                 os.write(
                     2,
@@ -79,7 +80,7 @@ class LocalPtyChannel:
         except BlockingIOError:
             return b""
         except OSError:
-            self.closed = True
+            # The owner still needs to close the master FD and reap the child.
             return b""
 
     def send(self, data: str | bytes) -> int:

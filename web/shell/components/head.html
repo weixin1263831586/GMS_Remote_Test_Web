@@ -6,10 +6,10 @@
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="preload" as="script" href="/static/js/browser-session.js?v=6a54c39fba91">
     <link rel="preload" as="script" href="/static/js/shell/shell-early-boot.js" fetchpriority="high">
-    <link rel="stylesheet" href="/static/css/common.css?v=289319a8bde4" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/common.css?v=da0ef1bb64bd" data-shell-styles>
     <link rel="stylesheet" href="/static/css/markdown.css?v=dbb923c3b85a" data-shell-styles>
     <link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/common-components.css?v=21048ea98bc1" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/common-components.css?v=4d3b143410ce" data-shell-styles>
     <link rel="stylesheet" href="/static/css/loading-orbit.css?v=c50b08f4d157" data-shell-styles>
     <link rel="stylesheet" href="/static/css/common-layout.css?v=908c4cbc7a0f" data-shell-styles>
     <link rel="stylesheet" href="/static/css/common-page.css?v=f96f3f854d2b" data-shell-styles>
@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="/static/css/device-inventory.css?v=2df417537bc3" data-shell-styles>
     <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d" data-shell-styles>
     <link rel="stylesheet" href="/static/css/workspace-panels.css?v=178fc20b3a47" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/other-workspaces.css?v=2030f06c7b91" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/other-workspaces.css?v=1c78b45fd247" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-workspace.css?v=76780da4d5ff" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-desktop-workspace.css?v=d3c97e24e4f9" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-terminal-workspace.css?v=9ca14657e367" data-shell-styles>
@@ -33,7 +33,7 @@
     <link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c" data-shell-styles>
     <link rel="stylesheet" href="/static/css/vpn-proxy-panel.css?v=2637e3a0fc08" data-shell-styles>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/typography.css?v=5bb3fcb5292f" data-shell-styles>
     <link rel="stylesheet" href="/static/vendor/xterm/xterm.css?v=832f3f2c603b">
     <link rel="stylesheet" href="/static/css/shell-extra.css?v=28aa81ad53ee">
     <link rel="stylesheet" href="/static/css/aoa-workbench.css?v=89543425c2c0">
@@ -59,7 +59,7 @@
     <!-- Shell 定义保持在页面模块之前执行；defer 让下载并行且不阻塞 HTML 解析。 -->
     <script src="/static/js/shell/ui-primitives.js?v=2c1370e00712" defer></script>
     <script src="/static/js/workspace-resizer.js?v=0ac12e2b5b99" defer></script>
-    <script src="/static/js/workspace-tabs.js?v=fe73bbc69f40" defer></script>
+    <script src="/static/js/workspace-tabs.js?v=36f46a3abca0" defer></script>
     <script src="/static/js/shell/device-presentation.js?v=a47aac9e7849" defer></script>
     <script src="/static/js/shell/device-inventory.js?v=55ed3205201b" defer></script>
     <!-- 加载共享工具函数（含 GmsThemeColor） - 终端与页面脚本依赖，须先于其执行 -->
@@ -68,17 +68,17 @@
     <script src="/static/js/shell/shell-client-identity.js?v=e4ef0d6d8086" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-host-management.js?v=d6a5369a14d4" defer data-shell-runtime></script>
     <script src="/static/js/shell/host-workspace-runtime.js" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-workspace.js?v=10f04f55496c" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-terminal-workspace.js?v=7c7209e63fcc" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-workspace.js?v=e729a1616cd6" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-terminal-workspace.js?v=3677f10b2560" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-user-management.js?v=ceea92c7b43d" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-management.js?v=6612298fe2e0" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-device-groups.js?v=afe4dfb31cc3" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-device-groups.js?v=385ef890e1dc" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-uiaction.js?v=eff4492234f6" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-config-viewer.js?v=a1ff734dca9a" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-device-override.js?v=a750114b5c77" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-page-switching.js?v=a0520a9d8a05" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-device-override.js?v=a3a56aafb43b" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-page-switching.js?v=16b815ade252" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-knowledge-outline.js?v=af3c4680dd2e" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-personal-knowledge.js?v=f3c09fb65eb1" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-personal-knowledge.js?v=42d2a52e0d94" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-main.js?v=18386d1129d4" defer data-shell-runtime></script>
     <!-- AOA 工作台独立于不可变 shell bundle，便于设备页增量部署；它依赖
          上面的设备 UI 控制/Worker 轮询函数，但不参与 14 段运行时打包。
@@ -124,8 +124,8 @@
     <script src="/static/js/gms-scan-controller.js?v=96e8eb81ac90" defer></script>
     <script src="/static/js/shell/utility-tools.js?v=c5cd49e25f41" defer></script>
     <script src="/static/js/shell/weekly-report.js?v=02b23ee66bb4" defer></script>
-    <script src="/static/js/shell/arrow-nav.js?v=a78247c68e7b" defer></script>
-    <script src="/static/js/shell/shell-terminal.js?v=141db5b72bca" defer></script>
+    <script src="/static/js/shell/arrow-nav.js?v=e66c742866f6" defer></script>
+    <script src="/static/js/shell/shell-terminal.js?v=df0dae763dca" defer></script>
     <script src="/static/js/shell/sidebar-dnd.js?v=02b7f188cf68" defer></script>
     <script src="/static/js/shell/workspace-devices.js?v=95f122fe0b2d" defer></script>
     <!-- 加载通知中心 - 页面脚本依赖，须先于其执行 -->
@@ -134,7 +134,7 @@
     <script src="/static/js/pages/test-suite-browser.js?v=ebae173209d1" defer></script>
     <script src="/static/js/pages/test-suite-browser-transfer.js?v=0ed2515386a0" defer></script>
     <script src="/static/js/pages/test-suite-browser-reports.js?v=d1ad043fd5d0" defer></script>
-    <script src="/static/js/pages/test-suite-browser-files.js?v=6c2810ec0c3c" defer></script>
+    <script src="/static/js/pages/test-suite-browser-files.js?v=0928fda27b06" defer></script>
     <script src="/static/js/pages/test-suite-browser-devices.js?v=e6397aa4bd57" defer></script>
     <script src="/static/js/pages/firmware-aoa-preflight.js?v=14c9182fc95f" defer></script>
     <script src="/static/js/pages/firmware-burn.js?v=6ba24abef313" defer></script>
@@ -147,7 +147,7 @@
     <script src="/static/js/pages/vpn-control.js?v=bc2d516b3edb" defer></script>
     <script src="/static/js/pages/file-browser.js?v=f257b29721e4" defer></script>
     <script src="/static/js/pages/test-control.js?v=22fafe5b3fa7" defer></script>
-    <script src="/static/js/shell/system-settings.js?v=78238ce40938" defer></script>
+    <script src="/static/js/shell/system-settings.js?v=fad8eebdc0b2" defer></script>
     <script src="/static/js/pages/test-reports.js?v=0b460b6f8cf2" defer></script>
     <script src="/static/js/pages/report-analysis.js?v=49b7d891875b" defer></script>
     <script src="/static/js/pages/report-analysis-activity.js?v=2b650a2edeea" defer></script>

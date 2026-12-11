@@ -295,7 +295,8 @@ class DeviceClaimRegistry:
                         ):
                             conflicts.append(self._claim_dict(row))
                 if conflicts:
-                    conn.rollback()
+                    # Expiry transitions are independent of the rejected acquisition.
+                    conn.commit()
                     return False, conflicts
 
                 records = []
@@ -376,6 +377,9 @@ class DeviceClaimRegistry:
                     )
                 conn.commit()
                 return True, records
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 self._close(conn)
 
@@ -824,17 +828,15 @@ class DeviceClaimRegistry:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                self._expire(conn, now)
                 cursor = conn.execute(
                     """UPDATE device_claims SET status=?,released_at=?
                        WHERE device_key=? AND id=? AND generation=?
                          AND source_id=? AND status='active'""",
                     (status, now, device_key, lease_id, int(generation), source_id),
                 )
-                if cursor.rowcount != 1:
-                    conn.rollback()
-                    return False
                 conn.commit()
-                return True
+                return cursor.rowcount == 1
             except Exception:
                 conn.rollback()
                 raise
@@ -848,11 +850,10 @@ class DeviceClaimRegistry:
         *,
         status: str = "released",
     ) -> bool:
-        """Release every active row of a source when each lease is still current.
+        """Release the recorded leases of a source when each is still current.
 
-        The check and the update share one transaction, so a successor that
-        reused any of these devices keeps its claim. Rows on other workers
-        stay with this source and are released together.
+        A source can span workers. The caller supplies each lease to release,
+        and the check and update share one transaction.
         """
         if status not in {"released", "cancelled", "converted", "expired", "failed", "reconciled", "reviewed"}:
             raise ValueError("invalid device claim release status")
@@ -863,22 +864,29 @@ class DeviceClaimRegistry:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                for device_key, lease_id, generation in leases:
-                    row = conn.execute(
-                        """SELECT 1 FROM device_claims WHERE device_key=? AND id=?
-                           AND generation=? AND source_id=? AND status='active'""",
-                        (device_key, lease_id, int(generation), source_id),
-                    ).fetchone()
-                    if row is None:
-                        conn.rollback()
-                        return False
-                conn.execute(
+                self._expire(conn, now)
+                active = {
+                    (row["device_key"], row["id"], row["generation"])
+                    for row in conn.execute(
+                        """SELECT device_key, id, generation FROM device_claims
+                           WHERE source_id=? AND status='active'""",
+                        (source_id,),
+                    )
+                }
+                recorded = {(device_key, lease_id, int(generation)) for device_key, lease_id, generation in leases}
+                if not recorded <= active:
+                    conn.commit()
+                    return False
+                conn.executemany(
                     """UPDATE device_claims SET status=?,released_at=?
-                       WHERE source_id=? AND status='active'""",
-                    (status, now, source_id),
+                       WHERE id=?""",
+                    [(status, now, lease_id) for _, lease_id, _ in recorded],
                 )
                 conn.commit()
                 return True
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 self._close(conn)
 

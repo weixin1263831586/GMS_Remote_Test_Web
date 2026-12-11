@@ -86,7 +86,7 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <title>GMS助手</title>
 <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
 <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
-<link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
+<link rel="stylesheet" href="/static/css/typography.css?v=5bb3fcb5292f">
 <style>
   html, body { margin: 0; height: 100%; background: var(--page-background);
       }
@@ -117,7 +117,7 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
   <button id="assistant-boot-retry" type="button" hidden>重试</button>
 </div></div>
 <script src="/static/js/embedded-ui/resource-registry.js?v=956bdf6c55c1" defer></script>
-<script src="/static/js/embedded-workspace.js?v=51f19fe7e869" defer></script>
+<script src="/static/js/embedded-workspace.js?v=74cff9988bec" defer></script>
 <script src="/static/js/pages/gms-assistant-boot.js?v=4a0fb6d16172" defer></script>
 </body>
 </html>
@@ -309,7 +309,7 @@ async def _proxy_gms_assistant_path(path: str, request: Request, proxy_base: str
         if path.startswith("public/agents/") and path.endswith("/chat"):
             return HTMLResponse(
                 """<!doctype html><html lang='zh-CN' data-ui-type-root='assistant-unconfigured'><meta charset='utf-8'>
-<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6"><link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a"><style>
+<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6"><link rel="stylesheet" href="/static/css/typography.css?v=5bb3fcb5292f"><style>
 body{margin:0;color:var(--text-primary);background:var(--page-background)}
 main{max-width:640px;margin:8vh auto;padding:28px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px}
 code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
