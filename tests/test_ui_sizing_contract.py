@@ -1791,11 +1791,24 @@ def test_shared_button_focus_ring_has_one_visual_owner():
         for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", content):
             if ":focus" not in selectors or not re.search(r"\boutline(?:-offset|-width|-style|-color)?\s*:", declarations):
                 continue
-            if guard in selectors:
-                # Explicitly excluded physical button roles retain their own
-                # non-button focus indicator.
-                continue
-            assert not physical_button.search(selectors), (str(path), selectors.strip())
+            # Check each top-level selector independently; a guarded field
+            # selector must not excuse an unguarded button in the same rule.
+            depth = 0
+            start = 0
+            parts = []
+            for index, char in enumerate(selectors):
+                if char in "([":
+                    depth += 1
+                elif char in ")]":
+                    depth -= 1
+                elif char == "," and depth == 0:
+                    parts.append(selectors[start:index])
+                    start = index + 1
+            parts.append(selectors[start:])
+            for part in parts:
+                if guard in part:
+                    continue
+                assert not physical_button.search(part), (str(path), part.strip())
     # A workspace tab uses the existing selected underline instead of a second frame.
     tabs = (CSS / "workspace-tabs.css").read_text(encoding="utf-8")
     assert re.search(r"\.workspace-tabs > \.workspace-tab:focus-visible\s*\{[^}]*outline:\s*none", tabs)
