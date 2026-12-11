@@ -211,7 +211,7 @@ function extractRedmineDropContext(dataTransfer, url) {
 async function handleRedmineAttachment(url, context = {}) {
     const originalUrl = url;
     const activity = beginReportAnalysisActivity(
-        '正在获取报告附件', '正在验证下载地址，随后由服务器解析报告'
+        '正在获取报告附件', '正在验证下载地址，随后由服务器解析报告', 'Redmine 报告附件'
     );
     const controller = new AbortController();
     currentRedmineRequest = controller;
@@ -374,7 +374,7 @@ async function submitRedmineAuth(url) {
     ModalManager.unregisterDynamic('redmine-auth-modal');
     const activity = beginReportAnalysisActivity(
         '服务器正在下载并解析 Redmine 报告',
-        '已提交认证信息，正在服务端下载、解压和统计测试结果'
+        '已提交认证信息，正在服务端下载、解压和统计测试结果', 'Redmine 报告附件'
     );
     const controller = new AbortController();
     currentRedmineRequest = controller;
@@ -420,7 +420,7 @@ async function handleReportFile(file) {
     if (!file) return;
     const fileName = file.name || '测试报告';
     const activity = beginReportAnalysisActivity(
-        '正在上传测试报告', fileName + ' · 上传完成后将继续进行服务端解析'
+        '正在上传测试报告', '上传完成后将继续进行服务端解析', fileName
     );
 
     try {
@@ -500,7 +500,7 @@ async function handleReportFolder(files) {
     const fileCount = files.length;
     const activity = beginReportAnalysisActivity(
         '正在上传报告文件夹',
-        fileCount + ' 个文件 · 上传完成后将继续进行服务端解析'
+        '上传完成后将继续进行服务端解析', '报告文件夹（' + fileCount + ' 个文件）'
     );
 
     try {
@@ -617,7 +617,16 @@ function displayReportAnalysis(data) {
         reportActiveName.textContent = displayName;
         reportActiveName.title = displayName;
     }
-    if (reportActiveFile) reportActiveFile.hidden = false;
+    if (reportActiveFile) {
+        reportActiveFile.hidden = false;
+        reportActiveFile.dataset.phase = 'completed';
+        const track = reportActiveFile.querySelector('.analysis-status-track');
+        track?.classList.remove('analysis-status-track--indeterminate');
+        const fill = track?.querySelector('.analysis-status-fill');
+        if (fill) fill.style.width = '100%';
+    }
+    const activity = $('report-analysis-activity');
+    if (activity) activity.hidden = true;
 
     if (summaryDiv && data.summary) {
         const summary = data.summary;
