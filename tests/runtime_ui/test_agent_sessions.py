@@ -488,7 +488,11 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                     self.assertEqual(panel, external["panels"][0])
                 self.assertEqual(layout["panels"][0]["radius"], "6px")
             check("#page-test-suites", [".suite-browser-toolbar", ".suite-browser-header"], aligned=True)
-            check("#page-test-suites", [".suite-sidebar-filter", ".suite-search-bar"], aligned=True)
+            self.assertEqual(page.locator("#page-test-suites .suite-browser-main > .ui-workspace-toolbar").count(), 1)
+            toolbar = page.locator("#page-test-suites .suite-browser-header")
+            self.assertEqual(toolbar.locator("#suite-file-search").count(), 1)
+            self.assertEqual(toolbar.locator("#suite-browser-breadcrumb").count(), 1)
+            self.assertLessEqual(toolbar.locator("#suite-file-search").bounding_box()["width"], 240)
         finally:
             page.close()
 

@@ -21,7 +21,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 page.set_viewport_size({"width": width, "height": height})
                 for name, selector in (
                     ("security-audit", ".audit-filter-bar .audit-toolbar-button"),
-                    ("test-suites", ".suite-search-field > .btn-xs"),
+                    ("test-suites", ".suite-browser-actions > button"),
                     ("apk-analysis", ".workspace-tab[data-apk-tab]"),
                 ):
                     page.evaluate("(name) => switchPage(name, null)", name)
@@ -63,7 +63,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     pair = page.evaluate("""name => {
                       const selectors = {
                         'security-audit': ['#audit-search-input', '.audit-log-filters .audit-toolbar-button'],
-                        'test-suites': ['#suite-file-search', '[data-click="clearSuiteFileSearch"]'],
+                        'test-suites': ['#suite-file-search', '#btn-copy-test-report'],
                         'apk-analysis': ['#apk-file-search', '.apk-search-container > button']
                       }[name];
                       const root = document.getElementById('page-' + name);

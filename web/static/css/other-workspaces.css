@@ -389,37 +389,29 @@
 }
 
 #page-test-suites .suite-browser-main { container-type: inline-size; container-name: suite-panel; }
-#page-test-suites.page-ui-rework .suite-browser-header { flex-wrap: nowrap; }
+#page-test-suites.page-ui-rework .suite-browser-header {
+    justify-content: flex-start; flex-wrap: wrap;
+}
 #page-test-suites .suite-browser-identity {
-    display: flex; align-items: center; gap: 10px;
-    flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap;
+    display: flex; align-items: center; gap: var(--ui-spacing-sm);
+    flex: 1 1 220px; min-width: 0; overflow: hidden; white-space: nowrap;
 }
 #page-test-suites .suite-header-type[hidden] { display: none; }
 #page-test-suites .suite-browser-title {
-     flex-shrink: 0; white-space: nowrap;
+    flex: 0 1 auto; min-width: 0; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
 }
 #page-test-suites .suite-browser-path {
-    min-width: 0; max-width: 100%; margin: 0;
+    flex: 1 1 80px; min-width: 0; margin: 0;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-     color: var(--text-muted);
+    color: var(--text-muted);
 }
-#page-test-suites .suite-browser-actions { flex: 0 0 auto; flex-wrap: nowrap; white-space: nowrap; }
-/* Keep breadcrumbs, bounded search, and contextual actions in independent
-   zones. A run action is never a breadcrumb button. */
-#page-test-suites .suite-search-bar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(330px, 480px) max-content;
-    align-items: center; column-gap: 9px; row-gap: 6px;
-    background: color-mix(in srgb, var(--card-bg) 80%, var(--light-bg));
-}
-/* Explicit placement keeps search on the right even when no suite is
-   selected and the breadcrumb has no content. */
+#page-test-suites .suite-browser-actions { flex: 0 0 auto; flex-wrap: nowrap; white-space: nowrap; margin-inline-start: auto; }
+/* Breadcrumbs remain horizontally scrollable; contextual actions are independent. */
 #page-test-suites .suite-browser-breadcrumb {
-    grid-column: 1; grid-row: 1;
     display: flex; align-items: center; gap: 3px;
-    min-width: 0; min-height: var(--ui-control-height-dense); margin: 0; padding: 0 9px 0 0;
-    border: 0; border-right: 1px solid var(--border-color);
-    background: transparent; white-space: nowrap;
+    flex: 2 1 180px; min-width: 0; min-height: var(--ui-control-height-dense); margin: 0; padding: 0;
+    border: 0; background: transparent; white-space: nowrap;
     overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
 #page-test-suites .suite-browser-breadcrumb::-webkit-scrollbar { display: none; }
@@ -430,23 +422,13 @@
 }
 #page-test-suites .suite-browser-breadcrumb:empty { display: none; }
 #page-test-suites .suite-search-field {
-    grid-column: 2; grid-row: 1;
-    display: flex; align-items: center; gap: 6px;
-    width: 100%; min-width: 0;
-}
-#page-test-suites .suite-file-search {
-    display: block; flex: 1 1 auto; min-width: 0; width: 100%;
-}
-#page-test-suites .suite-search-field > .btn-xs {
-    flex: 0 0 auto; white-space: nowrap;
+    flex: 0 1 240px; min-width: min(180px, 100%); max-width: 240px;
 }
 #page-test-suites .suite-context-actions,
 #page-test-suites .suite-run-actions {
-    flex-wrap: nowrap; min-width: 0; white-space: nowrap;
+    flex-wrap: wrap; min-width: 0; white-space: nowrap;
 }
-#page-test-suites .suite-context-actions {
-    grid-column: 3; grid-row: 1; justify-content: flex-end;
-}
+#page-test-suites .suite-context-actions { flex: 0 0 auto; }
 /* No selected run means there are no contextual buttons or empty action row. */
 #page-test-suites .suite-context-actions:has(.suite-run-actions:empty) { display: none; }
 #page-test-suites .suite-run-actions:empty { display: none; }
@@ -513,19 +495,8 @@
     --status-color: var(--ui-icon-blue);
 }
 @container suite-panel (max-width: 960px) {
-    #page-test-suites.page-ui-rework .suite-browser-header {
-        flex-wrap: wrap; gap: 6px;
-    }
     #page-test-suites .suite-browser-identity { flex-basis: 100%; }
-    #page-test-suites .suite-browser-actions { margin-left: auto; }
-}
-@container suite-panel (max-width: 1020px) {
-    #page-test-suites .suite-search-bar {
-        grid-template-columns: minmax(0, 1fr) minmax(330px, 440px);
-    }
-    #page-test-suites .suite-context-actions {
-        grid-column: 1 / -1; grid-row: 2; justify-content: flex-end;
-    }
+    #page-test-suites .suite-browser-actions { margin-inline-start: auto; }
 }
 @container suite-panel (max-width: 800px) {
     #page-test-suites .suite-file-table {
@@ -544,13 +515,10 @@
     #page-test-suites .suite-browser-sidebar { max-height: 280px; }
 }
 @container suite-panel (max-width: 640px) {
-    #page-test-suites .suite-search-bar { grid-template-columns: minmax(0, 1fr); }
-    #page-test-suites .suite-browser-breadcrumb,
-    #page-test-suites .suite-search-field,
-    #page-test-suites .suite-context-actions {
-        grid-column: 1; grid-row: auto;
-    }
-    #page-test-suites .suite-context-actions { justify-content: flex-start; flex-wrap: wrap; }
+    #page-test-suites .suite-browser-breadcrumb { flex-basis: 100%; }
+    #page-test-suites .suite-search-field { flex: 1 1 180px; max-width: 240px; }
+    #page-test-suites .suite-browser-actions { flex-wrap: wrap; margin-inline-start: 0; }
+    #page-test-suites .suite-context-actions { flex: 0 1 auto; }
 }
 @media (max-width: 600px) {
 

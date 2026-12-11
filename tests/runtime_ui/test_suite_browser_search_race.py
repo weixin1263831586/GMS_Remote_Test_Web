@@ -93,8 +93,23 @@ class SuiteBrowserSearchRaceTests(RuntimeUiHarness):
             self.assertEqual(page.evaluate('window.__suiteSearchCalls'), 0)
             field.press('Enter')
             page.wait_for_function('window.__suiteSearchCalls === 1')
+            clear = page.locator('#page-test-suites [data-click="clearSuiteFileSearch"]')
+            clear.wait_for(state='visible')
+            geometry = field.evaluate("""el => {
+                const a = el.getBoundingClientRect();
+                const b = el.nextElementSibling.getBoundingClientRect();
+                return {contained: b.left >= a.left && b.right <= a.right
+                    && b.top >= a.top && b.bottom <= a.bottom};
+            }""")
+            self.assertTrue(geometry["contained"], geometry)
+            clear.click()
+            self.assertEqual(field.input_value(), '')
+            self.assertTrue(field.evaluate("el => document.activeElement === el"))
+            clear.wait_for(state='hidden')
+            field.fill('again')
             field.press('Escape')
             self.assertEqual(field.input_value(), '')
+            clear.wait_for(state='hidden')
         finally:
             page.close()
 

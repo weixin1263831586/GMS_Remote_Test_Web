@@ -444,7 +444,7 @@ function clearSuiteBrowserSelection(message) {
     const titleEl = $('suite-browser-title');
     const pathEl = $('suite-browser-path');
     const breadcrumb = $('suite-browser-breadcrumb');
-    if (titleEl) titleEl.textContent = '未选择测试套件';
+    if (titleEl) { titleEl.textContent = '未选择测试套件'; titleEl.title = ''; }
     if (pathEl) { pathEl.textContent = ''; pathEl.title = ''; }
     const typeEl = $('suite-browser-type');
     if (typeEl) { typeEl.textContent = ''; delete typeEl.dataset.type; typeEl.hidden = true; }
@@ -557,7 +557,7 @@ async function selectTestSuiteForBrowser(suitePath, path = '', options = {}) {
     let displayType = suite.test_type || '';
     // 将 cts-verifier 显示为 CTS-V
     if (displayType === 'cts-verifier') displayType = 'cts-v';
-    if (titleEl) titleEl.textContent = getSuiteDisplayName(suite);
+    if (titleEl) { titleEl.textContent = getSuiteDisplayName(suite); titleEl.title = titleEl.textContent; }
     const fullPath = getSuiteRootFromToolsPath(suite.tools_path);
     if (pathEl) { pathEl.textContent = fullPath; pathEl.title = fullPath; }
     const typeEl = $('suite-browser-type');
@@ -589,7 +589,7 @@ function clearSuiteSearchResults() {
 
 function clearSuiteFileSearch() {
     const input = $('suite-file-search');
-    if (input) input.value = '';
+    if (input) { input.value = ''; input.focus(); }
     clearSuiteSearchResults();
     state.suiteBrowser.highlightPath = '';
     setSuiteBrowserHighlightedPath('');
