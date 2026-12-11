@@ -389,49 +389,48 @@
 }
 
 #page-test-suites .suite-browser-main { container-type: inline-size; container-name: suite-panel; }
-#page-test-suites.page-ui-rework .suite-browser-header {
-    justify-content: flex-start; flex-wrap: wrap;
-}
-#page-test-suites .suite-browser-identity {
+/* Shared file navigation roles: content supplies identity and actions, not geometry. */
+.ui-file-toolbar { justify-content: flex-start; flex-wrap: wrap; }
+.ui-file-toolbar-identity {
     display: flex; align-items: center; gap: var(--ui-spacing-sm);
-    flex: 1 1 220px; min-width: 0; overflow: hidden; white-space: nowrap;
+    flex: 0 1 auto; min-width: 0; max-width: 240px; white-space: nowrap;
 }
-#page-test-suites .suite-header-type[hidden] { display: none; }
-#page-test-suites .suite-browser-title {
-    flex: 0 1 auto; min-width: 0; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis;
+.ui-file-toolbar-identity > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui-file-toolbar-identity > .ui-status { flex: none; }
+.ui-file-toolbar-identity > [hidden] { display: none; }
+.ui-file-toolbar-fixed {
+    display: flex; align-items: center; gap: var(--ui-spacing-sm);
+    flex: 0 0 auto; max-width: 100%; margin-inline-start: auto; flex-wrap: wrap;
 }
-#page-test-suites .suite-browser-path {
-    flex: 1 1 80px; min-width: 0; margin: 0;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    color: var(--text-muted);
+.ui-file-toolbar-search { flex: 0 1 240px; width: 240px; min-width: min(180px, 100%); max-width: 100%; }
+.ui-file-toolbar-actions { flex: 0 0 auto; max-width: 100%; white-space: nowrap; }
+.ui-file-toolbar-context { flex: 0 1 auto; max-width: 100%; }
+.ui-file-toolbar-context:has(> :empty) { display: none; }
+.ui-breadcrumb {
+    display: flex; align-items: center; gap: var(--ui-spacing-xs);
+    flex: 1 1 160px; min-width: min(160px, 100%); min-height: var(--ui-control-height-dense);
+    margin: 0; padding: 0; white-space: nowrap;
 }
-#page-test-suites .suite-browser-actions { flex: 0 0 auto; flex-wrap: nowrap; white-space: nowrap; margin-inline-start: auto; }
-/* Breadcrumbs remain horizontally scrollable; contextual actions are independent. */
-#page-test-suites .suite-browser-breadcrumb {
-    display: flex; align-items: center; gap: 3px;
-    flex: 2 1 180px; min-width: 0; min-height: var(--ui-control-height-dense); margin: 0; padding: 0;
-    border: 0; background: transparent; white-space: nowrap;
-    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+.ui-breadcrumb:empty { display: none; }
+.ui-breadcrumb-item { display: flex; align-items: center; gap: var(--ui-spacing-xs); flex: none; min-width: 0; }
+.ui-breadcrumb-item:not(:first-child)::before { content: "/"; color: var(--text-secondary); }
+.ui-breadcrumb-item > button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-breadcrumb-item[hidden], .ui-breadcrumb-more[hidden] { display: none; }
+.ui-breadcrumb--fit > .ui-breadcrumb-current { flex: 0 1 auto; }
+.ui-breadcrumb-current > button { flex: 1 1 auto; }
+.ui-breadcrumb-more { flex: none; }
+.ui-breadcrumb-menu {
+    position: fixed; inset: auto; margin: 0; padding: var(--ui-spacing-xs);
+    max-width: min(420px, calc(100vw - 16px)); max-height: min(320px, 60vh);
+    overflow: auto; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card);
+    background: var(--card-bg); color: var(--text-primary);
 }
-#page-test-suites .suite-browser-breadcrumb::-webkit-scrollbar { display: none; }
-#page-test-suites .suite-browser-breadcrumb > button {
-    flex: 0 0 auto; max-width: 210px; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis;
-    padding-inline: var(--ui-button-inset-compact);
-}
-#page-test-suites .suite-browser-breadcrumb:empty { display: none; }
-#page-test-suites .suite-search-field {
-    flex: 0 1 240px; min-width: min(180px, 100%); max-width: 240px;
-}
-#page-test-suites .suite-context-actions,
-#page-test-suites .suite-run-actions {
-    flex-wrap: wrap; min-width: 0; white-space: nowrap;
-}
-#page-test-suites .suite-context-actions { flex: 0 0 auto; }
-/* No selected run means there are no contextual buttons or empty action row. */
-#page-test-suites .suite-context-actions:has(.suite-run-actions:empty) { display: none; }
-#page-test-suites .suite-run-actions:empty { display: none; }
+.ui-breadcrumb-menu > button { display: block; width: 100%; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui-file-path { display: flex; align-items: center; gap: var(--ui-spacing-xs); min-width: 0; }
+.ui-file-path-text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui-file-path-copy { flex: none; }
+.ui-file-path-copy > .ui-icon { pointer-events: none; }
+#page-test-suites .suite-run-actions { flex-wrap: wrap; min-width: 0; white-space: nowrap; }
 #page-test-suites .suite-run-action {
     flex: 0 0 auto; padding-inline: var(--ui-button-inset-compact);
 }
@@ -494,10 +493,6 @@
 #page-test-suites .suite-file-type[data-type="directory"] {
     --status-color: var(--ui-icon-blue);
 }
-@container suite-panel (max-width: 960px) {
-    #page-test-suites .suite-browser-identity { flex-basis: 100%; }
-    #page-test-suites .suite-browser-actions { margin-inline-start: auto; }
-}
 @container suite-panel (max-width: 800px) {
     #page-test-suites .suite-file-table {
         --suite-table-cols: minmax(195px, 2fr) minmax(115px,1fr) 60px minmax(var(--suite-action-width),1.5fr);
@@ -515,10 +510,8 @@
     #page-test-suites .suite-browser-sidebar { max-height: 280px; }
 }
 @container suite-panel (max-width: 640px) {
-    #page-test-suites .suite-browser-breadcrumb { flex-basis: 100%; }
-    #page-test-suites .suite-search-field { flex: 1 1 180px; max-width: 240px; }
-    #page-test-suites .suite-browser-actions { flex-wrap: wrap; margin-inline-start: 0; }
-    #page-test-suites .suite-context-actions { flex: 0 1 auto; }
+    .ui-file-toolbar > .ui-breadcrumb { flex-basis: 100%; }
+    .ui-file-toolbar-fixed { margin-inline-start: 0; }
 }
 @media (max-width: 600px) {
 

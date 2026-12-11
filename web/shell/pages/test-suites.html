@@ -52,32 +52,33 @@
                     </div>
 
                     <div class="suite-browser-main ui-workspace-panel">
-                        <div class="suite-browser-header ui-workspace-toolbar ui-workspace-heading ui-workspace-divider" role="toolbar" aria-label="文件浏览操作">
-                            <div class="suite-browser-identity">
+                        <div class="suite-browser-header ui-file-toolbar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider" role="toolbar" aria-label="文件浏览操作">
+                            <div class="ui-file-toolbar-identity">
                                 <span id="suite-browser-type" class="suite-header-type ui-status" hidden></span>
                                 <div id="suite-browser-title" class="suite-browser-title">请选择测试套件</div>
-                                <div id="suite-browser-path" class="suite-browser-path" title=""></div>
                             </div>
-                            <nav id="suite-browser-breadcrumb" class="suite-browser-breadcrumb" aria-label="当前目录导航"></nav>
-                            <div class="suite-search-field ui-search-field ui-search-field--clearable">
-                                <input type="text" id="suite-file-search" class="suite-file-search entry-field ui-workspace-control"
-                                       placeholder="搜索文件或目录（回车）" aria-label="搜索套件文件或目录"
-                                       data-keydown="handleSuiteFileSearchKeydown" data-r0="event" autocomplete="off" />
-                                <button type="button" class="ui-search-clear" data-click="clearSuiteFileSearch" aria-label="清除搜索" title="清除搜索">×</button>
-                            </div>
-                            <div class="suite-context-actions ui-action-group">
+                            <nav id="suite-browser-breadcrumb" class="ui-breadcrumb" aria-label="当前目录导航"></nav>
+                            <div class="ui-file-toolbar-context ui-action-group">
                                 <div id="suite-browser-run-actions" class="suite-run-actions ui-action-group" aria-label="运行结果操作"></div>
                             </div>
-                            <div class="suite-browser-actions ui-action-group">
-                                <button id="btn-copy-test-report" class="btn-xs ui-workspace-control" data-click="openReportCopyModal" title="在同一主机或不同主机的测试套件之间复制 Tradefed results 报告" data-busy-size="icon">
-                                    <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#copy"></use></svg> 拷贝报告
-                                </button>
-                                <button id="btn-test-results" class="btn-xs ui-workspace-control" data-click="openTestResultsModal" title="执行 tradefed list results 查看该套件的测试结果" data-busy-size="long">
-                                    <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 测试结果列表
-                                </button>
-                                <button id="btn-add-local-suite" class="btn-xs ui-workspace-control" data-click="showAddLocalSuiteDialog" data-busy-size="long">
-                                    添加本地路径
-                                </button>
+                            <div class="ui-file-toolbar-fixed">
+                                <div class="ui-file-toolbar-search ui-search-field ui-search-field--clearable">
+                                    <input type="text" id="suite-file-search" class="suite-file-search entry-field ui-workspace-control"
+                                           placeholder="搜索文件或目录（回车）" aria-label="搜索套件文件或目录"
+                                           data-keydown="handleSuiteFileSearchKeydown" data-r0="event" autocomplete="off" />
+                                    <button type="button" class="ui-search-clear" data-click="clearSuiteFileSearch" aria-label="清除搜索" title="清除搜索">×</button>
+                                </div>
+                                <div class="suite-browser-actions ui-file-toolbar-actions ui-action-group">
+                                    <button id="btn-copy-test-report" class="btn-xs ui-workspace-control" data-click="openReportCopyModal" title="在同一主机或不同主机的测试套件之间复制 Tradefed results 报告" data-busy-size="icon">
+                                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#copy"></use></svg> 拷贝报告
+                                    </button>
+                                    <button id="btn-test-results" class="btn-xs ui-workspace-control" data-click="openTestResultsModal" title="执行 tradefed list results 查看该套件的测试结果" data-busy-size="long">
+                                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 测试结果列表
+                                    </button>
+                                    <button id="btn-add-local-suite" class="btn-xs ui-workspace-control" data-click="showAddLocalSuiteDialog" data-busy-size="long">
+                                        添加本地路径
+                                    </button>
+                                </div>
                             </div>
                         </div>
                         <div id="suite-search-results" class="suite-search-results"></div>

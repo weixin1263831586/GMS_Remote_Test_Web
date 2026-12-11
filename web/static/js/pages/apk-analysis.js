@@ -702,7 +702,7 @@ function activateApkFileTab(filePath, targetLine = null) {
     const contentEl = $('apk-file-content');
     const pathEl = $('apk-file-path');
     window.apkActiveFilePath = filePath;
-    pathEl.textContent = filePath;
+    window.GmsFileNavigation.renderPath(pathEl, filePath);
     contentEl.dataset.currentPath = filePath;
 
     if (file.error) {
@@ -737,7 +737,7 @@ function closeApkFileTab(filePath) {
             const contentEl = $('apk-file-content');
             const pathEl = $('apk-file-path');
             if (contentEl) contentEl.textContent = '';
-            if (pathEl) pathEl.textContent = '';
+            if (pathEl) window.GmsFileNavigation.clear(pathEl);
         }
     }
 
@@ -936,7 +936,7 @@ function closeApkFileViewer() {
     const contentEl = $('apk-file-content');
     const pathEl = $('apk-file-path');
     if (contentEl) contentEl.textContent = '';
-    if (pathEl) pathEl.textContent = '';
+    if (pathEl) window.GmsFileNavigation.clear(pathEl);
     renderApkFileTabs();
 }
 

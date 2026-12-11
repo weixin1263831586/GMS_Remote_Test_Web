@@ -114,6 +114,63 @@ class SuiteBrowserSearchRaceTests(RuntimeUiHarness):
             page.close()
 
 
+    def test_file_navigation_toolbar_six_directory_scenarios(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('test-suites', null)")
+            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                fixed_positions = []
+                for path in (None, "", "testcases", "testcases/" + "LongDirectory/" * 12 + "arm64",
+                             "results/2026.12.02_11.54.50.022_1855",
+                             "logs/2026.12.02_11.54.50.022_1855/inv_static_xts_8698"):
+                    with self.subTest(width=width, path=path):
+                        page.evaluate("""path => {
+                            const nav = document.getElementById('suite-browser-breadcrumb');
+                            const actions = document.getElementById('suite-browser-run-actions');
+                            state.suiteBrowser.suiteRoot = '/suite/android-cts';
+                            document.getElementById('suite-browser-title').textContent = path === null
+                                ? '未选择测试套件' : 'android-cts-17_r3';
+                            if (path === null) {
+                                window.GmsFileNavigation.clear(nav);
+                                actions.replaceChildren();
+                            } else renderSuiteBreadcrumb(path);
+                        }""", path)
+                        geometry = page.locator(".ui-file-toolbar").evaluate("""bar => {
+                            const rect = el => el.getBoundingClientRect();
+                            const bounds = rect(bar);
+                            const nav = bar.querySelector('.ui-breadcrumb');
+                            const fixed = bar.querySelector('.ui-file-toolbar-fixed');
+                            const search = bar.querySelector('#suite-file-search');
+                            const visible = el => el && el.getClientRects().length > 0;
+                            const current = nav.querySelector('[aria-current]');
+                            return {height: bounds.height, searchX: rect(search).x, searchWidth: rect(search).width,
+                                fixedRight: rect(fixed).right, contained: rect(fixed).right <= bounds.right + 1,
+                                root: visible(nav.querySelector('.ui-breadcrumb-item button')),
+                                current: visible(current), folded: visible(nav.querySelector('.ui-breadcrumb-more')),
+                                actions: bar.querySelectorAll('#suite-browser-run-actions button').length};
+                        }""")
+                        self.assertTrue(geometry["contained"], geometry)
+                        self.assertLessEqual(geometry["searchWidth"], 241, geometry)
+                        if path is not None:
+                            self.assertTrue(geometry["root"], geometry)
+                            self.assertTrue(geometry["current"], geometry)
+                        if path and "LongDirectory" in path:
+                            self.assertTrue(geometry["folded"], geometry)
+                            page.locator(".ui-breadcrumb-more").click()
+                            page.locator(".ui-breadcrumb-menu").wait_for(state="visible")
+                            page.keyboard.press("Escape")
+                        self.assertEqual(geometry["actions"], 2 if path and path.startswith(("logs/", "results/")) else 0)
+                        if width == 1920:
+                            self.assertEqual(geometry["height"], 36, geometry)
+                            fixed_positions.append((geometry["searchX"], geometry["fixedRight"]))
+                if fixed_positions:
+                    self.assertLessEqual(max(x for x, _ in fixed_positions) - min(x for x, _ in fixed_positions), 1)
+                    self.assertLessEqual(max(y for _, y in fixed_positions) - min(y for _, y in fixed_positions), 1)
+        finally:
+            page.close()
+
     def test_suite_file_actions_keep_full_labels_and_align_at_narrow_widths(self):
         page = self.new_page()
         try:

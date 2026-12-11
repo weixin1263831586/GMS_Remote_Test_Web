@@ -18,7 +18,7 @@
     <link rel="stylesheet" href="/static/css/device-inventory.css?v=2df417537bc3" data-shell-styles>
     <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d" data-shell-styles>
     <link rel="stylesheet" href="/static/css/workspace-panels.css?v=178fc20b3a47" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/other-workspaces.css?v=500b1a12ff66" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/other-workspaces.css?v=84f535791b90" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-workspace.css?v=76780da4d5ff" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-desktop-workspace.css?v=d3c97e24e4f9" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-terminal-workspace.css?v=9ca14657e367" data-shell-styles>
@@ -30,7 +30,7 @@
     <link rel="stylesheet" href="/static/css/modal-tech.css?v=5366b64b7526" data-shell-styles>
     <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=2ea0028a84c8" data-shell-styles>
     <link rel="stylesheet" href="/static/css/auth-dialog.css?v=694e5ecd0d4b" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=90899c30893c" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=b14981de81a7" data-shell-styles>
     <link rel="stylesheet" href="/static/css/vpn-proxy-panel.css?v=2637e3a0fc08" data-shell-styles>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=77de6ff9ea01" data-shell-styles>
     <link rel="stylesheet" href="/static/css/typography.css?v=5bb3fcb5292f" data-shell-styles>
@@ -131,10 +131,11 @@
     <!-- 加载通知中心 - 页面脚本依赖，须先于其执行 -->
     <script src="/static/js/notifications.js?v=e01ee12d90f4" defer></script>
     <!-- 加载页面模块 - 必须在 navigation.js 之前加载，由后者负责初始化 -->
-    <script src="/static/js/pages/test-suite-browser.js?v=76e8f84259c2" defer></script>
+    <script src="/static/js/embedded-ui/file-navigation.js?v=84f413a8ee35" defer></script>
+    <script src="/static/js/pages/test-suite-browser.js?v=234cad33fafe" defer></script>
     <script src="/static/js/pages/test-suite-browser-transfer.js?v=0ed2515386a0" defer></script>
     <script src="/static/js/pages/test-suite-browser-reports.js?v=d1ad043fd5d0" defer></script>
-    <script src="/static/js/pages/test-suite-browser-files.js?v=0928fda27b06" defer></script>
+    <script src="/static/js/pages/test-suite-browser-files.js?v=1358914146e8" defer></script>
     <script src="/static/js/pages/test-suite-browser-devices.js?v=e6397aa4bd57" defer></script>
     <script src="/static/js/pages/firmware-aoa-preflight.js?v=14c9182fc95f" defer></script>
     <script src="/static/js/pages/firmware-burn.js?v=6ba24abef313" defer></script>
@@ -145,7 +146,7 @@
     <script src="/static/js/pages/firmware-burn-usbip.js?v=82a43e0c3ad7" defer></script>
     <script src="/static/js/pages/auth-elevation.js?v=40bf214932bb" defer></script>
     <script src="/static/js/pages/vpn-control.js?v=bc2d516b3edb" defer></script>
-    <script src="/static/js/pages/file-browser.js?v=f257b29721e4" defer></script>
+    <script src="/static/js/pages/file-browser.js?v=cdf2015dd438" defer></script>
     <script src="/static/js/pages/test-control.js?v=22fafe5b3fa7" defer></script>
     <script src="/static/js/shell/system-settings.js?v=fad8eebdc0b2" defer></script>
     <script src="/static/js/pages/test-reports.js?v=0b460b6f8cf2" defer></script>
@@ -157,7 +158,7 @@
     <script src="/static/js/pages/agent-access.js?v=d669518deb21" defer></script>
     <script src="/static/js/pages/sdk-config.js?v=ca43ff6c0ea1" defer></script>
     <script src="/static/js/pages/api-docs.js?v=4f3cd666850a" defer></script>
-    <script src="/static/js/pages/apk-analysis.js?v=517651247350" defer></script>
+    <script src="/static/js/pages/apk-analysis.js?v=4cae3787da9b" defer></script>
     <script src="/static/js/pages/security-audit.js?v=14f9d6071388" defer></script>
     <script src="/static/js/pages/audit-disk.js?v=c4c2992c61ee" defer></script>
     <!-- 加载主导航模块 - 使用 defer 异步加载，不阻塞页面渲染 -->
