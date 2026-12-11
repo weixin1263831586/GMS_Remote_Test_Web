@@ -28,6 +28,7 @@ function setReportAnalysisActivityPhase(token, title, detail, uploadedPercent = 
     if (description) {
         description.textContent = detail;
         description.title = detail;
+        heading?.setAttribute('title', title + '：' + detail);
     }
     const card = $('report-active-file');
     // Transfer progress is real; parsing has no backend percentage.
@@ -74,7 +75,7 @@ function beginReportAnalysisActivity(title, detail, name = '测试报告') {
     const cancel = $('report-active-file')?.querySelector('.report-analysis-cancel');
     if (cancel) {
         cancel.hidden = false;
-        cancel.textContent = '取消等待';
+        cancel.textContent = '关闭';
         cancel.title = '停止等待并清除当前分析；已经在服务端运行的任务可能继续';
     }
     const progress = $('report-upload-progress');
