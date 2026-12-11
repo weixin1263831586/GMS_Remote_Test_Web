@@ -620,10 +620,7 @@ function displayReportAnalysis(data) {
     if (reportActiveFile) {
         reportActiveFile.hidden = false;
         reportActiveFile.dataset.phase = 'completed';
-        const track = reportActiveFile.querySelector('.analysis-status-track');
-        track?.classList.remove('analysis-status-track--indeterminate');
-        const fill = track?.querySelector('.analysis-status-fill');
-        if (fill) fill.style.width = '100%';
+        window.GmsUi.setAnalysisProgress(reportActiveFile, 100);
     }
     const activity = $('report-analysis-activity');
     if (activity) activity.hidden = true;
