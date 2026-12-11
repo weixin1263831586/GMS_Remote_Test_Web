@@ -9,7 +9,7 @@
 /* Shared intake lane: one panel when empty, two equal-height panels with an active file. */
 .analysis-intake {
     display: grid;
-    grid-template-columns: minmax(270px, .38fr) minmax(0, .62fr);
+    grid-template-columns: minmax(0, 3fr) minmax(0, 7fr);
     flex: 0 0 auto;
     align-items: stretch;
     gap: var(--ui-spacing-sm);
@@ -130,7 +130,7 @@
 }
 @media (max-width: 1100px) {
     .analysis-intake:not(:has(.upload-empty)) {
-        grid-template-columns: minmax(240px, .45fr) minmax(0, .55fr);
+        grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
     }
 }
 @media (max-width: 850px) {
@@ -156,9 +156,7 @@
 }
 .analysis-upload-surface.upload-empty {
     width: 100%;
-    height: clamp(200px, 32vh, 290px);
-    min-height: 200px;
-    max-height: 290px;
+    height: 250px;
     flex: 0 0 auto;
     background: var(--analysis-workbench-stage);
 }
@@ -235,7 +233,6 @@
     padding-block-end: var(--ui-control-height-dense);
 }
 @media (max-width: 760px) {
-    .analysis-upload-surface.upload-empty { min-height: 210px; }
     .analysis-upload-row { flex-wrap: wrap; justify-content: flex-start; }
     .analysis-upload-surface.upload-empty .analysis-upload-row { width: 100%; gap: var(--ui-spacing-sm); }
     .analysis-upload-surface .analysis-upload-row .analysis-upload-copy {
