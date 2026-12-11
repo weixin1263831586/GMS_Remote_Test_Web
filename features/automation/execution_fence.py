@@ -7,10 +7,9 @@ so an attempt obtains its generation and token from
 domain never mints its own generation: reopening a claim with a locally
 incremented counter would let two authorities disagree about who owns the run.
 
-Writes then carry the issued fence. Until the registry is bound (a single
-process, or an injected test registry) the row's own fence still acts as a
-compare-and-swap guard, and a bound registry additionally rejects a token that
-is no longer the current attempt.
+Writes then carry the issued fence. The row's compare-and-swap guard is
+necessary but not sufficient: without a bound registry the execution authority
+cannot be verified and the write must be rejected.
 """
 
 from __future__ import annotations
@@ -66,7 +65,7 @@ def fence_is_current(run: dict[str, Any]) -> bool:
     """True while the fence recorded on the run row is still the current attempt."""
     registry = bound_task_registry()
     if registry is None:
-        return True
+        return False
     run_id = str(run.get('id') or '').strip()
     owner_id = str(run.get('created_by') or '').strip()
     token = str(run.get('lease_owner') or '').strip()
