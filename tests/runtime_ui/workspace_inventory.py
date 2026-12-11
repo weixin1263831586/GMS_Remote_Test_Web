@@ -172,3 +172,42 @@ class WorkspaceInventoryMixin:
                 "el => getComputedStyle(el).scrollbarGutter"), "stable")
         finally:
             page.close()
+
+    def test_shared_select_prefers_below_and_flips_at_viewport_bottom(self):
+        """Measure real picker rows with the same available space as modal fields."""
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 800, "height": 600})
+            page.set_content("""
+                <select id="picker" style="position:absolute;left:100px;top:340px;width:240px">
+                    <option value="a">AOA profile A</option>
+                    <option value="b">AOA profile B</option>
+                    <option value="c">AOA profile C</option>
+                </select>
+            """)
+            css = Path(__file__).resolve().parents[2] / "web/static/css"
+            for filename in ("theme.css", "form-controls.css"):
+                page.add_style_tag(content=(css / filename).read_text(encoding="utf-8"))
+            control = page.locator("#picker")
+            for top, direction in ((340, "below"), (550, "above")):
+                with self.subTest(direction=direction):
+                    control.evaluate("(el, top) => el.style.top = top + 'px'", top)
+                    control.click()
+                    page.wait_for_function("document.querySelector('#picker').matches(':open')")
+                    metrics = control.evaluate("""el => {
+                        const rect = el.getBoundingClientRect();
+                        const first = el.options[0].getBoundingClientRect();
+                        const last = el.options[el.options.length - 1].getBoundingClientRect();
+                        return {top: rect.top, bottom: rect.bottom,
+                                first: first.top, last: last.bottom, viewport: innerHeight};
+                    }""")
+                    if direction == "below":
+                        self.assertGreaterEqual(metrics["first"], metrics["bottom"] - 1, metrics)
+                    else:
+                        self.assertLessEqual(metrics["last"], metrics["top"] + 1, metrics)
+                    self.assertGreaterEqual(metrics["first"], 0, metrics)
+                    self.assertLessEqual(metrics["last"], metrics["viewport"], metrics)
+                    control.locator('option[value="b"]').click()
+                    self.assertEqual(control.input_value(), "b")
+        finally:
+            page.close()
