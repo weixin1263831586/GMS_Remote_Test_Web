@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 
@@ -22,3 +23,29 @@ def cli_command_names(cli: Path) -> set[str]:
     elif any("command-registry.json" in text for text in sources):
         raise ValueError("CLI command registry missing")
     return implemented
+
+
+def matching_commands(commands: list[dict], *, group: str = "", query: str = "") -> list[dict]:
+    """Search registered names, argument usage and summaries by literal keywords."""
+    group = group.strip().casefold()
+    terms = query.casefold().split()
+    matches = []
+    for command in commands:
+        name = command["name"]
+        category = command.get("category", "")
+        if group and group not in name and group not in category.casefold():
+            continue
+        text = " ".join([
+            name, name.replace("-", " "), category, command.get("summary", ""),
+            command.get("usage", ""), *command.get("mcp_tools", []),
+        ]).casefold()
+        if all(term in text for term in terms):
+            matches.append(command)
+    return matches
+
+
+if __name__ == "__main__":
+    group, query = sys.argv[1:]
+    catalog = json.load(sys.stdin)
+    catalog["commands"] = matching_commands(catalog["commands"], group=group, query=query)
+    print(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")))

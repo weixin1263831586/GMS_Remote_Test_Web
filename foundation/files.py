@@ -5,13 +5,21 @@ import hashlib
 import io
 import logging
 import os
+import re
 import shutil
 import zipfile
 from math import ceil
 from typing import Any, BinaryIO
 
+from foundation.cache import TTLCache
+
 
 logger = logging.getLogger(__name__)
+_evidence_digests = TTLCache(ttl_seconds=300, max_entries=512)
+
+
+class EvidenceFileChangedError(OSError):
+    """The selected evidence changed during an authorized read."""
 
 
 def sha256_stream(source: BinaryIO) -> str:
@@ -25,6 +33,37 @@ def sha256_stream(source: BinaryIO) -> str:
 def sha256_file(path: str | os.PathLike[str]) -> str:
     with open(path, "rb") as source:
         return sha256_stream(source)
+
+
+def evidence_download_headers(sha256: str | None) -> dict[str, str]:
+    """Keep an authenticated artifact private and bind HTTP ranges to known content."""
+    checksum = (sha256 or "").strip().lower()
+    headers = {"Cache-Control": "private, no-store", "X-Evidence-SHA256": ""}
+    if re.fullmatch(r"[a-f0-9]{64}", checksum):
+        headers.update({"ETag": f'"{checksum}"', "X-Evidence-SHA256": checksum})
+    return headers
+
+
+def evidence_file_version(source: BinaryIO) -> tuple[int, int, int, int, int]:
+    info = os.fstat(source.fileno())
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def evidence_file_sha256(source: BinaryIO, *, owner_id: str) -> str:
+    """Reuse a checksum for the same file version within the authorized owner."""
+    version = evidence_file_version(source)
+
+    def load() -> str:
+        source.seek(0)
+        digest = sha256_stream(source)
+        if evidence_file_version(source) != version:
+            raise EvidenceFileChangedError("Evidence file changed while hashing")
+        return digest
+
+    digest = _evidence_digests.get_or_load((owner_id, version), load)
+    if evidence_file_version(source) != version:
+        raise EvidenceFileChangedError("Evidence file changed while retrieving its checksum")
+    return digest
 
 
 def evidence_byte_page(

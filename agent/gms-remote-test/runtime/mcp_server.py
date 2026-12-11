@@ -60,46 +60,26 @@ from pathlib import Path
 from typing import Any
 
 
-def _load_tool_schemas():
-    """Load sibling schema declarations in both script and dynamic-load modes."""
-    try:
-        import mcp_tool_schemas
-
-        return mcp_tool_schemas
-    except ModuleNotFoundError as exc:
-        if exc.name != "mcp_tool_schemas":
-            raise
+def _load_runtime_module(name):
+    """Load packaged helpers in both executable and importlib entry points."""
     spec = importlib.util.spec_from_file_location(
-        "mcp_tool_schemas", Path(__file__).with_name("mcp_tool_schemas.py")
+        name, Path(__file__).parent / (name.replace(".", "/") + ".py"),
     )
     if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load MCP tool schemas")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-mcp_tool_schemas = _load_tool_schemas()
-
-
-def _load_typed_tools(name):
-    spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).with_name(name + ".py"),
-    )
-    if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load typed tools: " + name)
+        raise RuntimeError("cannot load runtime module: " + name)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-mcp_deployment_tools = _load_typed_tools("mcp_deployment_tools")
-mcp_repair_policy = _load_typed_tools("mcp_repair_policy")
-mcp_debug_tools = _load_typed_tools("mcp_debug_tools")
-mcp_device_shell_tools = _load_typed_tools("mcp_device_shell_tools")
-mcp_evidence_tools = _load_typed_tools("mcp_evidence_tools")
-version_guard = _load_typed_tools("version_guard")
+cli_inventory = _load_runtime_module("gms_agent.cli_inventory")
+mcp_tool_schemas = _load_runtime_module("mcp_tool_schemas")
+mcp_deployment_tools = _load_runtime_module("mcp_deployment_tools")
+mcp_repair_policy = _load_runtime_module("mcp_repair_policy")
+mcp_debug_tools = _load_runtime_module("mcp_debug_tools")
+mcp_device_shell_tools = _load_runtime_module("mcp_device_shell_tools")
+mcp_evidence_tools = _load_runtime_module("mcp_evidence_tools")
+version_guard = _load_runtime_module("version_guard")
 
 
 def _follow_current_version() -> None:
@@ -734,21 +714,11 @@ def _catalog_lines(
     catalog: dict[str, Any], group: str | None = None, query: str | None = None
 ) -> str:
     """Render the compact one-line-per-command inventory."""
-    wanted = (group or "").strip().casefold()
-    terms = (query or "").casefold().split()
     lines: list[str] = []
     counts: dict[str, int] = {}
-    for name in sorted(catalog):
-        descriptor = catalog[name]
-        category = descriptor.get("category", "")
-        if wanted and wanted not in name and wanted not in category:
-            continue
-        searchable = " ".join(
-            [name, name.replace("-", " "), category, descriptor.get("summary", ""), descriptor.get("usage", ""),
-             *descriptor.get("mcp_tools", [])]
-        ).casefold()
-        if not all(term in searchable for term in terms):
-            continue
+    commands = [catalog[name] for name in sorted(catalog)]
+    for descriptor in cli_inventory.matching_commands(commands, group=group or "", query=query or ""):
+        name = descriptor["name"]
         mode = str(descriptor.get("mode", "read_only"))
         counts[mode] = counts.get(mode, 0) + 1
         flags: list[str] = []

@@ -17,6 +17,15 @@ def _path_segment(value: str) -> str:
     return quote(value, safe="")
 
 
+def _source_window_params(offset: int, limit: int | None, unit: str, expected_sha256: str) -> dict[str, Any]:
+    params = {"offset": offset, "unit": unit}
+    if limit is not None:
+        params["limit"] = limit
+    if expected_sha256:
+        params["expected_sha256"] = expected_sha256
+    return params
+
+
 class DevicesApi:
     def __init__(self, client: GmsClient):
         self._client = client
@@ -115,6 +124,14 @@ class ApkApi:
     def manifest(self, task_id: str) -> Any:
         return self._client.request("GET", f"/apk/manifest/{_path_segment(task_id)}")["data"]
 
+    def source_read(self, task_id: str, path: str, *, offset: int = 0, limit: int | None = None,
+                    unit: str = "lines", expected_sha256: str = "") -> dict[str, Any]:
+        params = _source_window_params(offset, limit, unit, expected_sha256)
+        params["path"] = path
+        return self._client.request(
+            "GET", f"/apk/source-read/{_path_segment(task_id)}", params=params,
+        )["data"]
+
 
 class RedmineApi:
     def __init__(self, client: GmsClient):
@@ -150,13 +167,16 @@ class SdkSourceApi:
     def __init__(self, client: GmsClient):
         self._client = client
 
+    def revision(self, source: str, *, revision: str = "", repo_scope: str = "") -> dict[str, Any]:
+        params = {"source": source, "revision": revision}
+        if repo_scope:
+            params["repo_scope"] = repo_scope
+        return self._client.request("GET", "/sdk/revision", params=params)["data"]
+
     def read(self, result_id: str, *, offset: int = 0, limit: int | None = None,
              unit: str = "lines", expected_sha256: str = "") -> dict[str, Any]:
-        params = {"result_id": result_id, "offset": offset, "unit": unit}
-        if limit is not None:
-            params["limit"] = limit
-        if expected_sha256:
-            params["expected_sha256"] = expected_sha256
+        params = _source_window_params(offset, limit, unit, expected_sha256)
+        params["result_id"] = result_id
         return self._client.request("GET", "/sdk/read", params=params)["data"]
 
 

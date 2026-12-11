@@ -662,8 +662,36 @@ class SSHGitProvider(LocalGitProvider):
             raise SourceProviderError("revision 无法解析为 commit", status_code=422)
         return commit
 
-    def revision_metadata(self, revision: str = "") -> dict[str, Any]:
+    def revision_metadata(self, revision: str = "", *, repo_scope: str = "") -> dict[str, Any]:
         self._verify_repo()
+        if repo_scope:
+            if not self._multi:
+                raise SourceProviderError("repo_scope requires a multi-repository SDK source", status_code=422)
+            scope = _safe_repo_path(repo_scope)
+            repo = self._resolve_repo_scope(scope)
+            label = str(revision or "").strip() or self.config.default_revision
+            pinned = bool(_COMMIT_RE.fullmatch(label))
+            if not pinned and not _is_head_label(label, self.config.default_revision):
+                raise SourceProviderError("repo_scope accepts HEAD or a full commit SHA", status_code=422)
+            target = label if pinned else "HEAD"
+            commit = self._run_command_checked(
+                self._git_command("rev-parse", "--verify", f"{target}^{{commit}}", repo=repo),
+                "SDK repository revision", SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=422,
+            ).strip()
+            if not _COMMIT_RE.fullmatch(commit):
+                raise SourceProviderError("SDK repository did not return a commit SHA", status_code=502)
+            if pinned and commit.lower() != label.lower():
+                raise SourceProviderError("SDK repository resolved a different commit", status_code=409)
+            return {
+                "source_id": self.config.source_id,
+                "revision": label,
+                "repo_scope": scope,
+                "commit": commit,
+                "reproducible": True,
+                "coverage_complete": True,
+                "global_coverage_complete": False,
+                "multi_repo": True,
+            }
         if self._multi:
             label = str(revision or "").strip() or self.config.default_revision
             # 多仓模式没有可绑定的单一 revision：HEAD 以外的显式 revision
@@ -1100,6 +1128,26 @@ class SSHGitProvider(LocalGitProvider):
 
     # ---------------------------------------------------------------- read
 
+    def _resolve_repo_scope(self, scope: str) -> str:
+        if not scope:
+            raise SourceProviderError("repo_scope 必须指向 Git 子仓根目录", status_code=422)
+        if not self.config.discover_repos:
+            repos = {self._repo_rel(repo): repo for repo in self._repos}
+            if scope not in repos:
+                raise SourceProviderError("repo_scope 未配置为有效子仓，请选择已注册子仓的完整路径", status_code=422)
+            candidate = repos[scope]
+        else:
+            candidate = self.config.repo_root.rstrip("/") + "/" + scope
+            root = self._run_command_checked(
+                self._git_command("rev-parse", "--show-toplevel", repo=candidate),
+                "repo_scope 子仓校验", SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=422,
+            ).strip()
+            if root.rstrip("/") != candidate.rstrip("/"):
+                raise SourceProviderError("repo_scope 必须精确指向 Git 子仓根目录", status_code=422)
+        with self._search_lock:
+            self._scoped_repos[scope] = candidate
+        return candidate
+
     def _blob_location(self, path: str) -> tuple[str, str]:
         if not self._multi:
             return self.config.repo_root, path
@@ -1170,29 +1218,7 @@ def search_scoped(
     *, exact_path: bool,
 ) -> dict[str, Any]:
     """Search exactly one verified child repo; never imply global absence."""
-    root = provider.config.repo_root.rstrip("/")
-    candidate = root + "/" + scope
-    if not provider.config.discover_repos:
-        allowed = {provider._repo_rel(r): r for r in provider._repos}
-        if scope not in allowed:
-            raise SourceProviderError(
-                "repo_scope 未配置为有效子仓，请从已注册子仓中选择完整路径",
-                status_code=422,
-            )
-        candidate = allowed[scope]
-    else:
-        # Direct validation avoids a cold 180-second full SDK discovery scan.
-        stdout = provider._run_command_checked(
-            provider._git_command("rev-parse", "--show-toplevel", repo=candidate),
-            "repo_scope 子仓校验", SSH_GIT_DEFAULT_TIMEOUT_SECONDS,
-            error_status=422,
-        ).strip()
-        if stdout.rstrip("/") != candidate.rstrip("/"):
-            raise SourceProviderError(
-                "repo_scope 必须精确指向 Git 子仓根目录", status_code=422
-            )
-    with provider._search_lock:
-        provider._scoped_repos[scope] = candidate
+    candidate = provider._resolve_repo_scope(scope)
     pinned = bool(_COMMIT_RE.fullmatch(revision))
     if not pinned and not _is_head_label(revision, provider.config.default_revision):
         raise SourceProviderError(

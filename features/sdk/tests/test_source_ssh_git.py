@@ -368,6 +368,20 @@ class SSHGitMultiRepoTests(unittest.TestCase):
         self.assertEqual(meta["repos"]["frameworks/base"]["subject"], "Fix fb")
         self.assertEqual(meta["repos"]["kernel-6.1"]["subject"], "Fix kernel")
 
+    def test_scoped_metadata_resolves_only_the_requested_project_commit(self):
+        provider = self._provider(self._handler())
+        with unittest.mock.patch.object(provider, "_run_command_checked", return_value=f"{self.COMMIT_FB}\n") as command:
+            metadata = provider.revision_metadata(self.COMMIT_FB, repo_scope="frameworks/base")
+            assert metadata["commit"] == self.COMMIT_FB
+            assert metadata["repo_scope"] == "frameworks/base"
+            assert metadata["coverage_complete"]
+            assert not metadata["global_coverage_complete"]
+            assert "frameworks/base" in command.call_args.args[0]
+            assert self.COMMIT_FB in command.call_args.args[0]
+            assert command.call_count == 1
+            with self.assertRaises(SourceProviderError):
+                provider.revision_metadata(self.COMMIT_FB, repo_scope="../outside")
+
     def test_multi_metadata_is_not_reproducible_when_repo_heads_missing(self):
         partial = f"{_REPO_SEP}frameworks/base\t{self.COMMIT_FB}\n"
         self.provider = self._provider(self._handler(heads_stdout=partial))

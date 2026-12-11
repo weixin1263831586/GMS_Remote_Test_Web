@@ -12,6 +12,7 @@ from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import FileResponse
 
 from foundation.error_model import ApiError
+from foundation.files import evidence_download_headers
 from foundation.private_config import atomic_binary_output
 
 from .api import _authenticate, service
@@ -328,4 +329,4 @@ def download_artifact(job_id: str, artifact_id: str, request: Request):
     path = (_artifact_root() / artifact["relative_path"]).resolve()
     if not path.is_relative_to(_artifact_root().resolve()) or not path.is_file():
         raise ApiError.not_found("artifact file not found")
-    return FileResponse(path, filename=artifact["filename"])
+    return FileResponse(path, filename=artifact["filename"], headers=evidence_download_headers(artifact.get("sha256")))

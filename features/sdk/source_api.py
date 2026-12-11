@@ -59,11 +59,17 @@ def sdk_revision_metadata(
     request: Request,
     source: str = Query(..., min_length=1, max_length=128),
     revision: str = Query("", max_length=256),
+    repo_scope: str = Query("", max_length=256),
 ):
     require_agent_scope("sdk.read")(request)
     try:
         provider = source_registry().get(source)
-        metadata = provider.revision_metadata(revision)
+        if repo_scope:
+            if provider.kind != "ssh_git":
+                raise SourceProviderError("repo_scope requires a multi-repository SDK source", status_code=422)
+            metadata = provider.revision_metadata(revision, repo_scope=repo_scope)
+        else:
+            metadata = provider.revision_metadata(revision)
     except SourceProviderError as exc:
         return _error(exc)
     return {"success": True, "data": metadata}

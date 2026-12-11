@@ -11,8 +11,9 @@ import re
 import sqlite3
 import time
 import uuid
+from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 from zipfile import BadZipFile
 
@@ -25,6 +26,7 @@ from features.retrieval import embedding_configuration_issue
 from foundation.document_parser import DocumentParseError, document_api_error
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.files import evidence_byte_page, evidence_download_headers
 from foundation.redaction import redact_sensitive_data
 from foundation.request_cancel import request_cancellation
 from foundation.responses import error_response, success_response
@@ -375,13 +377,43 @@ def _bundle_document(user_id: str, doc_id: str, document: dict) -> dict:
         return {**document, "bundle_assets": []}
 
 
+def _markdown_page(document: dict, offset: int, limit: int) -> dict:
+    content = (document.get("content_md") or "").encode("utf-8")
+    checksum = hashlib.sha256(content).hexdigest()
+    return evidence_byte_page(BytesIO(content), offset=offset, limit=limit, sha256=checksum)
+
+
+def _markdown_revision(document: dict) -> str:
+    digest = hashlib.sha256((document.get("content_md") or "").encode("utf-8")).hexdigest()
+    return f"md-sha256:{digest}"
+
+
 @personal_router.get("/docs/{doc_id}")
 @handle_api_errors
-async def get_doc(request: Request, doc_id: str, revision: str = Query("")):
+async def get_doc(
+    request: Request,
+    doc_id: str,
+    revision: str = Query(""),
+    byte_offset: Annotated[int | None, Query(ge=0)] = None,
+    byte_limit: Annotated[int, Query(ge=1, le=262144)] = 65536,
+):
     user_id = resource_owner(_service.store, request, doc_id)
     doc = _service.store.get_doc(user_id, doc_id)
     if not doc:
         return error_response("文档不存在", 404)
+    if byte_offset is not None:
+        revision_of = _markdown_revision if revision.startswith("md-sha256:") else _revision
+        cited = doc
+        if revision and revision != revision_of(doc):
+            cited = await asyncio.to_thread(
+                _service.store.find_version, user_id, doc_id, doc["space_id"], revision, revision_of,
+            )
+        if not cited:
+            return ApiError.conflict("引用版本已变化或无可核对的历史版本，请重新查询").to_response()
+        page = await asyncio.to_thread(_markdown_page, cited, byte_offset, byte_limit)
+        return success_response(data={
+            "doc_id": doc_id, "revision": f"md-sha256:{page['sha256']}", "representation": "markdown_utf8", **page,
+        })
     current = _revision(doc)
     if revision and revision != current:
         version = _service.store.find_version(user_id, doc_id, doc["space_id"], revision, _revision)
@@ -743,6 +775,7 @@ async def download_attachment(request: Request, doc_id: str, attachment_id: str,
     if preview:
         with path.open("rb") as stream:
             inline_type = _preview_media_type(filename, stream.read(12))
+    headers.update(evidence_download_headers(digest))
     return FileResponse(path, filename=filename,
                         media_type=inline_type or "application/octet-stream",
                         content_disposition_type="inline" if inline_type else "attachment",

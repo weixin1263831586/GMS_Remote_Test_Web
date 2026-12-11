@@ -43,14 +43,31 @@ _gms_rt_command_catalog() {
 
 gms-rt-system-commands() {
     check_jq || return "$GMS_RT_EXIT_OPERATION"
-    local registry="$_gms_runtime_dir/cli/command-registry.json" registered implemented
+    local registry="$_gms_runtime_dir/cli/command-registry.json" registered implemented group="" query=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --group|--query)
+                local option="$1"
+                shift
+                [ "$#" -gt 0 ] || { error "$option requires a value"; return "$GMS_RT_EXIT_USAGE"; }
+                if [ "$option" = "--group" ]; then group="$1"; else query="$1"; fi
+                ;;
+            *) error "Unexpected argument: $1"; return "$GMS_RT_EXIT_USAGE";;
+        esac
+        shift
+    done
     registered=$(jq -er '[.[].name] | sort | join("\n")' "$registry") || return "$GMS_RT_EXIT_OPERATION"
     implemented=$(_gms_rt_command_names) || return "$GMS_RT_EXIT_OPERATION"
     if [ "$registered" != "$implemented" ]; then
         error "Command registry differs from the installed CLI; update the package"
         return "$GMS_RT_EXIT_OPERATION"
     fi
-    jq -e --arg version "$GMS_RT_VERSION" '{schema_version:3,cli_version:$version,commands:.}' "$registry"
+    if [ -n "$group$query" ]; then
+        jq -e --arg version "$GMS_RT_VERSION" '{schema_version:3,cli_version:$version,commands:.}' "$registry" |
+            python3 "$_gms_runtime_dir/gms_agent/cli_inventory.py" "$group" "$query"
+    else
+        jq -e --arg version "$GMS_RT_VERSION" '{schema_version:3,cli_version:$version,commands:.}' "$registry"
+    fi
 }
 
 gms-rt-system-command-describe() {

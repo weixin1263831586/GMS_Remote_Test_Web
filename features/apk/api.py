@@ -34,6 +34,12 @@ from features.auth import require_agent_scope, require_authenticated_user
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
+from foundation.files import (
+    EvidenceFileChangedError,
+    evidence_byte_page,
+    evidence_file_sha256,
+    evidence_file_version,
+)
 from foundation.responses import ApiResponse, error_response
 from foundation.uploads import merge_files_to_path, save_upload_to_path
 
@@ -50,6 +56,10 @@ SOURCE_SEARCH_MAX_SCAN_BYTES = 512 * 1024 * 1024
 SOURCE_SEARCH_DEFAULT_LIMIT = 50
 SOURCE_SEARCH_MAX_LIMIT = 200
 SOURCE_READ_MAX_LINES = 4000
+SOURCE_READ_DEFAULT_LINES = 400
+SOURCE_READ_DEFAULT_BYTES = 65536
+SOURCE_READ_MAX_BYTES = 262144
+SOURCE_SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
 
 
 def _owner_id(request: Request) -> str:
@@ -591,6 +601,69 @@ def _apk_task_for_read(task_id: str, owner_id: str) -> dict[str, Any]:
     return task
 
 
+def _read_source_lines(target: str, normalized: str, offset: int, limit: int) -> dict[str, Any]:
+    """Return one line window; callers gate file size before reaching here."""
+    with open(target, encoding='utf-8', errors='replace') as handle:
+        all_lines = handle.readlines()
+    window = all_lines[offset : offset + limit]
+    return {
+        'path': normalized,
+        'total_lines': len(all_lines),
+        'offset': offset,
+        'returned_lines': len(window),
+        'next_offset': offset + limit if offset + limit < len(all_lines) else None,
+        'truncated': offset + limit < len(all_lines),
+        'lines': [{'line': offset + index + 1, 'text': line.rstrip('\n')} for index, line in enumerate(window)],
+    }
+
+
+def _read_source_bytes(
+    target: str, *, owner_id: str, offset: int, limit: int, expected_sha256: str | None
+) -> dict[str, Any]:
+    """Digest and page one source file through the same descriptor."""
+    with open(target, 'rb') as handle:
+        before = evidence_file_version(handle)
+        digest = evidence_file_sha256(handle, owner_id=owner_id)
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise ApiError.conflict(
+                '源码文件 SHA-256 与 expected_sha256 不一致',
+                details={'expected_sha256': expected_sha256, 'actual_sha256': digest},
+            )
+        page = evidence_byte_page(handle, offset=offset, limit=limit, sha256=digest)
+        if before != evidence_file_version(handle):
+            raise EvidenceFileChangedError("APK source changed while reading")
+        return page
+
+
+async def _apk_source_read_bytes(
+    task_id: str,
+    normalized: str,
+    target: str,
+    *,
+    owner_id: str,
+    offset: int,
+    limit: int,
+    expected_sha256: str | None,
+) -> dict[str, Any]:
+    try:
+        page = await asyncio.to_thread(
+            _read_source_bytes,
+            target,
+            owner_id=owner_id,
+            offset=offset,
+            limit=limit,
+            expected_sha256=expected_sha256,
+        )
+    except ApiError as exc:
+        return exc.to_response()
+    except EvidenceFileChangedError:
+        return ApiError.conflict('源码文件在读取期间被修改，请重新读取').to_response()
+    except OSError:
+        logger.warning('Failed to read decompiled source file %s', target, exc_info=True)
+        return ApiError.dependency_unavailable('源码文件暂不可读').to_response()
+    return {'success': True, 'data': {'task_id': task_id, 'path': normalized, **page}}
+
+
 @router.get('/api/apk/source-search/{task_id}')
 async def apk_source_content_search(
     task_id: str,
@@ -680,10 +753,30 @@ async def apk_source_read(
     request: Request,
     path: str = Query(..., min_length=1, max_length=512),
     offset: int = Query(0, ge=0),
-    limit: int = Query(400, ge=1, le=SOURCE_READ_MAX_LINES),
+    limit: int | None = Query(None, ge=1, le=SOURCE_READ_MAX_BYTES),
+    unit: str = Query('lines', max_length=16),
+    expected_sha256: str | None = Query(None, max_length=64),
 ):
     owner_id = owner_id_from_request(request)
     _require_apk_scope(request)
+    if unit not in ('lines', 'bytes'):
+        return ApiError.invalid_semantics('unit 仅支持 lines 或 bytes').to_response()
+    if expected_sha256 is not None and unit != 'bytes':
+        return ApiError.invalid_semantics('expected_sha256 仅适用于 unit=bytes').to_response()
+    if unit == 'bytes':
+        page_limit = SOURCE_READ_DEFAULT_BYTES if limit is None else limit
+    else:
+        page_limit = SOURCE_READ_DEFAULT_LINES if limit is None else limit
+        if page_limit > SOURCE_READ_MAX_LINES:
+            return ApiError.invalid_semantics(
+                f'limit 超过行读取上限 {SOURCE_READ_MAX_LINES}；读取原始字节请使用 unit=bytes'
+            ).to_response()
+    digest_expected = None
+    if expected_sha256 is not None:
+        digest_expected = expected_sha256.strip().lower()
+        if not SOURCE_SHA256_PATTERN.fullmatch(digest_expected):
+            return ApiError.invalid_semantics('expected_sha256 必须是 64 位十六进制 SHA-256').to_response()
+
     try:
         task = _apk_task_for_read(normalize_apk_task_id(task_id), owner_id)
     except ValueError as exc:
@@ -697,6 +790,18 @@ async def apk_source_read(
     target = safe_join(sources_dir, normalized)
     if not os.path.isfile(target):
         return _source_error('文件不存在', status_code=404)
+
+    if unit == 'bytes':
+        return await _apk_source_read_bytes(
+            task_id,
+            normalized,
+            target,
+            owner_id=owner_id,
+            offset=offset,
+            limit=page_limit,
+            expected_sha256=digest_expected,
+        )
+
     max_file = int(runtime.apk_max_source_file_size or 0)
     try:
         if max_file and os.path.getsize(target) > max_file:
@@ -704,22 +809,7 @@ async def apk_source_read(
                 f'文件超过读取上限 {max_file // (1024 * 1024)}MB；请用搜索定位后缩小范围',
                 status_code=413,
             )
-
-        def read_window() -> dict[str, Any]:
-            with open(target, encoding='utf-8', errors='replace') as handle:
-                all_lines = handle.readlines()
-            window = all_lines[offset : offset + limit]
-            return {
-                'path': normalized,
-                'total_lines': len(all_lines),
-                'offset': offset,
-                'returned_lines': len(window),
-                'next_offset': offset + limit if offset + limit < len(all_lines) else None,
-                'truncated': offset + limit < len(all_lines),
-                'lines': [{'line': offset + index + 1, 'text': line.rstrip('\n')} for index, line in enumerate(window)],
-            }
-
-        data = await asyncio.to_thread(read_window)
+        data = await asyncio.to_thread(_read_source_lines, target, normalized, offset, page_limit)
     except OSError:
         logger.warning('Failed to read decompiled source file %s', target, exc_info=True)
         return ApiError.dependency_unavailable('源码文件暂不可读').to_response()

@@ -1,6 +1,7 @@
 """Personal documents stay human-only while external search retains its scope."""
 
 import base64
+import hashlib
 import io
 from zipfile import ZipFile
 
@@ -66,6 +67,23 @@ def test_human_owner_can_edit_but_another_account_cannot(personal_client):
     assert client.get(path, headers={"X-Owner": "other"}).status_code == 404
     assert client.put(path, json={"content_md": "updated"}).status_code == 200
     assert store.get_doc("owner", doc["doc_id"])["content_md"] == "updated"
+
+
+def test_markdown_bytes_follow_a_retained_revision_after_update(personal_client):
+    client, _, doc = personal_client
+    path = f"/api/knowledge/docs/{doc['doc_id']}"
+    original = "证据信息\r\n保留原文"
+    assert client.put(path, json={"content_md": original}).status_code == 200
+    first = client.get(path, params={"byte_offset": 0, "byte_limit": 2}).json()["data"]
+    assert first["representation"] == "markdown_utf8"
+    assert client.put(path, json={"content_md": "new version"}).status_code == 200
+    params = {"revision": first["revision"], "byte_offset": first["coverage"]["next_offset"]}
+    rest = client.get(path, params=params).json()["data"]
+    assert base64.b64decode(first["content"]) + base64.b64decode(rest["content"]) == original.encode()
+    assert rest["sha256"] == first["sha256"] == hashlib.sha256(original.encode()).hexdigest()
+    assert rest["coverage"]["next_offset"] is None
+    assert client.get(path, params=params, headers={"X-Owner": "other"}).status_code == 404
+    assert client.get(path, params=params, headers={"X-Auth": "agent_token"}).status_code == 403
 
 
 def test_external_sources_are_not_subject_to_personal_human_gate(personal_client, monkeypatch):

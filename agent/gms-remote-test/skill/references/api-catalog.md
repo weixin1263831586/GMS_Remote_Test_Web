@@ -203,6 +203,8 @@ gms-rt-apk-source-read TASK com/example/Test.java --offset 0 --limit 400 --json 
 #    codesearch 检索（commit 绑定、可引用），必须看文件树时把 path 收窄
 #    到具体子系统目录（如 frameworks/base/services）再 Glob。
 gms-rt-sdk-sources --json --non-interactive
+# Resolve one child repository revision without scanning the entire workspace.
+gms-rt-sdk-revision SRC HEAD --repo-scope frameworks/base --json --non-interactive
 #    Omitting --revision resolves the source's default_revision automatically:
 gms-rt-sdk-search --source SRC --query SYMBOL --json --non-interactive
 gms-rt-sdk-search --source SRC --revision REV --query SYMBOL --json --non-interactive

@@ -14,6 +14,17 @@ from __future__ import annotations
 from typing import Any
 
 
+_SOURCE_WINDOW = {
+    "offset": {"type": "integer", "minimum": 0},
+    "limit": {
+        "type": "integer", "minimum": 1, "maximum": 262144,
+        "description": "Up to 4000 lines or 262144 bytes.",
+    },
+    "unit": {"type": "string", "enum": ["lines", "bytes"]},
+    "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+}
+
+
 ALL_TOOLS: list[dict[str, Any]] = [
         {
             "name": "gms_rt_context",
@@ -1315,7 +1326,8 @@ ALL_TOOLS: list[dict[str, Any]] = [
                 "failure-case table — module / test / result / "
                 "failure_message / first stack line / source per row. "
                 "Handles test_result.xml (including inside zip archives), "
-                "STS/GTS summary HTML, and zip fallbacks. Server-side "
+                "STS/GTS summary HTML, and zip fallbacks. Use next_offset for "
+                "remaining failures and original_download_url for complete report text. Server-side "
                 "one-pass extraction: prefer this over scraping failure "
                 "info from gms_rt_redmine_artifact_read windows. Empty "
                 "failures with a note means the format matched no "
@@ -1327,6 +1339,8 @@ ALL_TOOLS: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "artifact_id": {"type": "string", "minLength": 0, "maxLength": 2048},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
                 },
                 "required": ["artifact_id"],
                 "additionalProperties": False,
@@ -1600,15 +1614,15 @@ ALL_TOOLS: list[dict[str, Any]] = [
             "name": "gms_rt_apk_source_read",
             "description": (
                 "Read a line window of one decompiled source file "
-                "(task-relative path, offset+limit, max 4000 lines)."
+                "(task-relative path, max 4000 lines). Use unit=bytes for exact "
+                "base64 bytes with SHA-256 and continuation offset."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "task_id": {"type": "string", "minLength": 0, "maxLength": 2048},
                     "path": {"type": "string", "minLength": 0, "maxLength": 512},
-                    "offset": {"type": "integer", "minimum": 0},
-                    "limit": {"type": "integer", "minimum": 1},
+                    **_SOURCE_WINDOW,
                 },
                 "required": ["task_id", "path"],
                 "additionalProperties": False,
@@ -1730,13 +1744,7 @@ ALL_TOOLS: list[dict[str, Any]] = [
                         "minLength": 8,
                         "maxLength": 2048,
                     },
-                    "offset": {"type": "integer", "minimum": 0},
-                    "limit": {
-                        "type": "integer", "minimum": 1, "maximum": 262144,
-                        "description": "Up to 4000 lines or 262144 bytes.",
-                    },
-                    "unit": {"type": "string", "enum": ["lines", "bytes"]},
-                    "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    **_SOURCE_WINDOW,
                 },
                 "required": ["result_id"],
                 "additionalProperties": False,

@@ -6,8 +6,6 @@ import os
 import shlex
 import shutil
 import tempfile
-import time
-import uuid
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -28,7 +26,7 @@ from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
 from foundation.responses import error_response
 
-from . import runtime, suite_remote_publish
+from . import runtime, suite_remote_publish, suite_transfers
 from .models import (
     TestSuiteAddLocalRequest,
     TestSuiteDownloadRequest,
@@ -87,60 +85,6 @@ router = APIRouter()
 # 一律拒绝（human-only）；agent 需要套件信息时走只读的 suites 列表接口。
 _ADD_LOCAL_ELEVATION = [Depends(require_elevated_admin_when_auth_required)]
 
-# Remote publication is a protocol of its own; the API layer only calls it.
-_remove_remote_stage = suite_remote_publish.remove_remote_stage
-_ssh_exec = suite_remote_publish.ssh_exec
-_remote_stage_parent = suite_remote_publish.remote_stage_parent
-_remote_extract_command = suite_remote_publish.remote_extract_command
-_remote_extract_failure = suite_remote_publish.remote_extract_failure
-_publish_remote_extract = suite_remote_publish.publish_remote_extract
-_recover_ssh_suite_task = suite_remote_publish.recover_ssh_suite_task
-
-
-def _open_suite_transfer(identity, **fields) -> tuple[str, int]:
-    """Record one suite transfer before its publication starts."""
-    store = runtime.suite_task_store
-    if store is None:
-        raise RuntimeError("suite task store is not configured")
-    task_id = str(uuid.uuid4())
-    now = time.time()
-    generation = store.create({
-        "task_id": task_id,
-        "owner_id": identity.owner_id,
-        "actor_id": identity.actor_id,
-        "status": "queued",
-        "progress": 0,
-        "created_at": now,
-        "updated_at": now,
-        **fields,
-    })
-    return task_id, int(generation)
-
-
-def _close_suite_transfer(task_id: str, generation: int, status: str, **fields) -> None:
-    store = runtime.suite_task_store
-    if store is None or not task_id:
-        return
-    store.update(task_id, expected_generation=generation, status=status, **fields)
-
-
-def _finish_suite_transfer(task_id: str, generation: int, **fields) -> bool:
-    """Commit one publication before its backup is discarded."""
-    store = runtime.suite_task_store
-    if store is None or not task_id:
-        return False
-    updated = store.update(
-        task_id,
-        expected_generation=generation,
-        status="completed",
-        progress=100,
-        **fields,
-    )
-    return bool(
-        updated
-        and updated.get("status") == "completed"
-        and int(updated.get("execution_generation") or 0) == int(generation)
-    )
 
 
 def _path_within_suite_root(path: str, suite_root: str, label: str) -> str:
@@ -283,14 +227,16 @@ async def download_test_suite_from_url(
         if os.path.exists(archive_path):
             return error_response(f"Incomplete or corrupt archive exists: {archive_path}", 409)
 
-        task_id = str(uuid.uuid4())
-        generation = runtime.suite_task_store.create({
-            "task_id": task_id, "owner_id": owner_id, "actor_id": identity.actor_id, "kind": "download",
-            "status": "queued", "progress": 0,
-            "url": download_url, "filename": filename, "archive_path": archive_path,
-            "downloaded_size": 0, "total_size": 0, "message": f"Preparing download: {filename}",
-            "created_at": time.time(), "updated_at": time.time(),
-        })
+        task_id, generation = suite_transfers.open_transfer(
+            identity,
+            kind="download",
+            url=download_url,
+            filename=filename,
+            archive_path=archive_path,
+            downloaded_size=0,
+            total_size=0,
+            message=f"Preparing download: {filename}",
+        )
         _schedule_suite_task(
             _run_suite_download_task(task_id, download_url, archive_path, generation=generation)
         )
@@ -309,31 +255,8 @@ async def download_test_suite_from_url(
             # curl exits 0, using the same backup swap as a remote extract.
             # The task row is the durable record of that stage: a controller
             # exit during the swap is reconciled from it, not resumed locally.
-            stage_parent = _remote_stage_parent(save_dir)
+            stage_parent = suite_remote_publish.remote_stage_parent(save_dir)
             staged = os.path.join(stage_parent, filename)
-            task_id, generation = _open_suite_transfer(
-                identity,
-                kind="download",
-                transport="ssh",
-                stage_dir=stage_parent,
-                suite_root=save_dir,
-                published_name=filename,
-                url=download_url,
-                filename=filename,
-                archive_path=archive_path,
-                message=f"Preparing download: {filename}",
-            )
-            mkdir_result = await _ssh_exec(ssh, f"mkdir -p {shlex.quote(stage_parent)}", 20)
-            if not mkdir_result.ok:
-                await _remove_remote_stage(ssh, save_dir, stage_parent)
-                _close_suite_transfer(
-                    task_id, generation, "error",
-                    error="套件压缩包下载失败（Worker 远端错误）",
-                    retryable=False,
-                )
-                return ApiError.upstream_failure(
-                    "套件压缩包下载失败（Worker 远端错误）", service="ssh"
-                ).to_response()
             command_parts = [
                 "curl",
                 "--proto",
@@ -355,42 +278,33 @@ async def download_test_suite_from_url(
                 download_url,
             ]
             cmd = f"{shlex.join(command_parts)} 2>&1"
-            # 统一 CommandResult 后属性访问消除位置错用——
-            # 历史解包成 (output, exit_code, _) 曾把 stderr 当退出码，
-            # curl 成功也被判 Download failed。
-            # 同步 execute_command 最长阻塞 600s，放入线程池，
-            # 否则整个 FastAPI 事件循环被冻结（loop_watchdog 只能检测、
-            # 不能消除卡顿）。
-            download_result = await _ssh_exec(ssh, cmd, 600)
-            if not download_result.ok:
-                # 远端 curl 的 stdout/stderr 属于不可信输出且可能含内网细节：
-                # 全量进日志，客户端只收策划文案 + 502（远端基础设施失败）。
-                detail = (
-                    download_result.stdout or download_result.stderr or ""
-                ).strip()
-                logger.error(
-                    "suite archive download failed on worker: %s", detail[:2000]
-                )
-                await _remove_remote_stage(ssh, save_dir, stage_parent)
-                _close_suite_transfer(
-                    task_id, generation, "error",
-                    error="套件压缩包下载失败（Worker 远端错误）",
-                    retryable=False,
-                )
-                return ApiError.upstream_failure(
-                    "套件压缩包下载失败（Worker 远端错误）", service="ssh"
-                ).to_response()
-            if not await _publish_remote_extract(
-                ssh, save_dir, stage_parent, filename,
-                commit=lambda: _finish_suite_transfer(
-                    task_id, generation, message=f"Download complete: {filename}",
-                ),
-            ):
-                _close_suite_transfer(
-                    task_id, generation, "error",
-                    error="套件压缩包下载失败（Worker 远端错误）",
-                    retryable=False,
-                )
+            published = await suite_transfers.publish_remote_stage(
+                ssh,
+                identity=identity,
+                suite_root=save_dir,
+                stage_parent=stage_parent,
+                stage_path=filename,
+                prepare_command=f"mkdir -p {shlex.quote(stage_parent)}",
+                # 同步 execute_command 最长阻塞 600s，放入线程池，否则整个
+                # FastAPI 事件循环被冻结（loop_watchdog 只能检测、不能消除卡顿）。
+                command=cmd,
+                timeout=600,
+                task_fields={
+                    "kind": "download",
+                    "transport": "ssh",
+                    "stage_dir": stage_parent,
+                    "suite_root": save_dir,
+                    "published_name": filename,
+                    "url": download_url,
+                    "filename": filename,
+                    "archive_path": archive_path,
+                    "message": f"Preparing download: {filename}",
+                },
+                completion_message=f"Download complete: {filename}",
+                failure_error="套件压缩包下载失败（Worker 远端错误）",
+                log_label="suite archive download",
+            )
+            if not published:
                 return ApiError.upstream_failure(
                     "套件压缩包下载失败（Worker 远端错误）", service="ssh"
                 ).to_response()
@@ -480,17 +394,16 @@ async def start_test_suite_extract(
     if not is_complete_archive_file(archive_path):
         return error_response(f"Incomplete or unsupported archive: {req.archive_path}", 400)
 
-    task_id = str(uuid.uuid4())
-    generation = runtime.suite_task_store.create({
-        "task_id": task_id,
-        "owner_id": identity.owner_id,
-        "actor_id": identity.actor_id,
-        "kind": "extract", "status": "queued", "progress": 0,
-        "archive_path": archive_path, "extract_dir": extract_dir,
-        "target_dir_name": target_dir_name, "extracted_count": 0, "total_count": 0,
-        "message": f"Preparing extraction: {os.path.basename(req.archive_path)}",
-        "created_at": time.time(), "updated_at": time.time(),
-    })
+    task_id, generation = suite_transfers.open_transfer(
+        identity,
+        kind="extract",
+        archive_path=archive_path,
+        extract_dir=extract_dir,
+        target_dir_name=target_dir_name,
+        extracted_count=0,
+        total_count=0,
+        message=f"Preparing extraction: {os.path.basename(req.archive_path)}",
+    )
 
     _schedule_suite_task(
         _run_suite_extract_task(
@@ -537,7 +450,7 @@ def recover_suite_tasks() -> list[asyncio.Task]:
             continue
         generation = int(reclaimed["execution_generation"])
         if str(reclaimed.get("transport") or "") == "ssh":
-            _recover_ssh_suite_task(reclaimed, generation)
+            suite_remote_publish.recover_ssh_suite_task(reclaimed, generation)
             continue
         if task.get("kind") == "extract":
             outcome = _restore_interrupted_extract(
@@ -654,7 +567,7 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 or os.path.basename(resolved_name) != resolved_name
             ):
                 return error_response("Suite extract directory is not available", 400)
-            task_id, generation = _open_suite_transfer(
+            task_id, generation = suite_transfers.open_transfer(
                 identity,
                 kind="extract",
                 archive_path=archive_path,
@@ -674,7 +587,7 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                     target_dir_name=resolved_name,
                 )
                 if not recorded or recorded.get("stage_dir") != staged_parent:
-                    _close_suite_transfer(
+                    suite_transfers.close_transfer(
                         task_id, generation, "error",
                         error="Suite extract stage was not recorded",
                         retryable=False,
@@ -693,7 +606,7 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                     result=result,
                 )
                 if not published:
-                    _close_suite_transfer(
+                    suite_transfers.close_transfer(
                         task_id, generation, "error",
                         error="Suite extract publication was not committed",
                         retryable=False,
@@ -706,7 +619,7 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
         except HTTPException:
             raise
         except Exception:
-            _close_suite_transfer(
+            suite_transfers.close_transfer(
                 task_id, generation, "error",
                 error="Archive extraction failed",
                 retryable=False,
@@ -729,63 +642,42 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 or os.path.basename(resolved_name) != resolved_name
             ):
                 return error_response("Suite extract directory is not available", 400)
-            stage_parent = _remote_stage_parent(extract_dir)
+            stage_parent = suite_remote_publish.remote_stage_parent(extract_dir)
             staged = os.path.join(stage_parent, resolved_name)
             # 远端无法做内容嗅探，按扩展名选择对应的系统解压工具；
             # 不再对一切后缀统一 `tar -xf`（tar 恰好也能解开改名文件，
             # 会让伪装扩展名的载荷绕过本地策略的分派预期）。
-            command = _remote_extract_command(archive_path, staged)
+            command = suite_remote_publish.remote_extract_command(archive_path, staged)
             if command is None:
                 return error_response(
                     f"不支持的压缩包格式: {os.path.basename(archive_path)}", 400
                 )
-            task_id, generation = _open_suite_transfer(
-                identity,
-                kind="extract",
-                transport="ssh",
-                stage_dir=stage_parent,
+            published = await suite_transfers.publish_remote_stage(
+                ssh,
+                identity=identity,
                 suite_root=extract_dir,
-                published_name=resolved_name,
-                archive_path=archive_path,
-                extract_dir=extract_dir,
-                target_dir_name=resolved_name,
-                message=f"Preparing extraction: {os.path.basename(archive_path)}",
+                stage_parent=stage_parent,
+                stage_path=resolved_name,
+                prepare_command=f"mkdir -p {shlex.quote(staged)}",
+                command=command,
+                timeout=300,
+                task_fields={
+                    "kind": "extract",
+                    "transport": "ssh",
+                    "stage_dir": stage_parent,
+                    "suite_root": extract_dir,
+                    "published_name": resolved_name,
+                    "archive_path": archive_path,
+                    "extract_dir": extract_dir,
+                    "target_dir_name": resolved_name,
+                    "message": f"Preparing extraction: {os.path.basename(archive_path)}",
+                },
+                completion_message=f"Extraction complete: {resolved_name}",
+                failure_error="套件压缩包解压失败（Worker 远端错误）",
+                log_label="suite archive extraction",
             )
-            mkdir_result = await _ssh_exec(ssh, f"mkdir -p {shlex.quote(staged)}", 20)
-            if not mkdir_result.ok:
-                await _remove_remote_stage(ssh, extract_dir, stage_parent)
-                _close_suite_transfer(
-                    task_id, generation, "error",
-                    error="套件压缩包解压失败（Worker 远端错误）",
-                    retryable=False,
-                )
-                return _remote_extract_failure()
-            extract_result = await _ssh_exec(ssh, command, 300)
-            if not extract_result.ok:
-                # 解压器输出不可信且可能暴露远端目录结构：进日志，不回显。
-                logger.error(
-                    "suite archive extraction failed on worker: %s",
-                    (extract_result.stdout or "").strip()[:2000],
-                )
-                await _remove_remote_stage(ssh, extract_dir, stage_parent)
-                _close_suite_transfer(
-                    task_id, generation, "error",
-                    error="套件压缩包解压失败（Worker 远端错误）",
-                    retryable=False,
-                )
-                return _remote_extract_failure()
-            if not await _publish_remote_extract(
-                ssh, extract_dir, stage_parent, resolved_name,
-                commit=lambda: _finish_suite_transfer(
-                    task_id, generation, message=f"Extraction complete: {resolved_name}",
-                ),
-            ):
-                _close_suite_transfer(
-                    task_id, generation, "error",
-                    error="套件压缩包解压失败（Worker 远端错误）",
-                    retryable=False,
-                )
-                return _remote_extract_failure()
+            if not published:
+                return suite_remote_publish.remote_extract_failure()
             extracted_path = os.path.join(extract_dir, resolved_name)
             return JSONResponse(content={
                 "success": True,

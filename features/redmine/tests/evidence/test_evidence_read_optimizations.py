@@ -12,8 +12,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import unittest
+import zipfile
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -100,6 +103,7 @@ class _EvidenceOptimizeTests(unittest.TestCase):
         zip_target = store.resolve_internal(rel)
         zip_target.parent.mkdir(parents=True, exist_ok=True)
         zip_target.write_bytes(buf.getvalue())
+        self.zip_target = zip_target
         members = [
             (name, (lambda text=text: _io.BytesIO(text.encode("utf-8"))))
             for name, text in member_texts.items()
@@ -112,7 +116,7 @@ class _EvidenceOptimizeTests(unittest.TestCase):
             self.artifact_id,
             status="ready",
             size_bytes=4096,
-            sha256="d" * 64,
+            sha256=hashlib.sha256(buf.getvalue()).hexdigest(),
             stored_path=rel,
             derived_text_path=derived_rel,
         )
@@ -202,6 +206,28 @@ class _EvidenceOptimizeTests(unittest.TestCase):
         self.assertEqual(row["module"], "CtsSandboxSdkTests")
         self.assertEqual(row["test"], "t")
         self.assertIn("source", row)
+
+    def test_failure_pages_cover_beyond_legacy_limit_and_detect_file_changes(self):
+        from features.redmine.evidence.store import owner_evidence_store
+
+        report = "<Module name='CtsSandboxSdkTests'>" + "".join(
+            f"<Test name='t{i}' result='fail'/>" for i in range(53)
+        ) + "</Module>"
+        with zipfile.ZipFile(self.zip_target, "w") as archive:
+            archive.writestr("logs/test_result.xml", report)
+        checksum = hashlib.sha256(self.zip_target.read_bytes()).hexdigest()
+        owner_evidence_store("owner-a").update_artifact(self.artifact_id, sha256=checksum)
+        url = f"/api/redmine-agent/artifacts/{self.artifact_id}/failures"
+        with patch.object(evidence_api, "_extract_failure_rows", wraps=evidence_api._extract_failure_rows) as parse:
+            first = self.client.get(url).json()["data"]
+            rest = self.client.get(url, params={"offset": first["next_offset"]}).json()["data"]
+            assert parse.call_count == 1
+        assert first["total"] == 53 and first["returned"] == 50
+        assert [row["test"] for row in rest["failures"]] == ["t50", "t51", "t52"]
+        assert rest["next_offset"] is None and rest["sha256"] == checksum
+        with self.zip_target.open("ab") as output:
+            output.write(b"metadata or bytes changed")
+        assert self.client.get(url, params={"offset": 50}).status_code == 409
 
     def test_failures_from_summary_html(self):
 
