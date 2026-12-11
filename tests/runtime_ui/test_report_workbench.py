@@ -108,7 +108,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
             expect(page.locator("#report-summary")).to_contain_text("88.24%")
             expect(page.locator(".report-overview-heading")).to_have_count(0)
             expect(page.get_by_role("button", name="发送邮件")).to_be_visible()
-            expect(page.get_by_role("button", name="清除")).to_be_visible()
+            expect(page.locator("#report-active-file").get_by_role("button", name="关闭")).to_be_visible()
             self.assertEqual(page.locator(".report-overview-line").count(), 1)
             expect(page.locator("#report-failure-list .report-failure-card")).to_have_count(2)
             expect(page.locator("#report-failure-list .report-failure-preview")).to_have_count(0)
@@ -179,7 +179,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                         const detail = rect('#report-failure-detail');
                         return {
                             control: getComputedStyle(
-                                document.querySelector('#report-analysis-result [data-click="sendReportAnalysisEmail"]')
+                                document.querySelector('#report-active-file [data-click="sendReportAnalysisEmail"]')
                             ).height,
                             summaryHeight: rect('.report-overview-line').height,
                             overviewHeight: rect('.report-overview').height,
@@ -218,7 +218,8 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                             reportNameWrap: getComputedStyle(document.querySelector(
                                 '#report-summary .report-summary-report'
                             )).whiteSpace,
-                            actionTop: rect('.report-overview-actions > button').top,
+                            actionCenter: (() => { const b = rect('#report-active-file [data-click="sendReportAnalysisEmail"]'); return b.top + b.height / 2; })(),
+                            statusCenter: (() => { const b = rect('#report-active-file .analysis-status-row'); return b.top + b.height / 2; })(),
                             summaryWidth: rect('#report-summary').width,
                             summaryContentRight: rect('#report-summary .report-summary-report').right,
                             summaryRight: rect('#report-summary').right,
@@ -282,7 +283,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                         - min(item["top"] for item in metrics["summaryItems"]), 0, metrics
                     )
                     self.assertLessEqual(
-                        abs(metrics["summaryItems"][0]["top"] - metrics["actionTop"]), 0, metrics
+                        abs(metrics["statusCenter"] - metrics["actionCenter"]), 1, metrics
                     )
                     self.assertLessEqual(metrics["uploadSameRow"], 2, metrics)
                     self.assertGreater(metrics["summaryWidth"], 550, metrics)
