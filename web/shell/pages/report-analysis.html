@@ -34,10 +34,10 @@
                         <span id="report-analysis-activity-time" class="analysis-status-time" aria-hidden="true">已等待 00:00</span>
                     </div>
                 </div>
-                <div class="analysis-status-actions ui-action-group report-overview-actions ui-toolbar-actions" role="group" aria-label="报告操作">
-                    <button type="button" class="btn-xs report-analysis-cancel" data-click="resetReportAnalysis" title="停止等待；已经提交服务器的处理可能继续" data-busy-size="plain" hidden>取消等待</button>
-                    <button class="btn-xs ui-icon-button ui-workspace-control" type="button" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg></button>
-                    <button class="btn-xs ui-workspace-control" type="button" data-click="resetReportAnalysis" aria-label="关闭" title="清除当前报告">关闭</button>
+                <div class="analysis-status-actions ui-action-group" role="group" aria-label="报告操作">
+                    <button type="button" class="btn-xs report-analysis-cancel" data-analysis-action="pending" data-click="resetReportAnalysis" title="停止等待；已经提交服务器的处理可能继续" data-busy-size="plain" hidden>取消等待</button>
+                    <button class="btn-xs ui-icon-button ui-workspace-control" type="button" data-analysis-action="completed" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg></button>
+                    <button class="btn-xs ui-workspace-control" type="button" data-analysis-action="completed" data-click="resetReportAnalysis" aria-label="关闭" title="清除当前报告">关闭</button>
                 </div>
             </div>
             <div class="analysis-status-progress">
@@ -48,7 +48,7 @@
 
     <div id="report-analysis-result" class="report-workbench-result ui-workspace-stack ui-workspace-content" style="display:none">
         <section class="report-overview ui-workspace-toolbar-panel ui-workspace-panel">
-            <!-- One compact row: stats, report metadata and icon-only actions. -->
+            <!-- One compact row: stats and report metadata. -->
             <div class="report-overview-line ui-workspace-toolbar ui-workspace-toolbar--filter">
                 <div id="report-summary" class="ui-detail-strip" role="region" aria-label="报告统计及元数据" tabindex="0"></div>
 
