@@ -35,7 +35,7 @@ function setReportAnalysisActivityPhase(token, title, detail, uploadedPercent = 
     const indeterminate = uploadedPercent === null && card?.dataset.phase !== 'error';
     if (track) track.classList.toggle('analysis-status-track--indeterminate', indeterminate);
     // Transfer progress is real; parsing has no backend percentage.
-    if (fill) fill.style.width = uploadedPercent === null ? '0%' : Math.max(0, Math.min(100, Math.round(uploadedPercent))) + '%';
+    if (fill) fill.style.width = indeterminate ? '' : uploadedPercent === null ? '0%' : Math.max(0, Math.min(100, Math.round(uploadedPercent))) + '%';
 }
 
 function beginReportAnalysisActivity(title, detail, name = '测试报告') {
