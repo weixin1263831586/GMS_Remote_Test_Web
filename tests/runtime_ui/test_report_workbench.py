@@ -473,7 +473,28 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     const c = card.getBoundingClientRect();
                     const rect = el => el.getBoundingClientRect();
                     const style = getComputedStyle(zone);
+                    const cardStyle = getComputedStyle(card);
+                    const tokens = getComputedStyle(document.documentElement);
+                    const token = name => parseFloat(tokens.getPropertyValue(name));
+                    const name = card.querySelector('.analysis-status-name');
+                    const track = card.querySelector('.analysis-status-track');
+                    const status = card.querySelector('.analysis-status-text');
+                    const main = card.querySelector('.analysis-status-main');
                     return {
+                        sharedFrame: zone.classList.contains('ui-panel-frame') && card.classList.contains('ui-panel-frame'),
+                        iconWidth: rect(symbol.querySelector('.ui-icon')).width,
+                        iconToken: token('--ui-control-icon-size'),
+                        iconContainerToken: token('--ui-workspace-toolbar-height'),
+                        uploadPadding: [parseFloat(style.paddingTop), parseFloat(style.paddingLeft)],
+                        cardPadding: [parseFloat(cardStyle.paddingTop), parseFloat(cardStyle.paddingLeft)],
+                        spacing: [token('--ui-spacing-sm'), token('--ui-spacing-md')],
+                        titleLine: parseFloat(getComputedStyle(name).lineHeight),
+                        expectedTitleLine: parseFloat(getComputedStyle(name).fontSize) * token('--ui-type-line-heading'),
+                        statusLine: parseFloat(getComputedStyle(status).lineHeight),
+                        expectedStatusLine: parseFloat(getComputedStyle(status).fontSize) * token('--ui-type-line-body'),
+                        gridGap: [parseFloat(getComputedStyle(main).rowGap), parseFloat(getComputedStyle(main).columnGap)],
+                        expectedGridGap: [token('--ui-spacing-xs'), token('--ui-spacing-sm')],
+                        progressAlignment: active ? Math.abs(rect(track).left - rect(name).left) : null,
                         height: z.height, width: z.width,
                         centerX: Math.abs((z.left + z.right - r.left - r.right) / 2),
                         centerY: Math.abs((z.top + z.bottom - r.top - r.bottom) / 2),
@@ -516,6 +537,15 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                 self.assertLessEqual(geometry["centerY"], 1, geometry)
                 self.assertTrue(geometry["instructionsVisible"], geometry)
             for geometry in active.values():
+                self.assertTrue(geometry["sharedFrame"], geometry)
+                self.assertEqual(geometry["iconWidth"], geometry["iconToken"], geometry)
+                self.assertEqual(geometry["statusIcon"], geometry["iconContainerToken"], geometry)
+                self.assertEqual(geometry["uploadPadding"], geometry["spacing"], geometry)
+                self.assertEqual(geometry["cardPadding"], geometry["spacing"], geometry)
+                self.assertEqual(geometry["gridGap"], geometry["expectedGridGap"], geometry)
+                self.assertAlmostEqual(geometry["titleLine"], geometry["expectedTitleLine"], delta=0.1, msg=geometry)
+                self.assertAlmostEqual(geometry["statusLine"], geometry["expectedStatusLine"], delta=0.1, msg=geometry)
+                self.assertLessEqual(geometry["progressAlignment"], 1, geometry)
                 self.assertEqual(geometry["height"], 80, msg=geometry)
                 self.assertEqual(geometry["statusHeight"], geometry["height"], msg=geometry)
                 self.assertEqual(geometry["statusTopDelta"], 0, geometry)
