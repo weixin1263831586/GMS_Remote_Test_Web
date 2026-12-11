@@ -69,79 +69,78 @@ async function showDeviceScreen() {
             devices
         });
 
-        // Display result message
-        if (result.success) {
-            // Display the detailed message from backend
-            if (result.message) {
-                // Split multi-line message and log each part
-                const lines = result.message.split('\n');
-                lines.forEach(line => {
-                    if (line.includes('✅')) {
-                        addLogEntry(line, 'success');
-                    } else if (line.includes('ℹ️')) {
-                        addLogEntry(line, 'info');
-                    } else if (line.includes('❌')) {
-                        addLogEntry(line, 'error');
-                    } else {
-                        addLogEntry(line, 'success');
-                    }
-                });
-            } else {
-                addLogEntry(`屏幕投屏已启动，共 ${result.results?.length || 0} 个设备`, 'success');
-            }
+        // The local API may report `success: false` with usable devices, so
+        // per-device rows decide availability; responses without `results`
+        // fall back to the top-level flag.
+        const rows = (Array.isArray(result.results) ? result.results : [])
+            .filter(row => row && row.device);
+        const started = rows.filter(row => row.started).length;
+        const already = rows.filter(row => !row.started && row.already_running).length;
+        const failed = rows.length - started - already;
+        const viewable = started + already;
+        const follow = rows.length ? viewable > 0 : !!result.success;
 
-            // Display device info
-            if (result.vnc_sessions && result.vnc_sessions.length > 0) {
-                result.vnc_sessions.forEach(session => {
-                    addLogEntry(`  设备 ${session.device}: ${session.message || '已启动'}`, 'info');
-                });
+        if (rows.length) {
+            // Rows are authoritative; `message` repeats the same per-device
+            // lines, so it is skipped here to keep each reason once.
+            rows.forEach(row => {
+                if (row.started) addLogEntry(`  ✅ ${row.device}: 投屏已就绪`, 'success');
+                else if (row.already_running) addLogEntry(`  ✅ ${row.device}: 已在投屏中`, 'info');
+                else addLogEntry(`  ❌ ${row.device}: ${row.error || '启动失败（无就绪日志）'}`, 'error');
+            });
+        } else {
+            const message = String(result.message || '').trim();
+            if (!message) {
+                addLogEntry(
+                    result.error || (result.success
+                        ? `屏幕投屏已启动，共 ${devices.length} 个设备`
+                        : '屏幕投屏启动失败'),
+                    result.success ? 'success' : 'error',
+                );
             }
+            message.split('\n').filter(line => line.trim()).forEach(line => {
+                addLogEntry(line, line.includes('✅') ? 'success'
+                    : line.includes('❌') ? 'error'
+                    : line.includes('ℹ️') ? 'info'
+                    : result.success ? 'success' : 'error');
+            });
+            (result.errors || []).forEach(errorMsg => {
+                addLogEntry(`  ❌ ${errorMsg}`, 'error');
+            });
+        }
+        // A row set is authoritative for availability, so VNC 会话与说明仅对
+        // 真正可查看的设备输出；全部失败时既没有桌面也不存在可查看会话。
+        const viewableSerials = rows.filter(row => row.started || row.already_running)
+            .map(row => row.device);
+        (result.vnc_sessions || []).forEach(session => {
+            if (!session?.device) return;
+            if (rows.length && !viewableSerials.includes(session.device)) return;
+            addLogEntry(`  设备 ${session.device}: ${session.message || '已启动'}`, 'info');
+        });
+        if (result.note && (!rows.length || viewableSerials.length)) {
+            addLogEntry(`ℹ️ ${result.note}`, 'info');
+        }
 
-            // Show note if available
-            if (result.note) {
-                addLogEntry(`ℹ️ ${result.note}`, 'info');
-            }
-
+        // Mirrored devices stay usable on a partial failure, so desktop is
+        // entered whenever one is mirrored and missed only on total failure.
+        if (follow) {
             setTimeout(() => {
                 if (shouldFollow()) switchPage('desktop');
             }, 500);
+        }
 
-            // Show appropriate toast message
-            if (result.already_running && result.already_running.length > 0) {
-                if (result.newly_started && result.newly_started.length > 0) {
-                    showToast(`已启动 ${result.newly_started.length} 个设备，${result.already_running.length} 个设备已在投屏`, 'success');
-                } else {
-                    showToast(`所有 ${result.already_running.length} 个设备已在投屏`, 'info');
-                }
-            } else {
-                showToast('屏幕投屏已启动', 'success');
-            }
-        } else {
-            // Screen casting failed - show errors
-            addLogEntry(result.message || '屏幕投屏启动失败', 'error');
-
-            // Display detailed error for each device
-            if (result.errors && result.errors.length > 0) {
-                result.errors.forEach(errorMsg => {
-                    addLogEntry(`  ❌ ${errorMsg}`, 'error');
-                });
-            }
-
-            // Show results for each device. The backend reports per-device
-            // `started` + `error`; this page never receives `success`/`running`
-            // keys, so the reason must come from `error` (not from a ternary
-            // that silently collapsed every failure into "进程未运行").
-            if (result.results && result.results.length > 0) {
-                result.results.forEach(r => {
-                    if (r.started || r.already_running) {
-                        addLogEntry(`  ✅ ${r.device}: 已启动`, 'success');
-                        return;
-                    }
-                    addLogEntry(`  ❌ ${r.device}: ${r.error || '启动失败（无就绪日志）'}`, 'error');
-                });
-            }
-
+        if (!follow) {
             showToast('屏幕投屏启动失败，请查看日志', 'error');
+        } else if (failed) {
+            showToast(`${viewable} 台可查看，${failed} 台投屏失败，请查看日志`, 'warning');
+        } else if (started && already) {
+            showToast(`已启动 ${started} 个设备，${already} 个设备已在投屏`, 'success');
+        } else if (started) {
+            showToast('屏幕投屏已启动', 'success');
+        } else if (already) {
+            showToast(`所有 ${already} 个设备已在投屏`, 'info');
+        } else {
+            showToast('屏幕投屏已启动', 'success');
         }
     } catch (error) {
         addLogEntry('显示屏幕失败: ' + error.message, 'error');

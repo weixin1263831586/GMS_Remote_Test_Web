@@ -1483,3 +1483,172 @@ class RuntimeDevicesTests(RuntimeUiHarness):
             self.assertFalse(page.evaluate("validateBootloaderDeviceSelection()"))
         finally:
             page.close()
+
+    def _stub_local_screen_cast(self, page, response, devices):
+        """Pin showDeviceScreen to the local (non-cluster) casting path."""
+        page.evaluate(
+            """({response, devices}) => {
+                window.__screenState = {logs: [], toasts: [], pages: []};
+                workspaceWorkerId = () => 'local-host';
+                selectedClusterWorker = () => '';
+                selectedTestDeviceIds = () => devices;
+                initAndStartVnc = async () => true;
+                addLogEntry = (message, tone) => window.__screenState.logs.push([message, tone]);
+                showToast = (message, tone) => window.__screenState.toasts.push([message, tone]);
+                switchPage = name => window.__screenState.pages.push(name);
+                document.getElementById('page-test').classList.add('active');
+                apiCall = async url => (url === '/api/devices/scrcpy' ? response : {});
+            }""",
+            {"response": response, "devices": devices},
+        )
+
+    def _screen_logs(self, state):
+        """Casting log lines only; background workspace notices can interleave."""
+        return [
+            entry for entry in state["logs"]
+            if "VPN 状态未知" not in entry[0]
+        ]
+
+    def test_local_screen_cast_partial_failure_logs_reason_once_and_follows(self):
+        page = self.new_page()
+        reason = "设备连接在投屏画面就绪前断开，请确认设备在线后重试"
+        try:
+            self.goto_shell(page)
+            self._stub_local_screen_cast(page, {
+                "success": False,
+                "message": ("✅ 设备 D1: 投屏已就绪\n"
+                            f"❌ 设备 D2: 投屏启动失败 - {reason}"),
+                "results": [
+                    {"device": "D1", "started": True, "position": {}},
+                    {"device": "D2", "started": False, "error": reason},
+                ],
+                # Legacy backends also listed sessions for failed devices.
+                "vnc_sessions": [
+                    {"device": "D1", "message": "Local display only"},
+                    {"device": "D2", "message": "Local display only"},
+                ],
+                "note": "VNC not started, screen only shown locally",
+            }, ["D1", "D2"])
+            page.evaluate("showDeviceScreen()")
+            page.wait_for_timeout(800)
+            state = page.evaluate("window.__screenState")
+
+            logs = self._screen_logs(state)
+            messages = [message for message, _tone in logs]
+            self.assertEqual(
+                [message for message in messages if reason in message],
+                [f"  ❌ D2: {reason}"],
+            )
+            self.assertIn("  ✅ D1: 投屏已就绪", messages)
+            self.assertEqual(
+                [message for message in messages if "设备 D" in message],
+                ["  设备 D1: Local display only"],
+            )
+            self.assertIn("ℹ️ VNC not started, screen only shown locally", messages)
+            self.assertEqual(state["toasts"], [[
+                "1 台可查看，1 台投屏失败，请查看日志", "warning",
+            ]])
+            self.assertEqual(state["pages"], ["desktop"])
+        finally:
+            page.close()
+
+    def test_local_screen_cast_total_failure_reports_per_device_and_stays(self):
+        page = self.new_page()
+        reason = "主机未能执行投屏启动命令"
+        try:
+            self.goto_shell(page)
+            self._stub_local_screen_cast(page, {
+                "success": False,
+                "message": f"❌ 设备 D2: 投屏启动失败 - {reason}",
+                "results": [{"device": "D2", "started": False, "error": reason}],
+                "vnc_sessions": [{"device": "D2", "message": "Local display only"}],
+                "note": "VNC not started, screen only shown locally",
+            }, ["D2"])
+            page.evaluate("showDeviceScreen()")
+            page.wait_for_timeout(800)
+            state = page.evaluate("window.__screenState")
+
+            messages = [message for message, _tone in self._screen_logs(state)]
+            self.assertEqual(
+                [message for message in messages if reason in message],
+                [f"  ❌ D2: {reason}"],
+            )
+            # No viewable device: neither a VNC session nor the desktop note.
+            self.assertFalse(any("设备 D2" in message for message in messages))
+            self.assertFalse(any("ℹ️" in message for message in messages))
+            self.assertEqual(
+                state["toasts"], [["屏幕投屏启动失败，请查看日志", "error"]],
+            )
+            self.assertEqual(state["pages"], [])
+        finally:
+            page.close()
+
+    def test_local_screen_cast_keeps_legacy_response_shapes(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self._stub_local_screen_cast(page, {
+                "success": True,
+                "message": "Screen mirror started",
+                "vnc_sessions": [{"device": "D1", "message": "VNC view available"}],
+                "note": 'Click "Host Desktop" to view screens',
+            }, ["D1"])
+            page.evaluate("showDeviceScreen()")
+            page.wait_for_timeout(800)
+            state = page.evaluate("window.__screenState")
+            self.assertEqual(self._screen_logs(state), [
+                ["正在检查 VNC 服务...", "info"],
+                ["正在启动屏幕投屏...", "info"],
+                ["Screen mirror started", "success"],
+                ["  设备 D1: VNC view available", "info"],
+                ['ℹ️ Click "Host Desktop" to view screens', "info"],
+            ])
+            self.assertEqual(state["toasts"], [["屏幕投屏已启动", "success"]])
+            self.assertEqual(state["pages"], ["desktop"])
+
+            # All devices already mirrored: mirrored without a fresh start.
+            self._stub_local_screen_cast(page, {
+                "success": True,
+                "message": "All 1 devices already being mirrored",
+                "results": [{"device": "D1", "started": False, "already_running": True}],
+            }, ["D1"])
+            page.evaluate("showDeviceScreen()")
+            page.wait_for_timeout(800)
+            state = page.evaluate("window.__screenState")
+            self.assertEqual(
+                self._screen_logs(state)[2:], [["  ✅ D1: 已在投屏中", "info"]],
+            )
+            self.assertEqual(state["toasts"], [["所有 1 个设备已在投屏", "info"]])
+            self.assertEqual(state["pages"], ["desktop"])
+
+            self._stub_local_screen_cast(page, {
+                "success": False,
+                "message": "无法连接测试主机",
+                "errors": ["SSH 连接失败"],
+            }, ["D1"])
+            page.evaluate("showDeviceScreen()")
+            page.wait_for_timeout(800)
+            state = page.evaluate("window.__screenState")
+            self.assertEqual(self._screen_logs(state)[2:], [
+                ["无法连接测试主机", "error"],
+                ["  ❌ SSH 连接失败", "error"],
+            ])
+            self.assertEqual(
+                state["toasts"], [["屏幕投屏启动失败，请查看日志", "error"]],
+            )
+            self.assertEqual(state["pages"], [])
+
+            # Bare success envelope without `results`/`message`: no phantom
+            # failure count, and the follow-through still happens.
+            self._stub_local_screen_cast(page, {"success": True}, ["D1"])
+            page.evaluate("showDeviceScreen()")
+            page.wait_for_timeout(800)
+            state = page.evaluate("window.__screenState")
+            self.assertEqual(
+                self._screen_logs(state)[2:],
+                [["屏幕投屏已启动，共 1 个设备", "success"]],
+            )
+            self.assertEqual(state["toasts"], [["屏幕投屏已启动", "success"]])
+            self.assertEqual(state["pages"], ["desktop"])
+        finally:
+            page.close()

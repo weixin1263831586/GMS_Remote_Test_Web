@@ -10,14 +10,26 @@ from foundation.security import sanitize_device_ids
 logger = logging.getLogger(__name__)
 
 
-# 投屏就绪行（scrcpy 建好视频纹理）与流中断行。远端 shell 只负责取进程状态
-# 与日志尾部，判定放在这里：日志按设备共享一个文件，进程崩溃后旧尝试的
-# 失败行会留在文件里，必须比较“最后一次就绪”与“最后一次失败”的先后。
+# 纹理建立与断流日志用于诊断。窗口就绪由 X11 状态确认。
 _SCREEN_TEXTURE_RE = re.compile(r"(?:initial |new )?texture: \d+x\d+", re.IGNORECASE)
 _SCREEN_STREAM_FAILURE_RE = re.compile(
     r"device disconnected|server disconnected|segmentation fault|sigsegv|fatal signal",
     re.IGNORECASE,
 )
+_SCRCPY_WINDOW_PID_RE = re.compile(r"^_NET_WM_PID = (\d+)$", re.MULTILINE)
+_SCRCPY_WINDOW_VISIBLE_RE = re.compile(
+    r"^\s*(?:window state: (?:Normal|Iconic)|Map State: IsViewable)$", re.MULTILINE,
+)
+# `scrcpy --version` 的首行，例如 ``scrcpy 3.3.4 <https://github.com/...>``。
+_SCRCPY_VERSION_RE = re.compile(r"scrcpy\s+(\d+)\.(\d+)", re.IGNORECASE)
+_ANDROID_RELEASE_RE = re.compile(r"^\s*(\d+)")
+
+
+# scrcpy 1.x 的 server 用 SurfaceControl.createDisplay 建虚拟显示，该 API 在新
+# 版 Android 上已被移除（设备端 NoSuchMethodException，主机端随之段错误退出）。
+# 2.0 起 server 改用 DisplayManager，才能对接 Android 13+ 的投屏接口。
+MINIMUM_SCRCPY_MAJOR = 2
+CREATE_DISPLAY_REMOVED_ANDROID = 13
 
 
 def _calculate_window_positions(
@@ -64,8 +76,23 @@ def _require_safe_device(device_id: str) -> str:
     return safe_devices[0]
 
 
+def _scrcpy_display_setup(ubuntu_user: str, use_gdm_xauthority_fallback: bool) -> str:
+    xauthority = f"export XAUTHORITY=/home/{shlex.quote(ubuntu_user)}/.Xauthority"
+    if use_gdm_xauthority_fallback:
+        xauthority = (
+            "if [ -f /run/user/1000/gdm/Xauthority ]; then "
+            "export XAUTHORITY=/run/user/1000/gdm/Xauthority; "
+            f"else {xauthority}; fi"
+        )
+    return f"export DISPLAY=:0 && {xauthority}"
+
+
 class DeviceUtils:
     """设备工具类"""
+
+    # 版本兼容门禁的公开常量，供投屏启动路径判断是否需要探测。
+    MINIMUM_SCRCPY_MAJOR = MINIMUM_SCRCPY_MAJOR
+    CREATE_DISPLAY_REMOVED_ANDROID = CREATE_DISPLAY_REMOVED_ANDROID
 
     @staticmethod
     def parse_adb_devices(output: str) -> list[str]:
@@ -154,7 +181,6 @@ class DeviceUtils:
         safe_device = _require_safe_device(device_id)
         log_path = f"/tmp/scrcpy_{safe_device}.log"
         quoted_scrcpy = scrcpy_path if scrcpy_path == "scrcpy" else shlex.quote(scrcpy_path)
-        quoted_user = shlex.quote(ubuntu_user)
         quoted_device = shlex.quote(safe_device)
         quoted_log = shlex.quote(log_path)
         quoted_title = shlex.quote(safe_device)
@@ -164,29 +190,14 @@ class DeviceUtils:
         adb_env = f"ADB={shlex.quote(adb_path)} " if adb_path else ""
         audio_option = "--no-audio " if disable_audio else ""
 
-        if use_gdm_xauthority_fallback:
-            xauthority = (
-                "if [ -f /run/user/1000/gdm/Xauthority ]; then "
-                "export XAUTHORITY=/run/user/1000/gdm/Xauthority; "
-                "else "
-                f"export XAUTHORITY=/home/{quoted_user}/.Xauthority; "
-                "fi"
-            )
-        else:
-            xauthority = f"export XAUTHORITY=/home/{quoted_user}/.Xauthority"
-
-        # 行缓冲：日志按设备共享一个文件，就绪/崩溃的先后顺序就是判定依据
-        # （见 scrcpy_log_state）。重定向到文件时 stdout 默认改块缓冲，
-        # stderr 仍无缓冲，崩溃行会插到更早的 stdout 行前面，顺序即失真
-        # （实机 66df75a34ebde4a4：Segmentation fault 排在 Texture 之前，
-        # 实际是纹理建立之后才崩）。stdbuf 不可用时退回原样，判定仍然安全。
+        display_setup = _scrcpy_display_setup(ubuntu_user, use_gdm_xauthority_fallback)
+        # Keep stdout and stderr ordered when they share the diagnostic log.
         buffered = (
             'BUF=""; if command -v stdbuf >/dev/null 2>&1; '
             'then BUF="stdbuf -oL -eL"; fi; '
         )
         return (
-            "export DISPLAY=:0 && "
-            f"{xauthority} && "
+            f"{display_setup} && "
             f"{buffered}"
             f"{adb_env}$BUF {launcher}{quoted_scrcpy} -s {quoted_device} "
             "--max-size 800 "
@@ -225,22 +236,61 @@ class DeviceUtils:
 
     @staticmethod
     def scrcpy_stream_ready(log_text: str) -> bool:
-        """True when the newest launch attempt reached a texture and is still up."""
+        """True when the latest stream marker records texture creation."""
         return DeviceUtils.scrcpy_log_state(log_text) == "ready"
 
     @staticmethod
-    def check_scrcpy_healthy(ssh, device_id: str) -> tuple[bool, str | None]:
+    def parse_scrcpy_major_version(version_output: str) -> int | None:
+        """Parse the major version from `scrcpy --version` output."""
+        match = _SCRCPY_VERSION_RE.search(version_output or "")
+        return int(match[1]) if match else None
+
+    @staticmethod
+    def parse_android_release(getprop_output: str) -> int | None:
+        """Parse the API-facing Android release from ``getprop`` output."""
+        match = _ANDROID_RELEASE_RE.match(getprop_output or "")
+        return int(match[1]) if match else None
+
+    @staticmethod
+    def scrcpy_version_mismatch_reason(
+        scrcpy_path: str, scrcpy_major: int, android_release: int,
+    ) -> str:
+        """Explain a host-scrcpy/device-Android mismatch in operator terms."""
+        return (
+            f"测试主机的 scrcpy {scrcpy_major}.x 不支持 Android {android_release}："
+            "该版本的 server 通过 SurfaceControl.createDisplay 创建虚拟显示，"
+            "新版 Android 已移除该方法，设备端报 NoSuchMethodException、"
+            "主机端随之段错误退出。请把配置项 scrcpy_path 指向 scrcpy "
+            f"{MINIMUM_SCRCPY_MAJOR} 及以上的 scrcpy 可执行文件"
+            f"（当前解析为 {scrcpy_path}）"
+        )
+
+    @staticmethod
+    def scrcpy_incompatible_android(
+        scrcpy_major: int | None, android_release: int | None,
+    ) -> bool:
+        """True when this host scrcpy cannot mirror that Android release."""
+        if scrcpy_major is None or android_release is None:
+            return False
+        return (
+            scrcpy_major < MINIMUM_SCRCPY_MAJOR
+            and android_release >= CREATE_DISPLAY_REMOVED_ANDROID
+        )
+
+    @staticmethod
+    def check_scrcpy_healthy(ssh, device_id: str, ubuntu_user: str) -> tuple[bool, str | None]:
         """Report scrcpy readiness; the second item is the PID or a state marker.
 
-        ``(False, None)`` 表示仍在启动（进程在、尚未出画面）；``(False,
-        "failed")`` 表示这次会话已经崩溃/断开（设备端编码器崩溃时主机进程
-        会随即退出，等到超时再报会把明确的崩溃说成「未就绪」）；
-        ``(False, "not-running")`` 表示查不到该设备的 scrcpy 进程。
+        scrcpy creates its texture while its window is still hidden. Confirm
+        that the matching process has a mapped or minimized X11 window.
         """
         try:
             safe_device = _require_safe_device(device_id)
+            title = shlex.quote(safe_device)
             log_path = DeviceUtils.scrcpy_log_path(device_id)
+            display_setup = _scrcpy_display_setup(ubuntu_user, use_gdm_xauthority_fallback=True)
             cmd = (
+                f"{display_setup} && export LC_ALL=C; "
                 "pid=''; "
                 "for candidate in $(pgrep -x scrcpy); do "
                 "args=$(tr '\\000' ' ' < \"/proc/$candidate/cmdline\" 2>/dev/null) || continue; "
@@ -255,20 +305,32 @@ class DeviceUtils:
                 '*) printf \'%s\\n\' "" ;; '
                 'esac; '
                 'else printf \'%s\\n\' ""; fi; '
-                # 无论进程在不在都回日志尾部：进程刚崩掉时日志就是唯一证据。
-                f"tail -c 65536 {shlex.quote(log_path)} 2>/dev/null"
+                'if [ -n "$pid" ]; then '
+                f'properties=$(xprop -notype -name {title} _NET_WM_PID WM_STATE 2>/dev/null); '
+                'printf \'%s\\n\' "$properties"; '
+                'case "$properties" in *"window state:"*) ;; *) '
+                f"xwininfo -name {title} 2>/dev/null ;; esac; "
+                "fi; "
+                "printf '%s\\n' '-- scrcpy log --'; "
+                f"tail -c 65536 {shlex.quote(log_path)} 2>/dev/null || :"
             )
             from foundation.ssh_executor import ssh_executor
 
             result = ssh_executor.run(ssh, cmd, timeout=15)
-            pid, _, log_text = (result.stdout or "").partition("\n")
+            if not result.ok:
+                return False, "无法检查测试主机上的投屏进程"
+            window, _, log_text = result.stdout.partition("\n-- scrcpy log --\n")
+            pid, _, properties = window.partition("\n")
             pid = pid.strip()
             state = DeviceUtils.scrcpy_log_state(log_text)
+            if state == "failed":
+                return False, "failed"
             if not pid:
-                return (False, "failed" if state == "failed" else "not-running")
-            if state == "ready":
-                return (True, pid)
-            return (False, "failed" if state == "failed" else None)
+                return False, "not-running"
+            window_pid = _SCRCPY_WINDOW_PID_RE.search(properties)
+            if window_pid and window_pid[1] == pid and _SCRCPY_WINDOW_VISIBLE_RE.search(properties):
+                return True, pid
+            return False, None
         except Exception as e:
             logger.error(f"Error checking scrcpy health for {device_id}: {e}")
             return (False, str(e))

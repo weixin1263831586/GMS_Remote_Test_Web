@@ -1,3 +1,4 @@
+import shlex
 import subprocess
 import sys
 import unittest
@@ -61,10 +62,16 @@ class DeviceUtilsTests(unittest.TestCase):
         def fake_run(_ssh, cmd, timeout=0, **_kw):
             command_used["cmd"] = cmd
             return CommandResult(
-                stdout="1234\nINFO: Texture: 448x800\n", stderr="", code=0)
+                stdout=(
+                    "1234\n_NET_WM_PID = 1234\nWM_STATE:\n\twindow state: Iconic\n"
+                    "-- scrcpy log --\nINFO: Texture: 448x800\n"
+                ),
+                stderr="",
+                code=0,
+            )
 
         with unittest.mock.patch.object(ssh_executor, "run", side_effect=fake_run):
-            healthy, pid = DeviceUtils.check_scrcpy_healthy(ssh, "ABC-123")
+            healthy, pid = DeviceUtils.check_scrcpy_healthy(ssh, "ABC-123", "tester")
 
         self.assertTrue(healthy)
         self.assertEqual(pid, "1234")
@@ -74,8 +81,7 @@ class DeviceUtilsTests(unittest.TestCase):
         self.assertIn('*" -s ABC-123 "*', command)
         self.assertIn('*" --no-control "*) continue', command)
         self.assertNotIn("pgrep -f", command)
-        # 就绪/失败判定在 Python 侧（scrcpy_stream_ready）；shell 只取
-        # 进程状态与日志尾部，不再在 shell 里 grep 判定。
+        self.assertIn("xprop -notype -name ABC-123 _NET_WM_PID WM_STATE", command)
         self.assertIn("tail -c 65536 /tmp/scrcpy_ABC-123.log", command)
         self.assertNotIn("[[", command)
         self.assertIn('case "$state" in R|S|D)', command)
@@ -115,7 +121,7 @@ class DeviceUtilsTests(unittest.TestCase):
         self.assertFalse(DeviceUtils.scrcpy_stream_ready(
             "INFO: Renderer: opengl\n"))
 
-    def test_scrcpy_video_probe_rejects_handshake_and_disconnected_texture(self):
+    def test_scrcpy_video_probe_requires_the_matching_visible_window(self):
         from foundation.command_result import CommandResult
         from foundation.ssh_executor import ssh_executor
 
@@ -126,7 +132,10 @@ class DeviceUtilsTests(unittest.TestCase):
         )
 
         def run_probe(_ssh, command, **_kwargs):
-            result = subprocess.run(["dash", "-c", command], capture_output=True, text=True, timeout=5, check=False)
+            probe = f"xprop() {{ cat {shlex.quote(str(window_path))}; }}; xwininfo() {{ :; }}; "
+            result = subprocess.run(
+                ["dash", "-c", probe + command], capture_output=True, text=True, timeout=5, check=False,
+            )
             return CommandResult(stdout=result.stdout, stderr=result.stderr, code=result.returncode)
 
         with (
@@ -139,25 +148,28 @@ class DeviceUtilsTests(unittest.TestCase):
             try:
                 self.assertEqual(process.stdout.readline().strip(), "ready")
                 log_path = Path(directory) / "cast.log"
+                window_path = Path(directory) / "window.txt"
+                serial = "GMS-SCREEN-PROBE"
                 with (
                     unittest.mock.patch.object(DeviceUtils, "scrcpy_log_path", return_value=str(log_path)),
                     unittest.mock.patch.object(ssh_executor, "run", side_effect=run_probe),
                 ):
                     log_path.write_text("[server] INFO: Device: test device\nINFO: Renderer: opengl\n")
-                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, None))
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, serial, "tester"), (False, None))
                     log_path.write_text("INFO: Initial texture: 450x800\n")
-                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (True, str(process.pid)))
-                    # 出画面后又断开：立即判失败（不等到轮询窗口结束），
-                    # 让上层马上带回日志原因。
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, serial, "tester"), (False, None))
+                    window_path.write_text("_NET_WM_PID = 1\nWM_STATE:\n\twindow state: Normal\n")
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, serial, "tester"), (False, None))
+                    window_path.write_text(f"_NET_WM_PID = {process.pid}\nWM_STATE:\n\twindow state: Normal\n")
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, serial, "tester"), (True, str(process.pid)))
                     log_path.write_text("INFO: Texture: 450x800\nWARN: Device disconnected\n")
-                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, "failed"))
-                    # 进程消失：日志从未出画面就是 not-running，日志已崩溃就是 failed。
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, serial, "tester"), (False, "failed"))
                     process.terminate()
                     process.wait(timeout=5)
                     log_path.write_text("INFO: Renderer: opengl\n")
-                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, "not-running"))
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, serial, "tester"), (False, "not-running"))
                     log_path.write_text("INFO: Texture: 450x800\nWARN: Device disconnected\n")
-                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, "failed"))
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, serial, "tester"), (False, "failed"))
             finally:
                 process.terminate()
 
