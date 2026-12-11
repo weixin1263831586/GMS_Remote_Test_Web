@@ -236,7 +236,7 @@ class UsersListApiTests(unittest.TestCase):
             },
         ]
         cluster = SimpleNamespace(
-            repository=SimpleNamespace(list_jobs=lambda limit: jobs)
+            repository=SimpleNamespace(list_jobs=lambda limit, owner_id, include_active: jobs)
         )
         try:
             with (
