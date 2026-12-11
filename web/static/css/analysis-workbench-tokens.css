@@ -98,8 +98,8 @@
 .analysis-status-card[data-phase="processing"] .analysis-status-text { color: var(--success-color); }
 .analysis-status-card[data-phase="error"] .analysis-status-text { color: var(--danger-color); }
 .analysis-status-card:is([data-phase="processing"], [data-phase="error"]) .analysis-status-text:not(.analysis-status-activity),
-.analysis-status-card:is([data-phase="processing"], [data-phase="error"]) .analysis-status-actions > button:not(.report-analysis-cancel),
-.analysis-status-card[data-phase="completed"] .report-analysis-cancel { display: none; }
+.analysis-status-card:is([data-phase="processing"], [data-phase="error"]) .analysis-status-actions > button[data-analysis-action="completed"],
+.analysis-status-card[data-phase="completed"] [data-analysis-action="pending"] { display: none; }
 .analysis-status-progress { margin-left: 46px; }
 .analysis-status-track {
     height: 3px;
@@ -128,7 +128,7 @@
 }
 @media (max-width: 850px) {
     .analysis-intake, .analysis-intake:not(:has(.upload-empty)) { grid-template-columns: minmax(0, 1fr); }
-    .analysis-status-row { flex-wrap: wrap; }
+    .analysis-status-row, .analysis-status-actions { flex-wrap: wrap; }
 }
 
 /* Shared analysis intake components; business modules retain their own layout and state. */
