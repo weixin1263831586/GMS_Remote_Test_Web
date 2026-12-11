@@ -301,6 +301,8 @@ async function startApkAnalysis() {
             void loadApkTaskHistory(true);
             await pollApkStatus();
         } else {
+            window.GmsUi.setAnalysisProgress($('apk-analysis-status'), 0);
+            $('apk-analysis-state').textContent = `分析失败: ${data.error || '未知错误'}`;
             showToast(`分析失败: ${data.error}`, 'error');
             if (btn) {
                 btn.disabled = false;
@@ -308,6 +310,8 @@ async function startApkAnalysis() {
             }
         }
     } catch (e) {
+        window.GmsUi.setAnalysisProgress($('apk-analysis-status'), 0);
+        $('apk-analysis-state').textContent = `分析失败: ${e.message}`;
         showToast(`分析失败: ${e.message}`, 'error');
         if (btn) {
             btn.disabled = false;
