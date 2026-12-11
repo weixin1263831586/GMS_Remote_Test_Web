@@ -82,7 +82,15 @@
     align-items: center;
     flex-wrap: nowrap;
 }
-.analysis-status-actions > button { flex: 0 0 auto; }
+.analysis-status-actions > button:not([hidden]) {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+.analysis-status-text[data-tone="warning"] { color: var(--warning-color); }
+.analysis-status-text[data-tone="error"] { color: var(--danger-color); }
 .analysis-status-card [hidden] { display: none; }
 .analysis-status-text { overflow: hidden; white-space: nowrap; }
 .analysis-status-phase { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

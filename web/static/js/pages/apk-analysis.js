@@ -180,6 +180,8 @@ async function restoreApkTask(taskId, options = {}) {
     const task = window.apkTaskHistory.find(item => item.task_id === taskId) || {};
     stopApkPolling();
     window.apkCurrentTaskId = taskId;
+    delete $('apk-btn-analyze').dataset.statusOnly;
+    delete $('apk-analysis-state').dataset.tone;
     const generation = window.apkPollGeneration;
     window.apkNotifiedTaskId = task.status === 'completed' ? taskId : null;
     setApkUploadEmpty(false);
@@ -242,6 +244,8 @@ async function handleApkFile(file) {
         if (data.success && data.data) {
             stopApkPolling();
             window.apkCurrentTaskId = data.data.task_id;
+            delete $('apk-btn-analyze').dataset.statusOnly;
+            delete $('apk-analysis-state').dataset.tone;
             window.apkNotifiedTaskId = null;
             showToast(`上传成功: ${file.name}`, 'success');
             setApkUploadEmpty(false);
@@ -272,6 +276,29 @@ async function handleApkFile(file) {
     }
 }
 
+// A transport failure is not a terminal task result. Reconcile the same task
+// through the shared service-aware poller; never replay a mutation automatically.
+function apkStatusUnavailable(error) {
+    return error?.network === true || error?.name === 'TimeoutError'
+        || error?.retryable === true || [408, 429, 502, 503, 504].includes(error?.status);
+}
+
+function showApkStatusUnavailable(error, retry) {
+    const text = $('apk-analysis-state');
+    text.dataset.tone = retry ? 'warning' : 'error';
+    text.textContent = retry ? '连接暂时异常，正在等待恢复任务状态…'
+        : '状态查询失败: ' + (error?.message || '未知错误');
+    const btn = $('apk-btn-analyze');
+    if (btn) {
+        btn.style.display = 'inline-flex';
+        btn.dataset.statusOnly = 'true';
+        btn.disabled = retry;
+        btn.textContent = retry ? '等待恢复' : '查询状态';
+    }
+    if (retry) startApkPolling();
+    else stopApkPolling();
+}
+
 async function startApkAnalysis() {
     if (!window.apkCurrentTaskId) {
         showToast('请先上传 APK 文件', 'error');
@@ -283,6 +310,14 @@ async function startApkAnalysis() {
     }
 
     const btn = $('apk-btn-analyze');
+    if (btn?.dataset.statusOnly === 'true') {
+        await pollApkStatus();
+        return;
+    }
+    const taskId = window.apkCurrentTaskId;
+    const generation = window.apkPollGeneration;
+    const current = () => taskId === window.apkCurrentTaskId && generation === window.apkPollGeneration;
+    delete $('apk-analysis-state').dataset.tone;
     if (btn) {
         btn.style.display = 'inline-flex';
         btn.disabled = true;
@@ -293,7 +328,8 @@ async function startApkAnalysis() {
     window.GmsUi.setAnalysisProgress($('apk-analysis-status'), null);
 
     try {
-        const data = await apiCall(`/api/apk/analyze/${window.apkCurrentTaskId}`, 'POST');
+        const data = await apiCall(`/api/apk/analyze/${taskId}`, 'POST', null, {silentToast: true});
+        if (!current()) return;
 
         if (data.success) {
             stopApkPolling();
@@ -302,6 +338,7 @@ async function startApkAnalysis() {
             await pollApkStatus();
         } else {
             window.GmsUi.setAnalysisProgress($('apk-analysis-status'), 0);
+            $('apk-analysis-state').dataset.tone = 'error';
             $('apk-analysis-state').textContent = `分析失败: ${data.error || '未知错误'}`;
             showToast(`分析失败: ${data.error}`, 'error');
             if (btn) {
@@ -310,13 +347,11 @@ async function startApkAnalysis() {
             }
         }
     } catch (e) {
-        window.GmsUi.setAnalysisProgress($('apk-analysis-status'), 0);
-        $('apk-analysis-state').textContent = `分析失败: ${e.message}`;
-        showToast(`分析失败: ${e.message}`, 'error');
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = '开始分析';
-        }
+        if (!current() || isApiRequestCancelled(e)) return;
+        // The POST may already have reached the server. Even a non-retryable
+        // HTTP error must not authorize another start without checking status.
+        showApkStatusUnavailable(e, apkStatusUnavailable(e));
+        return;
     }
 }
 
@@ -332,33 +367,25 @@ async function pollApkStatus(pollSignal) {
 
     try {
         const data = await apiCall(`/api/apk/status/${taskId}`, 'GET', null, {
-            signal, background: Boolean(pollSignal), silentToast: true
+            signal, background: true, silentToast: true
         });
 
         if (!currentTask() || signal.aborted) return;
 
         if (!data.success) {
-            stopApkPolling();
-            $('apk-analysis-state').textContent = `状态查询失败: ${data.error || data.message || '未知错误'}`;
-            const btn = $('apk-btn-analyze');
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = '重新分析';
-            }
+            showApkStatusUnavailable(new Error(data.error || data.message || '未知错误'), data.retryable === true);
             return;
         }
 
         const status = data.data;
-        if (!status || typeof status !== 'object') {
-            stopApkPolling();
-            $('apk-analysis-state').textContent = '状态查询失败: 响应数据为空';
-            const btn = $('apk-btn-analyze');
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = '重新分析';
-            }
+        if (!status || !['uploaded', 'analyzing', 'completed', 'error'].includes(status.status)) {
+            showApkStatusUnavailable(new Error('响应任务状态无效'), false);
             return;
         }
+        delete $('apk-analysis-state').dataset.tone;
+        if (status.status === 'error') $('apk-analysis-state').dataset.tone = 'error';
+        const statusButton = $('apk-btn-analyze');
+        if (statusButton) delete statusButton.dataset.statusOnly;
         window.GmsUi.setAnalysisProgress($('apk-analysis-status'), status.status === 'completed' ? 100 : status.progress ?? null);
         $('apk-analysis-state').textContent =
             status.status === 'analyzing' ? `正在反编译... (${status.progress}%)` :
@@ -374,10 +401,13 @@ async function pollApkStatus(pollSignal) {
                 : status.status === 'error' ? '重新分析' : '开始分析';
         }
 
+        if (status.status === 'analyzing') startApkPolling();
+        else if (status.status === 'uploaded' && apkPolling) stopApkPolling();
+
         if (status.status === 'completed') {
             stopApkPolling();
 
-            $('apk-btn-download').style.display = 'inline-block';
+            $('apk-btn-download').style.display = 'inline-flex';
             $('apk-analysis-state').textContent = status.partial
                 ? `部分反编译成功 - 源码可浏览${status.jadx_error_count ? `，${status.jadx_error_count} 个方法生成失败` : ''}`
                 : '反编译完成 - 可查看结果';
@@ -436,13 +466,7 @@ async function pollApkStatus(pollSignal) {
         return status;
     } catch (e) {
         if (!currentTask() || isApiRequestCancelled(e, signal)) return;
-        stopApkPolling();
-        $('apk-analysis-state').textContent = `状态查询失败: ${e.message}`;
-        const btn = $('apk-btn-analyze');
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = '重新分析';
-        }
+        showApkStatusUnavailable(e, apkStatusUnavailable(e));
     } finally {
         if (apkStatusRequest === request) apkStatusRequest = null;
     }
@@ -1004,7 +1028,8 @@ function resetApkAnalysis() {
     $('apk-analysis-progress-container').style.display = 'none';
     window.GmsUi.setAnalysisProgress($('apk-analysis-status'), 0);
     const analyzeBtn = $('apk-btn-analyze');
-    if (analyzeBtn) analyzeBtn.style.display = 'none';
+    if (analyzeBtn) { analyzeBtn.style.display = 'none'; delete analyzeBtn.dataset.statusOnly; }
+    delete $('apk-analysis-state').dataset.tone;
     const history = $('apk-task-history');
     if (history) history.value = '';
     resetApkTaskPanels();

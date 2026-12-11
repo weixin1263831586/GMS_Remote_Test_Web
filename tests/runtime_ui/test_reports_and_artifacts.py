@@ -46,6 +46,63 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_apk_network_failure_preserves_task_and_reconciles_without_reposting(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('apk-analysis')")
+            result = page.evaluate("""async () => {
+                const original = window.apiCall;
+                const btn = document.getElementById('apk-btn-analyze');
+                const stateText = document.getElementById('apk-analysis-state');
+                let posts = 0, reads = 0;
+                let unavailable = true;
+                window.apiCall = async (url, method, ...args) => {
+                    if (url === '/api/apk/analyze/recovery') {
+                        posts++;
+                        throw Object.assign(new Error('connection timeout'), {network:true});
+                    }
+                    if (url === '/api/apk/status/recovery') {
+                        reads++;
+                        if (unavailable) throw Object.assign(new Error('connection timeout'), {network:true});
+                        return {success:true,data:{status:'analyzing',progress:42}};
+                    }
+                    return original(url, method, ...args);
+                };
+                try {
+                    stopApkPolling();
+                    window.apkCurrentTaskId = 'recovery';
+                    document.getElementById('apk-analysis-status').style.display = 'block';
+                    await startApkAnalysis();
+                    const afterStart = {disabled:btn.disabled,label:btn.textContent,active:!!apkPolling};
+                    await pollApkStatus();
+                    const afterRead = {disabled:btn.disabled,label:btn.textContent,active:!!apkPolling};
+                    unavailable = false;
+                    await pollApkStatus();
+                    const css = getComputedStyle(btn);
+                    const range = document.createRange();
+                    range.selectNodeContents(btn);
+                    const text = range.getBoundingClientRect(), box = btn.getBoundingClientRect();
+                    return {posts,reads,afterStart,afterRead,task:window.apkCurrentTaskId,
+                        state:stateText.textContent,disabled:btn.disabled,
+                        centered:css.alignItems === 'center' && css.justifyContent === 'center'
+                            && Math.abs((text.left+text.right-box.left-box.right)/2) <= 1
+                            && Math.abs((text.top+text.bottom-box.top-box.bottom)/2) <= 2};
+                } finally {
+                    resetApkAnalysis();
+                    window.apiCall = original;
+                }
+            }""")
+            self.assertEqual(result["posts"], 1, result)
+            self.assertGreaterEqual(result["reads"], 2, result)
+            for key in ("afterStart", "afterRead"):
+                self.assertEqual(result[key], {"disabled": True, "label": "等待恢复", "active": True})
+            self.assertEqual(result["task"], "recovery")
+            self.assertEqual(result["state"], "正在反编译... (42%)")
+            self.assertTrue(result["disabled"] and result["centered"], result)
+        finally:
+            page.close()
+
     def test_apk_search_cancels_previous_query_and_retired_tab(self):
         page = self.new_page()
         try:
