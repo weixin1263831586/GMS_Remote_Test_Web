@@ -137,6 +137,8 @@ class DeviceUtils:
         window_height: int,
         use_gdm_xauthority_fallback: bool = False,
         background: bool = True,
+        adb_path: str = "",
+        disable_audio: bool = False,
     ) -> str:
         safe_device = _require_safe_device(device_id)
         log_path = f"/tmp/scrcpy_{safe_device}.log"
@@ -146,7 +148,10 @@ class DeviceUtils:
         quoted_log = shlex.quote(log_path)
         quoted_title = shlex.quote(safe_device)
         launcher = "nohup " if background else ""
+        stdin = "</dev/null " if background else ""
         suffix = " &" if background else ""
+        adb_env = f"ADB={shlex.quote(adb_path)} " if adb_path else ""
+        audio_option = "--no-audio " if disable_audio else ""
 
         if use_gdm_xauthority_fallback:
             xauthority = (
@@ -162,19 +167,20 @@ class DeviceUtils:
         return (
             "export DISPLAY=:0 && "
             f"{xauthority} && "
-            f"{launcher}{quoted_scrcpy} -s {quoted_device} "
+            f"{adb_env}{launcher}{quoted_scrcpy} -s {quoted_device} "
             "--max-size 800 "
+            f"{audio_option}"
             f"--window-title {quoted_title} "
             f"--window-x {int(x_offset)} "
             f"--window-y {int(y_offset)} "
             f"--window-width {int(window_width)} "
             f"--window-height {int(window_height)} "
-            f"> {quoted_log} 2>&1{suffix}"
+            f"{stdin}> {quoted_log} 2>&1{suffix}"
         )
 
     @staticmethod
     def check_scrcpy_healthy(ssh, device_id: str) -> tuple[bool, str | None]:
-        """检查可交互 scrcpy 是否健康运行（进程状态 + 就绪日志）。"""
+        """Confirm the interactive scrcpy process has created its video texture."""
         try:
             safe_device = _require_safe_device(device_id)
             log_path = DeviceUtils.scrcpy_log_path(device_id)
@@ -189,8 +195,9 @@ class DeviceUtils:
                 'if [ -n "$pid" ] && '
                 'state=$(ps -p "$pid" -o state= 2>/dev/null | tr -d \' \'); then '
                 'case "$state" in R|S|D) '
-                f"if tail -c 2048 {shlex.quote(log_path)} 2>/dev/null | "
-                "grep -Eq 'Connected|Server connected|\\[server\\] INFO: Device:'; "
+                f"recent=$(tail -c 2048 {shlex.quote(log_path)} 2>/dev/null); "
+                "if printf '%s\\n' \"$recent\" | grep -Eiq '(^| )(Initial |New )?texture: [0-9]+x[0-9]+' "
+                "&& ! printf '%s\\n' \"$recent\" | grep -Eiq 'Device disconnected|Server disconnected'; "
                 'then echo "$pid"; fi;; esac; fi'
             )
             from foundation.ssh_executor import ssh_executor

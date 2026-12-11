@@ -11,6 +11,9 @@ from foundation.command_result import CommandResult
 
 
 class FakeConfigManager:
+    def is_config_host_local(self, _config):
+        return False
+
     def load_config(self):
         return {"ubuntu_host": "192.168.0.2", "ubuntu_user": "test user"}
 
@@ -22,8 +25,9 @@ class FakeConfigManager:
 
 
 class FakeSshManager:
-    def __init__(self):
+    def __init__(self, *, audio_supported=False):
         self.commands = []
+        self.audio_supported = audio_supported
 
     @contextmanager
     def optional_connection(self, _config):
@@ -40,6 +44,8 @@ class FakeSshManager:
             return CommandResult(stdout="200", stderr="", code=0)
         if command == "which scrcpy":
             return CommandResult(stdout="/usr/bin/scrcpy\n", stderr="", code=0)
+        if command == "scrcpy --help":
+            return CommandResult(stdout="--no-audio\n" if self.audio_supported else "", stderr="", code=0)
         if "pgrep -f" in command:
             return CommandResult(stdout="RUNNING\n", stderr="", code=0)
         return CommandResult(stdout="", stderr="", code=0)
@@ -69,12 +75,14 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("explicit device selection", body["error"])
 
     async def test_scrcpy_probes_websockify_on_loopback(self):
-        ssh_manager = FakeSshManager()
-        # 初始扫描：未在投屏（需启动）；启动后轮询：健康（日志 Connected）。
+        ssh_manager = FakeSshManager(audio_supported=True)
+        # The first probe precedes startup. The second sees a video texture.
         health_states = iter([(False, None), (True, "4321")])
 
         with (
             patch.object(screens_api.runtime.get_runtime(), "config_manager", FakeConfigManager()),
+            patch.object(FakeConfigManager, "is_config_host_local", return_value=True),
+            patch.object(screens_api, "adb_binary", return_value="/opt/platform tools/adb"),
             patch.object(screens_api.runtime.get_runtime(), "ssh_manager", ssh_manager),
             patch.object(
                 screens_api.DeviceUtils,
@@ -121,6 +129,10 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         # 直连 URL 对浏览器不可达，不再下发。
         self.assertNotIn("url", body["vnc_sessions"][0])
         self.assertTrue(any("scrcpy -s ABC-123" in cmd for cmd in ssh_manager.commands))
+        launch = next(cmd for cmd in ssh_manager.commands if "nohup scrcpy" in cmd)
+        self.assertIn("ADB='/opt/platform tools/adb'", launch)
+        self.assertIn("--no-audio", launch)
+        self.assertIn("</dev/null", launch)
         self.assertFalse(any("--no-control" in cmd for cmd in ssh_manager.commands))
 
     async def test_scrcpy_start_failure_reports_log_reason(self):

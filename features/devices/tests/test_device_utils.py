@@ -1,6 +1,9 @@
 import subprocess
+import sys
 import unittest
 import unittest.mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from features.devices.utils import DeviceUtils
@@ -73,11 +76,49 @@ class DeviceUtilsTests(unittest.TestCase):
         self.assertIn("tail -c 2048 /tmp/scrcpy_ABC-123.log", command)
         self.assertNotIn("[[", command)
         self.assertIn('case "$state" in R|S|D)', command)
-        self.assertIn(r"\[server\] INFO: Device:", command)
+        self.assertIn("(Initial |New )?texture: [0-9]+x[0-9]+", command)
+        self.assertIn("Device disconnected|Server disconnected", command)
         self.assertEqual(
             subprocess.run(["dash", "-n", "-c", command], check=False).returncode,
             0,
         )
+
+    def test_scrcpy_video_probe_rejects_handshake_and_disconnected_texture(self):
+        from foundation.command_result import CommandResult
+        from foundation.ssh_executor import ssh_executor
+
+        simulate = (
+            "import ctypes, time; "
+            "assert ctypes.CDLL(None).prctl(15, b'scrcpy', 0, 0, 0) == 0; "
+            "print('ready', flush=True); time.sleep(15)"
+        )
+
+        def run_probe(_ssh, command, **_kwargs):
+            result = subprocess.run(["dash", "-c", command], capture_output=True, text=True, timeout=5, check=False)
+            return CommandResult(stdout=result.stdout, stderr=result.stderr, code=result.returncode)
+
+        with (
+            TemporaryDirectory() as directory,
+            subprocess.Popen(
+                [sys.executable, "-c", simulate, "-s", "GMS-SCREEN-PROBE"],
+                stdout=subprocess.PIPE, text=True,
+            ) as process,
+        ):
+            try:
+                self.assertEqual(process.stdout.readline().strip(), "ready")
+                log_path = Path(directory) / "cast.log"
+                with (
+                    unittest.mock.patch.object(DeviceUtils, "scrcpy_log_path", return_value=str(log_path)),
+                    unittest.mock.patch.object(ssh_executor, "run", side_effect=run_probe),
+                ):
+                    log_path.write_text("[server] INFO: Device: test device\nINFO: Renderer: opengl\n")
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, None))
+                    log_path.write_text("INFO: Initial texture: 450x800\n")
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (True, str(process.pid)))
+                    log_path.write_text("INFO: Texture: 450x800\nWARN: Device disconnected\n")
+                    self.assertEqual(DeviceUtils.check_scrcpy_healthy(None, "GMS-SCREEN-PROBE"), (False, None))
+            finally:
+                process.terminate()
 
 
 if __name__ == "__main__":

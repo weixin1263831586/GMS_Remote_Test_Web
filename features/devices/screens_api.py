@@ -7,6 +7,7 @@ import shlex
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from foundation.adb_binary import adb_binary
 from foundation.error_model import ApiError, record_internal_error
 from foundation.novnc import novnc_url
 from foundation.security import sanitize_device_ids
@@ -25,7 +26,7 @@ from .utils import DeviceUtils
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# 投屏就绪判定窗口：scrcpy 版本会打印 Connected 或 Device；轮询兜住慢设备。
+# Give the device time to deliver video and the host time to create the texture.
 _SCRCPY_START_POLL_ATTEMPTS = 8
 _SCRCPY_START_POLL_INTERVAL = 0.5
 
@@ -45,8 +46,7 @@ async def _verify_scrcpy_started(ssh, device_id: str) -> tuple[bool, str]:
         if is_healthy:
             return True, ""
         await asyncio.sleep(_SCRCPY_START_POLL_INTERVAL)
-    # 同步函数：由 to_thread 调用（async 版本会把协程对象当返回值塞进响应）。
-    return False, _scrcpy_log_tail(ssh, device_id)
+    return False, await asyncio.to_thread(_scrcpy_log_tail, ssh, device_id)
 
 
 def _scrcpy_log_tail(ssh, device_id: str) -> str:
@@ -59,7 +59,10 @@ def _scrcpy_log_tail(ssh, device_id: str) -> str:
             f"tail -c 400 {shlex.quote(DeviceUtils.scrcpy_log_path(device_id))}",
             timeout=10,
         )
-        tail = " ".join((result.stdout or "").split())
+        output = result.stdout or ""
+        if any(marker in output.lower() for marker in ("device disconnected", "server disconnected")):
+            return "设备连接在投屏画面就绪前断开，请确认设备在线后重试"
+        tail = " ".join(output.split())
         return tail[:300]
     except Exception:
         return ""
@@ -181,6 +184,13 @@ async def show_device_screens(req: DeviceActionRequest, request: Request):
                 positions = DeviceUtils.calculate_window_positions(
                     existing_devices + new_devices, max_window_width=350
                 )
+                # Older scrcpy builds predate audio forwarding and do not
+                # accept --no-audio. The desktop uses the video stream only.
+                help_result = await asyncio.to_thread(
+                    runtime.ssh_manager.execute_command, ssh, f"{shlex.quote(scrcpy_path)} --help", timeout=5,
+                )
+                disable_audio = help_result.ok and "--no-audio" in help_result.stdout
+                local_adb_path = adb_binary() if runtime.config_manager.is_config_host_local(config) else ""
 
                 for idx, device_id in enumerate(sorted(existing_devices + new_devices)):
                     if device_id not in new_devices:
@@ -202,15 +212,17 @@ async def show_device_screens(req: DeviceActionRequest, request: Request):
                         window_height=window_height,
                         use_gdm_xauthority_fallback=True,
                         background=True,
+                        adb_path=local_adb_path,
+                        disable_audio=disable_audio,
                     )
 
-                    await asyncio.to_thread(
+                    launch = await asyncio.to_thread(
                         runtime.ssh_manager.execute_command, ssh, cmd, timeout=10,
                     )
 
-                    is_started, health_error = await _verify_scrcpy_started(
-                        ssh, device_id,
-                    )
+                    is_started, health_error = (False, "主机未能执行投屏启动命令")
+                    if launch.ok:
+                        is_started, health_error = await _verify_scrcpy_started(ssh, device_id)
 
                     result_entry: dict = {
                         "device": device_id,
