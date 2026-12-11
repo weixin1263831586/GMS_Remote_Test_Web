@@ -32,6 +32,7 @@ from features.apk.service import (
 )
 from features.auth import require_agent_scope, require_authenticated_user
 from features.users import owner_id_from_request
+from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
 from foundation.files import (
@@ -601,18 +602,48 @@ def _apk_task_for_read(task_id: str, owner_id: str) -> dict[str, Any]:
     return task
 
 
+# Keep only sparse seek positions, never decoded source contents. Reuse the
+# shared bounded cache and file-version contract for repeated page reads.
+_source_line_indexes = TTLCache(ttl_seconds=300, max_entries=64)
+
+
 def _read_source_lines(target: str, normalized: str, offset: int, limit: int) -> dict[str, Any]:
-    """Return one line window; callers gate file size before reaching here."""
+    """Read a bounded page using a versioned sparse text-mode line index."""
     with open(target, encoding='utf-8', errors='replace') as handle:
-        all_lines = handle.readlines()
-    window = all_lines[offset : offset + limit]
+        version = evidence_file_version(handle)
+        # A line occupies at least one byte. Bound the index even when the
+        # configured source-size limit is disabled.
+        stride = max(256, (version[2] + 2047) // 2048)
+
+        def build_index():
+            positions = [handle.tell()]
+            count = 0
+            while handle.readline():
+                count += 1
+                if count % stride == 0:
+                    positions.append(handle.tell())
+            if evidence_file_version(handle) != version:
+                raise EvidenceFileChangedError('APK source changed while indexing')
+            return count, positions
+
+        total, positions = _source_line_indexes.get_or_load(version, build_index)
+        window = []
+        if offset < total:
+            block = offset // stride
+            handle.seek(positions[block])
+            for _ in range(offset - block * stride):
+                handle.readline()
+            for _ in range(min(limit, total - offset)):
+                window.append(handle.readline())
+        if evidence_file_version(handle) != version:
+            raise EvidenceFileChangedError('APK source changed while reading')
     return {
         'path': normalized,
-        'total_lines': len(all_lines),
+        'total_lines': total,
         'offset': offset,
         'returned_lines': len(window),
-        'next_offset': offset + limit if offset + limit < len(all_lines) else None,
-        'truncated': offset + limit < len(all_lines),
+        'next_offset': offset + limit if offset + limit < total else None,
+        'truncated': offset + limit < total,
         'lines': [{'line': offset + index + 1, 'text': line.rstrip('\n')} for index, line in enumerate(window)],
     }
 
