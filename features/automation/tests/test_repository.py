@@ -307,3 +307,15 @@ class AutomationProfileTests(unittest.TestCase):
             self.assertEqual(len(profiles), 1)
             self.assertEqual(profiles[0]["name"], "Profile 1 Updated")
             self.assertEqual(profiles[0]["enabled"], False)
+
+
+def test_execution_fence_rejects_missing_registry(monkeypatch):
+    from features.automation import execution_fence
+
+    monkeypatch.setattr(execution_fence, 'bound_task_registry', lambda: None)
+    assert not execution_fence.fence_is_current({
+        'id': 'run-1',
+        'created_by': 'owner-1',
+        'lease_owner': 'token-1',
+        'execution_generation': 1,
+    })
