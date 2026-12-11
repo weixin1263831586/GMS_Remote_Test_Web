@@ -142,6 +142,10 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                 """() => {
                     const previousPage = currentPage;
                     currentPage = 'reports'; // never mount noVNC, only inspect shell DOM
+                    const previousSurface = document.querySelector('.page-content.active');
+                    const desktopSurface = document.getElementById('page-desktop');
+                    previousSurface?.classList.remove('active');
+                    desktopSurface.classList.add('active');
                     desktopHosts = [
                         {id:'default', worker_id:'ats-worker-controller', name:'ats-worker-controller',
                          connection:'hcq@127.0.0.1'},
@@ -238,6 +242,8 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                         typeLabel: grid.querySelector('.host-desktop-type-label').textContent.trim(),
                     };
                     const html = hostWorkspaceEmptyView(0, 'error', '<unsafe>');
+                    desktopSurface.classList.remove('active');
+                    previousSurface?.classList.add('active');
                     currentPage = previousPage;
                     return {quad, status, horizontal, vertical, single,
                         escapedError: html.includes('&lt;unsafe&gt;') &&

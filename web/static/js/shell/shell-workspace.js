@@ -352,7 +352,6 @@
                         syncHostWorkspaceVisibility();
                     }
                 };
-                body.replaceChildren(frame);
                 const instanceScope = window.GmsResources.scope('desktop-pane:' + index);
                 instanceScope.iframe(frame);
                 // Resource scopes release in reverse registration order: ask
@@ -365,6 +364,8 @@
                 hostWorkspace.instances.set(index, {
                     type: 'desktop', hostId: expectedHostId, frame, scope: instanceScope, disposed: false
                 });
+                // An already available document can dispatch load during insertion.
+                body.replaceChildren(frame);
             } catch (error) {
                 if (!hostWorkspaceMountIsCurrent(
                     index, body, generation, expectedHostId, paneGeneration
