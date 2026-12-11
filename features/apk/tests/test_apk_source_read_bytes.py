@@ -368,3 +368,23 @@ def test_byte_reads_reuse_digest_only_for_same_file_version(apk_env, monkeypatch
     latest = _read(apk_env, task_id, unit='bytes')
     assert latest.json()['data']['sha256'] == hashlib.sha256(RAW_PAYLOAD + b'changed').hexdigest()
     assert calls == 2
+
+
+def test_line_index_reuses_pages_and_invalidates_changed_file(tmp_path):
+    target = tmp_path / 'source.java'
+    lines = [f'line {i} 中文' for i in range(800)]
+    target.write_bytes(('\r\n'.join(lines[:400]) + '\r' + '\n'.join(lines[400:])).encode())
+    first = apk_api._read_source_lines(str(target), 'source.java', 255, 4)
+    assert first['total_lines'] == 800
+    assert [line['text'] for line in first['lines']] == lines[255:259]
+    second = apk_api._read_source_lines(str(target), 'source.java', 700, 3)
+    assert [line['text'] for line in second['lines']] == lines[700:703]
+    assert second['next_offset'] == 703
+    eof = apk_api._read_source_lines(str(target), 'source.java', 800, 3)
+    assert eof['lines'] == []
+    assert eof['next_offset'] is None
+    target.write_bytes(b'changed\r\nlast')
+    changed = apk_api._read_source_lines(str(target), 'source.java', 1, 3)
+    assert changed['total_lines'] == 2
+    assert changed['lines'] == [{'line': 2, 'text': 'last'}]
+    assert changed['truncated'] is False
