@@ -82,7 +82,7 @@ def review_deployment(request: Request, request_id: str):
     return browser_session_page(request, '''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>APK 部署审批</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=09710afa8014"><link rel="stylesheet" href="/static/css/modal.css?v=bda946d00236">
-<link rel="stylesheet" href="/static/css/ui-sizing.css?v=77de6ff9ea01"><link rel="stylesheet" href="/static/css/typography.css?v=5bb3fcb5292f">
+<link rel="stylesheet" href="/static/css/ui-sizing.css?v=77de6ff9ea01"><link rel="stylesheet" href="/static/css/typography.css?v=02049a320de3">
 ''' + LOGIN_ASSETS + '''
 <script src="/static/js/pages/device-deployment-review.js?v=29ea7f8caefd" defer></script></head>
 <body class="ui-page-edge"><main class="ui-standalone-controls"><h1>APK 部署审批</h1><p>请登录发起申请的 Agent 所属平台账号。核对制品和目标后，一次批准完成传输和安装。</p>
