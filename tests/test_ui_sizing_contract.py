@@ -1099,6 +1099,18 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn("report-result-card", report_markup)
         self.assertIn("analysis-status-actions ui-action-group", report_markup)
         self.assertIn("analysis-status-actions ui-action-group", (ROOT / "web/shell/pages/apk-analysis.html").read_text(encoding="utf-8"))
+        analysis_css = (CSS / "analysis-workbench-tokens.css").read_text(encoding="utf-8")
+        for role in ("--ui-control-height", "--ui-control-icon-size", "--ui-spacing-xs",
+                     "--ui-spacing-sm", "--ui-spacing-md", "--ui-spacing-lg",
+                     "--ui-type-line-heading", "--ui-type-line-body",
+                     "--ui-progress-overlay-track", "--ui-progress-fill-bg"):
+            self.assertIn(f"var({role})", analysis_css)
+        self.assertIn("calc(var(--ui-control-height) + var(--ui-spacing-sm))", analysis_css)
+        self.assertNotRegex(analysis_css, r"(?m)^\s*margin-left:\s*46px")
+        for page in ("apk-analysis", "report-analysis"):
+            source = (ROOT / "web/shell/pages" / f"{page}.html").read_text(encoding="utf-8")
+            self.assertIn("analysis-upload-surface ui-panel-frame", source)
+            self.assertIn("analysis-status-card ui-panel-frame", source)
         self.assertNotIn("report-overview-actions", report_markup)
         self.assertIn("ui-detail-strip", report_markup)
         self.assertIn("ui-workspace-grid--navigation ui-workspace-resizable", report_markup)
