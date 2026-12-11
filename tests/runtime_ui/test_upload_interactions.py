@@ -9,6 +9,41 @@ class RuntimeUploadInteractionTests(RuntimeUiHarness):
         self.assertEqual(chooser.value.element.get_attribute("id"), input_id)
         return chooser.value
 
+    def test_shared_xhr_outage_blocks_followup_transport(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            attempted = []
+
+            def fail_transport(route):
+                attempted.append(route.request.url)
+                route.abort("connectionrefused")
+
+            page.route("**/api/test/status?xhr-outage-regression=1", fail_transport)
+            result = page.evaluate("""async () => {
+                const url = '/api/test/status?xhr-outage-regression=1';
+                const errors = [];
+                for (let i = 0; i < 2; i++) {
+                    try {
+                        await window.gmsSendXhr(window.gmsCreateXhr(), 'GET', url);
+                        errors.push(null);
+                    } catch (error) {
+                        errors.push({network: error.network, code: error.code || null});
+                    }
+                }
+                return {errors, phase: window.GmsService.state()};
+            }""")
+            self.assertEqual(len(attempted), 1)
+            self.assertEqual(result, {
+                "errors": [
+                    {"network": True, "code": None},
+                    {"network": True, "code": "CONTROLLER_UNAVAILABLE"},
+                ],
+                "phase": "unavailable",
+            })
+        finally:
+            page.close()
+
     def test_failed_chunk_batch_drains_siblings_before_elevation_recovery(self):
         page = self.new_page(bypass_csp=False)
         try:
