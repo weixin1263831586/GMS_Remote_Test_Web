@@ -74,6 +74,7 @@ async def stage_worker_firmware(
     aoa_profile_id: str = Form(default=""),
     aoa_boot_wait_seconds: int = Form(default=60),
     aoa_firmware_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
+    expected_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
     erase_flash: bool = Form(default=False),
     firmware_file: UploadFile = File(...),
 ):
@@ -101,6 +102,8 @@ async def stage_worker_firmware(
             worker_id, "flash_firmware", "automation_run_id", automation_run_id
         )
         if existing:
+            if expected_sha256 and (existing.get("payload") or {}).get("sha256") != expected_sha256:
+                raise ApiError.conflict("Existing firmware command does not match the expected artifact SHA256")
             try:
                 require_firmware_digest((recovery or {}).get("firmware_compatibility"), (existing.get("payload") or {}).get("sha256"))
                 if aoa_firmware_sha256:
@@ -112,6 +115,7 @@ async def stage_worker_firmware(
                 "stage_id": (existing.get("payload") or {}).get("stage_id", ""),
                 "command_id": existing["id"],
                 "size_bytes": (existing.get("payload") or {}).get("size_bytes", 0),
+                "sha256": (existing.get("payload") or {}).get("sha256", ""),
                 "deduplicated": True,
             }
     filename = re.sub(
@@ -145,6 +149,8 @@ async def stage_worker_firmware(
                 output.write(chunk)
         if not total:
             raise ApiError.malformed_request("firmware image is empty")
+        if expected_sha256 and digest.hexdigest() != expected_sha256:
+            raise ApiError.conflict("Uploaded firmware does not match the expected artifact SHA256")
         try:
             require_firmware_digest((recovery or {}).get("firmware_compatibility"), digest.hexdigest())
             if aoa_firmware_sha256:
@@ -180,6 +186,7 @@ async def stage_worker_firmware(
         "stage_id": stage_id,
         "command_id": command["id"],
         "size_bytes": total,
+        "sha256": digest.hexdigest(),
     }
 
 
