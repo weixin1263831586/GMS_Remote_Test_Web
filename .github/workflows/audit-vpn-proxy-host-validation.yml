@@ -24,6 +24,47 @@ jobs:
           test "$(id -un)" = "hcq"
           test -s "$HOME/GMS_Remote_Test_Web/actions-runner/.runner"
           test -d "$HOME/vpn-proxy/.git"
+      - name: Inspect recent VPN control failure metadata (read only)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, re, subprocess
+          from collections import Counter
+          units = ["gms-web-app-vpn-proxy-control.socket",
+                   "gms-web-app-vpn-proxy-control@*.service",
+                   "gms-web-app.service"]
+          command = ["journalctl", "--no-pager", "--since", "2 hours ago", "-o", "json", "-n", "3000"]
+          for unit in units:
+              command += ["-u", unit]
+          result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+          print("Journal readable:", result.returncode == 0 and bool(result.stdout.strip()))
+          counts = Counter()
+          for line in result.stdout.splitlines():
+              try:
+                  message = json.loads(line).get("MESSAGE", "")
+              except ValueError:
+                  continue
+              if not isinstance(message, str):
+                  continue
+              for pattern in (
+                  r"Control (?:allow-add|allow-remove|enable|disable) failed: [A-Za-z]+ exit=(?:-?[0-9]+|-)",
+                  r"Client control failed: [A-Za-z]+",
+                  r"VPN control missing or invalid reply action=(?:allow-add|allow-remove|enable|disable) bytes=[0-9]+",
+                  r"VPN control failure action=(?:allow-add|allow-remove|enable|disable) phase=[a-z]+ type=[A-Za-z]+ errno=(?:[0-9]+|None)",
+                  r"WARNING: allowlist rollback failed; proxy stopped",
+                  r"Read-only file system", r"Permission denied", r"KeyError", r"ModuleNotFoundError",
+                  r"Too many incoming connections", r"Resource temporarily unavailable",
+              ):
+                  match = re.search(pattern, message)
+                  if match:
+                      counts[match.group()] += 1
+          for message, count in counts.items():
+              print(f"{count} x {message}")
+          for unit in ("gms-web-app-vpn-proxy-control.socket", "rk-vpn-proxy.service",
+                       "rk-vpn-proxy-firewall.service"):
+              subprocess.run(["systemctl", "show", unit, "-p", "Id", "-p", "ActiveState",
+                              "-p", "MaxConnections", "-p", "Result"], timeout=10, check=False)
+          PY
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
