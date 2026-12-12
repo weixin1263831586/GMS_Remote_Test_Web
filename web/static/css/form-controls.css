@@ -104,6 +104,7 @@ button:where(
 )) {
     box-sizing: border-box;
     display: inline-block;
+    align-content: center;
     vertical-align: middle;
     min-height: var(--ui-filter-control-height, var(--ui-control-height-dense));
     height: auto;
@@ -122,8 +123,32 @@ button:where(
     transition: color .15s ease, border-color .15s ease, background-color .15s ease;
     box-shadow: none;
 }
-/* Icon-and-label actions retain alignment without forcing a text-only button
-   into flex layout (which would suppress intentional line breaks). */
+/* Plain text actions have one anonymous flex item, so their labels center
+   on both axes and can still wrap. Rich labels with explicit line breaks
+   retain the block formatting context above. */
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    :has(> *), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+/* Icon-and-label actions keep the same explicit alignment. */
 button:not([hidden]):where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-primary,.btn-danger,.primary,.secondary,.ka-btn,[data-busy-size]):has(> svg.ui-icon):not(:where(.ui-icon-button,.ui-sidebar-entry,.ui-segmented button)):not(:has(br)) {
     display: inline-flex;
     align-items: center;

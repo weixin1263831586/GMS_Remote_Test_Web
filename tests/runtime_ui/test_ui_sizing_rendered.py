@@ -95,6 +95,19 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
             self.assertEqual(page.locator(".modal-buttons button").evaluate_all(
                 "nodes => nodes.map(node => [node.offsetWidth, node.offsetHeight])"),
                 [[56, 24], [72, 24]])
+            for selector in ("#page button", ".modal-buttons button"):
+                for result in page.locator(selector).evaluate_all("""nodes => nodes.map(node => {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    const label = range.getBoundingClientRect();
+                    const button = node.getBoundingClientRect();
+                    return {x:(label.left+label.right-button.left-button.right)/2,
+                            y:(label.top+label.bottom-button.top-button.bottom)/2,
+                            align:getComputedStyle(node).alignItems};
+                })"""):
+                    self.assertEqual(result["align"], "center", result)
+                    self.assertAlmostEqual(result["x"], 0, delta=1, msg=str(result))
+                    self.assertAlmostEqual(result["y"], 0, delta=2, msg=str(result))
             for selector in ("#long-label", "#two-lines"):
                 measured = page.locator(selector).evaluate("""node => ({
                     width: node.offsetWidth, height: node.offsetHeight,

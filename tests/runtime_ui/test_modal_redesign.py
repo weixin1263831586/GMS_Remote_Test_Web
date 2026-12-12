@@ -477,7 +477,25 @@ class ModalRedesignTests(RuntimeUiHarness):
                     panel = page.locator("#test-results-list")
                     toolbar = page.locator("#test-results-modal .test-results-toolbar")
                     expect(toolbar).to_have_css("height", "36px")
-                    expect(toolbar.locator("button")).to_have_css("height", "24px")
+                    refresh = toolbar.locator("button")
+                    expect(refresh).to_have_css("height", "24px")
+                    for label, busy in (("刷新", False), ("刷新中", True), ("刷新", False)):
+                        refresh.evaluate("(el, busy) => setActionButtonBusy(el, busy, '刷新中')", busy)
+                        expect(refresh).to_have_text(label)
+                        expect(refresh).to_have_css("align-items", "center")
+                        expect(refresh).to_have_css("justify-content", "center")
+                        centers = refresh.evaluate("""el => {
+                            const button = el.getBoundingClientRect();
+                            const range = document.createRange();
+                            range.selectNodeContents(el);
+                            const text = range.getBoundingClientRect();
+                            return {x:(text.left + text.right - button.left - button.right)/2,
+                                    y:(text.top + text.bottom - button.top - button.bottom)/2,
+                                    height:button.height};
+                        }""")
+                        self.assertAlmostEqual(centers["x"], 0, delta=1, msg=str(centers))
+                        self.assertAlmostEqual(centers["y"], 0, delta=2, msg=str(centers))
+                        self.assertEqual(centers["height"], 24)
                     geometry = toolbar.evaluate("""el => {
                         const modal = el.closest('.modal-content');
                         const header = modal.querySelector('.modal-header').getBoundingClientRect();
