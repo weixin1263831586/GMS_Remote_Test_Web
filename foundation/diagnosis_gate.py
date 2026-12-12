@@ -201,6 +201,11 @@ def confirmed_source_errors(gate: dict[str, Any], result: dict[str, Any] | None)
                 'cite its evidence id in evidence[].reference so the conclusion '
                 'and the report agree'
             )
+        elif not set(evidence_ids) & bound_ids & reproducible_ids:
+            errors.append(
+                f'confirmed claim {claim!r} has no cited reproducible source read '
+                'among its own evidence; bind that source read in evidence[].reference'
+            )
     return errors
 
 
@@ -216,6 +221,14 @@ def report_conclusion_gate(diagnosis: dict) -> dict:
     missing = [ai['ai_error']] if ai.get('ai_error') else []
     version_context = diagnosis.get('version_context') if isinstance(diagnosis.get('version_context'), dict) else {}
     version_status = str(diagnosis.get('source_version_status') or version_context.get('status') or '').strip()
+    # A convenience projection cannot override a conflict in persisted version
+    # evidence. Both fields may be present during recovery or replay.
+    if 'conflict' in (
+        str(diagnosis.get('source_version_status') or '').strip(),
+        str(version_context.get('status') or '').strip(),
+        str(version_context.get('trusted_build') or '').strip(),
+    ):
+        version_status = 'conflict'
     claimed_confirmed = (
         str(diagnosis.get('root_cause_type') or ai.get('root_cause_type') or '').strip() == 'confirmed'
         or ai.get('root_cause_verified') is True
