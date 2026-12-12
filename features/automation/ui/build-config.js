@@ -75,6 +75,19 @@ async function readProfiles(signal) {
     applySelectedProfile();
 }
 
+async function loadAoaProfiles({signal} = {}) {
+    return withAtsRead('aoa-profiles', signal, async current => {
+        const data = await api('/api/devices/aoa/profiles', {signal: current});
+        if (current.aborted) return false;
+        const select = qs('automation-aoa-profile');
+        const selected = select.value;
+        select.replaceChildren(new Option('沿用任务模板', ''), new Option('不执行 AOA', 'off'),
+            ...(data.profiles || []).map(profile => new Option(profile.name || profile.id, profile.id)));
+        if (Array.from(select.options).some(option => option.value === selected)) select.value = selected;
+        else if (selected) invalidateRunPreflight('AOA 配置已变更，请重新选择');
+    });
+}
+
 function selectedProfile() {
     return atsProfiles.find(profile => profile.id === qs('automation-profile').value) || {};
 }
@@ -112,6 +125,10 @@ function renderSelectedProfileSummary(profile) {
 
 function applySelectedProfile() {
     const profile = selectedProfile();
+    qs('automation-aoa-profile').value = '';
+    qs('automation-aoa-wait').value = 0;
+    qs('automation-test-mode').value = '';
+    qs('automation-retry-dir').value = profile.test_plan?.retry_dir || '';
     qs('automation-max-retries').value = profile.test_plan?.retry_policy?.max_retries ?? 0;
     qs('automation-retry-delay').value = profile.test_plan?.retry_policy?.delay_seconds ?? 60;
     for (const [id, key] of Object.entries({'automation-shard-count': 'shard_count', 'automation-queue-timeout': 'queue_timeout_seconds', 'automation-execution-timeout': 'execution_timeout_seconds', 'automation-idle-timeout': 'output_idle_timeout_seconds'})) {
@@ -486,6 +503,8 @@ function runFormSignature() {
         workspace: qs('build-workspace')?.value || '', lunch: qs('build-lunch-target')?.value || '',
         command: qs('build-command')?.value || '', worker: selectedWorkerId(), devices: checked,
         type: qs('automation-test-type')?.value || '', suite: qs('automation-test-suite')?.value || '',
+        aoaProfile: qs('automation-aoa-profile').value, aoaWait: qs('automation-aoa-wait').value,
+        testMode: qs('automation-test-mode').value, retryDir: qs('automation-retry-dir').value.trim(),
         module: qs('automation-test-module')?.value.trim() || '', extra: qs('automation-test-plan')?.value.trim() || '',
     });
 }

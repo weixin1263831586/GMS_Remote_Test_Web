@@ -162,7 +162,7 @@ class AutomationPlanner:
             return 'missing_retry_context', None
         policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
         plan.update(flash={'mode': 'skip'}, retry_dir=folder, worker_id=run['worker_id'])
-        for key in ('build', 'jenkins', 'test_module', 'test_case', 'modules'):
+        for key in ('build', 'jenkins', 'aoa', 'test_module', 'test_case', 'modules'):
             plan.pop(key, None)
         principal = self._authorize({**run, 'test_plan_json': json.dumps(plan)})
         retry_capabilities = automation_granted_capabilities(principal, plan)

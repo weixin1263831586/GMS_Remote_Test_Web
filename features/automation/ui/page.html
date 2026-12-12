@@ -318,6 +318,31 @@
                         <div id="automation-device-list" class="checkbox-list device-checkbox-grid"></div>
                     </fieldset>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
+                        <label>烧写后 AOA 恢复
+                            <select id="automation-aoa-profile" data-change="invalidateRunPreflight">
+                                <option value="">沿用任务模板</option>
+                                <option value="off">不执行 AOA</option>
+                            </select>
+                        </label>
+                        <label>ADB 恢复等待（秒，0 沿用配置）
+                            <input id="automation-aoa-wait" type="number" min="0" max="600" value="0" data-input="invalidateRunPreflight">
+                        </label>
+                    </div>
+                    <p class="field-hint">AOA 配置从当前账号的 AOA 工作台读取；服务器冻结并校验配置、固件兼容声明及 USB 物理身份。</p>
+                    <div class="form-row ui-form-grid ui-form-grid--wide">
+                        <label>测试执行方式
+                            <select id="automation-test-mode" data-change="invalidateRunPreflight">
+                                <option value="">沿用模板 / 正常测试</option>
+                                <option value="normal">正常测试</option>
+                                <option value="retry">指定历史报告 Retry</option>
+                                <option value="skip">不执行测试（仅固件准备）</option>
+                            </select>
+                        </label>
+                        <label>Retry 原始结果目录
+                            <input id="automation-retry-dir" maxlength="256" data-input="invalidateRunPreflight" placeholder="例如 2026.12.12_10.09.27.529_2453">
+                        </label>
+                    </div>
+                    <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>测试类型
                             <select id="automation-test-type" data-change="onTestTypeChange">
                                 <option value="CTS">CTS</option>

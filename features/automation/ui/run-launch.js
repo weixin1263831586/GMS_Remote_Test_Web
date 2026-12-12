@@ -24,6 +24,29 @@ function collectTestPlan() {
             delay_seconds: Number(qs('automation-retry-delay').value),
         },
     };
+    const aoa = qs('automation-aoa-profile').value;
+    const wait = Number(qs('automation-aoa-wait').value);
+    if (aoa === 'off') plan.aoa = {mode: 'off'};
+    else if (aoa) {
+        plan.aoa = {mode: 'user_build_recovery', profile: aoa};
+        if (wait) plan.aoa.wait_adb_seconds = wait;
+    } else if (wait && plan.aoa?.mode === 'user_build_recovery') {
+        plan.aoa = {...plan.aoa, wait_adb_seconds: wait};
+    }
+    const mode = qs('automation-test-mode').value;
+    if (mode === 'normal') { delete plan.retry_dir; delete plan.test_mode; }
+    if (mode === 'skip') { plan.test_mode = 'skip'; delete plan.retry_dir; }
+    if (mode === 'retry') {
+        const folder = qs('automation-retry-dir').value.trim();
+        if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$/.test(folder)) throw new Error('请选择有效的历史报告原始结果目录');
+        if (!plan.test_suite) throw new Error('Retry 必须指定原始测试套件');
+        if (plan.test_module || plan.test_case || plan.modules?.length) throw new Error('Retry 不可同时指定普通模块或用例范围');
+        delete plan.test_mode;
+        plan.retry_dir = folder;
+    }
+    if (plan.test_mode === 'skip' && currentFlashMode() === 'skip' && plan.aoa?.mode !== 'user_build_recovery') {
+        throw new Error('没有启用任何固件或 AOA 操作，不能跳过测试');
+    }
     const build = currentFlashMode() === 'skip' ? null : collectBuildPlan();
     plan.device_selector = {...plan.device_selector, min_count: Number(qs('automation-selector-count').value)};
     for (const key of ['product', 'variant', 'build_id', 'android_version', 'board', 'serial_prefix']) {
@@ -167,6 +190,8 @@ async function createRun() {
             `设备：${formatDevices(preflight.devices || devices) === '-' ? '按 Profile 自动选择' : formatDevices(preflight.devices || devices)}`,
             `固件：${preflight.artifact_configured ? '使用已有固件' : preflight.build_configured ? '自动编译' : '不使用固件'}`,
             flashText,
+            `AOA：${payload.test_plan.aoa?.mode === 'user_build_recovery' ? '启用恢复' : '关闭'}`,
+            `测试方式：${payload.test_plan.test_mode === 'skip' ? '跳过测试' : payload.test_plan.retry_dir ? 'Retry · ' + payload.test_plan.retry_dir : '正常测试'}`,
             `失败用例自动重试上限：${payload.test_plan.retry_policy?.max_retries || 0} 次（不重复构建或烧写）`,
             '',
             '确认创建持久化 ATS Run 并启动一条龙流程？',

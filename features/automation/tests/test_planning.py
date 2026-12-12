@@ -141,6 +141,10 @@ def test_stop_future_work_keeps_active_guard_and_never_cancels_running_job(conte
 def test_auto_retry_is_failure_only_bounded_delayed_and_keeps_worker(context):
     planner, service, owner, _, _ = context
     root = service.create_run(step(retries=2), created_by=owner.id, principal=owner)
+    # Historical completed runs may carry a frozen AOA recovery snapshot.
+    plan = json.loads(root['test_plan_json'])
+    plan['aoa'] = {'mode': 'user_build_recovery', 'commands': ['wake', 'home']}
+    seed_run(service.store, root['id'], test_plan_json=json.dumps(plan))
     finish(service, root['id'], failed=2)
     with ThreadPoolExecutor(max_workers=4) as pool:
         result = list(pool.map(lambda _: planner.tick(), range(4)))
@@ -154,6 +158,7 @@ def test_auto_retry_is_failure_only_bounded_delayed_and_keeps_worker(context):
     assert config['retry_dir'] == '2026.10.31_10.00.00'
     assert 'test_module' not in config
     assert 'build' not in config
+    assert 'aoa' not in config
     assert 'firmware.stage' not in child['granted_capabilities']
     assert 'build.execute' not in child['granted_capabilities']
     assert service.store.claim_next_active('worker') is None

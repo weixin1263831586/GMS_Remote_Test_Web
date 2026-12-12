@@ -34,7 +34,10 @@ function closeAtsDialog() {
 function renderTaskReview() {
     const kind = qs('automation-flash-mode');
     const selected = [...qs('automation-device-list').querySelectorAll('input:checked')].map(el => el.value);
+    const plan = collectTestPlan();
     const fields = [
+        ['AOA 恢复', plan.aoa?.mode === 'user_build_recovery' ? (qs('automation-aoa-profile').selectedOptions[0]?.textContent || '任务模板') : '不执行'],
+        ['测试方式', plan.test_mode === 'skip' ? '跳过测试' : plan.retry_dir ? 'Retry · ' + plan.retry_dir : '正常测试', true],
         ['任务类型', kind.selectedOptions[0]?.textContent || ''],
         ['测试主机', qs('automation-worker').selectedOptions[0]?.textContent || ''],
         ['目标设备', selected.join('、') || '按模板规则自动选择空闲设备', true],
@@ -146,6 +149,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         url.searchParams.set('tab', target);
         history.replaceState({}, '', url.toString());
     }
+    if (target === 'create') loadAoaProfiles().catch(err => toast(err.message));
     if (!load || atsInitialFlight) return;
     if (base === 'runs') { loadDashboard().catch(err => toast(err.message)); loadRuns().catch(err => toast(err.message)); }
     if (target === 'build') loadBuildJobs().catch(err => toast(err.message));

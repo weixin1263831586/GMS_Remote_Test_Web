@@ -8,7 +8,7 @@ function syncTestPlanSchedule() {
 
 function renderTestPlanDraft() {
     qs('test-plan-draft').innerHTML = atsPlanDraft.map((step, index) => `
-        <li><div><span>${esc([step.test_plan?.test_type, step.test_plan?.test_module || '完整套件', step.test_plan?.worker_id].filter(Boolean).join(' · '))}</span>
+        <li><div><span>${esc([step.test_plan?.test_type, step.test_plan?.test_mode === 'skip' ? '仅固件准备' : step.test_plan?.retry_dir ? 'Retry · ' + step.test_plan.retry_dir : step.test_plan?.test_module || '完整套件', step.test_plan?.worker_id].filter(Boolean).join(' · '))}</span>
         <span class="plan-step-actions"><button type="button" aria-label="上移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="-1" ${index === 0 ? 'disabled' : ''} data-busy-size="short">上移</button><button type="button" aria-label="下移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="1" ${index === atsPlanDraft.length - 1 ? 'disabled' : ''} data-busy-size="short">下移</button><button type="button" data-click="removeTestPlanStep" data-a0="${index}" data-busy-size="short">移除</button></span></div></li>`).join('');
     qs('test-plan-draft-description').textContent = atsEditingPlan && !atsPlanDraft.length
         ? `正在编辑「${atsEditingPlan.name}」的调度；保留已保存的 ${atsEditingPlan.step_count} 个步骤。添加草稿步骤后保存会替换完整步骤列表。`
@@ -19,7 +19,7 @@ async function addCurrentRunToPlan() {
     try {
         if (atsPlanDraft.length >= 20) throw new Error('每个计划最多 20 个步骤');
         const {payload} = await collectRunPayload();
-        if (!payload.test_plan.test_suite) throw new Error('请先选择测试套件');
+        if (payload.test_plan.test_mode !== 'skip' && !payload.test_plan.test_suite) throw new Error('请先选择测试套件');
         atsPlanDraft.push(payload);
         renderTestPlanDraft();
         switchWorkflowPane('plans');
