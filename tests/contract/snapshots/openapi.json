@@ -1370,6 +1370,11 @@
             "title": "Usb Port Path",
             "type": "string"
           },
+          "verify_wifi": {
+            "default": false,
+            "title": "Verify Wifi",
+            "type": "boolean"
+          },
           "wait_adb_seconds": {
             "default": 0,
             "maximum": 600,
@@ -3034,7 +3039,7 @@
             "type": "array"
           },
           "issue_id": {
-            "exclusiveMaximum": 9223372036854775808,
+            "exclusiveMaximum": 9223372036854776000,
             "exclusiveMinimum": 0,
             "title": "Issue Id",
             "type": "integer"

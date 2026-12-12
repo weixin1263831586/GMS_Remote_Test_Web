@@ -287,9 +287,13 @@ class RecoveryExecutorMixin:
         from .executors import _run_devices, _run_test_plan
 
         flash = _run_test_plan(run).get("flash") or {}
-        if flash.get("mode") == "skip":
+        plan = _run_test_plan(run)
+        expected = plan.get("retry_fingerprint")
+        if flash.get("mode") == "skip" and not expected:
             return {"success": True, "verified": True, "skipped": True}
-        verify = flash.get("verify") or {}
+        verify = {**(flash.get("verify") or {})}
+        if expected:
+            verify["fingerprint"] = expected
         checked = self._verify_cluster_post_flash(
             run, str(run.get("worker_id") or ""), _run_devices(run), verify)
         if checked.get("success") or not checked.get("retry"):

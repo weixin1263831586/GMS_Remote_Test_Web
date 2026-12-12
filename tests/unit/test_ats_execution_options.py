@@ -71,13 +71,13 @@ def test_progress_parser_never_treats_plain_failure_text_as_final_result():
 
 def test_telemetry_stays_bound_to_owner_and_exact_attempt():
     run = {'created_by': 'alice', 'cluster_job_id': 'job', 'attempt_id': 'attempt'}
-    repo = SimpleNamespace(get_job=lambda _: {'id': 'job', 'owner_id': 'bob', 'current_attempt_id': 'attempt'})
-    assert not run_progress(run, SimpleNamespace(repository=repo))['available']
-    repo.get_job = lambda _: {'id': 'job', 'owner_id': 'alice', 'current_attempt_id': 'attempt'}
-    repo.recent_job_progress = lambda *_: [{'created_at': '2026-10-31T00:00:00Z', 'payload': {'progress': {
+    repo = SimpleNamespace(record=lambda _: {'id': 'job', 'owner_id': 'bob', 'current_attempt_id': 'attempt'})
+    assert not run_progress(run, SimpleNamespace(jobs=repo))['available']
+    repo.record = lambda _: {'id': 'job', 'owner_id': 'alice', 'current_attempt_id': 'attempt'}
+    repo.progress = lambda *_: [{'created_at': '2026-10-31T00:00:00Z', 'payload': {'progress': {
         'kind': 'module', 'module': 'CtsExampleTestCases', 'state': 'running', 'abi': 'arm64-v8a'}}}]
-    repo.job_last_output_at = lambda *_: '2026-10-31T00:00:00Z'
-    data = run_progress(run, SimpleNamespace(repository=repo))
+    repo.last_output_at = lambda *_: '2026-10-31T00:00:00Z'
+    data = run_progress(run, SimpleNamespace(jobs=repo))
     assert data['modules'][0]['state'] == 'running'
     assert data['partial'] is True
 

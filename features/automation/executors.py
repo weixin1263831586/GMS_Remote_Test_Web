@@ -480,7 +480,9 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                             "test-only runs"
                         ),
                     }
-                cluster_port.renew_reservation(cluster, existing["id"])
+                if not cluster_port.renew_reservation(cluster, existing["id"]):
+                    return {"success": False, "reconcile_required": True,
+                            "error": "Existing device reservation lost its execution authority"}
                 return {
                     "success": True,
                     "worker_id": existing["worker_id"],
@@ -676,12 +678,17 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if status in {"queued", "delivered", "accepted", "running"}:
                 return {"success": True, "running": True, "command_id": command_id,
                         "stage_id": recovered_stage_id, "command_status": status}
-            if status != "completed":
-                return {"success": False, "command_id": command_id,
-                        "error": command.get("error") or f"cluster flash {status or 'unknown'}"}
             flash_result = command.get("result") or {}
-            if flash_result.get("success") is False:
-                return {"success": False, "error": flash_result.get("error") or "firmware flash failed"}
+            uncertain = (
+                status not in {"completed", "failed", "cancelled"}
+                or flash_result.get("remote_confirmation") == "unconfirmed"
+                or flash_result.get("retain_device_lock")
+                or flash_result.get("reconcile_required")
+            )
+            if status != "completed" or flash_result.get("success") is False or uncertain:
+                return {"success": False, "command_id": command_id,
+                        "stage_id": recovered_stage_id, "reconcile_required": bool(uncertain),
+                        "error": command.get("error") or flash_result.get("error") or f"cluster flash {status or 'unknown'}"}
             return {"success": True, "running": False, "command_id": command_id,
                     "stage_id": recovered_stage_id, "flash_result": flash_result}
 
@@ -992,7 +999,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                                or result.get("retain_device_lock") or result.get("reconcile_required"))
                 results = result.get("results") or []
                 verified = (status == "completed" and not unconfirmed and len(results) == 1
-                            and results[0].get("device") == devices[0]
+                            and results[0].get("device") == devices[0].removeprefix(worker_id + ":")
                             and results[0].get("ssid") == ssid and results[0].get("verified") is True)
                 return {"success": verified, "verified": verified, "command_id": command_id,
                         "reconcile_required": bool(unconfirmed),
@@ -1104,7 +1111,10 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 timeout=30,
             )
             report_data = self._json_response(reports).get("response", {})
-            matched = next(iter(report_data.get("reports", [])), None)
+            matched = next((report for report in report_data.get("reports", [])
+                            if report.get("cluster_job_id") == cluster_job_id
+                            and report.get("attempt_id") == job.get("current_attempt_id")
+                            and report.get("automation_run_id") == run.get("id")), None)
             if not matched:
                 return {
                     "success": True,
@@ -1221,11 +1231,12 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 "retry": True,
                 "error": "The exact Cluster Job report has not been indexed yet",
             }
-        report = reports[0]
-        if cluster_job_id and report.get("cluster_job_id") != cluster_job_id:
-            return {"success": False, "error": "Report belongs to another Cluster Job"}
-        if report.get("automation_run_id") and report["automation_run_id"] != run.get("id"):
-            return {"success": False, "error": "Report belongs to another automation run"}
+        report = next((item for item in reports
+                       if item.get("cluster_job_id") == cluster_job_id
+                       and item.get("attempt_id") == run.get("attempt_id")
+                       and item.get("automation_run_id") == run.get("id")), None)
+        if report is None:
+            return {"success": False, "error": "Report does not match the run, job and attempt"}
         timestamp = report.get("timestamp") or report.get("report_timestamp") or ""
         return {
             "success": True,

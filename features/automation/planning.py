@@ -161,6 +161,12 @@ class AutomationPlanner:
         if not plan.get('test_suite'):
             return 'missing_retry_context', None
         policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
+        # A reused serial does not prove the original firmware is installed.
+        if (plan.get('flash') or {}).get('mode') != 'skip':
+            observed = json_object(run.get('result_json') or '{}').get('post_flash') or {}
+            if observed.get('verified') is not True or not observed.get('fingerprint'):
+                return 'missing_retry_firmware_identity', None
+            plan['retry_fingerprint'] = observed['fingerprint']
         plan.update(flash={'mode': 'skip'}, retry_dir=folder, worker_id=run['worker_id'])
         for key in ('build', 'jenkins', 'aoa', 'test_module', 'test_case', 'modules'):
             plan.pop(key, None)

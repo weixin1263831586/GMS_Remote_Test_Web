@@ -296,7 +296,9 @@ class AutomationOrchestrator:
             if not result.get("success"):
                 return self._fail(run, RUN_STATUS_JENKINS_FAILED, result.get("error", "Firmware build failed"), result)
             if result.get("building"):
-                return self._stay(run, "Firmware build is still running", result)
+                return self._stay(run, "Firmware build is still running", result,
+                                  jenkins_build_number=result.get("jenkins_build_number", run.get("jenkins_build_number", "")),
+                                  jenkins_queue_url=result.get("jenkins_queue_url", run.get("jenkins_queue_url", "")))
             if result.get("result") and result.get("result") != "SUCCESS":
                 return self._fail(run, RUN_STATUS_JENKINS_FAILED, f"Jenkins build result: {result.get('result')}", result)
             return self._transition(
@@ -309,6 +311,11 @@ class AutomationOrchestrator:
                 jenkins_build_url=result.get("jenkins_build_url", run.get("jenkins_build_url", "")),
                 artifact_url=result.get("artifact_url", run.get("artifact_url", "")),
                 artifact_path=result.get("artifact_path", run.get("artifact_path", "")),
+                result_json=self._merged_result_json(run, {"build_receipt": {
+                    "job_id": result.get("jenkins_build_number", ""),
+                    "artifact_id": (result.get("artifact") or {}).get("id", ""),
+                    "artifact_sha256": (result.get("artifact") or {}).get("sha256", ""),
+                }}),
                 build_artifact_id=(
                     (result.get("artifact") or {}).get("id", "")
                     or (
@@ -365,6 +372,11 @@ class AutomationOrchestrator:
                 )
             return self._transition(
                 run, RUN_STATUS_FLASH_COMPLETED, "Firmware flash completed", result,
+                result_json=self._merged_result_json(run, {"flash_receipt": {
+                    "command_id": flash_updates["flash_command_id"],
+                    "stage_id": flash_updates["flash_stage_id"],
+                    "skipped": result.get("skipped", False),
+                }}),
                 **flash_updates,
             )
         if status in {RUN_STATUS_FLASH_COMPLETED, RUN_STATUS_FLASH_VERIFIED}:
@@ -445,7 +457,8 @@ class AutomationOrchestrator:
             if not result.get("success"):
                 return self._fail(run, RUN_STATUS_TEST_FAILED, result.get("error", "test failed"), result)
             if result.get("running"):
-                return self._stay(run, "GMS test is still running", result)
+                return self._stay(run, "GMS test is still running", result,
+                                  attempt_id=result.get("attempt_id", run.get("attempt_id", "")))
             return self._transition(
                 run,
                 RUN_STATUS_REPORT_COLLECTING,
@@ -453,6 +466,7 @@ class AutomationOrchestrator:
                 result,
                 report_timestamp=result.get("report_timestamp", ""),
                 report_id=result.get("report_id", ""),
+                attempt_id=result.get("attempt_id", run.get("attempt_id", "")),
             )
         if status == RUN_STATUS_REPORT_COLLECTING:
             result = self.executor.collect_report(run)

@@ -58,7 +58,7 @@ async def _wait_erase_location(ssh, tool: str, *, location: str = "",
                                modes: tuple[str, ...] = ("loader", "maskrom"),
                                timeout: float = 30) -> str | None:
     deadline = time.monotonic() + timeout
-    while True:
+    while time.monotonic() < deadline:
         probe = await asyncio.to_thread(
             runtime.ssh_manager.execute_command, ssh, f"{tool} ld", timeout=8,
         )
@@ -68,13 +68,14 @@ async def _wait_erase_location(ssh, tool: str, *, location: str = "",
         if time.monotonic() >= deadline:
             return None
         await asyncio.sleep(0.5)
+    return None
 
 
 async def _wait_erase_rockusb_exit(ssh, tool: str, *, timeout: float = 180) -> tuple[bool, str]:
     """After MaskROM the serial may disappear; verify the tool's actual enumeration."""
     deadline = time.monotonic() + timeout
     detail = ""
-    while True:
+    while time.monotonic() < deadline:
         probe = await asyncio.to_thread(
             runtime.ssh_manager.execute_command, ssh, f"{tool} ld", timeout=8,
         )
@@ -84,6 +85,7 @@ async def _wait_erase_rockusb_exit(ssh, tool: str, *, timeout: float = 180) -> t
         if time.monotonic() >= deadline:
             return False, detail
         await asyncio.sleep(2)
+    return False, detail
 
 
 async def run_local_firmware_batch(
