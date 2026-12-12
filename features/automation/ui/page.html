@@ -224,7 +224,7 @@
                                 <label>Change-Id<input id="dryrun-change-id" placeholder="Change-Id / change number"></label>
                                 <label>Patchset<input id="dryrun-patchset" placeholder="如 7"></label>
                             </div>
-                            <div class="ui-toolbar-actions"><button type="button" data-click="dryRunProfile" data-busy-size="plain">匹配试运行</button><div id="dryrun-result" class="muted"></div></div>
+                            <div class="ats-dryrun-actions"><div id="dryrun-result" class="muted" aria-live="polite"></div><button type="button" data-click="dryRunProfile" data-busy-size="plain">匹配试运行</button></div>
                         </div>
                     </details>
                 </div>
@@ -249,12 +249,8 @@
                             <span id="artifact-mode-hint" class="field-hint">输入已有固件路径或受支持的下载 URL</span>
                         </label>
                     </div>
-                    <div id="build-config-section" class="build-config-section ui-panel-frame">
-                    <div class="build-config-heading ui-panel-heading">
-                        <strong>源码编译参数</strong>
-                        <span>复用 SDK 配置 · 保留构建权限校验</span>
-                    </div>
-                    <div id="automation-build-fields" class="build-config-fields ui-aside-body">
+                    <div id="build-config-section" class="build-config-section">
+                    <div id="automation-build-fields" class="build-config-fields">
                         <div class="form-row ui-form-grid ui-form-grid--wide build-source-row">
                             <label>编译服务器
                                 <select id="build-server"></select>
@@ -265,7 +261,7 @@
                                 <span id="build-template-hint" class="field-hint">模板限定初始化、编译超时和产物规则</span>
                             </label>
                         </div>
-                        <div class="form-row ui-form-grid ui-form-grid--wide build-target-row">
+                        <div class="compact-stack build-target-row">
                             <label>源码目录
                                 <div class="inline-field">
                                     <select id="build-workspace"></select>
@@ -361,7 +357,10 @@
                             </select>
                         </label>
                         <label>Retry 原始结果目录
-                            <input id="automation-retry-dir" maxlength="256" data-input="invalidateRunPreflight" placeholder="例如 2026.12.12_10.09.27.529_2453">
+                            <span class="inline-field">
+                                <input id="automation-retry-dir" maxlength="256" data-input="invalidateRunPreflight" placeholder="选择原始报告目录">
+                                <button type="button" data-click="browseRetryReports" data-busy-size="long"><span aria-hidden="true">📁</span> 选择报告</button>
+                            </span>
                         </label>
                     </div>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
