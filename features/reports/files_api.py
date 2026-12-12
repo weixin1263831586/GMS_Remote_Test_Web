@@ -8,7 +8,6 @@ import json
 import os
 import re
 import shutil
-import stat
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO
@@ -24,11 +23,14 @@ from features.auth import (
 from features.users import get_client_display_id_from_request
 from foundation.config_paths import make_runtime_scratch_dir
 from foundation.error_model import ApiError
+from foundation.evidence_delivery import (
+    pinned_evidence_handoff,
+    pinned_evidence_response,
+)
 from foundation.files import (
     EvidenceDigestMismatchError,
     EvidenceFileChangedError,
-    evidence_download_headers,
-    evidence_file_version,
+    open_regular_file,
     verified_evidence_file_page,
 )
 from foundation.redaction import redact_sensitive_text
@@ -62,7 +64,6 @@ REPORT_FILE_VIEW_MAX_BYTES = 1024 * 1024
 REPORT_FILE_PAGE_MAX_BYTES = 256 * 1024
 REPORT_DIRECTORY_PAGE_MAX_FILES = 500
 REPORT_EVIDENCE_MEDIA_TYPE = "application/octet-stream"
-REPORT_EVIDENCE_CHUNK_BYTES = 1024 * 1024
 _SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
 
 
@@ -131,142 +132,19 @@ def _is_registered_report_file_path(
     return False
 
 
-def _discard_pinned_evidence(directory: str) -> None:
-    """Remove this request's private evidence directory once the response ends."""
-    try:
-        shutil.rmtree(directory)
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        logger.warning(
-            "[DOWNLOAD] Pinned report evidence not removed: %s",
-            redact_sensitive_text(exc),
-        )
-
-
 def _open_report_member(path: str, *, root: str) -> BinaryIO:
     """Open one contained regular report member for an authorized read.
 
     ``root`` is the result (or logs) root of the report the caller selected, so a
     sibling report directory never widens what can be served: a member whose
-    resolved target leaves that root is refused. ``O_NOFOLLOW``/``O_NONBLOCK``
-    keep a member swapped for a link or a FIFO between resolution and open from
-    redirecting or stalling the read. The caller owns and closes the handle.
+    resolved target leaves that root is refused. The handle is opened without
+    following a swapped link or blocking on a FIFO; the caller owns and closes it.
     """
     base = os.path.realpath(root)
     target = os.path.realpath(path)
     if not base or target == base or not target.startswith(base + os.sep):
         raise ApiError.not_found("Report file not found")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    source = os.fdopen(os.open(target, flags), "rb")
-    try:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise IsADirectoryError(target)
-        # The member is a regular file: blocking reads are safe from here on.
-        os.set_blocking(source.fileno(), True)
-    except BaseException:
-        source.close()
-        raise
-    return source
-
-
-def _pin_report_evidence(path: str, *, root: str) -> tuple[str, str, str]:
-    """Copy one contained report member into a private directory and digest it.
-
-    The member is opened through ``_open_report_member``; the copy lives in a
-    request-scoped directory under the canonical runtime scratch root.
-
-    Range/If-Range resume has to be bound to known bytes, so the served file is
-    this private copy rather than the retained member: a ranged request then reads
-    exactly the bytes that were hashed instead of re-opening a path that could
-    have been replaced after it was verified. Each range request therefore costs
-    one server-side copy of the member; a JSON byte-page response over the opened
-    descriptor (``_report_member_byte_page``) is the lower-cost shape for very
-    large logs.
-    """
-    with _open_report_member(path, root=root) as source:
-        info = os.fstat(source.fileno())
-        directory = str(make_runtime_scratch_dir("gms-report-evidence-"))
-        pinned = os.path.join(directory, os.path.basename(os.path.realpath(path)))
-        try:
-            digest = hashlib.sha256()
-            written = 0
-            sink_descriptor = os.open(
-                pinned,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                0o600,
-            )
-            with os.fdopen(sink_descriptor, "wb") as sink:
-                before = evidence_file_version(source)
-                for chunk in iter(
-                    lambda: source.read(REPORT_EVIDENCE_CHUNK_BYTES), b""
-                ):
-                    digest.update(chunk)
-                    sink.write(chunk)
-                    written += len(chunk)
-            if evidence_file_version(source) != before or written != info.st_size:
-                raise EvidenceFileChangedError(
-                    "Report file changed while it was pinned for download"
-                )
-        except BaseException:
-            _discard_pinned_evidence(directory)
-            raise
-    return directory, pinned, digest.hexdigest()
-
-
-class _PinnedEvidenceResponse(FileResponse):
-    """Serve the private copy through the shared FileResponse byte-range transport.
-
-    The private directory is removed in ``finally``: normal completion, a 206
-    range slice, a 416 rejection, an unexpected error and an ASGI disconnect that
-    aborts the body all release it.
-    """
-
-    def __init__(
-        self,
-        directory: str,
-        path: str,
-        *,
-        digest: str,
-    ) -> None:
-        headers = evidence_download_headers(digest)
-        super().__init__(
-            path,
-            media_type=REPORT_EVIDENCE_MEDIA_TYPE,
-            filename=os.path.basename(path),
-            headers=headers,
-        )
-        self.evidence_directory = directory
-        self.digest_bound = bool(headers.get("ETag"))
-
-    async def __call__(self, scope, receive, send) -> None:
-        try:
-            if not self.digest_bound:
-                # Without a strong validator Starlette would answer with an
-                # mtime+size metadata ETag, which cannot bind a resumed range to
-                # these bytes.
-                await ApiError.internal(
-                    "Report evidence cannot be bound to a checksum"
-                ).to_response()(scope, receive, send)
-                return
-            await super().__call__(scope, receive, send)
-        finally:
-            _discard_pinned_evidence(self.evidence_directory)
-
-
-def _pinned_evidence_response(
-    directory: str,
-    pinned: str,
-    *,
-    digest: str,
-) -> FileResponse:
-    """Answer with the private copy, refusing to serve unbound evidence bytes."""
-    response = _PinnedEvidenceResponse(directory, pinned, digest=digest)
-    if not response.digest_bound:
-        _discard_pinned_evidence(directory)
-        raise ApiError.internal("Report evidence cannot be bound to a checksum")
-    return response
+    return open_regular_file(target)
 
 
 def _report_member_error(exc: OSError) -> ApiError:
@@ -299,47 +177,32 @@ async def _serve_report_member(work: Awaitable[Any]) -> Any:
         raise _report_member_error(exc) from exc
 
 
-async def _join_pinned_evidence(work: asyncio.Future) -> None:
-    """Wait out a cancelled request's blocking snapshot and remove its copy.
+async def _report_evidence_response(
+    path: str,
+    *,
+    root: str,
+) -> FileResponse:
+    """Serve one contained report member as exact retained evidence bytes.
 
-    Being cancelled again while joining must not abandon the thread, so the join
-    stays shielded and retries until the copy has finished. A copy that failed
-    has already removed its own directory; the join then only ends.
+    Range/If-Range resume has to be bound to known bytes, so the response is a
+    request-private copy of the member rather than the retained path: a ranged
+    request then reads exactly the bytes that were hashed instead of re-opening a
+    path that could have been replaced after it was verified. Each range request
+    therefore costs one server-side copy of the member; a JSON byte-page response
+    over the opened descriptor (``_report_member_byte_page``) is the lower-cost
+    shape for very large logs.
     """
-    while True:
-        try:
-            directory, _pinned, _digest = await asyncio.shield(work)
-        except asyncio.CancelledError:
-            if work.cancelled():
-                # Loop shutdown cancelled the copy itself; nothing is left to join.
-                return
-            continue
-        except Exception as exc:
-            logger.warning(
-                "[DOWNLOAD] Report member snapshot failed after cancellation: %s",
-                redact_sensitive_text(exc),
-            )
-            return
-        _discard_pinned_evidence(directory)
-        return
-
-
-async def _pinned_evidence_handoff(path: str, *, root: str) -> tuple[str, str, str]:
-    """Run the blocking snapshot so a cancelled request never leaks its copy.
-
-    A thread that is already copying cannot be stopped by cancellation; if this
-    coroutine were simply cancelled at the ``to_thread`` await, the thread would
-    finish afterwards and leave its private directory on disk, because the
-    response that owns the cleanup never comes to exist. The copy therefore runs
-    as a shielded task: on cancellation the coroutine joins it and discards the
-    directory before the cancellation propagates.
-    """
-    work = asyncio.create_task(asyncio.to_thread(_pin_report_evidence, path, root=root))
-    try:
-        return await asyncio.shield(work)
-    except asyncio.CancelledError:
-        await _join_pinned_evidence(work)
-        raise
+    pinned = await _serve_report_member(
+        pinned_evidence_handoff(
+            lambda: _open_report_member(path, root=root),
+            name=os.path.basename(os.path.realpath(path)),
+        )
+    )
+    return pinned_evidence_response(
+        pinned,
+        media_type=REPORT_EVIDENCE_MEDIA_TYPE,
+        filename=os.path.basename(pinned.path),
+    )
 
 
 def _report_member_byte_page(
@@ -365,18 +228,6 @@ def _report_member_byte_page(
             source, owner_id=owner_id, offset=offset, limit=limit,
             expected_sha256=expected_sha256,
         )
-
-
-async def _report_evidence_response(
-    path: str,
-    *,
-    root: str,
-) -> FileResponse:
-    """Serve one contained report member as exact retained evidence bytes."""
-    directory, pinned, digest = await _serve_report_member(
-        _pinned_evidence_handoff(path, root=root)
-    )
-    return _pinned_evidence_response(directory, pinned, digest=digest)
 
 
 def _decorate_report_for_client(

@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import zipfile
 from math import ceil
 from typing import Any, BinaryIO
@@ -23,10 +24,10 @@ class EvidenceFileChangedError(OSError):
 
 
 class EvidenceDigestMismatchError(EvidenceFileChangedError):
-    """The selected evidence no longer matches the caller's prior digest."""
+    """The selected evidence no longer matches the digest it was bound to."""
 
     def __init__(self, expected: str, actual: str):
-        super().__init__("Evidence digest does not match the prior page")
+        super().__init__("Evidence digest does not match the digest it was bound to")
         self.expected_sha256 = expected
         self.actual_sha256 = actual
 
@@ -55,6 +56,26 @@ def evidence_download_headers(sha256: str | None) -> dict[str, str]:
     if re.fullmatch(r"[a-f0-9]{64}", checksum):
         headers.update({"ETag": f'"{checksum}"', "X-Evidence-SHA256": checksum})
     return headers
+
+
+def open_regular_file(path: str | os.PathLike[str]) -> BinaryIO:
+    """Open one resolved path as a regular file for an authorized read.
+
+    The caller has already resolved containment. ``O_NOFOLLOW``/``O_NONBLOCK``
+    keep a member swapped for a link or a FIFO between resolution and open from
+    redirecting or stalling the read. The caller owns and closes the handle.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    source = os.fdopen(os.open(path, flags), "rb")
+    try:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise IsADirectoryError(path)
+        # The member is a regular file: blocking reads are safe from here on.
+        os.set_blocking(source.fileno(), True)
+    except BaseException:
+        source.close()
+        raise
+    return source
 
 
 def evidence_file_version(source: BinaryIO) -> tuple[int, int, int, int, int]:

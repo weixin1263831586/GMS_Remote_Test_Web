@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -26,8 +27,9 @@ from features.reports.files_api import (
     download_report,
     list_reports,
 )
+from foundation import evidence_delivery
 from foundation import files as evidence_files
-from foundation.config_paths import make_runtime_scratch_dir, runtime_tmp_root
+from foundation.config_paths import runtime_tmp_root
 from foundation.error_model import ApiError
 from foundation.files import FileUtils
 
@@ -657,6 +659,28 @@ class ResolveReportAttachmentsCleanupTests(unittest.TestCase):
 _UNSET = object()
 
 
+@contextlib.contextmanager
+def _pinned_copies():
+    """Record every private evidence directory the shared pin creates."""
+    created = []
+    real_scratch_dir = evidence_delivery.make_runtime_scratch_dir
+
+    def recording_scratch_dir(prefix):
+        directory = real_scratch_dir(prefix)
+        created.append(Path(directory))
+        return directory
+
+    with patch.object(
+        evidence_delivery, "make_runtime_scratch_dir", side_effect=recording_scratch_dir
+    ):
+        yield created
+
+
+def _released(created):
+    """Private evidence directories that are still on disk."""
+    return [str(path) for path in created if path.exists()]
+
+
 def _http_scope(request_headers=None):
     """Minimal ASGI HTTP scope for invoking a response object directly."""
     return {
@@ -767,7 +791,7 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
 
     def test_raw_download_returns_exact_bytes_with_digest_attachment(self):
         response = self._call(raw=True)
-        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+        self.addCleanup(evidence_delivery.discard_pinned_evidence, response.evidence_directory)
 
         self.assertEqual(response.media_type, "application/octet-stream")
         self.assertNotEqual(Path(response.path), self.report_file)
@@ -795,7 +819,7 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
         other = self.result_dir / "device_info_extra.bin"
         other.write_bytes(b"another retained member")
         response = self._call(raw=True, file=other.name)
-        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+        self.addCleanup(evidence_delivery.discard_pinned_evidence, response.evidence_directory)
 
         self.assertEqual(
             response.headers["x-evidence-sha256"],
@@ -805,7 +829,7 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
 
     def test_raw_download_serves_logs_member_inside_logs_root(self):
         response = self._call(raw=True, file="logs/host_log.txt")
-        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+        self.addCleanup(evidence_delivery.discard_pinned_evidence, response.evidence_directory)
 
         status, headers, body = asyncio.run(self._collect(response))
         self.assertEqual(status, 200)
@@ -828,7 +852,7 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
 
     def test_raw_download_range_returns_exact_byte_slice(self):
         response = self._call(raw=True)
-        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+        self.addCleanup(evidence_delivery.discard_pinned_evidence, response.evidence_directory)
         start, end = 6, 15
 
         status, headers, body = asyncio.run(self._collect(
@@ -847,9 +871,9 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
 
     def test_raw_download_if_range_binds_range_to_digest(self):
         matching = self._call(raw=True)
-        self.addCleanup(files_api._discard_pinned_evidence, matching.evidence_directory)
+        self.addCleanup(evidence_delivery.discard_pinned_evidence, matching.evidence_directory)
         stale = self._call(raw=True)
-        self.addCleanup(files_api._discard_pinned_evidence, stale.evidence_directory)
+        self.addCleanup(evidence_delivery.discard_pinned_evidence, stale.evidence_directory)
 
         status, headers, body = asyncio.run(self._collect(
             matching,
@@ -870,7 +894,7 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
 
     def test_raw_download_range_is_not_ranged_after_member_replacement(self):
         response = self._call(raw=True)
-        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+        self.addCleanup(evidence_delivery.discard_pinned_evidence, response.evidence_directory)
         self.report_file.write_bytes(b"replaced payload with other bytes")
 
         status, headers, body = asyncio.run(self._collect(
@@ -928,33 +952,36 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(b"sibling report evidence", response.body)
 
     def test_raw_download_reports_disappeared_file_as_typed_404(self):
+        # 成员在登记校验与打开之间消失：复制线程里的打开失败映射为类型化 404。
         with patch.object(
-            files_api,
-            "_pin_report_evidence",
+            evidence_delivery,
+            "pin_evidence_file",
             side_effect=FileNotFoundError(str(self.report_file)),
-        ), self.assertLogs(files_api.logger, level="WARNING"):
+        ), _pinned_copies() as created, self.assertLogs(files_api.logger, level="WARNING"):
             response = self._call(raw=True)
 
         payload = json.loads(response.body)
         self.assertEqual(response.status_code, 404)
         self.assertEqual(payload["code"], "NOT_FOUND")
         self.assertNotIn(str(self.result_dir), response.body.decode("utf-8"))
+        self.assertEqual(created, [])
 
     def test_raw_download_reports_unreadable_file_as_dependency_failure(self):
         with patch.object(
-            files_api,
-            "_pin_report_evidence",
+            evidence_delivery,
+            "pin_evidence_file",
             side_effect=PermissionError("permission denied: /srv/secret/report.bin"),
-        ), self.assertLogs(files_api.logger, level="ERROR"):
+        ), _pinned_copies() as created, self.assertLogs(files_api.logger, level="ERROR"):
             response = self._call(raw=True)
 
         payload = json.loads(response.body)
         self.assertEqual(response.status_code, 503)
         self.assertEqual(payload["code"], "DEPENDENCY_UNAVAILABLE")
         self.assertNotIn("/srv/secret", response.body.decode("utf-8"))
+        self.assertEqual(created, [])
 
     def test_raw_download_refuses_digest_when_bytes_change_during_pinning(self):
-        original = files_api.evidence_file_version
+        original = evidence_files.evidence_file_version
         calls = {"count": 0}
 
         def _version_after_growth(handle):
@@ -966,40 +993,37 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
             return version
 
         with patch.object(
-            files_api, "evidence_file_version", side_effect=_version_after_growth
-        ):
+            evidence_files, "evidence_file_version", side_effect=_version_after_growth
+        ), _pinned_copies() as created:
             response = self._call(raw=True)
 
         payload = json.loads(response.body)
         self.assertEqual(response.status_code, 409)
         self.assertEqual(payload["code"], "STATE_CONFLICT")
+        # 版本变化不是摘要判定：既不交付字节，也不上报 expected/actual 摘要。
         self.assertNotIn(self.digest, response.body.decode("utf-8"))
+        self.assertNotIn("details", payload)
+        self.assertNotIn(self.PAYLOAD[:8], response.body)
+        self.assertEqual(_released(created), [])
 
-    def test_pinned_evidence_response_refuses_metadata_etag_without_binding(self):
-        directory = str(make_runtime_scratch_dir("gms-report-evidence-test-"))
-        self.addCleanup(files_api._discard_pinned_evidence, directory)
-        pinned = os.path.join(directory, "report.bin")
-        with open(pinned, "wb") as handle:
-            handle.write(b"pinned evidence")
-
+    def test_raw_download_refuses_to_serve_without_a_bound_checksum(self):
+        # 没有强校验器时绝不用 Starlette 的 mtime+size 元数据 ETag 顶替内容绑定。
         with patch.object(
-            files_api,
+            evidence_files,
             "evidence_download_headers",
             return_value={"Cache-Control": "private, no-store"},
-        ), self.assertRaises(ApiError) as raised:
-            files_api._pinned_evidence_response(directory, pinned, digest=self.digest)
+        ), _pinned_copies() as created, self.assertRaises(ApiError) as raised:
+            asyncio.run(
+                files_api._report_evidence_response(
+                    str(self.report_file), root=str(self.result_dir)
+                )
+            )
 
-        # 没有强校验器时绝不用 Starlette 的 mtime+size 元数据 ETag 顶替内容绑定。
         self.assertEqual(raised.exception.code, "INTERNAL_ERROR")
-        self.assertFalse(Path(directory).exists())
+        self.assertEqual(_released(created), [])
 
-    def test_pinned_evidence_response_cleans_up_when_the_client_disconnects(self):
-        directory, pinned, digest = files_api._pin_report_evidence(
-            str(self.report_file), root=str(self.result_dir)
-        )
-        response = files_api._pinned_evidence_response(
-            directory, pinned, digest=digest
-        )
+    def test_raw_download_releases_the_copy_when_the_client_disconnects(self):
+        response = self._call(raw=True)
 
         async def _disconnect_after_headers():
             messages = []
@@ -1017,14 +1041,14 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
                 await response(_http_scope(), receive, send)
             return messages
 
-        asyncio.run(_disconnect_after_headers())
+        messages = asyncio.run(_disconnect_after_headers())
 
         # 断开也必须清理，不能把私有副本留在磁盘上。
-        self.assertFalse(Path(directory).exists())
+        self.assertEqual(messages[0]["status"], 200)
+        self.assertFalse(Path(response.evidence_directory).exists())
 
-    def test_pinned_evidence_response_cleans_up_on_unsatisfiable_range(self):
+    def test_raw_download_releases_the_copy_on_unsatisfiable_range(self):
         response = self._call(raw=True)
-        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
 
         status, headers, _body = asyncio.run(self._collect(
             response,
@@ -1090,13 +1114,15 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
         with patch(
             "features.reports.files_api.require_authenticated_user",
             return_value=scope_denied,
-        ):
+        ), _pinned_copies() as created:
             response = self._call(raw=True)
 
         payload = json.loads(response.body)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(payload["code"], "FORBIDDEN")
         self.assertIn("reports.read", response.body.decode("utf-8"))
+        # 权限在钉住之前判定：被拒的请求不产生任何原件副本。
+        self.assertEqual(created, [])
 
     def test_raw_download_keeps_account_access_check(self):
         report = self.report
@@ -1111,7 +1137,7 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
         ), patch(
             "features.reports.files_api.can_access_report",
             return_value=False,
-        ), patch.object(files_api.dependencies, "file_utils", object()):
+        ), patch.object(files_api.dependencies, "file_utils", object()), _pinned_copies() as created:
             response = asyncio.run(download_report(
                 self.request,
                 report_id=None,
@@ -1124,27 +1150,29 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 404)
         self.assertNotIn(self.PAYLOAD, response.body)
+        # 账户访问检查先于钉住：被拒的请求不产生任何原件副本。
+        self.assertEqual(created, [])
 
     async def test_raw_download_cancellation_joins_the_copy_and_removes_it(self):
         # 线程已开始复制时协程被取消：to_thread 停不下线程，副本目录仍会落地，
-        # 而负责清理的 _PinnedEvidenceResponse 永远不会创建。
+        # 而负责清理的响应永远不会创建；共享 handoff 必须先并入复制再传播取消。
         started = threading.Event()
         release = threading.Event()
         finished = threading.Event()
         created = {}
-        real_pin = files_api._pin_report_evidence
+        real_pin = evidence_delivery.pin_evidence_file
 
-        def slow_pin(path, *, root):
+        def slow_pin(open_source, *, expected_sha256=None, name=""):
             started.set()
             release.wait(timeout=10)
             try:
-                result = real_pin(path, root=root)
-                created["directory"] = result[0]
+                result = real_pin(open_source, expected_sha256=expected_sha256, name=name)
+                created["directory"] = result.directory
                 return result
             finally:
                 finished.set()
 
-        with patch.object(files_api, "_pin_report_evidence", side_effect=slow_pin):
+        with patch.object(evidence_delivery, "pin_evidence_file", side_effect=slow_pin):
             task = asyncio.create_task(
                 files_api._report_evidence_response(
                     str(self.report_file), root=str(self.result_dir)
@@ -1165,16 +1193,16 @@ class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
         started = threading.Event()
         release = threading.Event()
         created = {}
-        real_pin = files_api._pin_report_evidence
+        real_pin = evidence_delivery.pin_evidence_file
 
-        def slow_pin(path, *, root):
+        def slow_pin(open_source, *, expected_sha256=None, name=""):
             started.set()
             release.wait(timeout=10)
-            result = real_pin(path, root=root)
-            created["directory"] = result[0]
+            result = real_pin(open_source, expected_sha256=expected_sha256, name=name)
+            created["directory"] = result.directory
             return result
 
-        with patch.object(files_api, "_pin_report_evidence", side_effect=slow_pin):
+        with patch.object(evidence_delivery, "pin_evidence_file", side_effect=slow_pin):
             task = asyncio.create_task(
                 files_api._report_evidence_response(
                     str(self.report_file), root=str(self.result_dir)
