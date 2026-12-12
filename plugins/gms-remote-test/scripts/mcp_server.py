@@ -37,9 +37,12 @@ Authentication model (ADR 0006):
   relay the minted one-shot token into gms_rt_shell_exec /
   gms_rt_burn_firmware.
 
-The typed tool catalog is declared in mcp_tool_schemas.py. Device shell and
+The typed tool catalog is declared once in cli/mcp-tool-schemas.json beside
+the command registry and parsed by cli_inventory; every handler identifier
+there resolves through the explicit adapter table below. Device shell and
 logcat policy lives in mcp_device_shell_tools.py; evidence, APK, SDK and
-image adapters live in mcp_evidence_tools.py.
+image adapters live in mcp_evidence_tools.py; typed deployment and debug
+session adapters live in mcp_deployment_tools.py and mcp_debug_tools.py.
 """
 
 from __future__ import annotations
@@ -73,7 +76,6 @@ def _load_runtime_module(name):
 
 
 cli_inventory = _load_runtime_module("gms_agent.cli_inventory")
-mcp_tool_schemas = _load_runtime_module("mcp_tool_schemas")
 mcp_deployment_tools = _load_runtime_module("mcp_deployment_tools")
 mcp_repair_policy = _load_runtime_module("mcp_repair_policy")
 mcp_debug_tools = _load_runtime_module("mcp_debug_tools")
@@ -99,7 +101,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.110"
+SERVER_VERSION = "0.22.111"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -206,10 +208,13 @@ _CATALOG_CACHE: dict[str, Any] = {"loaded_at": 0.0, "commands": None, "registry_
 # unavailable SDK setup can select the CLI before a request is issued. A
 # failed Controller request is terminal for this invocation, not a retry.
 # ---------------------------------------------------------------------------
-# Transport bindings and tool groups share the installed CLI registry.
-_SDK_CLI_ROUTES, _MAPPED_TOOLSETS = cli_inventory.load_adapter_metadata(
+# Transport bindings, tool groups and the typed-tool catalog all come from
+# the installed capability registry (cli/command-registry.json and its
+# adjacent tool schema shard); this adapter keeps no catalog of its own.
+_TOOL_REGISTRY = cli_inventory.load_tool_registry(
     Path(__file__).resolve().parent / "cli" / "command-registry.json"
 )
+_SDK_CLI_ROUTES = _TOOL_REGISTRY.routes
 
 _sdk_client = None
 
@@ -1585,7 +1590,7 @@ def tools() -> list[dict[str, Any]]:
             tool
             for tool in all_tools
             if tool["name"] in always
-            or bool(_TOOLSETS.get(tool["name"], set()) & requested)
+            or bool(_TOOL_REGISTRY.toolsets.get(tool["name"], set()) & requested)
         ]
     # Claim review may run under a Controller-set repair policy: only the
     # approved source tools stay visible (pre-dispatch fence, not advice).
@@ -1596,14 +1601,6 @@ def tools() -> list[dict[str, Any]]:
     ]
     descriptors = _mcp_command_descriptors(_load_catalog() or {})
     return [_decorate_tool(tool, descriptors.get(tool["name"])) for tool in all_tools]
-
-
-# Only protocol-native operations lack a CLI command descriptor.
-_TOOLSETS = {
-    **_MAPPED_TOOLSETS,
-    "gms_rt_run": {"core", "light"},
-    "gms_rt_burn_status": {"admin"},
-}
 
 
 def _mcp_command_descriptors(catalog: dict[str, Any]) -> dict[str, Any]:
@@ -1646,7 +1643,11 @@ def _decorate_tool(tool: dict[str, Any], descriptor: dict[str, Any] | None) -> d
 
 
 def _all_tools() -> list[dict[str, Any]]:
-    return [dict(tool) for tool in mcp_tool_schemas.ALL_TOOLS + mcp_deployment_tools.SCHEMAS + mcp_debug_tools.SCHEMAS]
+    """Public tool projections in the registry's listing order."""
+    return [
+        {key: tool[key] for key in ("name", "description", "inputSchema")}
+        for tool in _TOOL_REGISTRY.tools
+    ]
 
 
 
@@ -1659,6 +1660,10 @@ def response(request_id: Any, result: Any = None, error: Any = None) -> None:
         payload["error"] = error
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+def cluster_workers_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
+    return run_cli("gms-rt-cluster-workers")
 
 
 def cluster_devices_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -1708,70 +1713,116 @@ sdk_sources_tool = functools.partial(mcp_evidence_tools.sdk_sources_tool, _call_
 sdk_search_tool = functools.partial(mcp_evidence_tools.sdk_search_tool, _call_cli)
 sdk_read_tool = functools.partial(mcp_evidence_tools.sdk_read_tool, _call_cli)
 knowledge_search_tool = functools.partial(mcp_evidence_tools.knowledge_search_tool, _call_cli)
+# Typed deployment and debug requests keep exact Worker/device targeting and
+# session references; the CLI owns the authorization, SSH and approval checks.
+apk_deploy_tool = functools.partial(mcp_deployment_tools.apk_deploy_tool, _call_cli)
+apk_deployment_status_tool = functools.partial(
+    mcp_deployment_tools.apk_deployment_status_tool, _call_cli)
+devices_db_query_tool = functools.partial(mcp_deployment_tools.devices_db_query_tool, _call_cli)
+debug_session_request_tool = functools.partial(
+    mcp_debug_tools.debug_session_request_tool, _call_cli)
+debug_session_status_tool = functools.partial(mcp_debug_tools.debug_session_status_tool, _call_cli)
+debug_session_revoke_tool = functools.partial(mcp_debug_tools.debug_session_revoke_tool, _call_cli)
+debug_action_tool = functools.partial(mcp_debug_tools.debug_action_tool, _call_cli)
 
 
-_TOOL_HANDLERS = {
-    **mcp_deployment_tools.handlers(run_cli),
-    **mcp_debug_tools.handlers(run_cli),
-    "gms_rt_context": context_tool,
-    "gms_rt_run": run_tool,
-    "gms_rt_commands": commands_tool,
-    "gms_rt_describe": describe_tool,
-    "gms_rt_devices": devices_tool,
-    "gms_rt_device_console": device_console_tool,
-    "gms_rt_device_info": device_info_tool,
-    "gms_rt_device_wait": device_wait_tool,
-    "gms_rt_cluster_workers": lambda args: run_cli("gms-rt-cluster-workers"),
-    "gms_rt_cluster_devices": cluster_devices_tool,
-    "gms_rt_auth_status": auth_status_tool,
-    "gms_rt_auth_login": auth_login_tool,
-    "gms_rt_auth_elevate": auth_elevate_tool,
-    "gms_rt_agent_enroll": agent_enroll_tool,
-    "gms_rt_approval_create": approval_create_tool,
-    "gms_rt_burn_firmware": burn_firmware_tool,
-    "gms_rt_burn_status": burn_status_tool,
-    "gms_rt_test_start": test_start_tool,
-    "gms_rt_jobs_list": jobs_list_tool,
-    "gms_rt_jobs_status": jobs_status_tool,
-    "gms_rt_jobs_wait": jobs_wait_tool,
-    "gms_rt_jobs_cancel": jobs_cancel_tool,
-    "gms_rt_jobs_events": jobs_events_tool,
-    "gms_rt_jobs_follow": jobs_follow_tool,
-    "gms_rt_test_suites_list": test_suites_list_tool,
-    "gms_rt_devices_ui_dump": devices_ui_dump_tool,
-    "gms_rt_devices_snapshot": devices_snapshot_tool,
-    "gms_rt_reports_list": reports_tool,
-    "gms_rt_apk_resolve": apk_resolve_tool,
-    "gms_rt_apk_analyze": apk_analyze_tool,
-    "gms_rt_apk_status": apk_status_tool,
-    "gms_rt_apk_manifest": apk_manifest_tool,
-    "gms_rt_apk_search": apk_search_tool,
-    "gms_rt_apk_source": apk_source_tool,
-    "gms_rt_redmine_issue_fetch": redmine_issue_fetch_tool,
-    "gms_rt_redmine_issue": redmine_issue_tool,
-    "gms_rt_redmine_triage": redmine_triage_tool,
-    "gms_rt_redmine_history_search": redmine_history_search_tool,
-    "gms_rt_redmine_references": redmine_references_tool,
-    "gms_rt_redmine_journals": redmine_journals_tool,
-    "gms_rt_redmine_attachments": redmine_attachments_tool,
-    "gms_rt_redmine_attachment_download": redmine_attachment_download_tool,
-    "gms_rt_redmine_artifact_failures": redmine_artifact_failures_tool,
-    "gms_rt_redmine_artifact_search": redmine_artifact_search_tool,
-    "gms_rt_redmine_artifact_search_batch": redmine_artifact_search_batch_tool,
-    "gms_rt_redmine_artifact_read": redmine_artifact_read_tool,
-    "gms_rt_redmine_image": redmine_image_tool,
-    "gms_rt_devices_screencap": devices_screencap_tool,
-    "gms_rt_apk_analyze_attachment": apk_analyze_attachment_tool,
-    "gms_rt_apk_source_search": apk_source_search_tool,
-    "gms_rt_apk_source_read": apk_source_read_tool,
-    "gms_rt_sdk_sources": sdk_sources_tool,
-    "gms_rt_sdk_search": sdk_search_tool,
-    "gms_rt_sdk_read": sdk_read_tool,
-    "gms_rt_knowledge_search": knowledge_search_tool,
-    "gms_rt_shell": shell_tool,
-    "gms_rt_logcat": logcat_tool,
-    "gms_rt_shell_exec": shell_exec_tool,
+# Handler identifiers in cli/mcp-tool-schemas.json resolve only through this
+# table: the complete set of callable implementations the registry may bind.
+# An identifier missing here fails at load time; nothing is looked up by name
+# in this module's namespace.
+_ADAPTERS = {
+    "context_tool": context_tool,
+    "run_tool": run_tool,
+    "commands_tool": commands_tool,
+    "describe_tool": describe_tool,
+    "devices_tool": devices_tool,
+    "device_console_tool": device_console_tool,
+    "device_info_tool": device_info_tool,
+    "device_wait_tool": device_wait_tool,
+    "cluster_workers_tool": cluster_workers_tool,
+    "cluster_devices_tool": cluster_devices_tool,
+    "auth_status_tool": auth_status_tool,
+    "auth_login_tool": auth_login_tool,
+    "auth_elevate_tool": auth_elevate_tool,
+    "agent_enroll_tool": agent_enroll_tool,
+    "approval_create_tool": approval_create_tool,
+    "burn_firmware_tool": burn_firmware_tool,
+    "burn_status_tool": burn_status_tool,
+    "test_start_tool": test_start_tool,
+    "jobs_list_tool": jobs_list_tool,
+    "jobs_status_tool": jobs_status_tool,
+    "jobs_wait_tool": jobs_wait_tool,
+    "jobs_cancel_tool": jobs_cancel_tool,
+    "jobs_events_tool": jobs_events_tool,
+    "jobs_follow_tool": jobs_follow_tool,
+    "test_suites_list_tool": test_suites_list_tool,
+    "devices_ui_dump_tool": devices_ui_dump_tool,
+    "devices_snapshot_tool": devices_snapshot_tool,
+    "shell_tool": shell_tool,
+    "logcat_tool": logcat_tool,
+    "shell_exec_tool": shell_exec_tool,
+    "reports_tool": reports_tool,
+    "apk_resolve_tool": apk_resolve_tool,
+    "apk_analyze_tool": apk_analyze_tool,
+    "apk_status_tool": apk_status_tool,
+    "apk_manifest_tool": apk_manifest_tool,
+    "apk_search_tool": apk_search_tool,
+    "apk_source_tool": apk_source_tool,
+    "redmine_issue_fetch_tool": redmine_issue_fetch_tool,
+    "redmine_issue_tool": redmine_issue_tool,
+    "redmine_triage_tool": redmine_triage_tool,
+    "redmine_references_tool": redmine_references_tool,
+    "redmine_history_search_tool": redmine_history_search_tool,
+    "redmine_journals_tool": redmine_journals_tool,
+    "redmine_attachments_tool": redmine_attachments_tool,
+    "redmine_artifact_failures_tool": redmine_artifact_failures_tool,
+    "redmine_attachment_download_tool": redmine_attachment_download_tool,
+    "redmine_artifact_search_tool": redmine_artifact_search_tool,
+    "redmine_artifact_search_batch_tool": redmine_artifact_search_batch_tool,
+    "redmine_artifact_read_tool": redmine_artifact_read_tool,
+    "devices_screencap_tool": devices_screencap_tool,
+    "redmine_image_tool": redmine_image_tool,
+    "apk_analyze_attachment_tool": apk_analyze_attachment_tool,
+    "apk_source_search_tool": apk_source_search_tool,
+    "apk_source_read_tool": apk_source_read_tool,
+    "sdk_sources_tool": sdk_sources_tool,
+    "sdk_search_tool": sdk_search_tool,
+    "sdk_read_tool": sdk_read_tool,
+    "knowledge_search_tool": knowledge_search_tool,
+    "apk_deploy_tool": apk_deploy_tool,
+    "apk_deployment_status_tool": apk_deployment_status_tool,
+    "devices_db_query_tool": devices_db_query_tool,
+    "debug_session_request_tool": debug_session_request_tool,
+    "debug_session_status_tool": debug_session_status_tool,
+    "debug_session_revoke_tool": debug_session_revoke_tool,
+    "debug_action_tool": debug_action_tool,
 }
+
+
+def _bind_handlers(registry) -> dict:
+    """Bind each registry tool to exactly one adapter from the table.
+
+    The binding is a bijection. A shared or orphaned adapter would be a
+    second name for a trusted implementation that the per-tool visibility
+    filter and the repair policy, both keyed by tool name, cannot see.
+    """
+    handlers = {}
+    owners = {}
+    for tool in registry.tools:
+        adapter = tool["handler"]
+        if adapter not in _ADAPTERS:
+            raise ValueError(f"unknown MCP handler identifier: {adapter}")
+        if adapter in owners:
+            raise ValueError(f"adapter shared by {owners[adapter]} and {tool['name']}: {adapter}")
+        owners[adapter] = tool["name"]
+        handlers[tool["name"]] = _ADAPTERS[adapter]
+    orphans = sorted(set(_ADAPTERS) - set(owners))
+    if orphans:
+        raise ValueError("adapters without a declared tool: " + ", ".join(orphans))
+    return handlers
+
+
+_TOOL_HANDLERS = _bind_handlers(_TOOL_REGISTRY)
 
 
 def handle(message: dict[str, Any]) -> None:

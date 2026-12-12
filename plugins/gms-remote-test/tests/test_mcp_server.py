@@ -57,7 +57,7 @@ def _reset_catalog_cache() -> None:
 
 
 class BuildArgvTests(unittest.TestCase):
-    def test_dynamic_module_load_finds_sibling_schema_module(self):
+    def test_dynamic_module_load_finds_the_capability_registry(self):
         """Contract tooling loads mcp_server.py without adding runtime to sys.path."""
         code = (
             "import importlib.util\n"
@@ -65,7 +65,7 @@ class BuildArgvTests(unittest.TestCase):
             "spec = importlib.util.spec_from_file_location('dynamic_mcp', path)\n"
             "module = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(module)\n"
-            "assert module.mcp_tool_schemas.ALL_TOOLS\n"
+            "assert module._all_tools()\n"
         )
         completed = subprocess.run(
             [sys.executable, "-c", code],

@@ -80,6 +80,8 @@ def test_plugin_payload_matches_skill_source():
         ("scripts/mcp_launcher.py", RUNTIME_DIR / "mcp_launcher.py"),
         ("scripts/agent_mcp_config.py", RUNTIME_DIR / "agent_mcp_config.py"),
         ("scripts/gms-agent", RUNTIME_DIR / "gms-agent"),
+        ("scripts/cli/command-registry.json", RUNTIME_DIR / "cli" / "command-registry.json"),
+        ("scripts/cli/mcp-tool-schemas.json", RUNTIME_DIR / "cli" / "mcp-tool-schemas.json"),
         ("skills/gms-remote-test/SKILL.md", SKILL_DIR / "SKILL.md"),
     ]
     for plugin_rel, source_file in pairs:

@@ -1,4 +1,4 @@
-"""Command identity and static discovery shared by the CLI and the MCP adapter.
+"""Command identity, capability registry and static discovery.
 
 The generated CLI (``gms-remote-test.sh`` and its ``cli/*.sh`` modules) keeps
 the command registry under ``cli/command-registry.json``. This module is the
@@ -6,6 +6,16 @@ single owner of command *identity*: which spellings name the same command and
 how ``--group`` / ``--query`` selection matches the registry. The CLI loads it
 as a script, the MCP adapter imports it, and the contract audit exercises it,
 so both discovery surfaces answer the same question the same way.
+
+It is also the only parser of the capability registry. A command record binds
+its typed MCP tools by name (``mcp_tools``) and disclosure groups
+(``mcp_toolsets``); the adjacent ``mcp-tool-schemas.json`` shard carries every
+tool's ``name`` / ``description`` / ``inputSchema`` / ``handler`` in listing
+order. Protocol-native tools (``native: true``) have no CLI command and carry
+their groups in the shard. Loading fails closed unless the shard's ordinary
+names equal the command bindings, so neither side can advertise a tool the
+other does not know. ``handler`` is an adapter identifier; only the MCP
+adapter resolves it, through its explicit table of callable implementations.
 """
 
 from __future__ import annotations
@@ -20,19 +30,91 @@ COMMAND_PREFIX = "gms-rt-"
 _SAFE_NAME_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 
 
-def load_adapter_metadata(path: Path) -> tuple[dict, dict]:
-    """Load transport bindings and tool groups from the command registry.
+TOOL_SCHEMA_SHARD = "mcp-tool-schemas.json"
+_TOOL_NAME = re.compile(r"gms_rt_[a-z0-9_]+")
+_ADAPTER_ID = re.compile(r"[a-z][a-z0-9_]*")
+TOOL_RECORD_KEYS = ("name", "description", "inputSchema", "handler")
+NATIVE_RECORD_KEYS = (*TOOL_RECORD_KEYS, "native", "toolsets")
+ALLOWED_TOOLSETS = frozenset({"core", "admin", "test", "evidence", "device_evidence"})
+
+
+class ToolRegistry:
+    """Validated capability metadata for one installed package.
+
+    ``tools`` lists every typed MCP tool in the shard's listing order; each
+    record carries ``name`` / ``description`` / ``inputSchema`` / ``handler``.
+    Protocol-native records (``native: true``) add their disclosure groups in
+    ``toolsets`` because no CLI command record can carry them. ``toolsets``
+    maps every tool name to its groups and ``routes`` maps a read-only CLI
+    command to its ``(method, endpoint)`` transport binding.
+    """
+
+    def __init__(self, tools: list, toolsets: dict, routes: dict):
+        self.tools = tools
+        self.toolsets = toolsets
+        self.routes = routes
+
+
+def _tool_records(shard_path: Path) -> list:
+    """Read the typed-tool shard, rejecting duplicates and malformed records."""
+    try:
+        shard = json.loads(shard_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"MCP tool schema shard unreadable: {error}") from error
+    if not isinstance(shard, list) or not shard:
+        raise ValueError("MCP tool schema shard must be a non-empty list")
+    tools = []
+    seen = set()
+    for record in shard:
+        if not isinstance(record, dict):
+            raise ValueError("MCP tool schema shard entries must be objects")
+        name = record.get("name")
+        native = record.get("native", False)
+        if not isinstance(name, str) or not _TOOL_NAME.fullmatch(name) or name in seen:
+            raise ValueError(f"Invalid or duplicate MCP tool declaration: {name!r}")
+        seen.add(name)
+        expected = NATIVE_RECORD_KEYS if native is True else TOOL_RECORD_KEYS
+        if set(record) != set(expected):
+            raise ValueError(f"{name}: a tool record must carry exactly {sorted(expected)}")
+        if not isinstance(record["description"], str) or not record["description"].strip():
+            raise ValueError(f"{name} needs a text description")
+        handler = record["handler"]
+        if not isinstance(handler, str) or not _ADAPTER_ID.fullmatch(handler):
+            raise ValueError(f"{name} handler must be one registered adapter identifier")
+        schema = record["inputSchema"]
+        if (
+            not isinstance(schema, dict)
+            or schema.get("type") != "object"
+            or not isinstance(schema.get("properties"), dict)
+            or not isinstance(schema.get("required", []), list)
+        ):
+            raise ValueError(f"{name} needs an object inputSchema")
+        if native is True:
+            groups = record["toolsets"]
+            if (
+                not isinstance(groups, list) or not groups
+                or not all(isinstance(group, str) and group.strip() for group in groups)
+                or len(set(groups)) != len(groups)
+            ):
+                raise ValueError(f"{name} needs non-empty native toolsets")
+        tools.append(dict(record))
+    return tools
+
+
+def load_tool_registry(path: Path) -> ToolRegistry:
+    """Load and validate the capability registry next to ``path``.
 
     Tool groups affect disclosure, not authorization. Invalid metadata must
-    not enable a direct HTTP route or introduce an unregistered tool.
+    not enable a direct HTTP route, introduce an unregistered tool or leave a
+    bound command without a typed declaration.
     """
     entries = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(entries, list):
         raise ValueError("Command registry must be a list")
     routes: dict = {}
-    groups: dict = {}
+    toolsets: dict = {}
     names: set = set()
-    allowed_groups = {"core", "admin", "test", "evidence", "device_evidence"}
+    bound: list = []
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("Invalid command registry entry")
@@ -41,23 +123,24 @@ def load_adapter_metadata(path: Path) -> tuple[dict, dict]:
             raise ValueError("Invalid or duplicate command registry name")
         names.add(name)
         tools = entry.get("mcp_tools", [])
-        toolsets = entry.get("mcp_toolsets", {})
+        groups = entry.get("mcp_toolsets", {})
         if (
             not isinstance(tools, list)
-            or not all(isinstance(tool, str) and re.fullmatch(r"gms_rt_[a-z0-9_]+", tool) for tool in tools)
+            or not all(isinstance(tool, str) and _TOOL_NAME.fullmatch(tool) for tool in tools)
             or len(set(tools)) != len(tools)
-            or not isinstance(toolsets, dict)
-            or set(toolsets) != set(tools)
+            or not isinstance(groups, dict)
+            or set(groups) != set(tools)
         ):
             raise ValueError("MCP tool groups do not match command bindings: " + name)
-        for tool, values in toolsets.items():
+        for tool, values in groups.items():
             if (
-                tool in groups or not isinstance(values, list) or not values
-                or not all(isinstance(value, str) and value in allowed_groups for value in values)
+                tool in toolsets or not isinstance(values, list) or not values
+                or not all(isinstance(value, str) and value in ALLOWED_TOOLSETS for value in values)
                 or len(set(values)) != len(values)
             ):
                 raise ValueError("Invalid or duplicate MCP tool group: " + tool)
-            groups[tool] = set(values)
+            toolsets[tool] = set(values)
+        bound.extend(tools)
         route = entry.get("sdk_route")
         if route is not None:
             if (
@@ -75,7 +158,20 @@ def load_adapter_metadata(path: Path) -> tuple[dict, dict]:
             ):
                 raise ValueError("Invalid or unsafe SDK route: " + name)
             routes[name] = (route["method"], route["endpoint"])
-    return routes, groups
+
+    tools = _tool_records(path.with_name(TOOL_SCHEMA_SHARD))
+    declared = [tool["name"] for tool in tools if tool.get("native") is not True]
+    # Strict equality: every declared tool is bound to exactly one command
+    # (duplicate bindings are rejected above) and every bound tool is declared.
+    if set(declared) != set(bound):
+        raise ValueError(
+            "MCP tool declarations do not match command bindings: "
+            + ", ".join(sorted(set(declared) ^ set(bound)))
+        )
+    for tool in tools:
+        if tool.get("native") is True:
+            toolsets[tool["name"]] = set(tool["toolsets"])
+    return ToolRegistry(tools, toolsets, routes)
 
 
 def cli_command_names(cli: Path) -> set[str]:

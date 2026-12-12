@@ -195,8 +195,11 @@ def main() -> int:
     tool_names = {tool["name"] for tool in module.tools()}
     handler_names = set(module._TOOL_HANDLERS)
     schema_names = {tool["name"] for tool in module._all_tools()}
-    # The generic dispatcher and detached operation polling are MCP-native.
-    native_tools = {"gms_rt_run", "gms_rt_burn_status"}
+    # Protocol-native tools are declared in the registry shard and bound to
+    # no CLI command (the generic runner, the detached-operation poll).
+    native_tools = {
+        tool["name"] for tool in module._TOOL_REGISTRY.tools if tool.get("native") is True
+    }
     bindings = Counter(
         name for item in catalog_commands.values() for name in item.get("mcp_tools", ())
     )
@@ -222,7 +225,9 @@ def main() -> int:
         discovery_drift |= (cli_names ^ mcp_names) | (cli_names ^ registry_names)
     catalog_schema_leaks = {
         name for name, item in catalog_commands.items()
-        if {"inputSchema", "input_schema"}.intersection(item if isinstance(item, dict) else ())
+        if {"inputSchema", "input_schema", "handler", "native"}.intersection(
+            item if isinstance(item, dict) else ()
+        )
     }
     # Command identity is owned by cli_inventory: the describe alias and the
     # MCP describe answer must be the same descriptor for the same spelling.

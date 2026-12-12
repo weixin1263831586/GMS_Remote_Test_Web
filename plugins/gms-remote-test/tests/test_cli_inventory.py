@@ -27,16 +27,24 @@ def _registry() -> list:
 
 
 class TestCliInventory(unittest.TestCase):
-    def test_adapter_metadata_comes_from_registered_commands(self):
-        routes, groups = cli_inventory.load_adapter_metadata(REGISTRY)
+    def test_capability_metadata_comes_from_registered_commands(self):
+        registry = cli_inventory.load_tool_registry(REGISTRY)
+        routes, groups = registry.routes, registry.toolsets
+        self.assertEqual([tool["name"] for tool in registry.tools][:4], [
+            "gms_rt_context", "gms_rt_run", "gms_rt_commands", "gms_rt_describe",
+        ])
         self.assertEqual(routes["gms-rt-jobs-status"], ("GET", "/cluster/jobs/{job_id}"))
         self.assertEqual(groups["gms_rt_shell"], {"device_evidence"})
         self.assertEqual(groups["gms_rt_shell_exec"], {"admin"})
         self.assertEqual(groups["gms_rt_apk_deployment_status"], {"core", "admin"})
 
-    def test_adapter_metadata_rejects_unsafe_route_and_missing_group(self):
+    def test_capability_metadata_rejects_unsafe_route_and_missing_group(self):
         with tempfile.TemporaryDirectory() as directory:
-            registry = Path(directory) / "registry.json"
+            registry = Path(directory) / "command-registry.json"
+            registry.with_name(cli_inventory.TOOL_SCHEMA_SHARD).write_text(json.dumps([
+                {"name": "gms_rt_test_start", "description": "Start tests",
+                 "inputSchema": {"type": "object", "properties": {}}, "handler": "test_start_tool"},
+            ]), encoding="utf-8")
             entry = {
                 "name": "gms-rt-test-start",
                 "mode": "mutating",
@@ -47,12 +55,12 @@ class TestCliInventory(unittest.TestCase):
             }
             registry.write_text(json.dumps([entry]), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "unsafe SDK route"):
-                cli_inventory.load_adapter_metadata(registry)
+                cli_inventory.load_tool_registry(registry)
             entry.pop("sdk_route")
             entry["mcp_toolsets"] = {}
             registry.write_text(json.dumps([entry]), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "tool groups"):
-                cli_inventory.load_adapter_metadata(registry)
+                cli_inventory.load_tool_registry(registry)
 
 
     def load_with_legacy_set(self):

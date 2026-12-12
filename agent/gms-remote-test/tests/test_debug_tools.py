@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -18,27 +19,30 @@ spec.loader.exec_module(module)
 
 def test_session_request_uses_exact_target_and_no_copied_credential():
     run = Mock(return_value=("{}", False))
-    module.handlers(run)["gms_rt_debug_session_request"]({
+    module.debug_session_request_tool(run, {
         "worker_id": "worker", "device": "SERIAL", "package": "com.example.app", "apk_file": "/tmp/a.apk",
         "duration_minutes": 45, "operations": ["install", "launch", "tap"],
     })
     run.assert_called_once_with("gms-rt-debug-session-request", [
         "worker", "SERIAL", "com.example.app", "/tmp/a.apk", "--minutes", "45", "--operations", "install,launch,tap",
     ], timeout=300)
-    for schema in module.SCHEMAS:
+    shard = json.loads((RUNTIME / "cli" / "mcp-tool-schemas.json").read_text(encoding="utf-8"))
+    for schema in (record for record in shard if record["name"].startswith("gms_rt_debug_")):
+        assert schema["handler"] == "debug_" + schema["name"][len("gms_rt_debug_"):] + "_tool"
+        assert schema.get("native") is not True
         assert "approval_token" not in schema["inputSchema"]["properties"]
         assert "command" not in schema["inputSchema"]["properties"]
 
 
 def test_action_preserves_zero_coordinates_and_text_as_argv():
     run = Mock(return_value=("{}", False))
-    module.handlers(run)["gms_rt_debug_action"]({"session_id": "a" * 32, "action": "tap", "x": 0, "y": 20})
+    module.debug_action_tool(run, {"session_id": "a" * 32, "action": "tap", "x": 0, "y": 20})
     run.assert_called_once_with("gms-rt-debug-action", ["a" * 32, "tap", "--x", "0", "--y", "20"], timeout=90)
 
 
 def test_installed_session_needs_no_host_apk():
     run = Mock(return_value=("{}", False))
-    module.handlers(run)["gms_rt_debug_session_request"]({
+    module.debug_session_request_tool(run, {
         "worker_id": "worker", "device": "SERIAL", "package": "com.android.vending", "installed": True,
         "operations": ["launch", "tap", "text"],
     })
@@ -53,7 +57,7 @@ def test_installed_session_needs_no_host_apk():
 ])
 def test_invalid_identity_source_is_actionable_and_never_runs(values):
     run = Mock()
-    message, failed = module.handlers(run)["gms_rt_debug_session_request"]({
+    message, failed = module.debug_session_request_tool(run, {
         "worker_id": "worker", "device": "SERIAL", "package": "com.android.vending", **values,
     })
     assert failed and message
@@ -98,7 +102,7 @@ def test_repeated_install_passes_session_reference():
     deployment = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(deployment)
     run = Mock(return_value=("{}", False))
-    deployment.handlers(run)["gms_rt_apk_deploy"]({"worker_id": "worker", "device": "SERIAL", "apk_file": "/tmp/a.apk",
+    deployment.apk_deploy_tool(run, {"worker_id": "worker", "device": "SERIAL", "apk_file": "/tmp/a.apk",
                                                 "debug_session_id": "a" * 32})
     run.assert_called_once_with("gms-rt-apk-deploy", ["worker", "SERIAL", "/tmp/a.apk", "--debug-session", "a" * 32], timeout=300)
 
@@ -108,7 +112,7 @@ def test_repeated_install_passes_session_reference():
 ])
 def test_incomplete_actions_never_run(arguments):
     run = Mock()
-    assert module.handlers(run)["gms_rt_debug_action"](arguments)[1]
+    assert module.debug_action_tool(run, arguments)[1]
     run.assert_not_called()
 
 

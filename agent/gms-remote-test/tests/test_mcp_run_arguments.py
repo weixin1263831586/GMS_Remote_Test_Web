@@ -28,7 +28,7 @@ def runner(monkeypatch):
 
 
 def test_generic_runner_schema_declares_string_array():
-    tool = next(t for t in server.mcp_tool_schemas.ALL_TOOLS if t["name"] == "gms_rt_run")
+    tool = next(t for t in server._all_tools() if t["name"] == "gms_rt_run")
     schema = tool["inputSchema"]["properties"]["args"]
     assert schema["type"] == "array"
     assert schema["items"] == {"type": "string"}
@@ -36,10 +36,10 @@ def test_generic_runner_schema_declares_string_array():
 
 
 def test_mcp_tool_arguments_all_declare_a_type_for_clients():
-    for tool in server.mcp_tool_schemas.ALL_TOOLS:
+    for tool in server._all_tools():
         for name, schema in tool["inputSchema"].get("properties", {}).items():
             assert any(key in schema for key in ("type", "anyOf", "oneOf", "$ref")), (tool["name"], name)
-    logcat = next(t for t in server.mcp_tool_schemas.ALL_TOOLS if t["name"] == "gms_rt_logcat")
+    logcat = next(t for t in server._all_tools() if t["name"] == "gms_rt_logcat")
     assert logcat["inputSchema"]["properties"]["args"]["anyOf"] == [
         {"type": "array", "items": {"type": "string"}}, {"type": "string"},
     ]

@@ -13,7 +13,7 @@ on:
       - 'web/shell/pages/notes.html'
       - 'web/static/js/shell/shell-personal-knowledge.js'
       - 'agent/gms-remote-test/runtime/cli/redmine.sh'
-      - 'agent/gms-remote-test/runtime/mcp_tool_schemas.py'
+      - 'agent/gms-remote-test/runtime/cli/mcp-tool-schemas.json'
       - 'tools/scripts/testing/audit_external_policy_live.py'
       - 'features/redmine/reference_recall.py'
       - '.github/workflows/audit-external-policy-live.yml'
