@@ -81,10 +81,12 @@
       "tickWorker",
       "toggleKillSwitch",
       "togglePasswordVisibility",
-      "toggleTestPlan"
+      "toggleTestPlan",
+      "useDefaultWorkflowWifi"
     ],
     "ids": [
       "artifact-mode-hint",
+      "ats-build-command-suggestions",
       "ats-new-plan",
       "ats-plan-menu",
       "ats-trace-backdrop",
