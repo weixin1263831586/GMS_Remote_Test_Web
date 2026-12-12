@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from enum import Enum
 
 
@@ -116,22 +117,34 @@ DEVICE_VERSION_KEYS = {
 }
 
 
-def device_version_from_getprop(text: str) -> dict[str, str]:
-    """Extract only version fields, excluding other private properties."""
-    result = {}
-    conflicts = set()
-    for line in text.splitlines():
-        match = re.fullmatch(r"\[([^\]]+)\]: \[([^\]]*)\]", line.strip())
-        if not match or match.group(1) not in DEVICE_VERSION_KEYS:
+DEVICE_VERSION_VALUE_MAX_LENGTH = 512
+
+
+def device_version_from_properties(properties: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Normalize version properties without resolving conflicts by row order."""
+    result: dict[str, str] = {}
+    conflicts: set[str] = set()
+    for name, raw_value in properties:
+        key = DEVICE_VERSION_KEYS.get(name.strip())
+        if key is None:
             continue
-        key = DEVICE_VERSION_KEYS[match.group(1)]
-        value = match.group(2).strip()
-        if not value or len(value) > 512:
+        value = raw_value.strip()
+        if not value or len(value) > DEVICE_VERSION_VALUE_MAX_LENGTH:
             continue
         if key in result and result[key] != value:
             conflicts.add(key)
         result[key] = value
     return {key: value for key, value in result.items() if key not in conflicts}
+
+
+def device_version_from_getprop(text: str) -> dict[str, str]:
+    """Extract only version fields, excluding other private properties."""
+    pairs = (
+        (match.group(1), match.group(2))
+        for line in text.splitlines()
+        if (match := re.fullmatch(r"\[([^\]]+)\]: \[([^\]]*)\]", line.strip()))
+    )
+    return device_version_from_properties(pairs)
 
 
 def report_version_context(
