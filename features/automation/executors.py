@@ -732,6 +732,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             path = _validated_controller_artifact(str(firmware_path))
         except ValueError as exc:
             return {"success": False, "error": str(exc)}
+        dispatch_started = False
         try:
             from requests_toolbelt.multipart.encoder import MultipartEncoder
 
@@ -748,6 +749,9 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                     **({"aoa_firmware_sha256": declaration["sha256"]} if declaration else {}),
                     "firmware_file": (path.name, source, "application/octet-stream"),
                 })
+                # Once dispatch starts, a lost HTTP response does not prove that
+                # the Worker did not begin flashing. Preserve the reservation.
+                dispatch_started = True
                 response = self.session.post(
                     self._url("/api/cluster/firmware/stage"),
                     data=encoder,
@@ -763,7 +767,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if "RemoteDisconnected" in str(exc) or "Connection aborted" in str(exc):
                 hint = ("；端点未返回任何响应即断开连接，请核对 controller_url/"
                         "GMS_AUTOMATION_BASE_URL 的协议是否与服务的 TLS 监听一致")
-            return {"success": False, "error": f"failed to stage firmware for Worker: {exc}{hint}"}
+            return {"success": False, "reconcile_required": dispatch_started,
+                    "error": f"failed to stage firmware for Worker: {exc}{hint}"}
         finally:
             if cleanup_path:
                 try:
@@ -775,9 +780,11 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         )
         stage_id = str(result.get("response", {}).get("stage_id") or result.get("stage_id") or "")
         if not result.get("success") or not command_id:
-            return result if not result.get("success") else {
-                "success": False, "error": "firmware stage did not return a command id"
-            }
+            # Without a durable receipt we cannot establish that the remote
+            # side effect never started. Do not release or replay it.
+            return {**result, "success": False, "reconcile_required": True,
+                    "command_id": command_id, "stage_id": stage_id,
+                    "error": result.get("error") or "firmware stage did not return a command id"}
         return {"success": True, "running": True, "command_id": command_id,
                 "stage_id": stage_id, "deduplicated": bool(
                     result.get("response", {}).get("deduplicated")
