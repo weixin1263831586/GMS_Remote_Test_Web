@@ -7,7 +7,7 @@
 - `GET /api/tools/vpn-proxy/status`：本机 systemd 的 `is-active` 检查 + 已部署 `/etc/rk-vpn-proxy/config.json` + **仅回环** `127.0.0.1:<stats_port>/api/stats` 客户端统计。统计接口来自上游 `client-stats.sh web` 对应的 `scripts/client_stats.py --serve`，安装服务通常为 `rk-vpn-proxy-stats.service`。
 - 客户端的“当前接入”来自代理端口 TCP ESTABLISHED 连接；“最近活跃”来自 Squid 日志最近 300 秒请求。两者不同；如果 `ss` 或日志不可读，UI 显示数据源不可用，**不能把失败当成无客户端**。
 - `POST /api/tools/vpn-proxy/control`：需要管理员二次验证，只能 `start` / `stop`。不接受任意命令、服务名、Host/URL。启动先运行防火墙服务再运行代理；停止仅停止代理，**不停止 kill-switch**。
-- 安装命令从已部署配置的 `advertise_host`、`installer_port`、`installer_enabled` 生成。前端只复制命令，不会直接在其他客户端执行。执行前必须把目标客户端 IP 纳入 `allowed_clients` 并重部署；内网 HTTP 脚本执行仅适用于可信网络。
+- 安装命令从已部署配置的 `advertise_host`、`installer_port`、`installer_enabled` 生成。前端只复制命令，不会直接在其他客户端执行。执行前必须把目标客户端 IP 纳入 `allowed_clients`；客户端代码及初始公钥必须从可信渠道取得，不执行 HTTP 下载的脚本。
 
 ## 主机部署前提
 
@@ -44,8 +44,8 @@ vpn-proxy config.json 是配置源；通过已有控制套接字 routing-set 发
 
 签名策略可用时，GMS 从已有 routing-get 特权控制响应读取字符串形式的单调版本与同一响应中的配置摘要，展示只读 /policy.json 下载地址。旧服务不返回版本时保持兼容；GMS 不生成签名、不托管私钥、不验证客户端已应用。公钥须通过独立可信渠道分发。
 
-已接入签名策略的新版 vpn-proxy 公共客户端运行时支持本地周期同步、目录互斥、离线恢复和版本快照启动。GMS 仅展示发布版本，不推断每台客户端已自动同步；客户端本地 last_start_observation 是历史启动监听观测，不是远端可信生效证据。现有 Ubuntu/Windows 安装命令仍是传统远程代理兼容入口，面板明确标识，不将其误称为智能分流安装。
+已接入签名策略的新版 vpn-proxy 公共客户端运行时支持本地周期同步、目录互斥、离线恢复和版本快照启动。GMS 仅展示发布版本，不推断每台客户端已自动同步；客户端本地 last_start_observation 是历史启动监听观测，不是远端可信生效证据。Ubuntu/Windows 均只提供签名公共客户端安装入口。
 
 域名后缀增删通过原有 routing-control 提权 API 及 Controller 固定域名操作完成，每次只变更一条规则；旧控制器未宣告能力时禁用编辑。发布历史展示 Controller 返回的最近版本元数据，不替代签名归档或客户端生效证明。
 
-GMS 在已配置分流且签名发布版本确认时默认提供本地可信运行时安装命令（从已验证 checkout 根目录执行，需独立取得 trusted-public.pem）。配置分流但未确认签名版本时拒绝生成安装命令；未配置分流的旧部署保留历史兼容。GMS 只从 routing-get 读取已批准身份及当前版本签名监听观测数量，不能将客户端自报等同于实际规则验证。
+GMS 在已配置分流且签名发布版本确认时默认提供本地可信运行时安装命令（从已验证 checkout 根目录执行，需独立取得 trusted-public.pem）。配置未迁移或未确认签名版本时均拒绝生成安装命令；旧 HTTP 下载执行入口已删除。GMS 只从 routing-get 读取已批准身份及当前版本签名监听观测数量，不能将客户端自报等同于实际规则验证。

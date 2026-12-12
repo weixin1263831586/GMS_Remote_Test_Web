@@ -175,35 +175,18 @@ def _host(config: dict) -> str:
 
 
 def _install_scripts(config: dict, routing: dict | None = None) -> dict:
+    """Only generate commands for a signed managed deployment; never execute downloaded scripts."""
     host = _host(config)
-    if not host or not config.get("installer_enabled"):
-        return {"linux": "", "windows": ""}
-    port = _port(config.get("installer_port"), 8089)
-    prefix = f"http://{host}:{port}"
-    if isinstance(config.get("routing_policy"), dict):
-        # Never download executable code or bootstrap a trust key from this HTTP service.
-        if not routing or not routing.get("policy_version"):
-            return {"linux": "", "windows": ""}
-        endpoint = f"{prefix}/policy.json"
-        return {
-            "linux": f'python3 client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
-            "windows": f'python.exe client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
-        }
-    # Both values are complete, executable single-line commands.
-    # Download before executing; clean up and propagate failure.
-    linux = (
-        '_rk_file=$(mktemp) && { '
-        f'if curl --noproxy "*" -fsSL "{prefix}/install.sh" -o "$_rk_file"; then '
-        'source "$_rk_file"; _rk_rc=$?; '
-        'else echo "Installer download failed" >&2; _rk_rc=1; fi; '
-        'rm -f -- "$_rk_file"; test "$_rk_rc" -eq 0; }'
-    )
-    windows = (
-        f'$proxyScript = curl.exe --noproxy "*" -fsSL "{prefix}/install.ps1"; '
-        'if ($LASTEXITCODE -ne 0) { throw "Installer download failed" }; '
-        '& ([scriptblock]::Create(($proxyScript -join "`n"))) -SystemProxy'
-    )
-    return {"linux": linux, "windows": windows}
+    if (not host or not config.get('installer_enabled')
+            or not isinstance(config.get('routing_policy'), dict)
+            or not routing or not routing.get('policy_version')):
+        return {'linux': '', 'windows': ''}
+    port = _port(config.get('installer_port'), 8089)
+    endpoint = f'http://{host}:{port}/policy.json'
+    return {
+        'linux': f'python3 client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
+        'windows': f'python.exe client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
+    }
 
 
 _PROXY_ACTIONS = frozenset(("start", "stop", "enable", "disable", "allow-add", "allow-remove",

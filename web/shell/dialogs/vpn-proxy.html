@@ -128,7 +128,7 @@
                         <input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="签名策略未发布或未确认" />
                     </div>
                 </div>
-                <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">签名客户端需从可信渠道取得运行时和公钥，首次注册后由公共运行时自动同步策略，应用代理指向 127.0.0.1:17890。发布不代表客户端实际生效；旧版摘要模式仍需手动校验。</p>
+                <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">签名客户端需从可信渠道取得运行时和公钥，首次注册后由公共运行时自动同步策略，应用代理指向 127.0.0.1:17890。发布不代表客户端实际生效；新版客户端必须校验签名。</p>
             </section>
             <section class="vpn-proxy-panel-section vpn-proxy-install-section" aria-label="新客户端接入">
                 <div class="vpn-proxy-panel-heading"><strong>新客户端部署</strong><span class="vpn-proxy-hint">复制完整安装命令到目标设备运行</span></div>
@@ -144,7 +144,7 @@
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyWindows" data-busy-size="short">复制</button>
                     </div>
                 </div>
-                <p class="vpn-proxy-hint">已发布可信签名策略时，安装命令默认使用公共客户端运行时；请先从可信渠道准备完整客户端代码及 trusted-public.pem，在其目录运行。签名未确认时不提供新版安装命令。未启用分流的旧部署仍提供兼容入口。</p>
+                <p class="vpn-proxy-hint">仅在可信签名策略已发布时提供公共客户端安装命令。先通过可信渠道准备完整客户端代码及 trusted-public.pem，在其目录运行。旧部署请先升级并发布签名策略；不再生成远程脚本执行命令。</p>
             </section>
         </div>
         <div class="modal-buttons tech-dialog-actions">

@@ -20,23 +20,22 @@ def test_only_predeclared_control_actions_are_accepted():
         mod.ProxyControlRequest(action="start; reboot")
 
 
-def test_installer_commands_from_deployed_config_and_no_injection():
-    cfg = {"advertise_host": "proxy.internal", "installer_port": 8089,
-           "installer_enabled": True}
-    result = mod._install_scripts(cfg)
-    assert "http://proxy.internal:8089/install.sh" in result["linux"]
-    assert "http://proxy.internal:8089/install.ps1" in result["windows"]
-    assert "\\n" not in result["linux"]
-    assert "\\n" not in result["windows"]
-    assert 'source "$_rk_file"' in result["linux"]
-    assert 'rm -f -- "$_rk_file"' in result["linux"]
-    assert 'Installer download failed' in result["windows"]
-    assert mod._install_scripts({**cfg, "advertise_host": "evil; reboot"}) == {
-        "linux": "", "windows": ""
-    }
-    assert mod._install_scripts({**cfg, "installer_enabled": False}) == {
-        "linux": "", "windows": ""
-    }
+def test_installer_commands_require_signed_deployment_and_trusted_local_runtime():
+    cfg = {'advertise_host': 'proxy.internal', 'installer_port': 8089,
+           'installer_enabled': True, 'routing_policy': {'mode': 'smart'}}
+    routing = {'policy_version': '7'}
+    result = mod._install_scripts(cfg, routing)
+    for command in result.values():
+        assert 'http://proxy.internal:8089/policy.json' in command
+        assert 'client/mihomo-client.py service-install' in command
+        assert '--public-key trusted-public.pem' in command
+        assert 'curl' not in command
+        assert '\n' not in command
+    empty = {'linux': '', 'windows': ''}
+    assert mod._install_scripts(cfg) == empty
+    assert mod._install_scripts({**cfg, 'routing_policy': None}, routing) == empty
+    assert mod._install_scripts({**cfg, 'advertise_host': 'evil; reboot'}, routing) == empty
+    assert mod._install_scripts({**cfg, 'installer_enabled': False}, routing) == empty
 
 
 def test_state_is_read_from_deployed_config_only():
