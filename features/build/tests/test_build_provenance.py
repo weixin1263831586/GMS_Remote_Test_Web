@@ -255,6 +255,18 @@ def test_parse_build_prop_keeps_only_version_fields():
     assert conflicting == {}
 
 
+
+def test_build_prop_and_device_getprop_share_version_fields():
+    from foundation.diagnosis_version import DEVICE_VERSION_KEYS, device_version_from_getprop
+
+    properties = {key: f"value-{index}" for index, key in enumerate(DEVICE_VERSION_KEYS)}
+    build_prop = "\n".join(f"{key}={value}" for key, value in properties.items())
+    getprop = "\n".join(f"[{key}]: [{value}]" for key, value in properties.items())
+    expected = {DEVICE_VERSION_KEYS[key]: value for key, value in properties.items()}
+    assert parse_build_prop_version(build_prop) == expected
+    assert device_version_from_getprop(getprop) == expected
+
+
 def test_device_snapshot_drops_private_fields():
     cleaned = device_version_from_snapshot({
         "build_fingerprint": "fp", "ro.serialno": "XYZ123", "android_release": "16",
