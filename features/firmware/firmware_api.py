@@ -413,6 +413,19 @@ async def burn_firmware(
     return await run_owned_task(_burn_firmware(request, form, agent_burn, approval_token))
 
 
+def _validated_erase_flash(form, devices: list[str], agent_burn: bool) -> bool:
+    """One erase contract for synchronous execution and asynchronous admission."""
+    erase_value = str(form.get("erase_flash", "false")).strip().lower()
+    if erase_value not in {"true", "false", "1", "0"}:
+        raise ApiError.malformed_request("Invalid erase_flash flag")
+    erase_flash = erase_value in {"true", "1"}
+    if erase_flash and agent_burn:
+        raise ApiError.forbidden("擦除 Flash 需要人工提权，现有 Agent 烧写审批不包含整机擦除")
+    if erase_flash and (len(devices) != 1 or any(usbip_source_host_for_device(d) for d in devices)):
+        raise ApiError.conflict("擦除 Flash 仅支持单台本地 USB 设备，不支持 USB/IP 源端烧写")
+    return erase_flash
+
+
 @router.post("/api/burn/firmware/async")
 async def burn_firmware_async(
     request: Request,
@@ -455,6 +468,8 @@ async def burn_firmware_async(
         message = record_internal_error(logger, "受理烧写固件", "Error in burn_firmware_async")
         return ApiError.internal(message).to_response()
 
+    if form.get("chunk_index") is not None or form.get("check_chunks") is not None:
+        return ApiError.malformed_request("异步烧写不接受分片上传或查询请求").to_response()
     if form.get("firmware_file") is not None:
         return ApiError.malformed_request(
             "异步烧写不接受 firmware_file 流式上传：请改用 firmware_path，"
@@ -479,11 +494,13 @@ async def burn_firmware_async(
         return ApiError.malformed_request("No devices selected").to_response()
     operation_id = uuid.uuid4().hex
     try:
+        erase_flash = _validated_erase_flash(form, devices, agent_burn)
         burn = task_contract.BurnTask(
             device_fencing_owner_id(request),
             actor_id=principal_actor_id(request),
             devices=devices,
             firmware=firmware_path,
+            erase_flash=erase_flash,
             operation_id=operation_id,
         )
         burn.start()
@@ -502,15 +519,18 @@ async def burn_firmware_async(
         except BaseException as error:
             burn.close(
                 burn.outcome_rows,
-                succeeded=False,
+                succeeded=burn.outcome_succeeded,
                 error=f"firmware burn aborted: {type(error).__name__}",
             )
             raise
-        burn.close(
-            burn.outcome_rows,
-            succeeded=burn.outcome_succeeded,
-            error=failure_detail(response),
-        )
+        else:
+            burn.close(
+                burn.outcome_rows,
+                succeeded=burn.outcome_succeeded,
+                error=failure_detail(response) or None,
+            )
+        finally:
+            await burn.stop_heartbeat()
 
     background = asyncio.create_task(run_accepted_burn())
     runtime.global_state.background_tasks.add(background)
@@ -628,14 +648,9 @@ async def _burn_firmware(
 
         if not devices:
             return ApiError.malformed_request("No devices selected").to_response()
-        erase_value = str(form.get("erase_flash", "false")).strip().lower()
-        if erase_value not in {"true", "false", "1", "0"}:
-            return ApiError.malformed_request("Invalid erase_flash flag").to_response()
-        erase_flash = erase_value in {"true", "1"}
-        if erase_flash and agent_burn:
-            return ApiError.forbidden("擦除 Flash 需要人工提权，现有 Agent 烧写审批不包含整机擦除").to_response()
-        if erase_flash and (len(devices) != 1 or any(usbip_source_host_for_device(d) for d in devices)):
-            return ApiError.conflict("擦除 Flash 仅支持单台本地 USB 设备，不支持 USB/IP 源端烧写").to_response()
+        erase_flash = _validated_erase_flash(form, devices, agent_burn)
+        if pending_burn is not None and pending_burn.erase_flash != erase_flash:
+            return ApiError.conflict("Accepted burn erase option changed").to_response()
         proxy_devices = _adb_proxy_devices(devices)
         if proxy_devices:
             return error_response(
@@ -1402,10 +1417,13 @@ async def _burn_firmware(
         # by its accepting endpoint, which also holds the failing response the
         # record must explain; here only its verdict is handed over.
         if burn is not None:
-            burn.note_outcome(results, succeeded=burn_succeeded)
-            await burn.stop_heartbeat()
+            # Physical flash success permits staged-file cleanup, but a
+            # requested recovery that failed is not a successful full workflow.
+            workflow_succeeded = burn_succeeded and all(row.get("success") for row in results)
+            burn.note_outcome(results, succeeded=workflow_succeeded)
             if pending_burn is None:
-                burn.close(results, succeeded=burn_succeeded)
+                await burn.stop_heartbeat()
+                burn.close(results, succeeded=workflow_succeeded)
         releasable_devices = [device for device in locked_devices if device not in retained_devices]
         if locked_devices and lock_owner_id:
             if releasable_devices:

@@ -965,15 +965,15 @@ class TaskRegistry:
         copy, and a registry failure degrades to ``None`` (fail closed) rather
         than to an implicit grant.
         """
-        with connect_readonly(self.path) as conn:
-            try:
+        try:
+            with connect_readonly(self.path) as conn:
                 row = conn.execute(
                     'SELECT owner_id, status, attempt, fence_token, projection_only '
                     'FROM tasks WHERE task_id=?',
                     (task_id,),
                 ).fetchone()
-            except sqlite3.Error:
-                return None
+        except (sqlite3.Error, OSError):
+            return None
         if row is None or not row['projection_only']:
             return None
         if row['owner_id'] != str(owner_id or '').strip():

@@ -905,7 +905,10 @@ class BuildService:
         artifacts = decorated.get("artifacts") or []
         if job["status"] == JOB_COMPLETED:
             artifacts = self._seal_artifacts(job_id, artifacts)
-        seal = self._seal_log(job_id, job)
+        # Do not silently replace a previously recorded final log digest on
+        # retry. A changed log is not new evidence of this same attempt.
+        previous_seal = decorated.get("log_seal") or {}
+        seal = None if previous_seal else self._seal_log(job_id, job)
         updates: dict[str, Any] = {}
         if artifacts != decorated.get("artifacts"):
             updates["artifact_json"] = json.dumps(

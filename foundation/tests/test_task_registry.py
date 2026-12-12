@@ -838,6 +838,12 @@ class DomainFenceTests(unittest.TestCase):
         missing = self.registry.domain_projection_state('no-such-task', owner_id='owner-a')
         self.assertIsNone(missing)
 
+    def test_projection_state_fails_closed_when_database_cannot_open(self):
+        from unittest.mock import patch
+
+        with patch("foundation.task_registry.connect_readonly", side_effect=OSError("unavailable")):
+            self.assertIsNone(self.registry.domain_projection_state("task", owner_id="owner-a"))
+
     def test_projection_state_is_none_for_an_executor_owned_row(self):
         record, _created = self.registry.register(
             'domain_fence_probe', owner_id='owner-a', actor_id='actor-a', key='live-state',

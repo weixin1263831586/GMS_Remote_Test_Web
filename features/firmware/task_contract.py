@@ -285,6 +285,7 @@ def burn_status(*, operation_id: str, owner_id: str) -> dict[str, Any] | None:
         "terminal": record.terminal,
         "devices": list(record.payload.get("devices") or []),
         "firmware": str(record.payload.get("firmware") or ""),
+        "erase_flash": bool(record.payload.get("erase_flash", False)),
         "error": record.error,
         "result": record.result,
         "created_at": record.created_at,

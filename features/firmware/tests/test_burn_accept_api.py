@@ -164,6 +164,20 @@ class AcceptedBurnTests(unittest.TestCase):
         self.assertIn("not found", record["error"].lower())
         self.assertEqual(["D1"], record["devices"])
 
+    def test_accepted_erase_option_is_recorded_and_invalid_options_are_rejected(self):
+        for options in ({"erase_flash": "invalid"}, {"erase_flash": "true", "devices": "D1,D2"},
+                        {"chunk_index": "0"}, {"check_chunks": "1"}):
+            response = self._accept(**options)
+            self.assertGreaterEqual(response.status_code, 400)
+            self.assertLess(response.status_code, 500)
+        with patch("features.firmware.firmware_api.usbip_source_host_for_device", return_value=None):
+            response = self._accept(erase_flash="true")
+            self.assertEqual(200, response.status_code, response.text)
+            operation = response.json()["data"]["operation_id"]
+            record = self._wait_terminal(operation)
+            self.assertIs(record["erase_flash"], True)
+            self.assertEqual(task_contract.FAILED, record["status"])
+
     def test_status_is_owner_scoped(self):
         operation_id = self._accept().json()["data"]["operation_id"]
         self.current_user = CurrentUser(

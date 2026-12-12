@@ -56,7 +56,7 @@ DirProbe = Callable[[str], bool]
 class WorkspaceManifest:
     """Immutable identity of one SDK workspace.
 
-    ``object`` is the pinned Git object that makes the workspace reproducible:
+    ``object`` is the pinned Git object that identifies a source revision:
     the manifest repository commit for a ``repo`` workspace, the tree of the
     checked-out commit for a single repository. ``manifest_blob`` is empty for a
     single repository, which has no separate manifest document.
@@ -78,8 +78,10 @@ class WorkspaceManifest:
             "manifest_commit": self.object,
             "manifest_path": self.manifest_path,
             "manifest_blob": self.manifest_blob,
-            "reproducible": True,
-            "coverage_complete": True,
+            # A Git object pin does not prove the actual checkout is clean,
+            # nor pin every project, local manifest and generated input.
+            "reproducible": False,
+            "coverage_complete": False,
         }
 
 

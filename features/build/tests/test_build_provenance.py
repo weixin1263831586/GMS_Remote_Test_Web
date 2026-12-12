@@ -223,6 +223,17 @@ def test_seal_job_evidence_is_idempotent_after_poll(tmp_path: Path):
     assert second["artifacts"][0]["sha256"] == first["artifacts"][0]["sha256"]
 
 
+def test_reseal_never_replaces_a_recorded_log_digest(tmp_path: Path):
+    service = _service(tmp_path, "mkdir -p out && echo img > out/update.img")
+    job = _run(service)
+    first = service.build_evidence(job["id"])["log_seal"]
+    assert first["sha256"]
+    with Path(job["remote_log_path"]).open("ab") as stream:
+        stream.write(b"late modification")
+    second = service.seal_job_evidence(job["id"])["log_seal"]
+    assert second == first
+
+
 def test_sealing_a_running_job_is_refused(tmp_path: Path):
     service = _service(tmp_path, "sleep 5")
     job = service.create_job({

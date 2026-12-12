@@ -87,7 +87,8 @@ def test_repo_workspace_pins_manifest_commit_and_blob(tmp_path: Path):
     assert pin["manifest_commit"] == _git(manifests, "rev-parse", "HEAD")
     assert pin["manifest_blob"] == _git(manifests, "rev-parse", "HEAD:default.xml")
     assert pin["manifest_path"] == "default.xml"
-    assert pin["reproducible"] is True
+    assert pin["reproducible"] is False
+    assert pin["coverage_complete"] is False
     # A pin is evidence, not a directory listing: no workspace path is leaked.
     assert str(workspace) not in str(pin)
     assert pin["manifest_id"].startswith("src1_")
