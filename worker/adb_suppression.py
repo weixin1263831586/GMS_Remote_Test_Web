@@ -36,6 +36,7 @@ app and the Controller's LocalWorkerBridge run side by side on the same host).
 
 from __future__ import annotations
 
+import logging
 import subprocess
 import threading
 from pathlib import Path
@@ -44,6 +45,8 @@ from foundation import adb_suppression as _shared_state
 from foundation.adb_suppression import FLAG_TTL_SECONDS  # noqa: F401  (re-export)
 from foundation.processes import run_checked_command
 
+
+logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
 _SESSIONS = 0
@@ -116,13 +119,12 @@ def begin_suppression(serial: str = "") -> AoaAdbSuppression:
 
     target = str(serial or "")
     with _LOCK:
+        # Publish before mutating local ownership. A failed atomic write
+        # leaves the previous sessions intact and cannot start unguarded AOA.
+        active = [*_SESSION_SERIALS, target] if target else list(_SESSION_SERIALS)
+        _shared_state.mark_suppressed(active)
         _SESSIONS += 1
-        if target:
-            _SESSION_SERIALS.append(target)
-        # Publish the new state before releasing the lock: an older begin/end
-        # must never overwrite it, and no session may return before the first
-        # session finishes suppressing the daemon.
-        _shared_state.mark_suppressed(tuple(_SESSION_SERIALS))
+        _SESSION_SERIALS[:] = active
         if _SESSIONS == 1:
             _kill_adb_server()
 
@@ -138,6 +140,10 @@ def begin_suppression(serial: str = "") -> AoaAdbSuppression:
                 # the lock so a newly opened session cannot lose its flag.
                 _shared_state.clear_suppressed()
             else:
-                _shared_state.mark_suppressed(tuple(_SESSION_SERIALS))
+                try:
+                    _shared_state.mark_suppressed(tuple(_SESSION_SERIALS))
+                except OSError:
+                    # The old complete flag still protects surviving sessions.
+                    logger.warning("Could not refresh ADB suppression flag", exc_info=True)
 
     return AoaAdbSuppression(target, _end_session)
