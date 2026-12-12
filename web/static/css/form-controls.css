@@ -136,7 +136,7 @@ button:where(
     .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
     .agent-access-form-actions button
 ):not(:where(
-    :has(> :not(svg.ui-icon, .test-action-icon, .reboot-icon)), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
     .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
@@ -144,7 +144,7 @@ button:where(
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
 )),
-button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(svg.ui-icon, .test-action-icon, .reboot-icon)))) {
+button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -162,15 +162,15 @@ button:where(
     .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
     .agent-access-form-actions button
 ):not(:where(
-    :has(> :not(svg.ui-icon, .test-action-icon, .reboot-icon)), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
     .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
-)):has(> :is(svg.ui-icon, .test-action-icon, .reboot-icon)) > :is(svg.ui-icon, .test-action-icon, .reboot-icon),
-button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(svg.ui-icon, .test-action-icon, .reboot-icon)))):has(> :is(svg.ui-icon, .test-action-icon, .reboot-icon)) > :is(svg.ui-icon, .test-action-icon, .reboot-icon) {
+)):has(> :is(.ui-icon, .test-action-icon, .reboot-icon)) > :is(.ui-icon, .test-action-icon, .reboot-icon),
+button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))):has(> :is(.ui-icon, .test-action-icon, .reboot-icon)) > :is(.ui-icon, .test-action-icon, .reboot-icon) {
     flex: none;
     margin-inline: 0;
     vertical-align: middle;

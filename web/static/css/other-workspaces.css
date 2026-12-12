@@ -572,13 +572,8 @@
 /* Color emoji retain the old test-console visual hierarchy while native SVG
    stays available for actions whose symbol is more semantically precise. */
 #page-test .test-action-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 1.25em;
   height: 1.25em;
-  line-height: 1;
-
 }
 #page-test button:disabled > .test-action-icon { opacity: .55; }
 /* Device reboot uses the danger color beside the other power actions. */

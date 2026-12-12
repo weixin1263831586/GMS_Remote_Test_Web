@@ -142,6 +142,7 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
     width: var(--host-placeholder-icon-size, 58px);
     height: var(--host-placeholder-icon-size, 58px);
 }
+.host-pane-placeholder-icon .ui-icon--emoji { font-size: var(--host-placeholder-glyph-size, 29px); }
 .host-pane-placeholder-icon .ui-icon {
     width: var(--host-placeholder-glyph-size, 29px);
     height: var(--host-placeholder-glyph-size, 29px);
@@ -172,6 +173,7 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
     height: 44px;
 }
 
+.host-workspace-surface .layout-quad .host-pane-placeholder-icon .ui-icon--emoji { font-size: 23px; }
 .host-workspace-surface .layout-quad .host-pane-placeholder-icon .ui-icon {
     width: 23px;
     height: 23px;

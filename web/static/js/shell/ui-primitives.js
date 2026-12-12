@@ -5,6 +5,7 @@ window.GmsUi = (() => {
     })[char]);
     const icon = name => {
         const key = /^[a-z-]+$/.test(name) ? name : 'info';
+        if (key === 'refresh') return '<span class="ui-icon ui-icon--emoji" aria-hidden="true">🔄</span>';
         return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#${key}"></use></svg>`;
     };
     // Stable, escaped colored emoji for test-workspace controls and their dynamic states.

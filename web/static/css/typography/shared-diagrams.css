@@ -1,6 +1,6 @@
 /* === Canonical typography ownership: shared components and controls === */
 /* web/static/css/ui-foundations.css */
-#page-test .test-action-icon { font-size: 1.1em; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+#page-test .test-action-icon { font-size: 1.1em; }
 #page-test .adb-button-frame .reboot-icon { font-size: var(--ui-type-size-card); }
 #page-test.page-ui-rework .middle-row .adb-button-frame .btn-xxs { font-size: var(--ui-type-size-small); }
 #page-test.page-ui-rework .adb-button-frame .test-action-icon { font-size: 1.08em; }

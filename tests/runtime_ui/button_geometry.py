@@ -35,6 +35,8 @@ class ButtonGeometryMixin:
                 </div>
                 <nav class="ui-pagination" id="pager-center"><button>上一页</button><button disabled>下一页</button></nav>
                 <button id="emoji-center" class="btn-xs"><span class="test-action-icon" aria-hidden="true">🔄</span> 刷新设备</button>
+                <button id="shared-emoji" class="btn-xs" data-busy-size="icon"><span class="ui-icon ui-icon--emoji" aria-hidden="true">🔄</span> 刷新设备</button>
+                <button id="emoji-only" class="ui-icon-button ui-icon-button--dense" aria-label="刷新"><span class="ui-icon ui-icon--emoji" aria-hidden="true">🔄</span></button>
                 <button id="svg-leading" class="btn-xs" data-busy-size="icon"><svg class="ui-icon" viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10"/></svg> 刷新设备</button>
                 <button id="svg-trailing" class="btn-xs" data-busy-size="icon">刷新设备 <svg class="ui-icon" viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10"/></svg></button>
                 <button id="icon-only" class="ui-icon-button ui-icon-button--dense" aria-label="刷新"><svg class="ui-icon" viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10"/></svg></button>
@@ -68,7 +70,7 @@ class ButtonGeometryMixin:
                     self.assertAlmostEqual(result["x"], 0, delta=1, msg=str(result))
                     self.assertAlmostEqual(result["y"], 0, delta=2, msg=str(result))
             for selector in ("#segmented-center button", "#pager-center button", "#emoji-center",
-                             "#svg-leading", "#svg-trailing", "#icon-only"):
+                             "#svg-leading", "#svg-trailing", "#icon-only", "#shared-emoji", "#emoji-only"):
                 for result in page.locator(selector).evaluate_all("""nodes => nodes.map(node => {
                     const range = document.createRange();
                     range.selectNodeContents(node);

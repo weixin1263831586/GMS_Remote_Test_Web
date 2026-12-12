@@ -323,12 +323,12 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                             [icon, '刷新中', 86], [long, '同步中', 96]]) {
                         const markup = button.innerHTML;
                         const before = button.getBoundingClientRect();
-                        const iconNode = button.querySelector('svg');
+                        const iconNode = button.querySelector('.ui-icon');
                         setActionButtonBusy(button, true, label);
                         const during = button.getBoundingClientRect();
                         const busy = button.disabled && button.getAttribute('aria-busy') === 'true';
-                        const matches = button.textContent.trim() === label;
-                        const preserved = button.querySelector('svg') === iconNode;
+                        const matches = button.textContent.trim() === (iconNode ? '🔄 ' : '') + label;
+                        const preserved = button.querySelector('.ui-icon') === iconNode && (!iconNode || iconNode.textContent === '🔄');
                         const fits = button.scrollWidth <= button.clientWidth + 1;
                         setActionButtonBusy(button, false);
                         const after = button.getBoundingClientRect();
@@ -348,7 +348,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     const overlapping = icon.disabled && icon.getAttribute('aria-busy') === 'true';
                     finishSecond();
                     await second;
-                    const settled = !icon.disabled && icon.textContent.trim() === '刷新';
+                    const settled = !icon.disabled && icon.textContent.trim() === '🔄 刷新';
                     try {
                         await withActionButtonBusy(plain, '查询中', async () => { throw new Error('failed'); });
                     } catch (_) {}
@@ -362,6 +362,46 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             self.assertTrue(result['overlapping'], result)
             self.assertTrue(result['settled'], result)
             self.assertTrue(result['failureRestored'], result)
+        finally:
+            page.close()
+
+    def test_refresh_emoji_in_static_and_dynamic_workspaces(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const selectors = [
+                    '#refresh-devices-btn',
+                    '#page-desktop .host-workspace-refresh-btn',
+                    '#page-terminal .host-workspace-refresh-btn',
+                    '[data-click="refreshCurrentDirectory"]',
+                ];
+                const staticIcons = selectors.map(selector => {
+                    const button = document.querySelector(selector);
+                    const icon = button?.querySelector('.ui-icon--emoji, .test-action-icon');
+                    return icon?.textContent === '🔄' && icon.getAttribute('aria-hidden') === 'true'
+                        && !button.querySelector('svg use[href$="#refresh"]');
+                });
+                const root = document.createElement('div');
+                root.className = 'host-workspace-surface';
+                root.innerHTML = hostWorkspaceEmptyView(0) + hostTerminalEmptyView(0)
+                    + hostTerminalEmptyView(0, 'adb');
+                document.body.append(root);
+                try {
+                    const busy = [...root.querySelectorAll('.host-pane-placeholder-busy .ui-icon--emoji')];
+                    return {staticIcons, busy: busy.map(icon => ({
+                        glyph: icon.textContent,
+                        animation: getComputedStyle(icon).animationName,
+                        font: getComputedStyle(icon).fontFamily,
+                    }))};
+                } finally { root.remove(); }
+            }""")
+            self.assertEqual(result['staticIcons'], [True] * 4)
+            self.assertEqual(len(result['busy']), 3)
+            for icon in result['busy']:
+                self.assertEqual(icon['glyph'], '🔄')
+                self.assertEqual(icon['animation'], 'host-pane-rotate')
+                self.assertIn('Emoji', icon['font'])
         finally:
             page.close()
 

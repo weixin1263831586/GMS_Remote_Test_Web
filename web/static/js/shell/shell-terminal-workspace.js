@@ -169,7 +169,7 @@
                 : '';
             return `<div class="host-workspace-empty host-pane-placeholder host-terminal-placeholder host-terminal-placeholder-${kind}${['connecting', 'adb'].includes(kind) ? ' host-pane-placeholder-busy' : ''}">
                 <div class="host-terminal-placeholder-content host-pane-placeholder-content">
-                    <span class="host-terminal-placeholder-icon host-pane-placeholder-icon" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#${view.icon}"></use></svg></span>
+                    <span class="host-terminal-placeholder-icon host-pane-placeholder-icon" aria-hidden="true">${GmsUi.icon(view.icon)}</span>
                     <strong class="host-terminal-placeholder-title host-pane-placeholder-title">${view.title}</strong>
                     <span class="host-terminal-placeholder-hint host-pane-placeholder-hint">${view.hint}</span>
                     ${action}
@@ -190,7 +190,7 @@
                         <span class="host-workspace-pane-status host-terminal-status host-pane-status" id="terminal-workspace-status-${i}" role="status" aria-live="polite" title="终端连接状态">准备中</span>
                         <div class="host-terminal-pane-actions host-pane-actions">
                             <button data-terminal-pane-host-mode class="btn-xs host-terminal-return-button" data-busy-size="icon" type="button" data-click="restoreHostTerminalWorkspacePane" data-a0="${i}" title="关闭当前 ADB Shell，返回这台主机的 SSH 终端" style="${p.mode==='adb'?'':'display:none'}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#back"></use></svg>主机终端</button>
-                            <button class="btn-xs host-workspace-refresh-btn host-terminal-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="refreshTerminalWorkspacePane" data-a0="${i}" title="重新连接终端" aria-label="重新连接终端 ${i+1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#refresh"></use></svg></button>
+                            <button class="btn-xs host-workspace-refresh-btn host-terminal-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="refreshTerminalWorkspacePane" data-a0="${i}" title="重新连接终端" aria-label="重新连接终端 ${i+1}">${GmsUi.icon('refresh')}</button>
                             <button class="btn-xs host-terminal-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" data-multi-host-control type="button" data-click="maximizeTerminalWorkspacePane" data-a0="${i}" title="${terminalWorkspace.maximized===i?'恢复多屏布局':'聚焦当前终端'}" aria-label="${terminalWorkspace.maximized===i?'恢复多屏布局':'聚焦终端 '+(i+1)}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#layout"></use></svg></button>
                         </div>
                     </div>

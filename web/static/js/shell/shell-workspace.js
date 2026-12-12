@@ -160,7 +160,7 @@
                     : '<span class="host-desktop-waiting" aria-hidden="true"></span>';
             return `<div class="host-workspace-empty host-pane-placeholder host-desktop-placeholder host-desktop-placeholder-${kind}${kind === 'connecting' ? ' host-pane-placeholder-busy' : ''}">
                 <div class="host-desktop-placeholder-content host-pane-placeholder-content">
-                    <span class="host-desktop-placeholder-icon host-pane-placeholder-icon" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#${view.icon}"></use></svg></span>
+                    <span class="host-desktop-placeholder-icon host-pane-placeholder-icon" aria-hidden="true">${GmsUi.icon(view.icon)}</span>
                     <strong class="host-desktop-placeholder-title host-pane-placeholder-title">${view.title}</strong>
                     <span class="host-desktop-placeholder-hint host-pane-placeholder-hint">${escapeHtml(view.hint)}</span>
                     ${action}
@@ -183,7 +183,7 @@
                         </div>
                         <span class="host-workspace-pane-status host-desktop-status host-pane-status" id="host-workspace-status-${index}" role="status" aria-live="polite" title="桌面连接状态">准备中</span>
                         <div class="host-desktop-pane-actions host-pane-actions">
-                            <button class="btn-xs host-workspace-refresh-btn host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="refreshHostWorkspacePane" data-a0="${index}" title="重新连接桌面" aria-label="重新连接桌面 ${index + 1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#refresh"></use></svg></button>
+                            <button class="btn-xs host-workspace-refresh-btn host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="refreshHostWorkspacePane" data-a0="${index}" title="重新连接桌面" aria-label="重新连接桌面 ${index + 1}">${GmsUi.icon('refresh')}</button>
                             <button data-multi-host-control class="btn-xs host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="maximizeHostWorkspacePane" data-a0="${index}" title="${hostWorkspace.maximized === index ? '恢复多屏布局' : '聚焦当前桌面'}" aria-label="${hostWorkspace.maximized === index ? '恢复多屏布局' : '聚焦桌面 ' + (index + 1)}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#layout"></use></svg></button>
                             <button data-multi-host-control class="btn-xs host-desktop-icon-button host-desktop-close host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="closeHostWorkspacePane" data-a0="${index}" title="关闭此桌面窗格" aria-label="关闭桌面 ${index + 1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#close"></use></svg></button>
                         </div>

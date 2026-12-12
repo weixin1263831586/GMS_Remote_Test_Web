@@ -11,10 +11,20 @@
     stroke-linejoin: round;
     pointer-events: none;
 }
+/* Colored emoji and outline symbols share the existing icon geometry. */
+:is(.ui-icon--emoji, .test-action-icon) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+}
+.ui-icon--emoji { font-size: 1em; }
+.ui-icon-button > .ui-icon--emoji { font-size: var(--ui-control-icon-size); }
 /* One color system for shared outline symbols. Color follows action semantics,
    not arbitrary page styles. Brand favicons remain unmodified. */
 /* Unrecognized icons keep the original currentColor fallback. */
-:is(body, .page-ui-rework, .tech-dialog) svg.ui-icon:has(> use:is([href$="#refresh"], [href$="#wifi"], [href$="#network"], [href$="#globe"], [href$="#server"], [href$="#device"], [href$="#plug"], [href$="#monitor"], [href$="#terminal"], [href$="#info"], [href$="#search"], [href$="#home"], [href$="#eye"], [href$="#link"], [href$="#compass"], [href$="#user"], [href$="#users"], [href$="#clock"])) { color: var(--ui-icon-blue); }
+:is(body, .page-ui-rework, .tech-dialog) svg.ui-icon:has(> use:is([href$="#wifi"], [href$="#network"], [href$="#globe"], [href$="#server"], [href$="#device"], [href$="#plug"], [href$="#monitor"], [href$="#terminal"], [href$="#info"], [href$="#search"], [href$="#home"], [href$="#eye"], [href$="#link"], [href$="#compass"], [href$="#user"], [href$="#users"], [href$="#clock"])) { color: var(--ui-icon-blue); }
 :is(body, .page-ui-rework, .tech-dialog) svg.ui-icon:has(> use:is([href$="#copy"], [href$="#download"], [href$="#upload"], [href$="#folder"], [href$="#package"], [href$="#archive"], [href$="#mail"], [href$="#branch"], [href$="#external"], [href$="#message"])) { color: var(--ui-icon-cyan); }
 :is(body, .page-ui-rework, .tech-dialog) svg.ui-icon:has(> use:is([href$="#test"], [href$="#chart"], [href$="#trend"], [href$="#tool"], [href$="#settings"], [href$="#layout"], [href$="#bot"], [href$="#workflow"], [href$="#chip"], [href$="#grid"], [href$="#book"], [href$="#edit"], [href$="#filter"], [href$="#target"], [href$="#more"])) { color: var(--ui-icon-violet); }
 :is(body, .page-ui-rework, .tech-dialog) svg.ui-icon:has(> use:is([href$="#play"], [href$="#check"], [href$="#check-square"], [href$="#save"], [href$="#unlock"], [href$="#shield"])) { color: var(--ui-icon-green); }
@@ -31,7 +41,7 @@ img.page-title-icon { width: 16px; height: var(--ui-type-size-page-heading); obj
 .section-title > .ui-icon { margin-inline-end: var(--ui-control-icon-gap); }
 button > .ui-icon { margin-inline-end: var(--ui-control-icon-gap); }
 /* Action-only icons inherit the button tone, not the information icon palette. */
-:is(body, .page-ui-rework, .tech-dialog) .ui-icon-button > svg.ui-icon { color: inherit; width: 16px; height: 16px; margin: 0; }
+:is(body, .page-ui-rework, .tech-dialog) .ui-icon-button > .ui-icon { color: inherit; width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); margin: 0; }
 button.ui-icon-button,
 .ui-icon-select.ui-icon-button {
     box-sizing: border-box;
