@@ -44,6 +44,29 @@ if [[ -L "$lock" || ! -f "$lock" || "$(stat -c '%u:%a' "$lock")" != 0:644 ]]; th
     exit 0
 fi
 
+firewall_locks=()
+tmpfiles_rule="$stage/$control_name.conf"
+for firewall_command in ufw iptables; do
+    command -v "$firewall_command" >/dev/null || continue
+    case "$firewall_command" in
+        ufw) firewall_lock=/run/ufw.lock; lock_mode=0644 ;;
+        iptables) firewall_lock=/run/xtables.lock; lock_mode=0600 ;;
+    esac
+    if [[ -L "$firewall_lock" ]] ||
+        [[ -e "$firewall_lock" && ( ! -f "$firewall_lock" || "$(stat -c '%u' -- "$firewall_lock")" != 0 ) ]]; then
+        printf 'Unsafe firewall lock: %s\n' "$firewall_lock" >&2
+        exit 1
+    fi
+    # Keep the native lock inode shared with firewall commands outside the unit.
+    printf 'f %s %s root root -\n' "$firewall_lock" "$lock_mode" >> "$tmpfiles_rule"
+    firewall_locks+=("$firewall_lock")
+done
+if (("${#firewall_locks[@]}")); then
+    tmpfiles_config="/etc/tmpfiles.d/$control_name.conf"
+    install -T -o root -g root -m 0644 "$tmpfiles_rule" "$tmpfiles_config"
+    systemd-tmpfiles --create "$tmpfiles_config"
+fi
+
 cat > "$stage/$control_name.socket" <<EOF
 [Unit]
 Description=Local VPN proxy control for $service_name
@@ -79,7 +102,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock -/run/xtables.lock
+ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock ${firewall_locks[*]}
 EOF
 
 install -T -o root -g root -m 0644 "$stage/$control_name@.service" "/etc/systemd/system/$control_name@.service"
