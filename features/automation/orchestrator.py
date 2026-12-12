@@ -740,8 +740,12 @@ class AutomationOrchestrator:
         references = {}
         command_id = str(failure_payload.get("command_id") or "")
         stage = run["status"]
-        if command_id and stage == RUN_STATUS_FLASHING:
-            references["flash_command_id"] = command_id
+        if stage == RUN_STATUS_FLASHING:
+            if command_id:
+                references["flash_command_id"] = command_id
+            stage_id = str(failure_payload.get("stage_id") or run.get("flash_stage_id") or "")
+            if stage_id:
+                references["flash_stage_id"] = stage_id
         elif command_id and stage == RUN_STATUS_AOA_RECOVERING:
             references["aoa_command_id"] = command_id
         checkpoint = {"failure_checkpoint": {
