@@ -15,6 +15,7 @@ async function burnFirmware() {
     }
     if (!validateLocalUsbDeviceSelection('烧写固件')) return;
 
+    document.getElementById('firmware-erase-flash').checked = false;
     renderFirmwareTargetDevices();
     const loading = loadFirmwareAoaProfiles();
     ModalManager.open('firmware-modal');
@@ -177,6 +178,7 @@ async function submitFirmwareBurn() {
         showToast('请重新选择要烧写的设备', 'warning');
         return;
     }
+    const eraseFlash = document.getElementById('firmware-erase-flash').checked;
     const aoaEnabled = document.getElementById('firmware-aoa-enabled').checked;
     const aoaProfile = document.getElementById('firmware-aoa-profile').value;
     const bootWaitText = document.getElementById('firmware-aoa-boot-wait').value.trim();
@@ -186,10 +188,15 @@ async function submitFirmwareBurn() {
         return;
     }
     const workerId = selectedClusterWorker();
+    if (eraseFlash && (workerId || devices.length !== 1)) {
+        showToast('擦除 Flash 仅支持单台本地 USB 设备，不支持远端 Worker', 'warning');
+        return;
+    }
     if (workerId && (!selectedFirmwareFile || devices.length !== 1)) {
         showToast('远端 Worker 烧写须选择一台设备和本机固件文件', 'warning'); return;
     }
-    const appendAoaOptions = (form) => {
+    const appendBurnOptions = (form) => {
+        if (eraseFlash) form.append('erase_flash', 'true');
         if (aoaEnabled) {
             form.append('aoa_profile_id', aoaProfile);
             form.append('aoa_boot_wait_seconds', String(bootWait));
@@ -208,21 +215,22 @@ async function submitFirmwareBurn() {
     try {
         if (aoaEnabled) await checkFirmwareAoaBeforeUpload(workerId, devices, aoaProfile, bootWait);
         if (!ModalManager.isOpen('firmware-modal')) return;
-        const granted = await requestElevatedAccess('烧写设备固件');
+        const granted = await requestElevatedAccess(eraseFlash ? '擦除设备 Flash 全部数据并烧写固件' : '烧写设备固件');
         if (!granted) return;
         if (!ModalManager.isOpen('firmware-modal')) return;
         if (workerId !== selectedClusterWorker() || JSON.stringify(devices) !== JSON.stringify(selectedBurnableDeviceIds())
                 || firmwarePath !== document.getElementById('firmware-path').value.trim()
                 || selectedFirmwareFile !== (document.getElementById('firmware-file-input')?.files?.[0] || null)
+                || eraseFlash !== document.getElementById('firmware-erase-flash').checked
                 || aoaEnabled !== document.getElementById('firmware-aoa-enabled').checked
                 || (aoaEnabled && (aoaProfile !== document.getElementById('firmware-aoa-profile').value
                     || bootWaitText !== document.getElementById('firmware-aoa-boot-wait').value.trim()))) {
-            throw new Error('检查期间设备、固件或 AOA 选项已改变，请核对后重试');
+            throw new Error('检查期间设备、固件或烧写选项已改变，请核对后重试');
         }
         burnStarted = true;
         closeFirmwareModal();
         showToast('正在烧写固件...', 'info');
-        addLogEntry(`开始烧写固件: ${firmwarePath}`, 'info');
+        addLogEntry(`${eraseFlash ? '擦除 Flash 后烧写' : '开始烧写'}固件: ${firmwarePath}`, 'info');
 
         const cleanupUploadState = () => {
             if (selectedFirmwareFile) {
@@ -237,7 +245,7 @@ async function submitFirmwareBurn() {
             form.append('worker_id', workerId);
             form.append('devices', devices.join(','));
             form.append('firmware_file', selectedFirmwareFile, selectedFirmwareFile.name);
-            appendAoaOptions(form);
+            appendBurnOptions(form);
             const staged = await apiCall('/api/cluster/firmware/stage', 'POST', form);
             addWorkerLog(workerId, `固件已暂存，Worker 命令: ${staged.command_id}`, 'success');
             addWorkerLog(workerId, `远端固件烧写开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
@@ -342,7 +350,7 @@ async function submitFirmwareBurn() {
                 const finalizeForm = new FormData();
                 finalizeForm.append('finalize_upload', '1');
                 finalizeForm.append('upload_id', uploadId);
-                appendAoaOptions(finalizeForm);
+                appendBurnOptions(finalizeForm);
                 notifyOperationResult('固件烧写已启动', '固件暂存完成，烧写任务已开始', 'info', 'firmware-burn');
                 uploadResult = await apiCall(
                     `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`,
@@ -353,7 +361,7 @@ async function submitFirmwareBurn() {
         } else {
             const formData = new FormData();
             formData.append('firmware_path', firmwarePath);
-            appendAoaOptions(formData);
+            appendBurnOptions(formData);
             lockDevicesInUI(devices);
             // 使用XMLHttpRequest提交服务器路径烧写请求
             const xhr = window.gmsCreateXhr();

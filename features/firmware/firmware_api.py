@@ -20,6 +20,7 @@ from features.auth import (
 from features.devices import (
     device_fencing_owner_id,
     device_lock_manager,
+    usbip_source_host_for_device,
 )
 from features.devices import (
     resume_usbip_reconnect as _resume_usbip_reconnect,
@@ -460,6 +461,14 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
 
         if not devices:
             return ApiError.malformed_request("No devices selected").to_response()
+        erase_value = str(form.get("erase_flash", "false")).strip().lower()
+        if erase_value not in {"true", "false", "1", "0"}:
+            return ApiError.malformed_request("Invalid erase_flash flag").to_response()
+        erase_flash = erase_value in {"true", "1"}
+        if erase_flash and agent_burn:
+            return ApiError.forbidden("擦除 Flash 需要人工提权，现有 Agent 烧写审批不包含整机擦除").to_response()
+        if erase_flash and (len(devices) != 1 or any(usbip_source_host_for_device(d) for d in devices)):
+            return ApiError.conflict("擦除 Flash 仅支持单台本地 USB 设备，不支持 USB/IP 源端烧写").to_response()
         proxy_devices = _adb_proxy_devices(devices)
         if proxy_devices:
             return error_response(
@@ -477,6 +486,7 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
         # tell an interrupted burn from "never started".
         burn = task_contract.BurnTask(
             lock_owner_id, actor_id=principal_actor_id(request), devices=devices,
+            erase_flash=erase_flash,
         )
         burn.start()
         await burn.start_heartbeat()
@@ -757,6 +767,8 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                 )
                 if usbip_route_error:
                     return error_response(usbip_route_error, status_code=409)
+                if erase_flash and usbip_flash_routes:
+                    return ApiError.conflict("USB/IP 源端暂不支持擦除 Flash").to_response()
                 if aoa_recovery and usbip_flash_routes:
                     return ApiError.conflict("USB/IP 源端烧写暂不支持自动接续 AOA").to_response()
 
@@ -1106,6 +1118,7 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
                     authorize=burn.check_execution,
                     task_id=burn.execution_id,
                     task_generation=burn.task_generation,
+                    erase_flash=erase_flash,
                 )
                 retained_devices.update(
                     str(item.get("device"))

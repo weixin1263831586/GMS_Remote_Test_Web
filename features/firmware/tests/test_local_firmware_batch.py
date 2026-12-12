@@ -201,3 +201,57 @@ def test_local_batch_rechecks_lease_after_loader_verification():
     assert error == "lease lost"
     assert results[0]["stage"] == "EXECUTION_LEASE"
     assert results[1]["stage"] == "SKIPPED"
+
+
+
+@pytest.mark.parametrize("erase_ok", [True, False])
+def test_local_erase_flash_pins_location_and_stops_on_erase_failure(erase_ok):
+    from features.firmware.local_flash import _single_rockusb_location
+
+    def snapshot(mode):
+        return CommandResult(code=0, stdout=(
+            "List of rockusb connected(1)\n"
+            f"DevNo=1 Vid=0x2207,Pid=0x110b,LocationID=110 Mode={mode}\n"
+        ))
+
+    assert _single_rockusb_location(snapshot("Loader").stdout) == ("110", "loader")
+    assert _single_rockusb_location(snapshot("Loader").stdout.replace("(1)", "(2)")) is None
+    mode = "Loader"
+    commands = []
+
+    def execute(_ssh, command, timeout=None):
+        return snapshot(mode)
+
+    async def stream(_ssh, command, *_args, **_kwargs):
+        nonlocal mode
+        commands.append(command)
+        if command.endswith("rd 3"):
+            mode = "Maskrom"
+            return CommandResult(code=0)
+        if " ef " in command:
+            return CommandResult(code=0, stdout="Erase flash ok." if erase_ok else "Erase failed")
+        return CommandResult(code=0, stdout="Upgrade firmware ok.")
+
+    with (
+        patch.object(runtime, "ssh_manager", SimpleNamespace(execute_command=execute)),
+        patch("features.firmware.local_flash.wait_for_single_rockusb_loader",
+              new=AsyncMock(return_value=(True, ""))),
+        patch("features.firmware.local_flash.wait_for_rockusb_loader_exit",
+              new=AsyncMock(return_value=(True, ""))),
+        patch("foundation.ssh_executor.ssh_executor.run_stream", new=stream),
+    ):
+        rows, error = asyncio.run(firmware_api._run_local_firmware_batch(
+            ssh=object(), devices=["D1"], protocols={"D1": "rockusb-loader"},
+            suite_dir="/suite", remote_tool="/suite/.tool", remote_firmware="/suite/update.img",
+            client_id="client", authorize=lambda: None, erase_flash=True,
+        ))
+    assert commands[:2] == [
+        "cd /suite && /suite/.tool -s 110 rd 3",
+        "cd /suite && /suite/.tool -s 110 ef /suite/update.img",
+    ]
+    if erase_ok:
+        assert commands[2:] == ["cd /suite && /suite/.tool -s 110 uf /suite/update.img"]
+        assert rows[0]["erase_verified"] and error is None
+    else:
+        assert len(commands) == 2
+        assert rows[0]["stage"] == "ERASE_FLASH" and error

@@ -74,12 +74,15 @@ async def stage_worker_firmware(
     aoa_profile_id: str = Form(default=""),
     aoa_boot_wait_seconds: int = Form(default=60),
     aoa_firmware_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
+    erase_flash: bool = Form(default=False),
     firmware_file: UploadFile = File(...),
 ):
     # ADR 0012: a machine capability principal holding firmware.stage may
     # stage firmware for its own run; human sessions keep the elevation gate.
     if not machine_has_permission(request, "firmware.stage"):
         require_elevated_admin_when_auth_required(request)
+    if erase_flash:
+        raise ApiError.conflict("集群 Worker 暂不支持擦除 Flash，请使用单台本地 USB 烧写入口")
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
     device_id = worker_device(

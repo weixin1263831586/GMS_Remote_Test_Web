@@ -85,6 +85,7 @@ class BurnTask:
         devices: Iterable[str] = (),
         firmware: str = "",
         firmware_sha256: str = "",
+        erase_flash: bool = False,
     ):
         self.task_id = uuid.uuid4().hex
         self.owner_id = str(owner_id or "").strip()
@@ -92,6 +93,7 @@ class BurnTask:
         self.devices = [str(device) for device in devices]
         self.firmware = str(firmware or "")
         self.firmware_sha256 = str(firmware_sha256 or "")
+        self.erase_flash = erase_flash
         self.execution_id = idempotency_key(KIND, self.task_id, owner_id=self.owner_id) if self.owner_id else ""
         self.closed = False
         self.outcome_persisted = False
@@ -127,6 +129,7 @@ class BurnTask:
                 "devices": self.devices,
                 "firmware": self.firmware,
                 "firmware_sha256": self.firmware_sha256,
+                "erase_flash": self.erase_flash,
             },
         )
         handle.open(status=REQUESTED, heartbeat=False)
