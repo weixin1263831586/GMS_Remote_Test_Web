@@ -22,6 +22,7 @@ function setAtsDialog(id) {
 
 function closeAtsDialog() {
     if (qs('automation-create-run')?.dataset.busy === 'true') return;
+    atsReads.cancel('retry-reports');
     if (qs('workflow-pane-create').classList.contains('show') && atsReturnToPlanEditor) {
         atsReturnToPlanEditor = false;
         switchWorkflowPane('plans');
@@ -99,6 +100,7 @@ function setTaskWizardStep(step) {
             renderTaskReview();
         } catch (error) { toast(error.message); return; }
     }
+    if (target !== 3) atsReads.cancel('retry-reports');
     atsWizardStep = target;
     qs('workflow-pane-create').querySelector('.task-wizard').dataset.wizardStep = String(target);
     qs('workflow-pane-create').querySelectorAll('.task-wizard-steps button').forEach((btn, i) => {
@@ -489,9 +491,9 @@ function focusRunFromDeepLink() {
 // act-bridge 委托目标（替代历史 inline handler）。
 function onLunchTargetChange(){invalidateRunPreflight();updateStepIndicators();}
 function refreshLunchOptionsForced(){refreshLunchOptions({forceRefresh:true});}
-function onAutomationWorkerChange(){invalidateRunPreflight();syncAutomationWorkspaceSelection();loadDevices(true);loadTestSuitesForAutomation();updateStepIndicators();}
-function onTestTypeChange(){renderSuiteOptions();syncAutomationWorkspaceSelection();updateStepIndicators();}
-function onTestSuiteChange(){invalidateRunPreflight();syncAutomationWorkspaceSelection();updateStepIndicators();}
+function onAutomationWorkerChange(){clearRetryReportSelection();syncAutomationWorkspaceSelection();loadDevices(true);loadTestSuitesForAutomation();updateStepIndicators();}
+function onTestTypeChange(){clearRetryReportSelection();renderSuiteOptions();syncAutomationWorkspaceSelection();updateStepIndicators();}
+function onTestSuiteChange(){clearRetryReportSelection();syncAutomationWorkspaceSelection();updateStepIndicators();}
 function loadTraceSelected(){if(selectedRunId)loadTrace(selectedRunId);}
 function closeTraceOpenReport(event,runId){closeTrace();openRunReport(event,runId);}
 function closeTraceOpenAnalysis(event,runId){closeTrace();openRunAnalysis(event,runId);}
