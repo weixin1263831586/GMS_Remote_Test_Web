@@ -168,21 +168,13 @@ input:disabled, select:disabled, button:disabled {
 .field-status.ready::before { content: '✓ '; }
 .field-status.error { color: var(--danger); }
 .field-hint.ready { color: var(--ok); }
-.build-config-heading { justify-content: space-between; flex-wrap: wrap; }
-.build-config-heading span { color: var(--subtle);  }
 .build-config-fields {
     display: grid;
     gap: var(--ui-spacing-sm);
-    padding: var(--ui-spacing-sm);
     transition: opacity .16s ease;
 }
 .build-source-row { align-items: start; }
 .build-source-row > label {
-    grid-template-rows: auto var(--ui-control-height) auto;
-    align-content: start;
-}
-.build-target-row { align-items: start; }
-.build-target-row > label {
     grid-template-rows: auto var(--ui-control-height) auto;
     align-content: start;
 }
@@ -682,6 +674,8 @@ body.overlay-open { overflow: hidden; }
 
 }
 .profile-dryrun .compact-stack { margin-top: var(--ui-spacing-sm); gap: var(--ui-spacing-sm); }
+.ats-dryrun-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--ui-spacing-sm); }
+.ats-dryrun-actions > button { justify-self: end; }
 #dryrun-result {  white-space: pre-wrap; word-break: break-word; }
 
 @media (max-width: 980px) {
