@@ -308,3 +308,25 @@ def test_current_fence_can_write_checkpoint_and_renew_lease(tmp_path):
     assert applied
     assert updated["result_json"] == '{"checkpoint":"current"}'
     assert store.renew_claim(run["id"], run["lease_owner"], lease_seconds=180)
+
+@pytest.mark.parametrize("field,value", [
+    ("lease_owner", "forged-token"),
+    ("lease_expires_at", "2099-01-01T00:00:00Z"),
+    ("execution_generation", 999),
+])
+@pytest.mark.parametrize("claimed", [False, True])
+def test_state_update_cannot_modify_execution_authority(tmp_path, field, value, claimed):
+    store = _store(tmp_path)
+    if claimed:
+        assert store.claim_run("run_1", issue_fence)
+    before = store.get_run("run_1")
+    with pytest.raises(ValueError, match="claim lifecycle"):
+        store.update_run_if_status(
+            "run_1", before["status"],
+            expected_lease_owner=before["lease_owner"] if claimed else None,
+            **{field: value},
+        )
+    after = store.get_run("run_1")
+    for name in ("lease_owner", "lease_expires_at", "execution_generation"):
+        assert after[name] == before[name]
+
