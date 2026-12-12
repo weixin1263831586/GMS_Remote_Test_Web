@@ -35,28 +35,59 @@ function renderTaskReview() {
     const kind = qs('automation-flash-mode');
     const selected = [...qs('automation-device-list').querySelectorAll('input:checked')].map(el => el.value);
     const plan = collectTestPlan();
-    const fields = [
-        ['Wi-Fi 连接', plan.wifi?.ssid || '不连接指定网络', true],
-        ['AOA 恢复', plan.aoa?.mode === 'user_build_recovery' ? (qs('automation-aoa-profile').selectedOptions[0]?.textContent || '任务模板') : '不执行'],
-        ['测试方式', plan.test_mode === 'skip' ? '跳过测试' : plan.retry_dir ? 'Retry · ' + plan.retry_dir : '正常测试', true],
-        ['任务类型', kind.selectedOptions[0]?.textContent || ''],
-        ['测试主机', qs('automation-worker').selectedOptions[0]?.textContent || ''],
-        ['目标设备', selected.join('、') || '按模板规则自动选择空闲设备', true],
-        ['测试类型', qs('automation-test-type').value],
-        ['失败重试', qs('automation-max-retries').value + ' 次'],
-        ['测试套件', qs('automation-test-suite').selectedOptions[0]?.textContent || '自动匹配', true],
-        ['测试范围', qs('automation-test-module').value || '按测试配置执行', true],
-        ...(kind.value === 'firmware' ? [['固件', qs('automation-artifact').value, true]] : kind.value === 'build' ? [['源码', qs('build-workspace').value, true], ['Lunch Target', qs('build-lunch-target').value, true]] : []),
+    const optionText = id => qs(id).selectedOptions[0]?.textContent || '';
+    const groups = [
+        ['运行配置', [
+            ['任务类型', optionText('automation-flash-mode')],
+            ['运行模板', optionText('automation-profile') || '手动配置'],
+        ]],
+        ['固件与构建', kind.value === 'build' ? [
+            ['编译服务器', optionText('build-server')],
+            ['编译模板', optionText('build-template')],
+            ['源码目录', qs('build-workspace').value],
+            ['Lunch Target', qs('build-lunch-target').value],
+            ['编译命令', plan.build?.parameters?.build_command],
+        ] : kind.value === 'firmware' ? [
+            ['固件来源', qs('automation-artifact').value],
+        ] : [['固件操作', '不编译、不烧写']]],
+        ['设备与恢复', [
+            ['测试主机', optionText('automation-worker')],
+            ['目标设备', selected.join('、') || '按模板规则自动选择空闲设备'],
+            ['AOA 恢复', plan.aoa?.mode === 'user_build_recovery' ? (optionText('automation-aoa-profile') || '任务模板') : '不执行'],
+            ...(plan.aoa?.mode === 'user_build_recovery' ? [['ADB 等待', plan.aoa.wait_adb_seconds ? plan.aoa.wait_adb_seconds + ' 秒' : '沿用配置']] : []),
+            ['Wi-Fi 验证', plan.wifi?.ssid || '不连接指定网络'],
+        ]],
+        ['测试与 Retry', [
+            ['测试方式', plan.test_mode === 'skip' ? '跳过测试' : plan.retry_dir ? '历史报告 Retry' : '正常测试'],
+            ...(plan.test_mode === 'skip' ? [] : [
+                ['测试类型', plan.test_type],
+                ['测试套件', optionText('automation-test-suite') || '自动匹配'],
+                ...(plan.retry_dir ? [['原始结果目录', plan.retry_dir]] : [['测试范围', plan.test_module || '按测试配置执行']]),
+                ['失败重试', plan.retry_policy.max_retries ? plan.retry_policy.max_retries + ' 次 / 间隔 ' + plan.retry_policy.delay_seconds + ' 秒' : '关闭'],
+            ]),
+        ]],
     ];
-    qs('task-review').replaceChildren(...fields.map(([label, value, wide]) => {
-        const row = document.createElement('div');
-        if (wide) row.className = 'task-review-wide';
-        const title = document.createElement('dt');
-        title.textContent = label;
-        const detail = document.createElement('dd');
-        detail.textContent = value;
-        row.append(title, detail);
-        return row;
+    qs('task-review').replaceChildren(...groups.map(([heading, fields]) => {
+        const card = document.createElement('section');
+        card.className = 'ui-panel-frame ats-wizard-group';
+        const title = document.createElement('div');
+        title.className = 'ui-panel-heading';
+        const strong = document.createElement('strong');
+        strong.textContent = heading;
+        title.append(strong);
+        const list = document.createElement('dl');
+        list.className = 'ats-wizard-group-body task-review-fields';
+        for (const [label, value] of fields) {
+            const row = document.createElement('div');
+            const term = document.createElement('dt');
+            term.textContent = label;
+            const detail = document.createElement('dd');
+            detail.textContent = value || '—';
+            row.append(term, detail);
+            list.append(row);
+        }
+        card.append(title, list);
+        return card;
     }));
 }
 
@@ -65,9 +96,8 @@ function setTaskWizardStep(step) {
     if (target === 4) {
         try {
             if (qs('automation-flash-mode').value === 'firmware' && !qs('automation-artifact').value.trim()) throw new Error('请填写已有固件路径或 URL');
-            collectTestPlan();
+            renderTaskReview();
         } catch (error) { toast(error.message); return; }
-        renderTaskReview();
     }
     atsWizardStep = target;
     qs('workflow-pane-create').querySelector('.task-wizard').dataset.wizardStep = String(target);
