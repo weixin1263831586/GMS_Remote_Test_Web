@@ -11,6 +11,10 @@ let vpnProxyLimitTarget = null;
 let vpnProxyPolicyKey = null;
 let vpnProxyRoutingKey = null;
 let vpnProxyRouting = {};
+let vpnProxyTrendScope = null;
+let vpnProxyTrendSnapshot = null;
+let vpnProxyTrendGeometry = null;
+let vpnProxyTrendHover = null;
 
 function vpnProxyText(id, value) {
     const node = document.getElementById(id);
@@ -68,6 +72,7 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
             row.cells[index].title = value;
         });
         row.cells[3].className = 'vpn-proxy-client-state ' + (item.access === 'disabled' ? 'is-disabled' : ['allowed','network'].includes(item.access) ? 'is-enabled' : '');
+        row.cells[9].classList.toggle('is-error-count', Number(item.errors) > 0);
         const actions = [];
         if (item.can_toggle && vpnProxyBandwidth.policy && Object.keys(vpnProxyBandwidth.policy).length) actions.push(['limit', '限速', key, vpnProxyBandwidth.client_available === true]);
         if (item.can_toggle) actions.push([item.access === 'disabled' ? 'enable' : 'disable', item.access === 'disabled' ? '启用' : '禁用', key, access.available === true]);
@@ -118,24 +123,115 @@ function vpnProxyMbps(value) {
         ? (value / 1000000).toFixed(2) : '—';
 }
 
+function vpnProxyTrendElement(tag, attributes, text) {
+    const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    if (text !== undefined) element.textContent = text;
+    return element;
+}
+
+function vpnProxyTrendReadout() {
+    const cursor = document.getElementById('vpn-proxy-trend-cursor');
+    const g = vpnProxyTrendGeometry;
+    if (!cursor || !g) return;
+    const {samples, x, top, bottom} = g;
+    const usable = samples.filter(item => [item.rx_bps, item.tx_bps].some(g.valid));
+    const selected = vpnProxyTrendHover == null ? usable.at(-1)
+        : samples.reduce((nearest, item) => !nearest || Math.abs(item.time - vpnProxyTrendHover) < Math.abs(nearest.time - vpnProxyTrendHover) ? item : nearest, null);
+    cursor.setAttribute('visibility', selected && vpnProxyTrendHover != null ? 'visible' : 'hidden');
+    if (!selected) {
+        vpnProxyText('vpn-proxy-trend-readout', '暂无有效带宽采样');
+        return;
+    }
+    cursor.setAttribute('x1', x(selected.time));
+    cursor.setAttribute('x2', x(selected.time));
+    cursor.setAttribute('y1', top);
+    cursor.setAttribute('y2', bottom);
+    const time = formatLocalTimestamp(new Date(selected.time * 1000), {precision:'time', fallback:'—'});
+    vpnProxyText('vpn-proxy-trend-readout', time + '  ·  下载 ' + vpnProxyMbps(selected.rx_bps) + ' Mbps  ·  上传 ' + vpnProxyMbps(selected.tx_bps) + ' Mbps');
+}
+
 function vpnProxyRenderTrend(snapshot) {
-    const history = Array.isArray(snapshot?.bandwidth_history) ? snapshot.bandwidth_history.slice(-60) : [];
-    const end = Number(snapshot?.time);
+    vpnProxyTrendSnapshot = snapshot;
+    const svg = document.getElementById('vpn-proxy-bandwidth-trend');
+    const grid = document.getElementById('vpn-proxy-trend-grid');
+    const reference = document.getElementById('vpn-proxy-trend-reference');
+    if (!svg || !grid || !reference) return;
+    const width = Math.round(svg.clientWidth), height = Math.round(svg.clientHeight);
+    if (width < 100 || height < 60) return;
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
     const valid = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-    const samples = history.filter(item => valid(item.time) && item.time >= end - 300 && item.time <= end);
-    const max = Math.max(1000000, ...samples.flatMap(item => [item.rx_bps, item.tx_bps].filter(valid)));
-    vpnProxyText('vpn-proxy-trend-max', samples.length ? (max/1000000).toFixed(1) : '—');
+    const end = snapshot?.time;
+    const history = Array.isArray(snapshot?.bandwidth_history) ? snapshot.bandwidth_history.slice(-60) : [];
+    const samples = valid(end) ? history.filter(item => item && valid(item.time) && item.time >= end - 300 && item.time <= end).sort((a,b) => a.time-b.time) : [];
+    const peak = Math.max(0, ...samples.flatMap(item => [item.rx_bps, item.tx_bps].filter(valid))) / 1000000;
+    const rawStep = Math.max(0.25, peak / 4);
+    const base = 10 ** Math.floor(Math.log10(rawStep));
+    const step = ([1, 2, 2.5, 5, 10].find(n => n * base >= rawStep) || 10) * base;
+    const max = step * 4 * 1000000;
+    const label = value => Number(value.toPrecision(6)).toString();
+    const left = Math.min(width / 3, Math.max(36, label(step * 4).length * 7 + 12));
+    const right = width - 8, top = 10, bottom = height - 24;
+    const x = time => left + (time - end + 300) * (right-left)/300;
+    const y = rate => bottom - rate * (bottom-top)/max;
+    vpnProxyTrendGeometry = {samples, x, top, bottom, valid, left, right, end};
+    const nodes = [];
+    for (let i = 0; i <= 4; i++) {
+        const py = bottom - i * (bottom-top)/4;
+        nodes.push(vpnProxyTrendElement('line', {x1:left,x2:right,y1:py,y2:py,class:'vpn-proxy-trend-gridline'}));
+        nodes.push(vpnProxyTrendElement('text', {x:left-6,y:py,'text-anchor':'end','dominant-baseline':'middle'}, label(i*step)));
+    }
+    const divisions = width < 420 ? 2 : 5;
+    for (let i = 0; i <= divisions; i++) {
+        const px = left + i * (right-left)/divisions;
+        nodes.push(vpnProxyTrendElement('line', {x1:px,x2:px,y1:top,y2:bottom,class:'vpn-proxy-trend-gridline'}));
+        const clock = valid(end) ? formatLocalTimestamp(new Date((end-300+i*300/divisions)*1000), {precision:'time',fallback:'—'}).slice(0,5) : '—';
+        nodes.push(vpnProxyTrendElement('text', {x:px,y:height-5,'text-anchor':i===0?'start':i===divisions?'end':'middle'}, clock));
+    }
+    grid.replaceChildren(...nodes);
     for (const [id, key] of [['down','rx_bps'], ['up','tx_bps']]) {
-        let pen = false;
+        let pen = false, previous = null;
         const path = samples.map(item => {
-            if (!valid(item[key])) { pen = false; return ''; }
-            const point = (pen ? 'L' : 'M') + (40 + (item.time-end+300)*556/300).toFixed(1)
-                + ' ' + (58 - item[key]*52/max).toFixed(1);
+            if (!valid(item[key])) { pen = false; previous = null; return ''; }
+            if (previous != null && item.time - previous > 15) pen = false;
+            const point = (pen ? 'L' : 'M') + x(item.time).toFixed(1) + ' ' + y(item[key]).toFixed(1);
             pen = true;
+            previous = item.time;
             return point;
         }).join(' ');
         document.getElementById('vpn-proxy-trend-' + id)?.setAttribute('d', path);
     }
+    // Proxy budgets and interface traffic are not identical measurements.
+    // Draw only in-range, enforced budgets as references, without flattening live traffic.
+    const refs = [];
+    const reserve = vpnProxyBandwidth.policy?.reserve_percent;
+    if (vpnProxyBandwidth.protection_state === 'enforced' && valid(reserve) && reserve < 100 && samples.some(item => valid(item.rx_bps) || valid(item.tx_bps))) {
+        for (const [id, capacity, name] of [['down',vpnProxyBandwidth.download_capacity_mbps,'下行预算'], ['up',vpnProxyBandwidth.upload_capacity_mbps,'上行预算']]) {
+            const rate = capacity * (100-reserve)/100 * 1000000;
+            if (!valid(capacity) || rate <= 0 || rate > max) continue;
+            const line = vpnProxyTrendElement('line', {x1:left,x2:right,y1:y(rate),y2:y(rate),class:'vpn-proxy-trend-budget vpn-proxy-trend-'+id});
+            line.append(vpnProxyTrendElement('title', {}, name + '参考：' + vpnProxyMbps(rate) + ' Mbps（非网卡总流量上限）'));
+            refs.push(line);
+        }
+    }
+    reference.replaceChildren(...refs);
+    vpnProxyTrendReadout();
+}
+
+function vpnProxyBindTrend() {
+    if (vpnProxyTrendScope && !vpnProxyTrendScope.disposed) return;
+    const svg = document.getElementById('vpn-proxy-bandwidth-trend');
+    vpnProxyTrendScope = window.GmsResources.scope('vpn-proxy-trend');
+    const scope = vpnProxyTrendScope;
+    scope.resizeObserver(() => vpnProxyRenderTrend(vpnProxyTrendSnapshot), svg);
+    scope.listen(svg, 'pointermove', event => {
+        const g = vpnProxyTrendGeometry;
+        if (!g || !g.samples.length) return;
+        const px = event.clientX - svg.getBoundingClientRect().left;
+        vpnProxyTrendHover = px < g.left || px > g.right ? null : g.end-300+(px-g.left)*300/(g.right-g.left);
+        vpnProxyTrendReadout();
+    });
+    scope.listen(svg, 'pointerleave', () => { vpnProxyTrendHover = null; vpnProxyTrendReadout(); });
 }
 
 function vpnProxyRenderPolicy(data) {
@@ -363,7 +459,13 @@ function openVpnProxyPanel() {
     vpnProxyPolicyKey = null;
     vpnProxyRoutingKey = null;
     ModalManager.open('vpn-proxy-modal');
+    vpnProxyBindTrend();
     ModalManager.onClose('vpn-proxy-modal', () => {
+        vpnProxyTrendScope?.dispose();
+        vpnProxyTrendScope = null;
+        vpnProxyTrendSnapshot = null;
+        vpnProxyTrendGeometry = null;
+        vpnProxyTrendHover = null;
         vpnProxyRequestGeneration++;
         if (vpnProxyPolling !== null) {
             vpnProxyPolling.stop();

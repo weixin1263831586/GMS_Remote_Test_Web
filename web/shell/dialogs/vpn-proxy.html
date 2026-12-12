@@ -44,15 +44,19 @@
                     <div class="vpn-proxy-stat"><span>HTTPS 探测耗时</span><strong id="vpn-proxy-probe">—</strong></div>
                     <div class="vpn-proxy-stat"><span>全局预算 下行 / 上行</span><strong id="vpn-proxy-budget">—</strong></div>
                 </div>
-                <div class="vpn-proxy-panel-heading vpn-proxy-trend-heading"><strong>最近 5 分钟带宽趋势</strong><span class="vpn-proxy-hint">下行 / 上行 · Mbps</span></div>
-                <svg id="vpn-proxy-bandwidth-trend" class="vpn-proxy-bandwidth-trend" viewBox="0 0 600 76" role="img" aria-label="VPN 网卡带宽历史">
-                    <path d="M40 6V58H596" stroke="currentColor" fill="none" opacity=".45"/>
-                    <path id="vpn-proxy-trend-down" class="vpn-proxy-trend-down" fill="none" stroke-width="2"/>
-                    <path id="vpn-proxy-trend-up" class="vpn-proxy-trend-up" fill="none" stroke-width="2"/>
-                    <text id="vpn-proxy-trend-max" x="0" y="13" fill="currentColor">—</text>
-                    <text x="40" y="73" fill="currentColor">5 分钟前</text><text x="596" y="73" text-anchor="end" fill="currentColor">现在</text>
+                <div class="vpn-proxy-panel-heading vpn-proxy-trend-heading">
+                    <strong>最近 5 分钟带宽趋势</strong>
+                    <div class="vpn-proxy-trend-legend vpn-proxy-hint"><span class="vpn-proxy-trend-down">━ 下载</span><span class="vpn-proxy-trend-up">━ 上传</span><span>Mbps</span></div>
+                </div>
+                <svg id="vpn-proxy-bandwidth-trend" class="vpn-proxy-bandwidth-trend" viewBox="0 0 600 140" role="img" aria-label="VPN 网卡带宽历史">
+                    <g id="vpn-proxy-trend-grid" aria-hidden="true"></g>
+                    <path id="vpn-proxy-trend-down" class="vpn-proxy-trend-down" fill="none" stroke-width="1.8"/>
+                    <path id="vpn-proxy-trend-up" class="vpn-proxy-trend-up" fill="none" stroke-width="1.8"/>
+                    <g id="vpn-proxy-trend-reference" aria-hidden="true"></g>
+                    <line id="vpn-proxy-trend-cursor" class="vpn-proxy-trend-cursor" visibility="hidden"/>
                 </svg>
-                <p class="vpn-proxy-hint"><span class="vpn-proxy-trend-down">━ 下载</span>　<span class="vpn-proxy-trend-up">━ 上传</span>　网卡总流量含非代理流量，客户端 TCP 实时速率为估算下限，采样占比仅针对已测得客户端流量。</p>
+                <p class="vpn-proxy-hint vpn-proxy-trend-readout" id="vpn-proxy-trend-readout">等待有效采样…</p>
+                <p class="vpn-proxy-hint">网卡总流量含非代理流量，客户端 TCP 实时速率为估算下限，采样占比仅针对已测得客户端流量。</p>
                 <details id="vpn-proxy-policy-details">
                     <summary>带宽保护配置：<span id="vpn-proxy-policy-state">等待确认</span></summary>
                     <div class="vpn-proxy-policy-grid">
@@ -88,7 +92,8 @@
             </section>
             <section class="vpn-proxy-panel-section" aria-label="客户端网络分流">
                 <div class="vpn-proxy-panel-heading"><strong>客户端网络分流（Mihomo）</strong><span id="vpn-proxy-routing-state" class="vpn-proxy-hint">等待确认</span></div>
-                <div class="vpn-proxy-allow-form input-with-btn">
+                <div class="vpn-proxy-install-list">
+                <div class="vpn-proxy-install-row">
                     <label for="vpn-proxy-routing-mode">分流模式</label>
                     <select id="vpn-proxy-routing-mode" class="entry-field" disabled>
                         <option value="smart">智能分流</option><option value="specified">指定域名代理</option>
@@ -96,33 +101,32 @@
                     </select>
                     <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-routing-save" data-click="saveVpnProxyRouting" disabled>发布策略</button>
                 </div>
-                <div class="vpn-proxy-install-list">
                     <div class="vpn-proxy-install-row">
-                        <span aria-hidden="true">↗</span><label for="vpn-proxy-profile-url">分流配置</label>
+                        <label for="vpn-proxy-profile-url">分流配置</label>
                         <input type="text" id="vpn-proxy-profile-url" readonly placeholder="分流能力未部署" />
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyProfile" data-busy-size="short">复制</button>
                     </div>
-                </div>
-                <div class="vpn-proxy-install-list"><div class="vpn-proxy-install-row">
-                    <span aria-hidden="true">#</span><label for="vpn-proxy-profile-sha">SHA-256</label>
+                <div class="vpn-proxy-install-row">
+                    <label for="vpn-proxy-profile-sha">SHA-256</label>
                     <input type="text" id="vpn-proxy-profile-sha" readonly placeholder="摘要未确认" />
                     <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyProfileHash" data-busy-size="short">复制</button>
-                </div></div>
-                <div class="vpn-proxy-hint"><label for="vpn-proxy-signed-policy-url">签名策略地址</label> <input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="签名策略未发布或未确认" /></div>
+                </div>
+                <div class="vpn-proxy-install-row">
+                    <label for="vpn-proxy-signed-policy-url">签名策略地址</label><input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="签名策略未发布或未确认" />
+                </div>
+                </div>
                 <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">需在客户端安装可信 Mihomo 内核，下载配置并校验后启动，应用代理指向 127.0.0.1:17890。旧安装命令仍为传统直连远程代理。发布不代表客户端已生效。签名模式需要独立可信渠道下发的公钥；旧版摘要模式需从可信管理页面获取摘要。</p>
             </section>
             <section class="vpn-proxy-panel-section vpn-proxy-install-section" aria-label="新客户端接入">
                 <div class="vpn-proxy-panel-heading"><strong>新客户端部署</strong><span class="vpn-proxy-hint">复制完整安装命令到目标设备运行</span></div>
                 <div class="vpn-proxy-install-list">
                     <div class="vpn-proxy-install-row">
-                        <span class="vpn-proxy-install-glyph" aria-hidden="true">🐧</span>
-                        <label for="vpn-proxy-linux-command">Ubuntu</label>
+                        <label for="vpn-proxy-linux-command"><span class="vpn-proxy-install-glyph" aria-hidden="true">🐧</span>Ubuntu</label>
                         <input type="text" id="vpn-proxy-linux-command" readonly placeholder="安装服务不可用" title="单行完整部署命令" />
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyLinux" data-busy-size="short">复制</button>
                     </div>
                     <div class="vpn-proxy-install-row">
-                        <span class="vpn-proxy-install-glyph" aria-hidden="true"><svg class="tech-brand-icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3 6.5 14.1 5v10H3zM16 4.7 29 3v12H16zM3 17h11.1v10L3 25.5zM16 17h13v12l-13-1.7z"/></svg></span>
-                        <label for="vpn-proxy-windows-command">Windows</label>
+                        <label for="vpn-proxy-windows-command"><span class="vpn-proxy-install-glyph" aria-hidden="true"><svg class="tech-brand-icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3 6.5 14.1 5v10H3zM16 4.7 29 3v12H16zM3 17h11.1v10L3 25.5zM16 17h13v12l-13-1.7z"/></svg></span>Windows</label>
                         <input type="text" id="vpn-proxy-windows-command" readonly placeholder="安装服务不可用" title="单行完整部署命令" />
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyWindows" data-busy-size="short">复制</button>
                     </div>

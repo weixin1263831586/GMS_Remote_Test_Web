@@ -108,6 +108,23 @@ class RuntimeModalsTests(RuntimeUiHarness):
             expect(page.locator("#vpn-proxy-probe")).to_have_text("123 ms")
             expect(page.locator("#vpn-proxy-budget")).to_have_text("80.0 / 16.0 Mbps")
             self.assertEqual(page.locator("#vpn-proxy-trend-down").get_attribute("d").count("M"), 2)
+            chart = page.locator("#vpn-proxy-bandwidth-trend")
+            for width, height in ((1920, 1080), (1280, 720), (640, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_function("""() => {
+                    const chart = document.getElementById('vpn-proxy-bandwidth-trend');
+                    return Math.abs(chart.viewBox.baseVal.width - chart.clientWidth) <= 1 &&
+                        Math.abs(chart.viewBox.baseVal.height - chart.clientHeight) <= 1;
+                }""")
+                self.assertGreaterEqual(chart.locator("#vpn-proxy-trend-grid text").count(), 8)
+                self.assertEqual(chart.locator("#vpn-proxy-trend-down").get_attribute("d").count("M"), 2)
+            if original_viewport:
+                page.set_viewport_size(original_viewport)
+            expect(page.locator("#vpn-proxy-trend-readout")).to_contain_text("2.00 Mbps")
+            chart.hover(position={"x": 100, "y": 30})
+            expect(chart.locator("#vpn-proxy-trend-cursor")).to_have_attribute("visibility", "visible")
+            page.locator("#vpn-proxy-policy-details summary").hover()
+            expect(chart.locator("#vpn-proxy-trend-cursor")).to_have_attribute("visibility", "hidden")
             page.locator("#vpn-proxy-policy-details summary").click()
             field = page.locator("#vpn-proxy-policy-reserve")
             field.fill("25")
