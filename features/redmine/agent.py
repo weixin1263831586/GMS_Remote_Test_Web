@@ -25,6 +25,7 @@ from features.redmine.repository import (
 )
 from features.redmine.utils import detect_android_version, detect_soc_platform, to_iso8601
 from foundation.config import settings
+from foundation.redaction import redact_sensitive_text
 from foundation.runtime_env import env_get
 from foundation.timestamps import as_utc, local_clock, utc_iso
 
@@ -521,9 +522,11 @@ class RedmineAgent:
             issue_payload.pop("error", None)
             if model_summary and issue_payload["analysis_status"] != "done":
                 # The requested model summary failed: the evidence is stored,
-                # but the row is not a reusable model analysis.
+                # but the row is not a reusable model analysis. The provider's
+                # own diagnostic stays in ``ai_json``; the ordinary issue row
+                # only carries a redacted error.
                 issue_payload["analysis_status"] = "failed"
-                issue_payload["error"] = str(ai_result.get("error") or "model summary failed")[:500]
+                issue_payload["error"] = redact_sensitive_text(ai_result.get("error") or "model summary failed")[:500]
 
         document = self._reporting.build_issue_document(issue_payload)
         doc_path = self.db.write_issue_doc(issue_id, document)

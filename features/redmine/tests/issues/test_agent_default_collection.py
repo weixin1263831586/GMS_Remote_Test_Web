@@ -35,8 +35,9 @@ MODEL_REPLY = json.dumps({
 class _ModelSpy:
     """A wired model factory and provider that records every use of the model."""
 
-    def __init__(self, response: str = ""):
+    def __init__(self, response: str = "", error: Exception | None = None):
         self.response = response
+        self.error = error
         self.calls: list[str] = []
 
     def factory(self, config):
@@ -45,6 +46,8 @@ class _ModelSpy:
 
     def request(self, *args, **kwargs):
         self.calls.append("request")
+        if self.error is not None:
+            raise self.error
         return self.response
 
     def __enter__(self):
@@ -322,6 +325,31 @@ async def test_requested_model_summary_failure_is_not_reusable(tmp_path, wired, 
     # The evidence is stored and the next explicit request analyzes again.
     assert row["failures_json"][0]["name"] == "testFailsAcrossUsers"
     assert "run_id" in retry
+
+
+@pytest.mark.asyncio
+async def test_requested_model_summary_error_is_redacted_on_the_issue_row(tmp_path):
+    provider_error = (
+        "HTTPSConnectionPool(host='model.invalid', port=443): Max retries exceeded "
+        "(url: https://agent:hunter2@model.invalid/v1/chat?api_key=sk-abcdef123456)"
+    )
+    with _ModelSpy(error=RuntimeError(provider_error)) as spy:
+        agent = _agent(tmp_path, spy)
+        service = RedmineService(repository=agent.db, agent=agent)
+
+        started = await service.fetch_and_analyze_issue(101)
+        await service.task.task
+
+    assert started["success"] is True
+    assert spy.calls == ["factory", "request"]
+    row = agent.db.get_issue(101)
+    assert row["analysis_status"] == "failed"
+    # The ordinary issue row never carries provider credentials.
+    assert "***REDACTED***" in row["error"]
+    assert "hunter2" not in row["error"]
+    assert "sk-abcdef123456" not in row["error"]
+    # The model diagnostic keeps the provider's own failure text.
+    assert row["ai_json"]["error"] == provider_error
 
 
 @pytest.mark.asyncio
