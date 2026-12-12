@@ -5,6 +5,7 @@
       "addCurrentRunToPlan",
       "applyPlanFilters",
       "applyRunHistoryFilters",
+      "browseRetryReports",
       "bulkPauseTestPlans",
       "bulkScheduleTestPlans",
       "cancelRun",
