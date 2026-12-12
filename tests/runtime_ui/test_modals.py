@@ -8,6 +8,43 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 class RuntimeModalsTests(RuntimeUiHarness):
 
+    def test_vpn_proxy_bandwidth_and_control_capability_follow_snapshot(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            snapshot = {
+                "installed": True,
+                "services": {"proxy": "active", "firewall": "active"},
+                "control_available": {"start": True, "stop": True},
+                "clients": {"sources": {"connections": True},
+                            "connected": [{"connections": 3}, {"connections": 5}],
+                            "bandwidth": {"state": "ready", "interface": "ppp0", "sample_seconds": 5,
+                                          "rx_bps": 80000000, "tx_bps": 12000000,
+                                          "download_capacity_mbps": 100, "upload_capacity_mbps": 20,
+                                          "utilization_percent": 80}},
+            }
+            page.route("**/api/tools/vpn-proxy/status", lambda route:
+                       route.fulfill(json={"success": True, "data": snapshot}))
+            page.evaluate("openVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-rx")).to_have_text("80.00 Mbps")
+            expect(page.locator("#vpn-proxy-tx")).to_have_text("12.00 Mbps")
+            expect(page.locator("#vpn-proxy-load")).to_have_text("80.0%")
+            expect(page.locator("#vpn-proxy-load")).to_have_attribute("data-service-state", "activating")
+            expect(page.locator("#vpn-proxy-connections")).to_have_text("8")
+            expect(page.locator("#vpn-proxy-stop")).to_be_enabled()
+            snapshot["clients"]["bandwidth"]["utilization_percent"] = None
+            page.evaluate("refreshVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-load")).to_have_text("—")
+            snapshot["clients"] = None
+            snapshot.pop("control_available")
+            page.evaluate("refreshVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-rx")).to_have_text("—")
+            expect(page.locator("#vpn-proxy-connections")).to_have_text("—")
+            expect(page.locator("#vpn-proxy-stop")).to_be_disabled()
+        finally:
+            page.close()
+
     def test_vpn_proxy_unified_clients_and_exact_row_actions(self):
         page = self.new_page()
         posted = []
