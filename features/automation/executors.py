@@ -82,6 +82,15 @@ def _artifact_limit_bytes() -> int:
     )
 
 
+class _ArtifactStageRejectedError(Exception):
+    """A validated staging rejection whose text is the whole envelope.
+
+    Raised inside the staging contexts so an abort discards the private
+    temporary file instead of publishing it, and so the caller sees the
+    rejection itself rather than a transport-failure wrapper.
+    """
+
+
 def _cluster_tls_profile() -> tuple[str, str]:
     """(controller_url, controller_ca) the local Worker itself is configured with.
 
@@ -762,43 +771,60 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 )}
 
     def _stage_ssh_build_artifact(self, run: dict[str, Any], artifact_path: str) -> dict[str, Any]:
-        """Stream an approved SSH build artifact onto the Controller."""
-        try:
-            from features.build import open_build_artifact
+        """Stream an approved SSH build artifact onto the Controller.
 
+        ``atomic_binary_output`` is the outermost context, so the staged file
+        is published only after ``open_build_artifact`` revalidated on exit the
+        job that authorized the read. A rejected or late-failing read therefore
+        publishes nothing and an earlier staged file keeps its bytes; the size
+        guards raise for the same reason, because returning beside an entered
+        atomic output would publish the empty temporary file.
+        """
+        from features.build import open_build_artifact
+
+        try:
             job_id = str(run.get("jenkins_build_number") or "")
             if not job_id:
                 return {"success": False, "error": "SSH build job id is missing"}
-            with open_build_artifact(
+            limit = _artifact_limit_bytes()
+            target = _artifact_stage_target(
+                str(run.get("id") or "ats"), Path(artifact_path).name
+            )
+            transferred = 0  # bytes actually read, not the job's record
+            # The atomic output is entered first and therefore exits last: the
+            # rebuild context inside it validates the job on exit, and only then
+            # is the staged file published.
+            with atomic_binary_output(target) as output, open_build_artifact(
                 job_id,
                 artifact_path,
                 automation_run_id=str(run.get("id") or ""),
             ) as (source, size):
                 if size <= 0:
-                    return {"success": False, "error": "SSH build artifact is empty"}
-                limit = _artifact_limit_bytes()
+                    raise _ArtifactStageRejectedError("SSH build artifact is empty")
                 if size > limit:
-                    return {"success": False, "error": "SSH build artifact exceeds the ATS size limit"}
-                target = _artifact_stage_target(
-                    str(run.get("id") or "ats"), Path(artifact_path).name
-                )
-                total = 0
-                with atomic_binary_output(target) as output:
-                    while chunk := source.read(4 * 1024 * 1024):
-                        total += len(chunk)
-                        if total > limit:
-                            raise ValueError("SSH build artifact exceeds the ATS size limit")
-                        output.write(chunk)
-                    if total != size:
-                        raise ValueError(
-                            f"SSH build artifact size changed during transfer: expected {size}, got {total}"
+                    raise _ArtifactStageRejectedError(
+                        "SSH build artifact exceeds the ATS size limit"
+                    )
+                while chunk := source.read(4 * 1024 * 1024):
+                    transferred += len(chunk)
+                    if transferred > limit:
+                        raise _ArtifactStageRejectedError(
+                            "SSH build artifact exceeds the ATS size limit"
                         )
+                    output.write(chunk)
+                if transferred != size:
+                    raise ValueError(
+                        "SSH build artifact size changed during transfer: "
+                        f"expected {size}, got {transferred}"
+                    )
             return {
                 "success": True,
                 "firmware_path": str(target),
                 "cleanup_path": str(target),
-                "size_bytes": size,
+                "size_bytes": transferred,
             }
+        except _ArtifactStageRejectedError as exc:
+            return {"success": False, "error": str(exc)}
         except Exception as exc:
             return {"success": False, "error": f"Failed to stage build artifact on Controller: {exc}"}
 

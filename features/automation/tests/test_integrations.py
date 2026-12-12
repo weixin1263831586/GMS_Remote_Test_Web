@@ -722,6 +722,129 @@ class HttpAutomationExecutorTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertIn("exceeds the ATS size limit", result["error"])
 
+    def test_stage_ssh_build_artifact_publishes_only_after_the_build_source_confirms(self):
+        """The staged file appears when the build context already revalidated on exit."""
+        from contextlib import contextmanager
+        from io import BytesIO
+
+        from features.automation.executors import (
+            HttpAutomationExecutor,
+            _artifact_stage_target,
+        )
+        from foundation.config import settings
+
+        payload = b"firmware-image-bytes"
+        observed = {}
+
+        with TemporaryDirectory() as tmp:
+            with patch("foundation.config.settings", replace(settings, data_root=Path(tmp))):
+                target = _artifact_stage_target("run_ssh", "update.img")
+
+                @contextmanager
+                def fake_open(_job_id, _path, *, automation_run_id=None):
+                    yield BytesIO(payload), len(payload)
+                    # This exit is the build source confirming the read, so the
+                    # publication that follows it must still be pending here.
+                    observed["published_at_source_exit"] = target.is_file()
+                    observed["entries_at_source_exit"] = sorted(
+                        entry.name for entry in target.parent.iterdir()
+                    )
+
+                with patch("features.build.open_build_artifact", fake_open):
+                    result = HttpAutomationExecutor()._stage_ssh_build_artifact(
+                        {"id": "run_ssh", "jenkins_build_number": "12"},
+                        "out/update.img",
+                    )
+
+                self.assertTrue(result["success"])
+                self.assertEqual(Path(result["firmware_path"]), target)
+                self.assertEqual(result["size_bytes"], len(payload))
+            self.assertFalse(observed["published_at_source_exit"])
+            # Only the private temporary file exists while the source is open.
+            self.assertEqual(len(observed["entries_at_source_exit"]), 1)
+            self.assertTrue(observed["entries_at_source_exit"][0].endswith(".tmp"))
+
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(
+                sorted(entry.name for entry in target.parent.iterdir()), ["update.img"]
+            )
+
+    def test_stage_ssh_build_artifact_leaves_no_target_when_the_source_fails_late(self):
+        """A late build-source failure discards the transfer and keeps old bytes."""
+        from contextlib import contextmanager
+        from io import BytesIO
+
+        from features.automation.executors import (
+            HttpAutomationExecutor,
+            _artifact_stage_target,
+        )
+        from features.build import BuildArtifactConflictError
+        from foundation.config import settings
+
+        with TemporaryDirectory() as tmp, patch(
+            "foundation.config.settings", replace(settings, data_root=Path(tmp))
+        ):
+            target = _artifact_stage_target("run_ssh", "update.img")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"previous-image")
+
+            @contextmanager
+            def fake_open(_job_id, _path, *, automation_run_id=None):
+                try:
+                    yield BytesIO(b"new-image-bytes"), len(b"new-image-bytes")
+                finally:
+                    # What open_build_artifact does when the job context moved
+                    # during the transfer.
+                    raise BuildArtifactConflictError(
+                        "Build job left the completed state while its artifact was being read"
+                    )
+
+            with patch("features.build.open_build_artifact", fake_open):
+                result = HttpAutomationExecutor()._stage_ssh_build_artifact(
+                    {"id": "run_ssh", "jenkins_build_number": "12"}, "out/update.img"
+                )
+
+            self.assertFalse(result["success"])
+            self.assertIn("left the completed state", result["error"])
+            self.assertEqual(target.read_bytes(), b"previous-image")
+            self.assertEqual(
+                sorted(entry.name for entry in target.parent.iterdir()), ["update.img"]
+            )
+
+    def test_stage_ssh_build_artifact_rejection_never_publishes_an_empty_file(self):
+        """A rejected size publishes nothing, so an older staged file survives."""
+        from contextlib import contextmanager
+        from io import BytesIO
+
+        from features.automation.executors import (
+            HttpAutomationExecutor,
+            _artifact_stage_target,
+        )
+        from foundation.config import settings
+
+        with TemporaryDirectory() as tmp, patch(
+            "foundation.config.settings", replace(settings, data_root=Path(tmp))
+        ):
+            target = _artifact_stage_target("run_ssh", "update.img")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"previous-image")
+
+            @contextmanager
+            def empty_open(_job_id, _path, *, automation_run_id=None):
+                yield BytesIO(b""), 0
+
+            with patch("features.build.open_build_artifact", empty_open):
+                result = HttpAutomationExecutor()._stage_ssh_build_artifact(
+                    {"id": "run_ssh", "jenkins_build_number": "12"}, "out/update.img"
+                )
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "SSH build artifact is empty")
+            self.assertEqual(target.read_bytes(), b"previous-image")
+            self.assertEqual(
+                sorted(entry.name for entry in target.parent.iterdir()), ["update.img"]
+            )
+
     def test_http_executor_adopts_cluster_tls_endpoint_and_pins_ca(self):
         import json
         import os

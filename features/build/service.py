@@ -79,6 +79,17 @@ class BuildLogPageConflictError(BuildExecutionError):
     """
 
 
+class BuildArtifactConflictError(BuildExecutionError):
+    """An artifact read outlived the job context that authorized it.
+
+    Raised when the opened file no longer has the size the completed job
+    registered for that artifact, or when the job's status, attempt
+    generation, run binding or artifact record moved before the reader
+    finished, so bytes are never handed on under a context that changed under
+    the read.
+    """
+
+
 @dataclass(frozen=True)
 class LogPageRead:
     """One verified page plus what the launcher and the file could prove.
@@ -183,6 +194,31 @@ def _apply_page_completeness(page: dict[str, Any], *, complete: bool) -> dict[st
         None if coverage["end"] >= coverage["total"] and complete else coverage["end"]
     )
     return page
+
+
+def _listed_artifact(artifacts: Any, path: str) -> dict[str, Any] | None:
+    """Return the job's own record for one artifact path, or ``None``.
+
+    Only records the job itself stored can authorize a path; a malformed
+    entry that is not an object cannot name one.
+    """
+    for item in artifacts or []:
+        if isinstance(item, dict) and str(item.get("path") or "") == path:
+            return dict(item)
+    return None
+
+
+def _recorded_artifact_size(record: dict[str, Any]) -> int | None:
+    """Size the completed job registered for an artifact, when it registered one.
+
+    A record written before sizes were kept carries nothing usable, and such
+    an artifact is read at its present size instead of being refused or
+    matched against an invented number.
+    """
+    size = record.get("size")
+    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+        return size
+    return None
 
 
 class BuildService:
@@ -780,26 +816,85 @@ class BuildService:
     ) -> Iterator[tuple[Any, int]]:
         """Stream one artifact of a completed build job as (binary stream, size).
 
-        Only paths the job itself reported as artifacts are readable. When
-        ``automation_run_id`` is given and the job belongs to another run,
-        the artifact is refused.
+        Only paths the job itself reported as artifacts are readable, and the
+        opened file must still have the size that record registered (a record
+        without a usable size is read at its present size). ``automation_run_id``
+        requires the job to be bound to exactly that run: a build the ATS never
+        created, or one another run owns, is refused. ``None`` keeps the
+        internal opening that carries no ATS check.
+
+        The job read here is the authorization snapshot. Whenever this context
+        exits without an exception — including an early return — the job is read
+        again and must still be the same completed attempt: status, attempt
+        generation, run binding and artifact record. A reader that publishes
+        what it read therefore publishes only after this check, and a reader's
+        own exception propagates unchanged.
         """
         job = self.get_job(job_id)
         if job.get("status") != JOB_COMPLETED:
             raise BuildExecutionError("Build job is not completed")
         if automation_run_id is not None:
             owner = str(job.get("automation_run_id") or "")
-            if owner and owner != str(automation_run_id):
+            if not owner:
+                raise BuildExecutionError("Build job is not bound to an automation run")
+            if owner != str(automation_run_id):
                 raise BuildExecutionError("Build job belongs to another automation run")
-        known_paths = {str(item.get("path") or "") for item in job.get("artifacts") or []}
-        if str(path) not in known_paths:
+        record = _listed_artifact(job.get("artifacts"), str(path))
+        if record is None:
             raise BuildExecutionError("Selected artifact is not part of the completed build job")
+        registered_size = _recorded_artifact_size(record)
         server = self._with_runtime_password(
             self._get_server(job["server_id"]),
             self._runtime_passwords.get(job_id),
         )
-        with self._backend(server).open_artifact(server=server, path=str(path)) as artifact:
-            yield artifact
+        with self._backend(server).open_artifact(server=server, path=str(path)) as (
+            stream,
+            size,
+        ):
+            if registered_size is not None and size != registered_size:
+                raise BuildArtifactConflictError(
+                    "Build artifact no longer has the size the completed job "
+                    f"recorded (recorded {registered_size}, found {size})"
+                )
+            yield stream, size
+        self._revalidate_artifact_source(job_id, job, str(path), record)
+
+    def _revalidate_artifact_source(
+        self,
+        job_id: str,
+        snapshot: dict[str, Any],
+        path: str,
+        record: dict[str, Any],
+    ) -> None:
+        """Refuse an artifact read whose authorizing job changed before it ended.
+
+        Every compared value is the one the row actually holds, so a job
+        written before attempt generations were recorded compares as absent on
+        both reads instead of being matched against a default that was never
+        stored. A run binding or artifact record that appeared during the read
+        is a change like any other.
+        """
+        current = self.get_job(job_id)
+        if current.get("status") != JOB_COMPLETED:
+            raise BuildArtifactConflictError(
+                "Build job left the completed state while its artifact was being read"
+            )
+        if current.get("attempt_generation") != snapshot.get("attempt_generation"):
+            raise BuildArtifactConflictError(
+                "Build job changed attempt generation while its artifact was being read"
+            )
+        if str(current.get("automation_run_id") or "") != str(
+            snapshot.get("automation_run_id") or ""
+        ):
+            raise BuildArtifactConflictError(
+                "Build job changed its automation run binding while its artifact "
+                "was being read"
+            )
+        if _listed_artifact(current.get("artifacts"), path) != record:
+            raise BuildArtifactConflictError(
+                "Build job changed its artifact record while the artifact was "
+                "being read"
+            )
 
     def discover_workspaces(self, server_id: str, server_password: str = "", base_dir: str = "") -> list[str]:
         server = self._with_runtime_password(self._get_server(server_id), server_password)
