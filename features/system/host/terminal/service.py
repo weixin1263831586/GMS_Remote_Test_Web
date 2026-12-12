@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 TERMINAL_CLAIM_TTL_SECONDS = 120
 
 
-class TerminalWorkerUnavailable(ValueError):
+class TerminalWorkerUnavailableError(ValueError):
     """A registered Worker is temporarily unavailable, not an unknown target."""
 
 
@@ -76,7 +76,7 @@ def resolve_authorized_terminal_target(
         if not worker:
             raise ValueError("所选 Worker 不在线")
         if worker.get("status") not in {"online", "busy", "draining"}:
-            raise TerminalWorkerUnavailable("所选 Worker 不在线")
+            raise TerminalWorkerUnavailableError("所选 Worker 不在线")
         host = str(worker.get("address") or worker.get("hostname") or "").strip()
         user = str((worker.get("capabilities") or {}).get("ssh_user") or "").strip()
         if not host or not user:
@@ -474,7 +474,7 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
                 mode=mode,
                 serial_no=serial_no,
             )
-        except TerminalWorkerUnavailable as exc:
+        except TerminalWorkerUnavailableError as exc:
             await websocket.send_json({'type': 'terminal_error', 'error': str(exc), 'retryable': mode == 'ssh'})
             return
         except ValueError as exc:

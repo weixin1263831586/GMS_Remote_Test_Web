@@ -92,6 +92,10 @@ def authorize(
     """Check scope and one-call budget before any CLI/SSH request is sent."""
     if policy is None:
         return None
+    if not isinstance(arguments, dict):
+        return "tool arguments must be an object"
+    if name in {"gms_rt_apk_source_read", "gms_rt_sdk_read"} and arguments.get("unit", "lines") != "lines":
+        return "source repair permits the approved line read only"
     targets = policy.get("targets", [])
     if policy.get("mode") == "bounded":
         if name in policy.get("allowed_tools", []):
@@ -100,8 +104,6 @@ def authorize(
             return "tool is outside the Controller-approved repair policy"
     elif policy.get("mode") != "targeted_exact":
         return "report-only evidence review does not allow MCP tool calls"
-    if not isinstance(arguments, dict):
-        return "tool arguments must be an object"
     if name == "gms_rt_sdk_search":
         scope = str(arguments.get("repo_scope") or "").strip("/")
         path = str(arguments.get("path") or "")
@@ -112,8 +114,6 @@ def authorize(
         issued_searches.add(path)
         return None
     if name == "gms_rt_sdk_read":
-        if arguments.get("unit", "lines") != "lines":
-            return "source repair permits the approved line read only"
         token = str(arguments.get("result_id") or "")
         path = signed_path(token)
         if path not in targets:

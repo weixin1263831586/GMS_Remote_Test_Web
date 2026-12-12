@@ -3029,7 +3029,7 @@
             "type": "array"
           },
           "issue_id": {
-            "exclusiveMaximum": 9223372036854776000,
+            "exclusiveMaximum": 9223372036854775808,
             "exclusiveMinimum": 0,
             "title": "Issue Id",
             "type": "integer"
@@ -7601,6 +7601,7 @@
     },
     "/api/build/jobs/{job_id}/log": {
       "get": {
+        "description": "Tail the build log, or read one exact byte page when ``byte_offset`` is given.\n\n``byte_offset`` opts into the byte-page contract (base64 content plus a\ncoverage window a follower resumes from); omitting it keeps the line-tail\nresponse unchanged. ``expected_generation`` and ``include_digest`` are page\noptions, so passing either alone also selects the byte-page response.",
         "parameters": [
           {
             "in": "path",
@@ -7621,6 +7622,62 @@
               "minimum": 1,
               "title": "Lines",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "byte_offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Byte Offset"
+            }
+          },
+          {
+            "in": "query",
+            "name": "byte_limit",
+            "required": false,
+            "schema": {
+              "default": 262144,
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Byte Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Generation"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_digest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Digest",
+              "type": "boolean"
             }
           }
         ],
@@ -24445,7 +24502,7 @@
     },
     "/api/reports/download": {
       "get": {
-        "description": "Unified report interface: list files, download ZIP, or view file content.",
+        "description": "Unified report interface: list files, download ZIP, or read file content.\n\nWithout ``raw`` or ``byte_offset`` a selected ``file`` returns the bounded\nJSON text preview and no ``file`` returns the file listing. ``raw`` serves\nthe member as exact bytes; ``byte_offset`` pages it as base64 over the\nopened member. The three modes are mutually exclusive.",
         "parameters": [
           {
             "in": "query",
@@ -24482,6 +24539,69 @@
             "schema": {
               "title": "File",
               "type": "string"
+            }
+          },
+          {
+            "description": "Serve the member selected by file= as exact retained bytes (attachment with Range/If-Range) instead of the JSON preview",
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Serve the member selected by file= as exact retained bytes (attachment with Range/If-Range) instead of the JSON preview",
+              "title": "Raw",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Read the member selected by file= as a base64 byte page starting at this offset (JSON data with sha256 and coverage) instead of the text preview",
+            "in": "query",
+            "name": "byte_offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Read the member selected by file= as a base64 byte page starting at this offset (JSON data with sha256 and coverage) instead of the text preview",
+              "title": "Byte Offset"
+            }
+          },
+          {
+            "description": "Byte page size for byte_offset (default and maximum 256 KiB)",
+            "in": "query",
+            "name": "byte_limit",
+            "required": false,
+            "schema": {
+              "default": 262144,
+              "description": "Byte page size for byte_offset (default and maximum 256 KiB)",
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Byte Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "64 hex digits (either case) the member must digest to; a byte page whose member digests differently is refused with 409",
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "64 hex digits (either case) the member must digest to; a byte page whose member digests differently is refused with 409",
+              "title": "Expected Sha256"
             }
           }
         ],
@@ -25361,6 +25481,17 @@
               "default": "",
               "maxLength": 256,
               "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repo_scope",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Repo Scope",
               "type": "string"
             }
           }

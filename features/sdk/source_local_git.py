@@ -8,6 +8,7 @@ import；``source_provider`` 保持原有的公共导出面（re-export）。
 from __future__ import annotations
 
 import hashlib
+import io
 import subprocess
 import tempfile
 from typing import Any, BinaryIO
@@ -15,6 +16,7 @@ from typing import Any, BinaryIO
 from foundation.files import evidence_byte_page, sha256_stream
 from foundation.processes import run_checked_command, run_output_file
 
+from .source_byte_cache import CachedBlob, byte_cache_key, source_byte_cache
 from .source_git_search import grep_matches
 from .source_provider_contract import (
     _COMMIT_RE,
@@ -39,6 +41,13 @@ class LocalGitProvider:
     def __init__(self, config: ProviderConfig, secret: bytes):
         self.config = config
         self._secret = secret
+        # Per-instance cache namespace token. It is an unforgeable object
+        # identity, so two providers built from byte-identical configuration
+        # (a reload, removal + re-registration, or a second registry) never
+        # observe each other's cached blob bytes. It holds no credential and
+        # keeps no reference to the provider, so the shared cache cannot pin
+        # this instance.
+        self._cache_token = object()
 
     # -------------------------------------------------------------- helpers
 
@@ -175,11 +184,29 @@ class LocalGitProvider:
             raise SourceProviderError("Git blob unavailable at the requested commit", status_code=404)
 
     def read_bytes_signed(
-        self, result_id: str, *, offset: int, limit: int, expected_sha256: str = ""
+        self, result_id: str, *, offset: int, limit: int, expected_sha256: str = "",
+        principal: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
+        """Byte-exact page of one commit-pinned blob.
+
+        ``principal`` is the ``(owner_id, actor_id)`` pair the route resolved
+        after its permission gate; it scopes the shared byte cache. Callers
+        without a principal (SDK-internal analysis) read uncached.
+        """
         decoded = self.decode_result_id(result_id)
         path = _safe_repo_path(decoded["path"])
         commit = decoded["commit"]
+        cache_key = byte_cache_key(self._cache_namespace(), principal, commit, path)
+        cached = source_byte_cache.get(cache_key) if cache_key is not None else None
+        # A hit still has to answer the caller's checksum contract: pages of a
+        # different revision must keep failing with 409.
+        if cached is not None:
+            if expected_sha256 and cached.sha256 != expected_sha256:
+                raise SourceProviderError("SDK blob checksum differs from the prior page", status_code=409)
+            page = evidence_byte_page(
+                io.BytesIO(cached.data), offset=offset, limit=limit, sha256=cached.sha256,
+            )
+            return self._byte_read_payload(path, commit, cached.sha256, page)
         try:
             with tempfile.TemporaryFile() as output:
                 self._write_blob(commit, path, output)
@@ -188,8 +215,22 @@ class LocalGitProvider:
                 if expected_sha256 and checksum != expected_sha256:
                     raise SourceProviderError("SDK blob checksum differs from the prior page", status_code=409)
                 page = evidence_byte_page(output, offset=offset, limit=limit, sha256=checksum)
+                # Only the whole blob is cacheable; beyond the admission cap the
+                # page above is still delivered from the spool.
+                total = int(page["coverage"]["total"] or 0)
+                blob: bytes | None = None
+                if cache_key is not None and source_byte_cache.admits(total):
+                    output.seek(0)
+                    blob = output.read(total)
         except OSError as exc:
             raise SourceProviderError("SDK evidence storage unavailable", status_code=503) from exc
+        if blob is not None and len(blob) == total:
+            source_byte_cache.store(cache_key, CachedBlob(blob, checksum))
+        return self._byte_read_payload(path, commit, checksum, page)
+
+    def _byte_read_payload(
+        self, path: str, commit: str, checksum: str, page: dict[str, Any],
+    ) -> dict[str, Any]:
         return {
             "source_id": self.config.source_id,
             "commit": commit,
@@ -198,6 +239,29 @@ class LocalGitProvider:
             "blob_sha256": checksum,
             **page,
         }
+
+    def _cache_namespace(self) -> tuple[Any, ...]:
+        """Identity of *this* provider for the shared blob-byte cache.
+
+        The per-instance token makes the namespace exact: a reload, removal and
+        re-registration, or a second provider configured identically all get a
+        fresh namespace, so old bytes are unreachable. The remaining fields are
+        the public routing metadata that decides which blob the provider would
+        serve; credentials are deliberately absent (they are never stored in the
+        process-wide cache).
+        """
+        config = self.config
+        return (
+            self._cache_token,
+            self.kind,
+            config.source_id,
+            config.repo_root,
+            config.ssh_host,
+            str(config.ssh_port),
+            config.ssh_username,
+            "\n".join(config.repos),
+            "discover" if config.discover_repos else "manifest",
+        )
 
     def read_signed(
         self, result_id: str, *, offset: int = 0, limit: int = 400

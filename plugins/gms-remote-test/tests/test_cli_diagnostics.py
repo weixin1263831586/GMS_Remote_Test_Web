@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +19,10 @@ SCRIPT_ARG = SCRIPT.as_posix()
 BASH = os.environ.get("SHELL", "")
 if Path(BASH).name.lower() not in {"bash", "bash.exe"} or not Path(BASH).is_file():
     BASH = "bash"
+
+sys.path.insert(0, str(SCRIPT.parent))
+from gms_agent import cli_inventory  # noqa: E402
+
 
 # Controller URL on loopback keeps _is_test_host() true so the local adb
 # branch (stubbed via PATH) is exercised without SSH or a real device.
@@ -451,6 +458,389 @@ gms-rt-devices-snapshot DIAGDEV
                                "gms-rt-approval-create")
         self.assertEqual(catalog.returncode, 0, catalog.stderr)
         self.assertIn("GMS_RT_HUMAN_SESSION", catalog.stdout)
+
+    # ------------------------------------------------------------------
+    # Discovery: shared filter matching, spelling aliases, completion
+    # ------------------------------------------------------------------
+
+    def _catalog_names(self, *args: str) -> list[str]:
+        result = self.run_cli("gms-rt-system-commands", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [item["name"] for item in json.loads(result.stdout)["commands"]]
+
+    def test_system_commands_filters_match_the_shared_inventory_rules(self):
+        registry = json.loads(
+            (SCRIPT.parent / "cli" / "command-registry.json").read_text(encoding="utf-8")
+        )
+        matching = cli_inventory.matching_commands
+        cases = (
+            ("--group", "devices", {"group": "devices"}),
+            ("--group", "DEVICES", {"group": "devices"}),
+            ("--group", "apk", {"group": "apk"}),
+            ("--query", "artifact", {"query": "artifact"}),
+            ("--query", "auth login", {"query": "auth login"}),
+        )
+        for option, value, filters in cases:
+            with self.subTest(option=option, value=value):
+                expected = [item["name"] for item in matching(registry, **filters)]
+                self.assertEqual(self._catalog_names(option, value), expected)
+
+    def test_system_commands_group_and_query_combine(self):
+        both = self._catalog_names("--group", "devices", "--query", "wait")
+        self.assertTrue(both)
+        self.assertTrue(all(name.startswith("gms-rt-devices-") for name in both), both)
+        self.assertIn("gms-rt-devices-wait", both)
+
+    def test_system_commands_rejects_a_filter_without_a_value(self):
+        result = self.run_cli("gms-rt-system-commands", "--group")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("--group requires a value", result.stderr)
+
+    def test_system_commands_fail_closed_on_a_malformed_registry(self):
+        # Work on a private copy: the shared worktree registry may belong to a
+        # concurrent session and must never be rewritten by a test.
+        runtime = self.root / "runtime"
+        shutil.copytree(SCRIPT.parent, runtime)
+        registry = runtime / "cli" / "command-registry.json"
+        payload = json.loads(registry.read_text(encoding="utf-8"))
+        payload[0]["category"] = {"not": "text"}
+        registry.write_text(json.dumps(payload), encoding="utf-8")
+        result = subprocess.run(
+            [BASH, str(runtime / "gms-remote-test.sh"),
+             "gms-rt-system-commands", "--group", "devices"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=self.env,
+        )
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("filter failed", result.stderr)
+
+    def test_command_describe_accepts_the_same_spellings_as_the_mcp_adapter(self):
+        canonical = self.run_cli(
+            "gms-rt-system-command-describe", "gms-rt-devices-list", "--json"
+        )
+        self.assertEqual(canonical.returncode, 0, canonical.stderr)
+        expected = json.loads(canonical.stdout)["data"]
+        for spelling in ("devices-list", "gms_rt_devices_list", "rt-devices-list",
+                         "  DEVICES-LIST "):
+            with self.subTest(spelling=spelling):
+                result = self.run_cli(
+                    "gms-rt-system-command-describe", spelling, "--json"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["data"], expected)
+
+    def test_command_describe_keeps_unknown_and_unsafe_names_out(self):
+        unknown = self.run_cli("gms-rt-system-command-describe", "not-a-command")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertIn("Unknown command: not-a-command", unknown.stderr)
+        unsafe = self.run_cli("gms-rt-system-command-describe", "devices-list;id")
+        self.assertEqual(unsafe.returncode, 2)
+        self.assertIn("Invalid command name", unsafe.stderr)
+
+    def test_help_emits_local_bash_completion_from_the_registry(self):
+        registry = json.loads(
+            (SCRIPT.parent / "cli" / "command-registry.json").read_text(encoding="utf-8")
+        )
+        result = self.run_cli("gms-rt-system-help", "--bash-completion")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        registered = {item["name"] for item in registry}
+        completed = {
+            line.split()[-1]
+            for line in result.stdout.splitlines()
+            if line.startswith("complete -F _gms_rt_complete ")
+        }
+        self.assertEqual(completed, registered | {"gms-rt"})
+        # One program source: the emitted script must resolve the registry at
+        # completion time instead of embedding a second command list or a
+        # typed input schema.
+        self.assertIn("command-registry.json", result.stdout)
+        self.assertNotIn("inputSchema", result.stdout)
+        completion = self.root / "completion.sh"
+        completion.write_text(result.stdout, encoding="utf-8")
+        self.assertEqual(subprocess.run([BASH, "-n", str(completion)]).returncode, 0)
+
+    def test_bash_completion_takes_at_most_one_shell_name(self):
+        accepted = self.run_cli("gms-rt-system-help", "--bash-completion", "bash")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("complete -F _gms_rt_complete gms-rt", accepted.stdout)
+        for extra in (["zsh"], ["bash", "extra"], ["extra", "bash"]):
+            with self.subTest(arguments=extra):
+                result = self.run_cli("gms-rt-system-help", "--bash-completion", *extra)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Usage: gms-rt-system-help --bash-completion [bash]",
+                              result.stderr)
+
+    def test_completion_option_words_come_from_the_runtime_option_table(self):
+        # No second hand-written flag list: the emitted global words must equal
+        # the machine contract, and the preview word must follow the registry's
+        # local_request_preview declarations.
+        registry = json.loads(
+            (SCRIPT.parent / "cli" / "command-registry.json").read_text(encoding="utf-8")
+        )
+        capabilities = self.run_cli("gms-rt-system-capabilities", "--json")
+        self.assertEqual(capabilities.returncode, 0, capabilities.stderr)
+        declared = {
+            token.split()[0]
+            for token in json.loads(capabilities.stdout)["data"]["global_options"]
+        }
+        completion = self.run_cli("gms-rt-system-help", "--bash-completion")
+        self.assertEqual(completion.returncode, 0, completion.stderr)
+        emitted = dict(
+            re.findall(
+                r"^(_gms_rt_completion_[a-z_]+_words)='([^']*)'$", completion.stdout, re.M
+            )
+        )
+        self.assertEqual(set(emitted["_gms_rt_completion_global_words"].split()), declared)
+        self.assertEqual(emitted["_gms_rt_completion_preview_words"].split(), ["--dry-run"])
+        self.assertTrue(any(entry.get("local_request_preview") for entry in registry))
+
+    def test_help_option_list_matches_the_machine_contract(self):
+        help_output = self.run_cli("gms-rt-system-help")
+        self.assertEqual(help_output.returncode, 0, help_output.stderr)
+        capabilities = self.run_cli("gms-rt-system-capabilities", "--json")
+        declared = [
+            token.split()[0]
+            for token in json.loads(capabilities.stdout)["data"]["global_options"]
+        ]
+        documented: list[str] = []
+        collecting = False
+        for line in help_output.stdout.splitlines():
+            if line.startswith("Global options:"):
+                collecting = True
+            elif collecting:
+                if not line.strip():
+                    break
+                documented.append(line.split()[0])
+        # Help additionally advertises the conditional per-command preview.
+        self.assertEqual([token for token in documented if token != "--dry-run"], declared)
+
+    def test_completion_offers_registry_options_for_the_selected_command(self):
+        completion = self.root / "completion.sh"
+        result = self.run_cli("gms-rt-system-help", "--bash-completion")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        completion.write_text(result.stdout, encoding="utf-8")
+        script = (
+            'source "$1"\n'
+            '_gms_rt_complete_probe() {\n'
+            '    COMP_WORDS=("$@"); COMP_CWORD=$(( $# - 1 )); _gms_rt_complete\n'
+            '    printf "%s\\n" "${COMPREPLY[@]}"\n'
+            '}\n'
+            '_gms_rt_complete_probe gms-rt gms-rt-devi\n'
+            'echo ---\n'
+            '_gms_rt_complete_probe gms-rt-system-commands --q\n'
+            'echo ---\n'
+            '_gms_rt_complete_probe gms-rt-knowledge-ask --d\n'
+            'echo ---\n'
+            '_gms_rt_complete_probe gms-rt-devices-list --d\n'
+            'echo ---\n'
+            '_gms_rt_complete_probe gms-rt gms-rt-system-commands --q\n'
+            'echo ---\n'
+            '_gms_rt_complete_probe gms-rt gms-rt-devices-list --d\n'
+        )
+        probe = subprocess.run(
+            [BASH, "-c", script, "bash", str(completion)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=self.env,
+        )
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        names, group_word, preview_word, plain_word, umbrella_group, umbrella_plain = (
+            probe.stdout.split("---")
+        )
+        # The umbrella form offers the prefix-qualified spelling, which is the
+        # only subcommand spelling the dispatcher accepts.
+        self.assertIn("gms-rt-devices-list", names.split())
+        self.assertNotIn("devices-list", names.split())
+        self.assertEqual(set(group_word.split()), {"--query", "--quiet"})
+        # --dry-run is advertised only where the registry declares a preview.
+        self.assertEqual(preview_word.split(), ["--dry-run"])
+        self.assertNotIn("--dry-run", plain_word.split())
+        # `gms-rt <command> --opt` completes the same options as the link.
+        self.assertEqual(umbrella_group.split(), group_word.split())
+        self.assertEqual(umbrella_plain.split(), plain_word.split())
+
+    def test_bash_completion_needs_no_controller(self):
+        # A dead loopback Controller plus an unconfigured profile store: the
+        # completion program must still be generated and must not probe them.
+        env = dict(self.env)
+        env["GMS_REMOTE_TEST_SERVER"] = "https://127.0.0.1:9"
+        env.pop("GMS_RT_PROFILE", None)
+        env.pop("GMS_AGENT_PROFILE", None)
+        result = subprocess.run(
+            [BASH, SCRIPT_ARG, "gms-rt-system-help", "--bash-completion"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("curl", result.stdout)
+        script = self.root / "completion.sh"
+        script.write_text(result.stdout, encoding="utf-8")
+        probe = subprocess.run(
+            [
+                BASH,
+                "-c",
+                'source "$1"\n'
+                'COMP_WORDS=(gms-rt-system-commands --g); COMP_CWORD=1; '
+                '_gms_rt_complete; printf "%s\\n" "${COMPREPLY[@]}"\n',
+                "bash",
+                str(script),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        self.assertIn("--group", probe.stdout.split())
+
+    # ------------------------------------------------------------------
+    # Zsh completion shares the registry and the runtime option table
+    # ------------------------------------------------------------------
+
+    def _zsh(self) -> str:
+        return shutil.which("zsh") or ""
+
+    def test_zsh_completion_registers_one_pattern_and_no_command_list(self):
+        zsh = self._zsh()
+        if not zsh:
+            self.skipTest("zsh is not installed")
+        result = self.run_cli("gms-rt-system-help", "--zsh-completion")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        script = self.root / "completion.zsh"
+        script.write_text(result.stdout, encoding="utf-8")
+        self.assertEqual(subprocess.run([zsh, "-n", str(script)]).returncode, 0)
+        registrations = [
+            line.strip() for line in result.stdout.splitlines()
+            if line.strip().startswith("compdef")
+        ]
+        self.assertIn("compdef _gms_rt_complete gms-rt", registrations)
+        self.assertIn("compdef -p _gms_rt_complete 'gms-rt-*'", registrations)
+        # Zsh resolves gms-rt-* through that one pattern: no per-command names.
+        self.assertEqual(len(registrations), 2, registrations)
+        self.assertNotIn("complete -F", result.stdout)
+        self.assertNotIn("inputSchema", result.stdout)
+
+    def test_zsh_completion_reuses_the_runtime_option_table(self):
+        zsh = self._zsh()
+        if not zsh:
+            self.skipTest("zsh is not installed")
+        capabilities = self.run_cli("gms-rt-system-capabilities", "--json")
+        declared = {
+            token.split()[0]
+            for token in json.loads(capabilities.stdout)["data"]["global_options"]
+        }
+        bash_completion = self.run_cli("gms-rt-system-help", "--bash-completion")
+        zsh_completion = self.run_cli("gms-rt-system-help", "--zsh-completion")
+        self.assertEqual(zsh_completion.returncode, 0, zsh_completion.stderr)
+
+        def assignments(text: str) -> dict[str, list[str]]:
+            return {
+                key: value.split()
+                for key, value in re.findall(
+                    r"^(_gms_rt_completion_[a-z_]+_words)='([^']*)'$", text, re.M
+                )
+            }
+
+        bash_words, zsh_words = assignments(bash_completion.stdout), assignments(
+            zsh_completion.stdout
+        )
+        self.assertEqual(set(zsh_words), set(bash_words))
+        self.assertEqual(zsh_words, bash_words)
+        self.assertEqual(set(zsh_words["_gms_rt_completion_global_words"]), declared)
+
+    def test_zsh_completion_takes_at_most_one_shell_name(self):
+        zsh = self._zsh()
+        if not zsh:
+            self.skipTest("zsh is not installed")
+        accepted = self.run_cli("gms-rt-system-help", "--zsh-completion", "zsh")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("compdef -p _gms_rt_complete", accepted.stdout)
+        for extra in (["bash"], ["zsh", "extra"]):
+            with self.subTest(arguments=extra):
+                result = self.run_cli("gms-rt-system-help", "--zsh-completion", *extra)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("Usage: gms-rt-system-help --zsh-completion [zsh]",
+                              result.stderr)
+
+    def test_zsh_completion_completes_through_zle(self):
+        # Real ZLE completion driven through zpty: the pattern registration must
+        # offer registry options, the preview flag only where declared, and a
+        # value-taking option must offer profile names.
+        zsh = self._zsh()
+        if not zsh:
+            self.skipTest("zsh is not installed")
+        generated = self.run_cli("gms-rt-system-help", "--zsh-completion")
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        script = self.root / "completion.zsh"
+        script.write_text(generated.stdout, encoding="utf-8")
+        profiles = self.root / "config/gms-agent/profiles"
+        profiles.mkdir(parents=True)
+        for name in ("prod", "stage"):
+            (profiles / f"{name}.toml").write_text("x", encoding="utf-8")
+        zle = self.root / "zle.zsh"
+        zle.write_text(
+            "zmodload zsh/zpty\n"
+            "zpty -b z zsh -f -i\n"
+            f"zpty -w z 'autoload -Uz compinit; compinit -u -d {self.root}/dump'\n"
+            f"zpty -w z 'source {script}'\n"
+            "zpty -w z 'PS1=\"R> \"; RPROMPT=\"\"'\n"
+            "sleep 1.5\n"
+            "while zpty -r -t z c 2>/dev/null; do :; done\n"
+            "probe() {\n"
+            "  local typed=$1 want=$2 acc=\"\"\n"
+            "  zpty -w -n z \"$typed\"$'\\t'\n"
+            "  for i in {1..40}; do\n"
+            "    if zpty -r -t z c 2>/dev/null; then acc+=$c; fi\n"
+            "    acc=${acc//[$'\\a\\r']/}\n"
+            "    [[ $acc == *$want* ]] && break\n"
+            "    sleep 0.1\n"
+            "  done\n"
+            "  if [[ $acc == *$want* ]]; then print \"PASS $want\"\n"
+            "  else print \"FAIL $want\" >&2; fi\n"
+            "  zpty -w -n z $'\\u0003'\n"
+            "  sleep 0.3\n"
+            "  while zpty -r -t z c 2>/dev/null; do :; done\n"
+            "}\n"
+            "probe $'gms-rt-system-commands --quer' '--query'\n"
+            "probe $'gms-rt gms-rt-devi' 'gms-rt-devices-'\n"
+            "probe $'gms-rt-knowledge-ask --d' '--dry-run'\n"
+            "probe $'gms-rt-devices-list --profile ' 'prod'\n"
+            "probe $'gms-rt gms-rt-system-commands --quer' '--query'\n"
+            "probe $'gms-rt gms-rt-devices-list --in' '--insecure'\n"
+            "probe $'gms-rt gms-rt-knowledge-ask --d' '--dry-run'\n"
+            "zpty -d z\n",
+            encoding="utf-8",
+        )
+        completed = subprocess.run(
+            [zsh, "-f", str(zle)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=self.env,
+            timeout=120,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            [line for line in completed.stdout.splitlines() if line.startswith("PASS")],
+            [
+                "PASS --query", "PASS gms-rt-devices-", "PASS --dry-run", "PASS prod",
+                "PASS --query", "PASS --insecure", "PASS --dry-run",
+            ],
+            completed.stdout + completed.stderr,
+        )
 
 
 if __name__ == "__main__":

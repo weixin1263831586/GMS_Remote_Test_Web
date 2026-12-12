@@ -60,46 +60,26 @@ from pathlib import Path
 from typing import Any
 
 
-def _load_tool_schemas():
-    """Load sibling schema declarations in both script and dynamic-load modes."""
-    try:
-        import mcp_tool_schemas
-
-        return mcp_tool_schemas
-    except ModuleNotFoundError as exc:
-        if exc.name != "mcp_tool_schemas":
-            raise
+def _load_runtime_module(name):
+    """Load packaged helpers in both executable and importlib entry points."""
     spec = importlib.util.spec_from_file_location(
-        "mcp_tool_schemas", Path(__file__).with_name("mcp_tool_schemas.py")
+        name, Path(__file__).parent / (name.replace(".", "/") + ".py"),
     )
     if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load MCP tool schemas")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-mcp_tool_schemas = _load_tool_schemas()
-
-
-def _load_typed_tools(name):
-    spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).with_name(name + ".py"),
-    )
-    if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load typed tools: " + name)
+        raise RuntimeError("cannot load runtime module: " + name)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-mcp_deployment_tools = _load_typed_tools("mcp_deployment_tools")
-mcp_repair_policy = _load_typed_tools("mcp_repair_policy")
-mcp_debug_tools = _load_typed_tools("mcp_debug_tools")
-mcp_device_shell_tools = _load_typed_tools("mcp_device_shell_tools")
-mcp_evidence_tools = _load_typed_tools("mcp_evidence_tools")
-version_guard = _load_typed_tools("version_guard")
+cli_inventory = _load_runtime_module("gms_agent.cli_inventory")
+mcp_tool_schemas = _load_runtime_module("mcp_tool_schemas")
+mcp_deployment_tools = _load_runtime_module("mcp_deployment_tools")
+mcp_repair_policy = _load_runtime_module("mcp_repair_policy")
+mcp_debug_tools = _load_runtime_module("mcp_debug_tools")
+mcp_device_shell_tools = _load_runtime_module("mcp_device_shell_tools")
+mcp_evidence_tools = _load_runtime_module("mcp_evidence_tools")
+version_guard = _load_runtime_module("version_guard")
 
 
 def _follow_current_version() -> None:
@@ -119,7 +99,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.106"
+SERVER_VERSION = "0.22.107"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -336,13 +316,12 @@ def bounded_text(data: Any) -> str:
 
 
 def normalize_command(command: str) -> str:
-    """Accept bare, gms-rt-prefixed, or human command names."""
-    value = str(command or "").strip().replace("_", "-").lower()
-    if value.startswith("gms-rt-"):
-        return value
-    if value.startswith("rt-"):
-        return f"gms-{value}"
-    return f"gms-rt-{value}"
+    """Accept bare, gms-rt-prefixed, or human command names.
+
+    The spelling rules live in ``cli_inventory`` so the CLI dispatcher and this
+    adapter cannot disagree about which command an input names.
+    """
+    return cli_inventory.normalize_command_name(command)
 
 
 def _bash_executable() -> str:
@@ -733,22 +712,17 @@ def _suggest(command: str, catalog: dict[str, Any], limit: int = 3) -> list[str]
 def _catalog_lines(
     catalog: dict[str, Any], group: str | None = None, query: str | None = None
 ) -> str:
-    """Render the compact one-line-per-command inventory."""
-    wanted = (group or "").strip().casefold()
-    terms = (query or "").casefold().split()
+    """Render the compact one-line-per-command inventory.
+
+    Selection uses the same ``cli_inventory.matching_commands`` rules as
+    ``gms-rt-system-commands --group/--query``, so both discovery surfaces
+    answer a filter identically. Malformed filters raise ``ValueError``.
+    """
     lines: list[str] = []
     counts: dict[str, int] = {}
-    for name in sorted(catalog):
-        descriptor = catalog[name]
-        category = descriptor.get("category", "")
-        if wanted and wanted not in name and wanted not in category:
-            continue
-        searchable = " ".join(
-            [name, name.replace("-", " "), category, descriptor.get("summary", ""), descriptor.get("usage", ""),
-             *descriptor.get("mcp_tools", [])]
-        ).casefold()
-        if not all(term in searchable for term in terms):
-            continue
+    commands = [catalog[name] for name in sorted(catalog)]
+    for descriptor in cli_inventory.matching_commands(commands, group=group or "", query=query or ""):
+        name = descriptor["name"]
         mode = str(descriptor.get("mode", "read_only"))
         counts[mode] = counts.get(mode, 0) + 1
         flags: list[str] = []
@@ -1427,7 +1401,15 @@ def describe_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
         return json.dumps(
             {"tool": tool, "command": descriptor}, ensure_ascii=False, separators=(",", ":")
         ), False
-    normalized = normalize_command(command)
+    normalized = cli_inventory.canonical_command_name(command)
+    if normalized is None:
+        # Fail closed on input that cannot be a command name instead of
+        # probing the catalog with arbitrary text.
+        return (
+            f"invalid command name: {command}. Use a registered gms-rt-* "
+            "name; call gms_rt_commands to list commands.",
+            True,
+        )
     descriptor = catalog.get(normalized)
     if descriptor is None:
         suggestions = ", ".join(_suggest(normalized, catalog)) or "none"
@@ -1447,7 +1429,13 @@ def commands_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             "(jq required) and GMS_REMOTE_TEST_SERVER settings",
             True,
         )
-    return _catalog_lines(catalog, group=arguments.get("group"), query=arguments.get("query")), False
+    try:
+        rendered = _catalog_lines(
+            catalog, group=arguments.get("group"), query=arguments.get("query")
+        )
+    except ValueError as error:
+        return f"invalid command filter: {error}", True
+    return rendered, False
 
 
 def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:

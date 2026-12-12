@@ -20,7 +20,13 @@ from features.auth import (
     require_permission_when_auth_required,
 )
 from features.build.repository import BuildStore
-from features.build.service import BuildExecutionError, BuildNotFoundError, BuildService
+from features.build.service import (
+    BUILD_LOG_PAGE_MAX_BYTES,
+    BuildExecutionError,
+    BuildLogPageConflictError,
+    BuildNotFoundError,
+    BuildService,
+)
 from features.users import owner_id_from_request
 from foundation.config import settings
 from foundation.config_paths import build_servers_path
@@ -256,15 +262,43 @@ async def tail_build_log(
     job_id: str,
     request: Request,
     lines: int = Query(200, ge=1, le=5000),
+    byte_offset: int | None = Query(None, ge=0),
+    byte_limit: int = Query(BUILD_LOG_PAGE_MAX_BYTES, ge=1, le=BUILD_LOG_PAGE_MAX_BYTES),
+    expected_generation: int | None = Query(None, ge=0),
+    include_digest: bool = Query(False),
+    # 认证 ≠ 授权:读取构建日志也算证据访问,build.read 与 owner 分区在打开
+    # 任何远端/本地文件之前先判定。
     _user: CurrentUser | None = Depends(
         require_permission_when_auth_required("build.read")
     ),
 ):
+    """Tail the build log, or read one exact byte page when ``byte_offset`` is given.
+
+    ``byte_offset`` opts into the byte-page contract (base64 content plus a
+    coverage window a follower resumes from); omitting it keeps the line-tail
+    response unchanged. ``expected_generation`` and ``include_digest`` are page
+    options, so passing either alone also selects the byte-page response.
+    """
+    page_mode = (
+        byte_offset is not None or expected_generation is not None or include_digest
+    )
     try:
         _owned_build_job(job_id, request)
+        if page_mode:
+            page = await run_in_threadpool(
+                build_service.read_log_page,
+                job_id,
+                byte_offset=int(byte_offset or 0),
+                byte_limit=byte_limit,
+                expected_generation=expected_generation,
+                include_digest=include_digest,
+            )
+            return {"success": True, "data": page}
         text = await run_in_threadpool(build_service.tail_log, job_id, lines=lines)
     except BuildNotFoundError as exc:
         return error_response(str(exc), 404)
+    except BuildLogPageConflictError as exc:
+        return ApiError.conflict(str(exc)).to_response()
     except BuildExecutionError as exc:
         return _build_error_response(exc, action="读取构建日志")
     return {"success": True, "data": {"text": text}}

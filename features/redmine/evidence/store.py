@@ -12,6 +12,13 @@ Storage layout under ``owner_redmine_root(owner_id)``:
     evidence/<issue_id>/<snapshot_id>/manifest.json   (normalized manifest)
     evidence/<issue_id>/<snapshot_id>/attachments/<artifact_id>/<name>
     evidence/<issue_id>/<snapshot_id>/derived/<artifact_id>.txt
+    evidence/<issue_id>/<snapshot_id>/validators/<artifact_id>.json
+
+The ``validators/`` sidecar records the strong entity-tag and a non-secret
+fingerprint of the URL the original came from, used to revalidate that
+original on a later refresh. It sits outside the ``attachments/`` member
+namespace, so no stored filename can collide with it, and it is never exposed
+by the artifact API.
 
 Paths stored in the DB are relative to the owner evidence root; they are
 server-internal and must never be returned to clients.
@@ -729,6 +736,62 @@ class EvidenceStore:
             return None
         return self._artifact_from_row(row)
 
+    def prior_ready_artifacts(
+        self,
+        *,
+        issue_id: int,
+        attachment_id: str,
+        exclude_snapshot_id: str,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Retained, complete originals of the same issue and attachment.
+
+        The caller decides whether one of them may be revalidated instead of
+        re-sending a body; this lookup only narrows the candidates to ready
+        artifacts of the same owner's store and the same issue, newest first.
+        A snapshot that is still active is excluded: its bytes may still be
+        changing. ``stored_path``/``redmine_source`` are returned for that
+        server-side decision and inherit the internal-only contract of this
+        store.
+        """
+        with self._lock, contextlib.closing(self._connect()) as conn, conn:
+            rows = conn.execute(
+                """
+                SELECT a.*,
+                       s.issue_id AS issue_id,
+                       s.manifest_json AS snapshot_manifest_json,
+                       s.status AS snapshot_status
+                FROM redmine_evidence_artifacts AS a
+                JOIN redmine_evidence_snapshots AS s
+                  ON s.snapshot_id = a.snapshot_id
+                WHERE a.attachment_id = ?
+                  AND a.snapshot_id != ?
+                  AND a.status = 'ready'
+                  AND s.issue_id = ?
+                  AND s.status IN ('ready', 'partial')
+                ORDER BY instant_key(s.created_at) DESC, s.rowid DESC,
+                         instant_key(a.created_at) DESC, a.rowid DESC
+                LIMIT ?
+                """,
+                (
+                    str(attachment_id or ""),
+                    str(exclude_snapshot_id or ""),
+                    int(issue_id),
+                    int(limit),
+                ),
+            ).fetchall()
+        candidates: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                manifest = json.loads(item.pop("snapshot_manifest_json") or "{}")
+            except ValueError:
+                manifest = {}
+            item["redmine_source"] = str((manifest or {}).get("redmine_source") or "")
+            item["snapshot_status"] = str(item.get("snapshot_status") or "")
+            candidates.append(item)
+        return candidates
+
     def list_artifacts(self, snapshot_id: str) -> list[dict[str, Any]]:
         with self._lock, contextlib.closing(self._connect()) as conn, conn:
             rows = conn.execute(
@@ -740,6 +803,35 @@ class EvidenceStore:
                 (str(snapshot_id or ""),),
             ).fetchall()
         return [self._artifact_from_row(row) for row in rows]
+
+    def _internal_artifact_paths(self, snapshot_id: str) -> dict[str, dict[str, str]]:
+        """Server-internal stored/derived paths for one snapshot, in one query.
+
+        Search and index repair need the on-disk location of every artifact of
+        a snapshot. ``list_artifacts`` deliberately strips those fields so no
+        API/MCP/CLI response can leak them, so this private read exposes them
+        to trusted in-process callers only: per-owner store, snapshot-scoped
+        query, and row order identical to ``list_artifacts`` so callers that
+        walk a snapshot keep their stable ordering. Never return it to a
+        client, and never join it onto an artifact payload.
+        """
+        with self._lock, contextlib.closing(self._connect()) as conn, conn:
+            rows = conn.execute(
+                """
+                SELECT artifact_id, stored_path, derived_text_path
+                FROM redmine_evidence_artifacts
+                WHERE snapshot_id = ?
+                ORDER BY instant_key(created_at), artifact_id
+                """,
+                (str(snapshot_id or ""),),
+            ).fetchall()
+        return {
+            str(row["artifact_id"]): {
+                "stored_path": str(row["stored_path"] or ""),
+                "derived_text_path": str(row["derived_text_path"] or ""),
+            }
+            for row in rows
+        }
 
     @staticmethod
     def _artifact_from_row(row: sqlite3.Row) -> dict[str, Any]:

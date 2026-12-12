@@ -135,12 +135,12 @@
 | `gms-rt-suites-search` | Search filenames within a Worker test suite | gms-rt-suites-search <worker_id> <suite_path> <query> [limit] |
 | `gms-rt-suites-verify` | Compare a Controller suite archive with a trusted SHA-256 | gms-rt-suites-verify <filename> <sha256> |
 | `gms-rt-system-capabilities` | Print the CLI contract, global options, and exit codes | gms-rt-system-capabilities |
-| `gms-rt-system-command-describe` | Describe one CLI command for machine execution | gms-rt-system-command-describe <command> |
-| `gms-rt-system-commands` | Print the machine-readable command inventory | gms-rt-system-commands [--group CATEGORY] [--query KEYWORDS] |
+| `gms-rt-system-command-describe` | Describe one CLI command by any accepted spelling (bare, gms-rt-, underscored) | gms-rt-system-command-describe <command> |
+| `gms-rt-system-commands` | List registered CLI commands with safety metadata, optionally filtered by --group/--query | gms-rt-system-commands [--group CATEGORY] [--query KEYWORDS] |
 | `gms-rt-system-docs` | Read the Controller API documentation catalog | gms-rt-system-docs |
 | `gms-rt-system-doctor` | Check controller, session, tools, devices, and suites for an operation scope | gms-rt-system-doctor [read\|device\|firmware\|gsi\|test] |
 | `gms-rt-system-health` | Check Controller service liveness and version | gms-rt-system-health |
-| `gms-rt-system-help` | Show the human-readable CLI command list | gms-rt-system-help |
+| `gms-rt-system-help` | Show the human-readable CLI command list, or emit local Bash/Zsh completion | gms-rt-system-help [--bash-completion [bash] \| --zsh-completion [zsh]] |
 | `gms-rt-system-selfcheck` | One-shot read-only agent environment report (auth, health, devices, suites, hints) | gms-rt-system-selfcheck [--minimal] |
 | `gms-rt-system-skills` | Download a Controller-hosted Skill archive to the current directory | gms-rt-system-skills [skill_name] |
 | `gms-rt-system-update` | Reinstall the latest Skill and CLI command links | gms-rt-system-update |

@@ -10,32 +10,32 @@
 | 02 | 全部 MCP 工具与 CLI、SDK、HTTP 入口映射审核。 | 01 | Codex | 部分验证 | `command-registry.json` 登记 63 条 CLI 映射，另有 2 个 MCP 原生入口。服务令牌可见 62 个 | SDK 和 HTTP 执行映射仅核实快速路径及已改证据入口 |
 | 03 | 唯一命令元数据注册表收敛。 | 01–02 | Codex | 部分验证 | CLI 注册表派生 MCP 对应关系和安全注解 | 参数/结果元数据还存在独立声明 |
 | 04 | 公共参数及结果 Schema 统一。 | 03 | Codex | 待实施 | — | — |
-| 05 | 统一能力分类及关键词检索。 | 03 | Codex | 部分验证 | `gms_rt_commands` 支持按域和关键词发现 | CLI 与 MCP 检索参数尚未共用 |
+| 05 | 统一能力分类及关键词检索。 | 03 | Codex / KKAgent `7a43c298-9113-4629-9cf0-412b32f2c89e` | 部分验证 | CLI 和 MCP 复用目录匹配与命令拼写规则，`audit_contract.py` 验证四组跨入口过滤 | 能力注册表完整统一及验收版本的真实客户端回归 |
 | 06 | 统一风险、权限及审批契约。 | 02–04 | Codex | 部分验证 | 通用运行器显式要求只读且安全，元数据刷新失败拒绝执行 | 全部权限与审批场景端到端验收 |
-| 07 | CLI 帮助、补全及 MCP 描述派生统一。 | 03–05 | Codex | 待实施 | — | — |
+| 07 | CLI 帮助、补全及 MCP 描述派生统一。 | 03–05 | Codex / KKAgent `7a43c298-9113-4629-9cf0-412b32f2c89e` | 部分验证 | CLI 帮助、Bash 和 Zsh 补全读取命令注册表。已实测 Zsh 交互补全及 Bash 候选集 | MCP 全部类型化描述与公共参数契约收敛 |
 | 08 | 历史重复命令元数据及包装代码清理。 | 03–07 | Codex | 部分实施 | 删除 MCP 的工具名到 CLI 的推断路径及重复危险工具集合 | 各业务独立包装仍待逐项核对 |
 | 09 | 保留强类型 MCP 及原生延迟加载能力。 | 02,06 | Codex | 部分验证 | 全部强类型入口继续注册，轻量模式可选 | KKAgent 原生披露实测 |
 | 10 | 完善轻量 MCP 命令发现及描述入口。 | 05–06,09 | Codex / KKAgent 5ae6768f-4dc2-40c7-bfe8-8881bbc46d3d | 部分验证 | `gms_rt_context minimal`、轻量四工具与 typed describe 测试覆盖 | 实际客户端验收 |
 | 11 | 公共执行路径与安全审批保持一致。 | 04,06,09–10 | Codex | 待实施 | — | — |
 | 12 | CLI + Skill 无 MCP 调用模式。 | 05,07 | Codex / KKAgent 5ae6768f-4dc2-40c7-bfe8-8881bbc46d3d | 部分验证 | KKAgent 实现 CLI 自检范围，CLI 入口测试 48 通过（隔离工作树） | 真实接入客户端的无 MCP 运行 |
 | 13 | Skill 及业务 references 渐进式加载。 | 10,12 | Codex / KKAgent 5ae6768f-4dc2-40c7-bfe8-8881bbc46d3d | 部分实施 | Skill 和接入参考已链接最小检查及按需工具清单 | 业务参考渐进加载和真实 Token 实测 |
-| 14 | KKAgent 渐进式披露及 Prompt Cache 实测。 | 09–10 | Codex | 待实施 | — | — |
-| 15 | Codex、Kimi、agy、Grok 兼容性验收。 | 09–13 | Codex | 部分验证 | 本地可运行 kkagent 0.6.4、Codex 0.169.0、Kimi 2.4.1、agy 1.5.28、Grok 1.0.106 | 安装版本探测已完成，实际 Agent 端到端执行待测 |
+| 14 | KKAgent 渐进式披露及 Prompt Cache 实测。 | 09–10 | Codex | 部分验证 | KKAgent 实际调用已安装 0.22.102 的 MCP。该轮 44,419 输入 Token（含 2,816 缓存读取）、752 输出 Token，32.93 秒 | 本轮没有调用 SelectTools。待用同一任务对照全量与按需披露，并在验收版本复测 |
+| 15 | Codex、Kimi、agy、Grok 兼容性验收。 | 09–13 | Codex | 部分验证 | Codex 在 `workspace-write` 沙箱执行目标分支的本地 CLI 目录查询成功。三种已安装客户端的 doctor 通过，工作树 CLI 0.22.107 在 KKAgent profile 下通过 Controller 最小自检 | Codex、Kimi 的 Controller 最小自检返回认证失败。Kimi 和 agy 的模型调用受限流或配额限制，Grok 未完成调用 |
 | 16 | 诊断证据有损截断清理。 | 04 | Codex | 部分验证 | MCP CLI/SDK 结果的共用适配保留大型多字节证据与覆盖字段 | 固件轮询及业务侧其它截断路径待核 |
 | 17 | 完整原始证据持久化及引用。 | 16 | Codex / KKAgent adae562e-a139-4efd-b2d4-7ee15577abca | 部分验证 | SDK 临时字节流及 Redmine 原文件 Range 支持 | 跨业务统一的持久引用及恢复 |
 | 18 | 统一完整性、版本及来源契约。 | 16–17 | Codex | 部分验证 | `foundation/files.py` 提供统一字节窗口，SDK 绑定 commit + SHA-256 | 全部业务来源、引用及原件版本统一 |
 | 19 | 公共检索、范围读取、完整读取及流式交付。 | 18 | Codex / KKAgent adae562e-a139-4efd-b2d4-7ee15577abca | 部分验证 | SDK CLI/MCP/SDK/HTTP 字节入口，Redmine 原件支持 Range | 其它证据域及全部精确检索入口接入 |
 | 20 | 证据分页、游标及覆盖状态统一。 | 18–19 | Codex / KKAgent adae562e-a139-4efd-b2d4-7ee15577abca | 部分验证 | 字节级半开窗口和下一偏移，Redmine Range/If-Range | 全部业务游标、覆盖及冲突语义 |
-| 21 | 内容哈希缓存及重复证据去重。 | 17–18 | Codex | 待实施 | — | — |
+| 21 | 内容哈希缓存及重复证据去重。 | 17–18 | Codex / KKAgent `ab2a4195-e8ef-4814-a662-93e7179829c5` | 部分验证 | SDK 对可缓存的 Git 原始字节复用已验证 SHA-256，连续页只需一次传输 | 跨业务的原始证据和解析索引复用 |
 | 22 | 跨会话证据复用及权限隔离。 | 06,18,21 | Codex | 部分验证 | Redmine Range 仍强制 owner 和 scope，缓存复用需上游当前身份重验 | 跨会话 SDK/报告/知识缓存安全验证 |
-| 23 | Redmine 增量快照及完整附件索引。 | 18–22 | Codex / KKAgent adae562e-a139-4efd-b2d4-7ee15577abca | 部分验证 | 已复核 KKAgent HTTP Range 改动（41 项通过）。CLI 拒绝不完整传输与哈希不符的附件 | 上游增量获取、全部评论/附件授权及解析去重 |
-| 24 | SDK 真实版本及源码完整性校验。 | 18–22 | Codex | 部分验证 | 真实临时 Git Blob 分页重组及 SHA-256 冲突回归，审计 SSH 执行器支持原始字节流 | 真实远程 SDK、OpenGrok、Manifest 和编译设备环境 |
-| 25 | APK、报告及知识库公共证据机制接入。 | 18–22 | Codex / KKAgent a6e027fc-9047-4c65-a9d0-c4275814ba75 | 进行中 | APK 已委托隔离任务，复用 SDK 的字节证据契约 | APK 接入核验，报告及知识运行时接入 |
-| 26 | Redmine 确定性证据准备及批量检索。 | 23 | Codex | 待实施 | — | — |
+| 23 | Redmine 增量快照及完整附件索引。 | 18–22 | Codex / KKAgent `c7bac72c-c8ed-4a5b-98f6-80186610ca54` | 部分验证 | 附件增量刷新使用当前身份的条件 GET，精确匹配的强 ETag 和 304 允许复用已校验原件。缺失或哈希冲突触发全量重取，截断响应不入库。隔离证据套件 204 项、集成回归 33 项通过。KKAgent profile 的 Redmine 只读权限及凭据状态检查成功 | 真实上游的工单、完整评论及附件规模，解析与索引复用 |
+| 24 | SDK 真实版本及源码完整性校验。 | 18–22 | Codex / KKAgent `ab2a4195-e8ef-4814-a662-93e7179829c5` | 部分验证 | SSH 行视图与字节视图对同一 Git Blob 报告原始字节 SHA-256，超限文件可分段重组。隔离工作树 199 项 SDK 测试通过，归并后 13 项定向测试通过 | 真实远程 SDK、OpenGrok、Manifest 和编译设备环境 |
+| 25 | APK、报告及知识库公共证据机制接入。 | 18–22 | Codex / KKAgent `64e0bb2c-572a-4f78-a72e-08a213eaf40d` | 部分验证 | APK 源码与知识 Markdown 已有字节入口。Controller 本地报告成员新增含内容摘要的 HTTP Range 读取，报告隔离回归 190 项通过 | Worker-only 报告原文按需读取、报告无整文件复制分页及真实跨入口回归 |
+| 26 | Redmine 确定性证据准备及批量检索。 | 23 | Codex / KKAgent `c7bac72c-c8ed-4a5b-98f6-80186610ca54` | 部分验证 | 批量检索按授权快照一次读取附件路径索引，保留覆盖、顺序与引用，集成回归 20 项通过 | 派生 ZIP 索引复用待集成，真实工单的批量检索与分析待验收 |
 | 27 | 历史问题、Gerrit 及知识证据关联。 | 23–24,26 | Codex | 待实施 | — | — |
 | 28 | Android SDK 工作区及 Manifest 版本绑定。 | 24 | Codex | 待实施 | — | — |
 | 29 | SDK 源码本地读取与远端检索职责分离。 | 24,28 | Codex | 待实施 | — | — |
-| 30 | 编译事件、增量日志及产物校验。 | 17–20,28–29 | Codex / KKAgent 005068a8-bce2-4c97-9c8a-1a625effe90e | 进行中 | 构建增量日志读取已进入生产接入 | 构建事件、产物校验、真实 SDK |
+| 30 | 编译事件、增量日志及产物校验。 | 17–20,28–29 | Codex / KKAgent `b03de625-8268-456f-b68b-e08b18edc32e` | 部分验证 | 构建日志新增按执行代次约束的原始字节分页，经 `.done` 确认原文完整。摘要和返回页基于同一次读取，隔离构建测试 89 项通过 | 构建事件、产物校验、真实 SDK，以及 SFTP 相同大小与时间戳下的版本证明 |
 | 31 | 设备部署及持续调试生命周期复用。 | 11,28,30 | Codex | 待实施 | — | — |
 | 32 | 公共诊断四件套复用及重复模型分析清理。 | 23–31 | Codex | 待实施 | — | — |
 | 33 | 公共证据缺失、冲突及异常恢复机制。 | 18–25,32 | Codex | 待实施 | — | — |
@@ -45,7 +45,7 @@
 | 37 | 大型日志及完整源码无损读取验收。 | 16–25,30 | Codex / KKAgent adae562e-a139-4efd-b2d4-7ee15577abca | 部分验证 | 覆盖超过 8 MiB 的真实 Git Blob、多字节及非法 UTF-8、Redmine 原件 HTTP Range | 真实日志、APK、报告、知识文档的跨入口验收 |
 | 38 | Redmine 及 SDK 相同任务 A/B 准确性验证。 | 26–33,35–37 | Codex | 待实施 | — | — |
 | 39 | Token、缓存、调用次数及耗时实测。 | 14–15,38 | Codex | 待实施 | — | — |
-| 40 | 生产服务、实机 Runner 及全量 CI 验收。 | 34–39 | Codex | 待实施 | — | — |
+| 40 | 生产服务、实机 Runner 及全量 CI 验收。 | 34–39 | Codex | 部分验证 | 推送基线 `fa1797b7a` 已检查 GitHub CI。Agent 0.22.107 的本地 `agent-check` 及 `agent-sync-check` 已通过，问题分支在独立工作树修复 | 同一最终 HEAD 的完整 CI、真实 Android SDK 和设备、生产部署及 Runner 验收 |
 
 ## 执行记录
 

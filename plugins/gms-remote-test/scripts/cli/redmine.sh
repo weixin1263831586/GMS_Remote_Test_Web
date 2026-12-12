@@ -526,16 +526,28 @@ gms-rt-artifact-read() {
 }
 
 gms-rt-redmine-artifact-failures() {
-    local artifact_id="$1"
+    local artifact_id="${1:-}" offset=0 limit=50 option
     [ -z "$artifact_id" ] && { error "Artifact ID required. Usage: gms-rt-redmine-artifact-failures <artifact_id>"; return "$GMS_RT_EXIT_USAGE"; }
+    shift
+    while [ "$#" -gt 0 ]; do
+        option="$1"
+        shift
+        [ "$#" -gt 0 ] || return "$GMS_RT_EXIT_USAGE"
+        case "$option" in
+            --offset) offset="$1" ;;
+            --limit) limit="$1" ;;
+            *) return "$GMS_RT_EXIT_USAGE" ;;
+        esac
+        shift
+    done
     check_jq
-    local url="/redmine-agent/artifacts/$(_urlencode "$artifact_id")/failures"
+    local url="/redmine-agent/artifacts/$(_urlencode "$artifact_id")/failures?offset=$(_urlencode "$offset")&limit=$(_urlencode "$limit")"
     if [ "$GMS_RT_OUTPUT" = "json" ]; then
         api_call "$url" "GET" | jq '.'
         return $?
     fi
     api_call "$url" "GET" | jq -r '.data |
-        "parser: \(.parser // "-")  failures: \(.total // 0)",
+        "parser: \(.parser // "-")  failures: \(.total // 0)  next offset: \(.next_offset // "-")",
         (if .note then "  note: \(.note)" else empty end),
         (.failures[] | "[\(.module)] \(.test)  (\(.result))\n  \(.first_stack_line // "-")\n  src: \(.source)")'
 }
@@ -715,11 +727,26 @@ gms-rt-apk-analyze-attachment() {
     fi
 }
 
+_gms_rt_source_window_query() {
+    local offset="$1" limit="$2" unit="$3" expected_sha256="$4"
+    case "$unit" in
+        lines) limit="${limit:-400}" ;;
+        bytes) limit="${limit:-65536}" ;;
+        *) error "--unit must be lines or bytes"; return "$GMS_RT_EXIT_USAGE" ;;
+    esac
+    printf '&offset=%s&limit=%s' "$(_urlencode "$offset")" "$(_urlencode "$limit")"
+    if [ "$unit" = bytes ]; then
+        printf '&unit=bytes'
+    fi
+    if [ -n "$expected_sha256" ]; then
+        printf '&expected_sha256=%s' "$(_urlencode "$expected_sha256")"
+    fi
+}
+
 gms-rt-apk-source-read() {
     local task_id="$1"
     local path="$2"
-    local offset=0
-    local limit=400
+    local offset=0 limit="" unit=lines expected_sha256=""
     shift 2 2>/dev/null || true
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -733,14 +760,21 @@ gms-rt-apk-source-read() {
                 [ $# -gt 0 ] || { error "--limit requires a value"; return "$GMS_RT_EXIT_USAGE"; }
                 limit="$1"
                 ;;
+            --unit) shift; [ $# -gt 0 ] || { error "--unit requires a value"; return "$GMS_RT_EXIT_USAGE"; }; unit="$1" ;;
+            --expected-sha256) shift; [ $# -gt 0 ] || { error "--expected-sha256 requires a value"; return "$GMS_RT_EXIT_USAGE"; }; expected_sha256="$1" ;;
             *) error "Unexpected argument: $1"; return "$GMS_RT_EXIT_USAGE" ;;
         esac
         shift
     done
-    [ -z "$task_id" ] || [ -z "$path" ] && { error "Usage: gms-rt-apk-source-read <task_id> <path> [--offset N] [--limit N]"; return "$GMS_RT_EXIT_USAGE"; }
+    if [ -z "$task_id" ] || [ -z "$path" ]; then
+        error "Usage: gms-rt-apk-source-read <task_id> <path> [--offset N] [--limit N] [--unit lines|bytes] [--expected-sha256 SHA256]"
+        return "$GMS_RT_EXIT_USAGE"
+    fi
     check_jq
-    local url="/apk/source-read/$(_urlencode "$task_id")?path=$(_urlencode "$path")&offset=$offset&limit=$limit"
-    if [ "$GMS_RT_OUTPUT" = "json" ]; then
+    local query url
+    query=$(_gms_rt_source_window_query "$offset" "$limit" "$unit" "$expected_sha256") || return $?
+    url="/apk/source-read/$(_urlencode "$task_id")?path=$(_urlencode "$path")$query"
+    if [ "$GMS_RT_OUTPUT" = "json" ] || [ "$unit" = bytes ]; then
         api_call "$url" "GET" | jq '.'
         return $?
     fi
@@ -862,15 +896,9 @@ gms-rt-sdk-read() {
     # SSH 往返，通用 30s 不够（覆盖环境变量与 search 保持一致）。
     local CURL_TIMEOUT="${GMS_SDK_CURL_TIMEOUT:-480}"
     check_jq
-    case "$unit" in
-        lines) limit="${limit:-400}" ;;
-        bytes) limit="${limit:-65536}" ;;
-        *) error "--unit must be lines or bytes"; return "$GMS_RT_EXIT_USAGE" ;;
-    esac
-    local url="/sdk/read?result_id=$(_urlencode "$result_id")&offset=$(_urlencode "$offset")&limit=$(_urlencode "$limit")"
-    if [ "$unit" = bytes ] || [ -n "$expected_sha256" ]; then
-        url+="&unit=$unit&expected_sha256=$(_urlencode "$expected_sha256")"
-    fi
+    local query url
+    query=$(_gms_rt_source_window_query "$offset" "$limit" "$unit" "$expected_sha256") || return $?
+    url="/sdk/read?result_id=$(_urlencode "$result_id")$query"
     if [ "$GMS_RT_OUTPUT" = "json" ] || [ "$unit" = bytes ]; then
         api_call "$url" "GET" | jq '.'
         return $?

@@ -2369,7 +2369,7 @@
   },
   {
     "name": "gms-rt-system-command-describe",
-    "summary": "Describe one CLI command for machine execution",
+    "summary": "Describe one CLI command by any accepted spelling (bare, gms-rt-, underscored)",
     "usage": "gms-rt-system-command-describe <command>",
     "category": "system",
     "mode": "read_only",
@@ -2389,7 +2389,7 @@
   },
   {
     "name": "gms-rt-system-commands",
-    "summary": "Print the machine-readable command inventory",
+    "summary": "List registered CLI commands with safety metadata, optionally filtered by --group/--query",
     "usage": "gms-rt-system-commands [--group CATEGORY] [--query KEYWORDS]",
     "category": "system",
     "mode": "read_only",
@@ -2398,7 +2398,7 @@
     "requires_explicit_authorization": false,
     "human_session_required": false,
     "supports_json": true,
-    "output_shape": "data-array",
+    "output_shape": "data-object",
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
@@ -2460,8 +2460,8 @@
   },
   {
     "name": "gms-rt-system-help",
-    "summary": "Show the human-readable CLI command list",
-    "usage": "gms-rt-system-help",
+    "summary": "Show the human-readable CLI command list, or emit local Bash/Zsh completion",
+    "usage": "gms-rt-system-help [--bash-completion [bash] | --zsh-completion [zsh]]",
     "category": "system",
     "mode": "read_only",
     "requires_auth": false,

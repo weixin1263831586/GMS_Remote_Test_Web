@@ -394,7 +394,7 @@ NOVNC_UPSTREAM_HTTP = env_get("GMS_NOVNC_UPSTREAM", default_novnc_upstream_http(
 NOVNC_UPSTREAM_WS = NOVNC_UPSTREAM_HTTP.replace("http://", "ws://", 1).replace("https://", "wss://", 1)
 
 
-class _NovncWorkerUnavailable(ValueError):
+class _NovncWorkerUnavailableError(ValueError):
     """A registered Worker is temporarily unavailable."""
 
 
@@ -405,7 +405,7 @@ def _cluster_novnc_upstream(worker_id: str) -> str:
     if not cluster.effective_enabled or not worker:
         raise ValueError("Worker 不存在或集群模式未启用")
     if worker.get("status") not in {"online", "busy", "draining"}:
-        raise _NovncWorkerUnavailable("Worker 不在线")
+        raise _NovncWorkerUnavailableError("Worker 不在线")
     address = str(worker.get("address") or worker.get("hostname") or "").strip()
     if not address:
         raise ValueError("Worker 缺少桌面地址")
@@ -644,7 +644,7 @@ async def create_novnc_access(
     payload = req or {}
     try:
         worker_id = _novnc_worker_scope(str(payload.get("worker_id") or ""))
-    except _NovncWorkerUnavailable as exc:
+    except _NovncWorkerUnavailableError as exc:
         raise ApiError('DEPENDENCY_UNAVAILABLE', str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -911,7 +911,7 @@ async def cluster_novnc_http_proxy(
     try:
         worker_id = _novnc_worker_scope(worker_id, validate_remote=False)
         upstream = _cluster_novnc_upstream(worker_id)
-    except _NovncWorkerUnavailable as exc:
+    except _NovncWorkerUnavailableError as exc:
         raise ApiError.dependency_unavailable(str(exc)) from exc
     except ValueError as exc:
         return error_response(str(exc), status_code=409)

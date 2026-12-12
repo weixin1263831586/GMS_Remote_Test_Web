@@ -86,8 +86,13 @@ class SourceRegistry:
     def read_signed(
         self, result_id: str, *, offset: int = 0, limit: int = 400,
         unit: str = "lines", expected_sha256: str = "",
+        principal: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
-        """用自包含 result_id 读取；provider 由 result_id 载荷决定。"""
+        """用自包含 result_id 读取；provider 由 result_id 载荷决定。
+
+        ``principal``（owner, actor）来自已完成权限校验的路由，只用于给
+        共享字节缓存分区；SDK 内部调用方不带 principal 时按不缓存读取。
+        """
         # 先用一个临时 provider 解码载荷以拿到 source_id（所有 provider 共享
         # registry secret，解码结果一致）。
         any_provider = next(iter(self._providers.values()), None)
@@ -100,6 +105,7 @@ class SourceRegistry:
                 raise SourceProviderError("Byte-exact reads require a commit-pinned Git source", status_code=422)
             return provider.read_bytes_signed(
                 result_id, offset=offset, limit=limit, expected_sha256=expected_sha256,
+                principal=principal,
             )
         return provider.read_signed(result_id, offset=offset, limit=limit)
 

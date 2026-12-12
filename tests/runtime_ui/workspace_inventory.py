@@ -145,7 +145,7 @@ class WorkspaceInventoryMixin:
             """)
             for filename in ("common-components.css", "ui-foundations.css",
                              "report-workbench.css", "ui-sizing.css"):
-                page.add_style_tag(content=((Path(__file__).resolve().parents[2] / "web/static/css" / filename)).read_text(encoding="utf-8"))
+                page.add_style_tag(content=(Path(__file__).resolve().parents[2] / "web/static/css" / filename).read_text(encoding="utf-8"))
             for selector in ("#nested", "#report-failure-list"):
                 with self.subTest(selector=selector):
                     result = page.locator(selector).evaluate("""el => {

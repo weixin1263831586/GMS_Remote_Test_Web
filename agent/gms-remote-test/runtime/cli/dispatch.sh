@@ -41,6 +41,14 @@ _gms_rt_command_catalog() {
     jq -r '.[] | [.name,.usage,.summary] | @tsv' "$_gms_runtime_dir/cli/command-registry.json"
 }
 
+_gms_rt_canonical_command() {
+    # Accepted CLI spellings live in cli_inventory so the MCP adapter and this
+    # dispatcher answer the same identity question. Exit 0 prints the canonical
+    # name, exit 1 means the input cannot be a command name, exit 2 is a usage
+    # error; a missing interpreter surfaces as any other non-zero status.
+    python3 "$_gms_runtime_dir/gms_agent/cli_inventory.py" --canonical-name "$1" 2>/dev/null
+}
+
 gms-rt-system-commands() {
     check_jq || return "$GMS_RT_EXIT_OPERATION"
     local registry="$_gms_runtime_dir/cli/command-registry.json" registered implemented group="" query=""
@@ -63,8 +71,16 @@ gms-rt-system-commands() {
         return "$GMS_RT_EXIT_OPERATION"
     fi
     if [ -n "$group$query" ]; then
-        jq -e --arg version "$GMS_RT_VERSION" '{schema_version:3,cli_version:$version,commands:.}' "$registry" |
-            python3 "$_gms_runtime_dir/gms_agent/cli_inventory.py" "$group" "$query"
+        # The registry itself is the payload; cli_inventory owns the matching
+        # rules and rejects malformed content instead of returning no matches.
+        local filtered
+        if ! filtered=$(jq -e --arg version "$GMS_RT_VERSION" \
+                '{schema_version:3,cli_version:$version,commands:.}' "$registry" |
+                python3 "$_gms_runtime_dir/gms_agent/cli_inventory.py" "$group" "$query"); then
+            error "Command catalog filter failed; repair the installed package"
+            return "$GMS_RT_EXIT_OPERATION"
+        fi
+        printf '%s\n' "$filtered"
     else
         jq -e --arg version "$GMS_RT_VERSION" '{schema_version:3,cli_version:$version,commands:.}' "$registry"
     fi
@@ -77,14 +93,44 @@ gms-rt-system-command-describe() {
         return "$GMS_RT_EXIT_USAGE"
     }
     check_jq || return "$GMS_RT_EXIT_OPERATION"
-    local commands description
+    local name commands description
+    name=$(_gms_rt_canonical_command "$requested")
+    local resolver_status=$?
+    if [ "$resolver_status" -eq 1 ]; then
+        error "Invalid command name: $requested"
+        return "$GMS_RT_EXIT_USAGE"
+    elif [ "$resolver_status" -ne 0 ]; then
+        error "Cannot resolve command names; repair the installed package"
+        return "$GMS_RT_EXIT_OPERATION"
+    fi
     commands=$(gms-rt-system-commands) || return "$GMS_RT_EXIT_OPERATION"
-    description=$(echo "$commands" | jq -c --arg name "$requested" '.commands[] | select(.name == $name)')
+    description=$(echo "$commands" | jq -c --arg name "$name" '.commands[] | select(.name == $name)')
     [ -n "$description" ] || {
         error "Unknown command: $requested"
         return "$GMS_RT_EXIT_USAGE"
     }
     echo "$description" | jq '.'
+}
+
+# Global options are declared once. The human help, the machine contract
+# (gms-rt-system-capabilities) and the generated Bash completion all read this
+# table, so a new global option never needs a second hand-kept list.
+# Columns: token, value placeholder, description, surfaces.
+# Surfaces: "caps" = machine contract and completion base; "help" = human help;
+# "preview" = advertised only for commands with a local request preview.
+_gms_rt_global_option_table() {
+    printf '%s\t%s\t%s\t%s\n' \
+        '--json' '' 'Emit exactly one JSON envelope on stdout' 'help caps' \
+        '--quiet' '' 'Suppress helper progress messages where supported' 'help caps' \
+        '--no-color' '' 'Disable ANSI colors' 'help caps' \
+        '--non-interactive' '' 'Never prompt for input' 'help caps' \
+        '--yes' '' 'Accept supported confirmations' 'help caps' \
+        '--timeout' 'SECONDS' 'Override the API timeout for this invocation' 'help caps' \
+        '--dry-run' '' 'Local request preview on commands that advertise it' 'help preview' \
+        '--server' 'URL' 'Use another Controller for this invocation' 'help caps' \
+        '--profile' 'NAME' 'Explicitly select one Agent identity for this invocation' 'help caps' \
+        '--ca-cert' 'PATH' 'Verify HTTPS with a trusted CA certificate' 'help caps' \
+        '--insecure' '' 'Skip TLS verification (throwaway environments only)' 'help caps'
 }
 
 gms-rt-system-version() {
@@ -97,12 +143,16 @@ gms-rt-system-version() {
 
 gms-rt-system-capabilities() {
     check_jq || return 1
-    local command_count
+    local command_count global_options
     command_count=$(gms-rt-system-commands | jq '.commands | length') || return 1
+    global_options=$(_gms_rt_global_option_table |
+        awk -F'\t' '$4 ~ /caps/ { print ($2 == "" ? $1 : $1 " " $2) }' |
+        jq -Rsc 'rtrimstr("\n") | split("\n")') || return 1
     jq -cn \
         --arg version "$GMS_RT_VERSION" \
         --arg server "$SERVER_URL" \
         --argjson command_count "$command_count" \
+        --argjson global_options "$global_options" \
         '{
             schema_version: 3,
             name: "gms-remote-test",
@@ -110,18 +160,7 @@ gms-rt-system-capabilities() {
             server: $server,
             transport: "authenticated HTTPS API",
             output_modes: ["human", "json"],
-            global_options: [
-                "--json",
-                "--quiet",
-                "--no-color",
-                "--non-interactive",
-                "--yes",
-                "--timeout SECONDS",
-                "--server URL",
-                "--profile NAME",
-                "--ca-cert PATH",
-                "--insecure"
-            ],
+            global_options: $global_options,
             authentication: {
                 cookie_session: true,
                 password_stdin: true,
@@ -165,7 +204,254 @@ GMS Remote Test ${GMS_RT_VERSION}
 EOF
 }
 
+_gms_rt_completion_assignments() {
+    # Shell-neutral assignments shared by the Bash and Zsh programs: both
+    # languages read `name='words'` identically, so one generator feeds both
+    # and the audit can compare emitted words with the runtime option table.
+    local registry="$1" name value
+    printf '_gms_rt_completion_fallback=%q\n' "$registry"
+    _gms_rt_global_option_table |
+        awk -F'\t' '{ words[$4] = words[$4] $1 " "; if ($2 != "") values = values $1 " " }
+            END { printf "caps=%s\npreview=%s\nvalues=%s\n", words["help caps"],
+                   words["help preview"], values }' |
+        while IFS='=' read -r name value; do
+            case "$name" in
+                caps) printf "_gms_rt_completion_global_words='%s'\n" "${value% }" ;;
+                preview) printf "_gms_rt_completion_preview_words='%s'\n" "${value% }" ;;
+                values) printf "_gms_rt_completion_value_words='%s'\n" "${value% }" ;;
+            esac
+        done
+}
+
+_gms_rt_bash_completion() {
+    # Emit a self-contained Bash completion program derived from the installed
+    # command registry and the global option table. Evaluation happens in the
+    # user's interactive shell, so both are resolved at completion time (the
+    # installed runtime root, with the generating copy as fallback) and never
+    # contact a Controller.
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
+    local registry="$_gms_runtime_dir/cli/command-registry.json" name
+    local names
+    names=$(jq -er '.[].name' "$registry") || return "$GMS_RT_EXIT_OPERATION"
+    printf '%s\n' \
+        '# GMS Remote Test CLI completion (Bash).' \
+        '# Generated from the installed command registry and global option table;' \
+        '# regenerate after gms-agent update with:' \
+        '#   eval "$(gms-rt-system-help --bash-completion)"' \
+        '# Reads local files only: no Controller request, no separate command list.'
+    _gms_rt_completion_assignments "$registry" || return "$GMS_RT_EXIT_OPERATION"
+    cat << 'EOF'
+
+_gms_rt_completion_registry() {
+    local root="${GMS_AGENT_RUNTIME_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/gms-remote-test}"
+    local installed="$root/current/scripts/cli/command-registry.json"
+    if [ -r "$installed" ]; then
+        printf '%s\n' "$installed"
+    elif [ -r "${_gms_rt_completion_fallback:-}" ]; then
+        printf '%s\n' "$_gms_rt_completion_fallback"
+    fi
+}
+
+_gms_rt_completion_profiles() {
+    local root="${XDG_CONFIG_HOME:-$HOME/.config}/gms-agent/profiles" path
+    local -a profiles=()
+    for path in "$root"/*.toml; do
+        [ -f "$path" ] || continue
+        path="${path##*/}"
+        profiles+=("${path%.toml}")
+    done
+    COMPREPLY=($(compgen -W "${profiles[*]}" -- "$1"))
+}
+
+_gms_rt_completion_option_words() {
+    local registry="$1" name="$2" usage preview
+    usage=$(jq -r --arg name "$name" '.[] | select(.name == $name) | .usage' "$registry" 2>/dev/null) || return 0
+    preview=$(jq -r --arg name "$name" '.[] | select(.name == $name) | .local_request_preview // false' "$registry" 2>/dev/null) || preview=false
+    {
+        printf '%s\n' "$_gms_rt_completion_global_words" --help
+        [ "$preview" = "true" ] && printf '%s\n' "$_gms_rt_completion_preview_words"
+        # Registry usage carries each command's own option tokens.
+        printf '%s\n' "$usage" | tr '[:space:]' '\n' | sed -n 's/^\[*\(--[a-z0-9-]*\).*/\1/p'
+    } | sed '/^$/d' | LC_ALL=C sort -u
+}
+
+_gms_rt_completion_command_name() {
+    # The dispatcher accepts the umbrella form `gms-rt <gms-rt-command>` and the
+    # argv0 link `gms-rt-command`. One canonical prefix keeps option lookup
+    # correct whichever spelling produced the word.
+    printf 'gms-rt-%s\n' "${1#gms-rt-}"
+}
+
+_gms_rt_complete() {
+    local registry current previous name
+    COMPREPLY=()
+    registry=$(_gms_rt_completion_registry)
+    [ -n "$registry" ] || return 0
+    current="${COMP_WORDS[COMP_CWORD]}"
+    previous=""
+    [ "$COMP_CWORD" -eq 0 ] || previous="${COMP_WORDS[COMP_CWORD-1]}"
+    # A value-taking option owns the next word; --profile and --ca-cert offer
+    # their own value kind.
+    case " $_gms_rt_completion_value_words " in
+        *" $previous "*)
+            case "$previous" in
+                --profile) _gms_rt_completion_profiles "$current" ;;
+                --ca-cert) COMPREPLY=($(compgen -f -- "$current")) ;;
+            esac
+            return 0
+            ;;
+    esac
+    case "$previous" in
+        # An attached value (--opt=value) already consumed its option, so the
+        # next word can start another option.
+        *=*) : ;;
+        --*|-h) return 0 ;;
+    esac
+    if [[ "${COMP_WORDS[0]}" == gms-rt-* ]]; then
+        name="${COMP_WORDS[0]}"
+        [ "$COMP_CWORD" -eq 0 ] && return 0
+    else
+        if [ "$COMP_CWORD" -le 1 ]; then
+            # Only the prefix-qualified spelling reaches the dispatcher's
+            # subcommand path, so that is the only name offered here.
+            COMPREPLY=($(compgen -W "$(jq -r '.[].name' "$registry" 2>/dev/null)" -- "$current"))
+            return 0
+        fi
+        name=$(_gms_rt_completion_command_name "${COMP_WORDS[1]:-}")
+    fi
+    if [[ "$current" == -* ]]; then
+        COMPREPLY=($(compgen -W "$(_gms_rt_completion_option_words "$registry" "$name")" -- "$current"))
+    fi
+    return 0
+}
+
+EOF
+    printf 'complete -F _gms_rt_complete gms-rt\n'
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        printf 'complete -F _gms_rt_complete %q\n' "$name"
+    done <<< "$names"
+}
+
+_gms_rt_zsh_completion() {
+    # Emit a self-contained Zsh completion program. Zsh resolves a command
+    # through a single pattern registration (`compdef -p`), so this program
+    # registers no per-command names at all: new commands appear from the
+    # registry the moment it is regenerated.
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
+    local registry="$_gms_runtime_dir/cli/command-registry.json"
+    printf '%s\n' \
+        '# GMS Remote Test CLI completion (Zsh).' \
+        '# Generated from the installed command registry and global option table;' \
+        '# regenerate after gms-agent update with:' \
+        '#   eval "$(gms-rt-system-help --zsh-completion)"' \
+        '# Reads local files only: no Controller request, no separate command list.' \
+        '# Requires compinit to have run first.'
+    _gms_rt_completion_assignments "$registry" || return "$GMS_RT_EXIT_OPERATION"
+    cat << 'EOF'
+
+_gms_rt_completion_registry() {
+    emulate -L zsh
+    local root=${GMS_AGENT_RUNTIME_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/gms-remote-test}
+    if [[ -r $root/current/scripts/cli/command-registry.json ]]; then
+        print -r -- $root/current/scripts/cli/command-registry.json
+    elif [[ -r ${_gms_rt_completion_fallback:-} ]]; then
+        print -r -- $_gms_rt_completion_fallback
+    fi
+}
+
+_gms_rt_completion_profiles() {
+    emulate -L zsh
+    local root=${XDG_CONFIG_HOME:-$HOME/.config}/gms-agent/profiles path
+    local -a profiles=()
+    for path in $root/*.toml(N); do
+        profiles+=(${${path:t}%.toml})
+    done
+    compadd -- $profiles
+}
+
+_gms_rt_completion_option_words() {
+    emulate -L zsh
+    local registry=$1 name=$2 usage preview token
+    local -a words=( ${=_gms_rt_completion_global_words} --help )
+    usage=$(jq -r --arg name "$name" '.[] | select(.name == $name) | .usage' $registry 2>/dev/null)
+    preview=$(jq -r --arg name "$name" '.[] | select(.name == $name) | .local_request_preview // false' $registry 2>/dev/null)
+    [[ $preview == true ]] && words+=( ${=_gms_rt_completion_preview_words} )
+    # Registry usage carries each command's own option tokens.
+    for token in ${(z)usage}; do
+        token=${token##\[}
+        [[ $token == --* ]] && words+=( ${token%%[=:,]} )
+    done
+    print -rl -- ${(u)words}
+}
+
+_gms_rt_complete() {
+    emulate -L zsh
+    local registry cur prev name
+    local -a value_words=( ${=_gms_rt_completion_value_words} )
+    registry=$(_gms_rt_completion_registry)
+    [[ -n $registry ]] || return 1
+    cur=${words[CURRENT]} prev=${words[CURRENT-1]} name=${words[1]}
+    # A value-taking option owns the next word; --profile and --ca-cert offer
+    # their own value kind.
+    if (( ${value_words[(Ie)$prev]} )); then
+        case $prev in
+            --profile) _gms_rt_completion_profiles ;;
+            --ca-cert) _files ;;
+        esac
+        return 0
+    fi
+    case $prev in
+        --*) [[ $prev == *=* ]] || return 0 ;;
+        -h) return 0 ;;
+    esac
+    if [[ $name == gms-rt ]]; then
+        # gms-rt <TAB> offers the prefix-qualified spelling, the only one the
+        # dispatcher's subcommand path accepts.
+        if (( CURRENT == 2 )); then
+            compadd -- ${(f)"$(jq -r '.[].name' $registry 2>/dev/null)"}
+            return 0
+        fi
+        # Past the subcommand, the umbrella form behaves exactly like the
+        # standalone link: continue with that command's option completion.
+        name=gms-rt-${${words[2]}#gms-rt-}
+    fi
+    [[ $cur == -* ]] || return 1
+    local -a options=()
+    options=( ${(f)"$(_gms_rt_completion_option_words $registry $name)"} )
+    (( ${#options} )) && compadd -- $options
+    return 0
+}
+
+if (( $+functions[compdef] )); then
+    compdef _gms_rt_complete gms-rt
+    # One pattern covers every gms-rt-* command, including future ones.
+    compdef -p _gms_rt_complete 'gms-rt-*'
+else
+    print -u2 'gms-rt completion: run "autoload -Uz compinit && compinit" first, then re-source this file.'
+fi
+
+EOF
+}
+
 gms-rt-system-help() {
+    # Tab completion is generated from the same registry as the catalog, so an
+    # existing read-only system command exposes it instead of a new command.
+    if [ "${1:-}" = "--bash-completion" ] || [ "${1:-}" = "--zsh-completion" ]; then
+        local shell_name="bash" emitter=_gms_rt_bash_completion flag="--bash-completion"
+        if [ "$1" = "--zsh-completion" ]; then
+            shell_name="zsh"; emitter=_gms_rt_zsh_completion; flag="--zsh-completion"
+        fi
+        shift
+        # Exactly zero or one argument, and that argument names the shell this
+        # generator supports.
+        if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "$shell_name" ]; }; then
+            error "Usage: gms-rt-system-help $flag [$shell_name]"
+            return "$GMS_RT_EXIT_USAGE"
+        fi
+        "$emitter"
+        return $?
+    fi
     printf '%s\n\n' "GMS Remote Test ${GMS_RT_VERSION}"
     check_jq || return "$GMS_RT_EXIT_OPERATION"
     jq -r 'group_by(.category)[] | "\n" + (.[0].category | ascii_upcase) + ":", (.[] | "  " + .name + " - " + .summary)' "$_gms_runtime_dir/cli/command-registry.json" || return "$GMS_RT_EXIT_OPERATION"
@@ -176,20 +462,10 @@ gms-rt-system-help() {
     else
         printf '%s\n' 'Controller：尚未选择；使用 --server URL 查看对应的文档地址。'
     fi
-    cat << EOF
-
-Global options:
-  --json                 Emit exactly one JSON envelope on stdout
-  --quiet                Suppress helper progress messages where supported
-  --no-color             Disable ANSI colors
-  --non-interactive      Never prompt for input
-  --yes                  Accept supported confirmations
-  --timeout SECONDS      Override the API timeout for this invocation
-  --dry-run              Local request preview on commands that advertise it
-  --server URL           Use another Controller for this invocation
-  --profile NAME         Explicitly select one Agent identity for this invocation
-  --ca-cert PATH         Verify HTTPS with a trusted CA certificate
-  --insecure             Skip TLS verification (throwaway environments only)
+    printf '\n%s\n' 'Global options:'
+    _gms_rt_global_option_table |
+        awk -F'\t' '$4 ~ /help/ { printf "  %-23s%s\n", ($2 == "" ? $1 : $1 " " $2), $3 }'
+    cat << 'EOF'
 
 Exit codes: 0 success, 2 usage, 3 authentication, 4 permission/elevation,
             5 conflict/busy, 6 network/timeout, 7 operation failure

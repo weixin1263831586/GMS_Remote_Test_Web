@@ -38,6 +38,29 @@ def _grep_record(commit: str, path: str, line: int, text: str) -> str:
     return f"{commit}:{path}\0{line}\0{text}\n"
 
 
+class _GatewayExecutor:
+    """Module-level executor stand-in for the byte-sink transfer path.
+
+    ``_run_remote`` hands blob reads to ``ssh_executor.run(..., stdout_sink=)``
+    with the handle returned by ``connection()``. The fake gateways below are
+    their own handle, so this stand-in replays the recorded command and delivers
+    the same bytes the real executor would sink.
+    """
+
+    def run(self, ssh, command, timeout=30, get_pty=False, *, stdout_sink=None,
+            should_cancel=None, input_text=None):
+        from foundation.command_result import CommandResult
+
+        result = ssh.execute_command(ssh, command, timeout)
+        if stdout_sink is not None and result.stdout:
+            stdout_sink(result.stdout.encode("utf-8"))
+        return CommandResult(
+            code=result.code, timed_out=result.timed_out,
+            remote_exit_confirmed=result.remote_exit_confirmed,
+            truncated=result.truncated,
+        )
+
+
 class _FakeSSHGateway:
     """记录远端命令并按子命令回放结果的假 SSHManager。"""
 
@@ -48,7 +71,7 @@ class _FakeSSHGateway:
 
     def connection(self, config: dict):
         self.last_config = config
-        return contextlib.nullcontext(object())
+        return contextlib.nullcontext(self)
 
     def execute_command(self, ssh, command: str, timeout: int = 30,
                         get_pty: bool = False):
@@ -57,7 +80,8 @@ class _FakeSSHGateway:
 
 
 def _remote_git_handler(grep_stdout: str = "", grep_code: int = 0,
-                        show_stdout: str = "", show_code: int = 0):
+                        show_stdout: str = "", show_code: int = 0,
+                        truncated: bool = False):
     def handler(command: str, timeout: int):
         from foundation.command_result import CommandResult
 
@@ -74,8 +98,8 @@ def _remote_git_handler(grep_stdout: str = "", grep_code: int = 0,
             return CommandResult(stdout="2026-11-13T10:00:00+08:00\n", code=0)
         if subcommand == "grep":
             return CommandResult(stdout=grep_stdout, code=grep_code)
-        if subcommand == "show":
-            return CommandResult(stdout=show_stdout, code=show_code)
+        if subcommand == "cat-file":
+            return CommandResult(stdout=show_stdout, code=show_code, truncated=truncated)
         return CommandResult(stdout="", stderr=f"unexpected: {subcommand}", code=3)
 
     return handler
@@ -100,6 +124,14 @@ def _make_provider(gateway: _FakeSSHGateway) -> SSHGitProvider:
 
 
 class SSHGitProviderTests(unittest.TestCase):
+    def setUp(self):
+        # Blob reads cross the executor byte sink; the fake gateway replays it.
+        from features.sdk import source_ssh_git as module
+
+        patcher = unittest.mock.patch.object(module, "ssh_executor", _GatewayExecutor())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_revision_metadata_via_remote(self):
         gateway = _FakeSSHGateway(_remote_git_handler())
         provider = _make_provider(gateway)
@@ -214,20 +246,34 @@ class SSHGitProviderTests(unittest.TestCase):
         self.assertTrue(result["limited"])
         self.assertEqual(result["matches"], [])
 
-    def test_show_truncated_blob_maps_404(self):
-        from foundation.ssh_executor import _TRUNCATION_MARKER
+    def test_line_sha256_is_raw_bytes(self):
+        import hashlib
 
         gateway = _FakeSSHGateway(_remote_git_handler(
+            grep_stdout=_grep_record(COMMIT, FILE_PATH, 2, "run()"),
+            show_stdout=FILE_TEXT,
+        ))
+        provider = _make_provider(gateway)
+        match = provider.search("main", "run()")["matches"][0]
+        read = provider.read_signed(match["result_id"], offset=0, limit=10)
+        # blob_sha256 is the SHA-256 of the unmodified blob, so a line view and
+        # a byte view of the same file agree.
+        self.assertEqual(read["blob_sha256"], hashlib.sha256(FILE_TEXT.encode()).hexdigest())
+
+    def test_truncated_blob_transfer_maps_502(self):
+        gateway = _FakeSSHGateway(_remote_git_handler(
             grep_stdout=_grep_record(COMMIT, FILE_PATH, 2, "x"),
-            show_stdout=FILE_TEXT[:100] + _TRUNCATION_MARKER,
+            show_stdout=FILE_TEXT[:100], truncated=True,
         ))
         provider = _make_provider(gateway)
         match = provider.search("main", "run")["matches"][0]
+        # A partially delivered object is never previewed or digested, and an
+        # incomplete transfer is an infrastructure failure, not a missing path.
         with self.assertRaises(SourceProviderError) as ctx:
             provider.read_signed(match["result_id"])
-        self.assertEqual(ctx.exception.status_code, 404)
+        self.assertEqual(ctx.exception.status_code, 502)
 
-    def test_show_remote_failure_maps_404(self):
+    def test_blob_transfer_failure_maps_404(self):
         gateway = _FakeSSHGateway(_remote_git_handler(
             grep_stdout=_grep_record(COMMIT, FILE_PATH, 2, "x"),
             show_stdout="", show_code=128,
@@ -267,6 +313,11 @@ class SSHGitMultiRepoTests(unittest.TestCase):
         # Discovery cache must not leak between fake SDK fixtures or CI runs.
         self._cache_temp = tempfile.TemporaryDirectory(prefix="ssh-git-test-")
         self.addCleanup(self._cache_temp.cleanup)
+        from features.sdk import source_ssh_git as module
+
+        patcher = unittest.mock.patch.object(module, "ssh_executor", _GatewayExecutor())
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.provider = self._provider(self._handler())
         self.provider._ssh = self.provider._new_shard_manager()
 
@@ -278,7 +329,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
             self._recorder = recorder
 
         def connection(self, config: dict):
-            return contextlib.nullcontext(object())
+            return contextlib.nullcontext(self)
 
         def execute_command(self, ssh, command: str, timeout: int = 30,
                             get_pty: bool = False):
@@ -296,7 +347,7 @@ class SSHGitMultiRepoTests(unittest.TestCase):
                 return CommandResult(stdout=grep_stdout, code=0)
             if "rev-parse" in command:    # 命中仓 commit 回查
                 return CommandResult(stdout=heads_stdout, code=0)
-            if " show " in command:
+            if " cat-file " in command:
                 return CommandResult(stdout=show_stdout, code=show_code)
             return CommandResult(stdout="", stderr="unexpected", code=3)
 
@@ -453,13 +504,13 @@ class SSHGitMultiRepoTests(unittest.TestCase):
         self.assertEqual(first["commit"], self.COMMIT_FB)
         self.assertEqual(first["repo"], "frameworks/base")
         self.assertEqual(second["path"], "kernel-6.1/drivers/gpio.c")
-        # read 绑定 kernel 子仓 commit（git show -C <abs repo>）。
+        # read 绑定 kernel 子仓 commit（git cat-file -C <abs repo>）。
         read = self.provider.read_signed(second["result_id"], offset=0, limit=5)
         self.assertEqual(read["path"], "kernel-6.1/drivers/gpio.c")
         self.assertEqual(read["commit"], self.COMMIT_KERN)
-        show_cmd = [c for c in self.executed if " show " in c][-1]
-        self.assertIn("-C /remote/sdk/kernel-6.1", show_cmd)
-        self.assertIn(f"{self.COMMIT_KERN}:drivers/gpio.c", show_cmd)
+        blob_cmd = [c for c in self.executed if " cat-file " in c][-1]
+        self.assertIn("-C /remote/sdk/kernel-6.1", blob_cmd)
+        self.assertIn(f"{self.COMMIT_KERN}:drivers/gpio.c", blob_cmd)
 
     def test_explicit_repo_scope_searches_only_selected_repo(self):
         """Scope is exact; legacy path_filter remains only a match filter."""
@@ -903,6 +954,254 @@ class SSHGitConfigTests(unittest.TestCase):
             self._item(discover_repos=True),
         ]}})
         self.assertEqual(configs[0].discover_ttl_hours, 24)
+
+
+class _FakeByteExecutor:
+    """Byte-sink stand-in for the shared SSH executor (the audited transfer layer).
+
+    ``source_ssh_git`` hands blob reads to the executor with ``stdout_sink`` so
+    bytes never round-trip through decoded text; this fake delivers the same way
+    and records every command, which is what the transfer-count assertions need.
+    """
+
+    def __init__(self, payload: bytes, *, complete: bool = True, code: int = 0):
+        self.payload = payload
+        self.complete = complete
+        self.code = code
+        self.commands: list[str] = []
+
+    def run(self, ssh, command, timeout=30, get_pty=False, *, stdout_sink=None,
+            should_cancel=None, input_text=None):
+        from foundation.command_result import CommandResult
+
+        self.commands.append(command)
+        if stdout_sink is not None:
+            chunk = self.payload if self.complete else self.payload[: len(self.payload) // 2]
+            stdout_sink(chunk)
+        return CommandResult(code=self.code, remote_exit_confirmed=self.complete)
+
+
+class _IdleConnectionManager:
+    """Connection pool whose ``connection()`` yields an opaque handle."""
+
+    def connection(self, config: dict):
+        return contextlib.nullcontext(object())
+
+
+RAW_MALFORMED = b"class Service {\n  // \xff\xfe broken utf-8\n}\n"
+
+
+class SSHGitRawBlobEquivalenceTests(unittest.TestCase):
+    """Line and byte views digest the same raw, unmodified Git blob bytes."""
+
+    def setUp(self):
+        from features.sdk.source_byte_cache import source_byte_cache
+
+        source_byte_cache.clear()
+        self.addCleanup(source_byte_cache.clear)
+        self.provider = SSHGitProvider(
+            ProviderConfig(
+                source_id="android-206",
+                provider="ssh_git",
+                repo_root="/remote/sdk",
+                default_revision="main",
+                ssh_host="10.10.10.206",
+                ssh_username="hcq",
+                ssh_password="secret",
+            ),
+            b"test-secret",
+        )
+        self.provider._ssh = _IdleConnectionManager()
+        self.result_id = self.provider._make_result_id(FILE_PATH, COMMIT)
+
+    def _execute(self, executor):
+        from features.sdk import source_ssh_git as module
+
+        return unittest.mock.patch.object(module, "ssh_executor", executor)
+
+    def test_line_and_byte_views_report_the_same_raw_digest(self):
+        import hashlib
+
+        executor = _FakeByteExecutor(RAW_MALFORMED)
+        with self._execute(executor):
+            lines = self.provider.read_signed(self.result_id, offset=0, limit=10)
+            page = self.provider.read_bytes_signed(self.result_id, offset=0, limit=4096)
+
+        expected = hashlib.sha256(RAW_MALFORMED).hexdigest()
+        self.assertEqual(lines["blob_sha256"], expected)
+        self.assertEqual(page["blob_sha256"], expected)
+        # Decoding is display-only: malformed UTF-8 is replaced in the text but
+        # never in the digest.
+        self.assertEqual(lines["total_lines"], 3)
+        self.assertIn("\ufffd", lines["lines"][1]["text"])
+        # Blob bytes come from the audited cat-file sink transfer, not from a
+        # second `git show` text path.
+        self.assertTrue(executor.commands)
+        for command in executor.commands:
+            self.assertIn(" cat-file blob ", command)
+            self.assertNotIn(" show ", command)
+
+    def test_over_limit_blob_is_404_for_lines_and_lossless_for_bytes(self):
+        """No preview prefix is ever labelled as the whole blob."""
+        import base64
+        import hashlib
+
+        from features.sdk import source_ssh_git as module
+
+        payload = RAW_MALFORMED * 4
+        executor = _FakeByteExecutor(payload)
+        with unittest.mock.patch.object(module, "MAX_BLOB_BYTES", 16), self._execute(executor):
+            with self.assertRaises(SourceProviderError) as caught:
+                self.provider.read_signed(self.result_id, offset=0, limit=10)
+            self.assertEqual(caught.exception.status_code, 404)
+            self.assertEqual(self.provider._blob(COMMIT, FILE_PATH), None)
+
+            # The same oversized object stays fully readable through the byte
+            # view: pages cover the whole blob and carry its real digest.
+            chunks: list[bytes] = []
+            offset: int | None = 0
+            while offset is not None:
+                page = self.provider.read_bytes_signed(
+                    self.result_id, offset=offset, limit=40,
+                )
+                self.assertEqual(page["blob_sha256"], hashlib.sha256(payload).hexdigest())
+                self.assertEqual(page["coverage"]["total"], len(payload))
+                chunks.append(base64.b64decode(page["content"]))
+                offset = page["coverage"]["next_offset"]
+        self.assertEqual(b"".join(chunks), payload)
+
+    def test_repeated_byte_pages_transfer_the_blob_once(self):
+        import base64
+
+        executor = _FakeByteExecutor(RAW_MALFORMED)
+        principal = ("owner-a", "actor-a")
+        with self._execute(executor):
+            first = self.provider.read_bytes_signed(
+                self.result_id, offset=0, limit=8, principal=principal,
+            )
+            second = self.provider.read_bytes_signed(
+                self.result_id, offset=8, limit=8, principal=principal,
+            )
+        self.assertEqual(len(executor.commands), 1)
+        self.assertEqual(first["blob_sha256"], second["blob_sha256"])
+        self.assertEqual(
+            base64.b64decode(first["content"]) + base64.b64decode(second["content"]),
+            RAW_MALFORMED[:16],
+        )
+
+    def test_another_owner_or_actor_reloads_instead_of_sharing(self):
+        executor = _FakeByteExecutor(RAW_MALFORMED)
+        with self._execute(executor):
+            for principal in (
+                ("owner-a", "actor-a"),
+                ("owner-a", "actor-b"),
+                ("owner-b", "actor-a"),
+            ):
+                self.provider.read_bytes_signed(
+                    self.result_id, offset=0, limit=4, principal=principal,
+                )
+        self.assertEqual(len(executor.commands), 3)
+
+    def test_principal_less_callers_bypass_the_cache(self):
+        executor = _FakeByteExecutor(RAW_MALFORMED)
+        with self._execute(executor):
+            self.provider.read_bytes_signed(self.result_id, offset=0, limit=4)
+            self.provider.read_bytes_signed(self.result_id, offset=0, limit=4)
+        self.assertEqual(len(executor.commands), 2)
+
+    def test_identically_configured_provider_instance_reloads(self):
+        """A second provider with the same public config has its own namespace."""
+        executor = _FakeByteExecutor(RAW_MALFORMED)
+        twin = SSHGitProvider(
+            ProviderConfig(
+                source_id="android-206",
+                provider="ssh_git",
+                repo_root="/remote/sdk",
+                default_revision="main",
+                ssh_host="10.10.10.206",
+                ssh_username="hcq",
+                ssh_password="secret",
+            ),
+            b"test-secret",
+        )
+        twin._ssh = _IdleConnectionManager()
+        principal = ("owner-a", "actor-a")
+        twin_result_id = twin._make_result_id(FILE_PATH, COMMIT)
+        with self._execute(executor):
+            for provider, result_id in (
+                (self.provider, self.result_id),
+                (twin, twin_result_id),
+            ):
+                provider.read_bytes_signed(
+                    result_id, offset=0, limit=4, principal=principal,
+                )
+        self.assertEqual(len(executor.commands), 2)
+        # Only public routing metadata names the source; no provider reference
+        # and no credential is part of the shared cache key.
+        namespace = twin._cache_namespace()
+        self.assertIsNot(namespace[0], self.provider._cache_namespace()[0])
+        self.assertEqual(namespace[1:], self.provider._cache_namespace()[1:])
+        self.assertNotIn("secret", repr(namespace))
+
+    def test_checksum_mismatch_still_conflicts_on_a_cache_hit(self):
+        executor = _FakeByteExecutor(RAW_MALFORMED)
+        principal = ("owner-a", "actor-a")
+        with self._execute(executor):
+            self.provider.read_bytes_signed(
+                self.result_id, offset=0, limit=4, principal=principal,
+            )
+            with self.assertRaises(SourceProviderError) as caught:
+                self.provider.read_bytes_signed(
+                    self.result_id, offset=0, limit=4, principal=principal,
+                    expected_sha256="0" * 64,
+                )
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(len(executor.commands), 1)
+
+    def test_blob_beyond_the_admission_cap_still_pages_losslessly(self):
+        import base64
+
+        from features.sdk.source_byte_cache import source_byte_cache
+
+        payload = bytes(range(256)) * 4
+        executor = _FakeByteExecutor(payload)
+        principal = ("owner-a", "actor-a")
+        chunks: list[bytes] = []
+        with unittest.mock.patch.object(source_byte_cache, "max_entry_bytes", 16), \
+                self._execute(executor):
+            offset: int | None = 0
+            while offset is not None:
+                page = self.provider.read_bytes_signed(
+                    self.result_id, offset=offset, limit=100, principal=principal,
+                )
+                chunks.append(base64.b64decode(page["content"]))
+                offset = page["coverage"]["next_offset"]
+        self.assertEqual(b"".join(chunks), payload)
+        # One transfer per page: nothing was admitted, and no evidence was lost.
+        self.assertEqual(len(executor.commands), -(-len(payload) // 100))
+        self.assertEqual(source_byte_cache.total_bytes(), 0)
+
+    def test_failed_transfer_is_neither_delivered_nor_cached(self):
+        from features.sdk.source_byte_cache import byte_cache_key, source_byte_cache
+
+        principal = ("owner-a", "actor-a")
+        key = byte_cache_key(
+            self.provider._cache_namespace(), principal, COMMIT, FILE_PATH,
+        )
+        with self._execute(_FakeByteExecutor(RAW_MALFORMED, complete=False)), \
+                self.assertRaises(SourceProviderError) as caught:
+            self.provider.read_bytes_signed(
+                self.result_id, offset=0, limit=4, principal=principal,
+            )
+        self.assertEqual(caught.exception.status_code, 502)
+        self.assertIsNone(source_byte_cache.get(key))
+
+        with self._execute(_FakeByteExecutor(RAW_MALFORMED)):
+            page = self.provider.read_bytes_signed(
+                self.result_id, offset=0, limit=4, principal=principal,
+            )
+        self.assertTrue(page["blob_sha256"])
+        self.assertIsNotNone(source_byte_cache.get(key))
 
 
 if __name__ == "__main__":

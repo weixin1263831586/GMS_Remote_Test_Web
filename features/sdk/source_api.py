@@ -21,7 +21,7 @@ from typing import Literal
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
-from features.auth import principal_actor_id, require_agent_scope
+from features.auth import principal_actor_id, principal_owner_id, require_agent_scope
 from foundation.error_model import API_ERROR_CODES, ApiError
 from foundation.errors import handle_api_errors
 
@@ -140,12 +140,16 @@ def sdk_read(
 ):
     """通过自包含 opaque result_id 分段读取；不接受自由 path/commit。"""
     require_agent_scope("sdk.read")(request)
+    # Resolved after the permission gate: cached blob bytes are partitioned by
+    # owner and acting principal so a hit never crosses an account or token.
+    principal = (principal_owner_id(request), principal_actor_id(request))
     page_limit = limit if limit is not None else (400 if unit == "lines" else 65536)
     if unit == "lines" and (page_limit > 4000 or expected_sha256):
         return ApiError.from_status("Line reads allow up to 4000 lines. Use unit=bytes to check SHA-256.", 422).to_response()
     try:
         result = source_registry().read_signed(
-            result_id, offset=offset, limit=page_limit, unit=unit, expected_sha256=expected_sha256,
+            result_id, offset=offset, limit=page_limit, unit=unit,
+            expected_sha256=expected_sha256, principal=principal,
         )
     except SourceProviderError as exc:
         return _error(exc)

@@ -288,7 +288,15 @@ def redmine_artifact_failures_tool(run_cli, arguments: dict[str, Any]) -> tuple[
     artifact_id = str(arguments.get("artifact_id") or "").strip()
     if not artifact_id:
         return "artifact_id is required", True
-    return run_cli("gms-rt-redmine-artifact-failures", [artifact_id])
+    args = [artifact_id]
+    for name in ("offset", "limit"):
+        value = arguments.get(name)
+        if value is None:
+            continue
+        if type(value) is not int or (name == "offset" and value < 0) or (name == "limit" and not 1 <= value <= 200):
+            return "offset must be non-negative and limit must be between 1 and 200", True
+        args.extend([f"--{name}", str(value)])
+    return run_cli("gms-rt-redmine-artifact-failures", args)
 
 
 def redmine_attachment_download_tool(run_cli, arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -571,12 +579,7 @@ def apk_source_read_tool(run_cli, arguments: dict[str, Any]) -> tuple[str, bool]
     path = str(arguments.get("path") or "").strip()
     if not task_id or not path:
         return "task_id and path are required", True
-    args: list[str] = [task_id, path]
-    if arguments.get("offset") is not None:
-        args.extend(["--offset", str(_int_arg(arguments, "offset", 0, 0, 10_000_000))])
-    if arguments.get("limit"):
-        args.extend(["--limit", str(_int_arg(arguments, "limit", 400, 1, 4000))])
-    return run_cli("gms-rt-apk-source-read", args)
+    return _read_source_page(run_cli, "gms-rt-apk-source-read", [task_id, path], arguments)
 
 
 def sdk_sources_tool(run_cli, arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -634,8 +637,10 @@ def sdk_read_tool(run_cli, arguments: dict[str, Any]) -> tuple[str, bool]:
     result_id = str(arguments.get("result_id") or "").strip()
     if not result_id:
         return "missing required field: result_id", True
-    # 只传 result_id；source/path/commit 已绑定在 token 内。
-    args: list[str] = [result_id]
+    return _read_source_page(run_cli, "gms-rt-sdk-read", [result_id], arguments)
+
+
+def _read_source_page(run_cli, command: str, args: list[str], arguments: dict[str, Any]) -> tuple[str, bool]:
     unit = arguments.get("unit", "lines")
     if unit not in ("lines", "bytes"):
         return "unit must be lines or bytes", True
@@ -659,7 +664,7 @@ def sdk_read_tool(run_cli, arguments: dict[str, Any]) -> tuple[str, bool]:
         if type(limit) is not int or not 1 <= limit <= maximum:
             return f"limit must be an integer in [1, {maximum}]", True
         args.extend(["--limit", str(limit)])
-    return run_cli("gms-rt-sdk-read", args)
+    return run_cli(command, args)
 
 
 def knowledge_search_tool(run_cli, arguments: dict[str, Any]) -> tuple[str, bool]:

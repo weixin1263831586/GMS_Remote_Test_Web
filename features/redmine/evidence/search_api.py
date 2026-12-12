@@ -29,7 +29,6 @@ import codecs
 import json
 import re
 import sys
-from contextlib import closing
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -375,6 +374,10 @@ def _search_all_evidence(store, snapshot, needles, limit, offset,
     # "哪个附件命中多少"，再决定翻页还是按附件过滤。
     artifact_hits: dict[str, dict[str, Any]] = {}
     artifacts = store.list_artifacts(snapshot["snapshot_id"])
+    # 每个快照只读一次内部路径索引：逐附件开库查询会让 SQLite 往返随附件
+    # 数量线性增长。索引同样按快照范围过滤、沿用 list_artifacts 的排序，
+    # 以 artifact_id 为键。
+    artifact_paths = store._internal_artifact_paths(snapshot["snapshot_id"])
     artifact_revisions = {str(item["artifact_id"]): str(item.get("sha256") or "")
                           for item in artifacts}
     snapshot_revision = str(snapshot.get("content_sha256") or "")
@@ -433,14 +436,10 @@ def _search_all_evidence(store, snapshot, needles, limit, offset,
                              "warning": artifact.get("error") or "附件未完整下载或文本未完整提取"})
         if not _artifact_matches_filter(artifact, artifact_filter):
             continue
-        with closing(store._connect()) as conn, conn:
-            row = conn.execute(
-                "SELECT derived_text_path, stored_path FROM redmine_evidence_artifacts WHERE artifact_id = ?",
-                (artifact["artifact_id"],),
-            ).fetchone()
-        rel = str(row["derived_text_path"] or "") if row else ""
-        if not rel and row and kind in _SEARCHABLE_RAW_KINDS:
-            rel = str(row["stored_path"] or "")
+        paths = artifact_paths.get(str(artifact["artifact_id"])) or {}
+        rel = str(paths.get("derived_text_path") or "")
+        if not rel and kind in _SEARCHABLE_RAW_KINDS:
+            rel = str(paths.get("stored_path") or "")
         if not rel:
             if kind in {*_SEARCHABLE_RAW_KINDS, "archive", "image", "pdf"} and artifact.get("derived_status") != "empty":
                 if kind in {*_SEARCHABLE_RAW_KINDS, "archive"}:

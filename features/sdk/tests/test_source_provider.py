@@ -197,6 +197,130 @@ class LocalGitProviderTests(unittest.TestCase):
         # 正牌 result_id 不受影响
         self.provider.read_signed(result["matches"][0]["result_id"])
 
+    def test_byte_pages_reuse_one_transfer_per_principal(self):
+        """Paging a blob touches Git once; another principal loads its own copy."""
+        import base64
+
+        from features.sdk import source_local_git as module
+        from features.sdk.source_byte_cache import source_byte_cache
+
+        source_byte_cache.clear()
+        self.addCleanup(source_byte_cache.clear)
+        result_id = self.provider._make_result_id(
+            "framework/base/Service.java", self.commit_v1
+        )
+        calls: list[str] = []
+        original = module.LocalGitProvider._write_blob
+
+        def counting(provider, commit, path, output):
+            calls.append(path)
+            return original(provider, commit, path, output)
+
+        principal = ("owner-a", "actor-a")
+        with unittest.mock.patch.object(module.LocalGitProvider, "_write_blob", counting):
+            pages = [
+                self.registry.read_signed(
+                    result_id, unit="bytes", offset=offset, limit=8, principal=principal,
+                )
+                for offset in (0, 8, 16)
+            ]
+            other_owner = self.registry.read_signed(
+                result_id, unit="bytes", offset=0, limit=8,
+                principal=("owner-b", "actor-a"),
+            )
+            internal = self.registry.read_signed(result_id, unit="bytes", offset=0, limit=8)
+
+        self.assertEqual(len(calls), 3)  # one paged load, one other owner, one uncached
+        self.assertEqual({page["blob_sha256"] for page in pages}, {pages[0]["blob_sha256"]})
+        self.assertEqual(other_owner["blob_sha256"], pages[0]["blob_sha256"])
+        self.assertEqual(internal["blob_sha256"], pages[0]["blob_sha256"])
+        self.assertEqual(
+            b"".join(base64.b64decode(page["content"]) for page in pages),
+            b"class Service {\n  void run() { /* v1 */ }\n}\n"[:24],
+        )
+
+        # A checksum from another revision keeps failing 409 even on a hit.
+        with self.assertRaises(SourceProviderError) as conflict:
+            self.registry.read_signed(
+                result_id, unit="bytes", offset=0, limit=8,
+                expected_sha256="0" * 64, principal=principal,
+            )
+        self.assertEqual(conflict.exception.status_code, 409)
+
+    def test_byte_cache_is_partitioned_by_provider_instance(self):
+        """A reload/re-registration with identical public config must reload bytes."""
+        from features.sdk.source_byte_cache import source_byte_cache
+
+        source_byte_cache.clear()
+        self.addCleanup(source_byte_cache.clear)
+        result_id = self.provider._make_result_id(
+            "framework/base/Service.java", self.commit_v1
+        )
+        principal = ("owner-a", "actor-a")
+        first = self.registry.read_signed(
+            result_id, unit="bytes", offset=0, limit=8, principal=principal,
+        )
+        self.assertTrue(source_byte_cache.total_bytes())
+
+        # Same source id, same repository root, same credentials: only the
+        # provider instance differs. That is still a different servable source.
+        rebuilt = SourceRegistry(
+            [ProviderConfig(
+                source_id="android-test",
+                provider="local_git",
+                repo_root=str(self.repo),
+                default_revision="main",
+            )],
+            b"test-secret",
+        )
+        changed = rebuilt.get("android-test")
+        self.assertNotEqual(
+            changed._cache_namespace(), self.provider._cache_namespace()
+        )
+        self.assertEqual(
+            changed._cache_namespace()[1:], self.provider._cache_namespace()[1:]
+        )
+        reloaded = rebuilt.read_signed(
+            result_id, unit="bytes", offset=0, limit=8, principal=principal,
+        )
+        self.assertEqual(reloaded["blob_sha256"], first["blob_sha256"])
+        self.assertEqual(reloaded["commit"], self.commit_v1)
+
+        # The namespace carries no credential and no provider reference, so the
+        # process-wide cache cannot pin an instance or leak a secret.
+        namespace = changed._cache_namespace()
+        self.assertNotIn(id(changed), namespace)
+        for item in namespace[1:]:
+            self.assertIsInstance(item, str)
+        self.assertNotIn("test-secret", repr(namespace))
+
+    def test_byte_cache_stays_within_its_gross_byte_budget(self):
+        from features.sdk.source_byte_cache import (
+            CachedBlob,
+            SourceByteCache,
+            byte_cache_key,
+        )
+
+        cache = SourceByteCache(max_entry_bytes=32, max_total_bytes=64, max_entries=8)
+        key = lambda index: byte_cache_key(("ns",), ("owner", "actor"), "c" * 40, f"f{index}")  # noqa: E731
+        for index in range(5):
+            cache.store(key(index), CachedBlob(b"x" * 32, "sha"))
+        self.assertLessEqual(cache.total_bytes(), 64)
+        self.assertIsNone(cache.get(key(0)))  # oldest reservation was evicted
+        self.assertIsNotNone(cache.get(key(4)))
+        # Beyond the per-entry admission cap nothing is stored at all.
+        cache.store(byte_cache_key(("ns",), ("owner", "actor"), "c" * 40, "big"),
+                    CachedBlob(b"y" * 33, "sha"))
+        self.assertIsNone(cache.get(byte_cache_key(("ns",), ("owner", "actor"), "c" * 40, "big")))
+
+    def test_byte_cache_key_requires_a_principal(self):
+        from features.sdk.source_byte_cache import byte_cache_key
+
+        self.assertIsNone(byte_cache_key(("ns",), None, "c" * 40, "f"))
+        self.assertIsNone(byte_cache_key(("ns",), ("", "actor"), "c" * 40, "f"))
+        self.assertIsNone(byte_cache_key(("ns",), ("owner", ""), "c" * 40, "f"))
+        self.assertIsNotNone(byte_cache_key(("ns",), ("owner", "actor"), "c" * 40, "f"))
+
     def test_read_rejects_tampered_result_id(self):
         with self.assertRaises(SourceProviderError) as ctx:
             self.provider.read_signed("src_tampered")
@@ -220,6 +344,96 @@ class LocalGitProviderTests(unittest.TestCase):
             self.assertEqual(match["line"], 1)
             read = self.provider.read_signed(match["result_id"])
             self.assertEqual(read["lines"][0]["text"], "special_filename_marker")
+
+
+class SdkReadByteCacheApiTests(unittest.TestCase):
+    """The read route partitions the shared byte cache by its resolved principal."""
+
+    def setUp(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from features.auth import CurrentUser
+        from features.sdk import source_api, source_provider
+        from features.sdk.source_byte_cache import source_byte_cache
+
+        source_byte_cache.clear()
+        self.addCleanup(source_byte_cache.clear)
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.repo = Path(self.directory.name)
+        _run_git(self.repo, "init", "-q", "--initial-branch=main")
+        (self.repo / "evidence.log").write_text("line one\nline two\nline three\n", encoding="utf-8")
+        _run_git(self.repo, "add", ".")
+        _run_git(self.repo, "commit", "-q", "-m", "evidence")
+        self.commit = _run_git(self.repo, "rev-parse", "HEAD")
+
+        source_provider.configure_source_registry(
+            [ProviderConfig(source_id="api-src", provider="local_git", repo_root=str(self.repo))],
+            b"test",
+        )
+        self.result_id = source_provider.source_registry().get("api-src")._make_result_id(
+            "evidence.log", self.commit
+        )
+
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def authenticate(request, call_next):
+            scopes = request.headers.get("x-test-scopes", "sdk.read")
+            request.state.current_user = CurrentUser(
+                id=request.headers.get("x-test-actor", "agent:token-1"),
+                username="owner",
+                role="agent_service",
+                extra_permissions=frozenset(scopes.split(",")),
+                resource_owner_id=request.headers.get("x-test-owner", "owner-a"),
+            )
+            request.state.auth_method = "session"
+            return await call_next(request)
+
+        app.include_router(source_api.router)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+    def _read(self, offset: int, headers: dict | None = None):
+        return self.client.get(
+            "/api/sdk/read",
+            params={"result_id": self.result_id, "unit": "bytes", "offset": offset, "limit": 8},
+            headers=headers or {},
+        )
+
+    def test_unscoped_caller_gets_no_page_and_touches_no_cache(self):
+        from features.sdk.source_byte_cache import source_byte_cache
+
+        response = self._read(0, {"x-test-scopes": "devices.read"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(source_byte_cache.total_bytes(), 0)
+
+    def test_pages_share_one_transfer_within_a_principal(self):
+        from features.sdk import source_local_git as module
+
+        calls: list[str] = []
+        original = module.LocalGitProvider._write_blob
+
+        def counting(provider, commit, path, output):
+            calls.append(path)
+            return original(provider, commit, path, output)
+
+        with unittest.mock.patch.object(module.LocalGitProvider, "_write_blob", counting):
+            first = self._read(0)
+            second = self._read(8)
+            same_principal = self._read(16)
+            other_owner = self._read(0, {"x-test-owner": "owner-b"})
+            other_token = self._read(0, {"x-test-actor": "agent:token-2"})
+
+        for response in (first, second, same_principal, other_owner, other_token):
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(calls), 3)  # paged pair + other owner + other token
+        self.assertEqual(
+            {response.json()["data"]["blob_sha256"]
+             for response in (first, second, same_principal, other_owner, other_token)},
+            {first.json()["data"]["blob_sha256"]},
+        )
 
 
 class SdkApiTests(unittest.TestCase):

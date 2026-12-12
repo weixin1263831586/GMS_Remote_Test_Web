@@ -1,21 +1,28 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import re
 import shlex
+import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from features.build.executor import (
     BuildExecutionError,
+    BuildFileMissingError,
+    BuildFileVersion,
+    BuildLogHandle,
     LocalBuildBackend,
     SshTmuxBuildBackend,
     build_command_from_template,
+    build_log_markers,
     validate_workspace,
 )
 from features.build.models import (
@@ -30,6 +37,7 @@ from features.build.models import (
 from features.build.repository import BuildConfigRepository, BuildStore
 from features.build.runtime_passwords import RuntimePasswordStore
 from foundation.cache import TTLCache
+from foundation.files import evidence_byte_page
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.timestamps import elapsed_seconds
 from foundation.timestamps import utc_iso as utc_now_iso
@@ -38,10 +46,137 @@ from foundation.timestamps import utc_iso as utc_now_iso
 logger = logging.getLogger(__name__)
 # Allow an interrupted SSH launch time to settle before checking its result.
 _BUILD_LAUNCH_RECOVERY_SECONDS = 120
+# One incremental build-log page never exceeds this many raw bytes (262144).
+BUILD_LOG_PAGE_MAX_BYTES = 262144
+# A digest request streams the whole log; keep small logs in memory and let
+# larger ones roll to a temporary file instead of buffering them entirely.
+_LOG_DIGEST_SPOOL_BYTES = 8 * 1024 * 1024
+_LOG_DIGEST_CHUNK_BYTES = 1024 * 1024
+# Whether the log can still receive bytes: a follower needs this apart from the
+# job status, because a terminal job may have no log at all and a log may still
+# be flushing after the build itself finished.
+LOG_STATE_PENDING = "pending"
+LOG_STATE_WRITING = "writing"
+LOG_STATE_FINAL = "final"
+LOG_STATE_MISSING = "missing"
 
 
 class BuildNotFoundError(LookupError):
     pass
+
+
+class BuildLogPageConflictError(BuildExecutionError):
+    """A log page request cannot be resumed safely from the caller's cursor.
+
+    Raised when the attempt moved to another execution generation, the stored
+    log handle no longer matches, or the file shrank/was replaced under the
+    read, so a follower restarts from offset 0 instead of stitching bytes from
+    two different attempts together.
+    """
+
+
+@dataclass(frozen=True)
+class LogPageRead:
+    """One verified page plus what the launcher and the file could prove.
+
+    ``closed`` is the launcher's ``.done`` marker (written after the log
+    redirect closed); ``absent`` explains why no log content exists at all,
+    which is different evidence from an empty log.
+    """
+
+    page: dict[str, Any]
+    closed: bool = False
+    absent: str = ""
+
+
+def _absent_log_reason(job: dict[str, Any]) -> str:
+    """Explain why a job has no log path yet, which is not "empty log"."""
+    status = str(job.get("status") or "")
+    if status == JOB_QUEUED:
+        return "job_not_started"
+    if status == JOB_RUNNING:
+        return "launch_not_materialized"
+    return "no_log_path"
+
+
+def _log_source_conflict(
+    before: BuildFileVersion,
+    after: BuildFileVersion,
+    *,
+    covered_end: int,
+    closed: bool = False,
+) -> str:
+    """Return a resume-conflict message when the read window lost its source.
+
+    Only transport-detectable damage is reported; a growing log is not a
+    conflict, because appending is exactly what a running build does. A field
+    the transport cannot report is skipped, so an unknown identity never blocks
+    a valid page. ``closed`` marks a log whose launcher already closed it: there
+    appends are impossible, so an observed rewrite is damage even at equal size
+    and beyond the served window (a digest would otherwise label other bytes).
+    """
+    if before.path_size and not after.path_size:
+        return "构建日志读取期间已消失，请从 offset 0 重新读取"
+    if after.size < covered_end:
+        return (
+            f"构建日志在本页读取期间被截断（已读至 {covered_end}，当前大小 {after.size}），"
+            "请从 offset 0 重新读取"
+        )
+    if after.size < before.size:
+        return (
+            f"构建日志在本页读取期间收缩（原大小 {before.size}，当前大小 {after.size}），"
+            "请从 offset 0 重新读取"
+        )
+    if after.path_size > after.size:
+        # The handle still reads the old inode while the authorized path now
+        # names a longer file, so the path was replaced under this read.
+        return "构建日志在本页读取期间被替换，请从 offset 0 重新读取"
+    replaced = ("inode", "device") + (("mtime_ns", "ctime_ns") if closed else ())
+    for field in replaced:
+        first, second = getattr(before, field), getattr(after, field)
+        if first and second and first != second:
+            return "构建日志在本页读取期间被替换或改写，请从 offset 0 重新读取"
+    return ""
+
+
+@contextmanager
+def _digest_spool(source: Any) -> Iterator[tuple[str, Any, int]]:
+    """Hash a log while spooling the exact same bytes, then rewind the spool.
+
+    Hashing and serving one page from two separate reads lets a rewrite in
+    between return bytes the digest does not describe. Both come from this one
+    pass instead, so the page is always a slice of what was hashed — which is
+    what makes a digest meaningful on a transport whose metadata cannot prove
+    the file stopped changing. Small logs stay in memory; large ones roll to a
+    temporary file rather than being held whole.
+    """
+    digest = hashlib.sha256()
+    with tempfile.SpooledTemporaryFile(max_size=_LOG_DIGEST_SPOOL_BYTES) as spool:
+        size = 0
+        for chunk in iter(lambda: source.read(_LOG_DIGEST_CHUNK_BYTES), b""):
+            spool.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+        spool.seek(0)
+        yield digest.hexdigest(), spool, size
+
+
+def _apply_page_completeness(page: dict[str, Any], *, complete: bool) -> dict[str, Any]:
+    """State whether these bytes are the whole, final log.
+
+    ``foundation.files.evidence_byte_page`` cannot know whether a snapshot is
+    final, so the caller that owns the job state (and revalidated it) decides
+    here instead of hard-coding completeness into the shared reader.
+    """
+    coverage = page["coverage"]
+    coverage["source_complete"] = complete
+    coverage["response_complete"] = (
+        complete and coverage["start"] == 0 and coverage["end"] == coverage["total"]
+    )
+    coverage["next_offset"] = (
+        None if coverage["end"] >= coverage["total"] and complete else coverage["end"]
+    )
+    return page
 
 
 class BuildService:
@@ -358,6 +493,209 @@ class BuildService:
             return ""
         server = self._with_runtime_password(self._get_server(job["server_id"]), self._runtime_passwords.get(job_id))
         return self._backend(server).tail_log(server=server, log_path=job["remote_log_path"], lines=lines)
+
+    def read_log_page(
+        self,
+        job_id: str,
+        *,
+        byte_offset: int = 0,
+        byte_limit: int = BUILD_LOG_PAGE_MAX_BYTES,
+        expected_generation: int | None = None,
+        include_digest: bool = False,
+    ) -> dict[str, Any]:
+        """Read one exact byte page of the job's own build log for incremental follow.
+
+        Only the job's stored ``remote_log_path`` is opened, so callers cannot
+        choose a path. Pages are base64 of the stored bytes, and the coverage
+        window is the resume contract: a log that may still grow reports
+        ``source_complete=false`` with an exact ``next_offset`` even at the
+        current EOF, so a follower never mistakes partial output for a complete
+        log.
+
+        The attempt is fenced twice: ``expected_generation`` is compared before
+        any file access, and the generation, the stored log path and the file
+        identity are checked again after the page, so bytes are never returned
+        for an attempt that ended or for a log that shrank or was replaced under
+        the read (typed conflict, restart from offset 0). ``source_complete``
+        requires the launcher's ``.done`` marker, which it writes only after the
+        log redirect closed; an idle running log therefore never counts as
+        final. ``include_digest`` hashes the whole log only once it closed,
+        because hashing transfers the entire file, and it serves the page from
+        the same single pass, so the digest always describes the returned bytes.
+
+        Identity is only as strong as the transport: a local log is compared by
+        inode/device and by the open handle's mtime/ctime, which catches a
+        same-size rewrite in place, while SFTP reports no inode and no ctime and
+        its mtime has server granularity (commonly one second). A remote log
+        rewritten in place within one timestamp tick is therefore not detectable
+        by metadata; that is why a digest request never re-reads the file to
+        rebuild the page.
+        """
+        if byte_offset < 0 or not 1 <= byte_limit <= BUILD_LOG_PAGE_MAX_BYTES:
+            raise ValueError("invalid build log byte page window")
+        job = self.store.get_job(job_id)
+        if not job:
+            raise BuildNotFoundError("Build job not found")
+        generation = int(job.get("attempt_generation") or 0)
+        if expected_generation is not None and int(expected_generation) != generation:
+            raise BuildLogPageConflictError(
+                f"构建日志执行代次已变化（expected {int(expected_generation)}, current {generation}）"
+            )
+        terminal = job["status"] in TERMINAL_JOB_STATUSES
+        log_path = str(job.get("remote_log_path") or "")
+        if not log_path:
+            read = LogPageRead(
+                page=self._empty_log_page(byte_offset, byte_limit),
+                absent=_absent_log_reason(job),
+            )
+        else:
+            server = self._with_runtime_password(
+                self._get_server(job["server_id"]),
+                self._runtime_passwords.get(job_id),
+            )
+            done_path = build_log_markers(job_id, log_path)[1]
+            try:
+                with self._backend(server).open_log(
+                    server=server, path=log_path, done_path=done_path,
+                ) as handle:
+                    read = self._read_log_page(
+                        handle,
+                        byte_offset=byte_offset,
+                        byte_limit=byte_limit,
+                        include_digest=include_digest,
+                        closed_job=terminal,
+                    )
+            except BuildFileMissingError:
+                if byte_offset:
+                    raise BuildLogPageConflictError(
+                        f"构建任务的日志文件已消失（offset {byte_offset}），请从 offset 0 重新读取"
+                    ) from None
+                read = LogPageRead(
+                    page=self._empty_log_page(0, byte_limit), absent="log_file_missing",
+                )
+        current = self._revalidate_attempt(job_id, generation, log_path)
+        terminal = str(current.get("status") or "") in TERMINAL_JOB_STATUSES
+        if read.absent:
+            final = False
+            state = LOG_STATE_MISSING if terminal else LOG_STATE_PENDING
+            reason = read.absent
+        elif read.closed and terminal:
+            final, state, reason = True, LOG_STATE_FINAL, ""
+        else:
+            final = False
+            state = LOG_STATE_WRITING
+            reason = "log_not_final" if terminal else ""
+        return {
+            **_apply_page_completeness(read.page, complete=final),
+            "status": str(current.get("status") or ""),
+            "attempt_generation": generation,
+            "log_state": state,
+            "log_reason": reason,
+            "digest_requested": bool(include_digest),
+        }
+
+    def _read_log_page(
+        self,
+        handle: BuildLogHandle,
+        *,
+        byte_offset: int,
+        byte_limit: int,
+        include_digest: bool,
+        closed_job: bool,
+    ) -> LogPageRead:
+        """Read and verify one page from an already authorized log handle.
+
+        The handle is fingerprinted before and after the read, so damage the
+        transport can report becomes a resume conflict instead of bytes a
+        follower would stitch onto earlier pages. ``closed`` comes from the
+        launcher's marker, never from two equal stats: an idle build can append.
+        A closed log therefore rejects any observed size or timestamp change,
+        while a running log accepts appends. When a digest is requested for a
+        closed log, the digest and the page come from one spooled pass, so the
+        page is always a slice of the hashed bytes.
+        """
+        stream = handle.stream
+        before = handle.version
+        if byte_offset > before.size:
+            raise BuildLogPageConflictError(
+                f"请求的日志偏移超出当前大小（offset {byte_offset}, size {before.size}）"
+            )
+        closed = False
+        try:
+            closed = handle.is_closed() if closed_job else False
+            if include_digest and closed:
+                if handle.revalidate().size != before.size:
+                    raise BuildLogPageConflictError(
+                        "构建日志在摘要读取前发生变化，请从 offset 0 重新读取"
+                    )
+                with _digest_spool(stream) as (digest, spool, spooled):
+                    if spooled != before.size:
+                        raise BuildLogPageConflictError(
+                            "构建日志在摘要读取期间发生变化，请从 offset 0 重新读取"
+                        )
+                    # The page is a slice of the spooled bytes, never a second
+                    # read of a file that may have changed since hashing.
+                    page = evidence_byte_page(
+                        spool, offset=byte_offset, limit=byte_limit,
+                        sha256=digest, source_complete=False,
+                    )
+            else:
+                page = evidence_byte_page(
+                    stream, offset=byte_offset, limit=byte_limit,
+                    sha256=None, source_complete=False,
+                )
+        except OSError as exc:
+            # The window this page was supposed to serve, so a shrunken source
+            # is reported as a resume conflict rather than a bare transport error.
+            intended_end = min(byte_offset + byte_limit, before.size)
+            raise self._page_read_failure(handle, exc, covered_end=intended_end) from exc
+        coverage = page["coverage"]
+        after = handle.revalidate()
+        conflict = _log_source_conflict(
+            before, after, covered_end=coverage["end"], closed=closed
+        )
+        if conflict:
+            raise BuildLogPageConflictError(conflict)
+        return LogPageRead(page=page, closed=closed)
+
+    @staticmethod
+    def _page_read_failure(
+        handle: BuildLogHandle, exc: OSError, *, covered_end: int
+    ) -> BuildExecutionError:
+        """Classify a failed page read as a resume conflict or a transport error."""
+        conflict = _log_source_conflict(
+            handle.version, handle.revalidate(), covered_end=covered_end
+        )
+        return BuildLogPageConflictError(conflict) if conflict else BuildExecutionError(
+            f"读取构建日志失败：{exc}"
+        )
+
+    def _empty_log_page(self, byte_offset: int, byte_limit: int) -> dict[str, Any]:
+        """Empty page for a log that has no readable content right now."""
+        if byte_offset:
+            raise BuildLogPageConflictError(
+                f"请求的日志偏移超出当前大小（offset {byte_offset}, size 0）"
+            )
+        return evidence_byte_page(
+            io.BytesIO(b""), offset=0, limit=byte_limit,
+            sha256=None, source_complete=False,
+        )
+
+    def _revalidate_attempt(
+        self, job_id: str, generation: int, log_path: str
+    ) -> dict[str, Any]:
+        """Re-read the job so no page can describe an attempt that just ended."""
+        current = self.store.get_job(job_id)
+        if not current:
+            raise BuildNotFoundError("Build job not found")
+        if (
+            int(current.get("attempt_generation") or 0) != generation
+            or str(current.get("remote_log_path") or "") != log_path
+        ):
+            raise BuildLogPageConflictError(
+                "构建任务在本页读取期间切换了执行代次或日志文件，请从 offset 0 重新读取"
+            )
+        return current
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
         job = self.store.get_job(job_id)

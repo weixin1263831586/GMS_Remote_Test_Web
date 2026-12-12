@@ -6,10 +6,12 @@ import binascii
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
+from collections.abc import Awaitable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, BinaryIO
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -24,11 +26,13 @@ from foundation.config_paths import make_runtime_scratch_dir
 from foundation.error_model import ApiError
 from foundation.files import (
     EvidenceFileChangedError,
+    evidence_byte_page,
     evidence_download_headers,
+    evidence_file_sha256,
     evidence_file_version,
 )
 from foundation.redaction import redact_sensitive_text
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 
 from .access import (
     can_access_report,
@@ -55,8 +59,10 @@ from .repository import test_report_db
 
 router = APIRouter()
 REPORT_FILE_VIEW_MAX_BYTES = 1024 * 1024
+REPORT_FILE_PAGE_MAX_BYTES = 256 * 1024
 REPORT_EVIDENCE_MEDIA_TYPE = "application/octet-stream"
 REPORT_EVIDENCE_CHUNK_BYTES = 1024 * 1024
+_SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
 
 
 def _encode_report_cursor(report: dict) -> str:
@@ -137,36 +143,51 @@ def _discard_pinned_evidence(directory: str) -> None:
         )
 
 
-def _pin_report_evidence(path: str, *, root: str) -> tuple[str, str, str]:
-    """Copy one contained report member into a private directory and digest it.
+def _open_report_member(path: str, *, root: str) -> BinaryIO:
+    """Open one contained regular report member for an authorized read.
 
     ``root`` is the result (or logs) root of the report the caller selected, so a
-    sibling report directory never widens what ``raw=true`` can serve: a member
-    whose resolved target leaves that root is refused. The copy lives in a
-    request-scoped directory under the canonical runtime scratch root, and
-    ``O_NOFOLLOW``/``O_NONBLOCK`` keep a member swapped for a link or a FIFO
-    between resolution and open from redirecting or stalling the read.
-
-    Range/If-Range resume has to be bound to known bytes, so the served file is
-    this private copy rather than the retained member: a ranged request then reads
-    exactly the bytes that were hashed instead of re-opening a path that could
-    have been replaced after it was verified. Each range request therefore costs
-    one server-side copy of the member; a JSON byte-page response over the opened
-    descriptor is the lower-cost shape for very large logs.
+    sibling report directory never widens what can be served: a member whose
+    resolved target leaves that root is refused. ``O_NOFOLLOW``/``O_NONBLOCK``
+    keep a member swapped for a link or a FIFO between resolution and open from
+    redirecting or stalling the read. The caller owns and closes the handle.
     """
     base = os.path.realpath(root)
     target = os.path.realpath(path)
     if not base or target == base or not target.startswith(base + os.sep):
         raise ApiError.not_found("Report file not found")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(target, flags), "rb") as source:
+    source = os.fdopen(os.open(target, flags), "rb")
+    try:
         info = os.fstat(source.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise IsADirectoryError(target)
         # The member is a regular file: blocking reads are safe from here on.
         os.set_blocking(source.fileno(), True)
+    except BaseException:
+        source.close()
+        raise
+    return source
+
+
+def _pin_report_evidence(path: str, *, root: str) -> tuple[str, str, str]:
+    """Copy one contained report member into a private directory and digest it.
+
+    The member is opened through ``_open_report_member``; the copy lives in a
+    request-scoped directory under the canonical runtime scratch root.
+
+    Range/If-Range resume has to be bound to known bytes, so the served file is
+    this private copy rather than the retained member: a ranged request then reads
+    exactly the bytes that were hashed instead of re-opening a path that could
+    have been replaced after it was verified. Each range request therefore costs
+    one server-side copy of the member; a JSON byte-page response over the opened
+    descriptor (``_report_member_byte_page``) is the lower-cost shape for very
+    large logs.
+    """
+    with _open_report_member(path, root=root) as source:
+        info = os.fstat(source.fileno())
         directory = str(make_runtime_scratch_dir("gms-report-evidence-"))
-        pinned = os.path.join(directory, os.path.basename(target))
+        pinned = os.path.join(directory, os.path.basename(os.path.realpath(path)))
         try:
             digest = hashlib.sha256()
             written = 0
@@ -247,30 +268,115 @@ def _pinned_evidence_response(
     return response
 
 
+def _report_member_error(exc: OSError) -> ApiError:
+    """Map a member open/read failure to its typed envelope without host paths."""
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError, IsADirectoryError)):
+        logger.warning("[DOWNLOAD] Report member disappeared before it was served")
+        return ApiError.not_found("Report file not found")
+    if isinstance(exc, EvidenceFileChangedError):
+        return ApiError.conflict(
+            "Report file changed while it was prepared for download; request it again"
+        )
+    logger.error(
+        "[DOWNLOAD] Report member is unreadable: %s", redact_sensitive_text(exc)
+    )
+    return ApiError.dependency_unavailable("Report file is not readable")
+
+
+async def _serve_report_member(work: Awaitable[Any]) -> Any:
+    """Await one member read, keeping its typed failure envelope."""
+    try:
+        return await work
+    except ApiError:
+        raise
+    except OSError as exc:
+        raise _report_member_error(exc) from exc
+
+
+async def _join_pinned_evidence(work: asyncio.Future) -> None:
+    """Wait out a cancelled request's blocking snapshot and remove its copy.
+
+    Being cancelled again while joining must not abandon the thread, so the join
+    stays shielded and retries until the copy has finished. A copy that failed
+    has already removed its own directory; the join then only ends.
+    """
+    while True:
+        try:
+            directory, _pinned, _digest = await asyncio.shield(work)
+        except asyncio.CancelledError:
+            if work.cancelled():
+                # Loop shutdown cancelled the copy itself; nothing is left to join.
+                return
+            continue
+        except Exception as exc:
+            logger.warning(
+                "[DOWNLOAD] Report member snapshot failed after cancellation: %s",
+                redact_sensitive_text(exc),
+            )
+            return
+        _discard_pinned_evidence(directory)
+        return
+
+
+async def _pinned_evidence_handoff(path: str, *, root: str) -> tuple[str, str, str]:
+    """Run the blocking snapshot so a cancelled request never leaks its copy.
+
+    A thread that is already copying cannot be stopped by cancellation; if this
+    coroutine were simply cancelled at the ``to_thread`` await, the thread would
+    finish afterwards and leave its private directory on disk, because the
+    response that owns the cleanup never comes to exist. The copy therefore runs
+    as a shielded task: on cancellation the coroutine joins it and discards the
+    directory before the cancellation propagates.
+    """
+    work = asyncio.create_task(asyncio.to_thread(_pin_report_evidence, path, root=root))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        await _join_pinned_evidence(work)
+        raise
+
+
+def _report_member_byte_page(
+    path: str,
+    *,
+    root: str,
+    owner_id: str,
+    offset: int,
+    limit: int,
+    expected_sha256: str | None,
+) -> dict:
+    """Digest and page one contained member through the same opened descriptor.
+
+    No private copy is made: the whole member is hashed once per file version and
+    owner through the shared digest cache, the half-open window is read from the
+    same descriptor, and the version is compared afterwards, so a member rewritten
+    during the read fails with 409 instead of returning bytes of another revision.
+    ``expected_sha256`` binds a continued read to the digest the caller already
+    saw; ``owner_id`` is the authenticated account so the cache never crosses it.
+    """
+    with _open_report_member(path, root=root) as source:
+        before = evidence_file_version(source)
+        digest = evidence_file_sha256(source, owner_id=owner_id)
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise ApiError.conflict(
+                "Report file does not match expected_sha256; restart from byte_offset=0",
+                details={"expected_sha256": expected_sha256, "actual_sha256": digest},
+            )
+        page = evidence_byte_page(source, offset=offset, limit=limit, sha256=digest)
+        if evidence_file_version(source) != before:
+            raise EvidenceFileChangedError("Report file changed while it was read")
+        return page
+
+
 async def _report_evidence_response(
     path: str,
     *,
     root: str,
 ) -> FileResponse:
     """Serve one contained report member as exact retained evidence bytes."""
-    try:
-        directory, pinned, digest = await asyncio.to_thread(
-            _pin_report_evidence, path, root=root
-        )
-    except ApiError:
-        raise
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError) as exc:
-        logger.warning("[DOWNLOAD] Report member disappeared before raw download")
-        raise ApiError.not_found("Report file not found") from exc
-    except EvidenceFileChangedError as exc:
-        raise ApiError.conflict(
-            "Report file changed while it was prepared for download; request it again"
-        ) from exc
-    except OSError as exc:
-        logger.error(
-            "[DOWNLOAD] Report member is unreadable: %s", redact_sensitive_text(exc)
-        )
-        raise ApiError.dependency_unavailable("Report file is not readable") from exc
+    directory, pinned, digest = await _serve_report_member(
+        _pinned_evidence_handoff(path, root=root)
+    )
     return _pinned_evidence_response(directory, pinned, digest=digest)
 
 
@@ -452,12 +558,42 @@ async def download_report(
             )
         ),
     ] = False,
+    byte_offset: Annotated[
+        int | None,
+        Query(
+            ge=0,
+            description=(
+                "Read the member selected by file= as a base64 byte page starting "
+                "at this offset (JSON data with sha256 and coverage) instead of "
+                "the text preview"
+            ),
+        ),
+    ] = None,
+    byte_limit: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=REPORT_FILE_PAGE_MAX_BYTES,
+            description="Byte page size for byte_offset (default and maximum 256 KiB)",
+        ),
+    ] = REPORT_FILE_PAGE_MAX_BYTES,
+    expected_sha256: Annotated[
+        str | None,
+        Query(
+            description=(
+                "64 hex digits (either case) the member must digest to; a byte "
+                "page whose member digests differently is refused with 409"
+            )
+        ),
+    ] = None,
     path: str = Query(None, include_in_schema=False),
 ):
     """Unified report interface: list files, download ZIP, or read file content.
 
-    Without ``raw`` a selected ``file`` returns the bounded JSON text preview
-    and no ``file`` returns the file listing.
+    Without ``raw`` or ``byte_offset`` a selected ``file`` returns the bounded
+    JSON text preview and no ``file`` returns the file listing. ``raw`` serves
+    the member as exact bytes; ``byte_offset`` pages it as base64 over the
+    opened member. The three modes are mutually exclusive.
     """
     principal = require_authenticated_user(request)
     # Report file browsing/download needs reports.read for agent
@@ -481,6 +617,23 @@ async def download_report(
             raise ApiError.malformed_request(
                 "raw=true requires the file parameter and cannot be combined with download=true"
             )
+        page_requested = byte_offset is not None
+        if page_requested and (raw or download or not file):
+            raise ApiError.malformed_request(
+                "byte_offset requires the file parameter and cannot be combined "
+                "with raw=true or download=true"
+            )
+        digest_expected = None
+        if expected_sha256 is not None:
+            if not page_requested:
+                raise ApiError.malformed_request(
+                    "expected_sha256 requires byte_offset"
+                )
+            digest_expected = expected_sha256.strip().lower()
+            if not _SHA256_HEX.fullmatch(digest_expected):
+                raise ApiError.malformed_request(
+                    "expected_sha256 must be a 64-hex-digit SHA-256"
+                )
         if report_id or report_timestamp:
             principal = require_authenticated_user(request)
             report = (
@@ -581,6 +734,24 @@ async def download_report(
                 # or sibling report directory cannot widen it.
                 if not _is_registered_report_file_path(candidate, request) or not os.path.isfile(candidate):
                     return error_response("Report file not found", 404)
+                if page_requested:
+                    page = await _serve_report_member(
+                        asyncio.to_thread(
+                            _report_member_byte_page,
+                            candidate,
+                            root=root,
+                            owner_id=principal.resource_owner_id,
+                            offset=byte_offset,
+                            limit=byte_limit,
+                            expected_sha256=digest_expected,
+                        )
+                    )
+                    return success_response(data={
+                        "report_id": str(report.get("report_id") or ""),
+                        "report_timestamp": report_timestamp,
+                        "file": relative,
+                        **page,
+                    })
                 if raw:
                     return await _report_evidence_response(candidate, root=root)
                 with open(candidate, "rb") as report_file:

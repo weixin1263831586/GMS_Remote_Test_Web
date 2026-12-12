@@ -18,7 +18,7 @@ tool boundary.
 |---|---|
 | `gms_rt_context()` | `gms-rt-system-selfcheck` (call first; `minimal` = `--minimal`) |
 | `gms_rt_run(command, args)` | any agent-safe `gms-rt-*` command |
-| `gms_rt_commands(group?, query?)` | `gms-rt-system-commands` (compact MCP discovery) |
+| `gms_rt_commands(group?, query?)` | `gms-rt-system-commands` (compact MCP discovery; same `--group`/`--query` matching) |
 | `gms_rt_describe(command)` | `gms-rt-system-command-describe` for CLI risk and usage; a visible MCP name returns its typed schema |
 | `gms_rt_devices()` | `gms-rt-devices-list` |
 | `gms_rt_device_console(port_key?, tail?, date?, device?, worker_id?)` | `gms-rt-devices-console` |
@@ -61,7 +61,26 @@ gms-rt-system-selfcheck --json --non-interactive
 ```
 
 Bare `gms-rt-*` commands need no MCP server; on a CLI-only host they are the
-whole integration surface. `gms-rt-system-selfcheck` reports identity,
+whole integration surface.
+
+Local discovery and completion stay on the installed package and never call a
+Controller:
+
+```bash
+gms-rt-system-commands --group devices --query wait --json
+gms-rt-system-command-describe devices-list --json   # bare, gms-rt-, underscored
+eval "$(gms-rt-system-help --bash-completion)"       # Bash; re-run after update
+eval "$(gms-rt-system-help --zsh-completion)"        # Zsh; after compinit
+```
+
+`--group` matches a command name or category substring, every `--query` term
+must appear in the registered metadata, and `gms-rt-system-command-describe`
+accepts the same spellings as `gms_rt_describe`. Both completions are generated
+from the command registry and the runtime's global option table; neither is a
+second command list. Zsh registers one `gms-rt-*` pattern, so new commands need
+no per-command entries; Bash registers the emitted names.
+
+`gms-rt-system-selfcheck` reports identity,
 credential mode, TLS trust, profile, server health, device/serial inventory,
 local suites and recovery hints. Its opt-in `--minimal` variant is the cheaper
 readiness check for evidence-only work: it queries only `/auth/status` and

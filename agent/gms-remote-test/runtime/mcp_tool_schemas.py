@@ -97,8 +97,10 @@ ALL_TOOLS: list[dict[str, Any]] = [
             "description": (
                 "Compact command inventory, one line per command: name | "
                 "mode | flags | usage. "
-                "Filter with group (e.g. devices, jobs, burn). Use "
-                "gms_rt_describe for risk details of one command."
+                "Same selection as gms-rt-system-commands --group/--query: "
+                "group matches a command name or category substring, and every "
+                "query term must appear in name, category, summary, usage or "
+                "bound tool. Use gms_rt_describe for risk details of one command."
             ),
             "inputSchema": {
                 "type": "object",
@@ -123,12 +125,22 @@ ALL_TOOLS: list[dict[str, Any]] = [
             "name": "gms_rt_describe",
             "description": (
                 "Describe a CLI command's usage, risk and permissions, or a visible "
-                "gms_rt_ tool's input schema and bound CLI command."
+                "gms_rt_ tool's input schema and bound CLI command. Accepts the "
+                "same command spellings as gms-rt-system-command-describe."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "minLength": 0, "maxLength": 2048},
+                    "command": {
+                        "type": "string",
+                        "minLength": 0,
+                        "maxLength": 2048,
+                        "description": (
+                            "Command name, with or without the gms-rt- prefix "
+                            "(underscores accepted), e.g. devices-info; or a "
+                            "visible gms_rt_* tool name."
+                        ),
+                    },
                 },
                 "required": ["command"],
                 "additionalProperties": False,

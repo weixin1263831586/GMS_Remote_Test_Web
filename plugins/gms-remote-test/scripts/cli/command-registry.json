@@ -387,7 +387,7 @@
   {
     "name": "gms-rt-apk-source-read",
     "summary": "Read a window of one decompiled source file by task-relative path",
-    "usage": "gms-rt-apk-source-read <task_id> <path> [--offset N] [--limit N]",
+    "usage": "gms-rt-apk-source-read <task_id> <path> [--offset N] [--limit N] [--unit lines|bytes] [--expected-sha256 SHA256]",
     "category": "apk",
     "mode": "read_only",
     "requires_auth": true,
@@ -1676,7 +1676,7 @@
   {
     "name": "gms-rt-knowledge-read",
     "summary": "Read an accessible knowledge document or cited revision",
-    "usage": "gms-rt-knowledge-read <doc_id> [revision]",
+    "usage": "gms-rt-knowledge-read <doc_id> [revision] [--byte-offset N] [--byte-limit N]",
     "category": "knowledge",
     "mode": "read_only",
     "requires_auth": true,
@@ -1782,7 +1782,7 @@
   {
     "name": "gms-rt-redmine-artifact-failures",
     "summary": "Parse test_result.xml / summary HTML / zip archive into a structured failure-case table (module/test/result/message/first stack line/source)",
-    "usage": "gms-rt-redmine-artifact-failures <artifact_id>",
+    "usage": "gms-rt-redmine-artifact-failures <artifact_id> [--offset N] [--limit N]",
     "category": "redmine",
     "mode": "read_only",
     "requires_auth": true,
@@ -2123,8 +2123,8 @@
   },
   {
     "name": "gms-rt-sdk-revision",
-    "summary": "Read provider revision metadata (not a build-to-source resolver)",
-    "usage": "gms-rt-sdk-revision <source> [revision]",
+    "summary": "Resolve a configured source revision or the commit of one Android SDK child repository",
+    "usage": "gms-rt-sdk-revision <source> [revision] [--repo-scope PATH]",
     "category": "sdk",
     "mode": "read_only",
     "requires_auth": true,
@@ -2369,7 +2369,7 @@
   },
   {
     "name": "gms-rt-system-command-describe",
-    "summary": "Describe one CLI command for machine execution",
+    "summary": "Describe one CLI command by any accepted spelling (bare, gms-rt-, underscored)",
     "usage": "gms-rt-system-command-describe <command>",
     "category": "system",
     "mode": "read_only",
@@ -2389,8 +2389,8 @@
   },
   {
     "name": "gms-rt-system-commands",
-    "summary": "Print the machine-readable command inventory",
-    "usage": "gms-rt-system-commands",
+    "summary": "List registered CLI commands with safety metadata, optionally filtered by --group/--query",
+    "usage": "gms-rt-system-commands [--group CATEGORY] [--query KEYWORDS]",
     "category": "system",
     "mode": "read_only",
     "requires_auth": false,
@@ -2398,7 +2398,7 @@
     "requires_explicit_authorization": false,
     "human_session_required": false,
     "supports_json": true,
-    "output_shape": "data-array",
+    "output_shape": "data-object",
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
@@ -2460,8 +2460,8 @@
   },
   {
     "name": "gms-rt-system-help",
-    "summary": "Show the human-readable CLI command list",
-    "usage": "gms-rt-system-help",
+    "summary": "Show the human-readable CLI command list, or emit local Bash/Zsh completion",
+    "usage": "gms-rt-system-help [--bash-completion [bash] | --zsh-completion [zsh]]",
     "category": "system",
     "mode": "read_only",
     "requires_auth": false,

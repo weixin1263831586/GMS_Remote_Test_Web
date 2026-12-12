@@ -16,9 +16,9 @@ import hashlib
 import json
 import unittest
 import zipfile
-from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from fastapi import FastAPI

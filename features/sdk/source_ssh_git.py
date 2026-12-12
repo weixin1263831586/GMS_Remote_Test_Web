@@ -17,11 +17,16 @@ SDK 仓库位于远端编译服务器时的只读检索 provider：经 ADR 0004 
 
 与 local_git 的语义差异（如实声明，evidence gate 依赖此契约）：
 
-- ``reproducible`` 仍为 True：revision 解析为 commit、read 走
-  ``git show <commit>:<path>``，与 local_git 相同的 blob 语义；
-- ``blob_sha256`` 基于 SSH 传输解码后的 UTF-8 文本再编码，而非原始字节：
-  非 UTF-8 文本会被 ``errors="replace"`` 改写（``grep -I`` 已跳过二进制，
-  受影响面仅极少数非 UTF-8 文本文件）；
+- ``reproducible`` 仍为 True：revision 解析为 commit，read 走
+  ``git cat-file blob <commit>:<path>``，与 local_git 相同的 blob 语义；
+- 行视图与字节视图共用同一条经执行器字节汇的传输路径
+  （:meth:`SSHGitProvider._write_blob`），``blob_sha256`` 是原始字节的
+  SHA-256：非 UTF-8 内容不会被 ``errors="replace"`` 改写后再摘要，两种
+  视图对同一 blob 给出相同校验和。行视图只做显示层 UTF-8 解码；
+- 行视图保留原有 8MB 上限：超过 ``MAX_BLOB_BYTES`` 的 blob 按「文件不存在
+  或超过读取上限」返回 404，**不**截取前缀——前缀配上整块 blob 的
+  ``blob_sha256``/``total_lines``/``reproducible`` 会把部分证据标成完整
+  证据。这类大文件仍可用字节视图无损分页读取；
 - 全树 grep 输出超过执行器 8MB 捕获上限时按截断处理（``limited=True``），
   不报错——与 local_git 的 deadline 截断语义一致。
 """
@@ -32,6 +37,7 @@ import contextvars
 import copy
 import json
 import shlex
+import tempfile
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -1162,15 +1168,47 @@ class SSHGitProvider(LocalGitProvider):
         repo, rel_path = self._blob_location(path)
         command = self._git_command("cat-file", "blob", f"{commit}:{rel_path}", repo=repo)
         result = self._run_remote(command, SSH_GIT_DEFAULT_TIMEOUT_SECONDS, output=output)
-        if result.timed_out:
-            raise SourceProviderError("Remote SDK blob read timed out", status_code=504)
-        if result.code == -1 or not result.remote_exit_confirmed:
+        if not self._blob_transfer_completed(result):
+            # The spool may already hold a prefix of the object; a partial
+            # transfer must never be previewed, digested or cached as content.
+            self._discard_partial_blob(output)
+            if result.timed_out:
+                raise SourceProviderError("Remote SDK blob read timed out", status_code=504)
             raise SourceProviderError("Remote SDK blob read did not complete", status_code=502)
         if result.code != 0:
+            self._discard_partial_blob(output)
             raise SourceProviderError("Git blob unavailable at the requested commit", status_code=404)
 
+    @staticmethod
+    def _discard_partial_blob(output: BinaryIO) -> None:
+        try:
+            output.seek(0)
+            output.truncate(0)
+        except (OSError, ValueError):
+            pass
+
+    @staticmethod
+    def _blob_transfer_completed(result: CommandResult) -> bool:
+        """Executor completion contract for a sunk byte stream.
+
+        ``-1`` is the executor's "no real remote exit status" code and
+        ``truncated``/``remote_exit_confirmed=False`` mean the stream was cut,
+        so none of them proves the whole object arrived.
+        """
+        if result.timed_out or result.code == -1:
+            return False
+        return bool(result.remote_exit_confirmed) and not result.truncated
+
     def _blob(self, commit: str, path: str) -> bytes | None:
-        """远端 ``git show <commit>:<path>``，返回 UTF-8 再编码的 blob 字节。"""
+        """Raw blob bytes at ``commit``, or ``None`` when unreadable/over cap.
+
+        Uses the same audited ``_write_blob`` transfer as byte reads, so line
+        and byte views digest exactly the object Git stored. A blob larger than
+        ``MAX_BLOB_BYTES`` is refused (``None`` → legacy line-mode 404): a
+        leading window labelled with the whole-blob contract would report
+        partial evidence as complete. Such files stay readable through the
+        lossless byte view, which pages the full object.
+        """
         try:
             safe_path = _safe_repo_path(path)
         except SourceProviderError:
@@ -1180,32 +1218,20 @@ class SSHGitProvider(LocalGitProvider):
             cached = self._blob_cache.get(cache_key)
         if cached is not None:
             return cached
-        if self._multi:
-            try:
-                repo_abs, rel_path = self._blob_location(safe_path)
-                stdout = self._run_command_checked(
-                    self._git_command("show", f"{commit}:{rel_path}", repo=repo_abs),
-                    "git show", SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=404,
-                )
-            except SourceProviderError as exc:
-                if exc.status_code == 404:
+        try:
+            with tempfile.TemporaryFile() as output:
+                self._write_blob(commit, safe_path, output)
+                size = output.tell()
+                if size > MAX_BLOB_BYTES:
                     return None
-                raise
-        else:
-            try:
-                stdout = self._run_remote_checked(
-                    "show", f"{commit}:{safe_path}",
-                    timeout=SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=404,
-                )
-            except SourceProviderError as exc:
-                if exc.status_code == 404:
-                    return None
-                raise
-        if _TRUNCATION_MARKER in stdout:
-            return None
-        blob = stdout.encode("utf-8")
-        if len(blob) > MAX_BLOB_BYTES:
-            return None
+                output.seek(0)
+                blob = output.read(size)
+        except SourceProviderError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+        except OSError as exc:
+            raise SourceProviderError("SDK evidence storage unavailable", status_code=503) from exc
         with self._search_lock:
             if len(self._blob_cache) >= 256:
                 self._blob_cache.pop(next(iter(self._blob_cache)))

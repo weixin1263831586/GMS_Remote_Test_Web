@@ -99,7 +99,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.106"
+SERVER_VERSION = "0.22.107"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -316,13 +316,12 @@ def bounded_text(data: Any) -> str:
 
 
 def normalize_command(command: str) -> str:
-    """Accept bare, gms-rt-prefixed, or human command names."""
-    value = str(command or "").strip().replace("_", "-").lower()
-    if value.startswith("gms-rt-"):
-        return value
-    if value.startswith("rt-"):
-        return f"gms-{value}"
-    return f"gms-rt-{value}"
+    """Accept bare, gms-rt-prefixed, or human command names.
+
+    The spelling rules live in ``cli_inventory`` so the CLI dispatcher and this
+    adapter cannot disagree about which command an input names.
+    """
+    return cli_inventory.normalize_command_name(command)
 
 
 def _bash_executable() -> str:
@@ -713,7 +712,12 @@ def _suggest(command: str, catalog: dict[str, Any], limit: int = 3) -> list[str]
 def _catalog_lines(
     catalog: dict[str, Any], group: str | None = None, query: str | None = None
 ) -> str:
-    """Render the compact one-line-per-command inventory."""
+    """Render the compact one-line-per-command inventory.
+
+    Selection uses the same ``cli_inventory.matching_commands`` rules as
+    ``gms-rt-system-commands --group/--query``, so both discovery surfaces
+    answer a filter identically. Malformed filters raise ``ValueError``.
+    """
     lines: list[str] = []
     counts: dict[str, int] = {}
     commands = [catalog[name] for name in sorted(catalog)]
@@ -1397,7 +1401,15 @@ def describe_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
         return json.dumps(
             {"tool": tool, "command": descriptor}, ensure_ascii=False, separators=(",", ":")
         ), False
-    normalized = normalize_command(command)
+    normalized = cli_inventory.canonical_command_name(command)
+    if normalized is None:
+        # Fail closed on input that cannot be a command name instead of
+        # probing the catalog with arbitrary text.
+        return (
+            f"invalid command name: {command}. Use a registered gms-rt-* "
+            "name; call gms_rt_commands to list commands.",
+            True,
+        )
     descriptor = catalog.get(normalized)
     if descriptor is None:
         suggestions = ", ".join(_suggest(normalized, catalog)) or "none"
@@ -1417,7 +1429,13 @@ def commands_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             "(jq required) and GMS_REMOTE_TEST_SERVER settings",
             True,
         )
-    return _catalog_lines(catalog, group=arguments.get("group"), query=arguments.get("query")), False
+    try:
+        rendered = _catalog_lines(
+            catalog, group=arguments.get("group"), query=arguments.get("query")
+        )
+    except ValueError as error:
+        return f"invalid command filter: {error}", True
+    return rendered, False
 
 
 def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
