@@ -31,16 +31,30 @@
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong[data-service-state="active"] { color: var(--success-color); }
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong:is([data-service-state="activating"], [data-service-state="deactivating"]) { color: var(--warning-color); }
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong:is([data-service-state="failed"], [data-service-state="unavailable"]) { color: var(--danger-color); }
-.tech-dialog--vpn-proxy .vpn-proxy-table-wrap { overflow: auto; max-height: 288px; scrollbar-gutter: stable; }
-.tech-dialog--vpn-proxy table { border-collapse: collapse; min-width: 1100px; width: 100%; }
-.tech-dialog--vpn-proxy th, .tech-dialog--vpn-proxy td {
-  text-align: left; border-bottom: 1px solid var(--tech-edge-soft);
-   white-space: nowrap;
+/* Keep the shared XL dialog and table geometry; only the dense client list
+   uses compact cell insets. Horizontal scrolling is a narrow-width fallback. */
+.tech-dialog--vpn-proxy .vpn-proxy-table-wrap {
+  overflow: auto; max-height: 288px; scrollbar-gutter: stable;
+  min-width: 0; max-width: 100%;
+  --ui-table-cell-padding-inline: var(--ui-spacing-xs);
 }
+.tech-dialog--vpn-proxy .vpn-proxy-table-wrap table {
+  border-collapse: collapse; table-layout: auto; min-width: 0; width: 100%;
+}
+.tech-dialog--vpn-proxy .vpn-proxy-table-wrap :is(th, td) {
+  text-align: left; border-bottom: 1px solid var(--tech-edge-soft);
+}
+.tech-dialog--vpn-proxy .vpn-proxy-table-wrap th { white-space: normal; overflow-wrap: normal; }
+.tech-dialog--vpn-proxy .vpn-proxy-table-wrap td { white-space: nowrap; }
+/* Addresses and matching rules remain readable, even for long or multiple networks. */
+.tech-dialog--vpn-proxy .vpn-proxy-table-wrap td:is(:first-child, :nth-child(3)) {
+  white-space: normal; overflow-wrap: anywhere;
+}
+.tech-dialog--vpn-proxy .vpn-proxy-table-wrap :is(th, td):last-child { white-space: nowrap; }
+.tech-dialog--vpn-proxy .vpn-proxy-table-wrap .ui-table-actions { width: max-content; max-width: none; }
 .tech-dialog--vpn-proxy .vpn-proxy-client-state.is-disabled { color:var(--danger-color); }
 .tech-dialog--vpn-proxy .vpn-proxy-client-state.is-enabled { color:var(--success-color); }
 .tech-dialog--vpn-proxy th { position: sticky; top: 0; z-index: 1; background: var(--ui-table-header-bg); }
-.tech-dialog--vpn-proxy td:nth-child(3) { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .tech-dialog--vpn-proxy .vpn-proxy-allow-form { margin-top: var(--ui-spacing-sm); flex-wrap: wrap; }
 .tech-dialog--vpn-proxy .vpn-proxy-allow-form label { flex: none; white-space: nowrap; }
 .tech-dialog--vpn-proxy .vpn-proxy-allow-form input { flex: 1; min-width: 0; }
