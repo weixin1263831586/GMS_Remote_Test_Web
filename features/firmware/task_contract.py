@@ -65,6 +65,10 @@ FIRMWARE_BURN = register_task_kind(TaskKindContract(
     terminal=frozenset({SUCCEEDED, PARTIAL, FAILED}),
     resumable=frozenset(),
     cancellable=frozenset(),
+    # An accepted burn runs inside the Controller process. A restart has no
+    # executor left to finish it, so bootstrap must close the open record
+    # instead of leaving a caller polling a burn that nobody is running.
+    startup_recovery=True,
 ))
 
 
@@ -86,8 +90,9 @@ class BurnTask:
         firmware: str = "",
         firmware_sha256: str = "",
         erase_flash: bool = False,
+        operation_id: str = "",
     ):
-        self.task_id = uuid.uuid4().hex
+        self.task_id = str(operation_id or "").strip() or uuid.uuid4().hex
         self.owner_id = str(owner_id or "").strip()
         self.actor_id = str(actor_id or "").strip()
         self.devices = [str(device) for device in devices]
@@ -97,6 +102,11 @@ class BurnTask:
         self.execution_id = idempotency_key(KIND, self.task_id, owner_id=self.owner_id) if self.owner_id else ""
         self.closed = False
         self.outcome_persisted = False
+        # Per-device rows and success flag the workflow observed. An accepted
+        # burn is closed by whoever holds the workflow's response, so the
+        # verdict has to survive the workflow's own locals.
+        self.outcome_rows: list[dict[str, Any]] = []
+        self.outcome_succeeded = False
         self._handle: OwnedExecution | None = None
 
     @property
@@ -163,7 +173,19 @@ class BurnTask:
             logger.exception("Firmware execution transition rejected for %s", self.task_id)
             raise ApiError.dependency_unavailable("Firmware execution is not authorized") from exc
 
-    def close(self, results: Iterable[Mapping[str, Any]], *, succeeded: bool) -> None:
+    def note_outcome(self, results: Iterable[Mapping[str, Any]], *, succeeded: bool) -> None:
+        """Remember the workflow's verdict for a caller that closes the record."""
+        self.outcome_rows = [dict(row) for row in results]
+        self.outcome_succeeded = bool(succeeded)
+
+    def close(
+        self,
+        results: Iterable[Mapping[str, Any]],
+        *,
+        succeeded: bool,
+        error: str | None = None,
+        result: Mapping[str, Any] | None = None,
+    ) -> None:
         """Close once, classifying the batch by what actually reached the boards.
 
         A request that never reached ``flashing`` always closes as ``failed``.
@@ -171,6 +193,11 @@ class BurnTask:
         ``outcome_persisted`` ``False``: callers never mistake an unpersisted
         close for durable truth, and the fence that must correct the record is
         still held.
+
+        ``result`` defaults to the per-device rows and ``error`` to the first
+        failing row's reason: a burn accepted for background execution has no
+        HTTP response left for the caller to read, so its verdict has to be in
+        the record itself.
         """
         if not self.active or self._handle is None:
             return
@@ -187,8 +214,16 @@ class BurnTask:
             status = PARTIAL
         else:
             status = FAILED
+        if result is None:
+            result = {"results": rows} if rows else None
+        if error is None and status is not SUCCEEDED:
+            error = self._first_failure(rows) or None
         try:
-            self._handle.mark(status)
+            self._handle.mark(
+                status,
+                result=dict(result) if result is not None else None,
+                error=error[:300] if error else None,
+            )
         except (ApiError, TaskRegistryError, OSError, sqlite3.Error):
             # The execution handle is the only writer of this task's terminal
             # state. Closing the local object here would strand the durable
@@ -200,3 +235,59 @@ class BurnTask:
             return
         self.outcome_persisted = True
         self.closed = True
+
+    @staticmethod
+    def _first_failure(rows: Iterable[Mapping[str, Any]]) -> str:
+        """Name the first failed device and stage, so a poll explains the verdict."""
+        for row in rows:
+            if row.get("success"):
+                continue
+            device = str(row.get("device") or "").strip()
+            stage = str(row.get("stage") or "").strip()
+            reason = str(row.get("error") or "").strip()
+            label = ": ".join(part for part in (device, stage) if part)
+            detail = f"{label}: {reason}" if label else reason
+            if detail:
+                return detail
+        return ""
+
+
+def burn_task_id(*, operation_id: str, owner_id: str) -> str:
+    """Durable registry id of the burn a public operation id names."""
+    return idempotency_key(
+        KIND, str(operation_id or "").strip(), owner_id=str(owner_id or "").strip(),
+    )
+
+
+def burn_status(*, operation_id: str, owner_id: str) -> dict[str, Any] | None:
+    """Read one burn record by public operation id inside the owner scope.
+
+    An accepted burn outlives its HTTP request, so the record is the only
+    statement of what was started and how it ended. ``None`` means the id is
+    not a burn of this owner: another account's operation is indistinguishable
+    from a missing one.
+    """
+    registry = bound_task_registry()
+    if registry is None:
+        raise ApiError.dependency_unavailable("Firmware task registration is unavailable")
+    owner = str(owner_id or "").strip()
+    operation = str(operation_id or "").strip()
+    if not owner or not operation:
+        return None
+    record = registry.get(burn_task_id(operation_id=operation, owner_id=owner), owner_id=owner)
+    if record is None or record.kind != KIND:
+        return None
+    return {
+        "operation_id": operation,
+        "task_id": record.task_id,
+        "status": record.status,
+        "phase": record.phase.value,
+        "terminal": record.terminal,
+        "devices": list(record.payload.get("devices") or []),
+        "firmware": str(record.payload.get("firmware") or ""),
+        "error": record.error,
+        "result": record.result,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+        "finished_at": record.finished_at,
+    }

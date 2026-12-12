@@ -21,6 +21,7 @@ from features.devices.deployment import api, execution, service
 from features.devices.deployment.store import DeploymentStore
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, register_api_error_handler
+from tests.support.cluster_doubles import service_double
 
 
 def apk():
@@ -49,7 +50,7 @@ def environment(tmp_path, monkeypatch):
         side_effect=claims_repository.acquire_device_operation_claim,
     )
     repository.claim_fencing_tokens = MagicMock(side_effect=claims_repository.claim_fencing_tokens)
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="worker"),
         data_root=repository.db_path.parent,

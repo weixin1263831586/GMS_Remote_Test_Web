@@ -520,7 +520,7 @@ class FrontendIntegrityTests(unittest.TestCase):
 
     def test_login_explains_client_ssh_account_and_finishes_identity_prefill(self):
         shell = read_shell_bundle()
-        api_script = read_text("web/static/js/api.js")
+        api_script = read_text("web/static/js/shell/auth-gate.js")
 
         # 简化后每项信息只出现一次：placeholder 给格式示例，help 一句话区分。
         self.assertIn("管理员账号，或 用户名@客户端IP（SSH 账号）。", shell)

@@ -18,6 +18,7 @@ from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
 from features.automation.tests.run_seed import seed_run
 from tests.contract.snapshot_tools import read_page_bundle, read_shell_bundle
+from tests.support.cluster_doubles import service_double
 
 
 @contextmanager
@@ -62,7 +63,7 @@ def build_service(
 
 def online_worker_cluster(repository, **extra) -> SimpleNamespace:
     """预检用在线 worker 集群桩（三处 preflight 测试共享）。"""
-    return SimpleNamespace(
+    return service_double(
         effective_enabled=True,
         repository=repository,
         has_command_agent=lambda _worker_id: True,
@@ -330,7 +331,7 @@ class AutomationApiTests(unittest.TestCase):
             }])
             with patch.object(automation_api, 'automation_service', service), patch.object(
                 automation_api, 'get_cluster_service',
-                return_value=SimpleNamespace(repository=repository),
+                return_value=service_double(repository=repository),
             ):
                 timeline = asyncio.run(
                     automation_api.get_automation_run_timeline(

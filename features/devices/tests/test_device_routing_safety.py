@@ -17,6 +17,7 @@ from features.devices.usbip.operations import (
 )
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
+from tests.support.cluster_doubles import service_double
 
 
 def _request() -> SimpleNamespace:
@@ -90,7 +91,7 @@ def test_adb_proxy_disconnect_fails_closed_when_claim_inventory_is_unavailable()
     repository = SimpleNamespace(
         list_devices=MagicMock(side_effect=RuntimeError("database unavailable"))
     )
-    cluster = SimpleNamespace(repository=repository)
+    cluster = service_double(repository=repository)
 
     with patch("features.cluster.get_cluster_service", return_value=cluster), pytest.raises(
         ApiError,
@@ -117,7 +118,7 @@ async def test_adb_proxy_empty_device_values_are_rejected_as_empty_selection():
         },
         list_devices=lambda _worker_id="": [],
     )
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="controller"),
         effective_enabled=True,

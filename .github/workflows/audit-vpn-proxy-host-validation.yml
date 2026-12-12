@@ -7,6 +7,15 @@ on:
       - .github/workflows/audit-vpn-proxy-host-validation.yml
       - tools/scripts/testing/audit_vpn_proxy_host.py
   workflow_dispatch:
+    inputs:
+      gms_sha:
+        description: GMS Controller commit under audit (defaults to this run's SHA)
+        required: false
+        type: string
+      vpn_sha:
+        description: vpn-proxy commit under audit (defaults to the VPN_PROXY_AUDITED_SHA variable)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -15,6 +24,12 @@ jobs:
   vpn-proxy-on-host:
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 15
+    env:
+      # Both revision baselines are explicit: this run's Controller SHA and the
+      # vpn-proxy SHA under audit. The on-host audit fails when either host
+      # checkout is at a different commit, so one run cannot mix revisions.
+      AUDITED_GMS_SHA: ${{ inputs.gms_sha || github.sha }}
+      AUDITED_VPN_SHA: ${{ inputs.vpn_sha || vars.VPN_PROXY_AUDITED_SHA }}
     steps:
       - name: Verify dedicated actions-runner
         shell: bash
@@ -24,6 +39,16 @@ jobs:
           test "$(id -un)" = "hcq"
           test -s "$HOME/GMS_Remote_Test_Web/actions-runner/.runner"
           test -d "$HOME/vpn-proxy/.git"
+      - name: Verify audited revisions are explicit commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          for sha in "$AUDITED_GMS_SHA" "$AUDITED_VPN_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+              echo "::error::An explicit 40-character GMS and vpn-proxy SHA is required"
+              exit 1
+            }
+          done
       - name: Inspect recent VPN control failure metadata (read only)
         shell: bash
         run: |
@@ -114,7 +139,8 @@ jobs:
           "$RUNNER_TEMP/vpn-check-venv/bin/python" tools/scripts/testing/audit_vpn_proxy_host.py \
             --vpn-root "$HOME/vpn-proxy" \
             --gms-root "$HOME/GMS_Remote_Test_Web" \
-            --master-sha "49afc4d7d18dab278e4ccb89ac678025792eaf84" \
+            --vpn-sha "$AUDITED_VPN_SHA" \
+            --gms-sha "$AUDITED_GMS_SHA" \
             --output "$RUNNER_TEMP/vpn-proxy-host-report.json"
           result=$?
           echo "$result" > "$RUNNER_TEMP/vpn-proxy-host-report.exit"

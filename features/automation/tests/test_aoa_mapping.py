@@ -8,6 +8,7 @@ import pytest
 from features.automation.executors import HttpAutomationExecutor
 from features.automation.recovery_executor import freeze_recovery
 from tests.aoa_fixtures import firmware_declaration, verified_mapping
+from tests.support.cluster_doubles import service_double
 
 from .test_integrations import FakeResponse, FakeSession
 
@@ -69,7 +70,7 @@ def test_mapping_capability_is_required_before_flash(monkeypatch):
     capabilities = dict.fromkeys(['aoa_identity_fencing_v1', 'aoa_hid_modes_v1',
                                  'aoa_usb_hid_v1', 'aoa_record_input_v1'], True)
     repository.get_worker = lambda _: {'capabilities': capabilities}
-    cluster = SimpleNamespace(repository=repository)
+    cluster = service_double(repository=repository)
     assert 'mapping protocol' in executor.recovery_preflash_error(cluster, 'w', run)
     capabilities['aoa_affine_mapping_v2'] = True
     assert executor.recovery_preflash_error(cluster, 'w', run) == ''
@@ -81,7 +82,7 @@ def test_invalid_mapping_does_not_leave_an_untracked_reservation(monkeypatch):
     repository.get_reservation_by_source = lambda _: None
     repository.list_devices = lambda _: [{'id': 'w:ABC', 'properties': {'usb': '1-2'}}]
     repository.reserve_devices = Mock()
-    cluster = SimpleNamespace(repository=repository, config=SimpleNamespace(local_worker_id='w'),
+    cluster = service_double(repository=repository, config=SimpleNamespace(local_worker_id='w'),
                               has_command_agent=lambda _: True)
     monkeypatch.setattr('features.cluster.get_cluster_service', lambda: cluster)
     result = HttpAutomationExecutor().select_devices(run)

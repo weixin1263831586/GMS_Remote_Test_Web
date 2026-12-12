@@ -607,7 +607,10 @@ def _update_local_worker_config(updates: dict) -> dict:
     return result
 
 
-async def _run_worker_command(worker_id: str, command_type: str, payload: dict, timeout: float = 10):
+async def _run_worker_command(
+    worker_id: str, command_type: str, payload: dict, timeout: float = 10,
+    *, actor_id: str = "",
+):
     worker = service().repository.get_worker(worker_id)
     if worker is None:
         # 等待运行中的 Worker 在数据清理后重新注册。
@@ -626,6 +629,7 @@ async def _run_worker_command(worker_id: str, command_type: str, payload: dict, 
         return await asyncio.to_thread(_local_execute, command_type, payload)
     command = service().repository.create_command({
         "worker_id": worker_id, "command_type": command_type, "payload": payload,
+        **({"actor_id": actor_id} if actor_id else {}),
     })
     for _ in range(max(1, int(timeout * 10))):
         await asyncio.sleep(0.1)

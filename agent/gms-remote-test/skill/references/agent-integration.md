@@ -276,9 +276,13 @@ the user under their own session:
 gms-rt-approval-create --tool gms_rt_burn_firmware --device RK3572GMS1 \
   --firmware-sha256 <sha256> --json --non-interactive
 # 2. Agent executes the burn with that approval token; without it the
-#    server rejects any agent burn with 403:
+#    server rejects any agent burn with 403.
+#    --async: the Controller registers the burn in its task registry and
+#    answers at once, so no tool call has to survive the whole flash:
 gms-rt-burn-firmware /path/to/update.img RK3572GMS1 true \
-  --approval-token "$APPROVAL_TOKEN" --json --non-interactive
+  --approval-token "$APPROVAL_TOKEN" --async --json --non-interactive
+gms-rt-burn-status <operation_id> --json --non-interactive
+#    Without --async the same command blocks until the flash finishes.
 # GSI requires direct SSH transfer to the test host (no HTTP fallback):
 gms-rt-system-doctor gsi --json --non-interactive
 gms-rt-burn-gsi /path/to/system.img DEVICE true --json --non-interactive
@@ -286,9 +290,19 @@ gms-rt-burn-gsi /path/to/system.img DEVICE true --json --non-interactive
 
 Over MCP, prefer the asynchronous model (single tool calls stay short for
 clients that cap them at 60s, e.g. Kimi):
-`gms_rt_burn_firmware(wait=false)` returns an `operation_id` immediately;
-poll `gms_rt_burn_status(operation_id=...)` every 20-30s until
-`status: "finished"`. `wait=true` keeps the legacy synchronous wait.
+`gms_rt_burn_firmware(wait=false)` submits `gms-rt-burn-firmware --async`, so
+the Controller accepts the burn and returns an `operation_id` immediately; the
+flash itself runs under the Controller's task registry, not in a detached
+local process. Poll `gms_rt_burn_status(operation_id=...)` every 20-30s; it
+reports the durable record (`requested` → `flashing` → `succeeded`/`partial`/
+`failed`, with the per-device rows and the failure reason). `wait=true` keeps
+the synchronous wait in one tool call.
+
+The asynchronous form needs the image to outlive the request: either a
+Controller/test-host `firmware_path` (direct SSH transfer) or a completed
+chunk upload submitted with `finalize_upload`. A streaming
+`firmware_file` upload is synchronous-only, because its stream closes when the
+accepting response returns.
 
 ## JSON envelope
 

@@ -21,6 +21,7 @@ from features.devices.operations import claims as operation_claims
 from features.devices.scrcpy_stream import ScrcpySession, server_jar_path
 from foundation.command_result import CommandResult
 from foundation.error_model import register_api_error_handler
+from tests.support.cluster_doubles import service_double
 
 
 @pytest.fixture
@@ -528,7 +529,7 @@ def test_stream_access_rejects_foreign_session_or_exclusive_claim(
     claims = SimpleNamespace(list_active=lambda **k: [{
         "device_key": "local:serial", "owner_id": claim_owner, "source_type": source_type}])
     monkeypatch.setattr(aoa_api.cluster_port, "get_cluster_service",
-                        lambda: SimpleNamespace(repository=SimpleNamespace(claims=claims), claims=claims))
+                        lambda: service_double(repository=SimpleNamespace(claims=claims), claims=claims))
     with pytest.raises(ApiError):
         aoa_api._stream_access(None, "serial")
 

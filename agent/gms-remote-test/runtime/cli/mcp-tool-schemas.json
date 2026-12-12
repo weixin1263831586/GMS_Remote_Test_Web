@@ -380,7 +380,7 @@
   },
   {
     "name": "gms_rt_burn_firmware",
-    "description": "Burn firmware (update.img) to one or more devices via gms-rt-burn-firmware. Destructive: requires a one-shot approval token (gms_rt_approval_create; agent tokens can never self-approve). Default wait=false returns an operation_id immediately; poll gms_rt_burn_status every 20-30s so no single MCP call runs long.",
+    "description": "Burn firmware (update.img) to one or more devices via gms-rt-burn-firmware. Destructive: requires a one-shot approval token (gms_rt_approval_create; agent tokens can never self-approve). Default wait=false submits gms-rt-burn-firmware --async: the Controller registers the burn in its task registry and answers immediately, so the tool call stays short; poll gms_rt_burn_status every 20-30s. wait=true runs the same CLI command synchronously for the whole transfer and flash.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -414,7 +414,7 @@
         },
         "wait": {
           "type": "boolean",
-          "description": "false (default): start the burn in the background and return operation_id immediately (recommended for 60s-capped MCP clients like Kimi); poll with gms_rt_burn_status. true: legacy synchronous wait (may exceed client tool-call timeouts)."
+          "description": "false (default): submit --async so the Controller accepts the burn and returns operation_id at once (the flash keeps running in the Controller, not in a detached local process); poll with gms_rt_burn_status. true: synchronous wait for the whole transfer and flash (may exceed client tool-call timeouts)."
         }
       },
       "required": [
@@ -428,13 +428,13 @@
   },
   {
     "name": "gms_rt_burn_status",
-    "description": "Poll a background firmware burn started with gms_rt_burn_firmware (wait=false). Returns status=running with recent output, or status=finished with the final JSON envelope and exit_code. Cheap: safe to call every 20-30s.",
+    "description": "Read one accepted firmware burn from the Controller task record (gms-rt-burn-status). Reports the durable status/phases (requested, flashing, succeeded, partial, failed), the device list, the per-device result rows and the failure reason. Cheap and read-only: safe to call every 20-30s.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "operation_id": {
           "type": "string",
-          "description": "operation_id returned by gms_rt_burn_firmware."
+          "description": "operation_id returned by gms_rt_burn_firmware (wait=false), i.e. the 32-character id of the accepted burn."
         }
       },
       "required": [
@@ -442,11 +442,7 @@
       ],
       "additionalProperties": false
     },
-    "handler": "burn_status_tool",
-    "native": true,
-    "toolsets": [
-      "admin"
-    ]
+    "handler": "burn_status_tool"
   },
   {
     "name": "gms_rt_test_start",

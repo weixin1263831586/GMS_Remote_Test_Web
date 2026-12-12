@@ -2,11 +2,17 @@ from . import api
 from .api import get_gerrit_personal_statistics, get_review_queue_count, list_department_members
 from .config import config_manager as gerrit_config_manager
 from .config import normalize_gerrit_dashboard_config
-from .service import post_gerrit_review, query_gerrit_dual_mode
+from .service import (
+    compare_patchset_source,
+    post_gerrit_review,
+    query_gerrit_dual_mode,
+    resolve_patchset_source,
+)
 
 
 __all__ = [
     "api",
+    "compare_patchset_source",
     "gerrit_config_manager",
     "get_gerrit_personal_statistics",
     "get_review_queue_count",
@@ -14,4 +20,5 @@ __all__ = [
     "normalize_gerrit_dashboard_config",
     "post_gerrit_review",
     "query_gerrit_dual_mode",
+    "resolve_patchset_source",
 ]

@@ -10,6 +10,7 @@ from features.auth import CurrentUser
 from features.devices.operations import api as operations_api
 from features.devices.operations.api import force_release_device_lock
 from foundation.device_locks import DeviceLockManager
+from tests.support.cluster_doubles import service_double
 
 
 @pytest.fixture
@@ -69,7 +70,7 @@ def test_wrapper_routes_only_local_device_action_to_cluster(monkeypatch):
     locks = DeviceLockManager(local_worker_id="local")
     locks.lock_device("ABC", "alice", source_type="cluster-device-action", source_id="operation:aoa")
     release = Mock(return_value=(True, "已释放"))
-    service = SimpleNamespace(config=SimpleNamespace(local_worker_id="local"),
+    service = service_double(config=SimpleNamespace(local_worker_id="local"),
                               repository=SimpleNamespace(force_release_local_aoa_operation=release))
     monkeypatch.setattr(operations_api, "device_lock_manager", locks)
     monkeypatch.setattr(operations_api, "get_cluster_service", lambda: service)

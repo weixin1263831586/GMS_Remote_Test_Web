@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from features.cluster import ClusterRepository
 from features.cluster.jobs.cluster_test_execution import start_cluster_test
+from tests.support.cluster_doubles import service_double
 
 
 def _repository(tmp: Path, tools_path: str = "/srv/GMS-Suite/android-cts/tools") -> ClusterRepository:
@@ -71,7 +72,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as directory:
                 repository = _repository(Path(directory))
                 with patch("features.cluster.jobs.cluster_test_execution.get_cluster_service") as get_service:
-                    get_service.return_value = SimpleNamespace(repository=repository)
+                    get_service.return_value = service_double(repository=repository)
                     first = start_cluster_test(_request(automation_run_id="op-legacy"), "alice", actor_id="alice")
                     self.assertEqual(first.status_code, 200, first.body)
                     with repository.connect() as conn:
@@ -89,7 +90,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repository = _repository(Path(directory))
             with patch("features.cluster.jobs.cluster_test_execution.get_cluster_service") as get_service:
-                get_service.return_value = SimpleNamespace(repository=repository)
+                get_service.return_value = service_double(repository=repository)
                 with repository.job_request_guard("alice", "op-busy"):
                     result = start_cluster_test(_request(automation_run_id="op-busy"), "alice")
             self.assertEqual(result.status_code, 409, result.body)
@@ -105,7 +106,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
                 patch("features.cluster.jobs.cluster_test_execution.get_cluster_service")
                 as get_service,
             ):
-                get_service.return_value = SimpleNamespace(
+                get_service.return_value = service_double(
                     repository=repository
                 )
                 result = start_cluster_test(_request(), "alice", actor_id="agent:creator")
@@ -143,7 +144,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(
+                get_service.return_value = service_double(
                     repository=repository
                 )
                 result = start_cluster_test(
@@ -173,7 +174,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(
+                get_service.return_value = service_double(
                     repository=repository
                 )
                 from foundation.cluster_port import get_local_worker_id
@@ -212,7 +213,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(
+                get_service.return_value = service_double(
                     repository=repository
                 )
                 from foundation.cluster_port import get_local_worker_id
@@ -247,7 +248,7 @@ class StartClusterTestArgvUnificationTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(
+                get_service.return_value = service_double(
                     repository=repository
                 )
                 from foundation.cluster_port import get_local_worker_id
@@ -294,7 +295,7 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(repository=repository)
+                get_service.return_value = service_double(repository=repository)
                 first = start_cluster_test(
                     _request(automation_run_id="agent-op:op-123"), "alice", actor_id="alice",
                 )
@@ -328,7 +329,7 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(repository=repository)
+                get_service.return_value = service_double(repository=repository)
                 first = start_cluster_test(
                     _request(automation_run_id="agent-op:op-xyz"), "alice", actor_id="alice",
                 )
@@ -357,7 +358,7 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(repository=repository)
+                get_service.return_value = service_double(repository=repository)
                 barrier = threading.Barrier(4, timeout=30)
 
                 def submit(_index):
@@ -388,7 +389,7 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(repository=repository)
+                get_service.return_value = service_double(repository=repository)
                 first = start_cluster_test(
                     _request(automation_run_id="agent-op:op-shared"), "alice", actor_id="alice",
                 )
@@ -430,7 +431,7 @@ class StartClusterTestTransportPolicyTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(repository=repository)
+                get_service.return_value = service_double(repository=repository)
                 result = start_cluster_test(
                     _request(test_module="CtsUsbTests", test_case=""), "alice"
                 )
@@ -451,7 +452,7 @@ class StartClusterTestDispatchCompensationTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(repository=repository)
+                get_service.return_value = service_double(repository=repository)
                 def failing_create_command(data, **kwargs):
                     raise RuntimeError("disk full")
 
@@ -490,7 +491,7 @@ class StartClusterTestDispatchRecoveryTests(unittest.TestCase):
             with patch(
                 "features.cluster.jobs.cluster_test_execution.get_cluster_service"
             ) as get_service:
-                get_service.return_value = SimpleNamespace(repository=repository)
+                get_service.return_value = service_double(repository=repository)
                 first = start_cluster_test(
                     _request(automation_run_id="agent-op:op-crash"), "alice", actor_id="alice",
                 )

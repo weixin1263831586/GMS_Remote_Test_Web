@@ -10,7 +10,13 @@ _EVIDENCE_ID = re.compile(r'\bEV-\d+\b', re.IGNORECASE)
 
 
 def _unique_ledger_entries(ledger: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Exclude ambiguous IDs instead of letting a later record replace evidence."""
+    """Exclude ambiguous IDs instead of letting a later record replace evidence.
+
+    Only IDs a producer actually recorded are bindable. Anything a record claims
+    about *other* evidence (an alias, a "merged into" marker) is ignored here:
+    accepting it would let a caller bind its claim to someone else's evidence,
+    and a claim must never vouch for evidence through a field it wrote itself.
+    """
     entries: dict[str, dict[str, Any]] = {}
     seen: set[str] = set()
     duplicates: set[str] = set()

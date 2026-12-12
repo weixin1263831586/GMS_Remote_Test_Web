@@ -607,6 +607,28 @@ def test_prepare_suite_directory_export_creates_zip(tmp_path):
         assert bundle.read("run-1/test_result.xml") == b"result"
 
 
+def test_report_member_transfer_is_bound_to_the_selected_run(tmp_path):
+    suite = tmp_path / "suite"
+    folder = "2026.07.31_18.04.00"
+    run = suite / "results" / folder
+    run.mkdir(parents=True)
+    outside = suite / "unrelated.txt"
+    outside.write_text("unrelated")
+    member = run / "result.xml"
+    member.write_text("<Result/>")
+    linked = run / "linked"
+    linked.symlink_to(outside)
+    config = WorkerConfig(
+        worker_id="w", controller_url="https://controller", token="t",
+        suite_roots=[tmp_path], data_root=tmp_path / "data",
+    )
+    payload = {"suite_path": str(suite), "report_member": True}
+    path, temporary = prepare_suite_export(config, {**payload, "path": f"results/{folder}/result.xml"})
+    assert path == member and not temporary
+    with pytest.raises(ValueError, match="invalid report member path"):
+        prepare_suite_export(config, {**payload, "path": f"results/{folder}/linked"})
+
+
 def test_prepare_suite_export_rejects_unvalidated_transfer_id(tmp_path):
     """transfer_id 直接拼归档路径，"../" 可把 zip 写到 exports 之外，必须拒绝。"""
     root = tmp_path / "suites"

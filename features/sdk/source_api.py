@@ -2,6 +2,8 @@
 
 - ``GET /api/sdk/sources``          列出管理员配置的 provider
 - ``GET /api/sdk/revision``         解析 revision -> commit 元数据
+- ``GET /api/sdk/manifest``         固定工作区 manifest 版本（repo workspace / 单仓）
+- ``GET /api/sdk/manifest/verify``  复核 manifest 固定版本是否仍然一致
 - ``GET /api/sdk/search``           在指定 commit 中搜索
 - ``GET /api/sdk/read``             通过 result_id 分段读取
 
@@ -73,6 +75,43 @@ def sdk_revision_metadata(
     except SourceProviderError as exc:
         return _error(exc)
     return {"success": True, "data": metadata}
+
+
+@router.get("/manifest")
+@handle_api_errors
+def sdk_workspace_manifest(
+    request: Request,
+    source: str = Query(..., min_length=1, max_length=128),
+    revision: str = Query("", max_length=256),
+):
+    """固定配置工作区的 manifest 版本，返回不含路径的不可变证据。
+
+    ``repo`` 工作区返回 ``.repo/manifests`` 的 commit 与 ``default.xml`` blob；
+    单仓工作区返回 commit 与其 tree。返回值携带签名 ``manifest_id``，供
+    构建/设备证据绑定与后续复核；无法固定的工作区一律 fail closed。
+    """
+    require_agent_scope("sdk.read")(request)
+    try:
+        payload = source_registry().get(source).workspace_manifest(revision)
+    except SourceProviderError as exc:
+        return _error(exc)
+    return {"success": True, "data": payload}
+
+
+@router.get("/manifest/verify")
+@handle_api_errors
+def sdk_verify_workspace_manifest(
+    request: Request,
+    manifest_id: str = Query(..., min_length=8, max_length=2048),
+    revision: str = Query("", max_length=256),
+):
+    """按签名 ``manifest_id`` 复核工作区，不一致返回 409。"""
+    require_agent_scope("sdk.read")(request)
+    try:
+        payload = source_registry().verify_workspace_manifest(manifest_id, revision)
+    except SourceProviderError as exc:
+        return _error(exc)
+    return {"success": True, "data": payload}
 
 
 @router.get("/search")

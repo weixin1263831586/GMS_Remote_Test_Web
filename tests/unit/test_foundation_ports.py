@@ -232,17 +232,26 @@ class RedmineAgentFactoryConfigureSemanticsTests(unittest.TestCase):
 
 
 class ClusterContractTests(unittest.TestCase):
-    def test_storage_contract_members_exist(self):
-        from features.cluster import ClusterRepository
+    def test_published_capabilities_have_one_implementation(self):
+        """Port 只发布按用途聚合的能力；实现不得回流成仓储方法镜像。"""
+        from features.cluster.capabilities import (
+            DeviceResources,
+            DurableJobs,
+            WorkerInventory,
+        )
 
-        contract = cluster_port._ClusterStorage
-        methods = {
-            name for name, value in vars(contract).items()
-            if not name.startswith('_') and inspect.isfunction(value)
-        }
-        for name in methods:
-            with self.subTest(name=name):
-                self.assertTrue(callable(getattr(ClusterRepository, name, None)))
+        self.assertFalse(hasattr(cluster_port, '_ClusterStorage'))
+        for contract, implementation in (
+            (cluster_port.WorkerInventoryContract, WorkerInventory),
+            (cluster_port.DurableJobsContract, DurableJobs),
+            (cluster_port.DeviceResourcesContract, DeviceResources),
+        ):
+            for name, member in vars(contract).items():
+                if name.startswith('_'):
+                    continue
+                with self.subTest(contract=contract.__name__, name=name):
+                    if inspect.isfunction(member):
+                        self.assertTrue(callable(getattr(implementation, name, None)))
 
     def test_service_contract_hides_cluster_storage(self):
         """业务只能经 port 的能力函数访问集群，不得到达 Repository 本体。"""

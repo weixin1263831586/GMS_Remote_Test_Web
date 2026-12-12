@@ -101,7 +101,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.111"
+SERVER_VERSION = "0.22.112"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -1046,9 +1046,11 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     one-shot approval token bound to this exact burn (server-enforced; the
     caller-side authorized flag was never a security boundary).
 
-    异步模型（Kimi 等客户端单次 tool call 默认 60s）：
-    wait=false（默认）立即后台启动 CLI 并返回 {operation_id, status: "running"}，
-    之后用 gms_rt_burn_status 轮询；wait=true 保持旧的同步等待语义（≤timeout）。
+    wait=false (default) submits ``gms-rt-burn-firmware --async``: the
+    Controller registers the burn in its task registry and answers at once, so
+    a client that caps one tool call at 60s never truncates a flash. Poll
+    ``gms_rt_burn_status`` afterwards. wait=true keeps the synchronous
+    semantics of the same CLI command (one call for the whole transfer+flash).
     """
     firmware_path = str(arguments.get("firmware_path") or "").strip()
     device = str(arguments.get("device") or "").strip()
@@ -1087,8 +1089,8 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
                 return "wait_online_max must be an integer (seconds)", True
     args = [firmware_path, device, wipe_str, *extra]
     # Approval token 经 env 传入 CLI（GMS_RT_BURN_APPROVAL_TOKEN），绝不放
-    # 进子进程 argv：wait=false 的烧录进程 detached 存活整个拷贝/烧写窗口，
-    # /proc/<pid>/cmdline 对同机用户可读。CLI 侧 firmware.sh 优先读 env。
+    # 进子进程 argv：/proc/<pid>/cmdline 对同机用户可读。CLI 侧 firmware.sh
+    # 优先读 env，跑完即随进程消失。
     env_extra = {"GMS_RT_BURN_APPROVAL_TOKEN": approval_token}
     if arguments.get("wait") is True:
         timeout = 1800
@@ -1098,152 +1100,21 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             except (TypeError, ValueError):
                 return "timeout must be an integer (seconds)", True
         return run_cli("gms-rt-burn-firmware", args, timeout=timeout, env_extra=env_extra)
-    # 异步：后台启动 CLI，立即返回 operation_id；结果落盘供 burn_status 读取。
-    return start_burn_operation("gms-rt-burn-firmware", args, env_extra=env_extra)
-
-
-def _burn_operations_dir() -> Path:
-    base = os.environ.get(
-        "GMS_BURN_OPS_DIR",
-        os.path.join(
-            os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
-            "gms-remote-test", "burn-ops",
-        ),
-    )
-    return Path(base)
-
-
-def _process_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # Detached children become zombies until reaped; a zombie means the CLI
-    # already exited, so treat it as finished rather than "running".
-    stat_path = Path(f"/proc/{pid}/stat")
-    try:
-        fields = stat_path.read_text(encoding="utf-8", errors="ignore").split()
-        return fields[2] != "Z"
-    except (OSError, IndexError):
-        return True
-
-
-def start_burn_operation(
-    command: str, args: list[str], env_extra: dict[str, str] | None = None
-) -> tuple[str, bool]:
-    """Launch a long CLI op detached; return an operation id immediately.
-
-    The CLI runs detached from this MCP subprocess (setsid, own process
-    group) so a 60s client-side tool timeout can never kill a burn. Its
-    stdout/stderr land in a spool file the status tool parses for the final
-    JSON envelope. ``env_extra`` carries one-shot secrets (approval tokens)
-    so they never appear in the detached child's argv.
-    """
-    ops_dir = _burn_operations_dir()
-    try:
-        ops_dir.mkdir(parents=True, exist_ok=True)
-        op_id = f"burn-{int(time.time())}-{os.getpid()}-{os.urandom(3).hex()}"
-        op_dir = ops_dir / op_id
-        op_dir.mkdir(mode=0o700)
-        meta = op_dir / "meta.json"
-        log_path = op_dir / "output.log"
-        argv = build_argv(command, args)
-        child_env = {**os.environ, **env_extra} if env_extra else None
-        # SIM115: the handle must stay open across Popen (the child writes to
-        # it) and is closed deterministically in the finally block below.
-        log_handle = open(log_path, "w")  # noqa: SIM115
-        try:
-            # setsid: decouple from the MCP process group so client-side
-            # cancellation of the tool call leaves the burn running.
-            process = subprocess.Popen(
-                argv,
-                cwd=os.getcwd(),
-                stdout=log_handle,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
-                env=child_env,
-            )
-        finally:
-            log_handle.close()
-        meta.write_text(json.dumps({
-            "operation_id": op_id,
-            "command": normalize_command(command),
-            "pid": process.pid,
-            "started_at": time.time(),
-        }), encoding="utf-8")
-        return json.dumps({
-            "ok": True,
-            "operation_id": op_id,
-            "status": "running",
-            "command": normalize_command(command),
-            "hint": (
-                "poll gms_rt_burn_status(operation_id=...) every 20-30s; "
-                "each MCP call stays short"
-            ),
-        }), False
-    except OSError as error:
-        return f"failed to start background burn: {error}", True
+    # --async：Controller 侧登记任务后立即返回 operation_id；本进程不持
+    # 有烧写生命周期，也不落盘 meta/日志，随后由 gms_rt_burn_status 读任务记录。
+    return run_cli("gms-rt-burn-firmware", [*args, "--async"], env_extra=env_extra)
 
 
 def burn_status_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
-    """Poll a background burn operation started with wait=false."""
+    """Read one accepted burn from the Controller task record.
+
+    Reads the durable record owned by the calling account, so status survives
+    this MCP process, its restart and a Controller restart.
+    """
     operation_id = str(arguments.get("operation_id") or "").strip()
-    # First check: cheap charset bound. The second check below must mirror
-    # the generator in start_burn_operation ("burn-<epoch>-<pid>-<hex3>"):
-    # digits are inside [0-9a-f-], so the loose class happens to accept the
-    # generated ids, but the exact pattern keeps the two in visible lockstep.
     if not operation_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", operation_id):
         return "Missing or invalid required argument: operation_id", True
-    op_dir = _burn_operations_dir() / operation_id
-    meta_path = op_dir / "meta.json"
-    log_path = op_dir / "output.log"
-    if not meta_path.is_file() or not re.fullmatch(
-        r"burn-[0-9]+-[0-9]+-[0-9a-f]{6}", operation_id
-    ):
-        return f"operation not found: {operation_id}", True
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return f"operation metadata unreadable: {operation_id}", True
-    pid = int(meta.get("pid") or 0)
-    running = bool(pid) and _process_alive(pid)
-    try:
-        log_text = log_path.read_text(
-            encoding="utf-8", errors="ignore"
-        ) if log_path.is_file() else ""
-    except OSError:
-        log_text = ""
-    payload: dict[str, Any] = {
-        "ok": True,
-        "operation_id": operation_id,
-        "command": meta.get("command"),
-        "status": "running" if running else "finished",
-    }
-    if not running:
-        # CLI 已退出：从日志尾部提取 JSON envelope 作为最终结果。
-        final = None
-        for line in reversed(log_text.splitlines()):
-            line = line.strip()
-            if line.startswith("{"):
-                try:
-                    candidate = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(candidate, dict) and "ok" in candidate:
-                    final = candidate
-                    break
-        if final is not None:
-            payload["result"] = final
-            payload["exit_code"] = final.get("exit_code")
-        else:
-            payload["diagnostics"] = bounded_text(log_text)[:MAX_OUTPUT_BYTES]
-    else:
-        # 运行中：给一段尾部日志帮助判断进度。
-        payload["recent_output"] = bounded_text(log_text)
-    return json.dumps(payload, ensure_ascii=False), False
+    return run_cli("gms-rt-burn-status", [operation_id])
 
 
 def reports_tool(arguments: dict[str, Any]) -> tuple[str, bool]:

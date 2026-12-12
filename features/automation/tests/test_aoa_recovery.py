@@ -10,6 +10,7 @@ from features.automation.models import AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator
 from features.automation.recovery_executor import freeze_recovery
 from features.automation.repository import AutomationStore
+from tests.support.cluster_doubles import service_double
 
 from .test_integrations import FakeResponse, FakeSession
 
@@ -35,7 +36,7 @@ def test_flash_receipt_does_not_probe_adb(tmp_path, monkeypatch):
     session.queue(FakeResponse(json_data={"command": {"status": "completed", "result": {"success": True}}}))
     executor = HttpAutomationExecutor(session=session)
     executor._verify_cluster_post_flash = Mock(side_effect=AssertionError("ADB must wait for recovery"))
-    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: SimpleNamespace(
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: service_double(
         repository=SimpleNamespace(
             renew_reservation=lambda _: True, find_correlated_command=lambda *a: None)))
     result = executor.flash({"id": "run", "devices_json": '[{"serial":"w:ABC"}]',
@@ -202,7 +203,7 @@ def test_flash_checks_recovery_capability_before_staging(capabilities, monkeypat
         get_worker=lambda _: {"capabilities": capabilities},
         find_correlated_command=lambda *_: None,
     )
-    cluster = SimpleNamespace(repository=repository, config=SimpleNamespace(local_worker_id="local"))
+    cluster = service_double(repository=repository, config=SimpleNamespace(local_worker_id="local"))
     monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
     result = executor.flash({"id": "run", "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
         "device_reservation_id": "r", "worker_id": "w", "artifact_path": "/tmp/update.img",

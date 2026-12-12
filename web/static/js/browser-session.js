@@ -251,8 +251,31 @@
         ? parent.GmsService : createServiceAvailability();
     window.GmsService = service;
 
+    const backgroundReads = new Map();
+
     async function requestRaw(input, init = {}) {
-        return performRaw(input, init);
+        // Only plain background GETs share a response. Per-caller headers,
+        // signals and fetch options retain their own transport and lifetime.
+        if (typeof input !== 'string' || init.background !== true
+            || Object.keys(init).some(key => key !== 'background')) return performRaw(input, init);
+        const url = new URL(input, location.href);
+        if (!sameOriginApi(url)) return performRaw(input, init);
+        requireActiveDocument();
+        if (!service.canRequest(true)) throw unavailableError();
+        const key = url.origin + url.pathname + url.search;
+        const pending = backgroundReads.get(key);
+        if (pending) {
+            const response = await pending;
+            requireActiveDocument();
+            return response.clone();
+        }
+        const read = performRaw(input, init);
+        backgroundReads.set(key, read);
+        try {
+            return await read;
+        } finally {
+            backgroundReads.delete(key);
+        }
     }
 
     async function performRaw(input, init = {}, recoveryProbe = false) {

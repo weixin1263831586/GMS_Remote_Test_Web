@@ -826,6 +826,25 @@ class DomainFenceTests(unittest.TestCase):
             record.task_id, owner_id='owner-a', generation=4, token=issued.token,
         ))
 
+    def test_projection_state_reports_the_current_attempt_and_refuses_foreign_owners(self):
+        record = self._project('projection-state')
+        self.registry.issue_domain_fence(
+            record.task_id, owner_id='owner-a', actor_id='actor-a', expected_generation=1,
+        )
+        state = self.registry.domain_projection_state(record.task_id, owner_id='owner-a')
+        self.assertEqual(state['generation'], 1)
+        self.assertTrue(state['fence_token'])
+        self.assertIsNone(self.registry.domain_projection_state(record.task_id, owner_id='owner-b'))
+        missing = self.registry.domain_projection_state('no-such-task', owner_id='owner-a')
+        self.assertIsNone(missing)
+
+    def test_projection_state_is_none_for_an_executor_owned_row(self):
+        record, _created = self.registry.register(
+            'domain_fence_probe', owner_id='owner-a', actor_id='actor-a', key='live-state',
+            status='uploaded',
+        )
+        self.assertIsNone(self.registry.domain_projection_state(record.task_id, owner_id='owner-a'))
+
 
 if __name__ == '__main__':
     unittest.main()

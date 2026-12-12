@@ -131,9 +131,8 @@ def test_control_transport_reset_is_not_retried(caplog):
     connection = factory.return_value.__enter__.return_value
     connection.makefile.return_value.__enter__.return_value.readline.side_effect = ConnectionResetError(
         104, "private host detail")
-    with patch.object(mod.socket, "socket", factory):
-        with pytest.raises(mod.ApiError):
-            mod._run_proxy_socket("allow-add", "172.16.14.129/32")
+    with patch.object(mod.socket, "socket", factory), pytest.raises(mod.ApiError):
+        mod._run_proxy_socket("allow-add", "172.16.14.129/32")
     connection.sendall.assert_called_once_with(b"allow-add 172.16.14.129/32\n")
     assert "action=allow-add phase=receive" in caplog.text
     assert "private host detail" not in caplog.text
@@ -148,6 +147,22 @@ def test_control_socket_accept_limit_allows_concurrent_probes():
     assert "NoNewPrivileges=true" in installer
     assert "MaxConnections=16" in restart
     assert "--property=MaxConnections" in restart
+
+
+def test_control_unit_grants_native_firewall_locks():
+    root = Path(__file__).resolve().parents[3]
+    installer = (root / "scripts/deployment/install_vpn_proxy_control.sh").read_text()
+    restart = (root / "restart_services.sh").read_text()
+    # The helper runs ufw and iptables inside the unit sandbox, so their native
+    # lock files must be writable; otherwise every allowlist change fails with a
+    # read-only file system error while the UI only reports a generic 503.
+    for lock in ("/run/ufw.lock", "/run/xtables.lock"):
+        assert lock in installer
+        assert lock in restart
+    # The drift check derives the required paths from the running unit instead
+    # of pinning its text, which would reinstall the unit on every start once
+    # that list changes.
+    assert "ReadWritePaths=/etc/rk-vpn-proxy" not in restart
 
 
 def test_control_refuses_missing_deployment():

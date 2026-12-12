@@ -6,6 +6,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.support.cluster_doubles import service_double
+
 
 class FakeResponse:
     def __init__(self, status_code=200, json_data=None, text="", headers=None):
@@ -180,7 +182,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
             def reserve_devices(*_args, **_kwargs):
                 raise AssertionError("ADB Proxy device must not be reserved for flashing")
 
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             repository=Repository(),
             has_command_agent=lambda _worker_id: True,
@@ -225,7 +227,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 "devices_json": '[{"serial":"worker-246:ABC123"}]',
                 "test_plan_json": '{"worker_id":"worker-246","jenkins":{"base_url":"http://jenkins"}}',
             }
-            cluster = SimpleNamespace(
+            cluster = service_double(
                 repository=SimpleNamespace(
                     renew_reservation=lambda _reservation_id: True,
                     find_correlated_command=lambda *a: None,
@@ -462,7 +464,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 "devices_json": '[{"serial":"worker-246:ABC123"}]',
                 "test_plan_json": '{"worker_id":"worker-246","test_type":"CTS","test_module":"CtsAppSecurityHostTestCases","test_suite":"/tmp/android-cts/tools","flash":{"mode":"firmware"}}',
             }
-            cluster = SimpleNamespace(
+            cluster = service_double(
                 repository=SimpleNamespace(
                     renew_reservation=lambda _reservation_id: True,
                     find_correlated_command=lambda *a: None,
@@ -630,7 +632,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 "devices_json": '[{"serial":"worker-246:ABC123"}]',
                 "test_plan_json": '{"worker_id":"worker-246","flash":{"mode":"firmware"}}',
             }
-            cluster = SimpleNamespace(
+            cluster = service_double(
                 repository=SimpleNamespace(
                     renew_reservation=lambda _reservation_id: True,
                     find_correlated_command=lambda *a: None,

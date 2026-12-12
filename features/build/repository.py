@@ -60,6 +60,10 @@ JOB_COLUMNS = [
     'updated_at',
     'started_at',
     'finished_at',
+    'sdk_source_id',
+    'sdk_revision',
+    'manifest_json',
+    'log_seal_json',
 ]
 
 
@@ -124,6 +128,10 @@ class BuildStore:
                 ('attempt_generation', 'INTEGER NOT NULL DEFAULT 0'),
                 ('execution_token', "TEXT NOT NULL DEFAULT ''"),
                 ('cancel_requested', 'INTEGER NOT NULL DEFAULT 0'),
+                ('sdk_source_id', "TEXT NOT NULL DEFAULT ''"),
+                ('sdk_revision', "TEXT NOT NULL DEFAULT ''"),
+                ('manifest_json', "TEXT NOT NULL DEFAULT ''"),
+                ('log_seal_json', "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col_name not in existing_cols:
                     conn.execute(f'ALTER TABLE build_jobs ADD COLUMN {col_name} {col_def}')
@@ -183,6 +191,10 @@ class BuildStore:
             or prior['server_id'] != job.get('server_id', '')
             or prior['template_id'] != job.get('template_id', '')
             or json.loads(prior['parameters_json'] or '{}') != json.loads(job.get('parameters_json') or '{}')
+            # The pinned SDK workspace is part of what the run asked for: a
+            # retry against a different pin is not the same build.
+            or str(prior.get('sdk_source_id') or '') != str(job.get('sdk_source_id') or '')
+            or str(prior.get('sdk_revision') or '') != str(job.get('sdk_revision') or '')
         ):
             raise ValueError('Automated build idempotency conflict')
         if prior['actor_id'] != actor:
@@ -253,6 +265,7 @@ class BuildStore:
         immutable = {
             'owner', 'actor_id', 'automation_run_id', 'source_key',
             'attempt_generation', 'execution_token',
+            'sdk_source_id', 'sdk_revision', 'manifest_json',
         }
         if immutable & updates.keys():
             raise ValueError('Build task identity is immutable')

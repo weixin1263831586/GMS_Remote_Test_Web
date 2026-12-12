@@ -626,6 +626,26 @@ class SSHGitProvider(LocalGitProvider):
             )
         return heads
 
+    # --------------------------------------------------- workspace manifest
+
+    def _manifest_git(self, repo: str, args: tuple[str, ...]) -> str:
+        """Read one manifest Git object on the remote host (read-only)."""
+        return self._run_command_checked(
+            self._git_command(*args, repo=repo),
+            f"git {args[0]}（工作区 manifest）",
+            SSH_GIT_DEFAULT_TIMEOUT_SECONDS,
+            error_status=422,
+        )
+
+    def _manifest_is_dir(self, path: str) -> bool:
+        result = self._run_remote(
+            f"test -d {shlex.quote(path)} && echo {shlex.quote('__GMS_MANIFEST_DIR__')}",
+            SSH_GIT_DEFAULT_TIMEOUT_SECONDS,
+        )
+        if result.code == -1:
+            raise SourceProviderError("远端 SDK 工作区探测失败", status_code=502)
+        return "__GMS_MANIFEST_DIR__" in str(result.stdout or "")
+
     # ------------------------------------------------------ revision helpers
 
     def _verify_repo(self) -> None:

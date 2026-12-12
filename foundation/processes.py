@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Generic, TypeVar
 
 from foundation.command_result import CommandResult
@@ -111,6 +112,56 @@ def _feed_stdin(stream, text: str) -> None:
 def command_reports_running(output: str | None) -> bool:
     """Return True if a status command's output contains an exact ``RUNNING`` line."""
     return any(line.strip() == 'RUNNING' for line in (output or '').splitlines())
+
+
+def process_start_token(pid: int) -> str:
+    """Linux start-time token for ``pid``; a reused pid has a different value.
+
+    Empty when the process is gone or ``/proc`` is unavailable, which lets a
+    caller treat "no token" as "cannot prove the same process".
+    """
+    try:
+        raw = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
+    except OSError:
+        return ''
+    fields = raw.rsplit(')', 1)[-1].split()
+    # Field 22 (starttime) is index 19 of the fields that follow comm.
+    return fields[19] if len(fields) > 19 else ''
+
+
+def process_is_alive(pid: int) -> bool:
+    """True while ``pid`` exists; a permission error still means it exists."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def process_identity_matches(process_id: str, process_start: str) -> bool:
+    """True when a recorded executor identity is still a live process.
+
+    A pid that is gone is a dead executor even if a recorded lease has not
+    expired. A live pid must also match its recorded start time, so a reused
+    pid is not mistaken for the original executor.
+    """
+    try:
+        pid = int(process_id)
+    except (TypeError, ValueError):
+        return False
+    if not process_is_alive(pid):
+        return False
+    recorded, current = process_start_token(pid), str(process_start or '')
+    if recorded and current:
+        return recorded == current
+    # A live process with inaccessible start metadata cannot be proven gone.
+    return True
 
 
 def _signal_process_group(process: subprocess.Popen) -> None:

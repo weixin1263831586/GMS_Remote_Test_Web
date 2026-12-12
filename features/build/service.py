@@ -34,12 +34,23 @@ from features.build.models import (
     TERMINAL_JOB_STATUSES,
     BuildJobCreateRequest,
 )
+from features.build.provenance import (
+    MAX_BUILD_PROP_BYTES,
+    BuildEvidenceError,
+    artifact_evidence,
+    compile_events,
+    device_binding_matches,
+    fingerprint_artifact,
+    parse_build_prop_version,
+    sealed_digest,
+)
 from features.build.repository import BuildConfigRepository, BuildStore
 from features.build.runtime_passwords import RuntimePasswordStore
 from foundation.cache import TTLCache
 from foundation.files import (
     EvidenceFileChangedError,
     evidence_byte_page,
+    sha256_stream,
     verified_evidence_file_page,
 )
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
@@ -283,6 +294,7 @@ class BuildService:
             "automation_run_id": req.automation_run_id, "source_key": req.source_key,
             "server_id": req.server_id, "template_id": req.template_id,
             "parameters_json": json.dumps(req.parameters, ensure_ascii=False, separators=(",", ":")),
+            "sdk_source_id": req.sdk_source_id, "sdk_revision": req.sdk_revision,
         }
         existing = self.store.find_automated_job(identity)
         if existing is not None:
@@ -300,7 +312,13 @@ class BuildService:
         # 并发控制：非密码认证的服务器才允许排队（密码在重启后丢失）
         start = self._maybe_defer_for_capacity(server, start)
 
+        # Workspace provenance is pinned before the job exists: an SDK source
+        # that cannot resolve its workspace fails job creation instead of
+        # producing a build nothing can be traced back to.
         prepared = build_command_from_template(template, server, req.parameters)
+        manifest_pin = self._pin_workspace_manifest(
+            req.sdk_source_id, req.sdk_revision, prepared.workspace, server,
+        )
         now = utc_now_iso()
         job = self.store.create_job({
             "id": self.new_job_id(),
@@ -323,6 +341,12 @@ class BuildService:
             "updated_at": now,
             "started_at": "",
             "finished_at": "",
+            "sdk_source_id": req.sdk_source_id,
+            "sdk_revision": req.sdk_revision,
+            "manifest_json": (
+                json.dumps(manifest_pin, ensure_ascii=False, separators=(",", ":"))
+                if manifest_pin else ""
+            ),
         })
         if req.server_password:
             self._runtime_passwords.set(job["id"], req.server_password)
@@ -394,6 +418,16 @@ class BuildService:
             if claimed is None:
                 return self.store.get_job(job_id)
             try:
+                source_id = str(claimed.get("sdk_source_id") or "")
+                if source_id:
+                    current_pin = self._pin_workspace_manifest(
+                        source_id, str(claimed.get("sdk_revision") or ""), prepared.workspace, server,
+                    )
+                    from features.sdk import manifest_conflict
+
+                    mismatch = manifest_conflict(json.loads(claimed.get("manifest_json") or "{}"), current_pin)
+                    if mismatch:
+                        raise BuildExecutionError(mismatch)
                 started = backend.start(
                     server=server, job_id=job_id, prepared=prepared,
                     init_commands=prepared.init_commands,
@@ -523,9 +557,25 @@ class BuildService:
             )
             if job and job["status"] in TERMINAL_JOB_STATUSES:
                 self._runtime_passwords.pop(job_id)
+                job = self._seal_terminal_job(job_id, job)
         if not job:
             raise BuildNotFoundError("Build job not found")
         return self._decorate_job(job)
+
+    def _seal_terminal_job(self, job_id: str, job: dict[str, Any]) -> dict[str, Any]:
+        """Seal digests for the attempt that just finished; never fail the poll.
+
+        Polling is how a UI or an ATS learns a build ended, so sealing is best
+        effort here: a transport error while hashing must not turn a completed
+        build into an error response. The seal stays missing and
+        :meth:`build_evidence` keeps reporting it as missing.
+        """
+        try:
+            self.seal_job_evidence(job_id)
+        except Exception:
+            logger.exception("Build evidence sealing failed for job %s", job_id)
+        current = self.store.get_job(job_id)
+        return current or job
 
     def tail_log(self, job_id: str, lines: int = 200) -> str:
         job = self.store.get_job(job_id)
@@ -762,6 +812,235 @@ class BuildService:
                 "构建任务在本页读取期间切换了执行代次或日志文件，请从 offset 0 重新读取"
             )
         return current
+
+    @staticmethod
+    def _pin_workspace_manifest(
+        source_id: str, revision: str, workspace: str, server: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Pin the checkout used by the build where its identity can be checked."""
+        if not str(source_id or "").strip():
+            return None
+        if server.get("backend") != "local":
+            raise BuildExecutionError("远端构建暂无法校验 SDK 工作区来源")
+        from features.sdk import SourceProviderError, pin_workspace_manifest
+
+        try:
+            return pin_workspace_manifest(source_id.strip(), revision, workspace=workspace)
+        except SourceProviderError as exc:
+            raise BuildExecutionError(f"无法固定 SDK 工作区 manifest 版本：{exc}") from exc
+
+    def _seal_artifacts(self, job_id: str, artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Record the SHA-256 of every artifact the job reported.
+
+        The digest is taken from the bytes the server serves, in the same
+        streamed pass that would be handed to a reader, so the recorded value
+        describes the published artifact rather than a later second read. An
+        artifact that cannot be read keeps its record without a digest; nothing
+        is invented for it.
+        """
+        sealed: list[dict[str, Any]] = []
+        for item in artifacts or []:
+            record = dict(item) if isinstance(item, dict) else {}
+            path = str(record.get("path") or "")
+            if not path or sealed_digest(record):
+                sealed.append(record)
+                continue
+            try:
+                with self.open_build_artifact(job_id, path) as (stream, _size):
+                    record["sha256"] = sha256_stream(stream)
+            except (BuildExecutionError, BuildNotFoundError, OSError):
+                logger.info("Build artifact digest unavailable for job %s path %s", job_id, path)
+            sealed.append(record)
+        return sealed
+
+    def _seal_log(
+        self, job_id: str, job: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Seal the final log digest once the attempt reached a terminal state.
+
+        A digest request on a closed log is exactly the follower contract used
+        for incremental paging, so the seal reuses it instead of reading the
+        log a second way. A log that never closed (or no longer matches the
+        attempt) yields no seal, and the job stays without one.
+        """
+        try:
+            page = self.read_log_page(
+                job_id,
+                byte_offset=0,
+                byte_limit=1,
+                expected_generation=int(job.get("attempt_generation") or 0),
+                include_digest=True,
+            )
+        except (BuildLogPageConflictError, BuildExecutionError, BuildNotFoundError, ValueError):
+            logger.info("Build log seal skipped for job %s", job_id)
+            return None
+        coverage = page.get("coverage") or {}
+        digest = str(page.get("sha256") or "")
+        # Only a closed log has a final digest; a page of a log that may still
+        # grow would seal bytes that no longer describe the whole log.
+        if not coverage.get("source_complete"):
+            return None
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            return None
+        return {
+            "sha256": digest,
+            "size": int(coverage.get("total") or 0),
+            "sealed_at": str(job.get("finished_at") or utc_now_iso()),
+            "attempt_generation": int(job.get("attempt_generation") or 0),
+        }
+
+    def seal_job_evidence(self, job_id: str) -> dict[str, Any]:
+        """Seal artifact digests and the final log digest for one finished job.
+
+        Only a terminal attempt can be sealed, and each seal is written under
+        that attempt's generation fence, so a late caller can never label a
+        newer attempt with older evidence.
+        """
+        job = self.store.get_job(job_id)
+        if not job:
+            raise BuildNotFoundError("Build job not found")
+        if job["status"] not in TERMINAL_JOB_STATUSES:
+            raise BuildExecutionError("Build job has not finished; evidence cannot be sealed yet")
+        decorated = self._decorate_job(job)
+        artifacts = decorated.get("artifacts") or []
+        if job["status"] == JOB_COMPLETED:
+            artifacts = self._seal_artifacts(job_id, artifacts)
+        seal = self._seal_log(job_id, job)
+        updates: dict[str, Any] = {}
+        if artifacts != decorated.get("artifacts"):
+            updates["artifact_json"] = json.dumps(
+                artifacts, ensure_ascii=False, separators=(",", ":"),
+            )
+        if seal is not None:
+            updates["log_seal_json"] = json.dumps(
+                seal, ensure_ascii=False, separators=(",", ":"),
+            )
+        if updates:
+            updated = self.store.update_job(
+                job_id,
+                expected_generation=int(job.get("attempt_generation") or 0),
+                expected_token=str(job.get("execution_token") or "") or None,
+                **updates,
+            )
+            if updated:
+                job = updated
+        return self.build_evidence(job_id)
+
+    def build_evidence(self, job_id: str) -> dict[str, Any]:
+        """Compile events, sealed digests and the workspace pin of one job.
+
+        This is the read side of the same records: it reports what was sealed
+        and what is still missing instead of asserting a provenance verdict.
+        """
+        job = self._decorate_job(self._require_job(job_id))
+        artifacts, missing = artifact_evidence(job.get("artifacts") or [])
+        manifest = job.get("manifest") or {}
+        log_seal = job.get("log_seal") or {}
+        return {
+            "job_id": job["id"],
+            "status": job.get("status", ""),
+            "attempt_generation": int(job.get("attempt_generation") or 0),
+            "events": compile_events(job, log_seal=log_seal or None),
+            "manifest": manifest,
+            "log_seal": log_seal,
+            "artifacts": artifacts,
+            "missing": list(missing),
+            "device_binding": self._device_binding(manifest, artifacts),
+        }
+
+    @staticmethod
+    def _device_binding(
+        manifest: dict[str, Any], artifacts: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """What is needed to bind this build to a device version, and whether it is.
+
+        Matching a device is a separate authorized read of that device, so this
+        reports the build side only. A missing pin or digest keeps the binding
+        unresolved rather than claiming a fingerprint belongs to this build.
+        """
+        fingerprint = str(manifest.get("build_fingerprint") or "")
+        missing = []
+        if not manifest.get("manifest_commit"):
+            missing.append("pinned SDK workspace manifest")
+        if not artifacts:
+            missing.append("sealed artifact digest")
+        missing.append("verified build workspace and authenticated device measurement")
+        return {
+            "build_fingerprint": fingerprint,
+            "binding_ready": False,
+            "missing": missing,
+        }
+
+    def _require_job(self, job_id: str) -> dict[str, Any]:
+        job = self.store.get_job(job_id)
+        if not job:
+            raise BuildNotFoundError("Build job not found")
+        return job
+
+    def bind_device_version(
+        self, job_id: str, device_version: dict[str, str]
+    ) -> dict[str, Any]:
+        """Compare a caller-reported fingerprint against the sealed build output.
+
+        A string match cannot attest which physical device or source checkout
+        produced the observed values.
+        """
+        job = self._decorate_job(self._require_job(job_id))
+        if job.get("status") != JOB_COMPLETED:
+            raise BuildEvidenceError("Build job is not completed")
+        artifacts = job.get("artifacts") or []
+        fingerprint_record = fingerprint_artifact(artifacts)
+        if fingerprint_record is None:
+            raise BuildEvidenceError(
+                "构建产物中没有 build.prop/指纹文件，无法与设备版本比对",
+                missing=("build fingerprint artifact",),
+            )
+        digest = sealed_digest(fingerprint_record)
+        if not digest:
+            raise BuildEvidenceError(
+                "构建指纹产物尚未封存摘要，请先封存构建证据",
+                missing=("sealed build fingerprint artifact digest",),
+            )
+        fingerprint_version = self._read_artifact_version(
+            job_id, str(fingerprint_record["path"]), expected_sha256=digest,
+        )
+        build_fingerprint = str(fingerprint_version.get("build_fingerprint") or "")
+        matched = device_binding_matches(device_version, build_fingerprint)
+        if not matched:
+            raise BuildEvidenceError(
+                "设备指纹与构建产物指纹不一致（构建 "
+                f"{build_fingerprint or 'unknown'}，设备 "
+                f"{device_version.get('build_fingerprint') or 'unknown'}）",
+                conflict=True,
+            )
+        return {
+            "job_id": job_id,
+            "attempt_generation": int(job.get("attempt_generation") or 0),
+            "build_fingerprint": build_fingerprint,
+            "device_version": device_version,
+            "matched": True,
+            "artifact_sha256": digest,
+            "observation_source": "caller_reported",
+            "verdict": "unknown",
+        }
+
+    def _read_artifact_version(self, job_id: str, path: str, *, expected_sha256: str) -> dict[str, str]:
+        """Read the version fields out of the build's own fingerprint artifact."""
+        with self.open_build_artifact(job_id, path) as (stream, size):
+            if size > MAX_BUILD_PROP_BYTES:
+                raise BuildEvidenceError(
+                    "构建指纹产物超出可解析上限", missing=("parseable build fingerprint",)
+                )
+            body = stream.read(size + 1)
+        if len(body) != size or hashlib.sha256(body).hexdigest() != expected_sha256:
+            raise BuildEvidenceError("构建指纹产物与封存摘要不一致", conflict=True)
+        version = parse_build_prop_version(body.decode("utf-8", errors="replace"))
+        if not version.get("build_fingerprint"):
+            raise BuildEvidenceError(
+                "构建指纹产物未声明 ro.build.fingerprint，无法绑定设备",
+                missing=("ro.build.fingerprint in build output",),
+            )
+        return version
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
         job = self.store.get_job(job_id)
@@ -1119,4 +1398,10 @@ class BuildService:
             decorated["artifacts"] = json.loads(job.get("artifact_json") or "[]")
         except json.JSONDecodeError:
             decorated["artifacts"] = []
+        for field, default in (("manifest", "{}"), ("log_seal", "{}")):
+            try:
+                value = json.loads(job.get(f"{field}_json") or default)
+            except json.JSONDecodeError:
+                value = {}
+            decorated[field] = value if isinstance(value, dict) else {}
         return decorated

@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import connect_readonly, connect_sqlite
+from foundation.processes import process_is_alive, process_start_token
 from foundation.task_lifecycle import (
     TaskIdentity,
     TaskPhase,
@@ -153,27 +154,11 @@ def default_registry_path(data_root: Path | str) -> Path:
 
 def _process_start(pid: int) -> str:
     """Linux starttime token. A reused pid has a different value."""
-    try:
-        raw = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
-    except OSError:
-        return ''
-    fields = raw.rsplit(')', 1)[-1].split()
-    # Field 22 (starttime) is index 19 of the fields that follow comm.
-    return fields[19] if len(fields) > 19 else ''
+    return process_start_token(pid)
 
 
 def _pid_exists(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
+    return process_is_alive(pid)
 
 
 def _owner_is_live(process_id: str, process_start: str, lease_expires_at: str, now: str) -> bool:
@@ -908,7 +893,8 @@ class TaskRegistry:
         The row stays projection-only, so outbox delivery still does not
         become an executor. The token is stored here and copied into the
         domain row; a later attempt replaces it. Repeating the same
-        generation returns the token already issued to that generation.
+        generation returns the token already issued to that generation, which
+        is what lets an attempt resume after its domain commit was lost.
         """
         actor = str(actor_id or '').strip()
         owner = str(owner_id or '').strip()
@@ -940,6 +926,8 @@ class TaskRegistry:
             current = int(row['attempt'])
             token = str(row['fence_token'] or '')
             if token and current == generation:
+                # Already issued for this generation, e.g. the domain commit
+                # was lost. Adoption, not a second authority.
                 return TaskExecution(task_id, generation, token)
             if token and current + 1 != generation:
                 raise TaskRegistryError(f'task {task_id} domain fence generation is not the next attempt')
@@ -962,6 +950,39 @@ class TaskRegistry:
                 now,
             )
             return issued
+
+    def domain_projection_state(
+        self,
+        task_id: str,
+        *,
+        owner_id: str,
+    ) -> dict[str, Any] | None:
+        """Current projection facts a domain row must agree with before it acts.
+
+        Returns the projection's attempt, fence token and status, or ``None``
+        when the projection is missing, belongs to another owner, or cannot be
+        read. Authorization decisions read this instead of trusting a local
+        copy, and a registry failure degrades to ``None`` (fail closed) rather
+        than to an implicit grant.
+        """
+        with connect_readonly(self.path) as conn:
+            try:
+                row = conn.execute(
+                    'SELECT owner_id, status, attempt, fence_token, projection_only '
+                    'FROM tasks WHERE task_id=?',
+                    (task_id,),
+                ).fetchone()
+            except sqlite3.Error:
+                return None
+        if row is None or not row['projection_only']:
+            return None
+        if row['owner_id'] != str(owner_id or '').strip():
+            return None
+        return {
+            'status': str(row['status'] or ''),
+            'generation': int(row['attempt']),
+            'fence_token': str(row['fence_token'] or ''),
+        }
 
     def domain_fence_matches(
         self,

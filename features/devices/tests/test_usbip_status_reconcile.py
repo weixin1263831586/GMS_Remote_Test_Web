@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import foundation.cluster_port as cluster_port
 from features.devices.usbip import status_reconcile as usbip_status_reconcile
+from tests.support.cluster_doubles import service_double
 
 
 def _assignment(
@@ -34,8 +35,9 @@ class _FakeCluster:
     def __init__(self, worker_status="online"):
         self.repository = SimpleNamespace(
             get_worker=lambda worker_id: {"status": worker_status},
-            refresh_worker_devices=lambda worker_id, devices: None,
+            refresh_worker_devices=lambda worker_id, devices, **kwargs: None,
         )
+        self.workers = service_double(self.repository).workers
 
 
 class RemoteVerifySchedulingTests(unittest.TestCase):
@@ -157,7 +159,7 @@ class RemoteVerifyExecutionTests(unittest.TestCase):
 
         fake_cluster = _FakeCluster()
         fake_cluster.repository.refresh_worker_devices = (
-            lambda worker_id, devices: refreshed.append((worker_id, devices))
+            lambda worker_id, devices, **kwargs: refreshed.append((worker_id, devices))
         )
 
         with patch(

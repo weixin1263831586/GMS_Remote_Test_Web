@@ -792,6 +792,58 @@ class EvidenceStore:
             candidates.append(item)
         return candidates
 
+    def ready_artifacts_by_digest(
+        self,
+        *,
+        issue_id: int,
+        attachment_id: str,
+        sha256: str,
+        exclude_snapshot_id: str = "",
+        limit: int = 4,
+    ) -> list[dict[str, Any]]:
+        """Retained complete originals of one issue/attachment carrying this digest.
+
+        Selection is content-addressed: the caller passes the digest of the
+        bytes it holds, so only snapshots that retained those exact bytes can
+        answer. Candidate rows must be ready artifacts of *terminal* snapshots
+        (``ready``/``partial``) other than the excluded one — an active snapshot
+        may still be replacing its file, and a failed one has nothing to prove.
+        ``stored_path``/``derived_text_path`` are returned for trusted
+        in-process callers and inherit the internal-only contract of this store.
+        """
+        digest = str(sha256 or "").strip().lower()
+        if not digest:
+            return []
+        with self._lock, contextlib.closing(self._connect()) as conn, conn:
+            rows = conn.execute(
+                """
+                SELECT a.*,
+                       s.issue_id AS issue_id,
+                       s.status AS snapshot_status
+                FROM redmine_evidence_artifacts AS a
+                JOIN redmine_evidence_snapshots AS s
+                  ON s.snapshot_id = a.snapshot_id
+                WHERE a.attachment_id = ?
+                  AND lower(a.sha256) = ?
+                  AND a.status = 'ready'
+                  AND s.issue_id = ?
+                  AND s.status IN ('ready', 'partial')
+                  AND (? = '' OR a.snapshot_id != ?)
+                ORDER BY instant_key(s.created_at) DESC, s.rowid DESC,
+                         instant_key(a.created_at) DESC, a.rowid DESC
+                LIMIT ?
+                """,
+                (
+                    str(attachment_id or ""),
+                    digest,
+                    int(issue_id),
+                    str(exclude_snapshot_id or ""),
+                    str(exclude_snapshot_id or ""),
+                    max(1, int(limit)),
+                ),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def list_artifacts(self, snapshot_id: str) -> list[dict[str, Any]]:
         with self._lock, contextlib.closing(self._connect()) as conn, conn:
             rows = conn.execute(

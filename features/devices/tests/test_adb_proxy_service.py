@@ -6,6 +6,7 @@ import pytest
 
 from features.devices.adb.proxy_service import ADBProxyService
 from foundation.error_model import ApiError
+from tests.support.cluster_doubles import service_double
 
 
 class _ConfigManager:
@@ -95,7 +96,7 @@ async def test_proxy_mutations_are_serialized():
 @pytest.mark.asyncio
 async def test_logs_fall_back_to_heartbeat_summary_for_older_worker():
     repository = _Repository()
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
     )
@@ -120,7 +121,7 @@ async def test_logs_fall_back_to_heartbeat_summary_for_older_worker():
 async def test_logs_use_worker_action_when_capability_is_advertised():
     repository = _Repository()
     repository.workers["worker-source"]["capabilities"]["adb_proxy_logs"] = True
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
     )
@@ -149,7 +150,7 @@ async def test_logs_use_worker_action_when_capability_is_advertised():
 @pytest.mark.asyncio
 async def test_connect_coordinates_source_then_target_without_pair_code_in_state():
     repository = _Repository()
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -201,7 +202,7 @@ async def test_connect_coordinates_source_then_target_without_pair_code_in_state
 async def test_connect_refuses_device_that_is_not_available():
     repository = _Repository()
     repository.devices["worker-source"][0]["state"] = "allocated"
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -224,7 +225,7 @@ async def test_connect_refuses_device_that_is_not_available():
 @pytest.mark.asyncio
 async def test_connect_refuses_same_serial_already_attached_over_usbip():
     repository = _Repository()
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -262,7 +263,7 @@ async def test_connect_ignores_offline_history_serial_on_target():
         "transport": "local_usb",
         "properties": {"model": "RK3572"},
     }]
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -293,7 +294,7 @@ async def test_connect_ignores_offline_history_serial_on_target():
 @pytest.mark.asyncio
 async def test_connect_refuses_same_serial_from_another_proxy_source():
     repository = _Repository()
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -344,7 +345,7 @@ async def test_multiple_proxy_sources_share_one_target_and_disconnect_independen
         "transport": "local_usb",
         "properties": {"model": "RK3576"},
     }]
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -413,7 +414,7 @@ async def test_connect_adds_remaining_device_to_existing_assignment():
         "transport": "adb_proxy",
         "properties": {"adb_proxy_source_worker_id": "worker-source"},
     })
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -481,7 +482,7 @@ async def test_connect_restore_replays_new_generation_instead_of_stale_one():
             "properties": {"model": "RK3576"},
         },
     ])
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -558,7 +559,7 @@ async def test_disconnect_stops_source_even_when_target_is_offline():
 
     with patch(
         "features.cluster.get_cluster_service",
-        return_value=SimpleNamespace(
+        return_value=service_double(
             repository=SimpleNamespace(
                 get_worker=lambda _worker_id: None,
                 list_devices=lambda _worker_id: [],
@@ -595,7 +596,7 @@ async def test_source_only_host_can_connect_to_local_target_without_cluster_mode
         },
     }
     repository.devices["ats-worker-controller"] = []
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=False,
@@ -647,7 +648,7 @@ async def test_connect_refuses_busy_target_before_restarting_adb():
         "status": "busy",
         "running_jobs": 1,
     })
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -670,7 +671,7 @@ async def test_connect_refuses_busy_target_before_restarting_adb():
 def test_status_does_not_report_failed_or_offline_assignment_as_connected():
     repository = _Repository()
     repository.workers["worker-target"]["status"] = "offline"
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -701,7 +702,7 @@ def test_status_reconciles_both_worker_processes_and_inventory():
         "transport": "adb_proxy",
         "properties": {},
     }]
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -814,7 +815,7 @@ async def test_connect_rejects_worker_with_legacy_default_allow_proxy():
     repository.workers["worker-source"]["capabilities"][
         "adb_proxy_version"
     ] = "adb-proxy 0.4.4"
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,
@@ -853,7 +854,7 @@ def test_guards_block_operation_claimed_devices_with_available_state():
         "claim_owner_id": "other-user",
         "transport": "adb_proxy",
     })
-    cluster = SimpleNamespace(repository=repository)
+    cluster = service_double(repository=repository)
     worker = {"worker_id": "worker-target", "status": "online", "running_jobs": 0}
 
     with patch("foundation.cluster_port.get_cluster_service", return_value=cluster):
@@ -876,7 +877,7 @@ async def test_disconnect_blocks_when_other_assignment_devices_claimed():
         {"connected": True},   # connect source-2 -> target
     ])
     repository = _Repository()
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         effective_enabled=True,

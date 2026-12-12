@@ -17,6 +17,7 @@ from foundation.command_result import CommandResult
 from foundation.device_claims import DeviceClaimRegistry
 from foundation.error_model import ApiError
 from foundation.ssh import find_device_host_password
+from tests.support.cluster_doubles import service_double
 
 
 class UsbipConnectionTests(UsbipRuntimeTestCase):
@@ -245,13 +246,13 @@ BUSID  VID:PID    DEVICE                                                        
                 return {"success": True, "detached_busids": list(busids)}
 
         fake_manager = FakeUsbipManager()
-        fake_cluster = SimpleNamespace(
-            config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-            repository=SimpleNamespace(
+        fake_cluster = service_double(
+            SimpleNamespace(
                 get_worker=lambda worker_id: {
                     "capabilities": {"usbip_client": True},
                 }
             ),
+            config=SimpleNamespace(local_worker_id="ats-worker-controller"),
         )
         run_worker = AsyncMock(side_effect=[
             HTTPException(
@@ -517,8 +518,9 @@ BUSID  VID:PID    DEVICE                                                        
             }, repository.refresh_worker_devices)
 
         repository.refresh_worker_devices.assert_called_once_with(
-            "ats-worker-246", [{"serial": "LOCAL001"}]
+            "ats-worker-246", [{"serial": "LOCAL001"}],
         )
+
         self.assertEqual(
             runtime_config["usbip_cluster_assignments"],
             {},
@@ -615,9 +617,9 @@ BUSID  VID:PID    DEVICE                                                        
             "generation": 2,
             "attempt_id": "operation-1",
         }]
-        fake_cluster = SimpleNamespace(
+        fake_cluster = service_double(
+            repository,
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-            repository=repository,
             effective_enabled=False,
         )
         run_worker = AsyncMock(return_value={
@@ -658,7 +660,7 @@ BUSID  VID:PID    DEVICE                                                        
         self.assertEqual(command_payload["devices"], ["USBIP001"])
         self.assertTrue(command_payload["lease_tokens"])
         repository.refresh_worker_devices.assert_called_once_with(
-            "ats-worker-246", []
+            "ats-worker-246", [], expected_generation=None,
         )
         self.assertNotIn(
             "hcq@172.16.14.66|1-1",
@@ -693,9 +695,9 @@ BUSID  VID:PID    DEVICE                                                        
         repository.acquire_device_operation_claim.side_effect = ValueError(
             "device is already claimed by active-test"
         )
-        fake_cluster = SimpleNamespace(
+        fake_cluster = service_double(
+            repository,
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-            repository=repository,
         )
         run_worker = AsyncMock()
         user = CurrentUser(id="admin-id", username="admin", role="admin")
@@ -785,7 +787,7 @@ BUSID  VID:PID    DEVICE                                                        
         repository.get_worker.return_value = {"status": "online"}
         repository.acquire_device_operation_claim.side_effect = acquire
         repository.claim_fencing_tokens.side_effect = (
-            lambda records, attempt_id: [
+            lambda records, attempt_id, **kwargs: [
                 {
                     "lease_id": row["id"],
                     "device_id": row["device_key"],
@@ -795,13 +797,13 @@ BUSID  VID:PID    DEVICE                                                        
                 for row in records
             ]
         )
-        fake_cluster = SimpleNamespace(
+        fake_cluster = service_double(
+            repository,
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-            repository=repository,
             claims=registry,
         )
 
-        async def fail_after_reuse(worker_id, command_type, payload, timeout=10):
+        async def fail_after_reuse(worker_id, command_type, payload, timeout=10, **kwargs):
             source = payload["claim_source_id"]
             registry.force_release(device["device_key"])
             acquired, rows = registry.acquire(
@@ -900,7 +902,7 @@ BUSID  VID:PID    DEVICE                                                        
         repository.get_worker.return_value = {"status": "online"}
         repository.acquire_device_operation_claim.side_effect = acquire
         repository.claim_fencing_tokens.side_effect = (
-            lambda records, attempt_id: [
+            lambda records, attempt_id, **kwargs: [
                 {
                     "lease_id": row["id"],
                     "device_id": row["device_key"],
@@ -910,13 +912,13 @@ BUSID  VID:PID    DEVICE                                                        
                 for row in records
             ]
         )
-        fake_cluster = SimpleNamespace(
+        fake_cluster = service_double(
+            repository,
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-            repository=repository,
             claims=registry,
         )
 
-        async def fail_detach(worker_id, command_type, payload, timeout=10):
+        async def fail_detach(worker_id, command_type, payload, timeout=10, **kwargs):
             fail_detach.called = True
             raise ApiError.conflict("detach failed")
 
@@ -1003,13 +1005,13 @@ BUSID  VID:PID    DEVICE                                                        
         repository.get_worker.return_value = {"status": "online"}
         repository.acquire_device_operation_claim.side_effect = acquire
         repository.claim_fencing_tokens.return_value = []
-        fake_cluster = SimpleNamespace(
+        fake_cluster = service_double(
+            repository,
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-            repository=repository,
             claims=registry,
         )
 
-        async def fail_detach(worker_id, command_type, payload, timeout=10):
+        async def fail_detach(worker_id, command_type, payload, timeout=10, **kwargs):
             self.assertEqual(payload["lease_tokens"], [])
             raise ApiError.conflict("detach failed")
 
@@ -1066,9 +1068,9 @@ BUSID  VID:PID    DEVICE                                                        
 
         repository = MagicMock()
         repository.get_worker.return_value = {"status": "online"}
-        fake_cluster = SimpleNamespace(
+        fake_cluster = service_double(
+            repository,
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-            repository=repository,
         )
         run_worker = AsyncMock()
 
@@ -1130,9 +1132,9 @@ BUSID  VID:PID    DEVICE                                                        
 
         repository = MagicMock()
         repository.get_worker.return_value = {"status": "busy"}
-        fake_cluster = SimpleNamespace(
+        fake_cluster = service_double(
+            repository,
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-            repository=repository,
         )
         run_worker = AsyncMock(return_value={
             "detached_ports": [],
@@ -1171,9 +1173,12 @@ BUSID  VID:PID    DEVICE                                                        
         command_payload = run_worker.await_args.args[2]
         self.assertEqual(command_payload["devices"], [])
         self.assertEqual(command_payload["lease_tokens"], [])
+        # The command ACK reconciles inventory through the repository directly,
+        # so it passes no session generation of its own.
         repository.refresh_worker_devices.assert_called_once_with(
-            "ats-worker-246", [{"serial": "LOCAL001"}]
+            "ats-worker-246", [{"serial": "LOCAL001"}], expected_generation=None,
         )
+
 
     def test_attach_devices_reports_only_successful_attach_commands(self):
         class FakeSshManager:

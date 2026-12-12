@@ -1482,6 +1482,7 @@
       "firmware-aoa-hint",
       "firmware-aoa-options",
       "firmware-aoa-profile",
+      "firmware-erase-flash",
       "firmware-modal",
       "firmware-path",
       "firmware-share-expire-days",

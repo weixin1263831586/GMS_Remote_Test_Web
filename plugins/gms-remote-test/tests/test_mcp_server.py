@@ -1157,112 +1157,82 @@ class AuthElevateAndBurnToolTests(unittest.TestCase):
         self.assertIn("wait_online_max", text)
 
 
-class AsyncBurnOperationTests(unittest.TestCase):
-    """wait=false 后台烧录：start → operation_id → status。"""
+class AsyncBurnSubmissionTests(unittest.TestCase):
+    """wait=false 提交：Controller 受理并立即返回 operation_id，MCP 不再持有任务生命周期。"""
 
     def setUp(self):
         _reset_catalog_cache()
         self.addCleanup(_reset_catalog_cache)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self._ops_patcher = patch.dict(
-            os.environ, {"GMS_BURN_OPS_DIR": self._tmp.name}
-        )
-        self._ops_patcher.start()
-        self.addCleanup(self._ops_patcher.stop)
 
-    def test_async_start_returns_operation_id_immediately(self):
-        # wait=false 必须走异步路径：不再调用 run_cli（同步等待），
-        # 而是后台启动并立即返回 operation_id。用 stub CLI 保证确定性。
-        stub_dir = Path(self._tmp.name) / "bin-async"
-        stub_dir.mkdir(exist_ok=True)
-        stub = stub_dir / "fake-cli-async"
-        stub.write_text("#!/bin/sh\necho '{\"ok\":true,\"exit_code\":0}'\n")
-        stub.chmod(0o755)
-        original_argv = mcp_server.build_argv
-        mcp_server.build_argv = lambda command, args: [str(stub), *args]
-        self.addCleanup(lambda: setattr(mcp_server, "build_argv", original_argv))
+    def _capture(self):
+        captured = {}
 
-        text, is_error = mcp_server.burn_firmware_tool({
-            "firmware_path": "/a/img", "device": "D1",
+        def fake_run(command, args=None, stdin_text=None, timeout=None, env_extra=None):
+            captured.update({
+                "command": command, "args": list(args or []),
+                "stdin_text": stdin_text, "timeout": timeout,
+                "env_extra": env_extra,
+            })
+            return json.dumps({"ok": True, "command": command, "exit_code": 0,
+                               "data": {"operation_id": "a" * 32, "status": "requested"}}), False
+
+        patcher = patch.object(mcp_server, "run_cli", side_effect=fake_run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return captured
+
+    def test_default_wait_false_submits_the_async_cli_flag(self):
+        # 默认（wait 缺省）必须走 --async：任务由 Controller 登记，
+        # MCP 进程既不启动后台 CLI，也没有本地 PID/日志目录。
+        captured = self._capture()
+        _text, is_error = mcp_server.burn_firmware_tool({
+            "firmware_path": "/a/img", "device": "D1", "approval_token": "tok",
+        })
+        self.assertFalse(is_error)
+        self.assertEqual(captured["command"], "gms-rt-burn-firmware")
+        self.assertEqual(captured["args"], ["/a/img", "D1", "true", "--async"])
+        self.assertEqual(captured["env_extra"], {"GMS_RT_BURN_APPROVAL_TOKEN": "tok"})
+        # 提交是短调用：不再使用 30 分钟的整段烧写超时。
+        self.assertIsNone(captured["timeout"])
+
+    def test_explicit_wait_false_also_submits_async(self):
+        captured = self._capture()
+        _text, is_error = mcp_server.burn_firmware_tool({
+            "firmware_path": "/a/img", "device": "D1,D2", "wipe_data": False,
             "approval_token": "tok", "wait": False,
         })
         self.assertFalse(is_error)
-        payload = json.loads(text)
-        self.assertTrue(payload["ok"])
-        self.assertEqual(payload["status"], "running")
-        self.assertRegex(payload["operation_id"], r"^burn-[0-9a-f-]+$")
-        self.assertIn("gms_rt_burn_status", payload["hint"])
-
-    def test_start_and_poll_full_lifecycle(self):
-        import time as _time
-
-        # stub "CLI"：写 envelope 到 stdout 后退出。
-        stub_dir = Path(self._tmp.name) / "bin"
-        stub_dir.mkdir(exist_ok=True)
-        stub = stub_dir / "fake-cli"
-        stub.write_text("#!/bin/sh\necho '{\"ok\":true,\"exit_code\":0,\"data\":{\"burned\":true}}'\n")
-        stub.chmod(0o755)
-
-        original_argv = mcp_server.build_argv
-        mcp_server.build_argv = (
-            lambda command, args: [str(stub), *args]
+        self.assertEqual(
+            captured["args"], ["/a/img", "D1,D2", "false", "--async"],
         )
-        self.addCleanup(lambda: setattr(mcp_server, "build_argv", original_argv))
 
-        text, is_error = mcp_server.start_burn_operation(
-            "gms-rt-burn-firmware", ["/a/img", "D1", "true"]
-        )
+    def test_burn_status_reads_the_controller_record_via_cli(self):
+        captured = self._capture()
+        _text, is_error = mcp_server.burn_status_tool({"operation_id": "a" * 32})
         self.assertFalse(is_error)
-        payload = json.loads(text)
-        operation_id = payload["operation_id"]
-        self.assertEqual(payload["status"], "running")
-        # operation_id 只包含安全字符，防止路径穿越。
-        self.assertRegex(operation_id, r"^burn-[0-9a-f-]+$")
+        self.assertEqual(captured["command"], "gms-rt-burn-status")
+        self.assertEqual(captured["args"], ["a" * 32])
 
-        # 进程存活期间 → running（带 recent_output）。
-        status_text, status_error = mcp_server.burn_status_tool(
-            {"operation_id": operation_id}
-        )
-        self.assertFalse(status_error)
-        status = json.loads(status_text)
-        self.assertIn(status["status"], {"running", "finished"})
-
-        # 进程退出后 → finished，并提取 envelope。
-        _time.sleep(0.3)
-        deadline = _time.time() + 5
-        final = None
-        while _time.time() < deadline:
-            status_text, status_error = mcp_server.burn_status_tool(
-                {"operation_id": operation_id}
-            )
-            self.assertFalse(status_error)
-            status = json.loads(status_text)
-            if status["status"] == "finished":
-                final = status
-                break
-            _time.sleep(0.1)
-        self.assertIsNotNone(final, status_text)
-        self.assertEqual(final["result"]["data"]["burned"], True)
-        self.assertEqual(final["exit_code"], 0)
+    def test_no_local_operation_store_remains(self):
+        # 独立后台执行体系（Popen/PID/meta.json/output.log）必须彻底不存在。
+        for name in ("start_burn_operation", "burn_status_tool_unused"):
+            self.assertFalse(hasattr(mcp_server, name), name)
+        for removed in (
+            "_burn_operations_dir", "_process_alive", "start_burn_operation",
+        ):
+            self.assertFalse(hasattr(mcp_server, removed), removed)
+        source = (Path(mcp_server.__file__)).read_text(encoding="utf-8")
+        self.assertNotIn("GMS_BURN_OPS_DIR", source)
+        self.assertNotIn("start_new_session", source)
+        self.assertNotIn("output.log", source)
 
     def test_burn_status_rejects_path_traversal(self):
         for evil in ("../escape", "a/b", "", "burn-../../etc"):
             text, is_error = mcp_server.burn_status_tool({"operation_id": evil})
             self.assertTrue(is_error, evil)
             self.assertIn("operation_id", text)
-
-    def test_burn_status_unknown_operation(self):
-        text, is_error = mcp_server.burn_status_tool(
-            {"operation_id": "burn-00000000-000000-abcdef"}
-        )
-        self.assertTrue(is_error)
-        self.assertIn("not found", text)
-
-    def test_burn_status_rejects_non_burn_prefix(self):
-        _text, is_error = mcp_server.burn_status_tool({"operation_id": "xyz-1"})
-        self.assertTrue(is_error)
-
 
 
 class ShellToolGateTests(unittest.TestCase):

@@ -45,6 +45,10 @@ class BuildJobCreateRequest(BaseModel):
     owner: str = ""
     actor_id: str = ""
     automation_run_id: str = ""
+    # Workspace provenance is optional but never guessed: when an SDK source is
+    # named, its workspace manifest must resolve or job creation fails closed.
+    sdk_source_id: str = ""
+    sdk_revision: str = ""
 
 
 class BuildServerConfig(BaseModel):

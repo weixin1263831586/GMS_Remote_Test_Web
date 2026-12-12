@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from features.auth import CurrentUser
 from features.cluster import ClusterRepository, state_machine
 from features.test_execution import status_api
+from tests.support.cluster_doubles import service_double
 
 
 def _agent_principal(owner_id="alice", scopes=frozenset({"tests.execute"})):
@@ -49,7 +50,7 @@ class TestStatusApiPolling(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(status_api.runtime.get_runtime(), "generate_help_or_continue", return_value=None),
             patch.object(status_api, "get_usb_monitor", return_value=None),
-            patch("foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(repository=repository)),
+            patch("foundation.cluster_port.get_cluster_service", return_value=service_double(repository=repository)),
         ):
             response = await status_api.get_status(request)
             payload = json.loads(response.body)
@@ -120,7 +121,7 @@ class TestLogStreamOwnerResolution(unittest.IsolatedAsyncioTestCase):
             ),
             patch("foundation.cluster_port.get_cluster_service") as cluster,
         ):
-            cluster.return_value = SimpleNamespace(repository=repository)
+            cluster.return_value = service_double(repository=repository)
             response = await status_api.stream_test_logs(request)
             chunks = [chunk async for chunk in response.body_iterator]
 
@@ -142,7 +143,7 @@ class TestLogStreamOwnerResolution(unittest.IsolatedAsyncioTestCase):
             state=SimpleNamespace(current_user=_agent_principal("alice")),
         )
         with (
-            patch("foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(repository=repository)),
+            patch("foundation.cluster_port.get_cluster_service", return_value=service_double(repository=repository)),
         ):
             response = await status_api.stream_test_logs(request)
             self.assertEqual(response.status_code, 404)
@@ -161,7 +162,7 @@ class TestLogStreamOwnerResolution(unittest.IsolatedAsyncioTestCase):
             state=SimpleNamespace(current_user=_agent_principal("alice")),
         )
         with (
-            patch("foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(repository=repository)),
+            patch("foundation.cluster_port.get_cluster_service", return_value=service_double(repository=repository)),
             patch.object(repository, "get_job", side_effect=[running, finished]),
             patch.object(status_api.asyncio, "sleep", new_callable=AsyncMock),
         ):

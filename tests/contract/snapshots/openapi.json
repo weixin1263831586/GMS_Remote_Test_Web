@@ -639,6 +639,11 @@
             "title": "Devices",
             "type": "string"
           },
+          "erase_flash": {
+            "default": false,
+            "title": "Erase Flash",
+            "type": "boolean"
+          },
           "firmware_file": {
             "contentMediaType": "application/octet-stream",
             "title": "Firmware File",
@@ -7599,6 +7604,129 @@
         "summary": "Cancel Build Job"
       }
     },
+    "/api/build/jobs/{job_id}/device-binding": {
+      "post": {
+        "description": "比较调用方提交的指纹与封存的构建指纹，返回比较结果。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Req",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bind Build Device Version"
+      }
+    },
+    "/api/build/jobs/{job_id}/evidence": {
+      "get": {
+        "description": "编译事件、产物摘要与工作区 manifest 固定版本（只读证据）。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Build Evidence"
+      }
+    },
+    "/api/build/jobs/{job_id}/evidence/seal": {
+      "post": {
+        "description": "封存已完成任务的产物摘要与最终日志摘要（幂等重试入口）。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Seal Build Evidence"
+      }
+    },
     "/api/build/jobs/{job_id}/log": {
       "get": {
         "description": "Tail the build log, or read one exact byte page when ``byte_offset`` is given.\n\n``byte_offset`` opts into the byte-page contract (base64 content plus a\ncoverage window a follower resumes from); omitting it keeps the line-tail\nresponse unchanged. ``expected_generation``, ``include_digest`` and\n``expected_sha256`` select the byte-page response. A supplied SHA-256\nrequires a final log with the same content digest.",
@@ -7913,6 +8041,59 @@
           }
         },
         "summary": "Burn Firmware"
+      }
+    },
+    "/api/burn/firmware/async": {
+      "post": {
+        "description": "Accept a firmware burn and return before the transfer/flash completes.\n\nThe synchronous endpoint holds the HTTP connection for the whole copy and\nflash. A client that caps one tool call (60s) therefore could not use it,\nand the previous workaround kept a detached CLI process with its own\ntask lifecycle beside the platform's. This endpoint registers the burn in\nthe shared task registry first, then runs the same workflow in-process, so\nstatus, ownership, lease fencing and restart recovery are the platform's.\n\nOnly inputs that outlive the request are accepted: a Worker/Controller\n``firmware_path`` or a staged chunk upload (``finalize_upload``). A\nmultipart ``firmware_file`` stream is closed when this response returns, so\nit stays on the synchronous endpoint and is rejected here.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Burn Firmware Async"
+      }
+    },
+    "/api/burn/firmware/{operation_id}": {
+      "get": {
+        "description": "Read one accepted burn by its operation id, scoped to its owner.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "title": "Operation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Burn Firmware Status"
       }
     },
     "/api/burn/gsi": {
@@ -16601,6 +16782,67 @@
           }
         },
         "summary": "Add Gerrit Department Owner"
+      }
+    },
+    "/api/gerrit-dashboard/patchset-source": {
+      "get": {
+        "description": "Resolve a patch set to its immutable commit and optionally check a claim.\n\nRead-only: it uses the same configured transport (pinned REST, then SSH) as\nthe dashboard. An unresolvable patch set is an error, never a partial\nidentity; a claimed commit that disagrees is a conflict.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "patchset",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 9,
+              "title": "Patchset",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Commit",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Gerrit Patchset Source"
       }
     },
     "/api/gerrit-dashboard/personal-profiles": {
@@ -25432,6 +25674,106 @@
           }
         },
         "summary": "Update Sdk Source"
+      }
+    },
+    "/api/sdk/manifest": {
+      "get": {
+        "description": "固定配置工作区的 manifest 版本，返回不含路径的不可变证据。\n\n``repo`` 工作区返回 ``.repo/manifests`` 的 commit 与 ``default.xml`` blob；\n单仓工作区返回 commit 与其 tree。返回值携带签名 ``manifest_id``，供\n构建/设备证据绑定与后续复核；无法固定的工作区一律 fail closed。",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Revision",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sdk Workspace Manifest"
+      }
+    },
+    "/api/sdk/manifest/verify": {
+      "get": {
+        "description": "按签名 ``manifest_id`` 复核工作区，不一致返回 409。",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "maxLength": 2048,
+              "minLength": 8,
+              "title": "Manifest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Revision",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sdk Verify Workspace Manifest"
       }
     },
     "/api/sdk/read": {

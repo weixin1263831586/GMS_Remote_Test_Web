@@ -44,6 +44,25 @@ if [[ -L "$lock" || ! -f "$lock" || "$(stat -c '%u:%a' "$lock")" != 0:644 ]]; th
     exit 0
 fi
 
+# Signed policy publication state owned by vpn-proxy's privileged helper
+# (scripts/client_control.py).  The handler reserves the monotonic version
+# counter with a temp-file write plus rename inside this directory, and reads
+# the root-owned signing material next to it.  ProtectSystem=strict makes every
+# path read-only, so without this grant a routing or custom-domain publish fails
+# with EROFS while the proxy keeps running.  Grant only this directory (never
+# /var/lib) and only when vpn-proxy created it safely; the deployment and
+# rollback snapshot trees under it are already root-only.
+policy_state_dir=/var/lib/rk-vpn-proxy-deploy
+policy_state_grants=()
+if [[ -e "$policy_state_dir" || -L "$policy_state_dir" ]]; then
+    if [[ -L "$policy_state_dir" || ! -d "$policy_state_dir" ]] ||
+        [[ "$(stat -c '%u:%a' -- "$policy_state_dir")" != 0:700 ]]; then
+        printf 'Unsafe signed policy state directory: %s\n' "$policy_state_dir" >&2
+        exit 1
+    fi
+    policy_state_grants=("$policy_state_dir")
+fi
+
 firewall_locks=()
 tmpfiles_rule="$stage/$control_name.conf"
 for firewall_command in ufw iptables; do
@@ -102,7 +121,12 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock ${firewall_locks[*]}
+# Writable paths are enumerated per operation the helper performs: proxy config
+# and disabled-client state, ufw runtime, access log, the shared deployment
+# lock, the native firewall locks and the signed policy publication state
+# directory.  ${policy_state_grants[*]} stays empty when vpn-proxy has not yet
+# provisioned signing material.
+ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock ${firewall_locks[*]} ${policy_state_grants[*]}
 EOF
 
 install -T -o root -g root -m 0644 "$stage/$control_name@.service" "/etc/systemd/system/$control_name@.service"

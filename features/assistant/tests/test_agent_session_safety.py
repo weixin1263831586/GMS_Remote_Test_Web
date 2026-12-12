@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 from features.auth import CurrentUser
 from foundation.timestamps import utc_now
+from tests.support.cluster_doubles import service_double
 
 
 def _agent_request(resource_owner_id: str = "user-42"):
@@ -196,7 +197,7 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
                 loop.call_soon_threadsafe(old_polling.set)
                 return {"cluster_job_id": job_id, "status": "running"}
 
-        service = SimpleNamespace(repository=_FakeRepository())
+        service = service_double(repository=_FakeRepository())
 
         request = _agent_request("owner-1")
         shim = api.AgentRequestShim(request)

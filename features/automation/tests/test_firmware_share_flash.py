@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from features.automation.executors import HttpAutomationExecutor
 from features.automation.tests.test_integrations import FakeResponse, FakeSession
+from tests.support.cluster_doubles import service_double
 
 
 def _run():
@@ -22,7 +23,7 @@ def test_share_only_run_uploads_image_with_the_original_device_reservation(tmp_p
     session = FakeSession()
     session.queue(FakeResponse(json_data={"success": True, "stage_id": "stage-1", "command_id": "cmd-1"}))
     resolver = Mock(return_value={"ok": True, "firmware_path": str(image)})
-    cluster = SimpleNamespace(repository=SimpleNamespace(
+    cluster = service_double(repository=SimpleNamespace(
         renew_reservation=lambda reservation: reservation == "reservation-1",
         find_correlated_command=lambda *a: None))
     with patch("features.cluster.get_cluster_service", return_value=cluster), \
@@ -47,7 +48,7 @@ def test_share_only_run_uploads_image_with_the_original_device_reservation(tmp_p
 
 def test_expired_share_stops_before_flash_dispatch():
     session = FakeSession()
-    cluster = SimpleNamespace(repository=SimpleNamespace(renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
+    cluster = service_double(repository=SimpleNamespace(renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
     with patch("features.cluster.get_cluster_service", return_value=cluster), \
             patch("features.firmware.resolve_firmware_share_record", return_value={
                 "ok": False, "reason": "固件分享已过期: share-1",
@@ -62,7 +63,7 @@ def test_polling_existing_flash_command_does_not_download_the_share_again():
     session.queue(FakeResponse(json_data={"success": True, "command": {
         "id": "cmd-1", "status": "running",
     }}))
-    cluster = SimpleNamespace(repository=SimpleNamespace(renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
+    cluster = service_double(repository=SimpleNamespace(renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
     with patch("features.cluster.get_cluster_service", return_value=cluster), \
             patch("features.firmware.resolve_firmware_share_record") as resolve:
         result = HttpAutomationExecutor(base_url="http://controller", session=session).flash({
@@ -78,7 +79,7 @@ def test_flash_reuses_the_persisted_share_artifact(tmp_path):
     image.write_bytes(b"shared-firmware")
     session = FakeSession()
     session.queue(FakeResponse(json_data={"success": True, "stage_id": "stage-1", "command_id": "cmd-1"}))
-    cluster = SimpleNamespace(repository=SimpleNamespace(renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
+    cluster = service_double(repository=SimpleNamespace(renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
     with patch("features.cluster.get_cluster_service", return_value=cluster), \
             patch("features.firmware.resolve_firmware_share_record") as resolve, \
             patch("foundation.config.config_manager.load_config", return_value={

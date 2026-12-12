@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from features.automation import executors
+from tests.support.cluster_doubles import service_double
 
 
 @pytest.fixture
@@ -90,7 +91,7 @@ def test_flash_stage_uses_local_ca_and_uploads_to_reserved_worker(tls_controller
     image = tmp_path / "update.img"
     image.write_bytes(b"firmware-over-verified-TLS")
     monkeypatch.setattr(executors, "_validated_controller_artifact", lambda value: image)
-    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: SimpleNamespace(
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: service_double(
         repository=SimpleNamespace(
             renew_reservation=lambda reservation: reservation == "reservation-1",
             find_correlated_command=lambda *a: None,

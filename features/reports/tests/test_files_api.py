@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from features.auth import CurrentUser
 from features.cluster import ClusterService, index_cluster_report
@@ -32,6 +32,7 @@ from foundation import files as evidence_files
 from foundation.config_paths import runtime_tmp_root
 from foundation.error_model import ApiError
 from foundation.files import FileUtils
+from tests.support.cluster_doubles import service_double
 
 
 CURRENT_USER = CurrentUser(
@@ -42,6 +43,59 @@ CURRENT_USER = CurrentUser(
 
 
 class ReportFilesApiTests(unittest.TestCase):
+    def test_worker_only_directory_reports_incomplete_exports(self):
+        folder = "2026.07.31_18.04.00"
+        with TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "results.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr(folder + "/test_result.xml", "<Result/>")
+            report = {
+                "report_id": "r1", "owner_id": CURRENT_USER.id, "worker_id": "remote",
+                "suite_path": "/suite", "source_timestamp": folder,
+            }
+            fetch = AsyncMock(return_value={f"results/{folder}": archive})
+            request = SimpleNamespace(state=SimpleNamespace(current_user=CURRENT_USER))
+            with patch.object(files_api.test_report_db, "get_report", return_value=report), patch(
+                "foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(fetch_suite_exports=fetch),
+            ):
+                response = asyncio.run(download_report(
+                    request, report_id="r1", report_timestamp=None, download=False, file=None,
+                    directory_offset=0, path=None,
+                ))
+            self.assertEqual(response.status_code, 200)
+            data = json.loads(response.body)
+            self.assertEqual([item["file"] for item in data["files"]], ["test_result.xml"])
+            self.assertFalse(data["coverage"]["source_complete"])
+            self.assertFalse(data["coverage"]["response_complete"])
+            self.assertFalse(archive.exists())
+
+    def test_worker_only_byte_page_fetches_one_file_and_keeps_its_owner(self):
+        folder = "2026.07.31_18.04.00"
+        with TemporaryDirectory() as tmp:
+            member = Path(tmp) / "transfer-stdout.log"
+            member.write_bytes(b"abcdef")
+            selected = f"logs/{folder}/stdout.log"
+            report = {
+                "report_id": "r1", "owner_id": CURRENT_USER.id, "worker_id": "remote",
+                "suite_path": "/suite", "source_timestamp": folder,
+            }
+            fetch = AsyncMock(return_value={selected: member})
+            request = SimpleNamespace(state=SimpleNamespace(current_user=CURRENT_USER))
+            with patch.object(files_api.test_report_db, "get_report", return_value=report), patch(
+                "foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(fetch_suite_exports=fetch),
+            ):
+                response = asyncio.run(download_report(
+                    request, report_id="r1", report_timestamp=None, download=False,
+                    file="logs/stdout.log", byte_offset=0, byte_limit=2, path=None,
+                ))
+            self.assertEqual(response.status_code, 200)
+            data = json.loads(response.body)["data"]
+            self.assertEqual(data["sha256"], hashlib.sha256(b"abcdef").hexdigest())
+            self.assertEqual(fetch.call_args.args[2], [selected])
+            self.assertFalse(fetch.call_args.kwargs["directory"])
+            self.assertEqual(fetch.call_args.kwargs["owner_id"], CURRENT_USER.id)
+            self.assertFalse(member.exists())
+
     def test_missing_report_directory_is_not_exposed_in_response(self):
         missing = "/srv/customer-secret/results/report-1"
         report = {
@@ -396,7 +450,7 @@ class ReportFilesApiTests(unittest.TestCase):
                 "/suite/results/2026.07.30_10.39.50.173_6846\n",
                 encoding="utf-8",
             )
-            cluster = SimpleNamespace(
+            cluster = service_double(
                 repository=SimpleNamespace(
                     get_worker=lambda worker_id: {
                         "id": worker_id,

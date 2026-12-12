@@ -141,7 +141,8 @@ class AutomationStoreTests(unittest.TestCase):
             event = store.list_events("run_1")[-1]
             self.assertEqual(event["event_type"], "run.recovered")
             # The receipt names the fence the registry issued, not a host label.
-            self.assertEqual(event["operation_id"], recovered["lease_owner"])
+            self.assertNotIn(recovered["lease_owner"], event["operation_id"])
+            self.assertEqual(event["operation_id"], f"run_1:recovered:{recovered['execution_generation']}")
             self.assertNotEqual(recovered["lease_owner"], "dead-controller")
 
     def test_recovery_generation_and_receipt_commit_or_roll_back_together(self):
@@ -256,7 +257,7 @@ class AutomationStoreTests(unittest.TestCase):
                     ("worker-a", "worker-b"),
                 ))
 
-            self.assertEqual(sum(claimed), 1)
+            self.assertEqual(sum(row is not None for row in claimed), 1)
 
     def test_run_lists_filter_by_creator(self):
         from features.automation.models import AutomationRunCreateRequest

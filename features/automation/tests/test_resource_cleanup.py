@@ -13,6 +13,7 @@ from features.automation.orchestrator import AutomationOrchestrator, cleanup_sta
 from features.automation.repository import RUN_COLUMNS, AutomationStore
 from features.automation.tests.run_seed import seed_run
 from features.cluster import ClusterRepository
+from tests.support.cluster_doubles import service_double
 
 
 @pytest.fixture
@@ -29,7 +30,7 @@ def context(tmp_path, monkeypatch):
                worker_id='ats-worker-controller', device_reservation_id=reservation['id'],
                result_json=json.dumps({'post_flash': {'verified': True}}))
     store.create_run(run)
-    monkeypatch.setattr('features.cluster.get_cluster_service', lambda: SimpleNamespace(repository=repository))
+    monkeypatch.setattr('features.cluster.get_cluster_service', lambda: service_double(repository=repository))
     executor = StubAutomationExecutor()
     release = Mock(side_effect=HttpAutomationExecutor.release_resources)
     executor.release_resources = release

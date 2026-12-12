@@ -40,6 +40,19 @@ class SecurityHardeningTests(unittest.TestCase):
             ['password', 'provider.api_key'],
         )
 
+    def test_tool_parameter_declaration_does_not_hide_a_secret_default(self):
+        parameter = {'type': 'string', 'description': 'Optional approval credential.'}
+        tool = {
+            'name': 'tool', 'handler': 'run', 'description': 'Example.',
+            'inputSchema': {'type': 'object', 'properties': {'approval_token': parameter}},
+        }
+        self.assertEqual(self._tracked_secret_findings('tools.json', json.dumps([tool])), [])
+        parameter['default'] = 'literal-credential'
+        findings = self._tracked_secret_findings('tools.json', json.dumps([tool]))
+        self.assertEqual(len(findings), 1)
+        self.assertTrue(findings[0].endswith('[0].inputSchema.properties.approval_token'))
+        self.assertNotIn(parameter['default'], findings[0])
+
     def test_sensitive_key_lists_share_single_source(self):
         """发布脱敏/发布树校验/源码扫描必须引用同一份敏感键清单，防止漂移。"""
         self.assertTrue(_sensitive_keys.SENSITIVE_KEYS)

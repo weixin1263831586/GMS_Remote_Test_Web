@@ -445,6 +445,7 @@ def recover_suite_tasks() -> list[asyncio.Task]:
         task_id = str(task.get("task_id") or "")
         if not task_id:
             continue
+        # 启动恢复：先在本进程内竞得唯一恢复权，再推进注册表世代。
         reclaimed = runtime.suite_task_store.reclaim(task_id)
         if reclaimed is None:
             continue

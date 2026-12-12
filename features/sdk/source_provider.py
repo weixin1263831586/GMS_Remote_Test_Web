@@ -109,6 +109,19 @@ class SourceRegistry:
             )
         return provider.read_signed(result_id, offset=offset, limit=limit)
 
+    def verify_workspace_manifest(self, manifest_id: str, revision: str = "") -> dict[str, Any]:
+        """Resolve the provider from a signed ``manifest_id`` and re-check it.
+
+        The token names its own source, so verification never accepts a
+        client-chosen source to look the pin up in.
+        """
+        any_provider = next(iter(self._providers.values()), None)
+        if any_provider is None:
+            raise SourceProviderError("SDK source 未配置", status_code=404)
+        decoded = decode_signed_id(manifest_id, any_provider._secret)
+        provider = self.get(str(decoded.get("source_id") or ""))
+        return provider.verify_workspace_manifest(manifest_id, revision)
+
 
 _REGISTRY: SourceRegistry | None = None
 # reload 复用的密钥与静态配置快照（initialize 时缓存；未初始化时为 None）。

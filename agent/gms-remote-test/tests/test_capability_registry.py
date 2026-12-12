@@ -96,7 +96,7 @@ LISTING_ORDER = [
     "gms_rt_debug_session_revoke",
     "gms_rt_debug_action",
 ]
-NATIVE_TOOLSETS = {"gms_rt_run": {"core", "light"}, "gms_rt_burn_status": {"admin"}}
+NATIVE_TOOLSETS = {"gms_rt_run": {"core", "light"}}
 HUMAN_SESSION_TOOLS = {"gms_rt_auth_login", "gms_rt_auth_elevate", "gms_rt_approval_create"}
 
 
@@ -156,7 +156,7 @@ def test_protocol_native_tools_are_declared_in_the_shard_without_a_command():
     bindings = [tool for entry in commands for tool in entry.get("mcp_tools", [])]
     # A native tool has no CLI command; every other tool is bound exactly once.
     assert not set(natives) & set(bindings)
-    assert len(bindings) == len(set(bindings)) == 63
+    assert len(bindings) == len(set(bindings)) == 64
     assert set(registry.toolsets) == set(LISTING_ORDER)
 
 

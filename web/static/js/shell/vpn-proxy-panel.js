@@ -601,7 +601,8 @@ function vpnProxyRenderRouting(routing) {
     signed.value = ready ? (vpnProxyRouting.signed_policy_url || '') : '';
     const signedVersion = typeof vpnProxyRouting.policy_version === 'string' && /^[1-9][0-9]{0,18}$/.test(vpnProxyRouting.policy_version) ? vpnProxyRouting.policy_version : null;
     const receipt = vpnProxyRouting.receipt_summary;
-    const observed = receipt ? ' · 当前版本监听回执 ' + receipt.observed_current + '/' + receipt.registered : ' · 客户端回执未知';
+    // Listener observation only: never reword it as verified traffic routing.
+    const observed = receipt ? ' · 当前版本客户端监听回执 ' + receipt.observed_current + '/' + receipt.registered : ' · 客户端监听回执未知';
     const verified = ready && typeof vpnProxyRouting.revision === 'string' && /^[a-f0-9]{64}$/.test(vpnProxyRouting.revision);
     vpnProxyText('vpn-proxy-routing-state', ready
         ? (verified ? '服务端配置摘要已确认' : '服务端配置摘要未确认') + (signedVersion ? ' · 签名包版本 ' + signedVersion : ' · 签名包未确认') + observed + ' · 实际规则生效未知 · Geo 数据' + (vpnProxyRouting.policy?.geodata ? '启用' : '未启用')

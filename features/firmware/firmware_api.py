@@ -1,10 +1,12 @@
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import re
 import shlex
 import time
+import uuid
 from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -99,6 +101,28 @@ _FASTBOOT_OKAY_RE = re.compile(r"\s+OKAY\s+\[\s*[\d.]+s\]$")
 _ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 _FIRMWARE_CHUNK_ROOT = upload_temp_root("gms_firmware_uploads")
 MAX_FIRMWARE_CHUNKS = chunk_uploads.MAX_FIRMWARE_CHUNKS
+
+
+def failure_detail(response) -> str:
+    """Return the caller-visible failure reason of a workflow response.
+
+    An accepted burn has no HTTP caller left, so the message the synchronous
+    endpoint would have returned is the only explanation its record can carry.
+    """
+    body = getattr(response, "body", None)
+    if not body:
+        return ""
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(payload, dict) or payload.get("success") is not False:
+        return ""
+    for key in ("error", "message", "detail"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return str(payload.get("code") or "").strip()
 
 
 def _usbip_device_route_map(routes: list[dict]) -> dict[str, dict]:
@@ -389,7 +413,149 @@ async def burn_firmware(
     return await run_owned_task(_burn_firmware(request, form, agent_burn, approval_token))
 
 
-async def _burn_firmware(request: Request, form, agent_burn: bool, approval_token: str):
+@router.post("/api/burn/firmware/async")
+async def burn_firmware_async(
+    request: Request,
+    _authorized=Depends(_require_elevated_admin_or_agent_approval),
+):
+    """Accept a firmware burn and return before the transfer/flash completes.
+
+    The synchronous endpoint holds the HTTP connection for the whole copy and
+    flash. A client that caps one tool call (60s) therefore could not use it,
+    and the previous workaround kept a detached CLI process with its own
+    task lifecycle beside the platform's. This endpoint registers the burn in
+    the shared task registry first, then runs the same workflow in-process, so
+    status, ownership, lease fencing and restart recovery are the platform's.
+
+    Only inputs that outlive the request are accepted: a Worker/Controller
+    ``firmware_path`` or a staged chunk upload (``finalize_upload``). A
+    multipart ``firmware_file`` stream is closed when this response returns, so
+    it stays on the synchronous endpoint and is rejected here.
+    """
+    caller = get_authenticated_user(request)
+    agent_burn = caller is not None and caller.role == AGENT_ROLE
+    approval_token = ""
+    if agent_burn:
+        approval_token = str(
+            request.headers.get("x-gms-approval-token")
+            or request.query_params.get("approval_token")
+            or ""
+        ).strip()
+        if not approval_token:
+            return error_response(
+                "Agent 烧录需要一次性审批令牌：请让用户运行 "
+                "gms-rt-approval-create --tool gms_rt_burn_firmware ... 并携带 approval_token 重试",
+                status_code=403,
+            )
+    try:
+        form = await request.form()
+    except HTTPException:
+        raise
+    except Exception:
+        message = record_internal_error(logger, "受理烧写固件", "Error in burn_firmware_async")
+        return ApiError.internal(message).to_response()
+
+    if form.get("firmware_file") is not None:
+        return ApiError.malformed_request(
+            "异步烧写不接受 firmware_file 流式上传：请改用 firmware_path，"
+            "或先分块上传再以 finalize_upload 提交"
+        ).to_response()
+    finalize_upload = str(form.get("finalize_upload") or "").strip().lower() in {
+        "1", "true", "yes"
+    }
+    firmware_path = str(form.get("firmware_path") or "").strip()
+    if not finalize_upload and not firmware_path:
+        return ApiError.malformed_request(
+            "firmware_path or finalize_upload is required"
+        ).to_response()
+
+    devices_param = request.query_params.get("devices") or form.get("devices") or ""
+    devices, invalid_devices = _normalize_firmware_devices(
+        item for item in str(devices_param).split(",") if item.strip()
+    )
+    if invalid_devices:
+        return error_response("Invalid device serial", status_code=400)
+    if not devices:
+        return ApiError.malformed_request("No devices selected").to_response()
+    operation_id = uuid.uuid4().hex
+    try:
+        burn = task_contract.BurnTask(
+            device_fencing_owner_id(request),
+            actor_id=principal_actor_id(request),
+            devices=devices,
+            firmware=firmware_path,
+            operation_id=operation_id,
+        )
+        burn.start()
+        await burn.start_heartbeat()
+    except ApiError as api_error:
+        return api_error.to_response()
+
+    async def run_accepted_burn() -> None:
+        # The workflow drains its own locks and staging; this endpoint owns the
+        # record, because the reason a burn failed is only known from the
+        # response the workflow returns.
+        try:
+            response = await _burn_firmware(
+                request, form, agent_burn, approval_token, pending_burn=burn,
+            )
+        except BaseException as error:
+            burn.close(
+                burn.outcome_rows,
+                succeeded=False,
+                error=f"firmware burn aborted: {type(error).__name__}",
+            )
+            raise
+        burn.close(
+            burn.outcome_rows,
+            succeeded=burn.outcome_succeeded,
+            error=failure_detail(response),
+        )
+
+    background = asyncio.create_task(run_accepted_burn())
+    runtime.global_state.background_tasks.add(background)
+    background.add_done_callback(runtime.global_state.background_tasks.discard)
+    return success_response(
+        data={
+            "operation_id": operation_id,
+            "status": burn.status or task_contract.REQUESTED,
+            "devices": devices,
+            "firmware": firmware_path,
+        },
+        message="Firmware burn accepted",
+    )
+
+
+@router.get("/api/burn/firmware/{operation_id}")
+async def burn_firmware_status(
+    operation_id: str,
+    request: Request,
+    _authorized=Depends(_require_elevated_admin_or_agent_approval),
+):
+    """Read one accepted burn by its operation id, scoped to its owner."""
+    if not re.fullmatch(r"[a-f0-9]{32}", operation_id):
+        return ApiError.malformed_request("Invalid operation id").to_response()
+    try:
+        record = await run_owned_thread(
+            task_contract.burn_status,
+            operation_id=operation_id,
+            owner_id=device_fencing_owner_id(request),
+        )
+    except ApiError as api_error:
+        return api_error.to_response()
+    if record is None:
+        # Another account's operation is indistinguishable from a missing one.
+        return ApiError.not_found("Burn operation not found").to_response()
+    return success_response(data=record)
+
+
+async def _burn_firmware(
+    request: Request,
+    form,
+    agent_burn: bool,
+    approval_token: str,
+    pending_burn: "task_contract.BurnTask | None" = None,
+):
     client_id = ""
     merged_firmware = None
     burn_lock_path = None
@@ -423,7 +589,8 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
     firmware_name = ""
     # 烧写是本平台唯一会重写设备存储的操作，作业记录（归属/状态/终态）
     # 由共享任务登记表持有；设备锁、逐台结果与审批消费仍由本流程负责。
-    burn = None
+    # 异步受理已提前登记该记录，此时直接接管，finally 才会闭合它。
+    burn = pending_burn
     try:
         client_id = runtime.get_client_id_from_request(request)
         lock_owner_id = device_fencing_owner_id(request)
@@ -484,12 +651,17 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
         # Ownership is claimed and device work is now certain: register the burn
         # under the same resource owner as the device locks, so a restart can
         # tell an interrupted burn from "never started".
-        burn = task_contract.BurnTask(
-            lock_owner_id, actor_id=principal_actor_id(request), devices=devices,
-            erase_flash=erase_flash,
-        )
-        burn.start()
-        await burn.start_heartbeat()
+        if pending_burn is not None:
+            # Accepting the request registered its record; the fence is
+            # re-checked because acceptance alone authorizes no physical work.
+            burn.check_execution()
+        else:
+            burn = task_contract.BurnTask(
+                lock_owner_id, actor_id=principal_actor_id(request), devices=devices,
+                erase_flash=erase_flash,
+            )
+            burn.start()
+            await burn.start_heartbeat()
 
         firmware_file = form.get("firmware_file")
         firmware_path = form.get("firmware_path", "").strip()
@@ -1226,10 +1398,14 @@ async def _burn_firmware(request: Request, form, agent_burn: bool, approval_toke
             )
         # Record the burn's own outcome before releasing anything: a cleanup
         # failure is an infrastructure fact about locks and staging, not a
-        # statement that the flash did not happen.
+        # statement that the flash did not happen. An accepted burn is closed
+        # by its accepting endpoint, which also holds the failing response the
+        # record must explain; here only its verdict is handed over.
         if burn is not None:
+            burn.note_outcome(results, succeeded=burn_succeeded)
             await burn.stop_heartbeat()
-            burn.close(results, succeeded=burn_succeeded)
+            if pending_burn is None:
+                burn.close(results, succeeded=burn_succeeded)
         releasable_devices = [device for device in locked_devices if device not in retained_devices]
         if locked_devices and lock_owner_id:
             if releasable_devices:

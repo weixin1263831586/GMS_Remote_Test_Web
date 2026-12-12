@@ -25,6 +25,7 @@ from ..users import sanitize_owner_id
 from . import refresh as _refresh
 from . import service as _evidence
 from .archives import extract_system_archive_text, extract_zip_derived_text
+from .derivation_reuse import DERIVED_KINDS, reuse_derivation
 from .images import extract_image_ocr_text
 from .service import (
     ANALYZABLE_KINDS,
@@ -516,11 +517,29 @@ class EvidenceFetcher:
         elif header[:4] == b"%PDF":
             detected_type = "application/pdf"
 
+        sha256 = retained_sha256 or digest.hexdigest()
         derived_rel = ""
         derived_error = ""
         derived_status = ""
         kind = str(artifact.get("kind") or "unknown")
-        if kind in {"text", "log"}:
+        # 派生是原件字节的纯函数：同一 owner 的其它终态快照已按这个摘要
+        # 派生出文本时，本快照发布自己的独立副本，不再重复转码/OCR/解包。
+        # 复用只按内容寻址，跨快照读一次即停止，源快照被回收后副本仍可用。
+        reused = None
+        if kind in DERIVED_KINDS:
+            reused = await asyncio.to_thread(
+                reuse_derivation,
+                self.store,
+                artifact_id=artifact_id,
+                snapshot_rel=snapshot_rel,
+                issue_id=issue_id,
+                attachment_id=str(attachment.get("id") or ""),
+                sha256=sha256,
+                exclude_snapshot_id=str(artifact.get("snapshot_id") or ""),
+            )
+        if reused is not None:
+            derived_rel, derived_status, derived_error = reused
+        elif kind in {"text", "log"}:
             derived_rel, derived_error = await asyncio.to_thread(
                 derive_text_file, self.store, artifact_id, snapshot_rel, absolute,
             )
@@ -552,7 +571,6 @@ class EvidenceFetcher:
         if declared and declared != size:
             size_note = f"声明 {declared} 字节，实际 {size} 字节"
 
-        sha256 = retained_sha256 or digest.hexdigest()
         self.store.update_artifact(
             artifact_id,
             status="ready",

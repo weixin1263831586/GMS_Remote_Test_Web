@@ -158,8 +158,13 @@ class FirmwareApi:
         self._client = client
 
     def burn_status(self, operation_id: str) -> Any:
+        """Read one accepted asynchronous burn from the Controller task record.
+
+        Mirrors ``gms-rt-burn-status <operation_id>`` and mirrors the same
+        owner scope: another account's operation is a 404 here too.
+        """
         return self._client.request(
-            "GET", f"/burn/firmware/{_path_segment(operation_id)}/status"
+            "GET", f"/burn/firmware/{_path_segment(operation_id)}"
         )["data"]
 
 

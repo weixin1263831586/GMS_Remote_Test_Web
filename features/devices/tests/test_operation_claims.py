@@ -11,6 +11,7 @@ from features.auth import CurrentUser
 from features.devices import support
 from features.devices.locks import DeviceLockManager
 from features.devices.operations import claims as operation_claims
+from tests.support.cluster_doubles import service_double
 
 
 def authenticated_request(
@@ -217,6 +218,7 @@ def test_operation_claim_borrows_existing_claim_for_same_owner():
             )
 
 
+
 def _request_with_owner(actor_id: str, owner_id: str) -> Request:
     """ATS machine principal: actor != resource owner (ADR 0010/0012)."""
     request = Request({
@@ -333,7 +335,7 @@ def test_machine_principal_cannot_borrow_another_run_reservation():
         )
         machine = _request_with_owner("automation:run-2", "user-alice")
         machine.state.auth_method = "machine_authority"
-        cluster = Mock()
+        cluster = service_double(Mock())
         cluster.repository.get_reservation_by_source.return_value = None
         with patch.object(operation_claims, "device_lock_manager", manager), patch.object(
             operation_claims, "get_cluster_service", return_value=cluster
@@ -378,7 +380,7 @@ def test_machine_principal_borrows_only_its_run_reservation():
             "worker_id": "ats-worker-controller",
             "devices": [{"id": "ats-worker-controller:SERIAL-1"}],
         }
-        cluster = Mock()
+        cluster = service_double(Mock())
         cluster.repository.get_reservation_by_source.return_value = reservation
         with patch.object(operation_claims, "device_lock_manager", manager), patch.object(
             operation_claims, "get_cluster_service", return_value=cluster

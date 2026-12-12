@@ -292,14 +292,25 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
             self.assertEqual(page.evaluate("suspectTransitions"), ["suspect", "probing", "online"])
             self.assertEqual(len(probes), 1)
             self.assertEqual(reads, [])
-            # The first failing background read closes admission before the
-            # next queued request can reach the transport.
-            page.evaluate("""async () => {
-                await Promise.allSettled(Array.from({length:4}, () =>
-                    GmsApi.requestRaw('/api/suspect-fixture', {background:true})));
-            }""")
+            # A failed request to one URL is shared by all four callers.
+            reasons = page.evaluate("""async () =>
+                (await Promise.allSettled(Array.from({length:4}, () =>
+                    GmsApi.requestRaw('/api/suspect-fixture', {background:true}))))
+                    .map(item => item.reason?.name)
+            """)
             self.assertEqual(len(reads), 1)
+            self.assertEqual(reasons, ['TypeError'] * 4)
             page.wait_for_function("GmsService.available()")
+            successes = []
+            page.route("**/api/shared-read", lambda route: (
+                successes.append(route.request.url),
+                route.fulfill(json={"value": 42})
+            ))
+            values = page.evaluate("""async () => await Promise.all(Array.from({length:4}, async () =>
+                (await GmsApi.requestRaw('/api/shared-read', {background:true})).json()
+            ))""")
+            self.assertEqual(values, [{"value": 42}] * 4)
+            self.assertEqual(len(successes), 1)
         finally:
             page.close()
 

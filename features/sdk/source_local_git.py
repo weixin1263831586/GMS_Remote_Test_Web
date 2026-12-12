@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import subprocess
 import tempfile
 from typing import Any, BinaryIO
@@ -18,6 +19,14 @@ from foundation.processes import run_checked_command, run_output_file
 
 from .source_byte_cache import CachedBlob, byte_cache_key, source_byte_cache
 from .source_git_search import grep_matches
+from .source_manifest import (
+    WorkspaceManifest,
+    is_workspace_manifest,
+    manifest_conflict,
+    manifest_identity,
+    manifest_token_payload,
+    read_workspace_manifest,
+)
 from .source_provider_contract import (
     _COMMIT_RE,
     GIT_TIMEOUT_SECONDS,
@@ -140,6 +149,74 @@ class LocalGitProvider:
             },
             self._secret,
         )
+
+    # --------------------------------------------------- workspace manifest
+
+    def _manifest_git(self, repo: str, args: tuple[str, ...]) -> str:
+        """Read one manifest Git object locally (read-only, no work tree read)."""
+        return _git(repo, *args)
+
+    def _manifest_is_dir(self, path: str) -> bool:
+        return os.path.isdir(path)
+
+    def workspace_manifest(self, revision: str = "") -> dict[str, Any]:
+        """Pin the configured SDK workspace to an immutable manifest identity.
+
+        Answers "which code was this workspace synced from" for a build or a
+        device, and hands out a signed ``manifest_id`` that
+        :meth:`verify_workspace_manifest` can later re-check. A source without a
+        configured workspace cannot produce this evidence and fails closed.
+        """
+        if not str(self.config.repo_root or "").strip():
+            raise SourceProviderError(
+                "该 SDK 源没有配置工作区（repo_root），无法固定 manifest 版本", status_code=422
+            )
+        manifest = read_workspace_manifest(
+            workspace=self.config.repo_root,
+            git=self._manifest_git,
+            is_dir=self._manifest_is_dir,
+            revision=revision,
+            default_revision=self.config.default_revision,
+        )
+        payload = manifest.to_payload(source_id=self.config.source_id)
+        payload["manifest_id"] = self._manifest_id(payload)
+        payload["android_version"] = self.config.android_version
+        return payload
+
+    def verify_workspace_manifest(self, manifest_id: str, revision: str = "") -> dict[str, Any]:
+        """Re-resolve the workspace and compare it with a signed manifest pin.
+
+        The pin travels as an HMAC-signed token bound to this source, so it
+        cannot be re-pointed at another workspace. ``revision`` is optional: the
+        pinned revision label is re-resolved, which means a moved branch is
+        reported as a conflict instead of silently confirming.
+        """
+        payload = decode_signed_id(manifest_id, self._secret)
+        if not is_workspace_manifest(payload):
+            raise SourceProviderError("manifest_id 不是工作区 manifest 证据", status_code=422)
+        expected = manifest_identity(payload)
+        if expected["source_id"] != self.config.source_id:
+            raise SourceProviderError(
+                f"manifest_id 不属于 source '{self.config.source_id}'", status_code=422
+            )
+        label = str(revision or "").strip() or expected["revision"]
+        manifest: WorkspaceManifest = read_workspace_manifest(
+            workspace=self.config.repo_root,
+            git=self._manifest_git,
+            is_dir=self._manifest_is_dir,
+            revision=label,
+            default_revision=self.config.default_revision,
+        )
+        current = manifest.to_payload(source_id=self.config.source_id)
+        conflict = manifest_conflict(expected, current)
+        if conflict:
+            raise SourceProviderError(conflict, status_code=409)
+        current["manifest_id"] = manifest_id
+        current["verified"] = True
+        return current
+
+    def _manifest_id(self, payload: dict[str, Any]) -> str:
+        return _make_signed_id(manifest_token_payload(payload), self._secret)
 
     def decode_result_id(self, result_id: str) -> dict[str, str]:
         """校验并解码自包含 result_id；任何失败都是 422，绝不返回载荷。"""

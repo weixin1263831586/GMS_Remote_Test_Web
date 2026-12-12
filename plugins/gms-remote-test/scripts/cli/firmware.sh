@@ -21,6 +21,8 @@ gms-rt-burn-firmware() {
     local wait_online=0
     local wait_max="${GMS_BURN_WAIT_ONLINE_MAX:-600}"
     local approval_token=""
+    local async_burn=0
+    local burn_mode=""
 
     local positional=()
     while [ "$#" -gt 0 ]; do
@@ -30,6 +32,15 @@ gms-rt-burn-firmware() {
                 wait_online=1
                 wait_max="${1#*=}"
                 ;;
+            --async) async_burn=1 ;;
+            --burn-mode)
+                shift
+                [ "$#" -gt 0 ] && { burn_mode="$1"; } || {
+                    error "--burn-mode requires a value"
+                    return "$GMS_RT_EXIT_USAGE"
+                }
+                ;;
+            --burn-mode=*) burn_mode="${1#*=}" ;;
             --approval-token)
                 shift
                 [ "$#" -gt 0 ] && { approval_token="$1"; } || {
@@ -50,18 +61,22 @@ gms-rt-burn-firmware() {
         error "--wait-online requires a positive maximum wait in seconds"
         return "$GMS_RT_EXIT_USAGE"
     fi
+    if [ -n "$burn_mode" ] && [ "$burn_mode" != "auto" ] && [ "$burn_mode" != "uf" ]; then
+        error "--burn-mode must be auto or uf"
+        return "$GMS_RT_EXIT_USAGE"
+    fi
 
-    [ -z "$firmware_path" ] && { error "Firmware path required. Usage: gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]]"; return 1; }
-    [ -z "$devices" ] && { error "Devices required. Usage: gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]]"; return 1; }
+    [ -z "$firmware_path" ] && { error "Firmware path required. Usage: gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]] [--async]"; return 1; }
+    [ -z "$devices" ] && { error "Devices required. Usage: gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]] [--async]"; return 1; }
     [ ! -f "$firmware_path" ] && { error "Firmware file not found: $firmware_path"; return 1; }
     check_jq || return 1
     devices=$(_resolve_devices "$devices")
     # Agent token sessions burn only with a one-shot approval; human
     # admin sessions may omit it. Forwarded to the server via env.
     # MCP 工具走 env 传递（GMS_RT_BURN_APPROVAL_TOKEN）而不是
-    # --approval-token argv：detached 烧录进程的 argv 在整个拷贝/烧写
-    # 窗口内对同机用户可读（/proc/<pid>/cmdline），env 只对 root/自身
-    # 可读。flag 仍为人工 CLI 兼容入口。
+    # --approval-token argv：烧录进程的 argv 在整个拷贝/烧写窗口内对同机
+    # 用户可读（/proc/<pid>/cmdline），env 只对 root/自身可读。flag 仍为
+    # 人工 CLI 兼容入口。
     approval_token="${approval_token:-${GMS_RT_BURN_APPROVAL_TOKEN:-}}"
     GMS_RT_BURN_APPROVAL_TOKEN="$approval_token"
     export GMS_RT_BURN_APPROVAL_TOKEN
@@ -77,13 +92,25 @@ gms-rt-burn-firmware() {
         echo "🚀 Direct mode: ${ssh_user}@${ssh_host}:${remote_dir}"
         if remote_path=$(_copy_firmware_to_test_host "$firmware_path" "$remote_dir" "$ssh_host" "$ssh_user" "$ssh_port"); then
             echo "🔥 Starting burn using remote firmware path: $remote_path"
-            response=$(_post_firmware_burn_path "$remote_path" "$devices" "$wipe_data")
+            if [ "$async_burn" = "1" ]; then
+                response=$(_post_firmware_burn_async "$remote_path" "$devices" "$wipe_data" "$burn_mode")
+            else
+                response=$(_post_firmware_burn_path "$remote_path" "$devices" "$wipe_data")
+            fi
         elif [ "$upload_mode" = "direct" ]; then
             error "Direct firmware transfer failed"
             return 1
         else
             warning "Direct transfer failed; falling back to HTTP upload"
         fi
+    fi
+
+    if [ -z "$response" ] && [ "$async_burn" = "1" ]; then
+        # 异步受理只接受请求结束后仍然存在的固件（测试主机路径或已暂存分块）。
+        # 流式 multipart 在响应返回时即关闭，退回同步上传会把工具调用重新
+        # 拖成长阻塞，因此这里明确失败而不是伪装异步。
+        error "异步烧写需要镜像已位于测试主机（直连传输）或已完成分块上传；当前无法直连传输，请修复 SSH 传输或去掉 --async"
+        return "$GMS_RT_EXIT_NETWORK"
     fi
 
     if [ -z "$response" ]; then
@@ -111,6 +138,21 @@ gms-rt-burn-firmware() {
 
     # Check if response contains success field
     if echo "$body" | jq -e '.success' > /dev/null 2>/dev/null; then
+        if [ "$async_burn" = "1" ]; then
+            local operation_id
+            operation_id=$(echo "$body" | jq -r '.data.operation_id // ""')
+            if [ -z "$operation_id" ]; then
+                error "异步烧写受理响应缺少 operation_id"
+                echo "$body" | jq '.' 2>/dev/null || echo "$body"
+                return "$GMS_RT_EXIT_OPERATION"
+            fi
+            success "Firmware burn accepted"
+            echo "$body" | jq '.'
+            if [ "$wait_online" = "1" ]; then
+                warning "--wait-online 与 --async 互斥：设备上线等待请在烧写终态后执行 gms-rt-devices-wait"
+            fi
+            return 0
+        fi
         success "Firmware burn completed successfully"
         echo "$body" | jq '.'
         if [ "$wait_online" = "1" ]; then
@@ -122,6 +164,21 @@ gms-rt-burn-firmware() {
         echo "$body" | jq '.' 2>/dev/null || echo "$body"
         return 1
     fi
+}
+
+# Read one accepted (async) firmware burn from the Controller task record.
+gms-rt-burn-status() {
+    local operation_id="${1:-}"
+    [ -n "$operation_id" ] || {
+        error "Usage: gms-rt-burn-status <operation_id>"
+        return "$GMS_RT_EXIT_USAGE"
+    }
+    if ! [[ "$operation_id" =~ ^[a-f0-9]{32}$ ]]; then
+        error "operation_id must be the 32-character id returned by gms-rt-burn-firmware --async"
+        return "$GMS_RT_EXIT_USAGE"
+    fi
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
+    api_call "/burn/firmware/$(_urlencode "$operation_id")"
 }
 
 # Burn GSI image to devices

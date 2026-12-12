@@ -10,10 +10,11 @@ from features.devices.debug.store import DebugStore
 from features.devices.deployment import service as deployment_service
 from features.devices.deployment.store import DeploymentStore
 from foundation.error_model import ApiError
+from tests.support.cluster_doubles import service_double
 
 
 def test_polling_reuses_initialized_stores(tmp_path, monkeypatch):
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=SimpleNamespace(db_path=tmp_path / 'cluster.sqlite3'),
         data_root=tmp_path,
     )
@@ -34,7 +35,7 @@ def test_polling_reuses_initialized_stores(tmp_path, monkeypatch):
 ])
 @pytest.mark.parametrize('rebuild', ['replace', 'truncate', 'legacy'])
 def test_cached_stores_reinitialize_rebuilt_databases(tmp_path, monkeypatch, service, table, rebuild):
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=SimpleNamespace(db_path=tmp_path / 'cluster.sqlite3'),
         data_root=tmp_path,
     )

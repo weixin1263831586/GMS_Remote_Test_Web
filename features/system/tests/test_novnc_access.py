@@ -20,6 +20,7 @@ from features.system.host.desktop import (
     pin_novnc_host,
 )
 from features.system.host.novnc_access import novnc_access_service
+from tests.support.cluster_doubles import service_double
 
 
 class NoVNCAccessBoundaryTests(unittest.TestCase):
@@ -196,7 +197,7 @@ class NoVNCAccessBoundaryTests(unittest.TestCase):
         self.assertEqual(response.json()["code"], "DEPENDENCY_UNAVAILABLE")
 
     def test_access_grant_supports_registered_vpn_worker(self):
-        cluster = SimpleNamespace(
+        cluster = service_double(
             effective_enabled=True,
             config=SimpleNamespace(local_worker_id="local"),
             repository=SimpleNamespace(get_worker=lambda _: {

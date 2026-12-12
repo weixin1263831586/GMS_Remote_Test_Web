@@ -47,4 +47,10 @@ DIRECT 流量不经过 Controller，监控数据仅代表服务端可见流量�
 
 域名后缀增删通过原有 routing-control 提权 API 及 Controller 固定域名操作完成，每次只变更一条规则；旧控制器未宣告能力时禁用编辑。发布历史展示 Controller 返回的最近版本元数据，不替代签名归档或客户端生效证明。
 
-GMS 在已配置分流且签名发布版本确认时默认提供本地可信运行时安装命令（从已验证 checkout 根目录执行，需独立取得 trusted-public.pem）。配置未迁移或未确认签名版本时均拒绝生成安装命令；旧 HTTP 下载执行入口已删除。GMS 只从 routing-get 读取已批准身份及当前版本签名监听观测数量，不能将客户端自报等同于实际规则验证。
+GMS 在已配置分流且签名发布版本确认时默认提供本地可信运行时安装命令（从已验证 checkout 根目录执行，需独立取得 trusted-public.pem）。配置未迁移或未确认签名版本时均拒绝生成安装命令；vpn-proxy 的可执行 HTTP 安装入口（`/install.sh`、`/install.ps1`）对授权来源返回 410，GMS 也不再生成远程下载执行命令。GMS 只从 routing-get 读取已批准身份及当前版本签名监听观测数量，不能将客户端自报等同于实际规则验证。
+
+回执的状态接口在 `routing.receipt_summary` 之外返回 `receipt_evidence`
+（固定为 `owned-child-listener-observed`）和 `receipt_scope`
+（固定为 `controlled-listener-observation`），只有在证据类型、注册数与观测数都通过校验时才出现。
+它表示受控客户端子进程报告了当前发布版本的监听状态，不表示客户端已下载、业务域名分流正确、
+内核防火墙或限速策略已生效；面板文案同样只说“监听回执”，并同时显示“实际规则生效未知”。

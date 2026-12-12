@@ -324,6 +324,18 @@ def run_maintenance_sync(
         except Exception:
             logger.warning("Completed Run cleanup scan will retry", exc_info=True)
 
+    # 过期且注册表已不再确认的 claim 必须回收，否则该 run 永久停在
+    # 不可续租的租约上；回收按凭据精确匹配，不会动当前胜者。
+    try:
+        orchestrator = auto_svc.orchestrator(cfg["executor"]) if hasattr(auto_svc, "orchestrator") else None
+        caller = getattr(orchestrator, "release_orphaned_claims", None)
+        if callable(caller):
+            released = caller()
+            if released:
+                logger.warning("[AutomationWorker] released %s orphaned claim(s)", len(released))
+    except Exception:
+        logger.warning("[AutomationWorker] orphaned claim reconciliation will retry", exc_info=True)
+
     global _stale_swept
     if not _stale_swept:
         try:

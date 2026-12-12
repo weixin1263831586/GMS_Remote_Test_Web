@@ -12,6 +12,7 @@ import pytest
 
 from features.assistant import workflow_draft as wd
 from features.assistant.intent import _extract_device_ids
+from tests.support.cluster_doubles import service_double
 
 
 ORIGINAL_MESSAGE = (
@@ -206,7 +207,7 @@ class TestFirmwareShareSource:
         assert "password" not in snapshot
 
     def _cluster_stub(self):
-        return SimpleNamespace(
+        return service_double(
             effective_enabled=True,
             config=SimpleNamespace(local_worker_id="w1"),
             repository=SimpleNamespace(
@@ -271,7 +272,7 @@ class TestFirmwareShareSource:
                 "flash": {"mode": "firmware", "firmware_share_id": "cafebabe"},
             },
         }
-        cluster = SimpleNamespace(
+        cluster = service_double(
             effective_enabled=True,
             config=SimpleNamespace(local_worker_id="w1"),
             repository=SimpleNamespace(list_suites=lambda worker_id="": []),

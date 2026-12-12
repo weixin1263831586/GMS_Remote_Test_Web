@@ -535,6 +535,24 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "path": "/api/build/jobs/{job_id}/device-binding"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/build/jobs/{job_id}/evidence"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/build/jobs/{job_id}/evidence/seal"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/build/jobs/{job_id}/log"
@@ -568,6 +586,18 @@
       "POST"
     ],
     "path": "/api/burn/firmware"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/burn/firmware/async"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/burn/firmware/{operation_id}"
   },
   {
     "methods": [
@@ -1810,6 +1840,12 @@
       "POST"
     ],
     "path": "/api/gerrit-dashboard/department-profiles/{profile_id}/owners"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/gerrit-dashboard/patchset-source"
   },
   {
     "methods": [
@@ -3088,6 +3124,18 @@
       "PUT"
     ],
     "path": "/api/sdk/manage/sources/{source_id}"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/sdk/manifest"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/sdk/manifest/verify"
   },
   {
     "methods": [

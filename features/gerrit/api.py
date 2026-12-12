@@ -28,12 +28,15 @@ from features.gerrit.config import (
     sync_gerrit_members_from_redmine_users,
 )
 from features.gerrit.service import (
+    GerritSourceError,
     _effective_history_limit,
     _extract_query_limit,
     _owners_for_department_profile,
     _select_profile,
+    compare_patchset_source,
     query_gerrit_dual_mode,
     resolve_gerrit_target,
+    resolve_patchset_source,
 )
 from features.redmine import load_redmine_user_map_for_owner
 from features.users import owner_id_from_request
@@ -553,6 +556,40 @@ async def list_gerrit_changes_by_date(
             "rest_error": "; ".join(rest_errors),
         },
     }
+
+
+@router.get("/patchset-source")
+async def get_gerrit_patchset_source(
+    request: Request,
+    change_id: str = Query(..., min_length=1, max_length=255),
+    patchset: str = Query("", max_length=9),
+    commit: str = Query("", max_length=64),
+):
+    """Resolve a patch set to its immutable commit and optionally check a claim.
+
+    Read-only: it uses the same configured transport (pinned REST, then SSH) as
+    the dashboard. An unresolvable patch set is an error, never a partial
+    identity; a claimed commit that disagrees is a conflict.
+    """
+    cfg = _dashboard_config_for_request(request)
+    if not cfg.get("base_url") and not cfg.get("ssh_host"):
+        return ApiError.dependency_unavailable(
+            "Gerrit REST/SSH 未配置，无法解析 patch set 来源"
+        ).to_response()
+    try:
+        payload = await resolve_patchset_source(
+            cfg, change_id=change_id, patchset=patchset,
+        )
+        result = {"patchset": payload}
+        if commit or change_id:
+            result["match"] = compare_patchset_source(
+                payload, commit=commit, change_id=change_id,
+            )
+    except GerritSourceError as exc:
+        if exc.status_code == 409:
+            return ApiError.conflict(str(exc)).to_response()
+        return ApiError.from_status(str(exc), exc.status_code).to_response()
+    return {"success": True, "data": result}
 
 
 @router.get("/statistics/personal")

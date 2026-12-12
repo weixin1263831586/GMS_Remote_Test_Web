@@ -766,8 +766,8 @@
   },
   {
     "name": "gms-rt-burn-firmware",
-    "summary": "Transfer and burn a firmware image, with optional approved Agent execution and online wait",
-    "usage": "gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]]",
+    "summary": "Transfer and burn a firmware image, synchronously or as an accepted background burn",
+    "usage": "gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]] [--burn-mode auto|uf] [--async]",
     "category": "burn",
     "mode": "mutating",
     "requires_auth": true,
@@ -785,6 +785,31 @@
     ],
     "mcp_toolsets": {
       "gms_rt_burn_firmware": [
+        "admin"
+      ]
+    }
+  },
+  {
+    "name": "gms-rt-burn-status",
+    "summary": "Read one accepted asynchronous firmware burn from the Controller task record",
+    "usage": "gms-rt-burn-status <operation_id>",
+    "category": "burn",
+    "mode": "read_only",
+    "requires_auth": true,
+    "requires_elevation": true,
+    "requires_explicit_authorization": false,
+    "human_session_required": false,
+    "supports_json": true,
+    "output_shape": "data-object",
+    "agent_safe_unattended": false,
+    "external_side_effects": false,
+    "resource_intensive": false,
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_burn_status"
+    ],
+    "mcp_toolsets": {
+      "gms_rt_burn_status": [
         "admin"
       ]
     }

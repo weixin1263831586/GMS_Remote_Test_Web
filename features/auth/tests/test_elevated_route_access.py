@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from bootstrap.application import create_app
 from features.auth import auth_service
 from foundation.config import config_manager
+from tests.support.cluster_doubles import service_double
 
 
 class ElevatedRouteAccessTests(unittest.TestCase):
@@ -249,7 +250,7 @@ class ElevatedRouteAccessTests(unittest.TestCase):
         path = "/api/cluster/workers/local/software/reconfigure"
         self._assert_elevation_required(path, {})
         self._elevate()
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             repository=SimpleNamespace(
                 get_worker=MagicMock(return_value={"running_jobs": 0})

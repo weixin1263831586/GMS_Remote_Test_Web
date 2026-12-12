@@ -1,6 +1,5 @@
 """Stopping a Controller releases authenticated command long polls safely."""
 
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -8,6 +7,7 @@ from fastapi import Request
 
 from features.cluster import commands_api
 from foundation.error_model import ApiError
+from tests.support.cluster_doubles import service_double
 
 
 @pytest.mark.parametrize("stopping", [False, True])
@@ -17,7 +17,7 @@ async def test_poll_still_authenticates_and_fences_during_shutdown(monkeypatch, 
     repository.validate_worker_session.return_value = False
     authenticate = Mock()
     monkeypatch.setattr(commands_api, "_authenticate", authenticate)
-    monkeypatch.setattr(commands_api, "service", lambda: SimpleNamespace(repository=repository))
+    monkeypatch.setattr(commands_api, "service", lambda: service_double(repository=repository))
     request = Request({"type": "http", "gms.shutdown_requested": stopping})
     with pytest.raises(ApiError) as failure:
         await commands_api.poll_commands("worker-1", request, "Bearer fixture", "session", 2)
@@ -33,7 +33,7 @@ async def test_shutdown_releases_poll_without_claiming_next_command(monkeypatch)
     repository.validate_worker_session.return_value = True
     repository.poll_commands.side_effect = [[], [{"id": "must-stay-queued"}]]
     monkeypatch.setattr(commands_api, "_authenticate", Mock())
-    monkeypatch.setattr(commands_api, "service", lambda: SimpleNamespace(repository=repository))
+    monkeypatch.setattr(commands_api, "service", lambda: service_double(repository=repository))
 
     async def begin_shutdown(_seconds):
         request.scope["gms.shutdown_requested"] = True

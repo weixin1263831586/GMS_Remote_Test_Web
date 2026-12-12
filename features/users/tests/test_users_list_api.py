@@ -6,6 +6,8 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.support.cluster_doubles import service_double
+
 
 class UsersListApiTests(unittest.TestCase):
     def test_display_identity_does_not_repeat_same_ip(self):
@@ -235,7 +237,7 @@ class UsersListApiTests(unittest.TestCase):
                 "leases": [],
             },
         ]
-        cluster = SimpleNamespace(
+        cluster = service_double(
             repository=SimpleNamespace(list_jobs=lambda limit, owner_id, include_active: jobs)
         )
         try:

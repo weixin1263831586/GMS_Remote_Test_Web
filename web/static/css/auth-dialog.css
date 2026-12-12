@@ -148,6 +148,13 @@
 
 }
 
+@media (min-width: 768px) and (max-width: 800px) {
+    #auth-gate.setup-mode .auth-field {
+        row-gap: var(--ui-spacing-xs);
+        padding-block: var(--ui-spacing-xs);
+    }
+}
+
 @media (max-width: 480px) {
     .auth-gate {
         padding: 8px;

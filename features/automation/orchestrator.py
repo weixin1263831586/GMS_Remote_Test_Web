@@ -6,12 +6,13 @@ import json
 import logging
 import os
 import socket
+import sqlite3
 import threading
 import uuid
 from typing import Any
 
 from features.automation.artifacts import artifact_progress_callback
-from features.automation.execution_fence import issue_fence
+from features.automation.execution_fence import fence_is_current, fence_task_id, issue_fence
 from features.automation.executors import AutomationExecutor
 from features.automation.models import (
     RUN_STATUS_ANALYSIS_FAILED,
@@ -47,6 +48,8 @@ from features.automation.models import (
 from features.automation.repository import AutomationStore
 from features.automation.run_history import report_snapshot
 from foundation.error_model import ApiError
+from foundation.task_mirror import bound_task_registry
+from foundation.task_registry import TaskRegistryError
 
 
 logger = logging.getLogger(__name__)
@@ -94,23 +97,29 @@ class AutomationOrchestrator:
         if run["status"] in TERMINAL_STATUSES:
             return run
 
-        if not self.store.claim_run(run_id, issue_fence):
+        claimed = self.store.claim_run(run_id, issue_fence)
+        if claimed is None:
             return self.store.get_run(run_id) or run
-        claimed = self.store.get_run(run_id) or run
         try:
             return self._advance_with_heartbeat(claimed)
         finally:
             self.store.release_claim(run_id, claimed.get("lease_owner") or "")
 
     def _advance_with_heartbeat(self, run: dict[str, Any]) -> dict[str, Any]:
-        """Keep the run claim alive during long build, upload and analysis calls."""
+        """Keep the run claim alive during long build, upload and analysis calls.
+
+        A heartbeat that observes the claim is gone marks this attempt dead:
+        its side effects must stop and the current owner keeps the row.
+        """
         stopped = threading.Event()
         fence_token = run["lease_owner"]
+        claim_lost = threading.Event()
 
         def renew() -> None:
             while not stopped.wait(30):
                 try:
                     if not self.store.renew_claim(run["id"], fence_token):
+                        claim_lost.set()
                         return
                 except Exception:
                     logger.warning(
@@ -125,14 +134,113 @@ class AutomationOrchestrator:
         )
         heartbeat.start()
         try:
-            return self._advance_run(run)
+            result = self._advance_run(run)
+            if claim_lost.is_set():
+                # The lease was lost while a stage was in flight; the current
+                # row (owned by whoever holds it now) is the authoritative view.
+                current = self.store.get_run(run["id"])
+                if current is not None and current.get("lease_owner") != fence_token:
+                    logger.warning(
+                        "Automation run %s was reclaimed after its claim was lost", run["id"],
+                    )
+                    return current
+            return result
         finally:
             stopped.set()
             heartbeat.join(timeout=1)
 
+    def _domain_lease_live(self, run: dict[str, Any]) -> bool:
+        """True when the current domain row still grants this attempt its lease.
+
+        Re-reads the row instead of trusting the caller's snapshot: a stale
+        snapshot can carry a lease that another attempt has already replaced.
+        """
+        current = self.store.get_run(str(run.get("id") or ""))
+        if current is None or current.get("lease_owner") != run.get("lease_owner"):
+            return False
+        if current.get("status") != run.get("status"):
+            return False
+        return not AutomationStore.lease_expired(str(current.get("lease_expires_at") or ""))
+
+    def _authority_confirmed(self, run: dict[str, Any]) -> bool:
+        """Both witnesses agree this attempt may act: the domain lease and the registry.
+
+        The registry alone is not enough (it cannot see a domain lease that
+        was already handed to a successor within the same generation window),
+        and the row alone is not enough (its copy can outlive the registry's
+        issuance). Side effects, cancellation and resource release require both.
+        """
+        return fence_is_current(run) and self._domain_lease_live(run)
+
+    def release_orphaned_claims(self, *, limit: int = 50) -> list[str]:
+        """Retire expired claims the registry proves are superseded.
+
+        Superseded means the registry answers with a different fence or
+        generation for this task. An *unavailable* registry (locked database,
+        I/O failure) is not evidence: those rows are skipped and retried on a
+        later pass, so a transient error never deletes a claim. Pages advance
+        by the sort key, so one undecided row cannot starve the scan.
+        """
+        released: list[str] = []
+        after: tuple[str, str] | None = None
+        limit = min(500, max(1, limit))
+        while True:
+            rows = self.store.stale_claim_candidates(after=after, limit=limit)
+            if not rows:
+                break
+            for row in rows:
+                after = (str(row.get("lease_expires_at") or ""), str(row.get("id") or ""))
+                token = str(row.get("lease_owner") or "")
+                if not token:
+                    continue
+                registry = bound_task_registry()
+                if registry is None:
+                    continue
+                owner_id = str(row.get("created_by") or "")
+                generation = int(row.get("execution_generation") or 0)
+                task_id = fence_task_id(str(row["id"]), owner_id) if owner_id else ""
+                if not task_id:
+                    continue
+                try:
+                    projection = registry.domain_projection_state(task_id, owner_id=owner_id)
+                except (TaskRegistryError, OSError, sqlite3.Error):
+                    # Unavailable: not evidence of supersession.
+                    logger.warning(
+                        "Skipping orphan scan for %s: registry unreadable", row["id"],
+                    )
+                    continue
+                if projection is None:
+                    # Missing projection: the registry never knew this run (or
+                    # the mirror is still pending). Without a witness there is
+                    # no supersession proof, so the row keeps its claim.
+                    continue
+                superseded = (
+                    int(projection["generation"]) > generation
+                    or (int(projection["generation"]) == generation
+                        and bool(projection["fence_token"]) and projection["fence_token"] != token)
+                )
+                if not superseded:
+                    continue
+                if self.store.release_stale_claim(
+                    str(row["id"]), token=token, reason="superseded_registry_fence",
+                ):
+                    released.append(str(row["id"]))
+            if len(rows) < limit:
+                break
+        return released
+
     def _advance_run(self, run: dict[str, Any]) -> dict[str, Any]:
         if run["status"] in TERMINAL_STATUSES:
             return run
+        if not self._authority_confirmed(run):
+            # Every branch below performs a side effect (remote stop
+            # confirmation included). Reaching one requires both witnesses —
+            # the registry fence and a live domain lease on the current row —
+            # so a stale or superseded attempt never enters them.
+            logger.warning(
+                "Refusing to advance automation run %s: execution authority is not current", run["id"],
+            )
+            return self.store.get_run(run["id"]) or run
         if self._remote_stop_pending(run):
             return self._confirm_pending_stop(run)
 
@@ -386,9 +494,11 @@ class AutomationOrchestrator:
             raise ValueError(f"automation run not found: {run_id}")
         if run["status"] in TERMINAL_STATUSES:
             return run
-        if not self.store.claim_run(run_id, issue_fence):
+        claimed = self.store.claim_run(run_id, issue_fence)
+        if claimed is None:
             raise RuntimeError("automation run is being advanced; retry cancellation")
-        claimed = self.store.get_run(run_id) or run
+        # The claim transaction returned this attempt's own credentials; a
+        # second read could already show a successor's lease.
         fence_token = claimed.get("lease_owner") or ""
         try:
             run = claimed
@@ -396,6 +506,14 @@ class AutomationOrchestrator:
                 return run
             cancel_payload: dict[str, Any] = {}
             if cleanup:
+                if not self._authority_confirmed(run):
+                    # The registry no longer confirms this fence, or the
+                    # domain row handed the lease elsewhere between the claim
+                    # commit and the remote stop. Acting anyway would cancel
+                    # another attempt's work.
+                    raise RuntimeError(
+                        "automation run cancellation lost its execution authority; retry",
+                    )
                 result = self.executor.cancel(run)
                 if not result.get("success"):
                     self.store.append_event(
@@ -417,6 +535,10 @@ class AutomationOrchestrator:
             else:
                 release = getattr(self.executor, "release_resources", None)
                 if callable(release):
+                    if not self._authority_confirmed(run):
+                        raise RuntimeError(
+                            "automation run release lost its execution authority; retry",
+                        )
                     try:
                         release(run)
                     except Exception:

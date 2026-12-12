@@ -3,6 +3,7 @@ from typing import Any
 
 from features.build.executor import BuildExecutionError
 from features.build.models import JOB_CANCELLED, JOB_FAILED, JOB_QUEUED, JOB_RUNNING
+from features.build.provenance import BuildEvidenceError
 from features.build.repository import BuildStore
 from features.build.service import BuildArtifactConflictError, BuildService
 
@@ -38,6 +39,7 @@ __all__ = [
     "JOB_QUEUED",
     "JOB_RUNNING",
     "BuildArtifactConflictError",
+    "BuildEvidenceError",
     "BuildExecutionError",
     "BuildStore",
     "get_build_service",

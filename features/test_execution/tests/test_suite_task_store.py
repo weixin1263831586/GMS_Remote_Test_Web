@@ -159,31 +159,31 @@ class SuiteTaskStoreTests(unittest.TestCase):
         task = {**self.task(), "actor_id": "agent-1"}
         with patch.object(task_mirror, "_registry", None):
             self.store.create(task)
-            self.store.update("task-1", expected_generation=1, status="downloading")
-            self.store.update("task-1", expected_generation=1, status="completed")
+            self.assertIsNone(self.store.update("task-1", expected_generation=1, status="completed"))
         registry = TaskRegistry(Path(self.temp.name) / "registry.sqlite3")
         with patch.object(task_mirror, "_registry", registry):
-            self.assertEqual(task_mirror.flush_task_outbox(self.path), 3)
+            self.assertEqual(task_mirror.flush_task_outbox(self.path), 1)
             record, = registry.list_tasks(owner_id="owner-1", kind="suite_transfer")
             self.assertEqual(record.actor_id, "agent-1")
-            self.assertEqual(record.status, "completed")
+            self.assertEqual(record.status, "queued")
+            completed = self.store.update("task-1", expected_generation=1, status="completed")
+            self.assertEqual(completed["status"], "completed")
             self.assertEqual(task_mirror.flush_task_outbox(self.path), 0)
 
     def test_progress_receipts_survive_restart_without_a_state_change(self) -> None:
         from unittest.mock import patch
 
         from foundation import task_mirror
-        from foundation.task_registry import TaskRegistry
 
-        with patch.object(task_mirror, "_registry", None):
-            self.store.create({**self.task(), "actor_id": "actor-1", "progress": 0})
+        self.store.create({**self.task(), "actor_id": "actor-1", "progress": 0})
+        registry = task_mirror.bound_task_registry()
+        with patch("features.test_execution.suite_tasks.flush_task_outbox"):
             self.store.update("task-1", expected_generation=1, status="downloading", progress=10.1)
             self.store.update("task-1", expected_generation=1, progress=42.4)
             self.store.update("task-1", expected_generation=1, progress=42.3, speed_bps=100)
         restarted = SuiteTaskStore(self.path)
-        registry = TaskRegistry(Path(self.temp.name) / "registry.sqlite3")
         with patch.object(task_mirror, "_registry", registry):
-            self.assertEqual(task_mirror.flush_task_outbox(restarted.db_path), 3)
+            self.assertEqual(task_mirror.flush_task_outbox(restarted.db_path), 2)
             record, = registry.list_tasks(owner_id="owner-1", kind="suite_transfer")
             self.assertEqual((record.actor_id, record.status, record.progress),
                              ("actor-1", "downloading", 42))

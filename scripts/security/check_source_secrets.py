@@ -78,7 +78,35 @@ def _is_literal_secret(value: Any) -> bool:
     return True
 
 
-def find_literal_secret_paths(value: Any, prefix: str = '') -> list[str]:
+def _tool_parameter_declarations(payload: Any) -> frozenset[int]:
+    """Identify string parameter declarations with no default, example or value."""
+    if not isinstance(payload, list):
+        return frozenset()
+    declarations = set()
+    for tool in payload:
+        if not isinstance(tool, dict) or not all(
+            isinstance(tool.get(key), str) for key in ('name', 'handler', 'description')
+        ):
+            continue
+        schema = tool.get('inputSchema')
+        if not isinstance(schema, dict) or schema.get('type') != 'object':
+            continue
+        properties = schema.get('properties')
+        if not isinstance(properties, dict):
+            continue
+        for descriptor in properties.values():
+            if (
+                isinstance(descriptor, dict) and descriptor.get('type') == 'string'
+                and descriptor.keys() <= {'type', 'description'}
+                and isinstance(descriptor.get('description', ''), str)
+            ):
+                declarations.add(id(descriptor))
+    return frozenset(declarations)
+
+
+def find_literal_secret_paths(
+    value: Any, prefix: str = '', *, declarations: frozenset[int] = frozenset(),
+) -> list[str]:
     findings: list[str] = []
     if isinstance(value, dict):
         for raw_key, item in value.items():
@@ -88,13 +116,13 @@ def find_literal_secret_paths(value: Any, prefix: str = '') -> list[str]:
             if (
                 normalized in SENSITIVE_KEYS
                 or normalized.endswith(SENSITIVE_SUFFIXES)
-            ) and _is_literal_secret(item):
+            ) and id(item) not in declarations and _is_literal_secret(item):
                 findings.append(path)
-            findings.extend(find_literal_secret_paths(item, path))
+            findings.extend(find_literal_secret_paths(item, path, declarations=declarations))
     elif isinstance(value, list):
         for index, item in enumerate(value):
             findings.extend(
-                find_literal_secret_paths(item, f'{prefix}[{index}]')
+                find_literal_secret_paths(item, f'{prefix}[{index}]', declarations=declarations)
             )
     return findings
 
@@ -104,7 +132,8 @@ def check_json_file(path: Path) -> list[str]:
         payload = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return [f'{path}: unable to parse JSON ({exc})']
-    return [f'{path}:{item}' for item in find_literal_secret_paths(payload)]
+    declarations = _tool_parameter_declarations(payload)
+    return [f'{path}:{item}' for item in find_literal_secret_paths(payload, declarations=declarations)]
 
 
 def _tracked_files(root: Path) -> list[Path]:

@@ -219,6 +219,29 @@ prepare_pdf_runtime() {
     fi
 }
 
+# The control unit may only write the paths its helper needs. The helper runs
+# ufw and iptables inside the sandbox, so their native lock files must be
+# granted; a missing one makes every allowlist change fail with a read-only
+# file system error.
+proxy_control_unit_grants_firewall_locks() {
+    local unit="$1" paths entry granted=" "
+    local -a required=(/etc/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock)
+    paths="$(sed -n 's/^ReadWritePaths=//p' "$unit" 2>/dev/null)"
+    [[ -n "$paths" ]] || return 1
+    for entry in $paths; do
+        granted+="${entry#-} "
+    done
+    if command -v ufw >/dev/null; then
+        required+=(/etc/ufw /run/ufw.lock)
+    fi
+    if command -v iptables >/dev/null; then
+        required+=(/run/xtables.lock)
+    fi
+    for entry in "${required[@]}"; do
+        [[ "$granted" == *" $entry "* ]] || return 1
+    done
+}
+
 ensure_vpn_proxy_control() {
     [[ -f "$VPN_PROXY_CONFIG" && -f "$SYSTEMD_UNIT_FILE" ]] || return 0
 
@@ -234,8 +257,7 @@ ensure_vpn_proxy_control() {
         && systemctl is-active --quiet "${control}.socket" \
         && grep -Fxq "MaxConnections=16" "/etc/systemd/system/${control}.socket" \
         && [[ "$(systemctl show "${control}.socket" --property=MaxConnections --value)" == 16 ]] \
-        && grep -Fxq "ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock -/run/xtables.lock" \
-            "/etc/systemd/system/${control}@.service" \
+        && proxy_control_unit_grants_firewall_locks "/etc/systemd/system/${control}@.service" \
         && [[ -f /run/lock/rk-vpn-proxy-deploy.lock && ! -L /run/lock/rk-vpn-proxy-deploy.lock ]] \
         && grep -Fxq "RuntimeMaxSec=infinity" "/etc/systemd/system/${control}@.service"; then
         return 0

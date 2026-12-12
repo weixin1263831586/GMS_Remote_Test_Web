@@ -19,6 +19,7 @@ from features.auth import (
     require_permission,
     require_permission_when_auth_required,
 )
+from features.build.provenance import BuildEvidenceError, device_version_from_snapshot
 from features.build.repository import BuildStore
 from features.build.service import (
     BUILD_LOG_PAGE_MAX_BYTES,
@@ -306,6 +307,71 @@ async def tail_build_log(
     except BuildExecutionError as exc:
         return _build_error_response(exc, action="读取构建日志")
     return {"success": True, "data": {"text": text}}
+
+
+@router.get("/jobs/{job_id}/evidence")
+async def get_build_evidence(
+    job_id: str,
+    request: Request,
+    _user: CurrentUser | None = Depends(
+        require_permission_when_auth_required("build.read")
+    ),
+):
+    """编译事件、产物摘要与工作区 manifest 固定版本（只读证据）。"""
+    try:
+        _owned_build_job(job_id, request)
+        evidence = await run_in_threadpool(build_service.build_evidence, job_id)
+    except BuildNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except BuildExecutionError as exc:
+        return _build_error_response(exc, action="读取构建证据")
+    return {"success": True, "data": evidence}
+
+
+@router.post("/jobs/{job_id}/evidence/seal")
+async def seal_build_evidence(
+    job_id: str,
+    request: Request,
+    _user: CurrentUser = Depends(require_permission("build.execute")),
+):
+    """封存已完成任务的产物摘要与最终日志摘要（幂等重试入口）。"""
+    try:
+        _owned_build_job(job_id, request)
+        evidence = await run_in_threadpool(build_service.seal_job_evidence, job_id)
+    except BuildNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except BuildLogPageConflictError as exc:
+        return ApiError.conflict(str(exc)).to_response()
+    except BuildExecutionError as exc:
+        return _build_error_response(exc, action="封存构建证据")
+    return {"success": True, "data": evidence}
+
+
+@router.post("/jobs/{job_id}/device-binding")
+async def bind_build_device_version(
+    job_id: str,
+    req: dict[str, Any],
+    request: Request,
+    _user: CurrentUser | None = Depends(
+        require_permission_when_auth_required("build.read")
+    ),
+):
+    """比较调用方提交的指纹与封存的构建指纹，返回比较结果。"""
+    try:
+        _owned_build_job(job_id, request)
+        device_version = device_version_from_snapshot(req.get("device_version") or {})
+        result = await run_in_threadpool(
+            build_service.bind_device_version, job_id, device_version
+        )
+    except BuildNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except BuildEvidenceError as exc:
+        if exc.conflict:
+            return ApiError.conflict(str(exc)).to_response()
+        return ApiError.from_status(str(exc), 422).to_response()
+    except (BuildExecutionError, ValueError) as exc:
+        return _build_error_response(exc, action="校验构建与设备版本绑定")
+    return {"success": True, "data": result}
 
 
 @router.post("/jobs/{job_id}/cancel")

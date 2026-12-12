@@ -1,0 +1,204 @@
+"""Pinned workspace manifests for SDK source evidence.
+
+The source providers answer *what code says* (`rev-parse`/`grep`/`show` on one
+commit). They cannot answer *what a build workspace is*, because a checked-out
+AOSP tree is not one Git repository: either the checkout is a ``repo``
+workspace (its ``.repo/manifests`` repository pins every child project) or a
+single repository.
+
+Both shapes are pinned to immutable Git objects here, with no filesystem
+tracing of the checkout itself:
+
+- ``repo`` workspace: the ``.repo/manifests`` commit plus the blob SHA of
+  ``default.xml`` inside it. That pair identifies the manifest that says which
+  projects and revisions the workspace was synced from, without copying the
+  manifest text or exposing the workspace path;
+- single repository: the commit plus its tree object.
+
+Every resolution is fail-closed: an unresolvable revision, a caller-supplied
+revision that resolves to a different commit than the one claimed, a missing
+manifest blob or a workspace that is neither shape raises
+:class:`~features.sdk.source_provider_contract.SourceProviderError` instead of
+returning a partial payload. Nothing here reads tracked file content out of the
+work tree, so a dirty checkout cannot change what is reported.
+
+Transport is injected (``git`` runner plus a directory probe) so the identical
+contract serves a Controller-local workspace and a remote build server reached
+over the audited SSH layer.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from .source_provider_contract import SourceProviderError
+
+
+# `repo` keeps its manifest repository here, relative to the workspace root.
+MANIFEST_DIR = ".repo/manifests"
+MANIFEST_FILE = "default.xml"
+WORKSPACE_MODE_REPO = "repo"
+WORKSPACE_MODE_SINGLE_REPO = "single_repo"
+_EVIDENCE_KIND = "workspace_manifest"
+
+_OBJECT_RE = re.compile(r"^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$")
+_REVISION_RE = re.compile(r"^[A-Za-z0-9_.\/@{}~^-]+$")
+
+# (repository path, git arguments) -> stdout
+GitRunner = Callable[[str, tuple[str, ...]], str]
+DirProbe = Callable[[str], bool]
+
+
+@dataclass(frozen=True)
+class WorkspaceManifest:
+    """Immutable identity of one SDK workspace.
+
+    ``object`` is the pinned Git object that makes the workspace reproducible:
+    the manifest repository commit for a ``repo`` workspace, the tree of the
+    checked-out commit for a single repository. ``manifest_blob`` is empty for a
+    single repository, which has no separate manifest document.
+    """
+
+    workspace_mode: str
+    revision: str
+    object: str
+    manifest_blob: str = ""
+    manifest_path: str = ""
+
+    def to_payload(self, *, source_id: str = "") -> dict[str, Any]:
+        """Public, path-free evidence payload."""
+        return {
+            "evidence_kind": _EVIDENCE_KIND,
+            "source_id": source_id,
+            "workspace_mode": self.workspace_mode,
+            "revision": self.revision,
+            "manifest_commit": self.object,
+            "manifest_path": self.manifest_path,
+            "manifest_blob": self.manifest_blob,
+            "reproducible": True,
+            "coverage_complete": True,
+        }
+
+
+def manifest_identity(payload: dict[str, Any]) -> dict[str, Any]:
+    """The fields that make two manifest snapshots the same workspace pin."""
+    return {
+        "source_id": str(payload.get("source_id") or ""),
+        "workspace_mode": str(payload.get("workspace_mode") or ""),
+        "manifest_commit": str(payload.get("manifest_commit") or ""),
+        "manifest_blob": str(payload.get("manifest_blob") or ""),
+        "revision": str(payload.get("revision") or ""),
+    }
+
+
+def manifest_token_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Self-describing signed payload for a workspace pin.
+
+    The token repeats ``evidence_kind`` so a verifier can refuse an unrelated
+    signed id before it compares any identity field.
+    """
+    return {"evidence_kind": _EVIDENCE_KIND, **manifest_identity(payload)}
+
+
+def is_workspace_manifest(payload: dict[str, Any]) -> bool:
+    return str(payload.get("evidence_kind") or "") == _EVIDENCE_KIND
+
+
+def requested_revision(revision: str, default_revision: str) -> str:
+    """Return the revision label to resolve, rejecting anything non-reproducible.
+
+    A label is only *resolved* here; the returned manifest commit is what makes
+    the result reproducible. Labels that a shell or Git would interpret
+    (leading dash, revision range, whitespace) are refused before any transport
+    call.
+    """
+    label = str(revision or "").strip() or str(default_revision or "").strip() or "HEAD"
+    if not _REVISION_RE.fullmatch(label) or label.startswith("-") or ".." in label:
+        raise SourceProviderError("revision 非法", status_code=422)
+    return label
+
+
+def _pin_object(git: GitRunner, repo: str, expression: str, *, label: str) -> str:
+    """Resolve one Git expression to an immutable object id."""
+    try:
+        stdout = git(repo, ("rev-parse", "--verify", expression))
+    except SourceProviderError as exc:
+        if exc.status_code in (404, 422):
+            raise SourceProviderError(
+                f"{label} 无法解析为不可变 Git 对象（{exc}）", status_code=422
+            ) from exc
+        raise
+    value = str(stdout or "").strip()
+    if not _OBJECT_RE.fullmatch(value):
+        raise SourceProviderError(f"{label} 未返回不可变 Git 对象", status_code=422)
+    return value.lower()
+
+
+def read_workspace_manifest(
+    *,
+    workspace: str,
+    git: GitRunner,
+    is_dir: DirProbe,
+    revision: str = "",
+    default_revision: str = "",
+) -> WorkspaceManifest:
+    """Pin one workspace to immutable Git objects, or fail closed.
+
+    ``workspace`` is admin-configured (provider ``repo_root`` or a build job's
+    recorded workspace), never a client-supplied path.
+    """
+    root = str(workspace or "").strip().rstrip("/")
+    if not root.startswith("/"):
+        raise SourceProviderError("SDK 工作区路径无效", status_code=422)
+    label = requested_revision(revision, default_revision)
+    manifests_dir = f"{root}/{MANIFEST_DIR}"
+    if is_dir(manifests_dir):
+        commit = _pin_object(
+            git, manifests_dir, f"{label}^{{commit}}", label="manifest 仓库 revision"
+        )
+        blob = _pin_object(
+            git, manifests_dir, f"{commit}:{MANIFEST_FILE}", label="manifest 文件"
+        )
+        return WorkspaceManifest(
+            workspace_mode=WORKSPACE_MODE_REPO,
+            revision=label,
+            object=commit,
+            manifest_blob=blob,
+            manifest_path=MANIFEST_FILE,
+        )
+    commit = _pin_object(git, root, f"{label}^{{commit}}", label="SDK 工作区 revision")
+    tree = _pin_object(git, root, f"{commit}^{{tree}}", label="SDK 工作区 tree")
+    return WorkspaceManifest(
+        workspace_mode=WORKSPACE_MODE_SINGLE_REPO,
+        revision=label,
+        object=commit,
+        manifest_blob=tree,
+    )
+
+
+def manifest_conflict(expected: dict[str, Any], current: dict[str, Any]) -> str:
+    """Describe how two workspace pins disagree; empty when they agree.
+
+    The revision *label* alone is not a conflict: a floating label is expected
+    to move, and the conflict is that the immutable objects it resolved to
+    differ.
+    """
+    before = manifest_identity(expected)
+    after = manifest_identity(current)
+    if before["source_id"] != after["source_id"]:
+        return "工作区 manifest 属于另一个 SDK 源"
+    if before["workspace_mode"] != after["workspace_mode"]:
+        return (
+            "SDK 工作区形态已变化"
+            f"（{before['workspace_mode'] or 'unknown'} → {after['workspace_mode'] or 'unknown'}）"
+        )
+    for field, message in (
+        ("manifest_commit", "manifest 仓库 commit 已变化"),
+        ("manifest_blob", "manifest 文件/工作区 tree 已变化"),
+    ):
+        if before[field] != after[field]:
+            return f"{message}（{before[field] or 'empty'} → {after[field] or 'empty'}）"
+    return ""

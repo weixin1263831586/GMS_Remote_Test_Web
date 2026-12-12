@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from features.users import device_groups
 from foundation.error_model import ApiError
+from tests.support.cluster_doubles import service_double
 
 
 class DeviceGroupPersistenceTests(unittest.TestCase):
@@ -159,7 +160,7 @@ class DeviceGroupPersistenceTests(unittest.TestCase):
                 },
             ]
         )
-        service = SimpleNamespace(
+        service = service_double(
             effective_enabled=True,
             config=SimpleNamespace(local_worker_id='ats-worker-controller'),
             repository=repository,

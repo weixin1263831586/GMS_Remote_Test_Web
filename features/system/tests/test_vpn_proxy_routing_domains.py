@@ -76,5 +76,33 @@ def test_signed_receipt_summary_never_claims_actual_application():
         status = mod._routing_status(cfg, {"routing-get", "routing-set"})
         assert status["receipt_summary"] == {"registered": 3, "observed_current": 2}
         assert status["client_applied"] is None
+        # The evidence type and its scope travel with the counts so no caller
+        # can present listener observation as network-policy verification.
+        assert status["receipt_evidence"] == "owned-child-listener-observed"
+        assert status["receipt_scope"] == "controlled-listener-observation"
         reply["receipt_summary"]["observed_current"] = 4
-        assert mod._routing_status(cfg, {"routing-get", "routing-set"})["receipt_summary"] is None
+        rejected = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert rejected["receipt_summary"] is None
+        assert rejected["receipt_evidence"] is None
+        assert rejected["receipt_scope"] is None
+        # An unknown evidence type is never trusted.
+        reply["receipt_summary"].update(observed_current=2, evidence="policy-applied")
+        assert mod._routing_status(
+            cfg, {"routing-get", "routing-set"})["receipt_summary"] is None
+
+
+def test_install_commands_never_reintroduce_remote_script_execution():
+    """The generated command must stay a signed-policy client invocation."""
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    routing = {"available": True, "revision": "a" * 64, "policy_version": "7",
+               "signed_policy_url": "http://proxy.internal:8089/policy.json"}
+    commands = mod._install_scripts(cfg, routing)
+    assert set(commands) == {"linux", "windows"}
+    for command in commands.values():
+        # Only the policy document is fetched, by the signed client runtime.
+        assert "/policy.json" in command
+        for retired in ("install.sh", "install.ps1", "/mihomo.json", "| sh", "| bash",
+                        "Invoke-Expression", "iex "):
+            assert retired not in command
+        assert command.count("curl") == 0 and command.count("wget") == 0

@@ -43,6 +43,11 @@ SERVICES = {
 }
 _CONTROL_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
+# Receipt evidence published by vpn-proxy's receipt store.  It proves that the
+# owned client child process reported a matching listener for the current
+# release; it never proves per-domain routing or kernel policy state.
+RECEIPT_EVIDENCE = "owned-child-listener-observed"
+RECEIPT_SCOPE = "controlled-listener-observation"
 
 
 class ProxyControlRequest(BaseModel):
@@ -182,7 +187,11 @@ def _signed_policy_endpoint(config: dict) -> str:
 
 
 def _install_scripts(config: dict, routing: dict | None = None) -> dict:
-    """Only generate commands for a signed managed deployment; never execute downloaded scripts."""
+    """Only generate commands for a signed managed deployment; never execute downloaded scripts.
+
+    The command runs a locally obtained client runtime against the signed policy
+    endpoint, so no remote script download or execution can reappear here.
+    """
     endpoint = _signed_policy_endpoint(config)
     if (not endpoint or not routing or routing.get("available") is not True
             or routing.get("signed_policy_url") != endpoint
@@ -432,7 +441,7 @@ def _routing_status(config: dict, actions) -> dict:
                     policy_version = version
                     observed = published.get("receipt_summary")
                     if (isinstance(observed, dict)
-                            and observed.get("evidence") == "owned-child-listener-observed"
+                            and observed.get("evidence") == RECEIPT_EVIDENCE
                             and type(observed.get("registered")) is int
                             and type(observed.get("observed_current")) is int
                             and 0 <= observed["observed_current"] <= observed["registered"] <= 256):
@@ -452,6 +461,10 @@ def _routing_status(config: dict, actions) -> dict:
     return {"available": bool(ready), "configured": configured,
             "revision": revision, "policy_version": policy_version, "history": history,
             "receipt_summary": receipt_summary,
+            # Say what the receipt actually proves so no caller can present it
+            # as network-policy verification.
+            "receipt_evidence": RECEIPT_EVIDENCE if receipt_summary else None,
+            "receipt_scope": RECEIPT_SCOPE if receipt_summary else None,
             "domain_edit_available": bool(ready and revision and {"routing-domain-add", "routing-domain-remove"}.issubset(actions)),
             "signed_policy_url": endpoint if policy_version else "",
             "mode": mode, "policy": policy if configured else None,

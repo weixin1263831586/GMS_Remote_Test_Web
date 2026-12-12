@@ -352,6 +352,18 @@ def prepare_suite_export(config: WorkerConfig, payload: dict[str, Any]) -> tuple
     directory = bool(payload.get("directory"))
     if directory != target.is_dir():
         raise ValueError("suite export type does not match target")
+    if payload.get("report_member"):
+        member = Path(str(payload.get("path") or ""))
+        parts = member.parts
+        if (directory or member.is_absolute() or len(parts) < 3
+                or parts[0] not in {"results", "logs"}
+                or not _REPORT_DIRECTORY_RE.fullmatch(parts[1])
+                or ".." in parts):
+            raise ValueError("invalid report member selection")
+        report_root = suite_root.joinpath(*parts[:2])
+        if (report_root.resolve() != report_root
+                or not target.is_relative_to(report_root) or not target.is_file()):
+            raise ValueError("invalid report member path")
     if not directory:
         return target, False
     export_root = config.data_root / "exports"

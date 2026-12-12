@@ -29,7 +29,13 @@ from foundation.artifact_commit import (
     reconcile_published_file,
 )
 from foundation.database import open_write_sqlite, sqlite_transaction
-from foundation.processes import settle_reader_future, start_async_process, terminate_process_tree
+from foundation.processes import (
+    process_identity_matches,
+    process_start_token,
+    settle_reader_future,
+    start_async_process,
+    terminate_process_tree,
+)
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -133,6 +139,13 @@ class SuiteTaskStore:
                 connection.execute(
                     "ALTER TABLE suite_tasks ADD COLUMN fence_token TEXT NOT NULL DEFAULT ''"
                 )
+            if "recovery_executor_id" not in columns:
+                # Process-scoped recovery lease: names the process that won the
+                # right to advance this row's generation, so a duplicate
+                # recovery start cannot run side effects twice.
+                connection.execute(
+                    "ALTER TABLE suite_tasks ADD COLUMN recovery_executor_id TEXT NOT NULL DEFAULT ''"
+                )
             ensure_task_outbox(connection)
         os.chmod(self.db_path, 0o600)
 
@@ -199,93 +212,124 @@ class SuiteTaskStore:
         return 1
 
     def holds(self, task_id: str, generation: int) -> bool:
-        """True only while this generation still owns a non-terminal transfer."""
+        """True only while this generation still owns a non-terminal transfer.
+
+        Authorization is always verified against the registry: a row whose
+        recorded fence is gone has lost its attempt, and an unbound registry
+        cannot confirm any authority, so both fail closed. A transfer that was
+        never reclaimed holds its creation generation only while the shared
+        projection still names that same generation with no newer credential.
+        """
         with sqlite_transaction(self._connect()) as connection:
             row = connection.execute(
                 "SELECT status, execution_generation, fence_token, payload_json FROM suite_tasks WHERE task_id=?",
                 (task_id,),
             ).fetchone()
-        if row is None or row["status"] in SUITE_TRANSFER.terminal:
+        return self._row_holds(task_id, generation, row)
+
+    @staticmethod
+    def _row_holds(task_id: str, generation: int, row: sqlite3.Row | None) -> bool:
+        """Check this row against the registry while retaining the caller's transaction."""
+        if row is None:
+            return False
+        task = json.loads(str(row["payload_json"]))
+        if str(task.get("status") or "queued") in SUITE_TRANSFER.terminal:
             return False
         if int(row["execution_generation"]) != int(generation):
             return False
-        return self._fence_current(task_id, generation, str(row["fence_token"] or ""),
-                                   json.loads(str(row["payload_json"])))
-
-    @staticmethod
-    def _fence_current(task_id: str, generation: int, token: str, task: dict[str, Any]) -> bool:
-        """Check the recorded fence against the registry that issued it.
-
-        A transfer that was never reclaimed keeps its creation generation and
-        no token: the row's monotonic generation is then the witness, which is
-        what makes a fresh transfer runnable before any recovery happened.
-        Once recovery has issued a fence, only that exact token authorizes the
-        attempt.
-        """
-        if not token:
-            return True
         registry = bound_task_registry()
         if registry is None:
-            return True
-        owner_id = str(task.get('owner_id') or '').strip()
+            return False
+        token = str(row["fence_token"] or "")
+        owner_id = str(task.get("owner_id") or "").strip()
         if not owner_id:
             return False
         try:
-            return registry.domain_fence_matches(
+            projection = registry.domain_projection_state(
                 idempotency_key(SUITE_TRANSFER.kind, task_id, owner_id=owner_id),
                 owner_id=owner_id,
-                generation=int(generation),
-                token=token,
             )
         except (TaskRegistryError, OSError, sqlite3.Error):
             return False
+        if projection is None:
+            # No readable projection: the registry cannot confirm this row's
+            # authority, whatever generation it claims.
+            return False
+        return (
+            projection["status"] in SUITE_TRANSFER.resumable
+            and int(projection["generation"]) == int(generation)
+            and (bool(token) or int(generation) == 1)
+            and projection["fence_token"] == token
+        )
 
     def reclaim(self, task_id: str) -> dict[str, Any] | None:
-        """Issue the next generation from the shared registry.
+        """Issue the next generation from the shared registry for one winner.
 
         The registry mints each attempt's fence; this store only records the
         copy. A terminal transfer is not reopened.
+
+        Recovery authority is a process-scoped lease on the row plus the
+        generation compare-and-swap. The winner holds the write lock while
+        issuing a fence and records its identity until the row reaches
+        a terminal state, so a duplicate recovery start cannot win again while
+        the first one is still publishing. A dead process's lease is taken
+        over by the next pass — the pid/start-time pair proves the winner is
+        gone, and a reused pid never matches.
         """
+        registry = bound_task_registry()
+        if registry is None:
+            raise RuntimeError('suite transfer execution requires the shared task registry')
+        executor = f"{os.getpid()}:{process_start_token(os.getpid())}"
         now = time.time()
         with sqlite_transaction(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             current = connection.execute(
-                "SELECT payload_json, execution_generation, fence_token FROM suite_tasks WHERE task_id=?",
+                "SELECT payload_json, execution_generation, fence_token, recovery_executor_id "
+                "FROM suite_tasks WHERE task_id=?",
                 (task_id,),
             ).fetchone()
             if current is None:
                 return None
-            task = json.loads(str(current["payload_json"]))
-            task["execution_generation"] = int(current["execution_generation"])
-            if str(task.get("status") or "") in SUITE_TRANSFER.terminal:
+            generation = int(current["execution_generation"])
+            if str(json.loads(str(current["payload_json"])).get("status") or "") in SUITE_TRANSFER.terminal:
                 return None
-        registry = bound_task_registry()
-        if registry is None:
-            raise RuntimeError('suite transfer execution requires the shared task registry')
-        owner_id = str(task.get("owner_id") or "").strip()
-        actor_id = str(task.get("actor_id") or "").strip()
-        try:
-            issued = registry.issue_domain_fence(
-                idempotency_key(SUITE_TRANSFER.kind, task_id, owner_id=owner_id),
-                owner_id=owner_id,
-                actor_id=actor_id,
-                expected_generation=int(task["execution_generation"]) + 1,
-            )
-        except (TaskRegistryError, OSError, sqlite3.Error) as exc:
-            raise RuntimeError(f'suite transfer fence was not issued: {exc}') from exc
-        with sqlite_transaction(self._connect()) as connection:
-            connection.execute("BEGIN IMMEDIATE")
+            recorded = str(current["recovery_executor_id"] or "")
+            if recorded:
+                live_pid, _sep, recorded_start = recorded.partition(":")
+                if process_identity_matches(live_pid, recorded_start):
+                    # A live process holds the recovery lease: it is the only
+                    # recovery that may drive this row forward.
+                    return None
+            task = json.loads(str(current["payload_json"]))
+            owner_id = str(task.get("owner_id") or "").strip()
+            actor_id = str(task.get("actor_id") or "").strip()
+            try:
+                issued = registry.issue_domain_fence(
+                    idempotency_key(SUITE_TRANSFER.kind, task_id, owner_id=owner_id),
+                    owner_id=owner_id,
+                    actor_id=actor_id,
+                    expected_generation=generation + 1,
+                )
+            except (TaskRegistryError, OSError, sqlite3.Error) as exc:
+                raise RuntimeError(f'suite transfer fence was not issued: {exc}') from exc
             terminal = tuple(sorted(SUITE_TRANSFER.terminal))
             placeholders = ",".join("?" for _ in terminal)
+            # The lease stays on the row after the fence commits: this process
+            # now owns driving the transfer to a terminal state. Only the
+            # terminal transition itself clears it.
             cursor = connection.execute(
                 f"""UPDATE suite_tasks
-                    SET execution_generation=?, fence_token=?, updated_at=?
+                    SET execution_generation=?, fence_token=?, updated_at=?, recovery_executor_id=?
                     WHERE task_id=? AND status NOT IN ({placeholders})
-                      AND execution_generation=?""",
-                (issued.generation, issued.token, now, task_id,
-                 *terminal, int(task["execution_generation"])),
+                      AND execution_generation=? AND fence_token=?
+                      AND recovery_executor_id=?""",
+                (issued.generation, issued.token, now, executor, task_id,
+                 *terminal, generation, str(current["fence_token"] or ""), recorded),
             )
             if cursor.rowcount != 1:
+                # Another attempt already recorded its fence on this row: the
+                # issued-but-unrecorded generation stays adoptable by that
+                # winner, and this caller keeps nothing.
                 return None
             row = connection.execute(
                 "SELECT payload_json, execution_generation, fence_token FROM suite_tasks WHERE task_id=?",
@@ -316,12 +360,12 @@ class SuiteTaskStore:
             if task is None:
                 connection.rollback()
                 return None
-            if int(row["execution_generation"]) != int(expected_generation):
-                return task
             current = str(task.get("status") or "queued")
-            if current in SUITE_TRANSFER.terminal or (
-                "status" in updates and not validate_transition("suite_transfer", current, updates["status"])
-            ):
+            if int(row["execution_generation"]) != int(expected_generation) or current in SUITE_TRANSFER.terminal:
+                return task
+            if not self._row_holds(task_id, expected_generation, row):
+                return None
+            if "status" in updates and not validate_transition("suite_transfer", current, updates["status"]):
                 return task
             if any(key in updates and updates[key] != task.get(key)
                    for key in ("task_id", "owner_id", "actor_id", "kind", "execution_generation")):
@@ -330,9 +374,16 @@ class SuiteTaskStore:
             task.update(updates)
             task["execution_generation"] = int(expected_generation)
             task["updated_at"] = time.time()
+            # A terminal write ends the recovery attempt: the process-scoped
+            # lease is cleared with the same commit, never left behind.
+            lease_clear = (
+                ", recovery_executor_id=''"
+                if str(task.get("status") or "") in SUITE_TRANSFER.terminal
+                else ""
+            )
             cursor = connection.execute(
-                """UPDATE suite_tasks
-                   SET status=?, updated_at=?, payload_json=?
+                f"""UPDATE suite_tasks
+                   SET status=?, updated_at=?, payload_json=?{lease_clear}
                    WHERE task_id=? AND execution_generation=?""",
                 (
                     str(task.get("status") or "queued"),

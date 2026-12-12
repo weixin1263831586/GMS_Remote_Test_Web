@@ -24,6 +24,7 @@ from features.devices.deployment import api as deployment_api
 from features.devices.deployment import service as deployment_service
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, register_api_error_handler
+from tests.support.cluster_doubles import service_double
 
 
 IDENTITY = {"package": "com.example.app", "signers": ["a" * 64], "version_code": "1", "version_name": ""}
@@ -39,7 +40,7 @@ def environment(tmp_path, monkeypatch):
     repository.claims = real.claims
     repository.acquire_device_operation_claim = real.acquire_device_operation_claim
     repository.claim_fencing_tokens = real.claim_fencing_tokens
-    cluster = SimpleNamespace(
+    cluster = service_double(
         repository=repository,
         config=SimpleNamespace(local_worker_id="worker"),
         data_root=repository.db_path.parent,

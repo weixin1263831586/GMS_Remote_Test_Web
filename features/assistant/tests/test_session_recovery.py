@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from features.auth import CurrentUser
+from tests.support.cluster_doubles import service_double
 
 
 def _agent_request(resource_owner_id: str = "user-42"):
@@ -155,7 +156,7 @@ def test_recovered_session_without_plan_still_tracked_to_terminal(tmp_path):
         {"id": "job-8", "status": "running", "assigned_worker_id": "w1"},
         {"id": "job-8", "status": "completed", "assigned_worker_id": "w1"},
     ])
-    cluster = SimpleNamespace(repository=SimpleNamespace(
+    cluster = service_double(repository=SimpleNamespace(
         get_job=MagicMock(side_effect=lambda _id: next(jobs))
     ))
     report = {
