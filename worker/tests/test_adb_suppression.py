@@ -286,3 +286,34 @@ def test_last_end_cannot_remove_a_new_session_flag(suppression_env, monkeypatch)
         finally:
             session_b.end()
     assert not shared.suppressed()
+
+
+@pytest.mark.parametrize("failure", ["timeout", "exit", "missing"])
+def test_failed_daemon_stop_does_not_grant_suppression(suppression_env, monkeypatch, failure):
+    import subprocess
+
+    from foundation import adb_suppression as shared
+
+    errors = {
+        "timeout": subprocess.TimeoutExpired(["adb", "kill-server"], 15),
+        "exit": subprocess.CalledProcessError(1, ["adb", "kill-server"]),
+        "missing": FileNotFoundError("adb"),
+    }
+
+    def failed_stop():
+        raise errors[failure]
+
+    monkeypatch.setattr(adb_suppression, "_kill_adb_server", failed_stop)
+    with pytest.raises(type(errors[failure])):
+        adb_suppression.begin_suppression("A")
+    assert not shared.suppressed()
+    assert not adb_suppression.adb_daemon_suppressed()
+    assert shared.active_serials() == set()
+
+    monkeypatch.setattr(adb_suppression, "_kill_adb_server", lambda: None)
+    session = adb_suppression.begin_suppression("B")
+    try:
+        assert shared.active_serials() == {"B"}
+    finally:
+        session.end()
+    assert not shared.suppressed()
