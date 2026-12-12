@@ -175,12 +175,28 @@ def report_version_context(
     # verified build records whose IDs and fingerprints match persisted report
     # metadata and verified device snapshots for this execution attempt.
     manifest_fingerprint = str(manifest.get("build_fingerprint") or "").strip()
-    build_id_mismatch = any(
-        report_val and trust_val and str(report_val).strip() != str(trust_val).strip()
-        for report_val, trust_val in (
-            (observed.get("build_id"), manifest.get("build_id") or artifact.get("build_id")),
-            (observed.get("build_artifact_id"), artifact.get("artifact_id") or artifact.get("build_artifact_id")),
-            (observed.get("report_artifact_id"), artifact.get("report_artifact_id")),
+    # Require a real association to this report or its verified attempt.
+    # An internally consistent but unrelated build triad is not provenance.
+    identity_pairs = (
+        (observed.get("build_id"), (manifest.get("build_id"), artifact.get("build_id"))),
+        (observed.get("build_artifact_id"), (artifact.get("artifact_id"), artifact.get("build_artifact_id"))),
+        (observed.get("report_artifact_id"), (artifact.get("report_artifact_id"),)),
+    )
+    build_id_mismatch = False
+    identity_match = False
+    for report_val, trust_vals in identity_pairs:
+        values = {str(value).strip() for value in trust_vals if value and str(value).strip()}
+        if len(values) > 1 or (report_val and values and str(report_val).strip() not in values):
+            build_id_mismatch = True
+        if report_val and values == {str(report_val).strip()}:
+            identity_match = True
+    # A matching fingerprint is useful corroboration, not a unique artifact
+    # identity. Require a persisted build/artifact ID or a verified snapshot
+    # of the actual report attempt with the same fingerprint.
+    attempt_match = bool(
+        manifest_fingerprint and any(
+            item["device_version"].get("build_fingerprint") == manifest_fingerprint
+            for item in snapshots
         )
     )
     if (
@@ -189,6 +205,9 @@ def report_version_context(
         or (manifest_fingerprint and any(value != manifest_fingerprint for value in fingerprints))
     ):
         match = SourceVersionMatch.CONFLICT
+    if match is SourceVersionMatch.SOURCE_COMMIT and not (identity_match or attempt_match):
+        match = SourceVersionMatch.UNKNOWN
+        context["missing"].append("verified build identity bound to this report or device attempt")
     context["trusted_build"] = match.value
     if match is SourceVersionMatch.SOURCE_COMMIT:
         context["status"] = "confirmed"
