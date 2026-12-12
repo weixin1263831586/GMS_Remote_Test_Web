@@ -189,7 +189,7 @@
   <div class="modal-content modal-xl tech-dialog modal-pin">
     <svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-create-title">新建自动化任务</h2></div><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body ats-modal-body"><nav class="ui-segmented task-wizard-steps" aria-label="任务创建步骤"><button type="button" class="btn-xs active" aria-current="step" data-click="setTaskWizardStep" data-a0="1">1 任务类型</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="2">2 设备准备</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="3" disabled>3 测试配置</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="4" disabled>4 执行确认</button></nav><section class="task-wizard" data-wizard-step="1">
+    <div class="modal-body ats-modal-body"><nav class="ui-segmented task-wizard-steps" aria-label="任务创建步骤"><button type="button" class="btn-xs active" aria-current="step" data-click="setTaskWizardStep" data-a0="1">1 任务类型</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="2">2 构建与设备</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="3" disabled>3 测试配置</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="4" disabled>4 执行确认</button></nav><section class="task-wizard" data-wizard-step="1">
         <div class="create-layout">
             <div class="create-fields">
             <section class="panel profile-panel" data-task-step="1">
@@ -218,12 +218,13 @@
                     <details class="profile-dryrun">
                         <summary>Gerrit 匹配调试（可选）</summary>
                         <div class="compact-stack">
-                            <input id="dryrun-project" placeholder="project（如 rk3576_android16）">
-                            <input id="dryrun-branch" placeholder="branch（如 master）">
-                            <input id="dryrun-change-id" placeholder="Change-Id / change number">
-                            <input id="dryrun-patchset" placeholder="patchset（如 7）">
-                            <button type="button" data-click="dryRunProfile" data-busy-size="plain">试运行</button>
-                            <div id="dryrun-result" class="muted"></div>
+                            <div class="ui-form-grid ui-form-grid--wide">
+                                <label>项目<input id="dryrun-project" placeholder="如 rk3576_android16"></label>
+                                <label>分支<input id="dryrun-branch" placeholder="如 master"></label>
+                                <label>Change-Id<input id="dryrun-change-id" placeholder="Change-Id / change number"></label>
+                                <label>Patchset<input id="dryrun-patchset" placeholder="如 7"></label>
+                            </div>
+                            <div class="ui-toolbar-actions"><button type="button" data-click="dryRunProfile" data-busy-size="plain">匹配试运行</button><div id="dryrun-result" class="muted"></div></div>
                         </div>
                     </details>
                 </div>
@@ -281,13 +282,14 @@
                             </label>
                         </div>
                         <label class="build-command-field">编译命令
-                            <select id="build-command" title="./build.sh -UCKApu -J 8">
-                                <option value="./build.sh -UCKApu -J 8">./build.sh -UCKApu -J 8</option>
-                                <option value="./build.sh -UACKu -J 8">./build.sh -UACKu -J 8</option>
-                                <option value="./build.sh -UCKApu">./build.sh -UCKApu</option>
-                                <option value="./build.sh -UACKu">./build.sh -UACKu</option>
-                            </select>
-                            <span class="field-hint">命令在源码目录与 Lunch Target 确认后执行，选项由编译模板提供</span>
+                            <input id="build-command" type="text" list="ats-build-command-suggestions" value="./build.sh -UCKApu -J 8" autocomplete="off" spellcheck="false">
+                            <datalist id="ats-build-command-suggestions">
+                                <option value="./build.sh -UCKApu -J 8"></option>
+                                <option value="./build.sh -UACKu -J 8"></option>
+                                <option value="./build.sh -UCKApu"></option>
+                                <option value="./build.sh -UACKu"></option>
+                            </datalist>
+                            <span class="field-hint">可直接输入或选择常用命令；仍由构建模板校验，禁止越过命令安全规则</span>
                         </label>
                     </div>
                     </div>
@@ -329,21 +331,26 @@
                         </label>
                     </div>
                     <p class="field-hint">AOA 配置从当前账号的 AOA 工作台读取；服务器冻结并校验配置、固件兼容声明及 USB 物理身份。</p>
-                    <label>连接并验证 Wi-Fi（可选）
-                        <input id="automation-wifi-ssid" maxlength="32" data-input="invalidateRunPreflight" placeholder="填写系统已配置的 SSID；留空不增加网络阶段">
-                    </label>
-                    <p class="field-hint">使用系统已配置的网络凭据，不在任务或定时计划中存储密码；目前仅支持单设备，验证未通过不会启动测试。</p>
+                    <label for="automation-wifi-ssid">连接并验证 Wi-Fi（可选）</label>
+                    <div class="inline-field">
+                        <input id="automation-wifi-ssid" maxlength="32" data-input="invalidateRunPreflight" placeholder="留空跳过 Wi-Fi">
+                        <button type="button" data-click="useDefaultWorkflowWifi" data-busy-size="long">使用默认 Wi-Fi</button>
+                    </div>
+                    <p class="field-hint ats-help">复用测试界面保存的 SSID 和密码；仅保存 SSID，执行时由服务端读取凭据。仅支持单设备，验证失败不会启动测试。</p>
                 </div>
             </section>
             <section class="panel test-panel" data-task-step="3">
                 <div class="panel-header ui-panel-heading guided-header">
                     <span class="step-index">3</span>
                     <div class="guided-copy">
-                        <div>测试及失败 Retry</div>
-                        <div class="panel-description">选择测试套件、范围、历史结果及有限重试策略</div>
+                        <div>测试配置</div>
+                        <div class="panel-description">测试范围、失败 Retry 与高级参数</div>
                     </div>
                 </div>
                 <div class="panel-body compact-stack">
+                    <section class="ui-panel-frame ats-wizard-group" aria-label="测试范围">
+                    <div class="ui-panel-heading"><strong>测试范围</strong></div>
+                    <div class="compact-stack ats-wizard-group-body">
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>测试执行方式
                             <select id="automation-test-mode" data-change="invalidateRunPreflight">
@@ -379,11 +386,16 @@
                     <label>测试模块
                         <input id="automation-test-module" data-input="invalidateRunPreflight">
                     </label>
+                    </div></section>
+                    <section class="ui-panel-frame ats-wizard-group" aria-label="失败用例 Retry">
+                    <div class="ui-panel-heading"><strong>失败用例 Retry</strong></div>
+                    <div class="compact-stack ats-wizard-group-body">
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>失败用例自动重试上限<input id="automation-max-retries" type="number" min="0" max="5" value="0" data-input="invalidateRunPreflight"></label>
                         <label>重试间隔（秒）<input id="automation-retry-delay" type="number" min="10" max="3600" value="60" data-input="invalidateRunPreflight"></label>
                     </div>
                     <p class="field-hint ats-help">0 表示关闭。仅重试已归档的失败用例，沿用主机及套件；不重复构建或烧写。执行异常、未知结果及取消不重试。</p>
+                    </div></section>
                     <details class="advanced-test-options">
                         <summary>高级测试参数（可选）</summary>
                         <div class="plan-options" id="automation-preparations">
@@ -424,7 +436,7 @@
                     </div>
                 </div>
                 <div class="panel-body launch-body">
-                    <dl class="task-review" id="task-review" aria-live="polite"></dl>
+                    <div class="task-review" id="task-review" aria-live="polite"></div>
                     <div id="automation-preflight" class="preflight-result idle">
                         <strong>等待预检</strong>
                         <span>启动前会检查执行主机、命令 Agent、磁盘/内存、套件、设备通道和固件来源。</span>
