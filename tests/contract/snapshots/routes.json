@@ -3447,6 +3447,12 @@
     "methods": [
       "POST"
     ],
+    "path": "/api/tools/vpn-proxy/bandwidth-control"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
     "path": "/api/tools/vpn-proxy/client-control"
   },
   {
@@ -3454,6 +3460,12 @@
       "POST"
     ],
     "path": "/api/tools/vpn-proxy/control"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/tools/vpn-proxy/routing-control"
   },
   {
     "methods": [
