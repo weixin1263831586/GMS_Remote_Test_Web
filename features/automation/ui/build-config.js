@@ -88,6 +88,24 @@ async function loadAoaProfiles({signal} = {}) {
     });
 }
 
+async function useDefaultWorkflowWifi() {
+    const field = qs('automation-wifi-ssid');
+    const initialValue = field.value;
+    try {
+        // The shared client configuration is intentionally password-free.
+        // Preflight and the Worker action resolve the configured credential server-side.
+        const result = await window.GmsApi.requestJson('/api/config/client', {method: 'GET'});
+        const wifi = result.data?.wifi || {};
+        if (!wifi.ssid) throw new Error('测试界面尚未配置默认 Wi-Fi');
+        if (!qs('workflow-pane-create').classList.contains('show') || field.value !== initialValue) return;
+        field.value = wifi.ssid;
+        invalidateRunPreflight();
+        toast('已使用测试界面的默认 Wi-Fi，密码由服务端读取');
+    } catch (error) {
+        toast(error.message || '读取默认 Wi-Fi 失败');
+    }
+}
+
 function selectedProfile() {
     return atsProfiles.find(profile => profile.id === qs('automation-profile').value) || {};
 }
@@ -96,11 +114,15 @@ function setSelectValue(id, value) {
     const select = qs(id);
     if (!select || value === undefined || value === null || value === '') return;
     const text = String(value);
+    if (select instanceof HTMLInputElement) {
+        select.value = text;
+        if (id === 'build-command') syncBuildCommandTitle();
+        return;
+    }
     if (!Array.from(select.options).some(option => option.value === text)) {
         select.insertAdjacentHTML('beforeend', `<option value="${esc(text)}">${esc(text)}</option>`);
     }
     select.value = text;
-    if (id === 'build-command') select.title = text;
 }
 
 function renderSelectedProfileSummary(profile) {
@@ -220,7 +242,7 @@ async function readBuildConfig(signal) {
         updateStepIndicators();
     };
     qs('build-workspace').onchange = handleBuildWorkspaceChange;
-    qs('build-command').onchange = () => {
+    qs('build-command').oninput = () => {
         syncBuildCommandTitle();
         invalidateRunPreflight();
     };
@@ -278,13 +300,14 @@ function collectBuildPlan({forceBuild = false} = {}) {
     const templateId = qs('build-template').value;
     const workspace = qs('build-workspace').value;
     const lunchTarget = qs('build-lunch-target').value;
-    const buildCommand = qs('build-command').value;
+    const buildCommand = qs('build-command').value.trim();
     if (!serverId || !templateId || !workspace) {
         throw new Error('请先选择编译服务器、模板和源码目录');
     }
     if (!lunchTarget || lunchOptionsContext !== buildSelectionContext(serverId, workspace)) {
         throw new Error('请先读取当前源码目录的 Lunch Target');
     }
+    if (!buildCommand) throw new Error('请输入编译命令');
     return {
         provider: 'ssh',
         server_id: serverId,
@@ -292,7 +315,7 @@ function collectBuildPlan({forceBuild = false} = {}) {
         parameters: {
             workspace,
             lunch_target: lunchTarget,
-            build_command: buildCommand || './build.sh -UCKApu -J 8',
+            build_command: buildCommand,
         },
     };
 }
@@ -529,7 +552,8 @@ function updateStepIndicators() {
     if (step2) {
         const hasArtifact = Boolean(qs('automation-artifact')?.value.trim());
         const hasBuildParams = qs('build-server')?.value && qs('build-template')?.value
-            && qs('build-workspace')?.value && qs('build-lunch-target')?.value;
+            && qs('build-workspace')?.value && qs('build-lunch-target')?.value
+            && qs('build-command')?.value.trim();
         step2.classList.toggle('done', currentFlashMode() === 'skip' || hasArtifact || Boolean(hasBuildParams));
     }
     if (step3) step3.classList.toggle('done', Boolean(selectedWorkerId()));
