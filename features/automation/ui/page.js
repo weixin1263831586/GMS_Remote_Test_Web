@@ -102,6 +102,7 @@ function setTaskWizardStep(step) {
     }
     if (target !== 3) atsReads.cancel('retry-reports');
     atsWizardStep = target;
+    if (target === 3) syncRetryReportFields();
     qs('workflow-pane-create').querySelector('.task-wizard').dataset.wizardStep = String(target);
     qs('workflow-pane-create').querySelectorAll('.task-wizard-steps button').forEach((btn, i) => {
         btn.classList.toggle('active', i + 1 === target);
