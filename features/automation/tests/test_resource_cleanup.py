@@ -168,6 +168,24 @@ def test_pending_cleanup_is_not_hidden_by_recent_history(context):
     assert context.store.completed_cleanup_candidates() == ['run']
 
 
+def test_uncertain_flash_receipt_preserves_stage_and_device_claim(context):
+    seed_run(context.store, 'run', status='flashing', current_stage='flashing')
+    context.executor.flash = Mock(return_value={
+        'success': False, 'error': 'missing command receipt',
+        'stage_id': 'stage-1', 'reconcile_required': True,
+    })
+    result = context.orchestrator.advance_run('run')
+    assert result['status'] == 'flash_failed'
+    assert result['flash_stage_id'] == 'stage-1'
+    assert cleanup_state(result) == 'reconcile_required'
+    assert json.loads(result['result_json'])['failure_checkpoint']['reconcile_required'] is True
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'active'
+    assert context.repository.claims.active_claim('ats-worker-controller:ABC')
+    context.release.assert_not_called()
+    context.orchestrator.advance_run('run')
+    assert context.executor.flash.call_count == 1
+
+
 def test_confirmed_failure_cleanup_retries_without_replaying_operation(context):
     seed_run(context.store, 'run', status='flashing', current_stage='flashing')
     context.executor.flash = Mock(return_value={'success': False, 'error': 'confirmed failure'})
