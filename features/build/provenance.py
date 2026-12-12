@@ -7,14 +7,17 @@ import re
 from typing import Any
 
 from foundation.diagnosis_version import DEVICE_VERSION_KEYS as BUILD_PROP_VERSION_KEYS
-from foundation.diagnosis_version import device_version_from_getprop
+from foundation.diagnosis_version import (
+    DEVICE_VERSION_VALUE_MAX_LENGTH,
+    device_version_from_getprop,
+    device_version_from_properties,
+)
 
 
 # Artifact basenames that carry the build's own version metadata.
 FINGERPRINT_ARTIFACTS = frozenset({"build.prop", "build_fingerprint.txt"})
 
 MAX_BUILD_PROP_BYTES = 1024 * 1024
-_MAX_VALUE_LENGTH = 512
 _SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 
@@ -40,23 +43,15 @@ def parse_build_prop_version(text: str) -> dict[str, str]:
     guessed: a fingerprint that appears twice with different text cannot bind a
     device.
     """
-    result: dict[str, str] = {}
-    conflicts: set[str] = set()
+    pairs = []
     for line in str(text or "")[:MAX_BUILD_PROP_BYTES].splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
         key, sep, value = stripped.partition("=")
-        field = BUILD_PROP_VERSION_KEYS.get(key.strip())
-        if not sep or not field:
-            continue
-        value = value.strip()
-        if not value or len(value) > _MAX_VALUE_LENGTH:
-            continue
-        if field in result and result[field] != value:
-            conflicts.add(field)
-        result[field] = value
-    return {key: value for key, value in result.items() if key not in conflicts}
+        if sep:
+            pairs.append((key, value))
+    return device_version_from_properties(pairs)
 
 
 def version_from_snapshot_getprop(text: str) -> dict[str, str]:
@@ -82,7 +77,7 @@ def device_version_from_snapshot(snapshot: dict[str, Any]) -> dict[str, str]:
         if field not in _DEVICE_VERSION_FIELDS:
             continue
         text = str(value or "").strip()
-        if not text or len(text) > _MAX_VALUE_LENGTH:
+        if not text or len(text) > DEVICE_VERSION_VALUE_MAX_LENGTH:
             continue
         cleaned[field] = text
     if not cleaned:
