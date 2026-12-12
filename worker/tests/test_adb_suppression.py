@@ -201,3 +201,88 @@ def test_concurrent_sessions_track_each_serial(suppression_env):
         second.end()
 
     assert shared.active_serials() == set()
+
+
+def test_begin_waits_for_first_daemon_suppression(suppression_env, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from foundation import adb_suppression as shared
+
+    entered = Event()
+    release = Event()
+    second_started = Event()
+    second_returned = Event()
+
+    def kill():
+        entered.set()
+        assert release.wait(5)
+
+    def begin_second():
+        second_started.set()
+        session = adb_suppression.begin_suppression("B")
+        second_returned.set()
+        return session
+
+    monkeypatch.setattr(adb_suppression, "_kill_adb_server", kill)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(adb_suppression.begin_suppression, "A")
+        try:
+            assert entered.wait(5)
+            second = pool.submit(begin_second)
+            assert second_started.wait(5)
+            assert not second_returned.wait(0.1)
+        finally:
+            release.set()
+        session_a = first.result(timeout=5)
+        session_b = second.result(timeout=5)
+        try:
+            assert shared.active_serials() == {"A", "B"}
+        finally:
+            session_a.end()
+            session_b.end()
+    assert not shared.suppressed()
+
+
+def test_last_end_cannot_remove_a_new_session_flag(suppression_env, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from foundation import adb_suppression as shared
+
+    entered = Event()
+    release = Event()
+    next_started = Event()
+    next_returned = Event()
+    original_clear = shared.clear_suppressed
+
+    def delayed_clear():
+        entered.set()
+        assert release.wait(5)
+        original_clear()
+
+    def begin_next():
+        next_started.set()
+        session = adb_suppression.begin_suppression("B")
+        next_returned.set()
+        return session
+
+    session_a = adb_suppression.begin_suppression("A")
+    monkeypatch.setattr(shared, "clear_suppressed", delayed_clear)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ending = pool.submit(session_a.end)
+        try:
+            assert entered.wait(5)
+            beginning = pool.submit(begin_next)
+            assert next_started.wait(5)
+            assert not next_returned.wait(0.1)
+        finally:
+            release.set()
+        ending.result(timeout=5)
+        session_b = beginning.result(timeout=5)
+        try:
+            assert shared.active_serials() == {"B"}
+            assert shared.suppressed()
+        finally:
+            session_b.end()
+    assert not shared.suppressed()
