@@ -49,6 +49,8 @@ jobs:
               for pattern in (
                   r"Control (?:allow-add|allow-remove|enable|disable) failed: [A-Za-z]+ exit=(?:-?[0-9]+|-)",
                   r"Client control failed: [A-Za-z]+",
+                  r"Allowlist stage=(?:render|squid-parse|persist|ufw-sync|restart|rollback) failed: [A-Za-z]+ exit=(?:-?[0-9]+|-) errno=(?:[0-9]+|None|-)",
+                  r"VPN handler reported failure action=(?:allow-add|allow-remove|enable|disable) code=(?:helper_failed|operation_failed)",
                   r"VPN control missing or invalid reply action=(?:allow-add|allow-remove|enable|disable) bytes=[0-9]+",
                   r"VPN control failure action=(?:allow-add|allow-remove|enable|disable) phase=[a-z]+ type=[A-Za-z]+ errno=(?:[0-9]+|None)",
                   r"WARNING: allowlist rollback failed; proxy stopped",

@@ -222,10 +222,19 @@ def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
                 response = reply.readline(65537)
                 if action in ("start", "stop") and response == b"OK\n":
                     return None
-                if action not in ("start", "stop") and response.endswith(b"\n") and len(response) <= 65536:
+                if response.endswith(b"\n") and len(response) <= 65536:
                     result = json.loads(response)
                     if isinstance(result, dict):
-                        return result
+                        if result.get("ok") is False and result.get("action") == action:
+                            code = result.get("error_code")
+                            if code == "busy":
+                                raise ApiError.conflict("代理部署或控制操作正在执行，请刷新状态")
+                            if code in ("helper_failed", "operation_failed"):
+                                _LOG.warning("VPN handler reported failure action=%s code=%s", action, code)
+                                raise ApiError.dependency_unavailable(
+                                    "代理控制服务执行失败，请检查本机授权事务阶段日志；刷新状态确认结果")
+                        elif action not in ("start", "stop") and result.get("ok") is not False:
+                            return result
     except TimeoutError as error:
         _LOG.warning("VPN control timeout action=%s phase=%s", action, phase)
         raise ApiError.dependency_timeout(

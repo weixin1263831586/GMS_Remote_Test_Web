@@ -107,6 +107,22 @@ def test_deployed_control_socket_handles_stop_without_sudo(reply, expected_statu
     connection.sendall.assert_called_once_with(b"stop\n")
 
 
+@pytest.mark.parametrize("code, status", [("busy", 409), ("helper_failed", 503), ("operation_failed", 503)])
+def test_structured_handler_failure_is_not_success_or_retried(code, status):
+    factory = MagicMock()
+    connection = factory.return_value.__enter__.return_value
+    connection.makefile.return_value.__enter__.return_value.readline.return_value = (
+        json.dumps({"ok": False, "action": "stop", "error_code": code, "detail": "private host detail"}) + "\n"
+    ).encode()
+    with patch.object(mod, "_deployed_config", return_value={"advertise_host": "proxy.internal"}), patch.object(
+        mod.socket, "socket", factory
+    ):
+        response = mod.proxy_control(mod.ProxyControlRequest(action="stop"), _admin=MagicMock())
+    assert response.status_code == status
+    assert "private host detail" not in response.body.decode()
+    connection.sendall.assert_called_once_with(b"stop\n")
+
+
 def test_control_transport_reset_is_not_retried(caplog):
     factory = MagicMock()
     connection = factory.return_value.__enter__.return_value
