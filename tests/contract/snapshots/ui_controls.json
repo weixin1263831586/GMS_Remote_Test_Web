@@ -759,6 +759,7 @@
       "closeSidebarVisibilityModal",
       "closeSshdInstallGuide",
       "closeTailscaleInfoModal",
+      "closeTerminalWorkspacePane",
       "closeTestResultsModal",
       "closeToolModal",
       "closeUiControl",

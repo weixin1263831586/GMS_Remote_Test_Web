@@ -90,6 +90,23 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
             page.wait_for_function("terminalWorkspace.instances.get(0)?.socket !== firstSocket && terminalWorkspace.instances.get(0)?.shellReady === true")
             self.assertEqual(connects, ["a", "b", "a"])
             self.assertTrue(page.evaluate("terminalWorkspace.instances.get(0).socket.readyState === WebSocket.OPEN"))
+            page.evaluate("""() => {
+                window.recoveredSocket = terminalWorkspace.instances.get(0).socket;
+                closeTerminalWorkspacePane(0);
+                setTerminalWorkspaceLayout('horizontal');
+                setTerminalWorkspaceLayout('single');
+            }""")
+            page.wait_for_function("recoveredSocket.readyState === WebSocket.CLOSED")
+            self.assertTrue(page.evaluate("""() =>
+                !terminalWorkspace.instances.has(0) && !terminalWorkspace.mountingPanes.has(0)
+                && !terminalWorkspace.recoveries?.has(0)
+                && document.getElementById('terminal-workspace-status-0').textContent === '未打开'
+            """))
+            self.assertEqual(connects, ["a", "b", "a"])
+            page.evaluate("refreshTerminalWorkspacePane(0)")
+            page.wait_for_function("terminalWorkspace.instances.get(0)?.shellReady === true")
+            self.assertEqual(connects, ["a", "b", "a", "a"])
+            self.assertEqual(page.locator("#terminal-workspace-status-0").inner_text(), "终端已连接")
         finally:
             page.close()
 
@@ -217,6 +234,8 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
                                 '.host-terminal-pane-actions [data-click="refreshTerminalWorkspacePane"]').length,
                             focusButtons: grid.querySelectorAll(
                                 '.host-terminal-pane-actions [data-click="maximizeTerminalWorkspacePane"]').length,
+                            closeButtons: grid.querySelectorAll(
+                                '.host-terminal-pane-actions [data-click="closeTerminalWorkspacePane"]').length,
                             topPadding: getComputedStyle(grid).paddingTop,
                             leftPadding: getComputedStyle(grid).paddingLeft,
                             rightPadding: getComputedStyle(grid).paddingRight,
@@ -293,6 +312,7 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
             self.assertEqual(result["quad"]["selectors"], 4)
             self.assertEqual(result["quad"]["refreshButtons"], 4)
             self.assertEqual(result["quad"]["focusButtons"], 4)
+            self.assertEqual(result["quad"]["closeButtons"], 4)
             self.assertEqual(result["quad"]["topPadding"], "0px")
             self.assertEqual(result["quad"]["leftPadding"], "0px")
             self.assertEqual(result["quad"]["rightPadding"], "0px")
@@ -304,7 +324,7 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
             self.assertEqual(result["quad"]["helpRows"], 0)
             self.assertEqual(result["quad"]["lazyButtons"], 2)
             self.assertEqual(
-                result["status"], {"label": "hcq@ats-041055-64g",
+                result["status"], {"label": "终端已连接",
                                    "connected": True, "tooltip": "hcq@ats-041055-64g"}
             )
             self.assertEqual(result["horizontal"], {"count": 2, "top": "0px", "left": "0px"})

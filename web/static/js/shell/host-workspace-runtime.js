@@ -74,6 +74,21 @@ window.GmsService.subscribe(phase => {
 window.GmsResources.listen(document, 'visibilitychange', () => syncHostPaneRecoveries(true));
 
 const GmsHostWorkspace = Object.freeze({
+    // One status presentation for both transports and the legacy title mirror.
+    setStatus(prefix, index, text, connected = false, detail = text) {
+        const ids = [prefix + index];
+        if (index === 0) ids.push(prefix + 'single');
+        for (const id of ids) {
+            const node = document.getElementById(id);
+            if (!node) continue;
+            node.textContent = text;
+            node.title = detail;
+            node.classList.toggle('is-connected', connected);
+            node.classList.toggle('is-pending', !connected && /正在|准备中|按需|等待/.test(text));
+            node.classList.toggle('is-error', !connected && /失败|离线|错误|断开|无效/.test(text));
+            node.style.color = connected ? 'var(--success-color)' : 'var(--text-secondary)';
+        }
+    },
     retryable(error) {
         if ([401, 403].includes(error?.status) || error?.name === 'AbortError') return false;
         return Boolean(error?.network || error?.name === 'TimeoutError' || error?.retryable

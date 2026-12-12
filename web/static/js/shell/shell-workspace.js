@@ -185,7 +185,7 @@
                         <div class="host-desktop-pane-actions host-pane-actions">
                             <button class="btn-xs host-workspace-refresh-btn host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="refreshHostWorkspacePane" data-a0="${index}" title="重新连接桌面" aria-label="重新连接桌面 ${index + 1}">${GmsUi.icon('refresh')}</button>
                             <button data-multi-host-control class="btn-xs host-desktop-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="maximizeHostWorkspacePane" data-a0="${index}" title="${hostWorkspace.maximized === index ? '恢复多屏布局' : '聚焦当前桌面'}" aria-label="${hostWorkspace.maximized === index ? '恢复多屏布局' : '聚焦桌面 ' + (index + 1)}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#layout"></use></svg></button>
-                            <button data-multi-host-control class="btn-xs host-desktop-icon-button host-desktop-close host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="closeHostWorkspacePane" data-a0="${index}" title="关闭此桌面窗格" aria-label="关闭桌面 ${index + 1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#close"></use></svg></button>
+                            <button data-multi-host-control class="btn-xs host-desktop-icon-button host-desktop-close host-pane-close host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="closeHostWorkspacePane" data-a0="${index}" title="关闭此桌面窗格" aria-label="关闭桌面 ${index + 1}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#close"></use></svg></button>
                         </div>
                     </div>
                     <div class="host-workspace-pane-body" id="host-workspace-body-${index}">
@@ -215,20 +215,7 @@
         }
 
         function setHostWorkspaceStatus(index, text, connected = false) {
-            const status = document.getElementById(`host-workspace-status-${index}`);
-            if (!status) return;
-            status.textContent = text;
-            status.classList.toggle('is-connected', connected);
-            status.classList.toggle('is-pending', !connected && /正在|准备中|按需|等待/.test(text));
-            status.classList.toggle('is-error', !connected && /失败|离线|错误|断开|无效/.test(text));
-            status.style.color = connected ? 'var(--success-color)' : 'var(--text-secondary)';
-            // 单机模式下 pane header 被隐藏，状态文字和刷新按钮移到标题栏；
-            // pane 0 是单机唯一的桌面，同步更新标题栏的镜像状态。
-            const singleStatus = document.getElementById('host-workspace-status-single');
-            if (singleStatus && index === 0) {
-                singleStatus.textContent = text;
-                singleStatus.style.color = connected ? 'var(--success-color)' : 'var(--text-secondary)';
-            }
+            GmsHostWorkspace.setStatus('host-workspace-status-', index, text, connected);
         }
 
         async function mountHostWorkspacePane(index, pane, generation = hostWorkspace.renderGeneration, paneGeneration = hostWorkspace.paneGenerations.get(index) || 0, recovery = null) {

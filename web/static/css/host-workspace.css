@@ -66,6 +66,8 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
 
 .host-workspace-surface .host-pane-status {
     margin-left: 0;
+    flex: 0 0 auto;
+    max-width: 138px;
     color: var(--text-secondary);
     box-sizing: border-box;
     display: inline-flex;
@@ -85,6 +87,8 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
     display: inline-block;
     width: 6px;
     height: 6px;
+    flex: 0 0 6px;
+    vertical-align: 1px;
     margin-right: 7px;
     border-radius: 50%;
     background: currentColor;
@@ -184,7 +188,12 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
     border-color: var(--primary-color);
     background: color-mix(in srgb, var(--primary-color) 10%, var(--card-bg));
 }
+.host-workspace-surface .host-pane-icon-button.host-pane-close:hover:not(:disabled) {
+    color: var(--danger-color);
+    border-color: var(--danger-color);
+}
 @media (max-width: 760px) {
+    .host-workspace-surface .host-pane-status { max-width: 108px; }
     .host-workspace-surface .host-workspace-pane-header,
     .host-workspace-surface .host-pane-identity { gap: 5px; }
 }

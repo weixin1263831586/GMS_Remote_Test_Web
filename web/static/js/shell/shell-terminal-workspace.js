@@ -50,7 +50,7 @@
                 );
                 const name = select.parentElement.querySelector('.host-terminal-single-name');
                 if (name) {
-                    name.textContent = desktopHosts.find(host => host.id === pane.hostId)?.name || '请选择主机';
+                    name.textContent = pane.closed ? '终端未打开' : desktopHosts.find(host => host.id === pane.hostId)?.name || '请选择主机';
                     name.title = name.textContent;
                 }
             });
@@ -91,7 +91,7 @@
                         : desktopHosts.find(h => !h.offline && !assigned.has(h.id))?.id) || '';
                 }
                 if (hostId) assigned.add(hostId);
-                return {hostId};
+                return {hostId, ...(p?.closed ? {closed: true} : {})};
             });
         }
         function saveTerminalWorkspace() {
@@ -131,7 +131,7 @@
             if(preferred&&terminalWorkspace.layout==='single'&&terminalWorkspace.panes.length){
                 const currentPane=terminalWorkspace.panes[0],preferredWorkerId=preferred.worker_id||workspaceLocalWorkerId();
                 terminalWorkspace.panes[0]=currentPane?.mode==='adb'&&currentPane.workerId===preferredWorkerId
-                    ? {...currentPane,hostId:preferred.id}:{hostId:preferred.id};
+                    ? {...currentPane,hostId:preferred.id}:{hostId:preferred.id, ...(currentPane?.closed && currentPane.hostId === preferred.id ? {closed:true} : {})};
             }
             renderTerminalWorkspace();
         }
@@ -156,6 +156,7 @@
             const variants = {
                 connecting: {icon: 'refresh', title: '正在连接主机终端', hint: '正在建立 SSH 会话…'},
                 adb: {icon: 'refresh', title: '正在打开 ADB Shell', hint: '正在等待设备 Shell 就绪…'},
+                closed: {icon: 'monitor', title: '终端尚未打开', hint: '该窗格已关闭，重新打开后可建立终端连接。', button: '重新打开终端'},
                 on_demand: {icon: 'monitor', title: '终端尚未连接', hint: '当前主机已就绪，可按需建立终端连接。', button: '连接此终端'},
                 no_host: {icon: 'monitor', title: '暂无可用主机', hint: '请先在主机集群中接入可用主机。'},
                 offline: {icon: 'warning', title: '主机不可用', hint: '当前主机离线，请检查主机状态。'},
@@ -179,28 +180,30 @@
 
         function terminalWorkspacePaneMarkup(p,i) {
                 const host=desktopHosts.find(item=>item.id===p.hostId);
-                const hostName=host?.name||'请选择主机';
+                const hostName=p.closed?'终端未打开':host?.name||'请选择主机';
                 return `<section class="host-workspace-pane ui-workspace-panel${terminalWorkspace.maximized===i?' maximized':''}" data-terminal-pane="${i}" aria-label="终端 ${i+1}">
                     <div class="host-workspace-pane-header host-terminal-pane-header ui-workspace-toolbar ui-workspace-divider">
                         <div class="host-terminal-identity host-pane-identity">
                             <span class="host-pane-label" data-terminal-pane-mode-label><span class="host-pane-label-icon" aria-hidden="true">🐧</span> <span>终端</span></span>
                             <span class="host-terminal-single-name host-pane-single-name" title="${escapeHtml(hostName)}">${escapeHtml(hostName)}</span>
-                            <select class="host-terminal-select host-pane-select" data-multi-host-control aria-label="主机" data-change="changeTerminalWorkspaceHost" data-a0="${i}" data-r1="value">${hostWorkspaceHostOptions(p.hostId,terminalWorkspace.panes,i)}</select>
+                            <select class="host-terminal-select host-pane-select" data-multi-host-control aria-label="主机" data-change="changeTerminalWorkspaceHost" data-a0="${i}" data-r1="value"${p.closed?' disabled':''}>${hostWorkspaceHostOptions(p.hostId,terminalWorkspace.panes,i)}</select>
                         </div>
                         <span class="host-workspace-pane-status host-terminal-status host-pane-status" id="terminal-workspace-status-${i}" role="status" aria-live="polite" title="终端连接状态">准备中</span>
                         <div class="host-terminal-pane-actions host-pane-actions">
                             <button data-terminal-pane-host-mode class="btn-xs host-terminal-return-button" data-busy-size="icon" type="button" data-click="restoreHostTerminalWorkspacePane" data-a0="${i}" title="关闭当前 ADB Shell，返回这台主机的 SSH 终端" style="${p.mode==='adb'?'':'display:none'}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#back"></use></svg>主机终端</button>
                             <button class="btn-xs host-workspace-refresh-btn host-terminal-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="refreshTerminalWorkspacePane" data-a0="${i}" title="重新连接终端" aria-label="重新连接终端 ${i+1}">${GmsUi.icon('refresh')}</button>
                             <button class="btn-xs host-terminal-icon-button host-pane-icon-button ui-icon-button ui-icon-button--dense" data-multi-host-control type="button" data-click="maximizeTerminalWorkspacePane" data-a0="${i}" title="${terminalWorkspace.maximized===i?'恢复多屏布局':'聚焦当前终端'}" aria-label="${terminalWorkspace.maximized===i?'恢复多屏布局':'聚焦终端 '+(i+1)}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#layout"></use></svg></button>
+                            <button data-multi-host-control class="btn-xs host-terminal-icon-button host-pane-close host-pane-icon-button ui-icon-button ui-icon-button--dense" type="button" data-click="closeTerminalWorkspacePane" data-a0="${i}" title="关闭此终端窗格" aria-label="关闭终端 ${i+1}">${GmsUi.icon('close')}</button>
                         </div>
                     </div>
-                    <div class="host-workspace-pane-body" id="terminal-workspace-body-${i}">${hostTerminalEmptyView(i,p.mode==='adb'?'adb':'connecting')}</div>
+                    <div class="host-workspace-pane-body" id="terminal-workspace-body-${i}">${hostTerminalEmptyView(i,p.closed?'closed':p.mode==='adb'?'adb':'connecting')}</div>
                 </section>`;
         }
 
         function terminalWorkspacePaneKey(pane) {
             const host = desktopHosts.find(item => item.id === pane.hostId);
             // ADB identity is Worker + SN, independent of transient host aliases.
+            if (pane.closed) return JSON.stringify(['closed', pane.hostId]);
             if (pane.mode === 'adb') return JSON.stringify(['adb', pane.workerId, pane.serialNo]);
             return JSON.stringify(['ssh', pane.hostId, host?.worker_id || '']);
         }
@@ -214,6 +217,10 @@
                 dispose: disposeTerminalWorkspaceInstance, refreshSelectors: refreshTerminalWorkspaceHostSelectors,
                 save: saveTerminalWorkspace,
                 syncPane({pane, index, section}) {
+                    if (pane.closed) {
+                        terminalWorkspaceStatus(index, '未打开');
+                        return;
+                    }
                     const canMount = !terminalWorkspace.instances.has(index)
                         && !terminalWorkspace.mountingPanes.has(index);
                     if (!canMount) return;
@@ -239,18 +246,8 @@
             });
         }
         function terminalWorkspaceStatus(i,text,ok=false){
-            const color=ok?'var(--success-color)':'var(--text-secondary)';
-            const e=document.getElementById(`terminal-workspace-status-${i}`);
-            if(e){
-                e.textContent=text;
-                e.title=text;
-                e.style.color=color;
-                e.classList.toggle('is-connected',ok);
-                e.classList.toggle('is-pending',!ok && /正在|准备中|按需|等待/.test(text));
-                e.classList.toggle('is-error',!ok && /失败|离线|错误|断开|无效/.test(text));
-            }
-            const singleStatus=document.getElementById('terminal-workspace-status-single');
-            if(singleStatus&&i===0){singleStatus.textContent=text;singleStatus.style.color=color;}
+            const label = ok ? (terminalWorkspace.panes[i]?.mode === 'adb' ? 'ADB已连接' : '终端已连接') : text;
+            GmsHostWorkspace.setStatus('terminal-workspace-status-', i, label, ok, text);
         }
         function resizeTerminalWorkspace(instance) {
             if (!instance || instance.disposed || !instance.terminal?.element?.isConnected) return;
@@ -472,11 +469,25 @@
         }
         async function refreshTerminalWorkspacePane(i, recovery=null){
             const pane=terminalWorkspace.panes[i],body=document.getElementById(`terminal-workspace-body-${i}`);if(!pane||!body)return;
+            if (pane.closed) {
+                if (recovery) return;
+                terminalWorkspace.panes[i] = {hostId: pane.hostId};
+                renderTerminalWorkspace(i);
+                return;
+            }
             disposeTerminalWorkspaceInstance(i, Boolean(recovery?.signal));
             const paneGeneration=terminalWorkspace.paneGenerations.get(i);
             body.replaceChildren();
             terminalWorkspaceStatus(i,'正在刷新…');
             await mountTerminalWorkspacePane(i,pane,terminalWorkspace.generation,paneGeneration,recovery);
+        }
+        function closeTerminalWorkspacePane(i) {
+            const pane = terminalWorkspace.panes[i];
+            if (!pane || pane.closed) return;
+            // Reconciliation invalidates only this pane and disposes its resource
+            // scope; a closed ADB session must never reopen the device implicitly.
+            terminalWorkspace.panes[i] = {hostId: pane.hostId, closed: true};
+            renderTerminalWorkspace();
         }
         function restoreHostTerminalWorkspacePane(i){
             const pane=terminalWorkspace.panes[i];if(!pane||pane.mode!=='adb')return;
@@ -536,5 +547,5 @@
             if (window.hostWorkspaceInitialized) renderHostWorkspace();
             if (window.terminalWorkspaceInitialized) renderTerminalWorkspace();
         }
-        Object.assign(window,{setTerminalWorkspaceLayout,changeTerminalWorkspaceHost,refreshTerminalWorkspacePane,restoreHostTerminalWorkspacePane,maximizeTerminalWorkspacePane,applyHostWorkspaceScopeMode});
+        Object.assign(window,{setTerminalWorkspaceLayout,changeTerminalWorkspaceHost,refreshTerminalWorkspacePane,closeTerminalWorkspacePane,restoreHostTerminalWorkspacePane,maximizeTerminalWorkspacePane,applyHostWorkspaceScopeMode});
 
