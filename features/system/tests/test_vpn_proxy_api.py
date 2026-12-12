@@ -436,3 +436,8 @@ def test_bandwidth_control_rejects_unauthorized_client_and_invalid_capacities():
         request = mod.ProxyBandwidthRequest(action="bandwidth-set", download_mbps=0, upload_mbps=20)
         assert mod.proxy_bandwidth_control(request, _admin=MagicMock()).status_code == 400
         socket_call.assert_not_called()
+
+
+def test_policy_mutations_use_common_security_audit():
+    from features.system.security_audit_utils import should_audit_request
+    assert should_audit_request('/api/tools/vpn-proxy/bandwidth-control', 'web', 'POST')

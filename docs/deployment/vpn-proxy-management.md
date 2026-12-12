@@ -135,3 +135,7 @@ helper 的单 IP 控制严格校验动作 `enable/disable`，客户端必须是�
 ## VPN 带宽监控
 
 复用 vpn-proxy 的 `clients.bandwidth` 快照；网卡首次采样、消失、服务故障、旧版或计数重置均展示未知。上下行速度来自实际网卡计数差分，容量由 vpn-proxy 的 vpn_download_mbps、vpn_upload_mbps 配置提供，不猜测容量。负载阈值 75%/90% 仅提示，不自动限流。客户端近期流量仍为访问日志累计。控制调用等待超时不代表操作失败，禁止自动重放，刷新确认真实状态。
+
+### 资源保护部署
+
+先升级 vpn-proxy（含 `/etc/tmpfiles.d/rk-vpn-proxy.conf`），再更新 GMS 并执行重启脚本；只授予特权 Socket 服务共享部署锁的可写路径，Controller 的 NoNewPrivileges 不变。保留旧部署的现有业务配置，管理员须按实际 VPN 稳定容量配置上下行预算。客户端限速、并发限制和全局带宽策略均通过固定控制动作，沿用二次验证和安全审计。实际代理带宽采用内核 policing，非严格公平调度；策略配置成功后需用隔离环境并发吞吐测试及真实链路延迟验收。

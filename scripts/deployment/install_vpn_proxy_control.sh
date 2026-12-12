@@ -33,9 +33,21 @@ if [[ ! -x "$handler_command" || -L "$handler_command" ]] ||
     exit 0
 fi
 
+# The upstream tmpfiles entry also recreates the lock after a reboot.
+# Never replace the inode while an installer may be holding flock.
+lock=/run/lock/rk-vpn-proxy-deploy.lock
+if [[ -f /etc/tmpfiles.d/rk-vpn-proxy.conf ]]; then
+    systemd-tmpfiles --create /etc/tmpfiles.d/rk-vpn-proxy.conf
+fi
+if [[ -L "$lock" || ! -f "$lock" || "$(stat -c '%u:%a' "$lock")" != 0:644 ]]; then
+    echo 'Proxy shared deployment lock missing or unsafe; deploy the upgraded vpn-proxy first.' >&2
+    exit 0
+fi
+
 cat > "$stage/$control_name.socket" <<EOF
 [Unit]
 Description=Local VPN proxy control for $service_name
+After=systemd-tmpfiles-setup.service
 
 [Socket]
 ListenStream=/run/$control_name.sock
@@ -60,11 +72,12 @@ StandardInput=socket
 StandardOutput=socket
 StandardError=journal
 RuntimeMaxSec=infinity
+# Socket activation owns the request; operation-level helpers own rollback/timeouts.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy
+ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock -/run/xtables.lock
 EOF
 
 install -T -o root -g root -m 0644 "$stage/$control_name@.service" "/etc/systemd/system/$control_name@.service"

@@ -45,6 +45,65 @@ class RuntimeModalsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_vpn_proxy_policy_editor_and_history_preserve_edits(self):
+        page = self.new_page()
+        posted = []
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            snapshot = {
+                "installed": True,
+                "services": {"proxy": "active", "firewall": "active"},
+                "control_available": {"start": True, "stop": True},
+                "bandwidth_control": {"available": True, "client_available": True,
+                                      "download_capacity_mbps": 100, "upload_capacity_mbps": 20,
+                                      "firewall_active": True,
+                                      "policy": {"reserve_percent": 20, "client_down_mbps": 30,
+                                                 "client_up_mbps": 10, "max_connections": 128,
+                                                 "clients": {}}},
+                "clients": {"time": 300, "bandwidth_history": [
+                    {"time": 290, "rx_bps": 1000000, "tx_bps": 200000},
+                    {"time": 295, "rx_bps": None, "tx_bps": None},
+                    {"time": 300, "rx_bps": 2000000, "tx_bps": 400000}]},
+                "client_access": {"available": True},
+                "client_rows": [{"client": "10.0.0.2", "kind": "ip", "can_toggle": True,
+                                 "access": "allowed", "down_bps": 12000000, "up_bps": 1000000}],
+            }
+            page.route("**/api/tools/vpn-proxy/status", lambda route:
+                       route.fulfill(json={"success": True, "data": snapshot}))
+            def control(route):
+                posted.append(route.request.post_data_json)
+                route.fulfill(json={"success": True})
+            page.route("**/api/tools/vpn-proxy/bandwidth-control", control)
+            page.evaluate("openVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-policy-state")).to_contain_text("已配置")
+            expect(page.locator("#vpn-proxy-clients")).to_contain_text("12.00")
+            self.assertEqual(page.locator("#vpn-proxy-trend-down").get_attribute("d").count("M"), 2)
+            page.locator("#vpn-proxy-policy-details summary").click()
+            field = page.locator("#vpn-proxy-policy-reserve")
+            field.fill("25")
+            page.evaluate("refreshVpnProxyPanel()")
+            expect(field).to_have_value("25")
+            page.locator("#vpn-proxy-policy-save").click()
+            page.locator("#confirm-ok-btn").click()
+            page.wait_for_function("!vpnProxyBusy")
+            self.assertEqual(posted[-1]["reserve_percent"], 25)
+            page.locator("#vpn-proxy-clients").get_by_role("button", name="限速").click()
+            page.locator("#vpn-proxy-limit-down").fill("5")
+            page.locator("#vpn-proxy-limit-up").fill("2")
+            page.locator("#vpn-proxy-limit-save").click()
+            page.locator("#confirm-ok-btn").click()
+            page.wait_for_function("!vpnProxyBusy")
+            self.assertEqual(posted[-1], {"action": "client-limit", "client": "10.0.0.2",
+                                         "download_mbps": 5, "upload_mbps": 2})
+            snapshot["bandwidth_control"]["available"] = False
+            snapshot["bandwidth_control"]["client_available"] = False
+            page.evaluate("refreshVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-policy-save")).to_be_disabled()
+            expect(page.locator("#vpn-proxy-clients").get_by_role("button", name="限速")).to_be_disabled()
+        finally:
+            page.close()
+
     def test_vpn_proxy_unified_clients_and_exact_row_actions(self):
         page = self.new_page()
         posted = []
