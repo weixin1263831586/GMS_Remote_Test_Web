@@ -26,33 +26,11 @@ control_name="${service_name}-vpn-proxy-control"
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
 
-# Prefer the handler shipped by vpn-proxy itself: it keeps the start order
-# (firewall first) and the stop rule (never stop the firewall) in one place for
-# every consumer. The inline copy below only serves older proxy deployments
-# whose install.sh predates /usr/local/libexec/rk-vpn-proxy-control-handler.
-shared_handler=/usr/local/libexec/rk-vpn-proxy-control-handler
-if [[ -x "$shared_handler" && ! -L "$shared_handler" ]] &&
-    [[ "$(stat -c '%u:%a' "$shared_handler")" == 0:755 ]]; then
-    handler_command="$shared_handler"
-else
-    handler_command="/usr/local/libexec/$control_name"
-    cat > "$stage/handler" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-
-IFS= read -r -t 2 -n 6 action
-case "$action" in
-    start)
-        /usr/bin/systemctl start rk-vpn-proxy-firewall.service >/dev/null
-        /usr/bin/systemctl start rk-vpn-proxy.service >/dev/null
-        ;;
-    stop)
-        /usr/bin/systemctl stop rk-vpn-proxy.service >/dev/null
-        ;;
-    *) exit 2 ;;
-esac
-printf 'OK\n'
-EOF
+handler_command=/usr/local/libexec/rk-vpn-proxy-control-handler
+if [[ ! -x "$handler_command" || -L "$handler_command" ]] ||
+    [[ "$(stat -c '%u:%a' "$handler_command")" != 0:755 ]]; then
+    echo 'vpn-proxy control handler missing or unsafe; upgrade vpn-proxy before managing it.' >&2
+    exit 0
 fi
 
 cat > "$stage/$control_name.socket" <<EOF
@@ -81,17 +59,14 @@ ExecStart=$handler_command
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-RuntimeMaxSec=45s
+RuntimeMaxSec=infinity
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
+ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy
 EOF
 
-install -d -o root -g root -m 0755 /usr/local/libexec
-if [[ "$handler_command" == "/usr/local/libexec/$control_name" ]]; then
-    install -T -o root -g root -m 0755 "$stage/handler" "$handler_command"
-fi
 install -T -o root -g root -m 0644 "$stage/$control_name@.service" "/etc/systemd/system/$control_name@.service"
 install -T -o root -g root -m 0644 "$stage/$control_name.socket" "/etc/systemd/system/$control_name.socket"
 systemctl daemon-reload

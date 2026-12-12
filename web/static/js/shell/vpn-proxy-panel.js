@@ -104,7 +104,32 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
     }
 }
 
+function vpnProxyRenderBandwidth(snapshot) {
+    const bandwidth = snapshot?.bandwidth;
+    const valid = bandwidth?.state === 'ready';
+    const rate = value => valid && typeof value === 'number' && Number.isFinite(value) && value >= 0
+        ? (value / 1000000).toFixed(2) + ' Mbps' : '—';
+    vpnProxyText('vpn-proxy-rx', rate(bandwidth?.rx_bps));
+    vpnProxyText('vpn-proxy-tx', rate(bandwidth?.tx_bps));
+    const load = bandwidth?.utilization_percent;
+    vpnProxyText('vpn-proxy-load', valid && typeof load === 'number' && Number.isFinite(load) && load >= 0
+        ? load.toFixed(1) + '%' : '—');
+    const node = document.getElementById('vpn-proxy-load');
+    if (node) node.dataset.serviceState = valid && Number.isFinite(load)
+        ? (load >= 90 ? 'failed' : load >= 75 ? 'activating' : 'active') : 'unknown';
+    const total = snapshot?.sources?.connections === true && Array.isArray(snapshot.connected)
+        ? snapshot.connected.reduce((sum, item) => sum + (Number(item.connections) || 0), 0) : null;
+    vpnProxyText('vpn-proxy-connections', total == null ? '—' : String(total));
+    const capacity = bandwidth?.download_capacity_mbps && bandwidth?.upload_capacity_mbps
+        ? ' · 容量 下行 ' + bandwidth.download_capacity_mbps + ' / 上行 ' + bandwidth.upload_capacity_mbps + ' Mbps'
+        : ' · 容量未配置';
+    vpnProxyText('vpn-proxy-bandwidth-note', valid
+        ? bandwidth.interface + ' · ' + bandwidth.sample_seconds + ' 秒采样' + capacity
+        : bandwidth?.state === 'sampling' ? '正在采样' : '带宽数据不可用，请检查新版统计服务');
+}
+
 function vpnProxyRender(data) {
+    vpnProxyRenderBandwidth(data.clients);
     const services = data.services || {};
     vpnProxyRenderService('vpn-proxy-status', services.proxy);
     vpnProxyRenderService('vpn-proxy-firewall', services.firewall);
@@ -145,9 +170,9 @@ function vpnProxyRender(data) {
     }
     const start = document.getElementById('vpn-proxy-start');
     const stop = document.getElementById('vpn-proxy-stop');
-    if (start) start.disabled = vpnProxyBusy || !data.installed
+    if (start) start.disabled = vpnProxyBusy || !data.installed || data.control_available?.start !== true
         || !['inactive', 'failed'].includes(services.proxy);
-    if (stop) stop.disabled = vpnProxyBusy || services.proxy !== 'active';
+    if (stop) stop.disabled = vpnProxyBusy || data.control_available?.stop !== true || services.proxy !== 'active';
 }
 
 async function refreshVpnProxyPanel(signal = null) {
@@ -173,6 +198,7 @@ async function refreshVpnProxyPanel(signal = null) {
                           'vpn-proxy-installer']) vpnProxyRenderService(id, 'unavailable', '状态不可用');
         vpnProxyText('vpn-proxy-endpoint', '无法确认当前代理服务状态');
         vpnProxyText('vpn-proxy-client-note', '数据不可用');
+        vpnProxyRenderBandwidth(null);
         vpnProxyRenderClients([], {}, '统计数据不可用');
         document.getElementById('vpn-proxy-allow-add').disabled = true;
         vpnProxyInstallCommands = {linux: '', windows: ''};
@@ -214,7 +240,7 @@ async function vpnProxyControl(action) {
         vpnProxyOperationError = '';
         document.querySelectorAll('#vpn-proxy-clients button, #vpn-proxy-allow-add, #vpn-proxy-start, #vpn-proxy-stop')
             .forEach(button => { button.disabled = true; });
-        const response = await apiCall('/api/tools/vpn-proxy/control', 'POST', {action});
+        const response = await apiCall('/api/tools/vpn-proxy/control', 'POST', {action}, {timeoutMs: 430000, silentToast: true});
         if (!response.success) throw new Error(response.error || '操作失败');
         showToast('vpn-proxy 已' + verb, 'success');
     } catch (error) {
@@ -240,7 +266,7 @@ async function vpnProxyToggleClientAccess(client, action) {
         vpnProxyOperationError = '';
         document.querySelectorAll('#vpn-proxy-clients button, #vpn-proxy-allow-add, #vpn-proxy-start, #vpn-proxy-stop')
             .forEach(button => { button.disabled = true; });
-        const response = await apiCall('/api/tools/vpn-proxy/client-control', 'POST', {client, action});
+        const response = await apiCall('/api/tools/vpn-proxy/client-control', 'POST', {client, action}, {timeoutMs: 430000, silentToast: true});
         if (!response.success) throw new Error(response.error || '操作失败');
         showToast(label + '成功：' + client, 'success');
         if (action === 'allow-add') {

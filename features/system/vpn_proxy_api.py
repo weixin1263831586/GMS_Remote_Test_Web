@@ -6,7 +6,6 @@ import json
 import re
 import shutil
 import socket
-import stat
 import subprocess
 import threading
 import time
@@ -33,7 +32,6 @@ from foundation.runtime_env import env_get
 router = APIRouter(prefix="/api/tools/vpn-proxy", tags=["vpn-proxy"])
 DEPLOYED_CONFIG = Path("/etc/rk-vpn-proxy/config.json")
 DISABLED_CLIENTS = Path("/etc/rk-vpn-proxy/disabled_clients.json")
-CLIENT_CONTROL_HELPER = Path("/usr/local/libexec/rk-vpn-proxy-client-control")
 SYSTEMCTL = shutil.which("systemctl") or "/usr/bin/systemctl"
 CONTROL_SOCKET = Path("/run") / f"{env_get('GMS_SERVICE_NAME', 'gms-web-app')}-vpn-proxy-control.sock"
 SERVICES = {
@@ -156,51 +154,60 @@ def _install_scripts(config: dict) -> dict:
     return {"linux": linux, "windows": windows}
 
 
-def _run_proxy_socket(action: Literal["start", "stop"]) -> None:
-    """Send one fixed action to the deployed socket-activated control handler.
+_PROXY_ACTIONS = frozenset(("start", "stop", "enable", "disable", "allow-add", "allow-remove"))
 
-    The handler is the only supported path: it is root-owned, runs under systemd
-    hardening, and keeps the start order (firewall first) in one place. There is
-    deliberately no sudo fallback -- a Controller account holding NOPASSWD
-    systemctl rights can stop the production proxy and its kill switch from any
-    process it spawns, which is how an accident takes a working proxy down.
-    A missing control socket therefore fails closed with an install hint.
-    """
+
+def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
+    """Use the one fixed local protocol. Never retry an uncertain mutation."""
+    if action not in _PROXY_ACTIONS and action != "capabilities":
+        raise ValueError("Invalid proxy control action")
+    frame = (action + (" " + client if client is not None else "") + "\n").encode("ascii")
+    if len(frame) > 128 or frame.count(b"\n") != 1:
+        raise ApiError.malformed_request("客户端控制参数无效")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(45)
+            connection.settimeout(3)
             connection.connect(str(CONTROL_SOCKET))
-            connection.sendall(action.encode("ascii") + b"\n")
+            connection.settimeout(3 if action == "capabilities" else 420)
+            connection.sendall(frame)
             with connection.makefile("rb") as reply:
-                if reply.readline(4) == b"OK\n":
-                    return
+                response = reply.readline(65537)
+                if action in ("start", "stop") and response == b"OK\n":
+                    return None
+                if action not in ("start", "stop") and response.endswith(b"\n") and len(response) <= 65536:
+                    result = json.loads(response)
+                    if isinstance(result, dict):
+                        return result
     except TimeoutError as error:
         raise ApiError.dependency_timeout(
-            "等待代理服务操作超时，请刷新状态后查看 systemd 日志",
+            "等待代理控制结果超时，执行结果未知，请刷新状态，不要直接重试",
         ) from error
     except FileNotFoundError as error:
         raise ApiError.dependency_unavailable(
-            "本机代理控制套接字未安装，无法启停代理",
-            next_actions=({"action": "在主机上运行 sudo ./restart_services.sh，或执行 "
-                                     "scripts/deployment/install_vpn_proxy_control.sh "
-                                     "<运行账号> <服务名> 安装控制套接字"},),
+            "本机代理控制套接字未安装，请升级 vpn-proxy 并重新部署 GMS 控制套接字",
+            next_actions=({"action": "先更新 vpn-proxy，再运行 GMS restart_services.sh"},),
         ) from error
-    except OSError as error:
+    except (OSError, ValueError) as error:
         raise ApiError.dependency_unavailable(
-            "无法连接本机代理控制服务，请检查 systemd 套接字及其授权用户",
+            "无法取得本机代理控制结果，请检查 systemd 控制服务日志",
         ) from error
     raise ApiError.dependency_unavailable("代理控制服务执行失败，请检查 systemd 日志")
 
 
-def _client_control_available() -> bool:
+def _control_capabilities() -> frozenset[str]:
     try:
-        meta = CLIENT_CONTROL_HELPER.stat()
-        return (not CLIENT_CONTROL_HELPER.is_symlink()
-                and stat.S_ISREG(meta.st_mode)
-                and meta.st_uid == 0
-                and (meta.st_mode & 0o022) == 0)
-    except OSError:
-        return False
+        result = _run_proxy_socket("capabilities")
+        if (isinstance(result, dict) and result.get("version") == 2
+                and isinstance(result.get("actions"), list)
+                and all(isinstance(action, str) for action in result["actions"])):
+            return _PROXY_ACTIONS.intersection(result["actions"])
+    except ApiError:
+        pass
+    return frozenset()
+
+
+def _client_control_available() -> bool:
+    return {"enable", "disable"}.issubset(_control_capabilities())
 
 
 def _disabled_client_state() -> tuple[list[str], str | None]:
@@ -238,18 +245,7 @@ def _is_authorized_client(client: str, config: dict) -> bool:
 
 
 def _allowlist_control_available() -> bool:
-    # Older installed helpers support only enable/disable. Detect the actual
-    # installed capability, not the upstream checkout revision.
-    if not _client_control_available():
-        return False
-    try:
-        result = run_checked_command([str(CLIENT_CONTROL_HELPER), "--help"], timeout=4, check=False)
-        return (result.code == 0 and "allow-add" in result.stdout
-                and "allow-remove" in result.stdout
-                and Path("/usr/local/lib/rk-vpn-proxy/build-installer.py").is_file()
-                and Path("/usr/local/libexec/rk-vpn-proxy-deployment").is_file())
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    return {"allow-add", "allow-remove"}.issubset(_control_capabilities())
 
 
 def _client_networks(config: dict) -> list:
@@ -355,6 +351,7 @@ def proxy_status(
     proxy_url = f"http://{host}:{_port(config.get('proxy_port'), 7897)}" if host else ""
     disabled, disabled_error = _disabled_client_state()
     rows, summary = _aggregate_clients(stats, config, disabled, not disabled_error)
+    actions = _control_capabilities() if installed else frozenset()
     return {"success": True, "data": {
         "installed": installed,
         "services": services,
@@ -368,10 +365,11 @@ def proxy_status(
         "client_rows": rows,
         "client_summary": summary,
         "stats_error": stats_error,
+        "control_available": {"start": "start" in actions, "stop": "stop" in actions},
         "client_access": {
-            "available": bool(installed and _client_control_available() and not disabled_error),
+            "available": bool({"enable", "disable"}.issubset(actions) and not disabled_error),
             "disabled": disabled,
-            "allowlist_available": bool(installed and not disabled_error and _allowlist_control_available()),
+            "allowlist_available": bool({"allow-add", "allow-remove"}.issubset(actions) and not disabled_error),
             "error": disabled_error,
         },
         "install": _install_scripts(config),
@@ -406,7 +404,7 @@ def proxy_client_control(
     body: ProxyClientAccessRequest,
     _admin: CurrentUser = Depends(require_elevated_admin),
 ) -> dict:
-    """Use the fixed upstream root helper for exact IP and CIDR operations."""
+    """Use the upstream local socket for exact IP and CIDR operations."""
     config = _deployed_config()
     if not config:
         raise ApiError.conflict("vpn-proxy 尚未安装")
@@ -424,8 +422,8 @@ def proxy_client_control(
             raise ApiError.dependency_unavailable("授权网段管理尚未部署，请升级 vpn-proxy")
     elif not _is_authorized_client(client, config):
         raise ApiError.malformed_request("IP 不属于当前授权网段或格式不合法")
-    if not _client_control_available():
-        raise ApiError.dependency_unavailable("客户端访问控制尚未部署，请先升级 vpn-proxy")
+    if not allowlist and not _client_control_available():
+        raise ApiError.dependency_unavailable("客户端访问控制套接字尚未就绪，请先升级 vpn-proxy")
     _, state_error = _disabled_client_state()
     if state_error:
         raise ApiError.dependency_unavailable(state_error)
@@ -441,24 +439,9 @@ def proxy_client_control(
                 raise ApiError.conflict("该网段已授权")
             if body.action == "allow-remove" and (client not in current or len(current) <= 1):
                 raise ApiError.conflict("网段未授权或为最后一个授权网段")
-        try:
-            result = run_checked_command(
-                ["sudo", "-n", str(CLIENT_CONTROL_HELPER), body.action, client],
-                timeout=180 if allowlist else 25, check=False,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise ApiError.dependency_timeout("客户端访问控制不可用或超时") from error
-        except OSError as error:
-            raise ApiError.dependency_unavailable("客户端访问控制不可用或超时") from error
-        if result.code:
-            raise ApiError.dependency_unavailable(
-                "客户端访问控制失败；检查 sudoers、Squid ACL 和 systemd 日志",
-            )
-        try:
-            reported = json.loads(result.stdout)
-        except (TypeError, ValueError, json.JSONDecodeError) as error:
-            raise ApiError.dependency_unavailable("客户端控制结果格式无效") from error
-        valid = isinstance(reported, dict) and reported.get("client") == client
+        reported = _run_proxy_socket(body.action, client)
+        valid = (isinstance(reported, dict) and reported.get("client") == client
+                 and reported.get("action") == body.action)
         if allowlist:
             expected = [*current, client] if body.action == "allow-add" else [net for net in current if net != client]
             valid = valid and reported.get("action") == body.action and reported.get("allowed_clients") == expected

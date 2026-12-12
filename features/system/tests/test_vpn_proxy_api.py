@@ -235,34 +235,27 @@ def test_disabled_client_state_is_read_from_installed_file_not_stats():
             assert error
 
 
-def test_client_access_uses_only_fixed_root_helper_and_rechecks_reply():
+def test_client_access_uses_only_socket_and_rechecks_reply():
     body = mod.ProxyClientAccessRequest(
         action="disable", client="172.16.14.66"
     )
-    response = MagicMock(code=0, stdout=json.dumps({
-        "action": "disable", "client": "172.16.14.66", "disabled": True,
-    }))
+    response = {"action": "disable", "client": "172.16.14.66", "disabled": True}
     with patch.object(mod, "_deployed_config", return_value={
         "allowed_clients": ["172.16.14.0/24"],
     }), patch.object(mod, "_client_control_available", return_value=True), patch.object(
         mod, "_disabled_client_state", return_value=([], None)
-    ), patch.object(mod, "run_checked_command", return_value=response) as run:
+    ), patch.object(mod, "_run_proxy_socket", return_value=response) as run:
         actual = mod.proxy_client_control(body, _admin=MagicMock())
     assert actual["data"]["disabled"] is True
-    assert run.call_args.args[0] == [
-        "sudo", "-n", str(mod.CLIENT_CONTROL_HELPER),
-        "disable", "172.16.14.66",
-    ]
+    run.assert_called_once_with("disable", "172.16.14.66")
 
     # No success status from a process that reports a conflicting result.
-    response.stdout = json.dumps({
-        "action": "disable", "client": "172.16.14.66", "disabled": False,
-    })
+    response["disabled"] = False
     with patch.object(mod, "_deployed_config", return_value={
         "allowed_clients": ["172.16.14.0/24"],
     }), patch.object(mod, "_client_control_available", return_value=True), patch.object(
         mod, "_disabled_client_state", return_value=([], None)
-    ), patch.object(mod, "run_checked_command", return_value=response):
+    ), patch.object(mod, "_run_proxy_socket", return_value=response):
         reply = mod.proxy_client_control(body, _admin=MagicMock())
     assert reply.status_code == 503
     assert json.loads(reply.body)["code"] == "DEPENDENCY_UNAVAILABLE"
@@ -291,15 +284,15 @@ def test_client_access_timeout_is_504_and_hides_the_os_error():
         with patch.object(mod, "_deployed_config", return_value=deployed), patch.object(
             mod, "_client_control_available", return_value=True
         ), patch.object(mod, "_disabled_client_state", return_value=([], None)), patch.object(
-            mod, "run_checked_command", side_effect=error
+            mod, "_run_proxy_socket", side_effect=error
         ):
             response = mod.proxy_client_control(body, _admin=MagicMock())
         return response.status_code, json.loads(response.body)
 
-    status, timed_out = invoke(mod.subprocess.TimeoutExpired(cmd=["sudo"], timeout=25))
+    status, timed_out = invoke(mod.ApiError.dependency_timeout("执行结果未知"))
     assert timed_out["code"] == "DEPENDENCY_TIMEOUT"
     assert status == 504
-    status, unavailable = invoke(OSError("socket down"))
+    status, unavailable = invoke(mod.ApiError.dependency_unavailable("控制不可用"))
     assert unavailable["code"] == "DEPENDENCY_UNAVAILABLE"
     assert status == 503
     assert "socket down" not in unavailable["error"]
@@ -361,15 +354,15 @@ def test_missing_statistics_remain_unknown_without_losing_authorized_rules():
 
 def test_allowlist_remove_calls_fixed_helper_with_exact_rule():
     config = {"allowed_clients": ["10.1.1.2/32", "10.1.1.3/32"]}
-    reply = MagicMock(code=0, stdout=json.dumps({"action": "allow-remove", "client": "10.1.1.2/32", "allowed_clients": ["10.1.1.3/32"]}))
+    reply = {"action": "allow-remove", "client": "10.1.1.2/32", "allowed_clients": ["10.1.1.3/32"]}
     with patch.object(mod, "_deployed_config", return_value=config), patch.object(
         mod, "_allowlist_control_available", return_value=True
     ), patch.object(mod, "_client_control_available", return_value=True), patch.object(
         mod, "_disabled_client_state", return_value=([], None)
-    ), patch.object(mod, "run_checked_command", return_value=reply) as run:
+    ), patch.object(mod, "_run_proxy_socket", return_value=reply) as run:
         result = mod.proxy_client_control(mod.ProxyClientAccessRequest(action="allow-remove", client="10.1.1.2"), _admin=MagicMock())
     assert result["success"]
-    assert run.call_args.args[0] == ["sudo", "-n", str(mod.CLIENT_CONTROL_HELPER), "allow-remove", "10.1.1.2/32"]
+    run.assert_called_once_with("allow-remove", "10.1.1.2/32")
 
 
 def test_allowlist_cannot_remove_last_rule_or_accept_default_route():
@@ -384,3 +377,32 @@ def test_allowlist_cannot_remove_last_rule_or_accept_default_route():
         result = mod.proxy_client_control(mod.ProxyClientAccessRequest(action="allow-add", client="0.0.0.0/0"), _admin=MagicMock())
         assert result.status_code == 400
         run.assert_not_called()
+
+
+def test_socket_capability_and_client_frame():
+    factory = MagicMock()
+    connection = factory.return_value.__enter__.return_value
+    reply = connection.makefile.return_value.__enter__.return_value
+    reply.readline.return_value = b'{"version":2,"actions":["enable","disable","start","stop","unknown"]}\n'
+    with patch.object(mod.socket, "socket", factory):
+        assert mod._control_capabilities() == {"start", "stop", "enable", "disable"}
+        connection.sendall.assert_called_with(b"capabilities\n")
+        reply.readline.return_value = b'{"action":"disable","client":"10.0.0.2","disabled":true}\n'
+        assert mod._run_proxy_socket("disable", "10.0.0.2")["disabled"]
+        connection.sendall.assert_called_with(b"disable 10.0.0.2\n")
+        reply.readline.return_value = b""
+        assert not mod._control_capabilities()
+
+
+def test_status_preserves_bandwidth_and_unknown_capacity():
+    snapshot = {"bandwidth": {"state": "ready", "rx_bps": 123, "tx_bps": 456,
+                              "utilization_percent": None}, "connected": [], "recent": [],
+                "sources": {"connections": True, "access_log": True}}
+    with patch.object(mod, "_deployed_config", return_value={"advertise_host": "proxy.internal"}), \
+            patch.object(mod, "_stats", return_value=(snapshot, None)), \
+            patch.object(mod, "_service_state", return_value="active"), \
+            patch.object(mod, "_control_capabilities", return_value=frozenset({"start", "stop"})):
+        data = mod.proxy_status(_user=None)["data"]
+        assert data["clients"]["bandwidth"] == snapshot["bandwidth"]
+        assert data["control_available"] == {"start": True, "stop": True}
+        assert not data["client_access"]["available"]

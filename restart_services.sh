@@ -231,7 +231,10 @@ ensure_vpn_proxy_control() {
 
     if [[ -S "$socket" && "$(stat -c '%U:%a' "$socket" 2>/dev/null)" == "${account}:600" ]] \
         && [[ "$(systemctl show "${control}.socket" --property=UnitFileState --value)" == enabled ]] \
-        && systemctl is-active --quiet "${control}.socket"; then
+        && systemctl is-active --quiet "${control}.socket" \
+        && grep -Fxq "ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy" \
+            "/etc/systemd/system/${control}@.service" \
+        && grep -Fxq "RuntimeMaxSec=infinity" "/etc/systemd/system/${control}@.service"; then
         return 0
     fi
 

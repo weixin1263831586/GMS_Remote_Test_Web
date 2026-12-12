@@ -71,6 +71,8 @@ def audit(args):
         "clean" if rc == 0 and not dirty else "local uncommitted edits or status unavailable")
 
     for label, local, installed in [
+        ("control_handler_deployed", args.vpn_root / "scripts/control_handler.py",
+         Path("/usr/local/libexec/rk-vpn-proxy-control-handler")),
         ("client_control_deployed", args.vpn_root / "scripts/client_control.py",
          Path("/usr/local/libexec/rk-vpn-proxy-client-control")),
         ("stats_collector_deployed", args.vpn_root / "scripts/client_stats.py",

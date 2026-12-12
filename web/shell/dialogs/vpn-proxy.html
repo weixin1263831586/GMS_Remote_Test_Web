@@ -32,9 +32,19 @@
                 </div>
                 <p class="vpn-proxy-hint"><span id="vpn-proxy-endpoint">代理地址：检测中…</span> ｜ 启停需管理员二次验证及服务器授权，停止代理后防火墙仍运行。</p>
             </section>
+            <section class="vpn-proxy-panel-section" aria-label="VPN 网络负载">
+                <div class="vpn-proxy-panel-heading"><strong>VPN 网络负载</strong><span class="vpn-proxy-hint" id="vpn-proxy-bandwidth-note">等待采集…</span></div>
+                <div class="vpn-proxy-status-grid">
+                    <div class="vpn-proxy-stat"><span>实时下载</span><strong id="vpn-proxy-rx">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>实时上传</span><strong id="vpn-proxy-tx">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>出口负载</span><strong id="vpn-proxy-load">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>TCP 连接总数</span><strong id="vpn-proxy-connections">—</strong></div>
+                </div>
+                <p class="vpn-proxy-hint">网卡总流量含非代理流量；容量需管理员配置，仅监控，不自动限流。客户端流量为近期已记录请求累计。</p>
+            </section>
             <section class="vpn-proxy-panel-section" aria-label="客户端列表">
                 <div class="vpn-proxy-panel-heading"><strong>客户端列表</strong><span class="vpn-proxy-hint" id="vpn-proxy-client-note">等待统计服务…</span></div>
-                <div class="vpn-proxy-table-wrap"><table aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th>TCP 连接</th><th>匹配网段</th><th>访问状态</th><th>请求数</th><th>流量</th><th>错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="9">检测中…</td></tr></tbody></table></div>
+                <div class="vpn-proxy-table-wrap"><table aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th>TCP 连接</th><th>匹配网段</th><th>访问状态</th><th>请求数</th><th>近期流量</th><th>错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="9">检测中…</td></tr></tbody></table></div>
                 <div class="vpn-proxy-allow-form input-with-btn">
                     <label for="vpn-proxy-allow-input">新增授权</label>
                     <input type="text" id="vpn-proxy-allow-input" placeholder="客户端 IP 或内网网段" autocomplete="off" />

@@ -120,15 +120,7 @@ GMS 后端统一按 IPv4、IPv6 地址数值及网段前缀排序，并排除回
 禁用后阻止新的代理请求，但**不保证立即结束已有 TCP CONNECT 长连接**。
 共享 NAT 地址的多个设备可能被一起限制；本功能按 IP 而不是设备身份授权。
 
-必须先从 [vpn-proxy master 主线](https://github.com/weixin1263831586/vpn-proxy/tree/master)
-安装带 `rk-vpn-proxy-client-control` 的新版服务（合并后仍需在代理服务器运行
-`sudo bash install.sh` 才能替换部署副本）。GMS Controller 与代理仍需同机。
-随后为 Controller 服务用户设置**固定 helper、固定动作**的最小 sudoers 权限（先核实实际用户，
-不得赋予任意 `squid` 或 `systemctl` 控制权限）：
-
-```sudoers
-GMS_SERVICE_USER ALL=(root) NOPASSWD: /usr/local/libexec/rk-vpn-proxy-client-control enable *, /usr/local/libexec/rk-vpn-proxy-client-control disable *
-```
+先部署 vpn-proxy v2 控制协议与统计服务，再更新 GMS 并运行 restart_services.sh 更新 socket 单元。六种操作统一使用本地 socket，旧版或不可用时不开放操作。不要配置 Controller sudoers；已存在的专用旧授权由主机管理员通过 visudo 审核删除。
 
 helper 的单 IP 控制严格校验动作 `enable/disable`，客户端必须是授权网段内的准确单个 IP，
 且拒绝回环地址、CIDR、命令拼接和多余参数。所有操作需要 GMS 管理员二次验证；
@@ -136,10 +128,10 @@ helper 的单 IP 控制严格校验动作 `enable/disable`，客户端必须是�
 
 ### 新增和移除授权网段
 
-升级 vpn-proxy 到含 `allow-add` / `allow-remove` 的版本（已复核 master acd87842），并重新部署其 helper 和 renderer。为实际 Controller 服务用户经 visudo 增加同一固定 helper 的两个动作授权：
-
-```sudoers
-GMS_SERVICE_USER ALL=(root) NOPASSWD: /usr/local/libexec/rk-vpn-proxy-client-control allow-add *, /usr/local/libexec/rk-vpn-proxy-client-control allow-remove *
-```
+授权网段增删使用同一控制套接字，不再执行 sudo helper。
 
 授权变更会重启防火墙和代理，包括原先停止的代理；应在维护窗口操作。宽网段单独成行，避免误删共享授权；IP 行仅移除精确主机规则。存在覆盖网段时移除单条规则不等于禁用 IP。至少保留一个授权网段。上游 helper 负责验证、配置更新和回滚，GMS 不直接修改系统配置。
+
+## VPN 带宽监控
+
+复用 vpn-proxy 的 `clients.bandwidth` 快照；网卡首次采样、消失、服务故障、旧版或计数重置均展示未知。上下行速度来自实际网卡计数差分，容量由 vpn-proxy 的 vpn_download_mbps、vpn_upload_mbps 配置提供，不猜测容量。负载阈值 75%/90% 仅提示，不自动限流。客户端近期流量仍为访问日志累计。控制调用等待超时不代表操作失败，禁止自动重放，刷新确认真实状态。
