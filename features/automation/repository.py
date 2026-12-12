@@ -545,7 +545,7 @@ class AutomationStore:
                 applied = False
             elif (
                 expected_lease_owner is not None
-                and target_status != expected_status
+                and not cleanup_metadata
                 and not fence_is_current(current)
             ):
                 # The registry already handed this run to another attempt; the
@@ -759,6 +759,13 @@ class AutomationStore:
 
     def renew_claim(self, run_id: str, token: str, lease_seconds: int = 120) -> bool:
         with sqlite_transaction(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = self._row_to_dict(conn.execute(
+                "SELECT * FROM automation_runs WHERE id=?", (run_id,),
+            ).fetchone())
+            if (current is None or not token or current["lease_owner"] != token
+                    or not fence_is_current(current)):
+                return False
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_expires_at=?
                    WHERE id=? AND lease_owner=?
