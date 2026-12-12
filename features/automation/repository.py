@@ -503,6 +503,8 @@ class AutomationStore:
         """Compare-and-swap a transition so cancel and worker races cannot revive a run."""
         if {"created_by", "actor_id", "created_by_username", "requested_by"} & updates.keys():
             raise ValueError("Automation run identity is immutable")
+        if {"lease_owner", "lease_expires_at", "execution_generation"} & updates.keys():
+            raise ValueError("Automation execution authority must use the claim lifecycle")
         allowed = set(RUN_COLUMNS) - {
             "id", "created_at", "state_version", "recovery_count", "last_recovered_at"
         }
