@@ -200,10 +200,24 @@ def test_trusted_build_requires_manifest_artifact_and_source():
         resolve_trusted_build(manifest, {'sha256': 'c' * 64, 'build_fingerprint': 'fp'}, source)
         is SourceVersionMatch.CONFLICT
     )
+    trusted_build = {'manifest': manifest, 'artifact': artifact, 'source': source}
     context = report_version_context(
         {'attempt_id': 'attempt-1'},
         has_source_candidates=True,
-        trusted_build={'manifest': manifest, 'artifact': artifact, 'source': source},
+        trusted_build=trusted_build,
+    )
+    assert context['status'] == 'candidate'
+    assert context['trusted_build'] == 'unknown'
+    assert context['missing']
+    context = report_version_context(
+        {'attempt_id': 'attempt-1'},
+        has_source_candidates=True,
+        trusted_build=trusted_build,
+        linked_evidence=[{
+            'attempt_id': 'attempt-1', 'reference': 'device:1',
+            'sha256': 'c' * 64, 'integrity': 'verified',
+            'device_version': {'build_fingerprint': 'fp'},
+        }],
     )
     assert context['status'] == 'confirmed'
     assert context['missing'] == []
@@ -345,3 +359,26 @@ def test_report_version_projection_cannot_mask_a_persisted_conflict():
         gate = report_conclusion_gate(diagnosis)
         assert gate['status'] == 'unknown'
         assert 'Conflicting source/build version evidence' in gate['missing_information']
+
+def test_trusted_build_requires_report_binding_and_rejects_conflicting_aliases():
+    trusted = {
+        'manifest': {'source_commit': 'a' * 40, 'artifact_sha256': 'b' * 64,
+                     'build_fingerprint': 'fp', 'build_id': 'build-1'},
+        'artifact': {'sha256': 'b' * 64, 'build_fingerprint': 'fp', 'artifact_id': 'artifact-1'},
+        'source': {'commit': 'a' * 40},
+    }
+    def resolve(report, build=trusted, evidence=()):
+        return report_version_context(
+            report, has_source_candidates=True, trusted_build=build, linked_evidence=evidence,
+        )
+    assert resolve({'build_fingerprint': 'fp'})['trusted_build'] == 'unknown'
+    assert resolve({'build_id': 'build-1'})['status'] == 'confirmed'
+    assert resolve({'build_artifact_id': 'artifact-1'})['status'] == 'confirmed'
+    assert resolve({'build_id': 'different'})['status'] == 'conflict'
+    conflict = {**trusted, 'artifact': {**trusted['artifact'], 'build_id': 'different'}}
+    assert resolve({'build_id': 'build-1'}, conflict)['status'] == 'conflict'
+    wrong_attempt = {
+        'attempt_id': 'other', 'reference': 'device:1', 'sha256': 'c' * 64,
+        'integrity': 'verified', 'device_version': {'build_fingerprint': 'fp'},
+    }
+    assert resolve({'attempt_id': 'actual'}, evidence=[wrong_attempt])['trusted_build'] == 'unknown'
