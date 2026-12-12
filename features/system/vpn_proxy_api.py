@@ -174,12 +174,21 @@ def _host(config: dict) -> str:
     return hostname if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", hostname) else ""
 
 
-def _install_scripts(config: dict) -> dict:
+def _install_scripts(config: dict, routing: dict | None = None) -> dict:
     host = _host(config)
     if not host or not config.get("installer_enabled"):
         return {"linux": "", "windows": ""}
     port = _port(config.get("installer_port"), 8089)
     prefix = f"http://{host}:{port}"
+    if isinstance(config.get("routing_policy"), dict):
+        # Never download executable code or bootstrap a trust key from this HTTP service.
+        if not routing or not routing.get("policy_version"):
+            return {"linux": "", "windows": ""}
+        endpoint = f"{prefix}/policy.json"
+        return {
+            "linux": f'python3 client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
+            "windows": f'python.exe client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
+        }
     # Both values are complete, executable single-line commands.
     # Download before executing; clean up and propagate failure.
     linux = (
@@ -411,6 +420,7 @@ def _routing_status(config: dict, actions) -> dict:
     revision = None
     policy_version = None
     history = []
+    receipt_summary = None
     if ready and "routing-get" in actions:
         try:
             published = _run_proxy_socket("routing-get")
@@ -426,6 +436,14 @@ def _routing_status(config: dict, actions) -> dict:
                 if (isinstance(version, str) and re.fullmatch(r"[1-9][0-9]{0,18}", version)
                         and int(version) <= (1 << 63) - 1):
                     policy_version = version
+                    observed = published.get("receipt_summary")
+                    if (isinstance(observed, dict)
+                            and observed.get("evidence") == "owned-child-listener-observed"
+                            and type(observed.get("registered")) is int
+                            and type(observed.get("observed_current")) is int
+                            and 0 <= observed["observed_current"] <= observed["registered"] <= 256):
+                        receipt_summary = {"registered": observed["registered"],
+                                           "observed_current": observed["observed_current"]}
                     raw_history = published.get("history", [])
                     if isinstance(raw_history, list) and len(raw_history) <= 32:
                         history = [{"version": e["version"], "revision": e["revision"]}
@@ -439,6 +457,7 @@ def _routing_status(config: dict, actions) -> dict:
             pass  # Publication state is unknown; never display a fabricated digest.
     return {"available": bool(ready), "configured": configured,
             "revision": revision, "policy_version": policy_version, "history": history,
+            "receipt_summary": receipt_summary,
             "domain_edit_available": bool(ready and revision and {"routing-domain-add", "routing-domain-remove"}.issubset(actions)),
             "signed_policy_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/policy.json" if policy_version else "",
             "mode": mode, "policy": policy if configured else None,
@@ -472,6 +491,7 @@ def proxy_status(
                         value = rate.get(key)
                         if type(value) is int and value >= 0:
                             row[key] = value
+    routing = _routing_status(config, actions)
     return {"success": True, "data": {
         "installed": installed,
         "services": services,
@@ -501,8 +521,8 @@ def proxy_status(
             "allowlist_available": bool({"allow-add", "allow-remove"}.issubset(actions) and not disabled_error),
             "error": disabled_error,
         },
-        "routing": _routing_status(config, actions),
-        "install": _install_scripts(config),
+        "routing": routing,
+        "install": _install_scripts(config, routing),
     }}
 
 

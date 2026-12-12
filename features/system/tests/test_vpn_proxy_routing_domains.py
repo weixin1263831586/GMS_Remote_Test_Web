@@ -48,3 +48,29 @@ def test_history_and_domain_capability_are_bound_to_publication_evidence():
         state = mod._routing_status(cfg, actions)
         assert state["domain_edit_available"] is False
         assert state["history"] == []
+
+
+def test_managed_install_is_default_only_with_verified_signed_release():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    assert mod._install_scripts(cfg, {}) == {"linux": "", "windows": ""}
+    commands = mod._install_scripts(cfg, {"policy_version": "7"})
+    for command in commands.values():
+        assert "client/mihomo-client.py service-install" in command
+        assert "trusted-public.pem" in command
+        assert "http://proxy.internal:8089/policy.json" in command
+        assert "curl" not in command
+
+
+def test_signed_receipt_summary_never_claims_actual_application():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    reply = {"action": "routing-get", "policy": {"mode": "smart"}, "revision": "a" * 64,
+             "policy_version": "7", "receipt_summary": {
+                 "registered": 3, "observed_current": 2, "evidence": "owned-child-listener-observed"}}
+    with patch.object(mod, "_run_proxy_socket", return_value=reply):
+        status = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert status["receipt_summary"] == {"registered": 3, "observed_current": 2}
+        assert status["client_applied"] is None
+        reply["receipt_summary"]["observed_current"] = 4
+        assert mod._routing_status(cfg, {"routing-get", "routing-set"})["receipt_summary"] is None
