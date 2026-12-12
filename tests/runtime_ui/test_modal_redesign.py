@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import io
 import itertools
 import json
 import os
@@ -496,6 +497,19 @@ class ModalRedesignTests(RuntimeUiHarness):
                         self.assertAlmostEqual(centers["x"], 0, delta=1, msg=str(centers))
                         self.assertAlmostEqual(centers["y"], 0, delta=2, msg=str(centers))
                         self.assertEqual(centers["height"], 24)
+                    # A DOM line box may be centered while the visible font ink is not.
+                    # Measure actual light foreground pixels, excluding the border.
+                    from PIL import Image
+                    image = Image.open(io.BytesIO(refresh.screenshot(animations="disabled"))).convert("RGB")
+                    scale = image.height / 24
+                    inset = max(2, round(2 * scale))
+                    ink = [(x, y) for y in range(inset, image.height - inset)
+                           for x in range(inset, image.width - inset)
+                           if min(image.getpixel((x, y))) >= 145]
+                    self.assertTrue(ink, "Refresh label has no visible foreground pixels")
+                    ink_y = (min(y for _, y in ink) + max(y for _, y in ink) + 1) / 2
+                    self.assertLessEqual(abs(ink_y - image.height / 2) / scale, 1.5,
+                                         "Refresh label visible ink is vertically off-center")
                     geometry = toolbar.evaluate("""el => {
                         const modal = el.closest('.modal-content');
                         const header = modal.querySelector('.modal-header').getBoundingClientRect();

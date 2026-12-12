@@ -123,9 +123,36 @@ button:where(
     transition: color .15s ease, border-color .15s ease, background-color .15s ease;
     box-shadow: none;
 }
-/* Plain text actions have one anonymous flex item, so their labels center
-   on both axes and can still wrap. Rich labels with explicit line breaks
-   retain the block formatting context above. */
+/* Shared content layout. Text and recognized leading glyphs are one centered
+   group. Rich markup and explicit line breaks keep their block layout. */
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    :has(> :not(svg.ui-icon, .test-action-icon, .reboot-icon)), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)),
+button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(svg.ui-icon, .test-action-icon, .reboot-icon)))) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+/* Font fallback may place visible CJK/Latin ink above its centered line box.
+   Reserve one CSS pixel of downward optical compensation without moving the
+   button frame, changing its minimum height or shifting glyph-only controls.
+   Keep the adjustment on the common pure-text action role, not on a dialog. */
 button:where(
     .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
     .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
@@ -144,15 +171,7 @@ button:where(
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
 )) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-/* Icon-and-label actions keep the same explicit alignment. */
-button:not([hidden]):where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-primary,.btn-danger,.primary,.secondary,.ka-btn,[data-busy-size]):has(> svg.ui-icon):not(:where(.ui-icon-button,.ui-sidebar-entry,.ui-segmented button)):not(:has(br)) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    padding-block-start: 2px;
 }
 button:where(
     .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,

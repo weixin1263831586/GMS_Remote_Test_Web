@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
 @import url("/static/css/theme.css?v=f73ae7a7827f");
-@import url("/static/css/apk-analysis.css?v=f70f95129362");
-@import url("/static/css/form-controls.css?v=d3f8fe9cf4e0");
+@import url("/static/css/apk-analysis.css?v=17392fb9ba59");
+@import url("/static/css/form-controls.css?v=1cca926d7b70");
 
 * {
     margin: 0;
@@ -1129,12 +1129,6 @@ body {
     flex-shrink: 0;
 }
 
-.device-group-header .btn-xxs {
-    padding: 2px 5px;
-
-    line-height: 1;
-}
-
 /* 分组弹框设备勾选列表 */
 .group-picklist {
     display: flex;
@@ -1265,7 +1259,6 @@ body {
 
 .adb-button-frame .btn-xxs:hover:not(:disabled),
 .vnc-button-frame .btn-xxs:hover:not(:disabled) {
-    transform: translateY(-1px);
     box-shadow: var(--shadow-md);
 }
 
