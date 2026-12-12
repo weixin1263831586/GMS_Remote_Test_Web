@@ -55,7 +55,9 @@ class ProxyClientAccessRequest(BaseModel):
 
 
 class ProxyRoutingRequest(BaseModel):
-    mode: Literal["smart", "global", "specified", "direct"]
+    mode: Literal["smart", "global", "specified", "direct"] | None = None
+    action: Literal["routing-domain-add", "routing-domain-remove"] | None = None
+    domain: str | None = Field(default=None, max_length=253)
 
 
 class ProxyBandwidthRequest(BaseModel):
@@ -196,7 +198,8 @@ def _install_scripts(config: dict) -> dict:
 
 
 _PROXY_ACTIONS = frozenset(("start", "stop", "enable", "disable", "allow-add", "allow-remove",
-                            "bandwidth-set", "client-limit", "routing-set", "routing-get"))
+                            "bandwidth-set", "client-limit", "routing-set", "routing-get",
+                            "routing-domain-add", "routing-domain-remove"))
 
 
 def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
@@ -204,7 +207,7 @@ def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
     if action not in _PROXY_ACTIONS and action != "capabilities":
         raise ValueError("Invalid proxy control action")
     frame = (action + (" " + client if client is not None else "") + "\n").encode("ascii")
-    if len(frame) > 128 or frame.count(b"\n") != 1:
+    if len(frame) > (280 if action in ("routing-domain-add", "routing-domain-remove") else 128) or frame.count(b"\n") != 1:
         raise ApiError.malformed_request("客户端控制参数无效")
     phase = "connect"
     try:
@@ -398,6 +401,7 @@ def _routing_status(config: dict, actions) -> dict:
     ready = configured and "routing-set" in actions and bool(host) and config.get("installer_enabled") is True
     revision = None
     policy_version = None
+    history = []
     if ready and "routing-get" in actions:
         try:
             published = _run_proxy_socket("routing-get")
@@ -413,10 +417,20 @@ def _routing_status(config: dict, actions) -> dict:
                 if (isinstance(version, str) and re.fullmatch(r"[1-9][0-9]{0,18}", version)
                         and int(version) <= (1 << 63) - 1):
                     policy_version = version
+                    raw_history = published.get("history", [])
+                    if isinstance(raw_history, list) and len(raw_history) <= 32:
+                        history = [{"version": e["version"], "revision": e["revision"]}
+                                   for e in raw_history if isinstance(e, dict)
+                                   and isinstance(e.get("version"), str)
+                                   and re.fullmatch(r"[1-9][0-9]{0,18}", e["version"])
+                                   and int(e["version"]) <= (1 << 63) - 1
+                                   and isinstance(e.get("revision"), str)
+                                   and re.fullmatch(r"[0-9a-f]{64}", e["revision"])]
         except ApiError:
             pass  # Publication state is unknown; never display a fabricated digest.
     return {"available": bool(ready), "configured": configured,
-            "revision": revision, "policy_version": policy_version,
+            "revision": revision, "policy_version": policy_version, "history": history,
+            "domain_edit_available": bool(ready and revision and {"routing-domain-add", "routing-domain-remove"}.issubset(actions)),
             "signed_policy_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/policy.json" if policy_version else "",
             "mode": mode, "policy": policy if configured else None,
             "profile_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/mihomo.json" if ready else "",
@@ -626,13 +640,28 @@ def proxy_routing_control(
         raise ApiError.conflict("已有代理控制操作进行中")
     try:
         config = _deployed_config()
-        if not _routing_status(config, _control_capabilities() - {"routing-get"})["available"]:
+        actions = _control_capabilities()
+        if not _routing_status(config, actions - {"routing-get"})["available"]:
             raise ApiError.dependency_unavailable("分流策略能力未部署，请升级 vpn-proxy")
-        reported = _run_proxy_socket("routing-set", body.mode)
-        if (not isinstance(reported, dict) or reported.get("action") != "routing-set"
-                or reported.get("client") != body.mode
-                or not isinstance(reported.get("policy"), dict)
-                or reported["policy"].get("mode") != body.mode
+        if body.mode is not None and body.action is None and body.domain is None:
+            action, value = "routing-set", body.mode
+        elif body.mode is None and body.action is not None and body.domain is not None:
+            action, value = body.action, body.domain.lower()
+            if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+                                r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+", body.domain):
+                raise ApiError.malformed_request("请输入合法域名后缀")
+        else:
+            raise ApiError.malformed_request("每次仅允许一种分流策略变更")
+        if action not in actions:
+            raise ApiError.dependency_unavailable("当前控制器不支持该策略操作")
+        reported = _run_proxy_socket(action, value)
+        policy = reported.get("policy") if isinstance(reported, dict) else None
+        domains = policy.get("proxy_domains") if isinstance(policy, dict) else None
+        confirmed = (isinstance(policy, dict) and
+                     (policy.get("mode") == value if action == "routing-set" else
+                      isinstance(domains, list) and ((value in domains) == (action == "routing-domain-add"))))
+        if (not isinstance(reported, dict) or reported.get("action") != action
+                or reported.get("client") != value or not confirmed
                 or not isinstance(reported.get("revision"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", reported["revision"])):
             raise ApiError.dependency_unavailable("策略发布结果未确认，请刷新状态，不要直接重试")
