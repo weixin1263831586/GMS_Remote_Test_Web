@@ -931,4 +931,3 @@ def test_identical_attachments_of_two_accounts_do_not_share_access(personal_clie
         assert payload[:4] not in response.content
         assert "etag" not in response.headers and "content-range" not in response.headers
     assert len(created) == 1 and _released(created) == []
-
