@@ -43,16 +43,26 @@
                 row.className = 'tech-field-card tech-field-stack';
                 row.innerHTML = `<span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#edit"></use></svg></span>`;
                 const label = document.createElement('label');
-                const input = document.createElement(field.multiline ? 'textarea' : 'input');
+                const choices = Array.isArray(field.options) ? field.options : null;
+                const input = document.createElement(choices ? 'select' : field.multiline ? 'textarea' : 'input');
                 input.id = `${id}-field-${index}`;
                 label.htmlFor = input.id;
                 label.textContent = field.label;
-                if (!field.multiline) input.type = field.type || 'text';
+                if (choices) {
+                    const placeholder = new Option(field.placeholder || '请选择', '');
+                    placeholder.disabled = Boolean(field.required);
+                    input.add(placeholder);
+                    for (const choice of choices) {
+                        input.add(new Option(String(choice.label ?? choice.value), String(choice.value)));
+                    }
+                } else {
+                    if (!field.multiline) input.type = field.type || 'text';
+                    input.placeholder = field.placeholder || '';
+                    if (field.maxLength) input.maxLength = field.maxLength;
+                }
                 input.name = field.name;
                 input.value = field.value || '';
-                input.placeholder = field.placeholder || '';
                 input.required = Boolean(field.required);
-                if (field.maxLength) input.maxLength = field.maxLength;
                 row.append(label, input);
                 container.append(row);
                 inputs.set(field.name, input);
@@ -84,7 +94,7 @@
             } else {
                 ModalLifecycle.mount(modal);
                 ModalLifecycle.openNative(modal);
-                (modal.querySelector('input,textarea') || modal.querySelector('[data-cancel]')).focus();
+                (modal.querySelector('input,textarea,select') || modal.querySelector('[data-cancel]')).focus();
             }
         });
     }
