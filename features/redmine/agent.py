@@ -100,7 +100,7 @@ class RedmineAgent:
         self.attachments_dir = attachments_dir or settings.data_root / "redmine/attachments"
         self.attachments_dir.mkdir(parents=True, exist_ok=True)
         self._model_analysis = IssueModelAnalysis(ai_analyzer_factory)
-        self._similarity = IssueSimilarity(self.db, self._model_analysis)
+        self._similarity = IssueSimilarity(self.db)
         self._attachments = AttachmentAnalysis(
             self.db, self.attachments_dir, report_analyzer_factory,
         )
