@@ -1669,6 +1669,42 @@ class ReportFileBytePageTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
             self.assertEqual(json.loads(response.body)["code"], "MALFORMED_REQUEST")
 
+    def test_directory_preview_discloses_truncation_and_pages_all_members(self):
+        for number in range(105):
+            (self.result_dir / f"evidence-{number:03}.txt").write_bytes(b"evidence")
+        preview = json.loads(self._call(file=None).body)
+        self.assertFalse(preview["coverage"]["response_complete"])
+        self.assertEqual(preview["coverage"]["next_directory_offset"], 0)
+        first = json.loads(self._call(file=None, directory_offset=0, directory_limit=50).body)
+        self.assertEqual(first["coverage"]["total_files"], 107)
+        self.assertEqual(first["coverage"]["next_directory_offset"], 50)
+        files = list(first["files"])
+        offset = first["coverage"]["next_directory_offset"]
+        while offset is not None:
+            page = json.loads(self._call(
+                file=None, directory_offset=offset, directory_limit=50,
+                expected_directory_sha256=first["directory_sha256"],
+            ).body)
+            files.extend(page["files"])
+            offset = page["coverage"]["next_directory_offset"]
+        self.assertEqual(len({item["file"] for item in files}), 107)
+        self.assertIn("logs/host_log.txt", [item["file"] for item in files])
+        self.assertTrue(all("path" not in item for item in files))
+
+    def test_directory_continuation_requires_matching_metadata_digest(self):
+        first = json.loads(self._call(file=None, directory_offset=0, directory_limit=1).body)
+        self.assertEqual(self._call(file=None, directory_offset=1).status_code, 400)
+        (self.result_dir / "new.txt").write_bytes(b"new")
+        changed = self._call(
+            file=None, directory_offset=1,
+            expected_directory_sha256=first["directory_sha256"],
+        )
+        self.assertEqual(changed.status_code, 409)
+
+    def test_directory_page_rejects_member_and_unauthorized_access(self):
+        self.assertEqual(self._call(directory_offset=0).status_code, 400)
+        self.assertEqual(self._call(file=None, directory_offset=0, accessible=False).status_code, 404)
+
     def test_legacy_modes_are_untouched_by_the_page_switches(self):
         preview = self._call()
         listing = self._call(file=None)

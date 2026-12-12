@@ -60,6 +60,7 @@ from .repository import test_report_db
 router = APIRouter()
 REPORT_FILE_VIEW_MAX_BYTES = 1024 * 1024
 REPORT_FILE_PAGE_MAX_BYTES = 256 * 1024
+REPORT_DIRECTORY_PAGE_MAX_FILES = 500
 REPORT_EVIDENCE_MEDIA_TYPE = "application/octet-stream"
 REPORT_EVIDENCE_CHUNK_BYTES = 1024 * 1024
 _SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
@@ -586,6 +587,18 @@ async def download_report(
             )
         ),
     ] = None,
+    directory_offset: Annotated[
+        int | None,
+        Query(ge=0, description="List report member metadata from this offset instead of the legacy bounded directory preview"),
+    ] = None,
+    directory_limit: Annotated[
+        int,
+        Query(ge=1, le=REPORT_DIRECTORY_PAGE_MAX_FILES, description="Maximum number of report members per directory page"),
+    ] = 200,
+    expected_directory_sha256: Annotated[
+        str | None,
+        Query(description="Directory metadata SHA-256 from the first page; required for nonzero directory_offset"),
+    ] = None,
     path: str = Query(None, include_in_schema=False),
 ):
     """Unified report interface: list files, download ZIP, or read file content.
@@ -593,7 +606,9 @@ async def download_report(
     Without ``raw`` or ``byte_offset`` a selected ``file`` returns the bounded
     JSON text preview and no ``file`` returns the file listing. ``raw`` serves
     the member as exact bytes; ``byte_offset`` pages it as base64 over the
-    opened member. The three modes are mutually exclusive.
+    opened member. Directory listing can be paged with ``directory_offset``;
+its metadata digest does not substitute for each member's content digest.
+The read, directory and ZIP modes are mutually exclusive.
     """
     principal = require_authenticated_user(request)
     # Report file browsing/download needs reports.read for agent
@@ -616,6 +631,25 @@ async def download_report(
         if raw and (download or not file):
             raise ApiError.malformed_request(
                 "raw=true requires the file parameter and cannot be combined with download=true"
+            )
+        directory_paged = directory_offset is not None
+        directory_digest_expected = None
+        if directory_paged:
+            if file or raw or download or byte_offset is not None:
+                raise ApiError.malformed_request(
+                    "directory_offset is only valid for directory listing"
+                )
+            if directory_offset < 0 or not 1 <= directory_limit <= REPORT_DIRECTORY_PAGE_MAX_FILES:
+                raise ApiError.malformed_request("Invalid directory page window")
+        if expected_directory_sha256 is not None:
+            directory_digest_expected = expected_directory_sha256.strip().lower()
+            if not directory_paged or not _SHA256_HEX.fullmatch(directory_digest_expected):
+                raise ApiError.malformed_request(
+                    "expected_directory_sha256 requires directory_offset and a 64-hex-digit SHA-256"
+                )
+        if directory_paged and directory_offset > 0 and directory_digest_expected is None:
+            raise ApiError.malformed_request(
+                "Nonzero directory_offset requires expected_directory_sha256"
             )
         page_requested = byte_offset is not None
         if page_requested and (raw or download or not file):
@@ -777,25 +811,76 @@ async def download_report(
             if FileUtils is None:
                 # 依赖缺失是 503（dependency unavailable），不是 500。
                 return error_response("Report file service is not configured", 503)
-            all_files = []
-            result_files = FileUtils.list_directory_files(report_dir, max_files=100, relative_to=report_dir)
-            all_files.extend(result_files)
-
+            # Legacy browser callers keep up to 100 members per root; read
+            # one extra member to disclose whether that preview is incomplete.
+            # Explicit directory pages enumerate metadata, not member contents.
+            limit = None if directory_paged else 101
+            result_files = await asyncio.to_thread(
+                FileUtils.list_directory_files, report_dir, max_files=limit, relative_to=report_dir
+            )
             log_files = []
             if has_logs:
-                log_files = FileUtils.list_directory_files(logs_dir, max_files=100, relative_to=logs_dir)
+                log_files = await asyncio.to_thread(
+                    FileUtils.list_directory_files, logs_dir, max_files=limit, relative_to=logs_dir
+                )
                 for file_info in log_files:
-                    file_info["relative_path"] = os.path.join("logs", file_info["relative_path"])
-                all_files.extend(log_files)
-
-            logger.info(f"[DOWNLOAD] Found {len(all_files)} files (results: {len(result_files)}, logs: {len(log_files) if has_logs else 0})")
+                    file_info["relative_path"] = "logs/" + file_info["relative_path"]
+            if not directory_paged:
+                complete = len(result_files) <= 100 and len(log_files) <= 100
+                all_files = result_files[:100] + log_files[:100]
+            else:
+                all_files = sorted(
+                    result_files + log_files, key=lambda item: item["relative_path"]
+                )
             safe_files = []
             for file_info in all_files:
                 item = dict(file_info)
                 item.pop("path", None)
                 item["file"] = item.get("relative_path", "")
                 safe_files.append(item)
-            return JSONResponse(content={"success": True, "files": safe_files})
+            if not directory_paged:
+                return JSONResponse(content={
+                    "success": True,
+                    "files": safe_files,
+                    "coverage": {
+                        "response_complete": complete,
+                        "next_directory_offset": None if complete else 0,
+                    },
+                })
+
+            # Bind subsequent pages to the selected report and the ordered
+            # directory metadata. Individual evidence reads still validate the
+            # raw member digest separately.
+            material = json.dumps(
+                [str(report.get("report_id") or ""), report_timestamp, safe_files],
+                sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+            ).encode("utf-8")
+            directory_sha256 = hashlib.sha256(material).hexdigest()
+            if directory_digest_expected is not None and directory_digest_expected != directory_sha256:
+                raise ApiError.conflict(
+                    "Report directory changed; restart from directory_offset=0",
+                    details={
+                        "expected_directory_sha256": directory_digest_expected,
+                        "actual_directory_sha256": directory_sha256,
+                    },
+                )
+            total = len(safe_files)
+            if directory_offset > total:
+                raise ApiError.malformed_request("directory_offset exceeds the number of members")
+            end = min(directory_offset + directory_limit, total)
+            return JSONResponse(content={
+                "success": True,
+                "files": safe_files[directory_offset:end],
+                "directory_sha256": directory_sha256,
+                "coverage": {
+                    "source_complete": True,
+                    "response_complete": directory_offset == 0 and end == total,
+                    "start": directory_offset,
+                    "end": end,
+                    "total_files": total,
+                    "next_directory_offset": end if end < total else None,
+                },
+            })
         else:
             return error_response("Please provide report_id or report_timestamp", 400)
 

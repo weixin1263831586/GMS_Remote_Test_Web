@@ -203,7 +203,7 @@ def create_zip_from_multiple_directories(
 
 def list_directory_files(
     directory: str,
-    max_files: int = 100,
+    max_files: int | None = 100,
     relative_to: str | None = None,
 ) -> list[dict]:
     if not os.path.exists(directory):
@@ -223,7 +223,7 @@ def list_directory_files(
                     'size': os.path.getsize(path),
                 }
             )
-            if len(result) >= max_files:
+            if max_files is not None and len(result) >= max_files:
                 return result
     return result
 
@@ -235,7 +235,7 @@ class FileUtils:
     @staticmethod
     def list_directory_files(
         directory: str,
-        max_files: int = 100,
+        max_files: int | None = 100,
         relative_to: str | None = None,
     ) -> list[dict[str, Any]]:
         return list_directory_files(directory, max_files=max_files, relative_to=relative_to)

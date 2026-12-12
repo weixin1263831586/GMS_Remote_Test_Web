@@ -24502,7 +24502,7 @@
     },
     "/api/reports/download": {
       "get": {
-        "description": "Unified report interface: list files, download ZIP, or read file content.\n\nWithout ``raw`` or ``byte_offset`` a selected ``file`` returns the bounded\nJSON text preview and no ``file`` returns the file listing. ``raw`` serves\nthe member as exact bytes; ``byte_offset`` pages it as base64 over the\nopened member. The three modes are mutually exclusive.",
+        "description": "Unified report interface: list files, download ZIP, or read file content.\n\nWithout ``raw`` or ``byte_offset`` a selected ``file`` returns the bounded\nJSON text preview and no ``file`` returns the file listing. ``raw`` serves\nthe member as exact bytes; ``byte_offset`` pages it as base64 over the\nopened member. Directory listing can be paged with ``directory_offset``;\nits metadata digest does not substitute for each member's content digest.\nThe read, directory and ZIP modes are mutually exclusive.",
         "parameters": [
           {
             "in": "query",
@@ -24602,6 +24602,57 @@
               ],
               "description": "64 hex digits (either case) the member must digest to; a byte page whose member digests differently is refused with 409",
               "title": "Expected Sha256"
+            }
+          },
+          {
+            "description": "List report member metadata from this offset instead of the legacy bounded directory preview",
+            "in": "query",
+            "name": "directory_offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List report member metadata from this offset instead of the legacy bounded directory preview",
+              "title": "Directory Offset"
+            }
+          },
+          {
+            "description": "Maximum number of report members per directory page",
+            "in": "query",
+            "name": "directory_limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Maximum number of report members per directory page",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Directory Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Directory metadata SHA-256 from the first page; required for nonzero directory_offset",
+            "in": "query",
+            "name": "expected_directory_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Directory metadata SHA-256 from the first page; required for nonzero directory_offset",
+              "title": "Expected Directory Sha256"
             }
           }
         ],
