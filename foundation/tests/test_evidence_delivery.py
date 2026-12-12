@@ -256,6 +256,38 @@ def test_response_serves_the_digest_bound_copy_with_the_domain_headers(source):
     assert not Path(pinned.directory).exists()
 
 
+def test_response_owns_evidence_headers_case_insensitively(source):
+    pinned = pin_evidence_file(lambda: open_regular_file(source))
+    response = pinned_evidence_response(
+        pinned,
+        headers={
+            "etag": '"stale"',
+            "CACHE-CONTROL": "public, max-age=3600",
+            "x-evidence-sha256": "wrong",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+    try:
+        for key, value in (
+            ("etag", f'"{DIGEST}"'),
+            ("cache-control", "private, no-store"),
+            ("x-evidence-sha256", DIGEST),
+        ):
+            assert response.headers.getlist(key) == [value]
+        assert response.headers["x-content-type-options"] == "nosniff"
+        status, _, body = asyncio.run(_collect(response, {"range": "bytes=0-3", "if-range": '"stale"'}))
+        assert (status, body) == (200, PAYLOAD)
+    finally:
+        discard_pinned_evidence(pinned.directory)
+
+
+def test_caller_etag_cannot_bind_an_invalid_digest(source):
+    pinned = pin_evidence_file(lambda: open_regular_file(source))._replace(sha256="invalid")
+    with pytest.raises(ApiError):
+        pinned_evidence_response(pinned, headers={"ETag": '"caller-value"'})
+    assert not Path(pinned.directory).exists()
+
+
 @pytest.mark.parametrize(
     ("filename", "disposition"),
     [
