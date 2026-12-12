@@ -9,6 +9,8 @@ let vpnProxyInstallCommands = {linux: '', windows: ''};
 let vpnProxyBandwidth = {};
 let vpnProxyLimitTarget = null;
 let vpnProxyPolicyKey = null;
+let vpnProxyRoutingKey = null;
+let vpnProxyRouting = {};
 
 function vpnProxyText(id, value) {
     const node = document.getElementById(id);
@@ -254,6 +256,7 @@ function vpnProxyRenderBandwidth(snapshot) {
 }
 
 function vpnProxyRender(data) {
+    vpnProxyRenderRouting(data.routing);
     vpnProxyRenderPolicy(data.bandwidth_control);
     vpnProxyRenderBandwidth(data.clients);
     const services = data.services || {};
@@ -328,6 +331,7 @@ async function refreshVpnProxyPanel(signal = null) {
         vpnProxyRenderBandwidth(null);
         vpnProxyRenderClients([], {}, '统计数据不可用');
         document.getElementById('vpn-proxy-allow-add').disabled = true;
+        vpnProxyRenderRouting(null);
         vpnProxyInstallCommands = {linux: '', windows: ''};
         document.getElementById('vpn-proxy-linux-command').value = '';
         document.getElementById('vpn-proxy-windows-command').value = '';
@@ -341,6 +345,7 @@ function openVpnProxyPanel() {
     closeVpnProxyClientLimit();
     document.getElementById('vpn-proxy-policy-details').open = false;
     vpnProxyPolicyKey = null;
+    vpnProxyRoutingKey = null;
     ModalManager.open('vpn-proxy-modal');
     ModalManager.onClose('vpn-proxy-modal', () => {
         vpnProxyRequestGeneration++;
@@ -434,3 +439,59 @@ async function vpnProxyCopyCommand(id) {
 }
 function copyVpnProxyLinux() { return vpnProxyCopyCommand('vpn-proxy-linux-command'); }
 function copyVpnProxyWindows() { return vpnProxyCopyCommand('vpn-proxy-windows-command'); }
+
+
+function vpnProxyRenderRouting(routing) {
+    vpnProxyRouting = routing || {};
+    const select = document.getElementById('vpn-proxy-routing-mode');
+    const save = document.getElementById('vpn-proxy-routing-save');
+    const profile = document.getElementById('vpn-proxy-profile-url');
+    if (!select || !save || !profile) return;
+    const ready = vpnProxyRouting.available === true;
+    const key = JSON.stringify([ready, vpnProxyRouting.mode]);
+    if (key !== vpnProxyRoutingKey) {
+        select.value = ready ? vpnProxyRouting.mode : 'smart';
+        vpnProxyRoutingKey = key;
+    }
+    select.disabled = !ready || vpnProxyBusy;
+    save.disabled = !ready || vpnProxyBusy;
+    profile.value = ready ? vpnProxyRouting.profile_url : '';
+    vpnProxyText('vpn-proxy-routing-state', ready
+        ? '服务端已发布 · 客户端生效未知 · Geo 数据' + (routing.policy?.geodata ? '启用' : '未启用')
+        : '分流能力未部署或安装服务未启用');
+}
+
+async function saveVpnProxyRouting() {
+    if (vpnProxyBusy || vpnProxyRouting.available !== true) return;
+    const mode = document.getElementById('vpn-proxy-routing-mode').value;
+    if (!['smart', 'specified', 'global', 'direct'].includes(mode)) return;
+    vpnProxyBusy = true;
+    try {
+        if (!await showConfirmDialog('vpn-proxy 分流策略',
+            '确定发布新的客户端分流模式？需管理员二次验证；现有客户端须重新获取、校验并加载配置。')) return;
+        vpnProxyOperationError = '';
+        document.getElementById('vpn-proxy-routing-save').disabled = true;
+        const result = await apiCall('/api/tools/vpn-proxy/routing-control', 'POST', {mode},
+            {timeoutMs: 430000, silentToast: true});
+        if (!result.success) throw new Error(result.error || '策略发布失败');
+        showToast('策略已发布，客户端生效待确认', 'success');
+        vpnProxyRoutingKey = null;
+    } catch (error) {
+        vpnProxyOperationError = '分流策略发布失败：' + error.message;
+        showToast(vpnProxyOperationError, 'error');
+    } finally {
+        vpnProxyBusy = false;
+        await refreshVpnProxyPanel();
+    }
+}
+
+async function copyVpnProxyProfile() {
+    const value = vpnProxyRouting.profile_url;
+    if (vpnProxyRouting.available !== true || !value) {
+        showToast('分流配置不可用', 'warning'); return;
+    }
+    try {
+        await navigator.clipboard.writeText(value);
+        showToast('已复制分流配置地址', 'success');
+    } catch (_) { showToast('复制失败，请选中文本手动复制', 'error'); }
+}

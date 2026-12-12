@@ -52,6 +52,10 @@ class ProxyClientAccessRequest(BaseModel):
     client: str
 
 
+class ProxyRoutingRequest(BaseModel):
+    mode: Literal["smart", "global", "specified", "direct"]
+
+
 class ProxyBandwidthRequest(BaseModel):
     action: Literal["bandwidth-set", "client-limit"]
     download_mbps: int = Field(strict=True, ge=0, le=1000000)
@@ -166,7 +170,7 @@ def _install_scripts(config: dict) -> dict:
 
 
 _PROXY_ACTIONS = frozenset(("start", "stop", "enable", "disable", "allow-add", "allow-remove",
-                            "bandwidth-set", "client-limit"))
+                            "bandwidth-set", "client-limit", "routing-set"))
 
 
 def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
@@ -350,6 +354,20 @@ def _aggregate_clients(stats: dict | None, config: dict, disabled: list[str], st
     }
 
 
+def _routing_status(config: dict, actions) -> dict:
+    """Expose deployed policy, not a claim about the remote client's state."""
+    policy = config.get("routing_policy")
+    host = _host(config)
+    configured = isinstance(policy, dict)
+    mode = policy.get("mode", "smart") if configured else None
+    ready = configured and "routing-set" in actions and bool(host) and config.get("installer_enabled") is True
+    return {"available": bool(ready), "configured": configured,
+            "mode": mode, "policy": policy if configured else None,
+            "profile_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/mihomo.json" if ready else "",
+            "local_proxy_url": "http://127.0.0.1:17890" if ready else "",
+            "client_applied": None}
+
+
 @router.get("/status")
 def proxy_status(
     _user: CurrentUser | None = Depends(require_authenticated_user_when_auth_required),
@@ -403,6 +421,7 @@ def proxy_status(
             "allowlist_available": bool({"allow-add", "allow-remove"}.issubset(actions) and not disabled_error),
             "error": disabled_error,
         },
+        "routing": _routing_status(config, actions),
         "install": _install_scripts(config),
     }}
 
@@ -534,6 +553,32 @@ def proxy_bandwidth_control(
                 or reported.get("client") != frame or reported.get("policy") != expected
                 or (reported.get("download_capacity_mbps"), reported.get("upload_capacity_mbps")) != capacities):
             raise ApiError.dependency_unavailable("带宽控制结果未确认，请刷新状态，不要直接重试")
+        return {"success": True, "data": reported}
+    finally:
+        _CONTROL_LOCK.release()
+
+
+@router.post("/routing-control", include_in_schema=False)
+@handle_api_errors
+def proxy_routing_control(
+    body: ProxyRoutingRequest,
+    _admin: CurrentUser = Depends(require_elevated_admin),
+) -> dict:
+    """Delegate policy publication to the upstream privileged owner."""
+    if not _CONTROL_LOCK.acquire(blocking=False):
+        raise ApiError.conflict("已有代理控制操作进行中")
+    try:
+        config = _deployed_config()
+        if not _routing_status(config, _control_capabilities())["available"]:
+            raise ApiError.dependency_unavailable("分流策略能力未部署，请升级 vpn-proxy")
+        reported = _run_proxy_socket("routing-set", body.mode)
+        if (not isinstance(reported, dict) or reported.get("action") != "routing-set"
+                or reported.get("client") != body.mode
+                or not isinstance(reported.get("policy"), dict)
+                or reported["policy"].get("mode") != body.mode
+                or not isinstance(reported.get("revision"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", reported["revision"])):
+            raise ApiError.dependency_unavailable("策略发布结果未确认，请刷新状态，不要直接重试")
         return {"success": True, "data": reported}
     finally:
         _CONTROL_LOCK.release()

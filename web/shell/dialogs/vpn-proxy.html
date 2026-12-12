@@ -82,6 +82,25 @@
                 </div>
                 <p class="vpn-proxy-hint" id="vpn-proxy-allow-note">移除仅删除对应授权规则；共享网段单独成行。修改授权将重启防火墙和代理，短暂中断现有连接。</p>
             </section>
+            <section class="vpn-proxy-panel-section" aria-label="客户端网络分流">
+                <div class="vpn-proxy-panel-heading"><strong>客户端网络分流（Mihomo）</strong><span id="vpn-proxy-routing-state" class="vpn-proxy-hint">等待确认</span></div>
+                <div class="vpn-proxy-allow-form input-with-btn">
+                    <label for="vpn-proxy-routing-mode">分流模式</label>
+                    <select id="vpn-proxy-routing-mode" class="entry-field" disabled>
+                        <option value="smart">智能分流</option><option value="specified">指定域名代理</option>
+                        <option value="global">应用层全局代理（内网绕过）</option><option value="direct">全部直连</option>
+                    </select>
+                    <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-routing-save" data-click="saveVpnProxyRouting" disabled>发布策略</button>
+                </div>
+                <div class="vpn-proxy-install-list">
+                    <div class="vpn-proxy-install-row">
+                        <span aria-hidden="true">↗</span><label for="vpn-proxy-profile-url">分流配置</label>
+                        <input type="text" id="vpn-proxy-profile-url" readonly placeholder="分流能力未部署" />
+                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyProfile" data-busy-size="short">复制</button>
+                    </div>
+                </div>
+                <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">需在客户端安装可信 Mihomo 内核，下载配置并校验后启动，应用代理指向 127.0.0.1:17890。旧安装命令仍为传统直连远程代理。发布不代表客户端已生效。</p>
+            </section>
             <section class="vpn-proxy-panel-section vpn-proxy-install-section" aria-label="新客户端接入">
                 <div class="vpn-proxy-panel-heading"><strong>新客户端部署</strong><span class="vpn-proxy-hint">复制完整安装命令到目标设备运行</span></div>
                 <div class="vpn-proxy-install-list">

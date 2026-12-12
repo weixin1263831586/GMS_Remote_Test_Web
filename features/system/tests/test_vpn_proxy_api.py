@@ -441,3 +441,33 @@ def test_bandwidth_control_rejects_unauthorized_client_and_invalid_capacities():
 def test_policy_mutations_use_common_security_audit():
     from features.system.security_audit_utils import should_audit_request
     assert should_audit_request('/api/tools/vpn-proxy/bandwidth-control', 'web', 'POST')
+
+
+def test_routing_status_does_not_claim_remote_application():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart", "geodata": False}}
+    assert not mod._routing_status(cfg, set())["available"]
+    state = mod._routing_status(cfg, {"routing-set"})
+    assert state["available"]
+    assert state["profile_url"] == "http://proxy.internal:8089/mihomo.json"
+    assert state["client_applied"] is None
+
+
+def test_routing_control_uses_fixed_socket_and_verifies_publication():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    request = mod.ProxyRoutingRequest(mode="specified")
+    reply = {"action": "routing-set", "client": "specified",
+             "policy": {"mode": "specified"}, "revision": "a" * 64}
+    with patch.object(mod, "_deployed_config", return_value=cfg), \
+            patch.object(mod, "_control_capabilities", return_value={"routing-set"}), \
+            patch.object(mod, "_run_proxy_socket", return_value=reply) as run:
+        assert mod.proxy_routing_control(request, _admin=MagicMock())["success"]
+        run.assert_called_once_with("routing-set", "specified")
+        reply["revision"] = ""
+        assert mod.proxy_routing_control(request, _admin=MagicMock()).status_code == 503
+
+
+def test_routing_mutation_uses_common_security_audit():
+    from features.system.security_audit_utils import should_audit_request
+    assert should_audit_request('/api/tools/vpn-proxy/routing-control', 'web', 'POST')
