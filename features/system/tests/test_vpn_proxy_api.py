@@ -107,6 +107,30 @@ def test_deployed_control_socket_handles_stop_without_sudo(reply, expected_statu
     connection.sendall.assert_called_once_with(b"stop\n")
 
 
+def test_control_transport_reset_is_not_retried(caplog):
+    factory = MagicMock()
+    connection = factory.return_value.__enter__.return_value
+    connection.makefile.return_value.__enter__.return_value.readline.side_effect = ConnectionResetError(
+        104, "private host detail")
+    with patch.object(mod.socket, "socket", factory):
+        with pytest.raises(mod.ApiError):
+            mod._run_proxy_socket("allow-add", "172.16.14.129/32")
+    connection.sendall.assert_called_once_with(b"allow-add 172.16.14.129/32\n")
+    assert "action=allow-add phase=receive" in caplog.text
+    assert "private host detail" not in caplog.text
+
+
+def test_control_socket_accept_limit_allows_concurrent_probes():
+    root = Path(__file__).resolve().parents[3]
+    installer = (root / "scripts/deployment/install_vpn_proxy_control.sh").read_text()
+    restart = (root / "restart_services.sh").read_text()
+    assert "MaxConnections=16" in installer
+    assert "SocketMode=0600" in installer
+    assert "NoNewPrivileges=true" in installer
+    assert "MaxConnections=16" in restart
+    assert "--property=MaxConnections" in restart
+
+
 def test_control_refuses_missing_deployment():
     with patch.object(mod, "_deployed_config", return_value={}):
         response = mod.proxy_control(mod.ProxyControlRequest(action="start"), _admin=MagicMock())

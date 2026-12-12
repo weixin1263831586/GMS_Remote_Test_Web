@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import re
 import shutil
 import socket
@@ -41,6 +42,7 @@ SERVICES = {
     "installer": "rk-vpn-proxy-installer.service",
 }
 _CONTROL_LOCK = threading.Lock()
+_LOG = logging.getLogger(__name__)
 
 
 class ProxyControlRequest(BaseModel):
@@ -204,12 +206,15 @@ def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
     frame = (action + (" " + client if client is not None else "") + "\n").encode("ascii")
     if len(frame) > 128 or frame.count(b"\n") != 1:
         raise ApiError.malformed_request("客户端控制参数无效")
+    phase = "connect"
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(3)
             connection.connect(str(CONTROL_SOCKET))
+            phase = "send"
             connection.settimeout(3 if action == "capabilities" else 420)
             connection.sendall(frame)
+            phase = "receive"
             with connection.makefile("rb") as reply:
                 response = reply.readline(65537)
                 if action in ("start", "stop") and response == b"OK\n":
@@ -219,6 +224,7 @@ def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
                     if isinstance(result, dict):
                         return result
     except TimeoutError as error:
+        _LOG.warning("VPN control timeout action=%s phase=%s", action, phase)
         raise ApiError.dependency_timeout(
             "等待代理控制结果超时，执行结果未知，请刷新状态，不要直接重试",
         ) from error
@@ -228,10 +234,15 @@ def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
             next_actions=({"action": "先更新 vpn-proxy，再运行 GMS restart_services.sh"},),
         ) from error
     except (OSError, ValueError) as error:
-        raise ApiError.dependency_unavailable(
-            "无法取得本机代理控制结果，请检查 systemd 控制服务日志",
-        ) from error
-    raise ApiError.dependency_unavailable("代理控制服务执行失败，请检查 systemd 日志")
+        # Log diagnostic metadata locally, never disclose host paths or helper stderr to Web clients.
+        _LOG.warning("VPN control failure action=%s phase=%s type=%s errno=%s",
+                     action, phase, type(error).__name__, getattr(error, "errno", None))
+        message = ("无法连接本机代理控制套接字，请检查 systemd 控制服务"
+                   if phase == "connect" else
+                   "本机代理控制连接中断或响应无效，执行结果未知，请刷新状态后核对授权规则")
+        raise ApiError.dependency_unavailable(message) from error
+    _LOG.warning("VPN control missing or invalid reply action=%s bytes=%d", action, len(response))
+    raise ApiError.dependency_unavailable("代理控制服务未返回有效结果，请刷新状态并检查 systemd 日志")
 
 
 def _control_capabilities() -> frozenset[str]:

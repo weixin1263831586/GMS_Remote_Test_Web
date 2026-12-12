@@ -54,7 +54,9 @@ ListenStream=/run/$control_name.sock
 SocketUser=$run_user
 SocketMode=0600
 Accept=yes
-MaxConnections=1
+# Bounded concurrent read probes must not reset an in-flight mutation socket.
+# The handler and deployment flock, not the accept limit, serialize mutations.
+MaxConnections=16
 RemoveOnStop=yes
 
 [Install]
