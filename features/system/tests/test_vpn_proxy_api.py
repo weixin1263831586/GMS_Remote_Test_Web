@@ -406,3 +406,33 @@ def test_status_preserves_bandwidth_and_unknown_capacity():
         assert data["clients"]["bandwidth"] == snapshot["bandwidth"]
         assert data["control_available"] == {"start": True, "stop": True}
         assert not data["client_access"]["available"]
+
+
+def test_bandwidth_control_uses_only_socket_and_verifies_result():
+    request = mod.ProxyBandwidthRequest(action="bandwidth-set", download_mbps=100, upload_mbps=20)
+    # default client upload 10 <= measured 20
+    policy = {"reserve_percent": 20, "client_down_mbps": 30, "client_up_mbps": 10,
+              "max_connections": 128, "clients": {}}
+    reply = {"action": "bandwidth-set", "client": "100 20 20 30 10 128",
+             "policy": policy, "download_capacity_mbps": 100, "upload_capacity_mbps": 20}
+    with patch.object(mod, "_deployed_config", return_value={"allowed_clients": ["10.0.0.0/24"]}), \
+            patch.object(mod, "_control_capabilities", return_value={"bandwidth-set"}), \
+            patch.object(mod, "_run_proxy_socket", return_value=reply) as socket_call:
+        assert mod.proxy_bandwidth_control(request, _admin=MagicMock())["success"]
+        socket_call.assert_called_once_with("bandwidth-set", "100 20 20 30 10 128")
+        reply["policy"] = {}
+        assert mod.proxy_bandwidth_control(request, _admin=MagicMock()).status_code == 503
+
+
+def test_bandwidth_control_rejects_unauthorized_client_and_invalid_capacities():
+    cfg = {"vpn_download_mbps": 100, "vpn_upload_mbps": 20,
+           "allowed_clients": ["10.0.0.0/24"], "bandwidth_policy": {"reserve_percent": 20}}
+    with patch.object(mod, "_deployed_config", return_value=cfg), \
+            patch.object(mod, "_control_capabilities", return_value={"client-limit", "bandwidth-set"}), \
+            patch.object(mod, "_run_proxy_socket") as socket_call:
+        request = mod.ProxyBandwidthRequest(action="client-limit", client="172.16.0.2",
+                                            download_mbps=5, upload_mbps=2)
+        assert mod.proxy_bandwidth_control(request, _admin=MagicMock()).status_code == 400
+        request = mod.ProxyBandwidthRequest(action="bandwidth-set", download_mbps=0, upload_mbps=20)
+        assert mod.proxy_bandwidth_control(request, _admin=MagicMock()).status_code == 400
+        socket_call.assert_not_called()

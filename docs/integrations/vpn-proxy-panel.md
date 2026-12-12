@@ -20,3 +20,7 @@ Controller 安装器在检测到同机已部署的代理和防火墙时，自动
 客户端统计使用项目已有的 `client-stats.sh json` / Web `/api/stats` 设计；本版优先复用只读 Web API，避免在 GMS HTTP 请求内执行 root Python 脚本。若需远程主机管理，后续应通过 Worker 安全能力或专门认证桥接服务，不能让 GMS 后端直连未经认证的任意 URL。
 
 统一客户端列表以 IP 聚合 TCP 与最近访问记录，并保留离线授权、共享 CIDR 与禁用记录。新增/移除授权通过已部署新版固定 helper 的 allow-add / allow-remove 动作执行；具体权限和重启影响见 [部署说明](../deployment/vpn-proxy-management.md)。
+
+## 带宽保护与监控
+
+GMS 复用上游统计快照、5 秒公共轮询和 v2 控制套接字。`/bandwidth-control` 是管理员二次验证的内部 POST 接口，沿用公共请求安全审计；只传递固定策略动作，不运行 tc/nft/Squid 命令。配置窗口内可设置实测上下行容量、保留百分比、每 IP 默认上限及并发限制；客户端限速编辑区可覆盖单 IP 上限，两个 0 恢复默认。未配置容量不宣称已限流。VPN 总带宽包含非代理流量，客户端速率为存活 TCP 连接估计下限，趋势采样缺失不显示为零。保存会短暂重启运行中的代理。先升级 vpn-proxy，再升级 GMS；旧协议缺少新动作时自动禁用策略按钮。限速执行、回滚及防泄漏由 vpn-proxy 负责。

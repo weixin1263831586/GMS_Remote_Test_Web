@@ -40,11 +40,41 @@
                     <div class="vpn-proxy-stat"><span>出口负载</span><strong id="vpn-proxy-load">—</strong></div>
                     <div class="vpn-proxy-stat"><span>TCP 连接总数</span><strong id="vpn-proxy-connections">—</strong></div>
                 </div>
-                <p class="vpn-proxy-hint">网卡总流量含非代理流量；容量需管理员配置，仅监控，不自动限流。客户端流量为近期已记录请求累计。</p>
+                <div class="vpn-proxy-panel-heading vpn-proxy-trend-heading"><strong>最近 5 分钟带宽趋势</strong><span class="vpn-proxy-hint">下行 / 上行 · Mbps</span></div>
+                <svg id="vpn-proxy-bandwidth-trend" class="vpn-proxy-bandwidth-trend" viewBox="0 0 600 76" role="img" aria-label="VPN 网卡带宽历史">
+                    <path d="M40 6V58H596" stroke="currentColor" fill="none" opacity=".45"/>
+                    <path id="vpn-proxy-trend-down" class="vpn-proxy-trend-down" fill="none" stroke-width="2"/>
+                    <path id="vpn-proxy-trend-up" class="vpn-proxy-trend-up" fill="none" stroke-width="2"/>
+                    <text id="vpn-proxy-trend-max" x="0" y="13" fill="currentColor">—</text>
+                    <text x="40" y="73" fill="currentColor">5 分钟前</text><text x="596" y="73" text-anchor="end" fill="currentColor">现在</text>
+                </svg>
+                <p class="vpn-proxy-hint"><span class="vpn-proxy-trend-down">━ 下载</span>　<span class="vpn-proxy-trend-up">━ 上传</span>　网卡总流量含非代理流量，客户端 TCP 实时速率为估算下限。</p>
+                <details id="vpn-proxy-policy-details">
+                    <summary>带宽保护配置：<span id="vpn-proxy-policy-state">等待确认</span></summary>
+                    <div class="vpn-proxy-policy-grid">
+                        <label>实测下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-down" min="1" max="1000000" step="1" placeholder="未设置"></label>
+                        <label>实测上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-up" min="1" max="1000000" step="1" placeholder="未设置"></label>
+                        <label>系统保留 %<input class="entry-field" type="number" id="vpn-proxy-policy-reserve" min="10" max="90" step="1" value="20"></label>
+                        <label>单客户端下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-client-down" min="1" step="1" value="30"></label>
+                        <label>单客户端上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-client-up" min="1" step="1" value="10"></label>
+                        <label>单 IP 并发上限<input class="entry-field" type="number" id="vpn-proxy-policy-connections" min="1" max="4096" step="1" value="128"></label>
+                    </div>
+                    <div class="vpn-proxy-panel-heading"><span class="vpn-proxy-hint">保存需管理员二次验证；运行中的代理会短暂中断。保护采用内核限速，非绝对带宽保证。</span><button class="btn-xxs btn-primary" type="button" id="vpn-proxy-policy-save" data-click="saveVpnProxyBandwidth" disabled>保存策略</button></div>
+                </details>
             </section>
             <section class="vpn-proxy-panel-section" aria-label="客户端列表">
                 <div class="vpn-proxy-panel-heading"><strong>客户端列表</strong><span class="vpn-proxy-hint" id="vpn-proxy-client-note">等待统计服务…</span></div>
-                <div class="vpn-proxy-table-wrap"><table aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th>TCP 连接</th><th>匹配网段</th><th>访问状态</th><th>请求数</th><th>近期流量</th><th>错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="9">检测中…</td></tr></tbody></table></div>
+                <div class="vpn-proxy-table-wrap"><table aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th>TCP 连接</th><th>匹配网段</th><th>访问状态</th><th>下载 Mbps</th><th>上传 Mbps</th><th>请求数</th><th>近期流量</th><th>错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="11">检测中…</td></tr></tbody></table></div>
+                <div id="vpn-proxy-client-limit" hidden>
+                    <div class="vpn-proxy-panel-heading"><strong>客户端限速：<span id="vpn-proxy-limit-target"></span></strong></div>
+                    <div class="vpn-proxy-policy-grid">
+                        <label>下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-limit-down" min="0" step="1"></label>
+                        <label>上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-limit-up" min="0" step="1"></label>
+                        <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-limit-save" data-click="saveVpnProxyClientLimit" disabled>保存限速</button>
+                        <button type="button" class="btn-xxs" data-click="closeVpnProxyClientLimit">取消</button>
+                    </div>
+                    <p class="vpn-proxy-hint">两个上限均为 0 时恢复默认；实际上限还受全局预算约束。</p>
+                </div>
                 <div class="vpn-proxy-allow-form input-with-btn">
                     <label for="vpn-proxy-allow-input">新增授权</label>
                     <input type="text" id="vpn-proxy-allow-input" placeholder="客户端 IP 或内网网段" autocomplete="off" />

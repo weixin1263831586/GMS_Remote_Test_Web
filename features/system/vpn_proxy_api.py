@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from features.auth import (
     CurrentUser,
@@ -50,6 +50,17 @@ class ProxyControlRequest(BaseModel):
 class ProxyClientAccessRequest(BaseModel):
     action: Literal["enable", "disable", "allow-add", "allow-remove"]
     client: str
+
+
+class ProxyBandwidthRequest(BaseModel):
+    action: Literal["bandwidth-set", "client-limit"]
+    download_mbps: int = Field(strict=True, ge=0, le=1000000)
+    upload_mbps: int = Field(strict=True, ge=0, le=1000000)
+    reserve_percent: int = Field(default=20, strict=True, ge=10, le=90)
+    client_down_mbps: int = Field(default=30, strict=True, ge=1, le=1000000)
+    client_up_mbps: int = Field(default=10, strict=True, ge=1, le=1000000)
+    max_connections: int = Field(default=128, strict=True, ge=1, le=4096)
+    client: str | None = None
 
 
 def _deployed_config() -> dict:
@@ -154,7 +165,8 @@ def _install_scripts(config: dict) -> dict:
     return {"linux": linux, "windows": windows}
 
 
-_PROXY_ACTIONS = frozenset(("start", "stop", "enable", "disable", "allow-add", "allow-remove"))
+_PROXY_ACTIONS = frozenset(("start", "stop", "enable", "disable", "allow-add", "allow-remove",
+                            "bandwidth-set", "client-limit"))
 
 
 def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
@@ -352,6 +364,17 @@ def proxy_status(
     disabled, disabled_error = _disabled_client_state()
     rows, summary = _aggregate_clients(stats, config, disabled, not disabled_error)
     actions = _control_capabilities() if installed else frozenset()
+    rates = (stats or {}).get("client_rates", {})
+    if isinstance(rates, dict) and rates.get("state") == "ready":
+        sampled = rates.get("clients")
+        if isinstance(sampled, dict):
+            for row in rows:
+                rate = sampled.get(row["client"])
+                if isinstance(rate, dict):
+                    for key in ("down_bps", "up_bps"):
+                        value = rate.get(key)
+                        if type(value) is int and value >= 0:
+                            row[key] = value
     return {"success": True, "data": {
         "installed": installed,
         "services": services,
@@ -366,6 +389,14 @@ def proxy_status(
         "client_summary": summary,
         "stats_error": stats_error,
         "control_available": {"start": "start" in actions, "stop": "stop" in actions},
+        "bandwidth_control": {
+            "available": "bandwidth-set" in actions,
+            "client_available": "client-limit" in actions,
+            "download_capacity_mbps": config.get("vpn_download_mbps"),
+            "upload_capacity_mbps": config.get("vpn_upload_mbps"),
+            "policy": config.get("bandwidth_policy", {}),
+            "firewall_active": services["firewall"] == "active",
+        },
         "client_access": {
             "available": bool({"enable", "disable"}.issubset(actions) and not disabled_error),
             "disabled": disabled,
@@ -449,6 +480,60 @@ def proxy_client_control(
             valid = valid and reported.get("disabled") is (body.action == "disable")
         if not valid:
             raise ApiError.dependency_unavailable("客户端控制结果与请求不一致")
+        return {"success": True, "data": reported}
+    finally:
+        _CONTROL_LOCK.release()
+
+
+@router.post("/bandwidth-control", include_in_schema=False)
+@handle_api_errors
+def proxy_bandwidth_control(
+    body: ProxyBandwidthRequest,
+    _admin: CurrentUser = Depends(require_elevated_admin),
+) -> dict:
+    """Forward a bounded policy mutation; upstream owns validation and enforcement."""
+    config = _deployed_config()
+    if not config:
+        raise ApiError.conflict("vpn-proxy 尚未安装")
+    if not _CONTROL_LOCK.acquire(blocking=False):
+        raise ApiError.conflict("已有代理控制操作进行中")
+    try:
+        config = _deployed_config()
+        if body.action not in _control_capabilities():
+            raise ApiError.dependency_unavailable("带宽控制能力未部署，请升级 vpn-proxy")
+        policy = config.get("bandwidth_policy") or {}
+        if body.action == "bandwidth-set":
+            if (body.client is not None or not body.download_mbps or not body.upload_mbps
+                    or body.client_down_mbps > body.download_mbps
+                    or body.client_up_mbps > body.upload_mbps):
+                raise ApiError.malformed_request("请填写有效实测容量及客户端上限")
+            values = (body.download_mbps, body.upload_mbps, body.reserve_percent,
+                      body.client_down_mbps, body.client_up_mbps, body.max_connections)
+            expected = {**policy, "reserve_percent": body.reserve_percent,
+                        "client_down_mbps": body.client_down_mbps,
+                        "client_up_mbps": body.client_up_mbps,
+                        "max_connections": body.max_connections}
+            expected.setdefault("clients", {})
+            capacities = (body.download_mbps, body.upload_mbps)
+        else:
+            capacities = (config.get("vpn_download_mbps"), config.get("vpn_upload_mbps"))
+            if (not policy or not _is_authorized_client(body.client, config)
+                    or any(type(v) not in (int, float) or v <= 0 for v in capacities)
+                    or (body.download_mbps == 0) != (body.upload_mbps == 0)
+                    or body.download_mbps > capacities[0] or body.upload_mbps > capacities[1]):
+                raise ApiError.malformed_request("客户端未授权、保护未配置或限速参数无效")
+            values = (body.client, body.download_mbps, body.upload_mbps)
+            expected = {**policy, "clients": dict(policy.get("clients", {}))}
+            if body.download_mbps == 0:
+                expected["clients"].pop(body.client, None)
+            else:
+                expected["clients"][body.client] = {"down": body.download_mbps, "up": body.upload_mbps}
+        frame = " ".join(map(str, values))
+        reported = _run_proxy_socket(body.action, frame)
+        if (not isinstance(reported, dict) or reported.get("action") != body.action
+                or reported.get("client") != frame or reported.get("policy") != expected
+                or (reported.get("download_capacity_mbps"), reported.get("upload_capacity_mbps")) != capacities):
+            raise ApiError.dependency_unavailable("带宽控制结果未确认，请刷新状态，不要直接重试")
         return {"success": True, "data": reported}
     finally:
         _CONTROL_LOCK.release()

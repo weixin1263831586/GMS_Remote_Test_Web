@@ -6,6 +6,9 @@ let vpnProxyBusy = false;
 let vpnProxyRequestGeneration = 0;
 let vpnProxyOperationError = '';
 let vpnProxyInstallCommands = {linux: '', windows: ''};
+let vpnProxyBandwidth = {};
+let vpnProxyLimitTarget = null;
+let vpnProxyPolicyKey = null;
 
 function vpnProxyText(id, value) {
     const node = document.getElementById(id);
@@ -48,11 +51,11 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
         if (!row) {
             row = document.createElement('tr');
             row.dataset.client = key;
-            for (let i = 0; i < 9; i++) row.insertCell();
+            for (let i = 0; i < 11; i++) row.insertCell();
         }
         retained.add(row);
         const fields = [key, display(item.connections), (item.networks || []).join('、') || '—',
-            labels[item.access] || labels.unknown, display(item.requests),
+            labels[item.access] || labels.unknown, vpnProxyMbps(item.down_bps), vpnProxyMbps(item.up_bps), display(item.requests),
             item.bytes == null ? '—' : vpnProxyFormatBytes(item.bytes), display(item.errors),
             item.last_seen ? formatLocalTimestamp(new Date(item.last_seen * 1000), {precision:'time', fallback:'—'}) : '—'];
         fields.forEach((value, index) => {
@@ -61,14 +64,15 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
         });
         row.cells[3].className = 'vpn-proxy-client-state ' + (item.access === 'disabled' ? 'is-disabled' : ['allowed','network'].includes(item.access) ? 'is-enabled' : '');
         const actions = [];
+        if (item.can_toggle && vpnProxyBandwidth.policy && Object.keys(vpnProxyBandwidth.policy).length) actions.push(['limit', '限速', key, vpnProxyBandwidth.client_available === true]);
         if (item.can_toggle) actions.push([item.access === 'disabled' ? 'enable' : 'disable', item.access === 'disabled' ? '启用' : '禁用', key, access.available === true]);
         if (item.rule) actions.push(['allow-remove', '移除', item.rule, access.allowlist_available === true && ruleCount > 1]);
         if (item.access === 'unauthorized' && item.kind === 'ip' && !item.rule) actions.push(['allow-add', '授权', key, access.allowlist_available === true]);
-        let group = row.cells[8].firstElementChild;
+        let group = row.cells[10].firstElementChild;
         if (!group) {
             group = document.createElement('div');
             group.className = 'ui-table-actions';
-            row.cells[8].append(group);
+            row.cells[10].append(group);
         }
         const old = new Map([...group.children].map(button => [button.dataset.action, button]));
         const keep = new Set();
@@ -79,7 +83,7 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
                 button.type = 'button';
                 button.className = ['disable', 'allow-remove'].includes(action) ? 'btn-xxs btn-danger' : 'btn-xxs';
                 button.dataset.action = action;
-                button.addEventListener('click', () => vpnProxyToggleClientAccess(button.dataset.target, action));
+                button.addEventListener('click', () => action === 'limit' ? editVpnProxyClientLimit(button.dataset.target) : vpnProxyToggleClientAccess(button.dataset.target, action));
                 group.append(button);
             }
             keep.add(button);
@@ -99,12 +103,133 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
     }
     if (!retained.size) {
         const cell = tbody.insertRow().insertCell();
-        cell.colSpan = 9;
+        cell.colSpan = 11;
         cell.textContent = emptyMessage;
     }
 }
 
+function vpnProxyMbps(value) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0
+        ? (value / 1000000).toFixed(2) : '—';
+}
+
+function vpnProxyRenderTrend(snapshot) {
+    const history = Array.isArray(snapshot?.bandwidth_history) ? snapshot.bandwidth_history.slice(-60) : [];
+    const end = Number(snapshot?.time);
+    const valid = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    const samples = history.filter(item => valid(item.time) && item.time >= end - 300 && item.time <= end);
+    const max = Math.max(1000000, ...samples.flatMap(item => [item.rx_bps, item.tx_bps].filter(valid)));
+    vpnProxyText('vpn-proxy-trend-max', samples.length ? (max/1000000).toFixed(1) : '—');
+    for (const [id, key] of [['down','rx_bps'], ['up','tx_bps']]) {
+        let pen = false;
+        const path = samples.map(item => {
+            if (!valid(item[key])) { pen = false; return ''; }
+            const point = (pen ? 'L' : 'M') + (40 + (item.time-end+300)*556/300).toFixed(1)
+                + ' ' + (58 - item[key]*52/max).toFixed(1);
+            pen = true;
+            return point;
+        }).join(' ');
+        document.getElementById('vpn-proxy-trend-' + id)?.setAttribute('d', path);
+    }
+}
+
+function vpnProxyRenderPolicy(data) {
+    vpnProxyBandwidth = data || {};
+    const p = vpnProxyBandwidth.policy || {};
+    const configured = Object.keys(p).length > 0;
+    vpnProxyText('vpn-proxy-policy-state', !data ? '状态不可用' : !configured ? '未启用保护'
+        : vpnProxyBandwidth.firewall_active ? '已配置 · 防火墙运行中' : '已配置 · 防火墙未确认运行');
+    const key = JSON.stringify([vpnProxyBandwidth.download_capacity_mbps, vpnProxyBandwidth.upload_capacity_mbps, p]);
+    // Never overwrite a user's in-progress edits on a polling tick.
+    if (key !== vpnProxyPolicyKey && !document.getElementById('vpn-proxy-policy-details').open) {
+        const fields = {down: vpnProxyBandwidth.download_capacity_mbps, up: vpnProxyBandwidth.upload_capacity_mbps,
+            reserve: p.reserve_percent ?? 20, 'client-down': p.client_down_mbps ?? 30,
+            'client-up': p.client_up_mbps ?? 10, connections: p.max_connections ?? 128};
+        for (const [name, value] of Object.entries(fields))
+            document.getElementById('vpn-proxy-policy-' + name).value = value ?? '';
+        vpnProxyPolicyKey = key;
+    }
+    document.getElementById('vpn-proxy-policy-save').disabled = vpnProxyBusy || vpnProxyBandwidth.available !== true;
+    document.getElementById('vpn-proxy-limit-save').disabled = vpnProxyBusy || vpnProxyBandwidth.client_available !== true;
+}
+
+function editVpnProxyClientLimit(client) {
+    if (vpnProxyBusy || !vpnProxyBandwidth.client_available) return;
+    vpnProxyLimitTarget = client;
+    const limit = vpnProxyBandwidth.policy?.clients?.[client];
+    vpnProxyText('vpn-proxy-limit-target', client);
+    document.getElementById('vpn-proxy-limit-down').value = limit?.down ?? 0;
+    document.getElementById('vpn-proxy-limit-up').value = limit?.up ?? 0;
+    document.getElementById('vpn-proxy-client-limit').hidden = false;
+    document.getElementById('vpn-proxy-limit-down').focus();
+}
+
+function closeVpnProxyClientLimit() {
+    vpnProxyLimitTarget = null;
+    document.getElementById('vpn-proxy-client-limit').hidden = true;
+}
+
+async function vpnProxySavePolicy(body) {
+    if (vpnProxyBusy) return;
+    const client = body.action === 'client-limit';
+    vpnProxyBusy = true;
+    try {
+        const confirmed = await showConfirmDialog('vpn-proxy 带宽保护',
+            (client ? '修改 ' + body.client + ' 的客户端限速？' : '应用全局带宽保护策略？')
+            + ' 运行中的代理会短暂中断，需管理员二次验证。');
+        if (!confirmed) return;
+        vpnProxyOperationError = '';
+        document.querySelectorAll('#vpn-proxy-clients button, #vpn-proxy-policy-save, #vpn-proxy-limit-save, #vpn-proxy-allow-add, #vpn-proxy-start, #vpn-proxy-stop')
+            .forEach(button => { button.disabled = true; });
+        const result = await apiCall('/api/tools/vpn-proxy/bandwidth-control', 'POST', body,
+            {timeoutMs: 430000, silentToast: true});
+        if (!result.success) throw new Error(result.error || '策略更新失败');
+        showToast('带宽策略已更新', 'success');
+        if (client) closeVpnProxyClientLimit();
+        else document.getElementById('vpn-proxy-policy-details').open = false;
+        vpnProxyPolicyKey = null;
+    } catch (error) {
+        vpnProxyOperationError = '带宽策略操作失败：' + error.message;
+        showToast(vpnProxyOperationError, 'error');
+    } finally {
+        vpnProxyBusy = false;
+        await refreshVpnProxyPanel();
+    }
+}
+
+function vpnProxyReadNumber(id) {
+    const input = document.getElementById(id);
+    return input.value !== '' && input.checkValidity() ? Number(input.value) : NaN;
+}
+
+function saveVpnProxyBandwidth() {
+    if (vpnProxyBandwidth.available !== true) return;
+    const read = key => vpnProxyReadNumber('vpn-proxy-policy-' + key);
+    const body = {action: 'bandwidth-set', download_mbps: read('down'), upload_mbps: read('up'),
+        reserve_percent: read('reserve'), client_down_mbps: read('client-down'),
+        client_up_mbps: read('client-up'), max_connections: read('connections')};
+    if (Object.values(body).slice(1).some(v => !Number.isInteger(v))
+            || body.client_down_mbps > body.download_mbps || body.client_up_mbps > body.upload_mbps) {
+        showToast('请填写有效的实测容量及限速参数', 'warning');
+        return;
+    }
+    return vpnProxySavePolicy(body);
+}
+
+function saveVpnProxyClientLimit() {
+    if (!vpnProxyLimitTarget || vpnProxyBandwidth.client_available !== true) return;
+    const down = vpnProxyReadNumber('vpn-proxy-limit-down'), up = vpnProxyReadNumber('vpn-proxy-limit-up');
+    if (!Number.isInteger(down) || !Number.isInteger(up) || (down === 0) !== (up === 0)
+            || down > vpnProxyBandwidth.download_capacity_mbps || up > vpnProxyBandwidth.upload_capacity_mbps) {
+        showToast('请输入有效限速值，或两个 0 恢复默认', 'warning');
+        return;
+    }
+    return vpnProxySavePolicy({action: 'client-limit', client: vpnProxyLimitTarget,
+        download_mbps: down, upload_mbps: up});
+}
+
 function vpnProxyRenderBandwidth(snapshot) {
+    vpnProxyRenderTrend(snapshot);
     const bandwidth = snapshot?.bandwidth;
     const valid = bandwidth?.state === 'ready';
     const rate = value => valid && typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -129,6 +254,7 @@ function vpnProxyRenderBandwidth(snapshot) {
 }
 
 function vpnProxyRender(data) {
+    vpnProxyRenderPolicy(data.bandwidth_control);
     vpnProxyRenderBandwidth(data.clients);
     const services = data.services || {};
     vpnProxyRenderService('vpn-proxy-status', services.proxy);
@@ -198,6 +324,7 @@ async function refreshVpnProxyPanel(signal = null) {
                           'vpn-proxy-installer']) vpnProxyRenderService(id, 'unavailable', '状态不可用');
         vpnProxyText('vpn-proxy-endpoint', '无法确认当前代理服务状态');
         vpnProxyText('vpn-proxy-client-note', '数据不可用');
+        vpnProxyRenderPolicy(null);
         vpnProxyRenderBandwidth(null);
         vpnProxyRenderClients([], {}, '统计数据不可用');
         document.getElementById('vpn-proxy-allow-add').disabled = true;
@@ -211,6 +338,9 @@ async function refreshVpnProxyPanel(signal = null) {
 
 function openVpnProxyPanel() {
     vpnProxyOperationError = '';
+    closeVpnProxyClientLimit();
+    document.getElementById('vpn-proxy-policy-details').open = false;
+    vpnProxyPolicyKey = null;
     ModalManager.open('vpn-proxy-modal');
     ModalManager.onClose('vpn-proxy-modal', () => {
         vpnProxyRequestGeneration++;

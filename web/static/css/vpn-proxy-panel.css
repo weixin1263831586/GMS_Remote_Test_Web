@@ -32,7 +32,7 @@
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong:is([data-service-state="activating"], [data-service-state="deactivating"]) { color: var(--warning-color); }
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong:is([data-service-state="failed"], [data-service-state="unavailable"]) { color: var(--danger-color); }
 .tech-dialog--vpn-proxy .vpn-proxy-table-wrap { overflow: auto; max-height: 288px; scrollbar-gutter: stable; }
-.tech-dialog--vpn-proxy table { border-collapse: collapse; min-width: 860px; width: 100%; }
+.tech-dialog--vpn-proxy table { border-collapse: collapse; min-width: 1100px; width: 100%; }
 .tech-dialog--vpn-proxy th, .tech-dialog--vpn-proxy td {
   text-align: left; border-bottom: 1px solid var(--tech-edge-soft);
    white-space: nowrap;
@@ -84,3 +84,18 @@
   width: 18px; height: 18px;
   color: inherit;
 }
+
+/* Only the VPN policy form and chart composition; controls use shared tokens. */
+.tech-dialog--vpn-proxy .vpn-proxy-policy-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--ui-spacing-sm); margin-block: var(--ui-spacing-sm); align-items: end;
+}
+.tech-dialog--vpn-proxy .vpn-proxy-policy-grid label { display: grid; gap: var(--ui-spacing-xs); min-width: 0; }
+.tech-dialog--vpn-proxy .vpn-proxy-policy-grid input { width: 100%; min-width: 0; box-sizing: border-box; }
+.tech-dialog--vpn-proxy #vpn-proxy-policy-details { margin-top: var(--ui-spacing-sm); }
+.tech-dialog--vpn-proxy #vpn-proxy-policy-details summary { cursor: pointer; }
+.tech-dialog--vpn-proxy #vpn-proxy-client-limit { margin-top: var(--ui-spacing-sm); }
+.tech-dialog--vpn-proxy .vpn-proxy-bandwidth-trend { display: block; width: 100%; max-height: 100px; font-size: 11px; color: var(--text-secondary); }
+.tech-dialog--vpn-proxy .vpn-proxy-trend-heading { margin-top: var(--ui-spacing-sm); }
+.tech-dialog--vpn-proxy .vpn-proxy-trend-down { color: var(--primary-light); stroke: var(--primary-light); }
+.tech-dialog--vpn-proxy .vpn-proxy-trend-up { color: var(--success-color); stroke: var(--success-color); }
