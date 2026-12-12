@@ -182,7 +182,13 @@ class PinnedEvidenceResponse(FileResponse):
         content_disposition_type: str = "attachment",
         headers: Mapping[str, str] | None = None,
     ) -> None:
-        merged = dict(headers or {})
+        # HTTP field names are case-insensitive. Domain headers must never
+        # override or duplicate the transport-owned evidence identity/policy.
+        protected = {"etag", "x-evidence-sha256", "cache-control"}
+        merged = {
+            key: value for key, value in (headers or {}).items()
+            if key.lower() not in protected
+        }
         merged.update(evidence_files.evidence_download_headers(pinned.sha256))
         super().__init__(
             pinned.path,
