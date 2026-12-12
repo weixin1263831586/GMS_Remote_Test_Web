@@ -195,7 +195,7 @@ async def test_cancel_request_stays_running_until_stop_is_confirmed(monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_reclaimed_checkpoint_reuses_available_and_recollects_incomplete_providers(monkeypatch, tmp_path):
+async def test_reclaimed_checkpoint_recollects_evidence_without_current_verifier(monkeypatch, tmp_path):
     from features.diagnosis import DiagnosisRepository
     from foundation.database import connect_sqlite
 
@@ -231,7 +231,7 @@ async def test_reclaimed_checkpoint_reuses_available_and_recollects_incomplete_p
         conn.execute('UPDATE diagnosis_leases SET expires_at=0 WHERE diagnosis_id=?', (key,))
     assert repository.recover_expired() == 1
 
-    source = Mock(side_effect=AssertionError('available source must not be recollected'))
+    source = Mock(return_value=[{'project': 'android', 'path': 'Current.java', 'line': 20}])
     suite = Mock(return_value={'suite': 'CTS'})
     linked = Mock(return_value={'entries': []})
     searches = {
@@ -269,7 +269,7 @@ async def test_reclaimed_checkpoint_reuses_available_and_recollects_incomplete_p
     assert result['evidence_collection']['suite'] == 'available'
     assert result['evidence_collection']['source'] == 'available'
     assert result['evidence_collection']['background'] == 'empty_or_unavailable'
-    source.assert_not_called()
+    assert source.call_count >= 1
     suite.assert_called_once()
     assert linked.call_count == 2
     for search in searches.values():
@@ -418,3 +418,12 @@ async def test_trusted_build_and_verified_claims_produce_confirmed_read_model(mo
     assert result['claim_bindings'][0]['evidence_ids'] == ['EV-001']
     assert result['read_model']['conclusion']['status'] == 'possible'
     # Even with trusted build + verified claims, partial device/redmine collection keeps conclusion cautious.
+
+def test_build_provenance_change_invalidates_report_evidence_revision(monkeypatch):
+    monkeypatch.setattr(diagnosis_service, '_model_identity', lambda: {'model': 'm'})
+    request = ReportDiagnosisRequest(test_name='Class#test', report_id='rep-1')
+    report = {'updated_at': '2026-12-10T00:00:00Z',
+              'trusted_build': {'manifest': {'source_commit': 'a' * 40}}}
+    before = diagnosis_service._diagnosis_evidence_revision(request, report)
+    report['trusted_build']['manifest']['source_commit'] = 'b' * 40
+    assert before != diagnosis_service._diagnosis_evidence_revision(request, report)
