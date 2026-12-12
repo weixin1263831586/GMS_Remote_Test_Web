@@ -6,6 +6,10 @@ from features.diagnosis import EvidenceBatch, run_diagnosis
 from features.diagnosis.service import RequiredEvidenceUnavailableError
 
 
+async def _revalidate_test_batch(name, batch):
+    return True
+
+
 @pytest.mark.asyncio
 async def test_evidence_precedes_synthesis():
     async def source():
@@ -132,6 +136,7 @@ async def test_serializable_collection_is_not_repeated_on_resume():
         {"source": source},
         synthesize,
         resume_from={"collecting": collecting},
+        revalidate_batch=_revalidate_test_batch,
     )
     assert calls["source"] == 1
     assert second["calls"] == 1
@@ -198,6 +203,7 @@ async def test_resume_reuses_available_batches_and_recollects_incomplete_ones():
     result, batches = await run_diagnosis(
         {name: provider(name) for name in names}, synthesize,
         resume_from={"collecting": checkpoint},
+        revalidate_batch=_revalidate_test_batch,
         stage_recorder=lambda stage, detail: stages.append((stage, detail)),
     )
     assert set(calls) == set(names) - {"ready"}
@@ -226,6 +232,34 @@ async def test_nonserializable_provider_does_not_discard_other_checkpoint_eviden
     await run_diagnosis(providers, synthesize, stage_recorder=lambda s, d: stages.append((s, d)))
     checkpoint = stages[0][1]
     assert set(checkpoint["batches"]) == {"ready"}
-    await run_diagnosis(providers, synthesize, resume_from={"collecting": checkpoint})
+    await run_diagnosis(providers, synthesize, resume_from={"collecting": checkpoint},
+                        revalidate_batch=_revalidate_test_batch)
     assert calls.count("ready") == 1
     assert calls.count("opaque") == 2
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verifier_state", ["absent", "denied", "error", "accepted"])
+async def test_checkpoint_reuse_requires_current_verification(verifier_state):
+    async def collect():
+        return EvidenceBatch({"version": "current"}, "available")
+
+    async def synthesize(batches):
+        return batches["source"].value
+
+    async def verify(name, batch):
+        assert name == "source"
+        assert batch.value == {"version": "old"}
+        if verifier_state == "error":
+            raise PermissionError("permission revoked")
+        return verifier_state == "accepted"
+
+    result, _ = await run_diagnosis(
+        {"source": collect},
+        synthesize,
+        resume_from={"collecting": {
+            "providers": ["source"],
+            "batches": {"source": {"status": "available", "value": {"version": "old"}}},
+        }},
+        revalidate_batch=None if verifier_state == "absent" else verify,
+    )
+    assert result == {"version": "old" if verifier_state == "accepted" else "current"}
