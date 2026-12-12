@@ -1,8 +1,11 @@
 """Personal documents stay human-only while external search retains its scope."""
 
 import base64
+import contextlib
 import hashlib
 import io
+from pathlib import Path
+from unittest.mock import patch as mock_patch
 from zipfile import ZipFile
 
 import pytest
@@ -13,6 +16,46 @@ from features.auth import CurrentUser
 from features.knowledge import api
 from features.knowledge.service import KnowledgeService
 from features.knowledge.storage import KnowledgeStore
+from foundation import evidence_delivery
+from foundation import files as evidence_files
+
+
+@contextlib.contextmanager
+def _pinned_copies():
+    """Record every private evidence directory the shared pin creates."""
+    created = []
+    real_scratch_dir = evidence_delivery.make_runtime_scratch_dir
+
+    def recording_scratch_dir(prefix):
+        directory = real_scratch_dir(prefix)
+        created.append(Path(directory))
+        return directory
+
+    with mock_patch.object(
+        evidence_delivery, "make_runtime_scratch_dir", side_effect=recording_scratch_dir
+    ):
+        yield created
+
+
+def _released(created):
+    """Private evidence directories that are still on disk."""
+    return [str(path) for path in created if path.exists()]
+
+
+def _add_attachment(client, doc, name, payload):
+    response = client.post(
+        f"/api/knowledge/docs/{doc['doc_id']}/attachments", files={"file": (name, payload)}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+def _attachment_file(store, doc, attachment):
+    """The stored file of one attachment; the upload API does not expose its path."""
+    stored = store.get_attachment("owner", doc["doc_id"], attachment["attachment_id"])
+    path = api._attachment_path("owner", doc["doc_id"], stored)
+    assert path is not None
+    return path
 
 
 @pytest.fixture
@@ -706,3 +749,186 @@ def test_parser_page_progress_is_scoped_to_upload_actor_and_cleared(personal_cli
     assert seen == [{"phase": "converting", "percent": 30, "total": 12},
                     {"phase": "exporting", "percent": 30, "completed": 5, "total": 12}]
     assert upload_status("owner", upload_id) is None
+
+
+def test_attachment_without_recorded_digest_binds_the_delivered_bytes(personal_client, monkeypatch):
+    client, store, doc = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    payload = "附件原始字节\n".encode() + bytes(range(0x80, 0x88)) + b"\xff\xfe\x00tail"
+    attachment = _add_attachment(client, doc, "note.bin", payload)
+    conn = store._connect()
+    try:
+        conn.execute("UPDATE knowledge_attachments SET sha256='' WHERE attachment_id=?",
+                     (attachment["attachment_id"],))
+        conn.commit()
+    finally:
+        conn.close()
+    url = f"/api/knowledge/docs/{doc['doc_id']}/attachments/{attachment['attachment_id']}/download"
+    actual = hashlib.sha256(payload).hexdigest()
+
+    with _pinned_copies() as created:
+        response = client.get(url)
+        resumed = client.get(url, headers={"Range": "bytes=9-15", "If-Range": f'"{actual}"'})
+
+    # 旧数据缺校验和：ETag 是实际完整交付原件的内容哈希，而不是 mtime 元数据值。
+    assert response.status_code == 200
+    assert response.content == payload
+    assert response.headers["etag"] == f'"{actual}"'
+    assert response.headers["x-evidence-sha256"] == actual
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["content-disposition"] == 'attachment; filename="note.bin"'
+    for header, value in (("content-security-policy", "sandbox"), ("x-content-type-options", "nosniff"),
+                          ("referrer-policy", "no-referrer")):
+        assert response.headers[header] == value
+    assert resumed.status_code == 206
+    assert resumed.content == payload[9:16]
+    assert resumed.headers["content-range"] == f"bytes 9-15/{len(payload)}"
+    assert resumed.headers["etag"] == f'"{actual}"'
+    assert _released(created) == []
+
+
+def test_attachment_download_refuses_bytes_that_disagree_with_the_recorded_digest(personal_client, monkeypatch):
+    client, store, doc = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    payload = b"recorded attachment bytes"
+    attachment = _add_attachment(client, doc, "note.bin", payload)
+    recorded = attachment["sha256"]
+    tampered = b"tampered replacement"
+    _attachment_file(store, doc, attachment).write_bytes(tampered)
+    url = f"/api/knowledge/docs/{doc['doc_id']}/attachments/{attachment['attachment_id']}/download"
+
+    with _pinned_copies() as created:
+        response = client.get(url, headers={"Range": "bytes=0-3", "If-Range": f'"{recorded}"'})
+
+    # 摘要核对先于响应开始：Range 不会被处理，也没有任何字节或 ETag。
+    assert response.status_code == 409
+    body = response.json()
+    assert body["code"] == "STATE_CONFLICT"
+    assert body["details"] == {"expected_sha256": recorded,
+                               "actual_sha256": hashlib.sha256(tampered).hexdigest()}
+    for header in ("etag", "content-range", "x-evidence-sha256"):
+        assert header not in response.headers
+    assert tampered[:4] not in response.content and payload[:4] not in response.content
+    assert _released(created) == []
+
+
+def test_attachment_download_reports_a_file_rewritten_during_the_copy_as_conflict(personal_client, monkeypatch):
+    client, store, doc = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    payload = b"attachment rewritten while copying"
+    attachment = _add_attachment(client, doc, "note.bin", payload)
+    url = f"/api/knowledge/docs/{doc['doc_id']}/attachments/{attachment['attachment_id']}/download"
+    original = evidence_files.evidence_file_version
+    seen = []
+
+    def grow_after_first_version(handle):
+        version = original(handle)
+        seen.append(version)
+        if len(seen) == 1:
+            with _attachment_file(store, doc, attachment).open("ab") as extra:
+                extra.write(b"grew while copying")
+        return version
+
+    with mock_patch.object(evidence_files, "evidence_file_version", side_effect=grow_after_first_version), \
+            _pinned_copies() as created:
+        response = client.get(url)
+
+    # 版本变化不是摘要判定：409 建议重读，不伪造 expected/actual 摘要。
+    assert response.status_code == 409
+    body = response.json()
+    assert body["code"] == "STATE_CONFLICT"
+    assert "details" not in body
+    assert payload[:4] not in response.content
+    assert _released(created) == []
+
+
+def test_attachment_download_pins_only_after_authorization(personal_client, monkeypatch):
+    client, store, doc = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    upload = client.post("/api/knowledge/upload", files={"file": ("guide.zip", _markdown_package("old"))})
+    assert upload.status_code == 200, upload.text
+    imported = upload.json()["data"]
+    original = (f"/api/knowledge/docs/{imported['doc_id']}/attachments/"
+                f"{imported['original_attachment_id']}/download")
+    plain = _add_attachment(client, doc, "note.bin", b"private note bytes")
+    url = f"/api/knowledge/docs/{doc['doc_id']}/attachments/{plain['attachment_id']}/download"
+
+    with _pinned_copies() as created:
+        other = client.get(url, headers={"X-Owner": "other", "Range": "bytes=0-3"})
+        agent = client.get(url, headers={"X-Auth": "agent_token", "Range": "bytes=0-3"})
+        # ZIP 派生资源沿用既有授权与版本路径：按需读取已验证原件，不复制整份原件。
+        asset = client.get(original, params={"resource": "assets/note.txt"})
+        denied_asset = client.get(original, params={"resource": "assets/note.txt"},
+                                  headers={"X-Owner": "other"})
+
+    assert (other.status_code, agent.status_code) == (404, 403)
+    for response in (other, agent):
+        assert b"private note" not in response.content
+        assert "etag" not in response.headers and "content-range" not in response.headers
+    assert (asset.status_code, asset.content) == (200, b"old")
+    assert denied_asset.status_code == 404
+    assert created == []
+
+
+def test_original_downloads_bind_range_to_the_served_revision(personal_client, monkeypatch):
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    upload = client.post("/api/knowledge/upload", files={"file": ("guide.md", b"# Guide\n\noldtoken")})
+    doc = upload.json()["data"]
+    path = f"/api/knowledge/docs/{doc['doc_id']}"
+    old_url = path + f"/attachments/{doc['original_attachment_id']}/download"
+    old_bytes = Path(store.get_attachment("owner", doc["doc_id"], doc["original_attachment_id"])["path"]).read_bytes()
+    old_digest = hashlib.sha256(old_bytes).hexdigest()
+    updated = client.post(path + "/versions/upload", files={"file": ("guide.md", b"# Guide\n\nnewtoken")})
+    new = updated.json()["data"]
+    new_bytes = Path(store.get_attachment("owner", doc["doc_id"], new["original_attachment_id"])["path"]).read_bytes()
+    new_digest = hashlib.sha256(new_bytes).hexdigest()
+    new_url = path + f"/attachments/{new['original_attachment_id']}/download"
+
+    # 历史版本原件：内容、ETag 与续传都属于它自己的字节。
+    old = client.get(old_url, headers={"Range": "bytes=0-8", "If-Range": f'"{old_digest}"'})
+    assert (old.status_code, old.content, old.headers["etag"]) == (206, old_bytes[:9], f'"{old_digest}"')
+    # 旧 If-Range 打到新版本原件：摘要不同，退回完整的新字节，绝不拼接。
+    switched = client.get(new_url, headers={"Range": "bytes=0-8", "If-Range": f'"{old_digest}"'})
+    assert (switched.status_code, switched.content, switched.headers["etag"]) == (200, new_bytes, f'"{new_digest}"')
+    assert "content-range" not in switched.headers
+    current = client.get(new_url, headers={"Range": "bytes=0-8", "If-Range": f'"{new_digest}"'})
+    assert (current.status_code, current.content) == (206, new_bytes[:9])
+    assert current.headers["content-range"] == f"bytes 0-8/{len(new_bytes)}"
+    assert current.headers["x-evidence-sha256"] == new_digest
+
+
+def test_identical_attachments_of_two_accounts_do_not_share_access(personal_client, monkeypatch, tmp_path):
+    client, store, doc = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    payload = b"same bytes held by two accounts"
+    digest = hashlib.sha256(payload).hexdigest()
+    mine = _add_attachment(client, doc, "note.bin", payload)
+    # 另一个账户持有字节完全相同的附件：相同摘要不构成访问依据。
+    other_doc = KnowledgeService(store).create_doc_from_text(
+        "other", space_id=store.default_space_id("other", "gms"), title="other note", content="other",
+    )
+    held = tmp_path / "note.bin"
+    held.write_bytes(payload)
+    theirs = store.add_attachment(
+        "other", other_doc["doc_id"], source_path=str(held), original_name="note.bin", mime="",
+    )
+    assert (mine["sha256"], theirs["sha256"]) == (digest, digest)
+    base = "/api/knowledge/docs"
+    mine_url = f"{base}/{doc['doc_id']}/attachments/{mine['attachment_id']}/download"
+    theirs_url = f"{base}/{other_doc['doc_id']}/attachments/{theirs['attachment_id']}/download"
+    resume = {"Range": "bytes=0-3", "If-Range": f'"{digest}"'}
+
+    with _pinned_copies() as created:
+        own = client.get(theirs_url, headers={"X-Owner": "other", **resume})
+        stolen = client.get(theirs_url, headers={"X-Owner": "owner", **resume})
+        reverse = client.get(mine_url, headers={"X-Owner": "other", **resume})
+
+    # 各自的所有者拿到的是同一摘要绑定的续传；跨账户即使摘要和 If-Range 都正确也不复制、不交付。
+    assert (own.status_code, own.content, own.headers["etag"]) == (206, payload[:4], f'"{digest}"')
+    assert (stolen.status_code, reverse.status_code) == (404, 404)
+    for response in (stolen, reverse):
+        assert payload[:4] not in response.content
+        assert "etag" not in response.headers and "content-range" not in response.headers
+    assert len(created) == 1 and _released(created) == []
+

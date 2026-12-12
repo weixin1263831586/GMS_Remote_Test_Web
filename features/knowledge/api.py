@@ -11,6 +11,7 @@ import re
 import sqlite3
 import time
 import uuid
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any
@@ -18,7 +19,7 @@ from urllib.parse import quote
 from zipfile import BadZipFile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 from features.auth import require_elevated_admin, require_human_principal, require_human_principal_when_auth_required
 from features.kkagent import model_catalog_fingerprint
@@ -26,7 +27,18 @@ from features.retrieval import embedding_configuration_issue
 from foundation.document_parser import DocumentParseError, document_api_error
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
-from foundation.files import evidence_byte_page, evidence_download_headers
+from foundation.evidence_delivery import (
+    PinnedEvidence,
+    discard_pinned_evidence,
+    pinned_evidence_handoff,
+    pinned_evidence_response,
+)
+from foundation.files import (
+    EvidenceDigestMismatchError,
+    EvidenceFileChangedError,
+    evidence_byte_page,
+    open_regular_file,
+)
 from foundation.redaction import redact_sensitive_data
 from foundation.request_cancel import request_cancellation
 from foundation.responses import error_response, success_response
@@ -744,13 +756,15 @@ async def download_attachment(request: Request, doc_id: str, attachment_id: str,
     expected = doc.get("original_sha256") if doc.get("original_attachment_id") == attachment_id else ""
     if not expected:
         expected = _service.store.original_digest(user_id, doc_id, attachment_id)
-    digest = expected or attachment.get("sha256")
-    if digest and await asyncio.to_thread(file_sha256, path) != digest:
-        return error_response("附件完整性校验失败", 409)
+    digest = str(expected or attachment.get("sha256") or "").strip().lower()
     filename = str(attachment.get("original_name") or path.name)
     headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
                "Content-Security-Policy": "sandbox", "Referrer-Policy": "no-referrer"}
     if resource:
+        # Derived ZIP/PDF assets keep their existing path: the verified original
+        # is read on demand and an asset is served straight from it.
+        if digest and await asyncio.to_thread(file_sha256, path) != digest:
+            return error_response("附件完整性校验失败", 409)
         suffix = Path(filename).suffix.lower()
         if not expected or suffix not in {".zip", ".pdf"}:
             return error_response("文档资源不存在", 404)
@@ -771,15 +785,52 @@ async def download_attachment(request: Request, doc_id: str, attachment_id: str,
         disposition = "inline" if inline_type else "attachment"
         headers["Content-Disposition"] = disposition + "; filename*=utf-8''" + quote(resource.rsplit("/", 1)[-1], safe="")
         return Response(payload, media_type=inline_type or "application/octet-stream", headers=headers)
-    inline_type = ""
-    if preview:
-        with path.open("rb") as stream:
-            inline_type = _preview_media_type(filename, stream.read(12))
-    headers.update(evidence_download_headers(digest))
-    return FileResponse(path, filename=filename,
-                        media_type=inline_type or "application/octet-stream",
-                        content_disposition_type="inline" if inline_type else "attachment",
-                        headers=headers)
+    # The original is copied and hashed before the response starts, and the copy
+    # must match the digest recorded for it. Only that copy is served, so the
+    # ETag and Range/If-Range resume are bound to the delivered bytes.
+    pinned = await _pinned_attachment(path, digest)
+    inline_type = _pinned_preview_type(pinned, filename) if preview else ""
+    return pinned_evidence_response(
+        pinned, media_type=inline_type or "application/octet-stream", filename=filename,
+        content_disposition_type="inline" if inline_type else "attachment", headers=headers)
+
+
+async def _pinned_attachment(path: Path, digest: str) -> PinnedEvidence:
+    """Pin one authorized attachment; a recorded digest is checked before serving."""
+    try:
+        return await pinned_evidence_handoff(
+            partial(open_regular_file, path), expected_sha256=digest, name=path.name)
+    except OSError as exc:
+        raise _attachment_delivery_error(exc) from exc
+
+
+def _attachment_delivery_error(exc: OSError) -> ApiError:
+    """Map a failed attachment copy to its typed envelope without host paths.
+
+    A digest that disagrees with the record and a file that changed while it was
+    copied are both version conflicts (409): nothing is served, and the caller
+    should download again. A missing file is 404 and an unreadable one is a
+    dependency failure; neither carries attachment bytes or host paths.
+    """
+    if isinstance(exc, EvidenceDigestMismatchError):
+        return ApiError.conflict("附件完整性校验失败", details=exc.details)
+    if isinstance(exc, EvidenceFileChangedError):
+        # Not a digest verdict: no expected/actual checksum is reported.
+        return ApiError.conflict("附件在读取期间发生变化；请重新下载")
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError, IsADirectoryError)):
+        return ApiError.not_found("附件文件不存在")
+    logger.warning("[DOWNLOAD] 附件不可读: %s", type(exc).__name__)
+    return ApiError.dependency_unavailable("附件暂不可读")
+
+
+def _pinned_preview_type(pinned: PinnedEvidence, filename: str) -> str:
+    """Sniff the preview type from the bytes that will be served."""
+    try:
+        with open(pinned.path, "rb") as stream:
+            return _preview_media_type(filename, stream.read(12))
+    except BaseException:
+        discard_pinned_evidence(pinned.directory)
+        raise
 
 
 @personal_router.get("/upload/progress/{upload_id}")
