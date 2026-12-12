@@ -93,6 +93,45 @@ def test_flash_reuses_the_persisted_share_artifact(tmp_path):
     assert image.read_bytes() == b"shared-firmware"
 
 
+def test_flash_dispatch_timeout_preserves_reservation_for_reconciliation(tmp_path):
+    image = tmp_path / "update.img"
+    image.write_bytes(b"shared-firmware")
+    session = FakeSession()
+    session.post = Mock(side_effect=TimeoutError("response lost after dispatch"))
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
+    with patch("features.cluster.get_cluster_service", return_value=cluster), \
+            patch("foundation.config.config_manager.load_config", return_value={
+                "firmware_shares": {"allowed_prefixes": [str(tmp_path)]},
+            }):
+        result = HttpAutomationExecutor(base_url="http://controller", session=session).flash({
+            **_run(), "artifact_path": str(image),
+        })
+    assert result["success"] is False
+    assert result["reconcile_required"] is True
+    session.post.assert_called_once()
+
+
+def test_flash_missing_command_receipt_is_not_a_confirmed_failure(tmp_path):
+    image = tmp_path / "update.img"
+    image.write_bytes(b"shared-firmware")
+    session = FakeSession()
+    session.queue(FakeResponse(json_data={"success": True, "stage_id": "stage-1"}))
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
+    with patch("features.cluster.get_cluster_service", return_value=cluster), \
+            patch("foundation.config.config_manager.load_config", return_value={
+                "firmware_shares": {"allowed_prefixes": [str(tmp_path)]},
+            }):
+        result = HttpAutomationExecutor(base_url="http://controller", session=session).flash({
+            **_run(), "artifact_path": str(image),
+        })
+    assert result["success"] is False
+    assert result["reconcile_required"] is True
+    assert result["stage_id"] == "stage-1"
+    assert [call[0] for call in session.calls] == ["POST"]
+
+
 def test_queued_share_is_resolved_before_any_device_claim(tmp_path):
     from features.automation.executor_contract import StubAutomationExecutor
     from features.automation.models import AutomationRunCreateRequest
