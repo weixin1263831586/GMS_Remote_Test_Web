@@ -277,6 +277,25 @@ def test_response_keeps_the_domain_filename_and_disposition(source, filename, di
 
 
 @pytest.mark.parametrize(
+    ("media_type", "expected"),
+    [
+        (None, "application/octet-stream"),
+        ("text/plain", "text/plain; charset=utf-8"),
+        ("application/zip", "application/zip"),
+    ],
+)
+def test_response_passes_the_caller_media_type_through(source, media_type, expected):
+    pinned = pin_evidence_file(lambda: open_regular_file(source), name="evidence.log")
+    try:
+        response = pinned_evidence_response(pinned, media_type=media_type, filename="evidence.log")
+        assert response.headers["content-type"] == expected
+        # media_type 只影响类型：内容身份仍由副本摘要决定。
+        assert response.headers["etag"] == f'"{DIGEST}"'
+    finally:
+        discard_pinned_evidence(pinned.directory)
+
+
+@pytest.mark.parametrize(
     ("request_headers", "status", "body"),
     [
         ({}, 200, PAYLOAD),

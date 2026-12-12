@@ -177,7 +177,7 @@ class PinnedEvidenceResponse(FileResponse):
         self,
         pinned: PinnedEvidence,
         *,
-        media_type: str = "application/octet-stream",
+        media_type: str | None = None,
         filename: str | None = None,
         content_disposition_type: str = "attachment",
         headers: Mapping[str, str] | None = None,
@@ -212,17 +212,18 @@ class PinnedEvidenceResponse(FileResponse):
 def pinned_evidence_response(
     pinned: PinnedEvidence,
     *,
-    media_type: str = "application/octet-stream",
+    media_type: str | None = None,
     filename: str | None = None,
     content_disposition_type: str = "attachment",
     headers: Mapping[str, str] | None = None,
 ) -> FileResponse:
     """Answer with the private copy, refusing to serve unbound evidence bytes.
 
-    ``headers`` carry the domain's Content-Disposition and browser isolation
-    policy; the checksum, ETag and Cache-Control headers always describe
-    ``pinned.sha256``. The caller must already have answered authorization and
-    containment before pinning.
+    ``media_type`` is passed through so a caller that keeps the transport's
+    filename-based type inference can do so; ``headers`` carry the domain's
+    Content-Disposition and browser isolation policy. The checksum, ETag and
+    Cache-Control headers always describe ``pinned.sha256``. The caller must
+    already have answered authorization and containment before pinning.
     """
     try:
         response = PinnedEvidenceResponse(
