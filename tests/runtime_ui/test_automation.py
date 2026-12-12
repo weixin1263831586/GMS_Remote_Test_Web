@@ -510,7 +510,17 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             lambda route: route.fulfill(
                 status=200,
                 content_type="application/json",
-                body='{"suites":[]}',
+                body=json.dumps({"suites":[{"test_type":"CTS","tools_path":"/suite/android-cts/tools","available":True}]}),
+            ),
+        )
+        page.route(
+            "**/api/test/suites/files?*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"success": True, "data": {"path": "results", "items": [
+                    {"name": "2026.12.12_10.09.27.529_2453", "type": "directory"},
+                    {"name": "notes.txt", "type": "file"},
+                ]}}),
             ),
         )
         page.route(
@@ -556,13 +566,19 @@ class RuntimeAutomationTests(RuntimeUiHarness):
                     const workspace = element.querySelector('#build-workspace').getBoundingClientRect();
                     const lunch = element.querySelector('#build-lunch-target').getBoundingClientRect();
                     return {commandTop: command.top, workspaceBottom: workspace.bottom,
-                            workspaceTop: workspace.top, lunchTop: lunch.top};
+                            workspaceLeft: workspace.left, lunchLeft: lunch.left,
+                            workspaceWidth: workspace.width, lunchWidth: lunch.width,
+                            lunchTop: lunch.top, lunchBottom: lunch.bottom,
+                            serverTop: element.querySelector('#build-server').getBoundingClientRect().top,
+                            workerTop: document.querySelector('#automation-worker').getBoundingClientRect().top};
                 }"""
             )
-            self.assertLess(command_and_targets["workspaceBottom"], command_and_targets["commandTop"])
-            self.assertAlmostEqual(
-                command_and_targets["workspaceTop"], command_and_targets["lunchTop"], delta=0.5
-            )
+            self.assertLess(command_and_targets["workspaceBottom"], command_and_targets["lunchTop"])
+            self.assertLess(command_and_targets["lunchBottom"], command_and_targets["commandTop"])
+            self.assertAlmostEqual(command_and_targets["workspaceLeft"], command_and_targets["lunchLeft"], delta=0.5)
+            self.assertAlmostEqual(command_and_targets["workspaceWidth"], command_and_targets["lunchWidth"], delta=0.5)
+            self.assertAlmostEqual(command_and_targets["serverTop"], command_and_targets["workerTop"], delta=0.5)
+            expect(page.locator(".build-config-heading")).to_have_count(0)
             self.assertEqual(
                 page.locator(".workflow-tab").all_text_contents(),
                 ["自动化任务", "定时计划"],
@@ -598,6 +614,22 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             self.assertEqual(plan["build"]["parameters"]["build_command"], custom_command)
             self.assertEqual(plan["wifi"], {"ssid": "Lab WiFi"})
             page.locator("#task-wizard-next").click()
+            expect(page.locator("#automation-retry-fields")).to_be_hidden()
+            page.locator("#automation-test-mode").select_option("retry")
+            expect(page.locator("#automation-retry-fields")).to_be_visible()
+            expect(page.locator("#automation-test-module")).to_be_hidden()
+            page.locator('[data-click="browseRetryReports"]').click()
+            options = page.locator("#automation-retry-report-options")
+            expect(options).to_be_visible()
+            expect(options.locator("option")).to_have_count(2)
+            options.select_option("2026.12.12_10.09.27.529_2453")
+            expect(page.locator("#automation-retry-dir")).to_have_value("2026.12.12_10.09.27.529_2453")
+            expect(options).to_be_hidden()
+            self.assertEqual(page.evaluate("collectTestPlan().retry_dir"), "2026.12.12_10.09.27.529_2453")
+            page.locator("#automation-test-mode").select_option("normal")
+            expect(page.locator("#automation-retry-fields")).to_be_hidden()
+            expect(page.locator("#automation-test-module")).to_be_visible()
+            self.assertIsNone(page.evaluate("collectTestPlan().retry_dir ?? null"))
             page.locator("#task-wizard-next").click()
             review = page.locator("#task-review")
             expect(review).to_contain_text(custom_command)
