@@ -118,7 +118,7 @@
                         <input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="签名策略未发布或未确认" />
                     </div>
                 </div>
-                <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">需在客户端安装可信 Mihomo 内核，下载配置并校验后启动，应用代理指向 127.0.0.1:17890。旧安装命令仍为传统直连远程代理。发布不代表客户端已生效。签名模式需要独立可信渠道下发的公钥；旧版摘要模式需从可信管理页面获取摘要。</p>
+                <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">签名客户端需从可信渠道取得运行时和公钥，首次注册后由公共运行时自动同步策略，应用代理指向 127.0.0.1:17890。发布不代表客户端实际生效；旧版摘要模式仍需手动校验。</p>
             </section>
             <section class="vpn-proxy-panel-section vpn-proxy-install-section" aria-label="新客户端接入">
                 <div class="vpn-proxy-panel-heading"><strong>新客户端部署</strong><span class="vpn-proxy-hint">复制完整安装命令到目标设备运行</span></div>
@@ -134,7 +134,7 @@
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyWindows" data-busy-size="short">复制</button>
                     </div>
                 </div>
-                <p class="vpn-proxy-hint">安装命令会复制完整脚本；服务端尚未提供自动注册时，未授权设备不会自动获准使用代理。</p>
+                <p class="vpn-proxy-hint">当前安装命令仍为传统远程代理兼容入口，不会安装智能分流运行时；未授权设备不会自动获准使用代理。</p>
             </section>
         </div>
         <div class="modal-buttons tech-dialog-actions">

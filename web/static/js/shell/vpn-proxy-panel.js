@@ -604,7 +604,7 @@ async function saveVpnProxyRouting() {
     vpnProxyBusy = true;
     try {
         if (!await showConfirmDialog('vpn-proxy 分流策略',
-            '确定发布新的客户端分流模式？需管理员二次验证；现有客户端须重新获取、校验并加载配置。')) return;
+            '确定发布新的客户端分流模式？需管理员二次验证；已注册签名运行时的客户端将在同步后重新加载，旧客户端需手动更新。实际生效仍待确认。')) return;
         vpnProxyOperationError = '';
         document.getElementById('vpn-proxy-routing-save').disabled = true;
         const result = await apiCall('/api/tools/vpn-proxy/routing-control', 'POST', {mode},
