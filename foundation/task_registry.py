@@ -996,17 +996,11 @@ class TaskRegistry:
         presented = str(token or '')
         if not presented:
             return False
-        with connect_readonly(self.path) as conn:
-            row = conn.execute(
-                'SELECT owner_id, projection_only, attempt, fence_token FROM tasks WHERE task_id=?',
-                (task_id,),
-            ).fetchone()
+        state = self.domain_projection_state(task_id, owner_id=owner_id)
         return bool(
-            row is not None
-            and row['owner_id'] == str(owner_id or '').strip()
-            and row['projection_only']
-            and int(row['attempt']) == int(generation)
-            and row['fence_token'] == presented
+            state is not None
+            and state['generation'] == int(generation)
+            and state['fence_token'] == presented
         )
 
     # -------------------------------------------------------------- internals
