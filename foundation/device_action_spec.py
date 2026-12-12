@@ -22,6 +22,8 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 
+from foundation.security import has_control_chars, quote_device_shell_arg
+
 
 @dataclass(frozen=True)
 class DeviceActionSpec:
@@ -81,35 +83,62 @@ def wake_screen_result(device: str, ok: bool, output: str) -> dict:
     }
 
 
-def wifi_connection_verified(ssid: str, wifi_status: str, connectivity: str) -> bool:
-    """Fail closed unless Android reports this Wi-Fi association, usable IP and validation.
+WIFI_ENABLE_SHELL_COMMAND = "cmd wifi set-wifi-enabled enabled"
 
-    A validated cellular/VPN/other Wi-Fi network must not satisfy this check.
-    Unknown Android output formats are not treated as successful connection.
+
+def wifi_connect_shell_command(ssid: str, password: str) -> str:
+    """One Android-shell command for both SSH and Worker device operations."""
+    if not ssid:
+        raise ValueError("wifi action requires an SSID")
+    if has_control_chars(ssid) or has_control_chars(password):
+        raise ValueError("wifi ssid/password must not contain control characters")
+    command = "cmd wifi connect-network " + quote_device_shell_arg(ssid)
+    return command + (" wpa2 " + quote_device_shell_arg(password) if password else " open")
+
+
+def wifi_connection_verified(ssid: str, wifi_status: str, connectivity: str) -> bool:
+    """Require association, a usable IP and validation on the matching Wi-Fi network.
+
+    Accept known quoted/unquoted Android status headings and IPv4/IPv6 link
+    addresses. Do not interpret a different transport, a captive portal, or
+    the string VALIDATED inside an SSID as network validation.
     """
-    if not any(line.strip() == f'Wifi is connected to "{ssid}"'
+    if not any(line.strip() in {f'Wifi is connected to "{ssid}"', f'Wifi is connected to {ssid}'}
                for line in wifi_status.splitlines()):
         return False
-    addresses = []
+    addresses = set()
     for match in re.finditer(r"\bIP:\s*/?([0-9a-fA-F:.]+)", wifi_status):
         try:
             address = ipaddress.ip_address(match.group(1))
         except ValueError:
             continue
         if not (address.is_unspecified or address.is_loopback or address.is_link_local):
-            addresses.append(str(address))
+            addresses.add(address)
     if not addresses:
         return False
-    for line in connectivity.splitlines():
-        if "NetworkAgentInfo" not in line or not re.search(r"\bTransports:\s*WIFI\s+Capabilities:", line):
+    # A NetworkAgentInfo record may wrap onto subsequent lines in dumpsys.
+    # Restrict matching to one record; never join separate Wi-Fi/cellular records.
+    records = re.split(r"(?=NetworkAgentInfo(?:\{|\s*\[))", connectivity)
+    for record in records:
+        if not record.startswith("NetworkAgentInfo"):
             continue
-        if not re.search(r"\bVALIDATED\b", line):
+        network = re.search(r"\bTransports:\s*WIFI\s+Capabilities:\s*([A-Z0-9_]+(?:\s*&\s*[A-Z0-9_]+)*)", record)
+        if not network or "VALIDATED" not in {item.strip() for item in network.group(1).split("&")}:
             continue
-        if f'SSID: "{ssid}"' in line or any(
-            re.search(r"(?<![0-9a-fA-F:.])" + re.escape(address) + r"(?![0-9a-fA-F:.])", line)
-            for address in addresses
-        ):
-            return True
+        names = re.findall(r'\bSSID:\s*"([^"\r\n]*)"', record)
+        if names:
+            if set(names) == {ssid}:
+                return True
+            continue
+        links = re.search(r"\bLinkAddresses:\s*\[([^\]]*)\]", record)
+        if not links:
+            continue
+        for match in re.finditer(r"([0-9a-fA-F:.]+)/\d+", links.group(1)):
+            try:
+                if ipaddress.ip_address(match.group(1)) in addresses:
+                    return True
+            except ValueError:
+                continue
     return False
 
 

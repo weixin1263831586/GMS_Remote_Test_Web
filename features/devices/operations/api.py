@@ -15,7 +15,12 @@ from features.auth import (
 from foundation import cluster_port
 from foundation.cluster_port import get_cluster_service
 from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
+from foundation.device_action_spec import (
+    WAKE_SCREEN_SHELL_COMMAND,
+    WIFI_ENABLE_SHELL_COMMAND,
+    wake_screen_result,
+    wifi_connect_shell_command,
+)
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
 from foundation.remote_execution import (
@@ -546,10 +551,7 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
         wifi_defaults = runtime.config_manager.get_wifi_defaults(config)
         ssid = req.ssid or wifi_defaults["ssid"]
         password = req.password or wifi_defaults["password"]
-        # adb 会把 shell 后的参数拼成一行交设备端 shell 二次解析，WiFi 参数
-        # 必须按设备端语法转义（foundation/security.py::quote_device_shell_arg）。
-        ssid_q = quote_device_shell_arg(ssid)
-        password_q = quote_device_shell_arg(password)
+        device_command = wifi_connect_shell_command(ssid, password)
         async with runtime.ssh_manager.async_optional_connection(config) as ssh:
             if not ssh:
                 return ApiError.upstream_failure(
@@ -566,10 +568,8 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
                     task_generation=None,
                     source_id=source_id,
                 )
-                enable_cmd = f"adb -s {device_id} shell cmd wifi set-wifi-enabled enabled"
-                connect_cmd = (
-                    f"adb -s {device_id} shell cmd wifi connect-network {ssid_q} wpa2 {password_q}"
-                )
+                enable_cmd = f"adb -s {device_id} shell {WIFI_ENABLE_SHELL_COMMAND}"
+                connect_cmd = f"adb -s {device_id} shell {quote_device_shell_arg(device_command)}"
                 full_cmd = f"{enable_cmd} && sleep 2 && {connect_cmd}"
                 _result = runtime.ssh_manager.execute_command(ssh, full_cmd)
                 if _is_unconfirmed_ssh(_result):

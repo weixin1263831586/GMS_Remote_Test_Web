@@ -20,13 +20,18 @@ from typing import Any
 
 from foundation.cache import TTLCache
 from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result, wifi_connection_verified
+from foundation.device_action_spec import (
+    WAKE_SCREEN_SHELL_COMMAND,
+    WIFI_ENABLE_SHELL_COMMAND,
+    wake_screen_result,
+    wifi_connect_shell_command,
+    wifi_connection_verified,
+)
 from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
 from foundation.processes import run_checked_command, run_local_command, run_local_stream, start_detached_process
 from foundation.runtime_env import env_get
-from foundation.security import has_control_chars, quote_device_shell_arg
 from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_external_transport
 
@@ -888,10 +893,7 @@ def execute_device_action(
     if action == "wifi":
         ssid = str(options.get("ssid") or "")
         password = str(options.get("password") or "")
-        if not ssid:
-            raise ValueError("wifi action requires an SSID")
-        if has_control_chars(ssid) or has_control_chars(password):
-            raise ValueError("wifi ssid/password must not contain control characters")
+        remote_cmd = wifi_connect_shell_command(ssid, password)
         verified_mode = options.get("verify_wifi") is True
         if verified_mode and len(serials) != 1:
             raise ValueError("Verified Wi-Fi requires one target device")
@@ -903,17 +905,10 @@ def execute_device_action(
             if callable(validate_fencing):
                 validate_fencing()
             enabled = run_local_command(
-                ["adb", "-s", serial, "shell", "cmd", "wifi", "set-wifi-enabled", "enabled"], timeout=20)
-            # `adb shell` 会把后续参数拼成一行交给设备端 shell 二次解析，
-            # 因此对 SSID/密码逐个单引号包裹，杜绝元字符注入设备 shell。
-            remote_cmd = "cmd wifi connect-network " + quote_device_shell_arg(ssid)
-            if password:
-                remote_cmd += " wpa2 " + quote_device_shell_arg(password)
-            else:
-                remote_cmd += " open"
+                ["adb", "-s", serial, "shell", *WIFI_ENABLE_SHELL_COMMAND.split()], timeout=20)
             if callable(validate_fencing):
                 validate_fencing()
-            if verified_mode and not enabled.ok:
+            if verified_mode and (not enabled.ok or remote_work_unconfirmed(enabled)):
                 results.append({"device": serial, "success": False, "verified": False,
                                 **_unconfirmed_exit(enabled)})
                 continue
@@ -922,7 +917,7 @@ def execute_device_action(
             )
             if verified_mode:
                 verified = False
-                if connected.ok:
+                if connected.ok and not remote_work_unconfirmed(connected):
                     deadline = time.monotonic() + 45
                     while time.monotonic() < deadline:
                         validate_fencing()

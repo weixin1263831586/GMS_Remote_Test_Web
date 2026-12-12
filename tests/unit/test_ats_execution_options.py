@@ -103,3 +103,27 @@ def test_workflow_wifi_never_accepts_inline_credentials():
     assert workflow_wifi_ssid({"wifi": {"ssid": "Lab"}}) == "Lab"
     with pytest.raises(ValueError):
         workflow_wifi_ssid({"wifi": {"ssid": "Lab", "password": "secret"}})
+
+
+def test_wifi_validation_never_uses_a_capability_name_from_ssid_or_another_transport():
+    from foundation.device_action_spec import wifi_connection_verified
+
+    status = 'Wifi is connected to "VALIDATED"\nWifiInfo: SSID: "VALIDATED", IP: /192.168.1.3'
+    assert not wifi_connection_verified(
+        "VALIDATED", status,
+        'NetworkAgentInfo{ Transports: WIFI Capabilities: INTERNET SSID: "VALIDATED" }',
+    )
+    status = status.replace("VALIDATED", "Lab")
+    assert wifi_connection_verified(
+        "Lab", status,
+        'NetworkAgentInfo{ LinkAddresses: [192.168.1.3/24]\n Transports: WIFI Capabilities: INTERNET&VALIDATED }',
+    )
+    assert not wifi_connection_verified(
+        "Lab", status,
+        'NetworkAgentInfo{ LinkAddresses: [192.168.1.3/24] Transports: WIFI Capabilities: INTERNET }\n'
+        'NetworkAgentInfo{ Transports: CELLULAR Capabilities: INTERNET&VALIDATED }',
+    )
+    assert not wifi_connection_verified(
+        "Lab", status,
+        'NetworkAgentInfo{ LinkAddresses: [192.168.1.3/24] Transports: WIFI Capabilities: INTERNET&VALIDATED SSID: "Other" }',
+    )
