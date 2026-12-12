@@ -502,6 +502,7 @@ class BuildService:
         byte_limit: int = BUILD_LOG_PAGE_MAX_BYTES,
         expected_generation: int | None = None,
         include_digest: bool = False,
+        expected_sha256: str | None = None,
     ) -> dict[str, Any]:
         """Read one exact byte page of the job's own build log for incremental follow.
 
@@ -533,6 +534,11 @@ class BuildService:
         """
         if byte_offset < 0 or not 1 <= byte_limit <= BUILD_LOG_PAGE_MAX_BYTES:
             raise ValueError("invalid build log byte page window")
+        if expected_sha256 is not None:
+            expected_sha256 = expected_sha256.lower()
+            if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+                raise ValueError("invalid build log SHA-256")
+            include_digest = True
         job = self.store.get_job(job_id)
         if not job:
             raise BuildNotFoundError("Build job not found")
@@ -585,6 +591,12 @@ class BuildService:
             final = False
             state = LOG_STATE_WRITING
             reason = "log_not_final" if terminal else ""
+        if expected_sha256 is not None and (
+            not final or read.page.get("sha256") != expected_sha256
+        ):
+            raise BuildLogPageConflictError(
+                "构建日志摘要不匹配或日志未封存，请从 offset 0 重新读取"
+            )
         return {
             **_apply_page_completeness(read.page, complete=final),
             "status": str(current.get("status") or ""),

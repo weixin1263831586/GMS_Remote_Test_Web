@@ -266,6 +266,7 @@ async def tail_build_log(
     byte_limit: int = Query(BUILD_LOG_PAGE_MAX_BYTES, ge=1, le=BUILD_LOG_PAGE_MAX_BYTES),
     expected_generation: int | None = Query(None, ge=0),
     include_digest: bool = Query(False),
+    expected_sha256: str | None = Query(None, pattern=r"^[a-fA-F0-9]{64}$"),
     # 认证 ≠ 授权:读取构建日志也算证据访问,build.read 与 owner 分区在打开
     # 任何远端/本地文件之前先判定。
     _user: CurrentUser | None = Depends(
@@ -276,11 +277,13 @@ async def tail_build_log(
 
     ``byte_offset`` opts into the byte-page contract (base64 content plus a
     coverage window a follower resumes from); omitting it keeps the line-tail
-    response unchanged. ``expected_generation`` and ``include_digest`` are page
-    options, so passing either alone also selects the byte-page response.
+    response unchanged. ``expected_generation``, ``include_digest`` and
+    ``expected_sha256`` select the byte-page response. A supplied SHA-256
+    requires a final log with the same content digest.
     """
     page_mode = (
-        byte_offset is not None or expected_generation is not None or include_digest
+        byte_offset is not None or expected_generation is not None
+        or include_digest or expected_sha256 is not None
     )
     try:
         _owned_build_job(job_id, request)
@@ -292,6 +295,7 @@ async def tail_build_log(
                 byte_limit=byte_limit,
                 expected_generation=expected_generation,
                 include_digest=include_digest,
+                **({"expected_sha256": expected_sha256} if expected_sha256 is not None else {}),
             )
             return {"success": True, "data": page}
         text = await run_in_threadpool(build_service.tail_log, job_id, lines=lines)

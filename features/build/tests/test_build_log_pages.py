@@ -342,6 +342,25 @@ def test_terminal_log_digest_is_opt_in_and_marked_complete(tmp_path: Path):
     assert running_page["coverage"]["source_complete"] is False
 
 
+def test_final_log_continuation_requires_the_same_content_digest(tmp_path: Path):
+    service = _service(tmp_path)
+    log_path = tmp_path / "build.log"
+    log_path.write_bytes(LOG_BYTES)
+    job = _job(service, status="completed", log_path=str(log_path))
+    Path(build_log_markers(job["id"], str(log_path))[1]).write_text("", encoding="utf-8")
+    first = service.read_log_page(job["id"], byte_offset=0, byte_limit=8, include_digest=True)
+    page = service.read_log_page(
+        job["id"], byte_offset=8, byte_limit=8, expected_sha256=first["sha256"]
+    )
+    assert _decode(page) == LOG_BYTES[8:16]
+    assert page["sha256"] == first["sha256"]
+    log_path.write_bytes(b"x" * len(LOG_BYTES))
+    with pytest.raises(BuildLogPageConflictError):
+        service.read_log_page(
+            job["id"], byte_offset=8, byte_limit=8, expected_sha256=first["sha256"]
+        )
+
+
 def test_offset_and_generation_conflicts_are_decided_before_file_access(
     tmp_path: Path,
 ):
@@ -777,6 +796,8 @@ def test_sftp_log_accepts_empty_or_missing_log_but_artifacts_require_content(
             self.files = files
 
         def stat(self, path):
+            if path == "/logs/unknown.done":
+                raise OSError("SFTP marker probe failed")
             if path not in self.files:
                 raise FileNotFoundError(path)
             return FakeStat(len(self.files[path]))
@@ -818,6 +839,11 @@ def test_sftp_log_accepts_empty_or_missing_log_but_artifacts_require_content(
         assert handle.version.size == 0
         assert handle.revalidate().size == 0
         assert handle.is_closed() is True
+
+    with backend.open_log(
+        server=server, path="/logs/build.log", done_path="/logs/unknown.done"
+    ) as handle:
+        assert handle.is_closed() is False
 
     with pytest.raises(
         BuildExecutionError, match="构建产物文件为空"
@@ -1057,3 +1083,15 @@ def test_digest_is_offered_only_for_a_terminal_log(log_api):
     assert data["coverage"]["response_complete"] is True
     assert data["coverage"]["next_offset"] is None
     assert data["log_state"] == LOG_STATE_FINAL
+
+    continued = client.get(
+        f"/api/build/jobs/{job['id']}/log",
+        params={"byte_offset": 1, "expected_sha256": data["sha256"]},
+    )
+    assert continued.status_code == 200
+    assert continued.json()["data"]["sha256"] == data["sha256"]
+    wrong = client.get(
+        f"/api/build/jobs/{job['id']}/log",
+        params={"byte_offset": 1, "expected_sha256": "0" * 64},
+    )
+    assert wrong.status_code == 409

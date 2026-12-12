@@ -7601,7 +7601,7 @@
     },
     "/api/build/jobs/{job_id}/log": {
       "get": {
-        "description": "Tail the build log, or read one exact byte page when ``byte_offset`` is given.\n\n``byte_offset`` opts into the byte-page contract (base64 content plus a\ncoverage window a follower resumes from); omitting it keeps the line-tail\nresponse unchanged. ``expected_generation`` and ``include_digest`` are page\noptions, so passing either alone also selects the byte-page response.",
+        "description": "Tail the build log, or read one exact byte page when ``byte_offset`` is given.\n\n``byte_offset`` opts into the byte-page contract (base64 content plus a\ncoverage window a follower resumes from); omitting it keeps the line-tail\nresponse unchanged. ``expected_generation``, ``include_digest`` and\n``expected_sha256`` select the byte-page response. A supplied SHA-256\nrequires a final log with the same content digest.",
         "parameters": [
           {
             "in": "path",
@@ -7678,6 +7678,23 @@
               "default": false,
               "title": "Include Digest",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-fA-F0-9]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Sha256"
             }
           }
         ],

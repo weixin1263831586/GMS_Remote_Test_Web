@@ -575,14 +575,22 @@ class SshTmuxBuildBackend:
         except (paramiko.SSHException, OSError, TimeoutError) as exc:
             _close_quietly(sftp, ssh)
             raise BuildExecutionError(f"读取远端构建文件失败：{exc}") from exc
+        def marker_present() -> bool:
+            if not done_path:
+                return False
+            try:
+                return sftp_build_file_version(sftp, done_path) is not None
+            except Exception:
+                # An unknown transport state is not proof of a completed log.
+                return False
+
         try:
             with stream:
                 yield BuildLogHandle(
                     stream=stream,
                     version=version,
                     revalidate=lambda: _sftp_probe(sftp, path) or BuildFileVersion(),
-                    is_closed=lambda: bool(done_path)
-                    and _sftp_probe(sftp, done_path) is not None,
+                    is_closed=marker_present,
                 )
         finally:
             _close_quietly(sftp, ssh)
