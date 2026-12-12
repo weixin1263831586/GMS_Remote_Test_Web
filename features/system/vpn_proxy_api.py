@@ -395,6 +395,8 @@ def _routing_status(config: dict, actions) -> dict:
                     and isinstance(published.get("revision"), str)
                     and re.fullmatch(r"[0-9a-f]{64}", published["revision"])):
                 revision = published["revision"]
+                # Bind the displayed policy to the same publisher response as the digest.
+                policy = published["policy"]
         except ApiError:
             pass  # Publication state is unknown; never display a fabricated digest.
     return {"available": bool(ready), "configured": configured,

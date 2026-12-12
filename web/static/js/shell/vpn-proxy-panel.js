@@ -474,8 +474,9 @@ function vpnProxyRenderRouting(routing) {
     profile.value = ready ? vpnProxyRouting.profile_url : '';
     const digest = document.getElementById('vpn-proxy-profile-sha');
     if (digest) digest.value = ready ? (vpnProxyRouting.revision || '') : '';
+    const verified = ready && typeof vpnProxyRouting.revision === 'string' && /^[a-f0-9]{64}$/.test(vpnProxyRouting.revision);
     vpnProxyText('vpn-proxy-routing-state', ready
-        ? '服务端已发布 · 客户端生效未知 · Geo 数据' + (routing.policy?.geodata ? '启用' : '未启用')
+        ? (verified ? '服务端配置摘要已确认' : '服务端配置摘要未确认') + ' · 客户端生效未知 · Geo 数据' + (vpnProxyRouting.policy?.geodata ? '启用' : '未启用')
         : '分流能力未部署或安装服务未启用');
 }
 

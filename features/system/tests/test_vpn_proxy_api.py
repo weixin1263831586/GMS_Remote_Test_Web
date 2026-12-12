@@ -501,3 +501,21 @@ def test_bandwidth_protection_requires_fresh_matching_guard_attestation():
     assert mod._bandwidth_protection({}, stats, True) == "unconfigured"
     stats["bandwidth_protection"]["time"] -= 30
     assert mod._bandwidth_protection(config, stats, True) == "unverified"
+
+
+def test_routing_status_pairs_published_policy_with_revision():
+    cfg = {"server_ip": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart", "geodata": False}}
+    published_policy = {"mode": "smart", "geodata": True, "proxy_domains": ["example.com"]}
+    reported = {"action": "routing-get", "policy": published_policy, "revision": "b" * 64}
+    with patch.object(mod, "_host", return_value="proxy.internal"), \
+            patch.object(mod, "_run_proxy_socket", return_value=reported):
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["revision"] == "b" * 64
+        assert state["policy"] == published_policy
+        assert state["client_applied"] is None
+        reported["revision"] = ""
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["revision"] is None
+        assert state["policy"] == cfg["routing_policy"]
+        assert state["client_applied"] is None
