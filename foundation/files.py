@@ -22,6 +22,19 @@ class EvidenceFileChangedError(OSError):
     """The selected evidence changed during an authorized read."""
 
 
+class EvidenceDigestMismatchError(EvidenceFileChangedError):
+    """The selected evidence no longer matches the caller's prior digest."""
+
+    def __init__(self, expected: str, actual: str):
+        super().__init__("Evidence digest does not match the prior page")
+        self.expected_sha256 = expected
+        self.actual_sha256 = actual
+
+    @property
+    def details(self) -> dict[str, str]:
+        return {"expected_sha256": self.expected_sha256, "actual_sha256": self.actual_sha256}
+
+
 def sha256_stream(source: BinaryIO) -> str:
     """Digest from the current position without loading an entire file into memory."""
     digest = hashlib.sha256()
@@ -95,6 +108,28 @@ def evidence_byte_page(
             "next_offset": next_offset,
         },
     }
+
+
+def verified_evidence_file_page(
+    source: BinaryIO, *, owner_id: str, offset: int, limit: int,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Page an authorized local file, binding the bytes to its verified digest.
+
+    The caller owns path containment and authorization. Digest reuse requires
+    the exact open-descriptor identity within the owner's cache namespace.
+    A rewrite during hashing or paging must not label bytes with a stale hash.
+    Remote streams without a reliable local file identity must instead page
+    their own immutable or single-pass hashed snapshot.
+    """
+    before = evidence_file_version(source)
+    digest = evidence_file_sha256(source, owner_id=owner_id)
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise EvidenceDigestMismatchError(expected_sha256, digest)
+    page = evidence_byte_page(source, offset=offset, limit=limit, sha256=digest)
+    if evidence_file_version(source) != before:
+        raise EvidenceFileChangedError("Evidence file changed while paging")
+    return page
 
 
 def disk_metrics(path: os.PathLike[str]) -> dict[str, float | None]:

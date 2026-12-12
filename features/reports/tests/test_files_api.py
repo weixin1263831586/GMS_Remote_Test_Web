@@ -26,6 +26,7 @@ from features.reports.files_api import (
     download_report,
     list_reports,
 )
+from foundation import files as evidence_files
 from foundation.config_paths import make_runtime_scratch_dir, runtime_tmp_root
 from foundation.error_model import ApiError
 from foundation.files import FileUtils
@@ -1421,7 +1422,7 @@ class ReportFileBytePageTests(unittest.TestCase):
         with patch.object(
             files_api, "make_runtime_scratch_dir"
         ) as scratch, patch.object(
-            files_api, "evidence_file_sha256", wraps=files_api.evidence_file_sha256
+            evidence_files, "evidence_file_sha256", wraps=evidence_files.evidence_file_sha256
         ) as digest_cache:
             response = self._call(byte_offset=0, byte_limit=16)
 
@@ -1536,7 +1537,7 @@ class ReportFileBytePageTests(unittest.TestCase):
         self.assertEqual(data["sha256"], hashlib.sha256(replacement).hexdigest())
 
     def test_byte_page_refuses_bytes_changed_during_the_read(self):
-        original = files_api.evidence_file_version
+        original = evidence_files.evidence_file_version
         calls = {"count": 0}
 
         def _version_after_growth(handle):
@@ -1548,7 +1549,7 @@ class ReportFileBytePageTests(unittest.TestCase):
             return version
 
         with patch.object(
-            files_api, "evidence_file_version", side_effect=_version_after_growth
+            evidence_files, "evidence_file_version", side_effect=_version_after_growth
         ):
             response = self._call(byte_offset=0)
 

@@ -58,6 +58,7 @@ class BuildFileVersion:
     inode: int = 0
     mtime_ns: int = 0
     ctime_ns: int = 0
+    path_matches_handle: bool | None = None
 
 
 @dataclass
@@ -75,6 +76,7 @@ class BuildLogHandle:
     version: BuildFileVersion
     revalidate: Callable[[], BuildFileVersion]
     is_closed: Callable[[], bool]
+    local_identity: bool = False
 
 
 def local_build_file_version(path: str, stream: Any) -> BuildFileVersion:
@@ -97,6 +99,7 @@ def local_build_file_version(path: str, stream: Any) -> BuildFileVersion:
             size=int(info.st_size or 0),
             mtime_ns=int(info.st_mtime_ns or 0),
             ctime_ns=int(info.st_ctime_ns or 0),
+            path_matches_handle=False,
         )
     return BuildFileVersion(
         size=int(info.st_size or 0),
@@ -105,6 +108,9 @@ def local_build_file_version(path: str, stream: Any) -> BuildFileVersion:
         inode=int(path_info.st_ino or 0),
         mtime_ns=int(info.st_mtime_ns or 0),
         ctime_ns=int(info.st_ctime_ns or 0),
+        path_matches_handle=(
+            (info.st_dev, info.st_ino) == (path_info.st_dev, path_info.st_ino)
+        ),
     )
 
 
@@ -682,4 +688,5 @@ class LocalBuildBackend(SshTmuxBuildBackend):
                 version=version,
                 revalidate=lambda: local_build_file_version(path, stream),
                 is_closed=lambda: bool(done_path) and os.path.exists(done_path),
+                local_identity=True,
             )

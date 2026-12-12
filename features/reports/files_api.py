@@ -25,11 +25,11 @@ from features.users import get_client_display_id_from_request
 from foundation.config_paths import make_runtime_scratch_dir
 from foundation.error_model import ApiError
 from foundation.files import (
+    EvidenceDigestMismatchError,
     EvidenceFileChangedError,
-    evidence_byte_page,
     evidence_download_headers,
-    evidence_file_sha256,
     evidence_file_version,
+    verified_evidence_file_page,
 )
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response, success_response
@@ -274,6 +274,11 @@ def _report_member_error(exc: OSError) -> ApiError:
     if isinstance(exc, (FileNotFoundError, NotADirectoryError, IsADirectoryError)):
         logger.warning("[DOWNLOAD] Report member disappeared before it was served")
         return ApiError.not_found("Report file not found")
+    if isinstance(exc, EvidenceDigestMismatchError):
+        return ApiError.conflict(
+            "Report file does not match expected_sha256; restart from byte_offset=0",
+            details=exc.details,
+        )
     if isinstance(exc, EvidenceFileChangedError):
         return ApiError.conflict(
             "Report file changed while it was prepared for download; request it again"
@@ -356,17 +361,10 @@ def _report_member_byte_page(
     saw; ``owner_id`` is the authenticated account so the cache never crosses it.
     """
     with _open_report_member(path, root=root) as source:
-        before = evidence_file_version(source)
-        digest = evidence_file_sha256(source, owner_id=owner_id)
-        if expected_sha256 is not None and digest != expected_sha256:
-            raise ApiError.conflict(
-                "Report file does not match expected_sha256; restart from byte_offset=0",
-                details={"expected_sha256": expected_sha256, "actual_sha256": digest},
-            )
-        page = evidence_byte_page(source, offset=offset, limit=limit, sha256=digest)
-        if evidence_file_version(source) != before:
-            raise EvidenceFileChangedError("Report file changed while it was read")
-        return page
+        return verified_evidence_file_page(
+            source, owner_id=owner_id, offset=offset, limit=limit,
+            expected_sha256=expected_sha256,
+        )
 
 
 async def _report_evidence_response(

@@ -36,10 +36,10 @@ from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
 from foundation.files import (
+    EvidenceDigestMismatchError,
     EvidenceFileChangedError,
-    evidence_byte_page,
-    evidence_file_sha256,
     evidence_file_version,
+    verified_evidence_file_page,
 )
 from foundation.responses import ApiResponse, error_response
 from foundation.uploads import merge_files_to_path, save_upload_to_path
@@ -653,17 +653,10 @@ def _read_source_bytes(
 ) -> dict[str, Any]:
     """Digest and page one source file through the same descriptor."""
     with open(target, 'rb') as handle:
-        before = evidence_file_version(handle)
-        digest = evidence_file_sha256(handle, owner_id=owner_id)
-        if expected_sha256 is not None and digest != expected_sha256:
-            raise ApiError.conflict(
-                '源码文件 SHA-256 与 expected_sha256 不一致',
-                details={'expected_sha256': expected_sha256, 'actual_sha256': digest},
-            )
-        page = evidence_byte_page(handle, offset=offset, limit=limit, sha256=digest)
-        if before != evidence_file_version(handle):
-            raise EvidenceFileChangedError("APK source changed while reading")
-        return page
+        return verified_evidence_file_page(
+            handle, owner_id=owner_id, offset=offset, limit=limit,
+            expected_sha256=expected_sha256,
+        )
 
 
 async def _apk_source_read_bytes(
@@ -687,6 +680,10 @@ async def _apk_source_read_bytes(
         )
     except ApiError as exc:
         return exc.to_response()
+    except EvidenceDigestMismatchError as exc:
+        return ApiError.conflict(
+            '源码文件 SHA-256 与 expected_sha256 不一致', details=exc.details,
+        ).to_response()
     except EvidenceFileChangedError:
         return ApiError.conflict('源码文件在读取期间被修改，请重新读取').to_response()
     except OSError:

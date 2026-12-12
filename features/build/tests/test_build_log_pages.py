@@ -361,6 +361,47 @@ def test_final_log_continuation_requires_the_same_content_digest(tmp_path: Path)
         )
 
 
+def test_final_local_log_reuses_shared_digest_for_unchanged_file(tmp_path: Path, monkeypatch):
+    from foundation import files as evidence_files
+
+    service = _service(tmp_path)
+    log_path = tmp_path / "cached.log"
+    log_path.write_bytes(LOG_BYTES)
+    job = _job(service, status="completed", log_path=str(log_path))
+    Path(build_log_markers(job["id"], str(log_path))[1]).write_text("", encoding="utf-8")
+    calls = []
+    original = evidence_files.sha256_stream
+
+    def count_digest(stream):
+        calls.append(True)
+        return original(stream)
+
+    monkeypatch.setattr(evidence_files, "sha256_stream", count_digest)
+    first = service.read_log_page(job["id"], byte_limit=8, include_digest=True)
+    second = service.read_log_page(
+        job["id"], byte_offset=8, byte_limit=8, expected_sha256=first["sha256"],
+    )
+    assert _decode(first) + _decode(second) == LOG_BYTES[:16]
+    assert len(calls) == 1
+    log_path.write_bytes(b"Z" * len(LOG_BYTES))
+    with pytest.raises(BuildLogPageConflictError):
+        service.read_log_page(
+            job["id"], byte_offset=8, byte_limit=8, expected_sha256=first["sha256"],
+        )
+    assert len(calls) == 2
+
+
+def test_local_version_detects_path_replaced_before_first_probe(tmp_path: Path):
+    log_path = tmp_path / "build.log"
+    replacement = tmp_path / "new.log"
+    log_path.write_bytes(LOG_BYTES)
+    replacement.write_bytes(b"x" * len(LOG_BYTES))
+    with log_path.open("rb") as stream:
+        assert local_build_file_version(str(log_path), stream).path_matches_handle is True
+        replacement.replace(log_path)
+        assert local_build_file_version(str(log_path), stream).path_matches_handle is False
+
+
 def test_offset_and_generation_conflicts_are_decided_before_file_access(
     tmp_path: Path,
 ):

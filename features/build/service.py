@@ -37,7 +37,11 @@ from features.build.models import (
 from features.build.repository import BuildConfigRepository, BuildStore
 from features.build.runtime_passwords import RuntimePasswordStore
 from foundation.cache import TTLCache
-from foundation.files import evidence_byte_page
+from foundation.files import (
+    EvidenceFileChangedError,
+    evidence_byte_page,
+    verified_evidence_file_page,
+)
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.timestamps import elapsed_seconds
 from foundation.timestamps import utc_iso as utc_now_iso
@@ -117,6 +121,8 @@ def _log_source_conflict(
     """
     if before.path_size and not after.path_size:
         return "构建日志读取期间已消失，请从 offset 0 重新读取"
+    if before.path_matches_handle is False or after.path_matches_handle is False:
+        return "构建日志读取期间被替换或改写，请从 offset 0 重新读取"
     if after.size < covered_end:
         return (
             f"构建日志在本页读取期间被截断（已读至 {covered_end}，当前大小 {after.size}），"
@@ -521,8 +527,8 @@ class BuildService:
         requires the launcher's ``.done`` marker, which it writes only after the
         log redirect closed; an idle running log therefore never counts as
         final. ``include_digest`` hashes the whole log only once it closed,
-        because hashing transfers the entire file, and it serves the page from
-        the same single pass, so the digest always describes the returned bytes.
+        reusing the verified digest for a stable local descriptor. Remote
+        streams without strong identity still serve the page from the hashed pass.
 
         Identity is only as strong as the transport: a local log is compared by
         inode/device and by the open handle's mtime/ctime, which catches a
@@ -570,6 +576,7 @@ class BuildService:
                         byte_limit=byte_limit,
                         include_digest=include_digest,
                         closed_job=terminal,
+                        owner_id=str(job.get("owner") or ""),
                     )
             except BuildFileMissingError:
                 if byte_offset:
@@ -614,6 +621,7 @@ class BuildService:
         byte_limit: int,
         include_digest: bool,
         closed_job: bool,
+        owner_id: str,
     ) -> LogPageRead:
         """Read and verify one page from an already authorized log handle.
 
@@ -623,11 +631,13 @@ class BuildService:
         launcher's marker, never from two equal stats: an idle build can append.
         A closed log therefore rejects any observed size or timestamp change,
         while a running log accepts appends. When a digest is requested for a
-        closed log, the digest and the page come from one spooled pass, so the
-        page is always a slice of the hashed bytes.
+        closed log, local descriptors share the verified digest cache, while
+        weak remote identities still use a single hashed and spooled pass.
         """
         stream = handle.stream
         before = handle.version
+        if before.path_matches_handle is False:
+            raise BuildLogPageConflictError("构建日志已被替换，请从 offset 0 重新读取")
         if byte_offset > before.size:
             raise BuildLogPageConflictError(
                 f"请求的日志偏移超出当前大小（offset {byte_offset}, size {before.size}）"
@@ -635,7 +645,11 @@ class BuildService:
         closed = False
         try:
             closed = handle.is_closed() if closed_job else False
-            if include_digest and closed:
+            if include_digest and closed and handle.local_identity and owner_id:
+                page = verified_evidence_file_page(
+                    stream, owner_id=owner_id, offset=byte_offset, limit=byte_limit,
+                )
+            elif include_digest and closed:
                 if handle.revalidate().size != before.size:
                     raise BuildLogPageConflictError(
                         "构建日志在摘要读取前发生变化，请从 offset 0 重新读取"
@@ -656,6 +670,10 @@ class BuildService:
                     stream, offset=byte_offset, limit=byte_limit,
                     sha256=None, source_complete=False,
                 )
+        except EvidenceFileChangedError as exc:
+            raise BuildLogPageConflictError(
+                "构建日志在本页读取期间被替换或改写，请从 offset 0 重新读取"
+            ) from exc
         except OSError as exc:
             # The window this page was supposed to serve, so a shrunken source
             # is reported as a resume conflict rather than a bare transport error.
