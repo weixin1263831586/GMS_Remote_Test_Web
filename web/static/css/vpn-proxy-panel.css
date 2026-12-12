@@ -123,6 +123,8 @@
 .tech-dialog--vpn-proxy .vpn-proxy-trend-readout { font-variant-numeric:tabular-nums; min-height:1.5em; }
 .tech-dialog--vpn-proxy .vpn-proxy-trend-cursor { stroke:var(--text-secondary); stroke-dasharray:3 3; pointer-events:none; }
 .tech-dialog--vpn-proxy .vpn-proxy-trend-budget { stroke-dasharray:6 4; opacity:.7; }
+.tech-dialog--vpn-proxy .vpn-proxy-trend-area { fill:currentColor; fill-opacity:.08; stroke:none; }
+.tech-dialog--vpn-proxy .vpn-proxy-trend-point { fill:currentColor; stroke:none; }
 .tech-dialog--vpn-proxy #vpn-proxy-rx { color:var(--primary-light); }
 .tech-dialog--vpn-proxy #vpn-proxy-tx { color:var(--success-color); }
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong { font-variant-numeric:tabular-nums; }

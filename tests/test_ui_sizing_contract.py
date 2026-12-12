@@ -1597,8 +1597,9 @@ class UiSizingContractTests(unittest.TestCase):
         rule = notes.split(".kb-source-table :is(th, td) {", 1)[1].split("}", 1)[0]
         self.assertNotIn("vertical-align", rule)
         proxy = (CSS / "vpn-proxy-panel.css").read_text(encoding="utf-8")
-        rule = proxy.split(".tech-dialog--vpn-proxy th, .tech-dialog--vpn-proxy td {", 1)[1].split("}", 1)[0]
+        rule = proxy.split(".tech-dialog--vpn-proxy .vpn-proxy-table-wrap :is(th, td) {", 1)[1].split("}", 1)[0]
         self.assertNotIn("padding:", rule)
+        self.assertIn("--ui-table-cell-padding-inline: var(--ui-spacing-xs);", proxy)
         architecture = (CSS / "architecture-scenes.css").read_text(encoding="utf-8")
         self.assertNotIn("height:34px;padding:7px 9px", architecture)
         scene = (ROOT / "web/static/js/pages/architecture-scenes.js").read_text(encoding="utf-8")

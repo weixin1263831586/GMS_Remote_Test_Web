@@ -50,13 +50,15 @@
                 </div>
                 <svg id="vpn-proxy-bandwidth-trend" class="vpn-proxy-bandwidth-trend" viewBox="0 0 600 140" role="img" aria-label="VPN 网卡带宽历史">
                     <g id="vpn-proxy-trend-grid" aria-hidden="true"></g>
+                    <g id="vpn-proxy-trend-areas" aria-hidden="true"></g>
                     <path id="vpn-proxy-trend-down" class="vpn-proxy-trend-down" fill="none" stroke-width="1.8"/>
                     <path id="vpn-proxy-trend-up" class="vpn-proxy-trend-up" fill="none" stroke-width="1.8"/>
+                    <g id="vpn-proxy-trend-points" aria-hidden="true"></g>
                     <g id="vpn-proxy-trend-reference" aria-hidden="true"></g>
                     <line id="vpn-proxy-trend-cursor" class="vpn-proxy-trend-cursor" visibility="hidden"/>
                 </svg>
                 <p class="vpn-proxy-hint vpn-proxy-trend-readout" id="vpn-proxy-trend-readout">等待有效采样…</p>
-                <p class="vpn-proxy-hint">网卡总流量含非代理流量，客户端 TCP 实时速率为估算下限，采样占比仅针对已测得客户端流量。</p>
+                <p class="vpn-proxy-hint">网卡总流量含非代理流量，客户端 TCP 实时速率为估算下限，采样占比仅针对已测得客户端流量。彩色虚线仅表示可见范围内已验证的代理预算参考，不是网卡流量上限。</p>
                 <details id="vpn-proxy-policy-details">
                     <summary>带宽保护配置：<span id="vpn-proxy-policy-state">等待确认</span></summary>
                     <div class="vpn-proxy-policy-grid">
@@ -93,27 +95,28 @@
             <section class="vpn-proxy-panel-section" aria-label="客户端网络分流">
                 <div class="vpn-proxy-panel-heading"><strong>客户端网络分流（Mihomo）</strong><span id="vpn-proxy-routing-state" class="vpn-proxy-hint">等待确认</span></div>
                 <div class="vpn-proxy-install-list">
-                <div class="vpn-proxy-install-row">
-                    <label for="vpn-proxy-routing-mode">分流模式</label>
-                    <select id="vpn-proxy-routing-mode" class="entry-field" disabled>
-                        <option value="smart">智能分流</option><option value="specified">指定域名代理</option>
-                        <option value="global">应用层全局代理（内网绕过）</option><option value="direct">全部直连</option>
-                    </select>
-                    <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-routing-save" data-click="saveVpnProxyRouting" disabled>发布策略</button>
-                </div>
+                    <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-routing-mode">分流模式</label>
+                        <select id="vpn-proxy-routing-mode" class="entry-field" disabled>
+                            <option value="smart">智能分流</option><option value="specified">指定域名代理</option>
+                            <option value="global">应用层全局代理（内网绕过）</option><option value="direct">全部直连</option>
+                        </select>
+                        <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-routing-save" data-click="saveVpnProxyRouting" disabled>发布策略</button>
+                    </div>
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-profile-url">分流配置</label>
                         <input type="text" id="vpn-proxy-profile-url" readonly placeholder="分流能力未部署" />
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyProfile" data-busy-size="short">复制</button>
                     </div>
-                <div class="vpn-proxy-install-row">
-                    <label for="vpn-proxy-profile-sha">SHA-256</label>
-                    <input type="text" id="vpn-proxy-profile-sha" readonly placeholder="摘要未确认" />
-                    <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyProfileHash" data-busy-size="short">复制</button>
-                </div>
-                <div class="vpn-proxy-install-row">
-                    <label for="vpn-proxy-signed-policy-url">签名策略地址</label><input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="签名策略未发布或未确认" />
-                </div>
+                    <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-profile-sha">SHA-256</label>
+                        <input type="text" id="vpn-proxy-profile-sha" readonly placeholder="摘要未确认" />
+                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyProfileHash" data-busy-size="short">复制</button>
+                    </div>
+                    <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-signed-policy-url">签名策略地址</label>
+                        <input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="签名策略未发布或未确认" />
+                    </div>
                 </div>
                 <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">需在客户端安装可信 Mihomo 内核，下载配置并校验后启动，应用代理指向 127.0.0.1:17890。旧安装命令仍为传统直连远程代理。发布不代表客户端已生效。签名模式需要独立可信渠道下发的公钥；旧版摘要模式需从可信管理页面获取摘要。</p>
             </section>

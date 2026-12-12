@@ -121,6 +121,9 @@ class RuntimeModalsTests(RuntimeUiHarness):
             if original_viewport:
                 page.set_viewport_size(original_viewport)
             expect(page.locator("#vpn-proxy-trend-readout")).to_contain_text("2.00 Mbps")
+            # Two isolated points per series, without fabricated fill across missing data.
+            expect(chart.locator("#vpn-proxy-trend-points circle")).to_have_count(4)
+            expect(chart.locator("#vpn-proxy-trend-areas path")).to_have_count(0)
             chart.hover(position={"x": 100, "y": 30})
             expect(chart.locator("#vpn-proxy-trend-cursor")).to_have_attribute("visibility", "visible")
             page.locator("#vpn-proxy-policy-details summary").hover()

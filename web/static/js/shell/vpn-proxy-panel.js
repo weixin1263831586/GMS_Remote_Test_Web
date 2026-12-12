@@ -135,8 +135,7 @@ function vpnProxyTrendReadout() {
     const g = vpnProxyTrendGeometry;
     if (!cursor || !g) return;
     const {samples, x, top, bottom} = g;
-    const usable = samples.filter(item => [item.rx_bps, item.tx_bps].some(g.valid));
-    const selected = vpnProxyTrendHover == null ? usable.at(-1)
+    const selected = vpnProxyTrendHover == null ? samples.at(-1)
         : samples.reduce((nearest, item) => !nearest || Math.abs(item.time - vpnProxyTrendHover) < Math.abs(nearest.time - vpnProxyTrendHover) ? item : nearest, null);
     cursor.setAttribute('visibility', selected && vpnProxyTrendHover != null ? 'visible' : 'hidden');
     if (!selected) {
@@ -189,18 +188,30 @@ function vpnProxyRenderTrend(snapshot) {
         nodes.push(vpnProxyTrendElement('text', {x:px,y:height-5,'text-anchor':i===0?'start':i===divisions?'end':'middle'}, clock));
     }
     grid.replaceChildren(...nodes);
+    const areas = [], points = [];
     for (const [id, key] of [['down','rx_bps'], ['up','tx_bps']]) {
-        let pen = false, previous = null;
-        const path = samples.map(item => {
-            if (!valid(item[key])) { pen = false; previous = null; return ''; }
-            if (previous != null && item.time - previous > 15) pen = false;
-            const point = (pen ? 'L' : 'M') + x(item.time).toFixed(1) + ' ' + y(item[key]).toFixed(1);
-            pen = true;
+        const segments = [];
+        let segment = [], previous = null;
+        const finish = () => { if (segment.length) segments.push(segment); segment = []; };
+        for (const item of samples) {
+            if (!valid(item[key])) { finish(); previous = null; continue; }
+            if (previous != null && item.time - previous > 15) finish();
+            segment.push([x(item.time).toFixed(1), y(item[key]).toFixed(1)]);
             previous = item.time;
-            return point;
-        }).join(' ');
-        document.getElementById('vpn-proxy-trend-' + id)?.setAttribute('d', path);
+        }
+        finish();
+        const paths = segments.map(segment => segment.map(([px,py], index) => (index ? 'L' : 'M') + px + ' ' + py).join(' '));
+        document.getElementById('vpn-proxy-trend-' + id)?.setAttribute('d', paths.join(' '));
+        segments.forEach((segment, index) => {
+            if (segment.length > 1) {
+                areas.push(vpnProxyTrendElement('path', {d:paths[index]+' L'+segment.at(-1)[0]+' '+bottom+' L'+segment[0][0]+' '+bottom+' Z',class:'vpn-proxy-trend-'+id+' vpn-proxy-trend-area'}));
+            }
+            const [px, py] = segment.at(-1);
+            points.push(vpnProxyTrendElement('circle', {cx:px,cy:py,r:2.4,class:'vpn-proxy-trend-'+id+' vpn-proxy-trend-point'}));
+        });
     }
+    document.getElementById('vpn-proxy-trend-areas')?.replaceChildren(...areas);
+    document.getElementById('vpn-proxy-trend-points')?.replaceChildren(...points);
     // Proxy budgets and interface traffic are not identical measurements.
     // Draw only in-range, enforced budgets as references, without flattening live traffic.
     const refs = [];
@@ -460,6 +471,7 @@ function openVpnProxyPanel() {
     vpnProxyRoutingKey = null;
     ModalManager.open('vpn-proxy-modal');
     vpnProxyBindTrend();
+    vpnProxyRenderTrend(null);
     ModalManager.onClose('vpn-proxy-modal', () => {
         vpnProxyTrendScope?.dispose();
         vpnProxyTrendScope = null;
