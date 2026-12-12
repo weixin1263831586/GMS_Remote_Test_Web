@@ -66,9 +66,13 @@ class RuntimeModalsTests(RuntimeUiHarness):
                     {"time": 290, "rx_bps": 1000000, "tx_bps": 200000},
                     {"time": 295, "rx_bps": None, "tx_bps": None},
                     {"time": 300, "rx_bps": 2000000, "tx_bps": 400000}]},
-                "client_access": {"available": True},
+                "config": {"allowed_clients": ["10.0.0.2/32", "10.1.0.0/24"]},
+                "client_access": {"available": True, "allowlist_available": True},
                 "client_rows": [{"client": "10.0.0.2", "kind": "ip", "can_toggle": True,
-                                 "access": "allowed", "down_bps": 12000000, "up_bps": 1000000}],
+                                 "rule": "10.0.0.2/32", "networks": ["10.0.0.2/32"],
+                                 "access": "allowed", "down_bps": 12000000, "up_bps": 1000000,
+                                 "connections": 33, "requests": 141, "bytes": 731750,
+                                 "errors": 4, "last_seen": 1797044631}],
             }
             page.route("**/api/tools/vpn-proxy/status", lambda route:
                        route.fulfill(json={"success": True, "data": snapshot}))
@@ -80,6 +84,26 @@ class RuntimeModalsTests(RuntimeUiHarness):
             expect(page.locator("#vpn-proxy-policy-state")).to_contain_text("内核策略已验证")
             expect(page.locator("#vpn-proxy-clients")).to_contain_text("12.00")
             expect(page.locator("#vpn-proxy-clients")).to_contain_text("100.0%")
+            # Exercise the widest action group and real populated data, not an empty table.
+            client_row = page.locator("#vpn-proxy-clients tr")
+            expect(client_row.get_by_role("button")).to_have_count(3)
+            table_wrap = page.locator("#vpn-proxy-modal .vpn-proxy-table-wrap")
+            original_viewport = page.viewport_size
+            for width, height in ((1920, 1080), (1280, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.assertTrue(table_wrap.evaluate(
+                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                ), f"VPN client list overflows at {width}x{height}")
+                self.assertTrue(table_wrap.evaluate("""el => {
+                    const bounds = el.getBoundingClientRect();
+                    return [...el.querySelectorAll('tbody button')].every(button => {
+                        const rect = button.getBoundingClientRect();
+                        return rect.width > 0 && rect.left >= bounds.left - 1 &&
+                            rect.right <= bounds.left + el.clientWidth + 1;
+                    });
+                }"""), "Client action buttons must fit without horizontal scrolling")
+            if original_viewport:
+                page.set_viewport_size(original_viewport)
             expect(page.locator("#vpn-proxy-cpu")).to_have_text("23.5%")
             expect(page.locator("#vpn-proxy-probe")).to_have_text("123 ms")
             expect(page.locator("#vpn-proxy-budget")).to_have_text("80.0 / 16.0 Mbps")
