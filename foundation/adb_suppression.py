@@ -27,6 +27,7 @@ from pathlib import Path
 
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
 from foundation.config_paths import runtime_tmp_root
+from foundation.private_config import atomic_write_json
 from foundation.runtime_env import env_get
 
 
@@ -61,11 +62,10 @@ def mark_suppressed(serials: Iterable[str] | str = (), pid: int | None = None) -
         serials = (serials,)
     payload = {"pid": owner, "serials": [str(item) for item in serials if str(item or "")]}
     flag = flag_path(owner)
-    try:
-        flag.parent.mkdir(parents=True, exist_ok=True)
-        flag.write_text(json.dumps(payload), encoding="utf-8")
-    except OSError:
-        return
+    flag.parent.mkdir(parents=True, exist_ok=True)
+    # Readers must see either the previous complete flag or the new one.
+    # Propagate publication failure so a new session cannot start unguarded.
+    atomic_write_json(flag, payload)
 
 
 def clear_suppressed(pid: int | None = None) -> None:
