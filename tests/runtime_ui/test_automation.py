@@ -490,6 +490,14 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         page.route("**/api/automation/**", fulfill_automation)
         page.route("**/api/build/**", fulfill_build)
         page.route(
+            "**/api/config/client",
+            lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"wifi": {"ssid": "Lab WiFi", "password": "", "has_password": True}}),
+            ),
+        )
+        page.route(
             "**/api/cluster/**",
             lambda route: route.fulfill(
                 status=200,
@@ -579,6 +587,22 @@ class RuntimeAutomationTests(RuntimeUiHarness):
                 ["rk3566_rgo-userdebug"],
             )
             expect(page.locator("#build-lunch-status")).to_contain_text("当前源码树")
+
+            # Real editable control; user input must reach the same plan used
+            # by preflight, launch and independent compilation.
+            custom_command = "./build.sh -UCKApu -J 12"
+            page.locator("#build-command").fill(custom_command)
+            page.locator('[data-click="useDefaultWorkflowWifi"]').click()
+            expect(page.locator("#automation-wifi-ssid")).to_have_value("Lab WiFi")
+            plan = page.evaluate("collectTestPlan()")
+            self.assertEqual(plan["build"]["parameters"]["build_command"], custom_command)
+            self.assertEqual(plan["wifi"], {"ssid": "Lab WiFi"})
+            page.locator("#task-wizard-next").click()
+            page.locator("#task-wizard-next").click()
+            review = page.locator("#task-review")
+            expect(review).to_contain_text(custom_command)
+            expect(review).to_contain_text("Lab WiFi")
+            expect(review.locator(".ats-wizard-group")).to_have_count(4)
         finally:
             page.close()
 
