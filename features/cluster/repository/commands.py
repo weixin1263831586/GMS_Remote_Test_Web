@@ -173,7 +173,7 @@ class ClusterCommandRepositoryMixin:
     def find_correlated_command(
         self, worker_id: str, command_type: str, key: str, value: str
     ) -> dict[str, Any] | None:
-        if not value or key not in {"automation_run_id", "transfer_id"}:
+        if not value or key not in {"automation_run_id", "transfer_id", "wifi_run_id"}:
             return None
         with self.connect() as conn:
             row = conn.execute(
@@ -427,6 +427,11 @@ class ClusterCommandRepositoryMixin:
                 or (correlation[1] if correlation else "")
                 or f"trace-{uuid.uuid4().hex}"
             )
+            stored_payload = dict(payload)
+            if stored_payload.get("action") == "wifi" and stored_payload.get("verify_wifi") and stored_payload.get("password"):
+                from foundation.secrets import encrypt_secret
+
+                stored_payload["wifi_password_ciphertext"] = encrypt_secret(stored_payload.pop("password"))
             conn.execute("""
                 INSERT INTO cluster_commands
                     (id,worker_id,command_type,job_id,attempt_id,dispatch_token,
@@ -436,7 +441,7 @@ class ClusterCommandRepositoryMixin:
             """, (
                 command_id, data["worker_id"], data["command_type"], job_id,
                 attempt_id, token,
-                json.dumps(data.get("payload", {}), separators=(",", ":")),
+                json.dumps(stored_payload, separators=(",", ":")),
                 operation_id, trace_id, actor_id,
                 data.get("initial_status", "queued"), now, now,
             ))

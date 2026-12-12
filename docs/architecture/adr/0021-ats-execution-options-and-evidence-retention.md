@@ -34,3 +34,23 @@ GMS 需要借鉴 ATS 的设备准备、分片、运行进度和资源管理，�
 恢复 USB 调试需要独立的 AOA 阶段，见 [AOA 实现说明](../../aoa-mechanism-and-architecture.md)。
 
 历史日志及归档文件不随功能下线主动删除；Worker 原始目录及外部构建产物不受影响。
+
+
+## 2026-12-12：指定 Wi-Fi 的工作流阶段
+
+ATS 继续使用原有 AutomationOrchestrator，不新增调度引擎。可选的
+`test_plan.wifi = {"ssid": "..."}` 在 AOA / 固件身份校验之后、测试之前执行；
+纯固件准备任务也可进入该阶段。配置仅引用 Controller 已配置的 SSID，
+密码不写入 Run 或计划模板，使用现有配置/凭据接口；新验证型 Worker 命令
+在 Controller 持久化时加密密码。
+
+Wi-Fi 阶段复用既有 device_action(wifi)、设备预约及执行围栏，Controller
+以 run/action 派生幂等操作键并查询持久命令回执。响应丢失不重新创建操作。
+目前验证型操作限单设备；远端 Worker 必须声明 wifi_verification_v1。
+Worker 要求实际关联目标 SSID、获得有效 IP、Android 报告匹配的 VALIDATED
+Wi-Fi 网络；未知格式或不满足条件均失败，不进入测试。180 秒编排预算超限
+保留设备预约供对账，不因超时自动重烧或重放 AOA。Wi-Fi 操作执行期间不强制中断。
+原 wifi_on 仍是单纯开启无线开关，不等价于验证连接。
+
+尚需实机覆盖不同 Android 版本的状态输出、旧 Worker 迁移、凭据轮换、
+重启恢复与故障注入；本阶段没有引入独立的多网络凭据目录。

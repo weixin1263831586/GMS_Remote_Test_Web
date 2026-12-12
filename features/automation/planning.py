@@ -195,7 +195,8 @@ class AutomationPlanner:
                 continue
             if run['followup_state'] in ('', 'retried'):
                 continue
-            failed = run['status'] != 'completed' or json_object(run['test_summary_json']).get('outcome') != 'passed'
+            no_test = json_object(run['test_plan_json']).get('test_mode') == 'skip'
+            failed = run['status'] != 'completed' or (not no_test and json_object(run['test_summary_json']).get('outcome') != 'passed')
             if batch['status'] == 'stopping' or run['status'] == 'cancelled':
                 counts['advanced_batches'] += self.store.advance_batch(batch, None, status='cancelled')
             elif failed and batch['stop_on_failure']:

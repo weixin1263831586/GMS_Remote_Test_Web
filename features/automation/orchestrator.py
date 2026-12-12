@@ -42,6 +42,8 @@ from features.automation.models import (
     RUN_STATUS_TEST_RUNNING,
     RUN_STATUS_TESTING,
     RUN_STATUS_WAITING_DEVICE,
+    RUN_STATUS_WIFI_CONNECTING,
+    RUN_STATUS_WIFI_FAILED,
     TERMINAL_STATUSES,
     utc_now_iso,
 )
@@ -369,6 +371,10 @@ class AutomationOrchestrator:
             previous = json.loads(run.get("result_json") or "{}")
             if status == RUN_STATUS_FLASH_VERIFIED and previous.get("post_flash", {}).get("verified") is True:
                 plan = json.loads(run.get("test_plan_json") or "{}")
+                from features.automation.plan_models import workflow_wifi_ssid
+
+                if workflow_wifi_ssid(plan):
+                    return self._transition(run, RUN_STATUS_WIFI_CONNECTING, "Connecting and verifying Wi-Fi")
                 if str(plan.get("test_mode") or "").strip().lower() == "skip":
                     # 纯烧写/纯 AOA 工作流：固件身份校验通过即完成，不进测试。
                     return self._transition(
@@ -412,6 +418,18 @@ class AutomationOrchestrator:
                 run, RUN_STATUS_POST_FLASH_VERIFYING, "AOA recovery completed, verifying firmware", result,
                 aoa_command_id=result.get("command_id", run.get("aoa_command_id", "")),
             )
+        if status == RUN_STATUS_WIFI_CONNECTING:
+            result = self.executor.connect_wifi(run)
+            if result.get("running") and result.get("success") is True:
+                return self._stay(run, "Waiting for verified Wi-Fi connection", result,
+                                  result_json=self._merged_result_json(run, {"wifi_connection": result}))
+            if result.get("success") is not True or result.get("verified") is not True:
+                return self._fail(run, RUN_STATUS_WIFI_FAILED,
+                                  result.get("error", "Wi-Fi connection was not verified"), result)
+            plan = json.loads(run.get("test_plan_json") or "{}")
+            target = RUN_STATUS_COMPLETED if plan.get("test_mode") == "skip" else RUN_STATUS_TESTING
+            return self._transition(run, target, "Wi-Fi connection verified", result,
+                                    result_json=self._merged_result_json(run, {"wifi_connection": result}))
         if status == RUN_STATUS_TESTING:
             result = self.executor.start_test(run)
             if not result.get("success"):

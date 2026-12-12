@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import re
 from dataclasses import dataclass
 from enum import Enum
 
@@ -77,6 +79,38 @@ def wake_screen_result(device: str, ok: bool, output: str) -> dict:
         "keyguard": keyguard,
         "output": output.strip(),
     }
+
+
+def wifi_connection_verified(ssid: str, wifi_status: str, connectivity: str) -> bool:
+    """Fail closed unless Android reports this Wi-Fi association, usable IP and validation.
+
+    A validated cellular/VPN/other Wi-Fi network must not satisfy this check.
+    Unknown Android output formats are not treated as successful connection.
+    """
+    if not any(line.strip() == f'Wifi is connected to "{ssid}"'
+               for line in wifi_status.splitlines()):
+        return False
+    addresses = []
+    for match in re.finditer(r"\bIP:\s*/?([0-9a-fA-F:.]+)", wifi_status):
+        try:
+            address = ipaddress.ip_address(match.group(1))
+        except ValueError:
+            continue
+        if not (address.is_unspecified or address.is_loopback or address.is_link_local):
+            addresses.append(str(address))
+    if not addresses:
+        return False
+    for line in connectivity.splitlines():
+        if "NetworkAgentInfo" not in line or not re.search(r"\bTransports:\s*WIFI\s+Capabilities:", line):
+            continue
+        if not re.search(r"\bVALIDATED\b", line):
+            continue
+        if f'SSID: "{ssid}"' in line or any(
+            re.search(r"(?<![0-9a-fA-F:.])" + re.escape(address) + r"(?![0-9a-fA-F:.])", line)
+            for address in addresses
+        ):
+            return True
+    return False
 
 
 _DEVICE_ACTION_SPECS: tuple[DeviceActionSpec, ...] = (

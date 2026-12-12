@@ -138,6 +138,11 @@ class ClusterRepository(
                     result[key] = json.loads(result.pop(column) or "{}")
                 except json.JSONDecodeError:
                     result[key] = {}
+        payload = result.get("payload")
+        if isinstance(payload, dict) and payload.get("action") == "wifi" and "wifi_password_ciphertext" in payload:
+            from foundation.secrets import decrypt_secret
+
+            payload["password"] = decrypt_secret(payload.pop("wifi_password_ciphertext"))
         return result
 
     def delete_job(self, job_id: str) -> bool:

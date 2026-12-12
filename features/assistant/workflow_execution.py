@@ -105,11 +105,11 @@ RUN_STAGE_LABELS_ZH = {
     "artifact_fetching": "固件下载中",
     "artifact_ready": "固件就绪", "waiting_device": "等待设备", "device_locked": "设备已锁",
     "flashing": "刷机中", "flash_completed": "刷机完成", "aoa_recovering": "恢复 USB 调试",
-    "post_flash_verifying": "固件校验中", "flash_verified": "固件已校验", "testing": "启动测试",
+    "post_flash_verifying": "固件校验中", "flash_verified": "固件已校验", "wifi_connecting": "连接并验证 Wi-Fi", "testing": "启动测试",
     "test_running": "测试中", "report_collecting": "收集报告", "analyzing": "分析中",
     "reporting": "上报中", "completed": "完成",
     "failed": "失败", "cancelled": "已取消", "jenkins_failed": "编译失败",
-    "artifact_missing": "固件缺失", "flash_failed": "刷机失败", "aoa_failed": "AOA 恢复失败",
+    "artifact_missing": "固件缺失", "flash_failed": "刷机失败", "aoa_failed": "AOA 恢复失败", "wifi_failed": "Wi-Fi 验证失败",
     "test_failed": "测试失败", "analysis_failed": "分析失败", "reporting_failed": "上报失败",
 }
 
@@ -472,10 +472,16 @@ def run_body_from_draft(draft: dict[str, Any], workspace: dict[str, Any]) -> dic
     # tools_path 在所选 Worker 上仍可用，变化时显式失败而非静默换版本）。
     if test.get("test_suite"):
         test_plan["test_suite"] = str(test["test_suite"])
-    # 连接 WiFi 落入执行期 preparations（worker 测试准备模板），
-    # 仅在测试阶段实际运行时生效。
-    if test.get("connect_wifi") and (test.get("scope") or "full") != "skip":
-        test_plan["preparations"] = ["wifi_on"]
+    # A composite workflow must use the ATS network stage, not the radio-only
+    # preparation template. The SSID is non-secret; ATS resolves credentials.
+    if test.get("connect_wifi"):
+        from foundation.config import config_manager
+
+        wifi = config_manager.load_config().get("wifi") or {}
+        ssid = str(wifi.get("ssid") or "")
+        if not ssid:
+            raise ValueError("请先配置系统 Wi-Fi 网络，再创建自动化工作流")
+        test_plan["wifi"] = {"ssid": ssid}
     retry_count = int(test.get("retry_count") or 0)
     if retry_count > 0:
         test_plan["retry_policy"] = {"max_retries": min(retry_count, MAX_AGENT_RETRIES)}

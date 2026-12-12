@@ -33,6 +33,11 @@ function collectTestPlan() {
     } else if (wait && plan.aoa?.mode === 'user_build_recovery') {
         plan.aoa = {...plan.aoa, wait_adb_seconds: wait};
     }
+    const wifiSsid = qs('automation-wifi-ssid').value;
+    if (wifiSsid) {
+        plan.wifi = {ssid: wifiSsid};
+        plan.preparations = plan.preparations.filter(action => action !== 'wifi_on');
+    } else if (!Object.hasOwn(extra, 'wifi')) delete plan.wifi;
     const mode = qs('automation-test-mode').value;
     if (mode === 'normal') { delete plan.retry_dir; delete plan.test_mode; }
     if (mode === 'skip') { plan.test_mode = 'skip'; delete plan.retry_dir; }
@@ -44,8 +49,8 @@ function collectTestPlan() {
         delete plan.test_mode;
         plan.retry_dir = folder;
     }
-    if (plan.test_mode === 'skip' && currentFlashMode() === 'skip' && plan.aoa?.mode !== 'user_build_recovery') {
-        throw new Error('没有启用任何固件或 AOA 操作，不能跳过测试');
+    if (plan.test_mode === 'skip' && currentFlashMode() === 'skip' && plan.aoa?.mode !== 'user_build_recovery' && !plan.wifi) {
+        throw new Error('没有启用任何固件、AOA 或 Wi-Fi 操作，不能跳过测试');
     }
     const build = currentFlashMode() === 'skip' ? null : collectBuildPlan();
     plan.device_selector = {...plan.device_selector, min_count: Number(qs('automation-selector-count').value)};
@@ -190,6 +195,7 @@ async function createRun() {
             `设备：${formatDevices(preflight.devices || devices) === '-' ? '按 Profile 自动选择' : formatDevices(preflight.devices || devices)}`,
             `固件：${preflight.artifact_configured ? '使用已有固件' : preflight.build_configured ? '自动编译' : '不使用固件'}`,
             flashText,
+            `Wi-Fi：${payload.test_plan.wifi?.ssid || '不连接指定网络'}`,
             `AOA：${payload.test_plan.aoa?.mode === 'user_build_recovery' ? '启用恢复' : '关闭'}`,
             `测试方式：${payload.test_plan.test_mode === 'skip' ? '跳过测试' : payload.test_plan.retry_dir ? 'Retry · ' + payload.test_plan.retry_dir : '正常测试'}`,
             `失败用例自动重试上限：${payload.test_plan.retry_policy?.max_retries || 0} 次（不重复构建或烧写）`,

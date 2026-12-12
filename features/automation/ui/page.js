@@ -36,6 +36,7 @@ function renderTaskReview() {
     const selected = [...qs('automation-device-list').querySelectorAll('input:checked')].map(el => el.value);
     const plan = collectTestPlan();
     const fields = [
+        ['Wi-Fi 连接', plan.wifi?.ssid || '不连接指定网络', true],
         ['AOA 恢复', plan.aoa?.mode === 'user_build_recovery' ? (qs('automation-aoa-profile').selectedOptions[0]?.textContent || '任务模板') : '不执行'],
         ['测试方式', plan.test_mode === 'skip' ? '跳过测试' : plan.retry_dir ? 'Retry · ' + plan.retry_dir : '正常测试', true],
         ['任务类型', kind.selectedOptions[0]?.textContent || ''],

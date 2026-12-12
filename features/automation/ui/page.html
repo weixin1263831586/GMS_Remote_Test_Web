@@ -329,6 +329,10 @@
                         </label>
                     </div>
                     <p class="field-hint">AOA 配置从当前账号的 AOA 工作台读取；服务器冻结并校验配置、固件兼容声明及 USB 物理身份。</p>
+                    <label>连接并验证 Wi-Fi（可选）
+                        <input id="automation-wifi-ssid" maxlength="32" data-input="invalidateRunPreflight" placeholder="填写系统已配置的 SSID；留空不增加网络阶段">
+                    </label>
+                    <p class="field-hint">使用系统已配置的网络凭据，不在任务或定时计划中存储密码；目前仅支持单设备，验证未通过不会启动测试。</p>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>测试执行方式
                             <select id="automation-test-mode" data-change="invalidateRunPreflight">

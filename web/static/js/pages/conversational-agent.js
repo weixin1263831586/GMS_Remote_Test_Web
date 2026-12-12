@@ -669,7 +669,7 @@ function renderAgentMessages(session) {
 const AGENT_PIPELINE_STAGES = [
     'queued', 'jenkins_queued', 'jenkins_building', 'artifact_ready', 'artifact_fetching',
     'waiting_device', 'device_locked', 'flashing', 'flash_completed',
-    'aoa_recovering', 'post_flash_verifying', 'flash_verified',
+    'aoa_recovering', 'post_flash_verifying', 'flash_verified', 'wifi_connecting',
     'testing', 'test_running', 'report_collecting', 'analyzing', 'reporting', 'completed',
 ];
 const AGENT_STAGE_LABELS_ZH = {
@@ -677,12 +677,12 @@ const AGENT_STAGE_LABELS_ZH = {
     artifact_fetching: '固件下载中',
     artifact_ready: '固件就绪', waiting_device: '等待设备', device_locked: '设备已锁',
     flashing: '刷机中', flash_completed: '刷机完成', aoa_recovering: '恢复 USB 调试',
-    post_flash_verifying: '固件校验中', flash_verified: '固件已校验', testing: '启动测试',
+    post_flash_verifying: '固件校验中', flash_verified: '固件已校验', wifi_connecting: '连接并验证 Wi-Fi', testing: '启动测试',
     test_running: '测试中', report_collecting: '收集报告', analyzing: '分析中',
     reporting: '上报中', completed: '完成',
 };
 const AGENT_FAILURE_STATUSES = new Set([
-    'failed', 'jenkins_failed', 'artifact_missing', 'flash_failed', 'aoa_failed',
+    'failed', 'jenkins_failed', 'artifact_missing', 'flash_failed', 'aoa_failed', 'wifi_failed',
     'test_failed', 'analysis_failed', 'reporting_failed',
 ]);
 const AGENT_FAILURE_STAGE_INDEX = {
@@ -690,6 +690,7 @@ const AGENT_FAILURE_STAGE_INDEX = {
     artifact_missing: AGENT_PIPELINE_STAGES.indexOf('artifact_ready'),
     flash_failed: AGENT_PIPELINE_STAGES.indexOf('post_flash_verifying'),
     aoa_failed: AGENT_PIPELINE_STAGES.indexOf('aoa_recovering'),
+    wifi_failed: AGENT_PIPELINE_STAGES.indexOf('wifi_connecting'),
     test_failed: AGENT_PIPELINE_STAGES.indexOf('test_running'),
     analysis_failed: AGENT_PIPELINE_STAGES.indexOf('analyzing'),
     reporting_failed: AGENT_PIPELINE_STAGES.indexOf('reporting'),
@@ -697,7 +698,7 @@ const AGENT_FAILURE_STAGE_INDEX = {
 const AGENT_RUN_STATUS_LABELS_ZH = {
     ...AGENT_STAGE_LABELS_ZH,
     cancelled: '已取消', failed: '失败', jenkins_failed: '编译失败',
-    artifact_missing: '固件缺失', flash_failed: '刷机失败', aoa_failed: 'AOA 恢复失败',
+    artifact_missing: '固件缺失', flash_failed: '刷机失败', aoa_failed: 'AOA 恢复失败', wifi_failed: 'Wi-Fi 验证失败',
     test_failed: '测试失败', analysis_failed: '分析失败', reporting_failed: '上报失败',
 };
 

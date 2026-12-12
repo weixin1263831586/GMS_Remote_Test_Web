@@ -294,3 +294,15 @@ def test_retry_limits_are_validated_by_both_create_and_preflight(context, policy
         service.create_run(request, created_by=owner.id, principal=owner)
     with pytest.raises(ValueError):
         service.preflight(request, principal=owner)
+
+
+def test_completed_flash_only_step_does_not_require_test_report(context):
+    planner, service, owner, _, _ = context
+    body = step()
+    body['test_plan']['test_mode'] = 'skip'
+    plan = planner.save(PlanRequest(name='Preparation only', runs=[body]), owner)
+    planner.start(plan['id'], owner)
+    run = service.list_runs()[0]
+    seed_run(service.store, run['id'], status='completed', test_summary_json='{}')
+    planner.tick()
+    assert planner.store.batches(plan['id'])[0]['status'] == 'completed'

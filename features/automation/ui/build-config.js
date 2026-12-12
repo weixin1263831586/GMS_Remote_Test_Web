@@ -125,6 +125,7 @@ function renderSelectedProfileSummary(profile) {
 
 function applySelectedProfile() {
     const profile = selectedProfile();
+    qs('automation-wifi-ssid').value = profile.test_plan?.wifi?.ssid || '';
     qs('automation-aoa-profile').value = '';
     qs('automation-aoa-wait').value = 0;
     qs('automation-test-mode').value = '';
@@ -503,6 +504,7 @@ function runFormSignature() {
         workspace: qs('build-workspace')?.value || '', lunch: qs('build-lunch-target')?.value || '',
         command: qs('build-command')?.value || '', worker: selectedWorkerId(), devices: checked,
         type: qs('automation-test-type')?.value || '', suite: qs('automation-test-suite')?.value || '',
+        wifiSsid: qs('automation-wifi-ssid').value,
         aoaProfile: qs('automation-aoa-profile').value, aoaWait: qs('automation-aoa-wait').value,
         testMode: qs('automation-test-mode').value, retryDir: qs('automation-retry-dir').value.trim(),
         module: qs('automation-test-module')?.value.trim() || '', extra: qs('automation-test-plan')?.value.trim() || '',

@@ -114,6 +114,11 @@ def request_digest(worker_id: str, devices: list[str], payload: dict, owner_id: 
     canonical = json.dumps({"worker_id": worker_id, "devices": devices,
                             "payload": payload, "owner_id": owner_id},
                            sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    if payload.get("verify_wifi"):
+        import hmac
+        from foundation.secrets import derive_application_key
+
+        return hmac.new(derive_application_key("wifi-operation-digest-v1"), canonical.encode(), hashlib.sha256).hexdigest()
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 

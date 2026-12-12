@@ -64,7 +64,7 @@ async function readRuns(signal) {
                     ? `<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重新执行整条流水线，包含已配置的构建和烧写" data-busy-size="long">重跑流水线</button>
                        ${run.status === 'completed' && run.device_reservation_id && run.resource_cleanup_state !== 'released'
                            ? `<button type="button" class="btn-xs btn-danger" data-click="releaseRunReservation" data-a0="${esc(run.id)}"  title="核对预约归属与设备命令结束状态后，释放这笔已完成运行的遗留预约" data-busy-size="plain">释放预约</button>` : ''}`
-                    : ['flashing', 'aoa_recovering'].includes(run.status)
+                    : ['flashing', 'aoa_recovering', 'wifi_connecting'].includes(run.status)
                     ? '<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止" data-busy-size="long">设备操作中不可取消</button>'
                     : `<button type="button" class="btn-xs danger" data-click="cancelRun" data-a0="${esc(run.id)}"  data-busy-size="short">取消</button>`}
 

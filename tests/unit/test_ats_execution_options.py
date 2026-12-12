@@ -80,3 +80,26 @@ def test_telemetry_stays_bound_to_owner_and_exact_attempt():
     data = run_progress(run, SimpleNamespace(repository=repo))
     assert data['modules'][0]['state'] == 'running'
     assert data['partial'] is True
+
+
+def test_verified_wifi_requires_association_ip_and_validated_matching_network():
+    from foundation.device_action_spec import wifi_connection_verified
+
+    status = 'Wifi is connected to "Lab"\nWifiInfo: SSID: "Lab", IP: /192.168.1.20'
+    good = 'NetworkAgentInfo{ Transports: WIFI Capabilities: INTERNET&VALIDATED SSID: "Lab" }'
+    assert wifi_connection_verified("Lab", status, good)
+    assert not wifi_connection_verified("Other", status, good)
+    assert not wifi_connection_verified("Lab", status, good.replace("VALIDATED", "CAPTIVE_PORTAL"))
+    assert not wifi_connection_verified("Lab", status, good.replace("WIFI", "CELLULAR"))
+    assert not wifi_connection_verified("Lab", status, good.replace('"Lab"', '"Other"'))
+    assert not wifi_connection_verified("Lab", status.replace("192.168.1.20", "0.0.0.0"), good)
+
+
+def test_workflow_wifi_never_accepts_inline_credentials():
+    import pytest
+    from features.automation.plan_models import workflow_wifi_ssid
+
+    assert workflow_wifi_ssid({}) == ""
+    assert workflow_wifi_ssid({"wifi": {"ssid": "Lab"}}) == "Lab"
+    with pytest.raises(ValueError):
+        workflow_wifi_ssid({"wifi": {"ssid": "Lab", "password": "secret"}})

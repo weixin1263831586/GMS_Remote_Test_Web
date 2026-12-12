@@ -161,6 +161,7 @@ class ClusterDeviceAction(BaseModel):
     y: int | None = Field(default=None, ge=0, le=10000)
     ssid: str = Field(default="", max_length=256)
     password: str = Field(default="", max_length=256)
+    verify_wifi: bool = False
     package: str = Field(default="android", max_length=255)
     name_filter: str = Field(default="", max_length=255)
     type_filter: str = Field(default="", max_length=64)

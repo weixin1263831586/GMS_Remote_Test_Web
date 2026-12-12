@@ -597,11 +597,13 @@ class ConfigManager:
             config = self.load_config()
         return config.get('ubuntu_user') or get_ubuntu_user()
 
-    def get_wifi_defaults(self, config: dict[str, Any] = None) -> dict[str, str]:
+    def get_wifi_defaults(self, config: dict[str, Any] = None, *, strict_ssid: str | None = None) -> dict[str, str]:
         """Read Wi-Fi settings from the plaintext config, with an env override."""
         if config is None:
             config = self.load_config()
         wifi_cfg = config.get("wifi") or {}
+        if strict_ssid is not None and (not strict_ssid or wifi_cfg.get("ssid") != strict_ssid):
+            raise ValueError("Requested Wi-Fi SSID does not match the configured network")
         password = env_get("GMS_WIFI_PASSWORD", "")
         if not password:
             # 优先读取明文 password，缺失时读取 encrypted_password。
@@ -613,10 +615,12 @@ class ConfigManager:
             try:
                 password = decrypt_secret(encrypted_password)
             except RuntimeError:
+                if strict_ssid is not None:
+                    raise ValueError("Configured Wi-Fi credential is unavailable") from None
                 logger.warning("Stored Wi-Fi credential cannot be decrypted; rotate it")
         return {
             "ssid": str(wifi_cfg.get("ssid") or DEFAULT_WIFI_SSID),
-            "password": password or DEFAULT_WIFI_PASSWORD,
+            "password": password if strict_ssid is not None else password or DEFAULT_WIFI_PASSWORD,
         }
 
     def get_ubuntu_host(self, config: dict[str, Any] = None) -> str:

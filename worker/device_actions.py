@@ -20,7 +20,7 @@ from typing import Any
 
 from foundation.cache import TTLCache
 from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
+from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result, wifi_connection_verified
 from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
@@ -892,8 +892,16 @@ def execute_device_action(
             raise ValueError("wifi action requires an SSID")
         if has_control_chars(ssid) or has_control_chars(password):
             raise ValueError("wifi ssid/password must not contain control characters")
+        verified_mode = options.get("verify_wifi") is True
+        if verified_mode and len(serials) != 1:
+            raise ValueError("Verified Wi-Fi requires one target device")
+        validate_fencing = options.get("_validate_fencing")
+        if verified_mode and not callable(validate_fencing):
+            raise ValueError("Verified Wi-Fi requires active device fencing")
         results = []
         for serial in serials:
+            if callable(validate_fencing):
+                validate_fencing()
             enabled = run_local_command(
                 ["adb", "-s", serial, "shell", "cmd", "wifi", "set-wifi-enabled", "enabled"], timeout=20)
             # `adb shell` 会把后续参数拼成一行交给设备端 shell 二次解析，
@@ -903,9 +911,30 @@ def execute_device_action(
                 remote_cmd += " wpa2 " + quote_device_shell_arg(password)
             else:
                 remote_cmd += " open"
+            if callable(validate_fencing):
+                validate_fencing()
+            if verified_mode and not enabled.ok:
+                results.append({"device": serial, "success": False, "verified": False,
+                                **_unconfirmed_exit(enabled)})
+                continue
             connected = run_local_command(
                 ["adb", "-s", serial, "shell"], input_text=remote_cmd + "\n", timeout=30,
             )
+            if verified_mode:
+                verified = False
+                if connected.ok:
+                    deadline = time.monotonic() + 45
+                    while time.monotonic() < deadline:
+                        validate_fencing()
+                        observed = run_local_command(["adb", "-s", serial, "shell", "cmd", "wifi", "status"], timeout=5)
+                        connectivity = run_local_command(["adb", "-s", serial, "shell", "dumpsys", "connectivity"], timeout=5)
+                        if observed.ok and connectivity.ok and wifi_connection_verified(ssid, observed.stdout, connectivity.stdout):
+                            verified = True
+                            break
+                        time.sleep(2)
+                results.append({"device": serial, "success": verified, "verified": verified,
+                                "ssid": ssid, **_unconfirmed_exit(enabled, connected)})
+                continue
             results.append({"device": serial,
                 "success": enabled.ok and connected.ok,
                 "output": "\n".join(filter(None, [enabled.stdout, enabled.stderr,

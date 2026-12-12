@@ -31,6 +31,9 @@ class AutomationExecutor(Protocol):
     def verify_post_flash(self, run: dict[str, Any]) -> dict[str, Any]:
         raise NotImplementedError
 
+    def connect_wifi(self, run: dict[str, Any]) -> dict[str, Any]:
+        raise NotImplementedError
+
     def start_test(self, run: dict[str, Any]) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -107,6 +110,9 @@ class StubAutomationExecutor:
 
     def verify_post_flash(self, run: dict[str, Any]) -> dict[str, Any]:
         return self._result("verify_post_flash", {"verified": True})
+
+    def connect_wifi(self, run: dict[str, Any]) -> dict[str, Any]:
+        return self._result("connect_wifi", {"verified": True})
 
     def start_test(self, run: dict[str, Any]) -> dict[str, Any]:
         return self._result(

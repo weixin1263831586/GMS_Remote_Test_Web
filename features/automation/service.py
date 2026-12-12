@@ -20,7 +20,7 @@ from features.automation.executors import (
 )
 from features.automation.models import TERMINAL_STATUSES, AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator
-from features.automation.plan_models import RetryPolicy
+from features.automation.plan_models import RetryPolicy, workflow_wifi_ssid
 from features.automation.profiles import (
     load_profiles,
     match_profiles,
@@ -278,6 +278,14 @@ class AutomationService:
     def _prepare_cluster_plan(
         self, body: dict[str, Any], plan: dict[str, Any]
     ) -> dict[str, Any]:
+        wifi_ssid = workflow_wifi_ssid(plan)
+        if wifi_ssid:
+            from foundation.config import config_manager
+
+            config_manager.get_wifi_defaults(strict_ssid=wifi_ssid)
+            selector = plan.get('device_selector') or {}
+            if len(body.get('devices') or []) > 1 or int(selector.get('min_count') or 1) != 1:
+                raise ValueError('Verified Wi-Fi workflow currently requires one device')
         if self._cluster_provider is None:
             return {'runtime_checked': False}
         try:
@@ -479,6 +487,10 @@ class AutomationService:
                     f'{required_memory:.1f} GB is required for full CTS'
                 )
 
+        if wifi_ssid and worker_id != cluster.config.local_worker_id:
+            wifi_worker = next((item for item in cluster.list_workers() if item.get('id') == worker_id), {})
+            if (wifi_worker.get('capabilities') or {}).get('wifi_verification_v1') is not True:
+                raise ValueError('Selected Worker does not support verified Wi-Fi; update Worker Agent')
         suite_path = str((selected or {}).get('tools_path') or '')
         plan['worker_id'] = worker_id
         plan['test_suite'] = suite_path

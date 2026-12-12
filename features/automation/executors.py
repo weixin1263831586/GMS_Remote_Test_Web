@@ -607,7 +607,12 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         reservation = cluster_port.reservation_record(cluster, reservation_id)
         if not run_id or not reservation or reservation.get("source_id") != run_id:
             return {"success": False, "error": "无法确认设备预约属于当前 Run，已保留占用"}
-        for command_id in {run.get("flash_command_id"), run.get("aoa_command_id")} - {None, ""}:
+        wifi_id = str((_run_result(run).get("wifi_connection") or {}).get("command_id") or "")
+        if _run_test_plan(run).get("wifi"):
+            correlated = cluster_port.correlated_command(cluster, str(run.get("worker_id") or ""),
+                                                         "device_action", "wifi_run_id", run_id)
+            wifi_id = str((correlated or {}).get("id") or wifi_id)
+        for command_id in {run.get("flash_command_id"), run.get("aoa_command_id"), wifi_id} - {None, ""}:
             command = cluster_port.command_record(cluster, command_id)
             if not command or command.get("status") not in {"completed", "failed", "cancelled"}:
                 return {"success": False, "error": "关联设备命令尚未确认结束，已保留预约"}
@@ -961,6 +966,63 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             "identities": identities,
         }
 
+    def connect_wifi(self, run: dict[str, Any]) -> dict[str, Any]:
+        """Resume the existing lease-protected device action, never launch an independent ADB path."""
+        from features.automation.plan_models import workflow_wifi_ssid
+        from foundation.timestamps import try_parse_utc, utc_now
+
+        ssid = workflow_wifi_ssid(_run_test_plan(run))
+        worker_id = str(run.get("worker_id") or "")
+        devices = _run_devices(run)
+        if not ssid or not worker_id or len(devices) != 1:
+            return {"success": False, "error": "Verified Wi-Fi requires a configured SSID and one reserved device"}
+        cluster = cluster_port.get_cluster_service()
+        run_id = str(run["id"])
+        checkpoint = _run_result(run)
+        command_id = str((checkpoint.get("wifi_connection") or {}).get("command_id") or "")
+        command = cluster_port.command_record(cluster, command_id) if command_id else None
+        if not command:
+            command = cluster_port.correlated_command(cluster, worker_id, "device_action", "wifi_run_id", run_id)
+        if command:
+            command_id = str(command["id"])
+            status = command.get("status")
+            if status in {"completed", "failed", "cancelled"}:
+                result = command.get("result") or {}
+                unconfirmed = (result.get("remote_confirmation") == "unconfirmed"
+                               or result.get("retain_device_lock") or result.get("reconcile_required"))
+                results = result.get("results") or []
+                verified = (status == "completed" and not unconfirmed and len(results) == 1
+                            and results[0].get("device") == devices[0]
+                            and results[0].get("ssid") == ssid and results[0].get("verified") is True)
+                return {"success": verified, "verified": verified, "command_id": command_id,
+                        "reconcile_required": bool(unconfirmed),
+                        **({} if verified else {"error": "Wi-Fi association or network validation failed"})}
+        started = try_parse_utc(str(checkpoint.get("stage_started_at") or run.get("updated_at") or ""))
+        if started is None or (utc_now() - started).total_seconds() > 180:
+            return {"success": False, "reconcile_required": True, "command_id": command_id,
+                    "error": "Wi-Fi operation exceeded its budget; reconcile before releasing the device"}
+        if command_id:
+            return {"success": True, "running": True, "command_id": command_id}
+        response = None
+        try:
+            response = self.session.post(
+                self._url("/api/cluster/devices/actions"),
+                json={"worker_id": worker_id, "devices": devices, "action": "wifi",
+                      "ssid": ssid, "verify_wifi": True, "automation_run_id": run_id},
+                headers=self._auth_headers(run), timeout=30)
+            result = self._json_response(response)
+        except Exception as exc:
+            code = getattr(getattr(exc, "response", None), "status_code", 0) or getattr(response, "status_code", 0)
+            if 400 <= code < 500:
+                return {"success": False, "reconcile_required": True,
+                        "error": f"Verified Wi-Fi request rejected (HTTP {code})"}
+            return {"success": True, "running": True}
+        command_id = str((result.get("response") or {}).get("command_id") or result.get("command_id") or "")
+        if not result.get("success") or not command_id:
+            return {"success": False, "reconcile_required": True,
+                    "error": "Verified Wi-Fi did not return a durable command receipt"}
+        return {"success": True, "running": True, "command_id": command_id}
+
     def start_test(self, run: dict[str, Any]) -> dict[str, Any]:
         plan = _run_test_plan(run)
         worker_id = str(run.get("worker_id") or plan.get("worker_id") or "")
@@ -1067,7 +1129,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
 
     def cancel(self, run: dict[str, Any]) -> dict[str, Any]:
         status = str(run.get("status") or "")
-        if status in {"flashing", "aoa_recovering"}:
+        if status in {"flashing", "aoa_recovering", "wifi_connecting"}:
             return {
                 "success": False,
                 "error": "Device recovery cannot be interrupted safely; wait for the active command to finish",

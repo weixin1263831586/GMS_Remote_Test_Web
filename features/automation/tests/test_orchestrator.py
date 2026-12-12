@@ -517,3 +517,39 @@ class AutomationOrchestratorTests(unittest.TestCase):
             result = AutomationOrchestrator(store, StubAutomationExecutor()).advance_run("run_plain")
 
             self.assertEqual(result["status"], "post_flash_verifying")
+
+
+    def test_wifi_stage_blocks_testing_until_verified_and_resumes_receipt(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class WifiExecutor(StubAutomationExecutor):
+            def connect_wifi(self, run):
+                checkpoint = json.loads(run["result_json"]).get("wifi_connection", {})
+                if not checkpoint:
+                    return {"success": True, "running": True, "command_id": "cmd-wifi-1"}
+                assert checkpoint["command_id"] == "cmd-wifi-1"
+                return {"success": True, "verified": True, "command_id": "cmd-wifi-1"}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest(
+                devices=["ABC123"], test_plan={"test_type": "CTS", "wifi": {"ssid": "Lab"}},
+            ).to_run_dict("run_wifi")
+            run["status"] = run["current_stage"] = "flash_verified"
+            run["result_json"] = '{"post_flash":{"verified":true}}'
+            store.create_run(run)
+            first = AutomationOrchestrator(store, WifiExecutor())
+            self.assertEqual(first.advance_run("run_wifi")["status"], "wifi_connecting")
+            self.assertEqual(first.advance_run("run_wifi")["status"], "wifi_connecting")
+            resumed = AutomationOrchestrator(store, WifiExecutor())
+            self.assertEqual(resumed.advance_run("run_wifi")["status"], "testing")
+            self.assertTrue(json.loads(store.get_run("run_wifi")["result_json"])["wifi_connection"]["verified"])
+
+            failed = dict(run, id="run_wifi_failed", trace_id="run_wifi_failed",
+                          status="wifi_connecting", current_stage="wifi_connecting")
+            store.create_run(failed)
+            self.assertEqual(AutomationOrchestrator(store, StubAutomationExecutor("connect_wifi"))
+                             .advance_run("run_wifi_failed")["status"], "wifi_failed")

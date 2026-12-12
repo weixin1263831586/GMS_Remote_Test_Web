@@ -318,6 +318,7 @@ class WorkerAgent:
                         "suite_cache_sha256_v1": True,
                         "vnc_ensure_v2": True,
                         "wake_screen_state_v1": True,
+            "wifi_verification_v1": True,
                         **aoa_status,
                         "adb": has_adb,
                         "fastboot": shutil.which("fastboot") is not None,
