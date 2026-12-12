@@ -132,6 +132,12 @@ class RedmineService:
         return {"success": True, "message": "Redmine data reset"}
 
     async def fetch_and_analyze_issue(self, issue_id: int) -> dict:
+        """Start the explicit model-backed analysis of one issue.
+
+        This is the only caller that opts in to the model summary; scan, sync
+        and knowledge fetches only collect evidence. A row that already holds
+        a completed model analysis is returned as ``exists``.
+        """
         existing = self.repository.get_issue(issue_id)
         if existing and existing.get("analysis_status") == "done":
             return {
@@ -147,6 +153,7 @@ class RedmineService:
                     client,
                     issue_id,
                     run_id,
+                    model_summary=True,
                 )
             finally:
                 await client.close()

@@ -57,6 +57,22 @@ SYNC_PRESERVE_FIELDS = {
     "patch_direction",
 }
 
+# ``analysis_status`` of a row stored by a deterministic pass: it carries
+# evidence and rule-based display fields, but no model conclusion.
+ANALYSIS_COLLECTED = "collected"
+
+# Row fields produced by a model summary. A deterministic pass keeps the
+# archived values of a row that holds a model summary.
+MODEL_SUMMARY_FIELDS = (
+    "ai_json",
+    "error_info",
+    "error_analysis",
+    "solution",
+    "patch_direction",
+    "summary",
+    "reply_draft",
+)
+
 
 def _iso(value: Any) -> str:
     """Normalize a Redmine timestamp to ISO 8601 with a 'T' separator."""
@@ -170,7 +186,7 @@ class RedmineAgent:
         assignee_id: int | None = None,
         assignee_name: str = "",
     ) -> dict[str, Any]:
-        """Fetch ALL assigned issues and store them. Optionally analyze unanalyzed ones.
+        """Fetch ALL assigned issues and store them. Optionally run the deterministic collection pass on unanalyzed ones.
 
         ``assignee_id``/``assignee_name`` restricts the sync to issues assigned to
         that specific Redmine user. When both are omitted, sync the authenticated
@@ -451,7 +467,22 @@ class RedmineAgent:
             if client is not None:
                 await client.close()
 
-    async def analyze_issue(self, client: RedmineClient, issue_id: int, run_id: str = "") -> dict[str, Any]:
+    async def analyze_issue(
+        self, client: RedmineClient, issue_id: int, run_id: str = "", *, model_summary: bool = False,
+    ) -> dict[str, Any]:
+        """Collect one issue's evidence and store its row.
+
+        The default pass is deterministic: issue snapshot, journals, parsed
+        attachments, failure observations, similar-issue candidates and the
+        rule-based display fields. It never calls the model. ``model_summary``
+        opts in to the model summary and belongs to the explicit single-issue
+        request only; only a successful summary is stored as ``done``. A
+        requested summary that fails is stored as ``failed`` with its error,
+        so it is never reused as an analysis. A row that already holds a
+        successful model summary keeps its conclusion fields and ``done``
+        status; every other deterministic pass is stored as
+        ``ANALYSIS_COLLECTED``.
+        """
         issue = await client.get_issue(str(issue_id), include=["attachments", "journals"])
         attachments = await client.list_issue_attachments(str(issue_id))
         journals = self._extract_journals(getattr(issue, "journals", []))
@@ -473,21 +504,47 @@ class RedmineAgent:
         issue_payload["is_resolved"] = int(status_name in RESOLVED_STATUSES)
 
         references = await self._similarity.find_similar_references(client, issue_payload, failures)
+        existing = self.db.get_issue(issue_id) or {}
 
-        ai_result = await self._model_analysis.summarize_issue(issue_payload, failures, references)
-
+        if model_summary:
+            ai_result = await self._model_analysis.summarize_issue(issue_payload, failures, references)
+        else:
+            ai_result = {}
         structured = self._reporting.extract_structured_fields(ai_result, issue_payload, failures, references)
         issue_payload.update(structured)
+        if model_summary and ai_result.get("success"):
+            issue_payload["analysis_status"] = "done"
+        else:
+            self._keep_archived_model_summary(issue_payload, existing)
+            self._preserve_existing_analysis_fields(issue_payload, existing)
+            # A completed collection carries no attempt error.
+            issue_payload.pop("error", None)
+            if model_summary and issue_payload["analysis_status"] != "done":
+                # The requested model summary failed: the evidence is stored,
+                # but the row is not a reusable model analysis.
+                issue_payload["analysis_status"] = "failed"
+                issue_payload["error"] = str(ai_result.get("error") or "model summary failed")[:500]
 
         document = self._reporting.build_issue_document(issue_payload)
         doc_path = self.db.write_issue_doc(issue_id, document)
         issue_payload["doc_path"] = doc_path
         issue_payload["doc_content"] = document
-        issue_payload["analysis_status"] = "done"
 
         self.db.upsert_issue(issue_payload)
         self.db.replace_references(issue_id, references)
         return {**issue_payload, "doc_path": doc_path}
+
+    @staticmethod
+    def _keep_archived_model_summary(payload: dict[str, Any], existing: dict[str, Any]) -> None:
+        """Let a stored successful model summary outrank the rule fields of a pass without one."""
+        archived = existing.get("ai_json")
+        if not isinstance(archived, dict) or archived.get("success") is not True:
+            payload["analysis_status"] = ANALYSIS_COLLECTED
+            return
+        for key in MODEL_SUMMARY_FIELDS:
+            if existing.get(key) not in (None, "", [], {}):
+                payload[key] = existing.get(key)
+        payload["analysis_status"] = "done" if existing.get("analysis_status") == "done" else ANALYSIS_COLLECTED
 
     async def fetch_issue_snapshot(self, client: RedmineClient, issue_id: int, run_id: str = "") -> dict[str, Any]:
         """Fetch issue metadata, journals, and attachment names without heavy analysis."""
