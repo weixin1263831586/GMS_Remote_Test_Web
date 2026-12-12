@@ -38,6 +38,8 @@ IRREVERSIBLE_REMOTE_KINDS = frozenset({
     "device_factory_reset",
     "firmware_burn",
     "firmware_enter_loader",
+    "firmware_enter_maskrom",
+    "firmware_erase_flash",
     "firmware_fastboot_reboot",
     "gsi_burn",
     "gsi_reboot",

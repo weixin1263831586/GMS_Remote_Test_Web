@@ -70,6 +70,22 @@ async def _wait_erase_location(ssh, tool: str, *, location: str = "",
         await asyncio.sleep(0.5)
 
 
+async def _wait_erase_rockusb_exit(ssh, tool: str, *, timeout: float = 180) -> tuple[bool, str]:
+    """After MaskROM the serial may disappear; verify the tool's actual enumeration."""
+    deadline = time.monotonic() + timeout
+    detail = ""
+    while True:
+        probe = await asyncio.to_thread(
+            runtime.ssh_manager.execute_command, ssh, f"{tool} ld", timeout=8,
+        )
+        detail = _strip_ansi(probe.stdout or probe.stderr or "")
+        if probe.ok and re.search(r"List of rockusb connected\s*\(\s*0\s*\)", detail, re.I):
+            return True, detail
+        if time.monotonic() >= deadline:
+            return False, detail
+        await asyncio.sleep(2)
+
+
 async def run_local_firmware_batch(
     *, ssh, devices: list[str], protocols: dict[str, str], suite_dir: str,
     remote_tool: str, remote_firmware: str, client_id: str,
@@ -282,9 +298,12 @@ async def run_local_firmware_batch(
                 **public_remote_execution(burn_execution),
             })
             break
-        exited_loader, loader_detail = await wait_for_rockusb_loader_exit(
-            ssh, device, timeout=180, interval=2,
-        )
+        if erase_flash:
+            exited_loader, loader_detail = await _wait_erase_rockusb_exit(ssh, tool)
+        else:
+            exited_loader, loader_detail = await wait_for_rockusb_loader_exit(
+                ssh, device, timeout=180, interval=2,
+            )
         if not exited_loader:
             results.append({
                 "device": device, "success": False, "stage": "VERIFY",

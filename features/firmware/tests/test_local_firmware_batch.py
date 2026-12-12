@@ -209,6 +209,8 @@ def test_local_erase_flash_pins_location_and_stops_on_erase_failure(erase_ok):
     from features.firmware.local_flash import _single_rockusb_location
 
     def snapshot(mode):
+        if mode is None:
+            return CommandResult(code=0, stdout="List of rockusb connected(0)")
         return CommandResult(code=0, stdout=(
             "List of rockusb connected(1)\n"
             f"DevNo=1 Vid=0x2207,Pid=0x110b,LocationID=110 Mode={mode}\n"
@@ -230,6 +232,7 @@ def test_local_erase_flash_pins_location_and_stops_on_erase_failure(erase_ok):
             return CommandResult(code=0)
         if " ef " in command:
             return CommandResult(code=0, stdout="Erase flash ok." if erase_ok else "Erase failed")
+        mode = None
         return CommandResult(code=0, stdout="Upgrade firmware ok.")
 
     with (
