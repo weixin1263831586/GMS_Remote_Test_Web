@@ -148,6 +148,13 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
         assert response.status_code == 409, response.text
         assert not self.repo.claims.list_active()
 
+    def test_expected_artifact_digest_is_checked_before_dispatch(self):
+        response = self.client.post("/api/cluster/firmware/stage", data={
+            "worker_id": "worker-246", "devices": "ABC", "expected_sha256": "a" * 64},
+            files={"firmware_file": ("update.img", b"firmware")})
+        assert response.status_code == 409, response.text
+        assert not self.repo.claims.list_active()
+
     def test_freeze_uses_only_creating_account_and_copies_commands(self):
         frozen = self.freeze()
         self.profile_store.list_profiles.assert_called_once_with("admin-id", False)
