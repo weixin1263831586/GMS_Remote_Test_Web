@@ -94,8 +94,8 @@ async function useDefaultWorkflowWifi() {
     try {
         // The shared client configuration is intentionally password-free.
         // Preflight and the Worker action resolve the configured credential server-side.
-        const result = await window.GmsApi.requestJson('/api/config/client', {method: 'GET'});
-        const wifi = result.data?.wifi || {};
+        const result = await window.GmsApi.requestJson('/api/config/client', {method: 'GET', cache: 'no-store', page: 'automation'});
+        const wifi = result.wifi || {};
         if (!wifi.ssid) throw new Error('测试界面尚未配置默认 Wi-Fi');
         if (!qs('workflow-pane-create').classList.contains('show') || field.value !== initialValue) return;
         field.value = wifi.ssid;
@@ -233,6 +233,7 @@ async function readBuildConfig(signal) {
     buildTemplates = templates.items || [];
     qs('build-server').innerHTML = buildServers.map(s => `<option value="${esc(s.id)}">${esc(s.name || s.id)}</option>`).join('');
     renderBuildTemplates();
+    applyBuildTemplateDefaults();
     renderBuildWorkspaces(registeredWorkspaces(selectedBuildServer()));
     invalidateLunchOptions('选择源码目录后自动读取该目录的 Lunch Target');
     qs('build-server').onchange = handleBuildServerChange;
