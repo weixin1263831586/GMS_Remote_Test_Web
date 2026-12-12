@@ -1,3 +1,50 @@
+// Retry references are suite-relative directory names, not local browser uploads.
+function clearRetryReportSelection() {
+    atsReads.cancel('retry-reports');
+    qs('automation-retry-dir').value = '';
+    invalidateRunPreflight();
+}
+
+async function browseRetryReports() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '加载中', () => browseRetryReports());
+    }
+    const worker = selectedWorkerId();
+    const suite = qs('automation-test-suite').value;
+    if (!worker || !suite) return toast('请先选择测试主机和原始测试套件');
+    const scopeMatches = () => activeWorkflowPane === 'create' && atsWizardStep === 3
+        && qs('workflow-pane-create').classList.contains('show')
+        && selectedWorkerId() === worker && qs('automation-test-suite').value === suite;
+    try {
+        await withAtsRead('retry-reports', undefined, async signal => {
+            const params = new URLSearchParams({suite_path: suite, path: 'results'});
+            const local = isLocalAutomationWorker(worker);
+            if (!local) params.set('worker_id', worker);
+            const endpoint = local ? '/api/test/suites/files' : '/api/cluster/suites/files';
+            const data = await api(endpoint + '?' + params, {signal, cache: 'no-store'});
+            if (signal.aborted || !scopeMatches()) return;
+            const folders = [...new Set((data.items || [])
+                .filter(item => item.type === 'directory'
+                    && typeof item.name === 'string'
+                    && /^\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}(?:\.\d+)?(?:_\d+)?$/.test(item.name))
+                .map(item => item.name))].sort((a, b) => b.localeCompare(a));
+            if (!folders.length) return toast('当前主机的所选套件 results 目录暂无可 Retry 的报告');
+            const answer = await GmsDialogs.form('选择测试报告', [{
+                name: 'folder', label: '原始结果目录', required: true,
+                options: folders.map(name => ({value: name, label: '📁 ' + name})),
+                value: folders.includes(qs('automation-retry-dir').value) ? qs('automation-retry-dir').value : '',
+            }], {message: worker + ' · ' + suite.replace(/\\/tools\\/?$/, '') + '/results', submitLabel: '选择报告'});
+            if (signal.aborted || !scopeMatches() || !folders.includes(answer?.folder)) return;
+            qs('automation-retry-dir').value = answer.folder;
+            qs('automation-test-mode').value = 'retry';
+            qs('automation-test-module').value = '';
+            invalidateRunPreflight();
+        });
+    } catch (error) {
+        toast('加载测试报告失败：' + error.message);
+    }
+}
+
 function collectTestPlan() {
     let extra = {};
     const raw = qs('automation-test-plan').value.trim();
