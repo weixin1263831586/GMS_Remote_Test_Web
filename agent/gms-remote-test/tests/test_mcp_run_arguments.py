@@ -138,7 +138,9 @@ class SdkDispatchBoundaryTests(unittest.TestCase):
         with patch.object(server, "_sdk_client") as sdk, \
                 patch.object(server, "_fresh_token_file_env", return_value={}):
             sdk.request.return_value = {"ok": True, "data": []}
-            self.assertFalse(server._sdk_fast_call("jobs-events", ["job", "5", "10"])[1])
+            self.assertFalse(server._sdk_fast_call(
+                "jobs-events", ["--json", "job", "5", "--non-interactive", "10"]
+            )[1])
             sdk.request.assert_called_once_with(
                 "GET", "/cluster/jobs/job/events", params={"after": "5", "limit": "10"}
             )

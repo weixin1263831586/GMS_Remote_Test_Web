@@ -99,7 +99,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.109"
+SERVER_VERSION = "0.22.110"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -227,7 +227,9 @@ def _sdk_fast_call(command: str, args: list[str]) -> tuple[str, bool] | None:
     # Only translate argument shapes with an explicit CLI mapping. Unknown
     # flags, surplus positionals and CLI-specific filters stay with the CLI's
     # authoritative parser; do not forward arbitrary query parameters.
-    values = list(args)
+    # These are public presentation flags, consumed by the CLI dispatcher
+    # without taking a value. Keep their established SDK semantics.
+    values = [value for value in args if value not in {"--json", "--non-interactive"}]
     params: dict[str, Any] = {}
     if normalized == "gms-rt-cluster-devices":
         if values:
