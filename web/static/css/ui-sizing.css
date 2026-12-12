@@ -280,7 +280,7 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     > button:not(.ui-icon-button):not(.workspace-tab):not([data-busy-size]) {
     box-sizing: border-box;
     min-height: var(--ui-control-height-dense);
-    padding-block: 0;
+    padding-block: var(--ui-action-content-block-start, 0px) 0;
     padding-inline: var(--ui-button-inset-compact);
 }
 .suite-file-table-head, .suite-file-row { align-items: center; }
