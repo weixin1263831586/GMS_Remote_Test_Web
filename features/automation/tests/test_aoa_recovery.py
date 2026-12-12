@@ -235,3 +235,27 @@ def test_explicit_dispatch_rejection_does_not_retry_for_entire_budget(status_cod
 def test_invalid_recovery_configuration_is_rejected_before_run_creation(recovery):
     with pytest.raises(ValueError):
         freeze_recovery({"aoa": recovery}, "owner")
+
+@pytest.mark.parametrize("fingerprints,verified", [
+    (["expected"], True),
+    (["expected", "expected"], True),
+    (["other", "expected"], False),
+    (["expected", "other"], False),
+    ([], False),
+])
+def test_post_flash_verification_never_accepts_conflicting_fingerprints(fingerprints, verified):
+    session = FakeSession()
+    rows = [{"name": "sys.boot_completed", "value": "1"}]
+    rows.extend({"name": "ro.build.fingerprint", "value": value} for value in fingerprints)
+    session.queue(FakeResponse(json_data={"success": True, "rows": rows}))
+    executor = HttpAutomationExecutor(session=session)
+    result = executor._verify_cluster_post_flash(
+        {"id": "run", "devices_json": '[{"serial":"w:ABC"}]'},
+        "w", ["w:ABC"], {"fingerprint": "expected"},
+    )
+    assert result["success"] is verified
+    assert bool(result.get("verified")) is verified
+    if not verified:
+        assert result["retry"] is True
+    assert [call[0] for call in session.calls] == ["POST"]
+
