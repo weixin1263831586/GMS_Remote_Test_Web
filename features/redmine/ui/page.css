@@ -21,7 +21,7 @@
     .redmine-reply-drop.drag-over { border-color:var(--info-color); background:color-mix(in srgb, var(--primary-color) 12%, var(--card-bg)); color:var(--primary-light); }
     .redmine-reply-file-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
     .redmine-reply-file { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border:1px solid var(--border); border-radius:5px; background:var(--panel2);  }
-    .redmine-reply-file button { padding:0 var(--ui-button-inset-compact);  }
+    .redmine-reply-file button { padding-inline:var(--ui-button-inset-compact); }
 
     html.embedded-system-settings, html.embedded-system-settings body {
         height:auto;

@@ -97,7 +97,7 @@
 /* ADB/VNC 动作按钮的宽度、内距与间距统一在 ui-foundations.css 定义，
    这里不再覆盖它们的 .btn-xxs，避免后加载的规则把两行宽度拆散。 */
 #page-test.page-ui-rework .vpn-btn-frame .btn-xxs {
-    min-width: 0; min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
+    min-width: 0; min-height: var(--ui-control-height-dense); padding-inline: var(--ui-button-inset-compact);
 }
 #page-test.page-ui-rework .test-btn-frame {
     display: flex; flex-wrap: wrap; align-items: center;
@@ -577,9 +577,6 @@
   justify-content: center;
   width: 1.25em;
   height: 1.25em;
-  margin-right: 4px;
-  vertical-align: -0.16em;
-
   line-height: 1;
 
 }
@@ -609,13 +606,10 @@
      control role and the glyph sits inside it without growing the line box. */
   height: var(--ui-control-height-dense);
   min-height: var(--ui-control-height-dense);
-  padding: 0 3px;
+  padding-inline: var(--ui-control-icon-gap-compact);
+  /* The compact console retains its deliberate two-pixel icon gap. */
   gap: 2px;
-  line-height: 1;
   white-space: nowrap;
-}
-#page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .btn-xxs > :is(.test-action-icon, .reboot-icon, svg.ui-icon) {
-  margin-right: 0;
 }
 #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
   width: 1.15em;

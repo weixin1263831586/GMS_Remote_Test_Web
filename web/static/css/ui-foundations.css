@@ -263,7 +263,6 @@ button[data-busy-size] {
     white-space: normal;
     overflow-wrap: anywhere;
 }
-button[data-busy-size] > .ui-icon { margin-inline-end: var(--ui-control-icon-gap-compact); }
 button[data-busy-size="short"] { --ui-action-reserved-width: var(--ui-action-width-short); }
 button[data-busy-size="plain"] { --ui-action-reserved-width: var(--ui-action-width-plain); }
 button[data-busy-size="icon"] { --ui-action-reserved-width: var(--ui-action-width-icon); }
@@ -958,7 +957,6 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 }
 .ui-table-actions > button > .ui-icon {
     flex: none;
-    margin-inline-end: var(--ui-control-icon-gap-compact);
 }
 .ui-pagination {
     display: flex;
