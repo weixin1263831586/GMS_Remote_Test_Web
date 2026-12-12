@@ -106,7 +106,7 @@ def resolve_trusted_build(manifest, artifact, source) -> SourceVersionMatch:
     return SourceVersionMatch.SOURCE_COMMIT
 
 
-_DEVICE_VERSION_KEYS = {
+DEVICE_VERSION_KEYS = {
     "ro.build.fingerprint": "build_fingerprint",
     "ro.build.id": "build_id",
     "ro.build.version.sdk": "api_level",
@@ -122,9 +122,9 @@ def device_version_from_getprop(text: str) -> dict[str, str]:
     conflicts = set()
     for line in text.splitlines():
         match = re.fullmatch(r"\[([^\]]+)\]: \[([^\]]*)\]", line.strip())
-        if not match or match.group(1) not in _DEVICE_VERSION_KEYS:
+        if not match or match.group(1) not in DEVICE_VERSION_KEYS:
             continue
-        key = _DEVICE_VERSION_KEYS[match.group(1)]
+        key = DEVICE_VERSION_KEYS[match.group(1)]
         value = match.group(2).strip()
         if not value or len(value) > 512:
             continue
