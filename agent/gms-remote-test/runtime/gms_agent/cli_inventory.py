@@ -20,6 +20,64 @@ COMMAND_PREFIX = "gms-rt-"
 _SAFE_NAME_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 
 
+def load_adapter_metadata(path: Path) -> tuple[dict, dict]:
+    """Load transport bindings and tool groups from the command registry.
+
+    Tool groups affect disclosure, not authorization. Invalid metadata must
+    not enable a direct HTTP route or introduce an unregistered tool.
+    """
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        raise ValueError("Command registry must be a list")
+    routes: dict = {}
+    groups: dict = {}
+    names: set = set()
+    allowed_groups = {"core", "admin", "test", "evidence", "device_evidence"}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid command registry entry")
+        name = entry.get("name")
+        if not isinstance(name, str) or canonical_command_name(name) != name or name in names:
+            raise ValueError("Invalid or duplicate command registry name")
+        names.add(name)
+        tools = entry.get("mcp_tools", [])
+        toolsets = entry.get("mcp_toolsets", {})
+        if (
+            not isinstance(tools, list)
+            or not all(isinstance(tool, str) and re.fullmatch(r"gms_rt_[a-z0-9_]+", tool) for tool in tools)
+            or len(set(tools)) != len(tools)
+            or not isinstance(toolsets, dict)
+            or set(toolsets) != set(tools)
+        ):
+            raise ValueError("MCP tool groups do not match command bindings: " + name)
+        for tool, values in toolsets.items():
+            if (
+                tool in groups or not isinstance(values, list) or not values
+                or not all(isinstance(value, str) and value in allowed_groups for value in values)
+                or len(set(values)) != len(values)
+            ):
+                raise ValueError("Invalid or duplicate MCP tool group: " + tool)
+            groups[tool] = set(values)
+        route = entry.get("sdk_route")
+        if route is not None:
+            if (
+                not isinstance(route, dict) or set(route) != {"method", "endpoint"}
+                or route["method"] != "GET"
+                or not isinstance(route["endpoint"], str)
+                or not re.fullmatch(r"/[a-z][a-z0-9_/-]*(?:/\{job_id\}(?:/[a-z][a-z0-9_/-]*)?)?", route["endpoint"])
+                or "//" in route["endpoint"]
+                or entry.get("mode") != "read_only"
+                or entry.get("agent_safe_unattended") is not True
+                or any(entry.get(key) for key in (
+                    "requires_elevation", "requires_explicit_authorization",
+                    "human_session_required", "external_side_effects",
+                ))
+            ):
+                raise ValueError("Invalid or unsafe SDK route: " + name)
+            routes[name] = (route["method"], route["endpoint"])
+    return routes, groups
+
+
 def cli_command_names(cli: Path) -> set[str]:
     source = cli.read_text(encoding="utf-8")
     modules = re.findall(r'^source "\$_gms_runtime_dir/cli/([a-z0-9-]+\.sh)"', source, re.M)

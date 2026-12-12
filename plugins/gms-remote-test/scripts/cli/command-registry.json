@@ -68,7 +68,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_agent_enroll"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_agent_enroll": [
+        "core"
+      ]
+    }
   },
   {
     "name": "gms-rt-agent-enroll-code",
@@ -224,7 +229,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_apk_analyze"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_analyze": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-analyze-attachment",
@@ -244,7 +254,12 @@
     "required_scope": "apk.analyze_own",
     "mcp_tools": [
       "gms_rt_apk_analyze_attachment"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_analyze_attachment": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-deploy",
@@ -264,7 +279,12 @@
     "required_scope": "devices.use_leased",
     "mcp_tools": [
       "gms_rt_apk_deploy"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_deploy": [
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-deployment-status",
@@ -284,7 +304,13 @@
     "required_scope": "devices.read",
     "mcp_tools": [
       "gms_rt_apk_deployment_status"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_deployment_status": [
+        "core",
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-download",
@@ -321,7 +347,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_apk_manifest"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_manifest": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-resolve",
@@ -341,7 +372,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_apk_resolve"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_resolve": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-search",
@@ -362,7 +398,15 @@
     "mcp_tools": [
       "gms_rt_apk_search",
       "gms_rt_apk_source_search"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_search": [
+        "evidence"
+      ],
+      "gms_rt_apk_source_search": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-source",
@@ -382,7 +426,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_apk_source"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_source": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-source-read",
@@ -402,7 +451,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_apk_source_read"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_source_read": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-apk-status",
@@ -422,7 +476,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_apk_status"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_apk_status": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-approval-create",
@@ -442,7 +501,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_approval_create"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_approval_create": [
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-artifact-read",
@@ -462,7 +526,12 @@
     "required_scope": "artifacts.read_own",
     "mcp_tools": [
       "gms_rt_redmine_artifact_read"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_artifact_read": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-artifact-search",
@@ -482,7 +551,12 @@
     "required_scope": "artifacts.read_own",
     "mcp_tools": [
       "gms_rt_redmine_artifact_search"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_artifact_search": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-artifact-search-batch",
@@ -502,7 +576,12 @@
     "required_scope": "artifacts.read_own",
     "mcp_tools": [
       "gms_rt_redmine_artifact_search_batch"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_artifact_search_batch": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-audit-detail",
@@ -573,7 +652,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_auth_elevate"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_auth_elevate": [
+        "core"
+      ]
+    }
   },
   {
     "name": "gms-rt-auth-elevation-reset",
@@ -610,7 +694,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_auth_login"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_auth_login": [
+        "core"
+      ]
+    }
   },
   {
     "name": "gms-rt-auth-logout",
@@ -664,7 +753,16 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_auth_status"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_auth_status": [
+        "core"
+      ]
+    },
+    "sdk_route": {
+      "method": "GET",
+      "endpoint": "/auth/status"
+    }
   },
   {
     "name": "gms-rt-burn-firmware",
@@ -684,7 +782,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_burn_firmware"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_burn_firmware": [
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-burn-gsi",
@@ -755,7 +858,16 @@
     "required_scope": "devices.read",
     "mcp_tools": [
       "gms_rt_cluster_devices"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_cluster_devices": [
+        "core"
+      ]
+    },
+    "sdk_route": {
+      "method": "GET",
+      "endpoint": "/cluster/devices"
+    }
   },
   {
     "name": "gms-rt-cluster-resolve",
@@ -792,7 +904,16 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_cluster_workers"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_cluster_workers": [
+        "core"
+      ]
+    },
+    "sdk_route": {
+      "method": "GET",
+      "endpoint": "/cluster/workers"
+    }
   },
   {
     "name": "gms-rt-config-read",
@@ -846,7 +967,12 @@
     "required_scope": "devices.use_leased",
     "mcp_tools": [
       "gms_rt_debug_action"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_debug_action": [
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-debug-session-request",
@@ -866,7 +992,12 @@
     "required_scope": "devices.use_leased",
     "mcp_tools": [
       "gms_rt_debug_session_request"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_debug_session_request": [
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-debug-session-revoke",
@@ -886,7 +1017,12 @@
     "required_scope": "devices.use_leased",
     "mcp_tools": [
       "gms_rt_debug_session_revoke"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_debug_session_revoke": [
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-debug-session-status",
@@ -906,7 +1042,13 @@
     "required_scope": "devices.read",
     "mcp_tools": [
       "gms_rt_debug_session_status"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_debug_session_status": [
+        "core",
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-desktop-validate",
@@ -1045,7 +1187,12 @@
     "required_scope": "devices.read",
     "mcp_tools": [
       "gms_rt_device_console"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_device_console": [
+        "device_evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-db-query",
@@ -1065,7 +1212,12 @@
     "required_scope": "devices.database.read",
     "mcp_tools": [
       "gms_rt_devices_db_query"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_devices_db_query": [
+        "device_evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-diag",
@@ -1119,7 +1271,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_device_info"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_device_info": [
+        "device_evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-list",
@@ -1139,7 +1296,16 @@
     "required_scope": "devices.read",
     "mcp_tools": [
       "gms_rt_devices"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_devices": [
+        "core"
+      ]
+    },
+    "sdk_route": {
+      "method": "GET",
+      "endpoint": "/devices/list"
+    }
   },
   {
     "name": "gms-rt-devices-logcat",
@@ -1159,7 +1325,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_logcat"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_logcat": [
+        "device_evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-packages",
@@ -1282,7 +1453,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_devices_screencap"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_devices_screencap": [
+        "device_evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-shell",
@@ -1303,7 +1479,15 @@
     "mcp_tools": [
       "gms_rt_shell",
       "gms_rt_shell_exec"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_shell": [
+        "device_evidence"
+      ],
+      "gms_rt_shell_exec": [
+        "admin"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-snapshot",
@@ -1323,7 +1507,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_devices_snapshot"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_devices_snapshot": [
+        "device_evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-ui-dump",
@@ -1343,7 +1532,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_devices_ui_dump"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_devices_ui_dump": [
+        "device_evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-user-locked",
@@ -1380,7 +1574,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_device_wait"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_device_wait": [
+        "device_evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-devices-wake",
@@ -1519,7 +1718,12 @@
     "required_scope": "tests.cancel",
     "mcp_tools": [
       "gms_rt_jobs_cancel"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_jobs_cancel": [
+        "test"
+      ]
+    }
   },
   {
     "name": "gms-rt-jobs-events",
@@ -1539,7 +1743,16 @@
     "required_scope": "jobs.read",
     "mcp_tools": [
       "gms_rt_jobs_events"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_jobs_events": [
+        "test"
+      ]
+    },
+    "sdk_route": {
+      "method": "GET",
+      "endpoint": "/cluster/jobs/{job_id}/events"
+    }
   },
   {
     "name": "gms-rt-jobs-follow",
@@ -1559,7 +1772,12 @@
     "required_scope": "jobs.read",
     "mcp_tools": [
       "gms_rt_jobs_follow"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_jobs_follow": [
+        "test"
+      ]
+    }
   },
   {
     "name": "gms-rt-jobs-list",
@@ -1579,7 +1797,16 @@
     "required_scope": "jobs.read",
     "mcp_tools": [
       "gms_rt_jobs_list"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_jobs_list": [
+        "test"
+      ]
+    },
+    "sdk_route": {
+      "method": "GET",
+      "endpoint": "/cluster/jobs"
+    }
   },
   {
     "name": "gms-rt-jobs-status",
@@ -1599,7 +1826,16 @@
     "required_scope": "jobs.read",
     "mcp_tools": [
       "gms_rt_jobs_status"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_jobs_status": [
+        "test"
+      ]
+    },
+    "sdk_route": {
+      "method": "GET",
+      "endpoint": "/cluster/jobs/{job_id}"
+    }
   },
   {
     "name": "gms-rt-jobs-wait",
@@ -1619,7 +1855,12 @@
     "required_scope": "jobs.read",
     "mcp_tools": [
       "gms_rt_jobs_wait"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_jobs_wait": [
+        "test"
+      ]
+    }
   },
   {
     "name": "gms-rt-knowledge-ask",
@@ -1708,7 +1949,12 @@
     "required_scope": "knowledge.read",
     "mcp_tools": [
       "gms_rt_knowledge_search"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_knowledge_search": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-knowledge-sources",
@@ -1797,7 +2043,12 @@
     "required_scope": "artifacts.read_own",
     "mcp_tools": [
       "gms_rt_redmine_artifact_failures"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_artifact_failures": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-artifact-image",
@@ -1817,7 +2068,12 @@
     "required_scope": "redmine.read",
     "mcp_tools": [
       "gms_rt_redmine_image"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_image": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-attachment-download",
@@ -1837,7 +2093,12 @@
     "required_scope": "artifacts.read_own",
     "mcp_tools": [
       "gms_rt_redmine_attachment_download"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_attachment_download": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-attachments",
@@ -1857,7 +2118,12 @@
     "required_scope": "artifacts.read_own",
     "mcp_tools": [
       "gms_rt_redmine_attachments"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_attachments": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-credentials-status",
@@ -1894,7 +2160,12 @@
     "required_scope": "redmine.read",
     "mcp_tools": [
       "gms_rt_redmine_history_search"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_history_search": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-issue-fetch",
@@ -1914,7 +2185,12 @@
     "required_scope": "redmine.read",
     "mcp_tools": [
       "gms_rt_redmine_issue_fetch"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_issue_fetch": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-issue-show",
@@ -1934,7 +2210,12 @@
     "required_scope": "redmine.read",
     "mcp_tools": [
       "gms_rt_redmine_issue"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_issue": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-journals",
@@ -1954,7 +2235,12 @@
     "required_scope": "redmine.read",
     "mcp_tools": [
       "gms_rt_redmine_journals"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_journals": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-references",
@@ -1974,7 +2260,12 @@
     "required_scope": "artifacts.read_own",
     "mcp_tools": [
       "gms_rt_redmine_references"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_references": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-redmine-triage",
@@ -1994,7 +2285,12 @@
     "required_scope": "redmine.read",
     "mcp_tools": [
       "gms_rt_redmine_triage"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_redmine_triage": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-reports-analyze",
@@ -2099,7 +2395,16 @@
     "required_scope": "reports.read",
     "mcp_tools": [
       "gms_rt_reports_list"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_reports_list": [
+        "test"
+      ]
+    },
+    "sdk_route": {
+      "method": "GET",
+      "endpoint": "/reports/list"
+    }
   },
   {
     "name": "gms-rt-sdk-read",
@@ -2119,7 +2424,12 @@
     "required_scope": "sdk.read",
     "mcp_tools": [
       "gms_rt_sdk_read"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_sdk_read": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-sdk-revision",
@@ -2156,7 +2466,12 @@
     "required_scope": "sdk.read",
     "mcp_tools": [
       "gms_rt_sdk_search"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_sdk_search": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-sdk-sources",
@@ -2176,7 +2491,12 @@
     "required_scope": "sdk.read",
     "mcp_tools": [
       "gms_rt_sdk_sources"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_sdk_sources": [
+        "evidence"
+      ]
+    }
   },
   {
     "name": "gms-rt-ssh-ping",
@@ -2385,7 +2705,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_describe"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_describe": [
+        "core"
+      ]
+    }
   },
   {
     "name": "gms-rt-system-commands",
@@ -2405,7 +2730,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_commands"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_commands": [
+        "core"
+      ]
+    }
   },
   {
     "name": "gms-rt-system-docs",
@@ -2493,7 +2823,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_context"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_context": [
+        "core"
+      ]
+    }
   },
   {
     "name": "gms-rt-system-skills",
@@ -2666,7 +3001,12 @@
     "required_scope": "tests.execute",
     "mcp_tools": [
       "gms_rt_test_start"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_test_start": [
+        "test"
+      ]
+    }
   },
   {
     "name": "gms-rt-test-suites",
@@ -2686,7 +3026,12 @@
     "required_scope": "",
     "mcp_tools": [
       "gms_rt_test_suites_list"
-    ]
+    ],
+    "mcp_toolsets": {
+      "gms_rt_test_suites_list": [
+        "test"
+      ]
+    }
   },
   {
     "name": "gms-rt-test-suites-result",

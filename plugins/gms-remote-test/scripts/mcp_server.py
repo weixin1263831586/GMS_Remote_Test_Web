@@ -99,7 +99,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.108"
+SERVER_VERSION = "0.22.109"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -206,17 +206,10 @@ _CATALOG_CACHE: dict[str, Any] = {"loaded_at": 0.0, "commands": None, "registry_
 # unavailable SDK setup can select the CLI before a request is issued. A
 # failed Controller request is terminal for this invocation, not a retry.
 # ---------------------------------------------------------------------------
-_SDK_CLI_ROUTES: dict[str, tuple[str, str]] = {
-    # CLI command -> (HTTP method, Controller /api endpoint)
-    "gms-rt-cluster-workers": ("GET", "/cluster/workers"),
-    "gms-rt-cluster-devices": ("GET", "/cluster/devices"),
-    "gms-rt-jobs-list": ("GET", "/cluster/jobs"),
-    "gms-rt-jobs-status": ("GET", "/cluster/jobs/{job_id}"),
-    "gms-rt-jobs-events": ("GET", "/cluster/jobs/{job_id}/events"),
-    "gms-rt-reports-list": ("GET", "/reports/list"),
-    "gms-rt-devices-list": ("GET", "/devices/list"),
-    "gms-rt-auth-status": ("GET", "/auth/status"),
-}
+# Transport bindings and tool groups share the installed CLI registry.
+_SDK_CLI_ROUTES, _MAPPED_TOOLSETS = cli_inventory.load_adapter_metadata(
+    Path(__file__).resolve().parent / "cli" / "command-registry.json"
+)
 
 _sdk_client = None
 
@@ -1590,7 +1583,7 @@ def tools() -> list[dict[str, Any]]:
             tool
             for tool in all_tools
             if tool["name"] in always
-            or bool(_TOOLSETS.get(tool["name"], {"core"}) & requested)
+            or bool(_TOOLSETS.get(tool["name"], set()) & requested)
         ]
     # Claim review may run under a Controller-set repair policy: only the
     # approved source tools stay visible (pre-dispatch fence, not advice).
@@ -1603,77 +1596,11 @@ def tools() -> list[dict[str, Any]]:
     return [_decorate_tool(tool, descriptors.get(tool["name"])) for tool in all_tools]
 
 
+# Only protocol-native operations lack a CLI command descriptor.
 _TOOLSETS = {
+    **_MAPPED_TOOLSETS,
     "gms_rt_run": {"core", "light"},
-    "gms_rt_apk_deploy": {"admin"},
-    "gms_rt_apk_deployment_status": {"core", "admin"},
-    "gms_rt_debug_session_request": {"admin"},
-    "gms_rt_debug_session_status": {"core", "admin"},
-    "gms_rt_debug_session_revoke": {"admin"},
-    "gms_rt_debug_action": {"admin"},
-    "gms_rt_devices_db_query": {"device_evidence"},
-    "gms_rt_test_start": {"test"},
-    "gms_rt_jobs_list": {"test"},
-    "gms_rt_jobs_status": {"test"},
-    "gms_rt_jobs_wait": {"test"},
-    "gms_rt_jobs_events": {"test"},
-    "gms_rt_jobs_follow": {"test"},
-    "gms_rt_jobs_cancel": {"test"},
-    "gms_rt_test_suites_list": {"test"},
-    "gms_rt_reports_list": {"test"},
-    "gms_rt_burn_firmware": {"admin"},
     "gms_rt_burn_status": {"admin"},
-    "gms_rt_shell_exec": {"admin"},
-    "gms_rt_approval_create": {"admin"},
-    **{
-        name: {"evidence"}
-        for name in (
-            "gms_rt_apk_resolve",
-            "gms_rt_apk_analyze",
-            "gms_rt_apk_status",
-            "gms_rt_apk_manifest",
-            "gms_rt_apk_search",
-            "gms_rt_apk_source",
-            "gms_rt_redmine_issue_fetch",
-            "gms_rt_redmine_issue",
-            "gms_rt_redmine_triage",
-            "gms_rt_redmine_history_search",
-            "gms_rt_redmine_references",
-            "gms_rt_redmine_journals",
-            "gms_rt_redmine_attachments",
-            "gms_rt_redmine_attachment_download",
-            "gms_rt_redmine_artifact_failures",
-            "gms_rt_redmine_artifact_search",
-            "gms_rt_redmine_artifact_search_batch",
-            "gms_rt_redmine_artifact_read",
-            "gms_rt_redmine_image",
-            "gms_rt_apk_analyze_attachment",
-            "gms_rt_apk_source_search",
-            "gms_rt_apk_source_read",
-            "gms_rt_sdk_sources",
-            "gms_rt_sdk_search",
-            "gms_rt_sdk_read",
-            "gms_rt_knowledge_search",
-        )
-    },
-    # 只读设备实证工具集：晨报分析器绑定 device_serial 时与 evidence 一并
-    # 放行（daily_brief_config.analyzer_env_extra）。全部是只读诊断：
-    # 截图/UI 树/快照/logcat dump/只读 shell 白名单/设备信息与等待。
-    # gms_rt_shell_exec（需用户 approval token）不放入本集合；
-    # gms_rt_device_console 只读保留日志，属于设备证据。
-    **{
-        name: {"device_evidence"}
-        for name in (
-            "gms_rt_devices_screencap",
-            "gms_rt_devices_snapshot",
-            "gms_rt_devices_ui_dump",
-            "gms_rt_shell",
-            "gms_rt_device_info",
-            "gms_rt_device_wait",
-            "gms_rt_logcat",
-            "gms_rt_device_console",
-        )
-    },
 }
 
 

@@ -27,6 +27,34 @@ def _registry() -> list:
 
 
 class TestCliInventory(unittest.TestCase):
+    def test_adapter_metadata_comes_from_registered_commands(self):
+        routes, groups = cli_inventory.load_adapter_metadata(REGISTRY)
+        self.assertEqual(routes["gms-rt-jobs-status"], ("GET", "/cluster/jobs/{job_id}"))
+        self.assertEqual(groups["gms_rt_shell"], {"device_evidence"})
+        self.assertEqual(groups["gms_rt_shell_exec"], {"admin"})
+        self.assertEqual(groups["gms_rt_apk_deployment_status"], {"core", "admin"})
+
+    def test_adapter_metadata_rejects_unsafe_route_and_missing_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = Path(directory) / "registry.json"
+            entry = {
+                "name": "gms-rt-test-start",
+                "mode": "mutating",
+                "agent_safe_unattended": False,
+                "mcp_tools": ["gms_rt_test_start"],
+                "mcp_toolsets": {"gms_rt_test_start": ["test"]},
+                "sdk_route": {"method": "GET", "endpoint": "/test/start"},
+            }
+            registry.write_text(json.dumps([entry]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unsafe SDK route"):
+                cli_inventory.load_adapter_metadata(registry)
+            entry.pop("sdk_route")
+            entry["mcp_toolsets"] = {}
+            registry.write_text(json.dumps([entry]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "tool groups"):
+                cli_inventory.load_adapter_metadata(registry)
+
+
     def load_with_legacy_set(self):
         # Python 3.8's builtin set cannot be subscripted in an annotation.
         # object has the same restriction, even on newer test interpreters.
