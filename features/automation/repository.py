@@ -345,10 +345,12 @@ class AutomationStore:
         """Include legacy completed runs without a recent-history window."""
         with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
-                """SELECT id FROM automation_runs WHERE status='completed'
-                   AND device_reservation_id!=''
-                   AND COALESCE(json_extract(CASE WHEN json_valid(result_json) THEN result_json
-                       ELSE '{}' END,'$.resource_cleanup.state'),'')!='released'
+                """SELECT id FROM automation_runs WHERE device_reservation_id!=''
+                   AND ((status='completed' AND COALESCE(json_extract(CASE WHEN json_valid(result_json)
+                       THEN result_json ELSE '{}' END,'$.resource_cleanup.state'),'') NOT IN ('released','reconcile_required'))
+                     OR (status IN ('failed','jenkins_failed','artifact_missing','flash_failed','aoa_failed','wifi_failed','test_failed','analysis_failed','reporting_failed','cancelled')
+                       AND json_extract(CASE WHEN json_valid(result_json) THEN result_json
+                       ELSE '{}' END,'$.resource_cleanup.state')='pending'))
                    ORDER BY updated_at ASC,id ASC LIMIT ?""",
                 (max(1, min(int(limit), 500)),),
             ).fetchall()
@@ -509,7 +511,7 @@ class AutomationStore:
         # Completed cleanup records metadata under the existing lease; this
         # is not a transition and cannot rewrite a terminal status.
         cleanup_metadata = (
-            expected_status == RUN_STATUS_COMPLETED
+            expected_status in TERMINAL_STATUSES
             and set(clean) == {"result_json", "finished_at"}
             and bool(expected_lease_owner)
             and transition_event is None
@@ -780,7 +782,9 @@ class AutomationStore:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_owner=?, lease_expires_at=?
-                   WHERE id=? AND status=?
+                   WHERE id=? AND (status=? OR (status IN ('failed','jenkins_failed','artifact_missing','flash_failed','aoa_failed','wifi_failed','test_failed','analysis_failed','reporting_failed','cancelled')
+                     AND json_extract(CASE WHEN json_valid(result_json) THEN result_json ELSE '{}' END,
+                                      '$.resource_cleanup.state')='pending'))
                      AND (lease_owner='' OR lease_expires_at=''
                           OR julianday(lease_expires_at)<=julianday(?))""",
                 (token, self._lease_expiry(lease_seconds), run_id, RUN_STATUS_COMPLETED, now),

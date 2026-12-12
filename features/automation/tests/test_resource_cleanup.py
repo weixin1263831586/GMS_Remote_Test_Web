@@ -166,3 +166,19 @@ def test_pending_cleanup_is_not_hidden_by_recent_history(context):
             [[row[column] for column in RUN_COLUMNS] for row in rows],
         )
     assert context.store.completed_cleanup_candidates() == ['run']
+
+
+def test_confirmed_failure_cleanup_retries_without_replaying_operation(context):
+    seed_run(context.store, 'run', status='flashing', current_stage='flashing')
+    context.executor.flash = Mock(return_value={'success': False, 'error': 'confirmed failure'})
+    context.release.side_effect = RuntimeError('dependency unavailable')
+    result = context.orchestrator.advance_run('run')
+    assert result['status'] == 'flash_failed'
+    assert cleanup_state(result) == 'pending'
+    assert context.store.completed_cleanup_candidates() == ['run']
+    context.release.side_effect = HttpAutomationExecutor.release_resources
+    result = context.orchestrator.release_completed_resources('run')
+    assert result['status'] == 'flash_failed'
+    assert cleanup_state(result) == 'released'
+    assert context.store.completed_cleanup_candidates() == []
+    assert context.executor.flash.call_count == 1

@@ -587,8 +587,9 @@ class AutomationOrchestrator:
     def release_completed_resources(self, run_id: str) -> dict[str, Any]:
 
         run = self.store.get_run(run_id)
-        if not run or run["status"] != RUN_STATUS_COMPLETED:
-            raise ValueError("仅已完成的 Run 可释放遗留预约")
+        if not run or (run["status"] != RUN_STATUS_COMPLETED and
+                       (run["status"] not in TERMINAL_STATUSES or cleanup_state(run) != "pending")):
+            raise ValueError("仅已完成或已确认失败且待清理的 Run 可释放遗留预约")
         token = self.store.lease_terminal_run(run_id)
         if not token:
             raise RuntimeError("Run 正在由其他进程处理，请稍后重试")
@@ -825,8 +826,10 @@ def cleanup_state(run: dict) -> str:
 
 def cleanup_completed_run(store, executor, run: dict, *, lease_owner: str) -> dict:
     current = store.get_run(run["id"]) or run
-    if (current.get("status") != "completed" or not current.get("device_reservation_id")
-            or cleanup_state(current) == "released" or current.get("lease_owner") != lease_owner):
+    if (current.get("status") not in TERMINAL_STATUSES or not current.get("device_reservation_id")
+            or cleanup_state(current) in {"released", "reconcile_required"}
+            or (current.get("status") != "completed" and cleanup_state(current) != "pending")
+            or current.get("lease_owner") != lease_owner):
         return current
     release = getattr(executor, "release_resources", None)
     if not callable(release):
@@ -853,12 +856,12 @@ def cleanup_completed_run(store, executor, run: dict, *, lease_owner: str) -> di
                "reservation_id": current["device_reservation_id"]}
     snapshot["resource_cleanup"] = cleanup
     updated, applied = store.update_run_if_status(
-        current["id"], "completed", expected_lease_owner=lease_owner,
+        current["id"], current["status"], expected_lease_owner=lease_owner,
         result_json=json.dumps(snapshot, ensure_ascii=False),
         finished_at=current.get("finished_at") or current.get("updated_at") or utc_now_iso(),
     )
     if applied and (previous.get("state"), previous.get("error")) != (cleanup["state"], cleanup["error"]):
-        store.append_event(current["id"], "completed", "info" if result.get("success") else "warning",
+        store.append_event(current["id"], current["status"], "info" if result.get("success") else "warning",
                            "设备预约已释放" if result.get("success") else cleanup["error"], cleanup,
                            event_type="run.resource_cleanup")
     return updated
