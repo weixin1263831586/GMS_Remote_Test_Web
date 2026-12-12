@@ -104,6 +104,16 @@
                         <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-routing-save" data-click="saveVpnProxyRouting" disabled>发布策略</button>
                     </div>
                     <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-routing-action">策略操作</label>
+                        <select id="vpn-proxy-routing-action" class="entry-field" disabled><option value="mode">发布模式</option><option value="routing-domain-add" disabled>添加代理域名</option><option value="routing-domain-remove" disabled>移除代理域名</option></select>
+                    </div>
+                    <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-routing-domain">域名后缀</label>
+                        <input id="vpn-proxy-routing-domain" type="text" maxlength="253" placeholder="example.com" disabled />
+                    </div>
+                    <p class="vpn-proxy-hint" id="vpn-proxy-routing-domains">代理域名待确认</p>
+                    <p class="vpn-proxy-hint" id="vpn-proxy-routing-history">发布历史待确认</p>
+                    <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-profile-url">分流配置</label>
                         <input type="text" id="vpn-proxy-profile-url" readonly placeholder="分流能力未部署" />
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyProfile" data-busy-size="short">复制</button>

@@ -585,6 +585,19 @@ function vpnProxyRenderRouting(routing) {
     }
     select.disabled = !ready || vpnProxyBusy;
     save.disabled = !ready || vpnProxyBusy;
+    const operation = document.getElementById("vpn-proxy-routing-action");
+    const domain = document.getElementById("vpn-proxy-routing-domain");
+    const editable = ready && vpnProxyRouting.domain_edit_available === true;
+    if (operation) {
+        operation.disabled = !ready || vpnProxyBusy;
+        for (const option of operation.options) if (option.value !== "mode") option.disabled = !editable;
+        if (!editable) operation.value = "mode";
+    }
+    if (domain) domain.disabled = !editable || vpnProxyBusy;
+    const domains = vpnProxyRouting.policy?.proxy_domains;
+    vpnProxyText("vpn-proxy-routing-domains", Array.isArray(domains) ? "代理域名：" + (domains.join("、") || "无") : "代理域名待确认");
+    const history = vpnProxyRouting.history;
+    vpnProxyText("vpn-proxy-routing-history", Array.isArray(history) && history.length ? "最近发布版本：" + history.map(item => item.version).join("、") : "发布历史待确认");
     profile.value = ready ? vpnProxyRouting.profile_url : '';
     const digest = document.getElementById('vpn-proxy-profile-sha');
     if (digest) digest.value = ready ? (vpnProxyRouting.revision || '') : '';
@@ -600,14 +613,21 @@ function vpnProxyRenderRouting(routing) {
 async function saveVpnProxyRouting() {
     if (vpnProxyBusy || vpnProxyRouting.available !== true) return;
     const mode = document.getElementById('vpn-proxy-routing-mode').value;
-    if (!['smart', 'specified', 'global', 'direct'].includes(mode)) return;
+    const action = document.getElementById('vpn-proxy-routing-action')?.value || 'mode';
+    let body = {mode};
+    if (action !== 'mode') {
+        if (vpnProxyRouting.domain_edit_available !== true || !['routing-domain-add', 'routing-domain-remove'].includes(action)) return;
+        const domain = document.getElementById('vpn-proxy-routing-domain').value.trim().toLowerCase();
+        if (domain.length > 253 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(domain)) { showToast('请输入合法域名后缀', 'warning'); return; }
+        body = {action, domain};
+    } else if (!['smart', 'specified', 'global', 'direct'].includes(mode)) return;
     vpnProxyBusy = true;
     try {
         if (!await showConfirmDialog('vpn-proxy 分流策略',
-            '确定发布新的客户端分流模式？需管理员二次验证；已注册签名运行时的客户端将在同步后重新加载，旧客户端需手动更新。实际生效仍待确认。')) return;
+            '确定发布新的客户端分流策略' + (body.domain ? '（' + body.domain + '）' : '') + '？需管理员二次验证；已注册签名运行时的客户端将在同步后重新加载，实际生效仍待确认。')) return;
         vpnProxyOperationError = '';
         document.getElementById('vpn-proxy-routing-save').disabled = true;
-        const result = await apiCall('/api/tools/vpn-proxy/routing-control', 'POST', {mode},
+        const result = await apiCall('/api/tools/vpn-proxy/routing-control', 'POST', body,
             {timeoutMs: 430000, silentToast: true});
         if (!result.success) throw new Error(result.error || '策略发布失败');
         showToast('策略已发布，客户端生效待确认', 'success');
