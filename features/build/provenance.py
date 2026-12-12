@@ -6,18 +6,9 @@ import posixpath
 import re
 from typing import Any
 
+from foundation.diagnosis_version import DEVICE_VERSION_KEYS as BUILD_PROP_VERSION_KEYS
 from foundation.diagnosis_version import device_version_from_getprop
 
-
-# build.prop key -> device-version field name (shared with device snapshots).
-BUILD_PROP_VERSION_KEYS: dict[str, str] = {
-    "ro.build.fingerprint": "build_fingerprint",
-    "ro.build.id": "build_id",
-    "ro.build.version.sdk": "api_level",
-    "ro.build.version.release": "android_release",
-    "ro.build.version.security_patch": "security_patch",
-    "ro.vendor.build.fingerprint": "vendor_fingerprint",
-}
 
 # Artifact basenames that carry the build's own version metadata.
 FINGERPRINT_ARTIFACTS = frozenset({"build.prop", "build_fingerprint.txt"})
