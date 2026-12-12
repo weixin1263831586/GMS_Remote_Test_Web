@@ -23,6 +23,7 @@ from features.automation.recovery_executor import RecoveryExecutorMixin
 # 活跃态清单唯一事实源（与 cluster state_machine 同源设计）；内联副本已收口。
 from foundation import cluster_port
 from foundation.cluster_port import ACTIVE_JOB_STATUSES, worker_devices, worker_suites
+from foundation.diagnosis_version import device_version_from_properties
 from foundation.outbound import create_http_session
 from foundation.private_config import atomic_binary_output
 from foundation.runtime_env import env_get
@@ -922,18 +923,19 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 "error": result.get("error") or "post-flash property probe failed",
             }
         payload = result.get("response") or result
-        properties = {
-            str(item.get("name") or ""): str(item.get("value") or "")
+        property_pairs = [
+            (str(item.get("name") or ""), str(item.get("value") or ""))
             for item in payload.get("rows") or []
             if isinstance(item, dict) and item.get("name")
-        }
+        ]
+        properties = dict(property_pairs)
         boot_completed = properties.get("sys.boot_completed", "")
-        fingerprint = properties.get("ro.build.fingerprint", "")
+        fingerprint = device_version_from_properties(property_pairs).get("build_fingerprint", "")
         if boot_completed != "1" or not fingerprint:
             return {
                 "success": False,
                 "retry": True,
-                "error": "device has not completed Android boot after flashing",
+                "error": "device boot or unambiguous build fingerprint not confirmed after flashing",
                 "boot_completed": boot_completed,
             }
         identities = {
