@@ -176,6 +176,9 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(page.locator('.build-panel')).to_be_hidden()
             self.capture_ats_evidence(page, '04-test-only')
             page.locator('#task-wizard-next').click()
+            expect(page.locator('#automation-test-mode')).to_be_visible()
+            expect(page.locator('#automation-device-list')).to_be_hidden()
+            page.locator('#task-wizard-next').click()
             expect(page.locator('#task-review')).to_contain_text('仅执行 GMS 测试')
             expect(dialog.locator('.modal-buttons #automation-create-run')).to_be_visible()
             expect(dialog.locator('.modal-buttons #automation-preflight-run')).to_be_visible()
@@ -290,6 +293,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(page.locator("#artifact-mode-hint")).to_contain_text("直接使用已有固件")
             expect(page.locator("#build-server")).to_be_disabled()
             page.check('#automation-device-list input[value="TESTSERIAL001"]')
+            page.locator("#task-wizard-next").click()
             page.locator("#task-wizard-next").click()
             page.locator("#automation-create-run").click()
             expect(page.locator('dialog[open]')).to_be_visible()
@@ -721,6 +725,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             page.set_viewport_size({"width": 1792, "height": 856})
             self.capture_ats_evidence(page, '09-four-column-devices')
             expect(page.locator("#flash-mode-hint")).to_contain_text("仅测试")
+            page.locator("#task-wizard-next").click()
             self.assertEqual(
                 page.locator("#automation-test-type option").all_text_contents(),
                 ["CTS", "GSI", "GTS", "GTS-ROOT", "GTS-INTERACTIVE", "STS", "VTS", "APTS"],

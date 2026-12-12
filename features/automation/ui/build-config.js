@@ -441,8 +441,6 @@ function handleFlashModeChange({invalidate = true} = {}) {
     if (fields) fields.dataset.flashMode = skip ? 'skip' : 'firmware';
     const buildPanel = document.querySelector('.build-panel');
     if (buildPanel) buildPanel.hidden = skip;
-    qs('step-3').textContent = skip ? '2' : '3';
-    qs('step-4').textContent = skip ? '3' : '4';
     const hint = qs('flash-mode-hint');
     if (hint) {
         hint.textContent = skip
@@ -534,7 +532,7 @@ function updateStepIndicators() {
             && qs('build-workspace')?.value && qs('build-lunch-target')?.value;
         step2.classList.toggle('done', currentFlashMode() === 'skip' || hasArtifact || Boolean(hasBuildParams));
     }
-    if (step3) step3.classList.toggle('done', Boolean(selectedWorkerId() && qs('automation-test-type')?.value));
+    if (step3) step3.classList.toggle('done', Boolean(selectedWorkerId()));
     const step4 = qs('step-4');
     if (step4) step4.classList.toggle('done', Boolean(
         lastPreflightData?.ready && lastPreflightSignature === runFormSignature()

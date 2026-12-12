@@ -61,8 +61,8 @@ function renderTaskReview() {
 }
 
 function setTaskWizardStep(step) {
-    const target = Math.max(1, Math.min(3, Number(step) || 1));
-    if (target === 3) {
+    const target = Math.max(1, Math.min(4, Number(step) || 1));
+    if (target === 4) {
         try {
             if (qs('automation-flash-mode').value === 'firmware' && !qs('automation-artifact').value.trim()) throw new Error('请填写已有固件路径或 URL');
             collectTestPlan();
@@ -77,8 +77,8 @@ function setTaskWizardStep(step) {
         btn.disabled = i + 1 > target + 1;
     });
     qs('task-wizard-back').disabled = target === 1;
-    qs('task-wizard-next').hidden = target === 3;
-    qs('workflow-pane-create').querySelectorAll('[data-task-final]').forEach(button => { button.hidden = target !== 3; });
+    qs('task-wizard-next').hidden = target === 4;
+    qs('workflow-pane-create').querySelectorAll('[data-task-final]').forEach(button => { button.hidden = target !== 4; });
     qs('workflow-pane-create').querySelector('.modal-body').scrollTop = 0;
 }
 

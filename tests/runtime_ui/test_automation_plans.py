@@ -65,6 +65,7 @@ class RuntimeAutomationPlanTests(RuntimeUiHarness):
                 setSelectValue('automation-worker','worker-1');
                 renderSuiteOptions('/opt/cts/tools');
             }""")
+            page.locator('#task-wizard-next').click()
             page.locator('#automation-max-retries').fill('2')
             page.locator('.advanced-test-options > summary').click()
             page.locator('#automation-preparations input[value="wifi_on"]').check()
@@ -81,6 +82,7 @@ class RuntimeAutomationPlanTests(RuntimeUiHarness):
             self.assertLessEqual(page.locator('#workflow-pane-plan-editor .modal-content').bounding_box()['height'], 650)
             self.assertFalse([item for item in calls if item[0] != 'GET'])
             page.get_by_role('button', name='添加测试步骤').click()
+            page.locator('#task-wizard-next').click()
             page.locator('#task-wizard-next').click()
             page.locator('#automation-test-type').select_option('VTS')
             page.locator('#automation-max-retries').fill('0')
