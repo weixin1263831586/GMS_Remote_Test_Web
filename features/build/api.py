@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import paramiko
 from fastapi import APIRouter, Depends, Query, Request
@@ -266,7 +266,7 @@ async def tail_build_log(
     byte_limit: int = Query(BUILD_LOG_PAGE_MAX_BYTES, ge=1, le=BUILD_LOG_PAGE_MAX_BYTES),
     expected_generation: int | None = Query(None, ge=0),
     include_digest: bool = Query(False),
-    expected_sha256: str | None = Query(None, pattern=r"^[a-fA-F0-9]{64}$"),
+    expected_sha256: Annotated[str | None, Query(pattern=r"^[a-fA-F0-9]{64}$")] = None,
     # 认证 ≠ 授权:读取构建日志也算证据访问,build.read 与 owner 分区在打开
     # 任何远端/本地文件之前先判定。
     _user: CurrentUser | None = Depends(

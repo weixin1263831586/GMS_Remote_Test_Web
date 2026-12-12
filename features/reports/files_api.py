@@ -607,8 +607,8 @@ async def download_report(
     JSON text preview and no ``file`` returns the file listing. ``raw`` serves
     the member as exact bytes; ``byte_offset`` pages it as base64 over the
     opened member. Directory listing can be paged with ``directory_offset``;
-its metadata digest does not substitute for each member's content digest.
-The read, directory and ZIP modes are mutually exclusive.
+    its metadata digest does not substitute for each member's content digest.
+    The read, directory and ZIP modes are mutually exclusive.
     """
     principal = require_authenticated_user(request)
     # Report file browsing/download needs reports.read for agent
