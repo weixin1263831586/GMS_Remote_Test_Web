@@ -273,3 +273,38 @@ def test_lease_expiry_compares_utc_strings_for_both_persisted_formats(tmp_path):
     assert row["lease_expires_at"] > row["updated_at"]
     assert AutomationStore.lease_expired("2000-01-01T00:00:00.000000Z")
     assert not AutomationStore.lease_expired(row["lease_expires_at"])
+
+
+def test_superseded_fence_cannot_write_checkpoint_or_renew_lease(tmp_path):
+    store = _store(tmp_path)
+    run = store.claim_run("run_1", issue_fence)
+    assert run is not None
+    token = run["lease_owner"]
+    registry = bound_task_registry()
+    registry.issue_domain_fence(
+        fence_task_id(run["id"], run["created_by"]),
+        owner_id=run["created_by"],
+        actor_id=run["actor_id"],
+        expected_generation=run["execution_generation"] + 1,
+    )
+    updated, applied = store.update_run_if_status(
+        run["id"], run["status"], expected_lease_owner=token,
+        result_json='{"checkpoint":"stale"}',
+    )
+    assert not applied
+    assert updated["result_json"] == run["result_json"]
+    assert not store.renew_claim(run["id"], token)
+    assert store.get_run(run["id"])["lease_expires_at"] == run["lease_expires_at"]
+
+
+def test_current_fence_can_write_checkpoint_and_renew_lease(tmp_path):
+    store = _store(tmp_path)
+    run = store.claim_run("run_1", issue_fence)
+    assert run is not None
+    updated, applied = store.update_run_if_status(
+        run["id"], run["status"], expected_lease_owner=run["lease_owner"],
+        result_json='{"checkpoint":"current"}',
+    )
+    assert applied
+    assert updated["result_json"] == '{"checkpoint":"current"}'
+    assert store.renew_claim(run["id"], run["lease_owner"], lease_seconds=180)
