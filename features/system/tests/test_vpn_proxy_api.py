@@ -488,7 +488,8 @@ def test_routing_status_does_not_claim_remote_application():
     assert not mod._routing_status(cfg, set())["available"]
     state = mod._routing_status(cfg, {"routing-set"})
     assert state["available"]
-    assert state["profile_url"] == "http://proxy.internal:8089/mihomo.json"
+    assert state["signed_policy_url"] == ""
+    assert "profile_url" not in state
     assert state["client_applied"] is None
 
 

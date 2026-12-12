@@ -575,8 +575,8 @@ function vpnProxyRenderRouting(routing) {
     vpnProxyRouting = routing || {};
     const select = document.getElementById('vpn-proxy-routing-mode');
     const save = document.getElementById('vpn-proxy-routing-save');
-    const profile = document.getElementById('vpn-proxy-profile-url');
-    if (!select || !save || !profile) return;
+    const signed = document.getElementById('vpn-proxy-signed-policy-url');
+    if (!select || !save || !signed) return;
     const ready = vpnProxyRouting.available === true;
     const key = JSON.stringify([ready, vpnProxyRouting.mode]);
     if (key !== vpnProxyRoutingKey) {
@@ -598,11 +598,7 @@ function vpnProxyRenderRouting(routing) {
     vpnProxyText("vpn-proxy-routing-domains", Array.isArray(domains) ? "代理域名：" + (domains.join("、") || "无") : "代理域名待确认");
     const history = vpnProxyRouting.history;
     vpnProxyText("vpn-proxy-routing-history", Array.isArray(history) && history.length ? "最近发布版本：" + history.map(item => item.version).join("、") : "发布历史待确认");
-    profile.value = ready ? vpnProxyRouting.profile_url : '';
-    const digest = document.getElementById('vpn-proxy-profile-sha');
-    if (digest) digest.value = ready ? (vpnProxyRouting.revision || '') : '';
-    const signed = document.getElementById('vpn-proxy-signed-policy-url');
-    if (signed) signed.value = ready ? (vpnProxyRouting.signed_policy_url || '') : '';
+    signed.value = ready ? (vpnProxyRouting.signed_policy_url || '') : '';
     const signedVersion = typeof vpnProxyRouting.policy_version === 'string' && /^[1-9][0-9]{0,18}$/.test(vpnProxyRouting.policy_version) ? vpnProxyRouting.policy_version : null;
     const receipt = vpnProxyRouting.receipt_summary;
     const observed = receipt ? ' · 当前版本监听回执 ' + receipt.observed_current + '/' + receipt.registered : ' · 客户端回执未知';
@@ -643,24 +639,13 @@ async function saveVpnProxyRouting() {
     }
 }
 
-async function copyVpnProxyProfile() {
-    const value = vpnProxyRouting.profile_url;
+async function copyVpnProxySignedPolicy() {
+    const value = vpnProxyRouting.signed_policy_url;
     if (vpnProxyRouting.available !== true || !value) {
-        showToast('分流配置不可用', 'warning'); return;
+        showToast('签名策略未确认', 'warning'); return;
     }
     try {
         await navigator.clipboard.writeText(value);
-        showToast('已复制分流配置地址', 'success');
-    } catch (_) { showToast('复制失败，请选中文本手动复制', 'error'); }
-}
-
-async function copyVpnProxyProfileHash() {
-    const value = vpnProxyRouting.revision;
-    if (vpnProxyRouting.available !== true || !value) {
-        showToast('分流配置摘要未确认', 'warning'); return;
-    }
-    try {
-        await navigator.clipboard.writeText(value);
-        showToast('已复制配置摘要', 'success');
+        showToast('已复制签名策略地址', 'success');
     } catch (_) { showToast('复制失败，请选中文本手动复制', 'error'); }
 }

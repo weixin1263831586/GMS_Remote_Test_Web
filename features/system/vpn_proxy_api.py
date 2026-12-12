@@ -444,7 +444,6 @@ def _routing_status(config: dict, actions) -> dict:
             "domain_edit_available": bool(ready and revision and {"routing-domain-add", "routing-domain-remove"}.issubset(actions)),
             "signed_policy_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/policy.json" if policy_version else "",
             "mode": mode, "policy": policy if configured else None,
-            "profile_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/mihomo.json" if ready else "",
             "local_proxy_url": "http://127.0.0.1:17890" if ready else "",
             "client_applied": None}
 
