@@ -61,7 +61,8 @@ class RuntimeModalsTests(RuntimeUiHarness):
                                       "policy": {"reserve_percent": 20, "client_down_mbps": 30,
                                                  "client_up_mbps": 10, "max_connections": 128,
                                                  "clients": {}}},
-                "clients": {"time": 300, "bandwidth_history": [
+                "clients": {"time": 300, "proxy_resources": {"cpu_percent": 23.5, "memory_bytes": 1048576},
+                            "proxy_health": {"state": "ready", "latency_ms": 123}, "bandwidth_history": [
                     {"time": 290, "rx_bps": 1000000, "tx_bps": 200000},
                     {"time": 295, "rx_bps": None, "tx_bps": None},
                     {"time": 300, "rx_bps": 2000000, "tx_bps": 400000}]},
@@ -78,6 +79,10 @@ class RuntimeModalsTests(RuntimeUiHarness):
             page.evaluate("openVpnProxyPanel()")
             expect(page.locator("#vpn-proxy-policy-state")).to_contain_text("已配置")
             expect(page.locator("#vpn-proxy-clients")).to_contain_text("12.00")
+            expect(page.locator("#vpn-proxy-clients")).to_contain_text("100.0%")
+            expect(page.locator("#vpn-proxy-cpu")).to_have_text("23.5%")
+            expect(page.locator("#vpn-proxy-probe")).to_have_text("123 ms")
+            expect(page.locator("#vpn-proxy-budget")).to_have_text("80.0 / 16.0 Mbps")
             self.assertEqual(page.locator("#vpn-proxy-trend-down").get_attribute("d").count("M"), 2)
             page.locator("#vpn-proxy-policy-details summary").click()
             field = page.locator("#vpn-proxy-policy-reserve")

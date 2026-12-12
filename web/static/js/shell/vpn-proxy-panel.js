@@ -47,17 +47,20 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
     const retained = new Set();
     const labels = {allowed:'允许访问', disabled:'已禁用', unauthorized:'未授权', network:'已授权网段', unknown:'状态未知'};
     const display = value => value == null ? '—' : String(value);
+    const sampledRate = item => typeof item.down_bps === 'number' && Number.isFinite(item.down_bps) && item.down_bps >= 0 &&
+        typeof item.up_bps === 'number' && Number.isFinite(item.up_bps) && item.up_bps >= 0 ? item.down_bps + item.up_bps : null;
+    const sampledTotal = (rows || []).reduce((sum, item) => sum + (sampledRate(item) ?? 0), 0);
     for (const item of rows || []) {
         const key = item.client;
         let row = existing.get(key);
         if (!row) {
             row = document.createElement('tr');
             row.dataset.client = key;
-            for (let i = 0; i < 11; i++) row.insertCell();
+            for (let i = 0; i < 12; i++) row.insertCell();
         }
         retained.add(row);
         const fields = [key, display(item.connections), (item.networks || []).join('、') || '—',
-            labels[item.access] || labels.unknown, vpnProxyMbps(item.down_bps), vpnProxyMbps(item.up_bps), display(item.requests),
+            labels[item.access] || labels.unknown, vpnProxyMbps(item.down_bps), vpnProxyMbps(item.up_bps), sampledTotal > 0 && sampledRate(item) !== null ? (100 * sampledRate(item) / sampledTotal).toFixed(1) + '%' : '—', display(item.requests),
             item.bytes == null ? '—' : vpnProxyFormatBytes(item.bytes), display(item.errors),
             item.last_seen ? formatLocalTimestamp(new Date(item.last_seen * 1000), {precision:'time', fallback:'—'}) : '—'];
         fields.forEach((value, index) => {
@@ -70,11 +73,11 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
         if (item.can_toggle) actions.push([item.access === 'disabled' ? 'enable' : 'disable', item.access === 'disabled' ? '启用' : '禁用', key, access.available === true]);
         if (item.rule) actions.push(['allow-remove', '移除', item.rule, access.allowlist_available === true && ruleCount > 1]);
         if (item.access === 'unauthorized' && item.kind === 'ip' && !item.rule) actions.push(['allow-add', '授权', key, access.allowlist_available === true]);
-        let group = row.cells[10].firstElementChild;
+        let group = row.cells[11].firstElementChild;
         if (!group) {
             group = document.createElement('div');
             group.className = 'ui-table-actions';
-            row.cells[10].append(group);
+            row.cells[11].append(group);
         }
         const old = new Map([...group.children].map(button => [button.dataset.action, button]));
         const keep = new Set();
@@ -105,7 +108,7 @@ function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
     }
     if (!retained.size) {
         const cell = tbody.insertRow().insertCell();
-        cell.colSpan = 11;
+        cell.colSpan = 12;
         cell.textContent = emptyMessage;
     }
 }
@@ -232,6 +235,13 @@ function saveVpnProxyClientLimit() {
 
 function vpnProxyRenderBandwidth(snapshot) {
     vpnProxyRenderTrend(snapshot);
+    const resources = snapshot?.proxy_resources;
+    const health = snapshot?.proxy_health;
+    const validMetric = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    vpnProxyText('vpn-proxy-cpu', validMetric(resources?.cpu_percent) ? resources.cpu_percent.toFixed(1) + '%' : '—');
+    vpnProxyText('vpn-proxy-memory', validMetric(resources?.memory_bytes) ? vpnProxyFormatBytes(resources.memory_bytes) : '—');
+    vpnProxyText('vpn-proxy-probe', health?.state === 'failed' ? '探测失败' :
+        health?.state === 'ready' && validMetric(health.latency_ms) ? health.latency_ms + ' ms' : '—');
     const bandwidth = snapshot?.bandwidth;
     const valid = bandwidth?.state === 'ready';
     const rate = value => valid && typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -247,6 +257,12 @@ function vpnProxyRenderBandwidth(snapshot) {
     const total = snapshot?.sources?.connections === true && Array.isArray(snapshot.connected)
         ? snapshot.connected.reduce((sum, item) => sum + (Number(item.connections) || 0), 0) : null;
     vpnProxyText('vpn-proxy-connections', total == null ? '—' : String(total));
+    const policy = vpnProxyBandwidth.policy;
+    const reserve = policy?.reserve_percent;
+    const down = vpnProxyBandwidth.download_capacity_mbps;
+    const up = vpnProxyBandwidth.upload_capacity_mbps;
+    const configured = policy && Object.keys(policy).length && validMetric(reserve) && reserve <= 100 && validMetric(down) && validMetric(up);
+    vpnProxyText('vpn-proxy-budget', configured ? (down * (100-reserve)/100).toFixed(1) + ' / ' + (up * (100-reserve)/100).toFixed(1) + ' Mbps' : '未配置');
     const capacity = bandwidth?.download_capacity_mbps && bandwidth?.upload_capacity_mbps
         ? ' · 容量 下行 ' + bandwidth.download_capacity_mbps + ' / 上行 ' + bandwidth.upload_capacity_mbps + ' Mbps'
         : ' · 容量未配置';
