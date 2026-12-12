@@ -344,26 +344,15 @@
                     </div>
                 </div>
                 <div class="panel-body compact-stack">
-                    <section class="ui-panel-frame ats-wizard-group" aria-label="测试范围">
-                    <div class="ui-panel-heading"><strong>测试范围</strong></div>
-                    <div class="compact-stack ats-wizard-group-body">
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>测试执行方式
-                            <select id="automation-test-mode" data-change="invalidateRunPreflight">
+                            <select id="automation-test-mode" data-change="onAutomationTestModeChange">
                                 <option value="">沿用模板 / 正常测试</option>
                                 <option value="normal">正常测试</option>
                                 <option value="retry">指定历史报告 Retry</option>
                                 <option value="skip">不执行测试（仅固件准备）</option>
                             </select>
                         </label>
-                        <label>Retry 原始结果目录
-                            <span class="inline-field">
-                                <input id="automation-retry-dir" maxlength="256" data-input="invalidateRunPreflight" placeholder="选择原始报告目录">
-                                <button type="button" data-click="browseRetryReports" data-busy-size="long"><span aria-hidden="true">📁</span> 选择报告</button>
-                            </span>
-                        </label>
-                    </div>
-                    <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>测试类型
                             <select id="automation-test-type" data-change="onTestTypeChange">
                                 <option value="CTS">CTS</option>
@@ -376,25 +365,29 @@
                                 <option value="APTS">APTS</option>
                             </select>
                         </label>
-                        <label>测试套件
+                    </div>
+                    <label>测试套件
                             <select id="automation-test-suite" data-change="onTestSuiteChange">
                                 <option value="">自动匹配最新套件</option>
                             </select>
-                        </label>
-                    </div>
+                    </label>
                     <label>测试模块
                         <input id="automation-test-module" data-input="invalidateRunPreflight">
                     </label>
-                    </div></section>
-                    <section class="ui-panel-frame ats-wizard-group" aria-label="失败用例 Retry">
+                    <div class="compact-stack" id="automation-retry-fields" hidden>
+                        <label for="automation-retry-dir">Retry 原始结果目录</label>
+                        <div class="inline-field">
+                            <input id="automation-retry-dir" maxlength="256" data-input="invalidateRunPreflight" placeholder="选择原始报告目录">
+                            <button type="button" data-click="browseRetryReports" data-busy-size="long"><span aria-hidden="true">📁</span> 选择报告</button>
+                        </div>
+                        <select id="automation-retry-report-options" aria-label="选择原始报告文件夹" data-change="selectRetryReport" hidden></select>
+                    </div>
                     <div class="ui-panel-heading"><strong>失败用例 Retry</strong></div>
-                    <div class="compact-stack ats-wizard-group-body">
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>失败用例自动重试上限<input id="automation-max-retries" type="number" min="0" max="5" value="0" data-input="invalidateRunPreflight"></label>
                         <label>重试间隔（秒）<input id="automation-retry-delay" type="number" min="10" max="3600" value="60" data-input="invalidateRunPreflight"></label>
                     </div>
                     <p class="field-hint ats-help">0 表示关闭。仅重试已归档的失败用例，沿用主机及套件；不重复构建或烧写。执行异常、未知结果及取消不重试。</p>
-                    </div></section>
                     <details class="advanced-test-options">
                         <summary>高级测试参数（可选）</summary>
                         <div class="plan-options" id="automation-preparations">
