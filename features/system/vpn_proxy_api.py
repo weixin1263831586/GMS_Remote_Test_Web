@@ -170,7 +170,7 @@ def _install_scripts(config: dict) -> dict:
 
 
 _PROXY_ACTIONS = frozenset(("start", "stop", "enable", "disable", "allow-add", "allow-remove",
-                            "bandwidth-set", "client-limit", "routing-set"))
+                            "bandwidth-set", "client-limit", "routing-set", "routing-get"))
 
 
 def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
@@ -361,7 +361,20 @@ def _routing_status(config: dict, actions) -> dict:
     configured = isinstance(policy, dict)
     mode = policy.get("mode", "smart") if configured else None
     ready = configured and "routing-set" in actions and bool(host) and config.get("installer_enabled") is True
+    revision = None
+    if ready and "routing-get" in actions:
+        try:
+            published = _run_proxy_socket("routing-get")
+            if (isinstance(published, dict) and published.get("action") == "routing-get"
+                    and isinstance(published.get("policy"), dict)
+                    and published["policy"].get("mode") == mode
+                    and isinstance(published.get("revision"), str)
+                    and re.fullmatch(r"[0-9a-f]{64}", published["revision"])):
+                revision = published["revision"]
+        except ApiError:
+            pass  # Publication state is unknown; never display a fabricated digest.
     return {"available": bool(ready), "configured": configured,
+            "revision": revision,
             "mode": mode, "policy": policy if configured else None,
             "profile_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/mihomo.json" if ready else "",
             "local_proxy_url": "http://127.0.0.1:17890" if ready else "",
@@ -569,7 +582,7 @@ def proxy_routing_control(
         raise ApiError.conflict("已有代理控制操作进行中")
     try:
         config = _deployed_config()
-        if not _routing_status(config, _control_capabilities())["available"]:
+        if not _routing_status(config, _control_capabilities() - {"routing-get"})["available"]:
             raise ApiError.dependency_unavailable("分流策略能力未部署，请升级 vpn-proxy")
         reported = _run_proxy_socket("routing-set", body.mode)
         if (not isinstance(reported, dict) or reported.get("action") != "routing-set"

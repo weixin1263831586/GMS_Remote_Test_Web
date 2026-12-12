@@ -472,6 +472,8 @@ function vpnProxyRenderRouting(routing) {
     select.disabled = !ready || vpnProxyBusy;
     save.disabled = !ready || vpnProxyBusy;
     profile.value = ready ? vpnProxyRouting.profile_url : '';
+    const digest = document.getElementById('vpn-proxy-profile-sha');
+    if (digest) digest.value = ready ? (vpnProxyRouting.revision || '') : '';
     vpnProxyText('vpn-proxy-routing-state', ready
         ? '服务端已发布 · 客户端生效未知 · Geo 数据' + (routing.policy?.geodata ? '启用' : '未启用')
         : '分流能力未部署或安装服务未启用');
@@ -509,5 +511,16 @@ async function copyVpnProxyProfile() {
     try {
         await navigator.clipboard.writeText(value);
         showToast('已复制分流配置地址', 'success');
+    } catch (_) { showToast('复制失败，请选中文本手动复制', 'error'); }
+}
+
+async function copyVpnProxyProfileHash() {
+    const value = vpnProxyRouting.revision;
+    if (vpnProxyRouting.available !== true || !value) {
+        showToast('分流配置摘要未确认', 'warning'); return;
+    }
+    try {
+        await navigator.clipboard.writeText(value);
+        showToast('已复制配置摘要', 'success');
     } catch (_) { showToast('复制失败，请选中文本手动复制', 'error'); }
 }

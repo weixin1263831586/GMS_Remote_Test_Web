@@ -471,3 +471,16 @@ def test_routing_control_uses_fixed_socket_and_verifies_publication():
 def test_routing_mutation_uses_common_security_audit():
     from features.system.security_audit_utils import should_audit_request
     assert should_audit_request('/api/tools/vpn-proxy/routing-control', 'web', 'POST')
+
+
+def test_routing_revision_comes_from_privileged_publisher():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    reported = {"action": "routing-get", "client": None,
+                "policy": {"mode": "smart"}, "revision": "a" * 64}
+    with patch.object(mod, "_run_proxy_socket", return_value=reported) as run:
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["revision"] == "a" * 64
+        run.assert_called_once_with("routing-get")
+        reported["policy"]["mode"] = "global"
+        assert mod._routing_status(cfg, {"routing-get", "routing-set"})["revision"] is None

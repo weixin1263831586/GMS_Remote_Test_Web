@@ -35,3 +35,5 @@ vpn-proxy config.json 是配置源；通过已有控制套接字 routing-set 发
 下载配置、校验后使用本地 HTTP 代理 127.0.0.1:17890。DIRECT 流量不经过 Controller，
 监控数据仅代表服务端可见流量。HTTP 配置下载不具备完整性保护，应限制在可信链路；
 不可信链路使用 SSH。当前不包含自动安装内核、在线热更新确认、客户端遥测或全量实机验收。
+
+新版面板通过 routing-get 读取 vpn-proxy 实际生成的配置 SHA-256；从可信 HTTPS 管理界面复制该摘要给 client/mihomo-client.py。不要使用同一明文 HTTP 响应中的摘要作为信任源。摘要缺失或模式不一致时显示未知。
