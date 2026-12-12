@@ -375,6 +375,7 @@ class AutomationOrchestrator:
                 result_json=self._merged_result_json(run, {"flash_receipt": {
                     "command_id": flash_updates["flash_command_id"],
                     "stage_id": flash_updates["flash_stage_id"],
+                    "firmware_sha256": result.get("firmware_sha256", ""),
                     "skipped": result.get("skipped", False),
                 }}),
                 **flash_updates,
