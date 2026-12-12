@@ -89,10 +89,16 @@ class SourceByteCache:
 
     def admits(self, size: int) -> bool:
         """Whether a blob of ``size`` bytes may be cached (admission cap)."""
-        return 0 < size <= self.max_entry_bytes
+        return 0 < size <= min(self.max_entry_bytes, self.max_total_bytes)
 
     def get(self, key: CacheKey) -> CachedBlob | None:
-        return self._entries.get(key)
+        with self._lock:
+            blob = self._entries.get(key)
+            if blob is None:
+                self._sizes.pop(key, None)
+            elif key in self._sizes:
+                self._sizes.move_to_end(key)
+            return blob
 
     def store(self, key: CacheKey, blob: CachedBlob) -> None:
         size = len(blob.data)
@@ -105,18 +111,22 @@ class SourceByteCache:
             self._evict()
 
     def _evict(self) -> None:
-        # Expired entries are already dropped by TTLCache on write; forget
-        # their reservations too so the gross counter stays honest.
-        for stale in [key for key in self._sizes if key not in self._entries]:
-            del self._sizes[stale]
+        # Iteration does not change the underlying cache's access order.
+        self._prune_sizes()
         total = sum(self._sizes.values())
-        while total > self.max_total_bytes and len(self._sizes) > 1:
+        while total > self.max_total_bytes and self._sizes:
             oldest, size = self._sizes.popitem(last=False)
             self._entries.invalidate(oldest)
             total -= size
 
+    def _prune_sizes(self) -> None:
+        live = set(self._entries)
+        for stale in [key for key in self._sizes if key not in live]:
+            del self._sizes[stale]
+
     def total_bytes(self) -> int:
         with self._lock:
+            self._prune_sizes()
             return sum(self._sizes.values())
 
     def clear(self) -> None:

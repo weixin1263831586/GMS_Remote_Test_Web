@@ -313,6 +313,23 @@ class LocalGitProviderTests(unittest.TestCase):
                     CachedBlob(b"y" * 33, "sha"))
         self.assertIsNone(cache.get(byte_cache_key(("ns",), ("owner", "actor"), "c" * 40, "big")))
 
+    def test_byte_cache_respects_total_budget_and_access_order(self):
+        from features.sdk.source_byte_cache import CachedBlob, SourceByteCache
+
+        cache = SourceByteCache(max_entry_bytes=64, max_total_bytes=32, max_entries=8)
+        blob = CachedBlob(b"x" * 16, "sha")
+        cache.store(("oversized",), CachedBlob(b"x" * 33, "sha"))
+        self.assertIsNone(cache.get(("oversized",)))
+        self.assertEqual(cache.total_bytes(), 0)
+        cache.store(("a",), blob)
+        cache.store(("b",), blob)
+        self.assertIsNotNone(cache.get(("a",)))
+        cache.store(("c",), blob)
+        self.assertIsNone(cache.get(("b",)))
+        self.assertIsNotNone(cache.get(("a",)))
+        self.assertIsNotNone(cache.get(("c",)))
+        self.assertEqual(cache.total_bytes(), 32)
+
     def test_byte_cache_key_requires_a_principal(self):
         from features.sdk.source_byte_cache import byte_cache_key
 
