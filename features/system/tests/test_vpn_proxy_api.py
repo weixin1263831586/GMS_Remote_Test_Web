@@ -484,3 +484,20 @@ def test_routing_revision_comes_from_privileged_publisher():
         run.assert_called_once_with("routing-get")
         reported["policy"]["mode"] = "global"
         assert mod._routing_status(cfg, {"routing-get", "routing-set"})["revision"] is None
+
+
+def test_bandwidth_protection_requires_fresh_matching_guard_attestation():
+    import time
+    policy = {"reserve_percent": 20}
+    config = {"bandwidth_policy": policy, "vpn_download_mbps": 100,
+              "vpn_upload_mbps": 20, "vpn_interface": "ppp0"}
+    stats = {"bandwidth_policy": policy,
+             "bandwidth": {"download_capacity_mbps": 100, "upload_capacity_mbps": 20, "interface": "ppp0"},
+             "bandwidth_protection": {"state": "enforced", "revision": "a" * 64, "time": time.time()}}
+    assert mod._bandwidth_protection(config, stats, True) == "enforced"
+    assert mod._bandwidth_protection(config, stats, False) == "unverified"
+    assert mod._bandwidth_protection(config, None, True) == "unverified"
+    assert mod._bandwidth_protection({**config, "vpn_download_mbps": 90}, stats, True) == "unverified"
+    assert mod._bandwidth_protection({}, stats, True) == "unconfigured"
+    stats["bandwidth_protection"]["time"] -= 30
+    assert mod._bandwidth_protection(config, stats, True) == "unverified"

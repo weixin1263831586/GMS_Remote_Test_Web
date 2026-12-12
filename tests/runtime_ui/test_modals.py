@@ -57,7 +57,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
                 "control_available": {"start": True, "stop": True},
                 "bandwidth_control": {"available": True, "client_available": True,
                                       "download_capacity_mbps": 100, "upload_capacity_mbps": 20,
-                                      "firewall_active": True,
+                                      "firewall_active": True, "protection_state": "enforced",
                                       "policy": {"reserve_percent": 20, "client_down_mbps": 30,
                                                  "client_up_mbps": 10, "max_connections": 128,
                                                  "clients": {}}},
@@ -77,7 +77,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
                 route.fulfill(json={"success": True})
             page.route("**/api/tools/vpn-proxy/bandwidth-control", control)
             page.evaluate("openVpnProxyPanel()")
-            expect(page.locator("#vpn-proxy-policy-state")).to_contain_text("已配置")
+            expect(page.locator("#vpn-proxy-policy-state")).to_contain_text("内核策略已验证")
             expect(page.locator("#vpn-proxy-clients")).to_contain_text("12.00")
             expect(page.locator("#vpn-proxy-clients")).to_contain_text("100.0%")
             expect(page.locator("#vpn-proxy-cpu")).to_have_text("23.5%")
@@ -103,8 +103,10 @@ class RuntimeModalsTests(RuntimeUiHarness):
                                          "download_mbps": 5, "upload_mbps": 2})
             snapshot["bandwidth_control"]["available"] = False
             snapshot["bandwidth_control"]["client_available"] = False
+            snapshot["bandwidth_control"]["protection_state"] = "unverified"
             page.evaluate("refreshVpnProxyPanel()")
             expect(page.locator("#vpn-proxy-policy-save")).to_be_disabled()
+            expect(page.locator("#vpn-proxy-policy-state")).to_contain_text("内核策略未确认")
             expect(page.locator("#vpn-proxy-clients").get_by_role("button", name="限速")).to_be_disabled()
         finally:
             page.close()

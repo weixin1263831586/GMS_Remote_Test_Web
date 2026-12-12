@@ -143,10 +143,10 @@ function vpnProxyRenderPolicy(data) {
     const p = vpnProxyBandwidth.policy || {};
     const configured = Object.keys(p).length > 0;
     vpnProxyText('vpn-proxy-policy-state', !data ? '状态不可用' : !configured ? '未启用保护'
-        : vpnProxyBandwidth.firewall_active ? '已配置 · 防火墙运行中' : '已配置 · 防火墙未确认运行');
+        : vpnProxyBandwidth.protection_state === 'enforced' ? '已配置 · 内核策略已验证' : '已配置 · 内核策略未确认');
     const key = JSON.stringify([vpnProxyBandwidth.download_capacity_mbps, vpnProxyBandwidth.upload_capacity_mbps, p]);
     // Never overwrite a user's in-progress edits on a polling tick.
-    if (key !== vpnProxyPolicyKey && !document.getElementById('vpn-proxy-policy-details').open) {
+    if (key !== vpnProxyPolicyKey && (vpnProxyPolicyKey === null || !document.getElementById('vpn-proxy-policy-details').open)) {
         const fields = {down: vpnProxyBandwidth.download_capacity_mbps, up: vpnProxyBandwidth.upload_capacity_mbps,
             reserve: p.reserve_percent ?? 20, 'client-down': p.client_down_mbps ?? 30,
             'client-up': p.client_up_mbps ?? 10, connections: p.max_connections ?? 128};

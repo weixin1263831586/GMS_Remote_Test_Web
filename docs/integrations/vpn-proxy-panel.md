@@ -37,3 +37,5 @@ vpn-proxy config.json 是配置源；通过已有控制套接字 routing-set 发
 不可信链路使用 SSH。当前不包含自动安装内核、在线热更新确认、客户端遥测或全量实机验收。
 
 新版面板通过 routing-get 读取 vpn-proxy 实际生成的配置 SHA-256；从可信 HTTPS 管理界面复制该摘要给 client/mihomo-client.py。不要使用同一明文 HTTP 响应中的摘要作为信任源。摘要缺失或模式不一致时显示未知。
+
+带宽保护状态复用上游 watchdog 的策略摘要及时间戳证明；GMS 仅判断快照、新旧配置一致性和服务状态，不读取 nftables，也不独立生成生效证明。缺少证明、策略变动或统计过期时显示“内核策略未确认”，不把 systemd active 当成保护生效。

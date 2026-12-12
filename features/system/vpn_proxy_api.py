@@ -140,6 +140,30 @@ def _stats(port: int) -> tuple[dict | None, str | None]:
         return None, f"统计服务不可用：{type(error).__name__}"
 
 
+def _bandwidth_protection(config: dict, stats: dict | None, firewall_active: bool) -> str:
+    """Never promote configured policy or a stale snapshot to enforced state."""
+    policy = config.get("bandwidth_policy")
+    if not policy:
+        return "unconfigured"
+    if not isinstance(policy, dict) or not stats or not firewall_active:
+        return "unverified"
+    proof = stats.get("bandwidth_protection")
+    bandwidth = stats.get("bandwidth")
+    if (not isinstance(proof, dict) or proof.get("state") != "enforced"
+            or not isinstance(proof.get("revision"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", proof["revision"])
+            or stats.get("bandwidth_policy") != policy
+            or not isinstance(bandwidth, dict)
+            or bandwidth.get("download_capacity_mbps") != config.get("vpn_download_mbps")
+            or bandwidth.get("upload_capacity_mbps") != config.get("vpn_upload_mbps")
+            or bandwidth.get("interface") != config.get("vpn_interface")):
+        return "unverified"
+    stamp = proof.get("time")
+    if type(stamp) not in (int, float) or not -2 <= time.time() - stamp <= 12:
+        return "unverified"
+    return "enforced"
+
+
 def _host(config: dict) -> str:
     hostname = str(config.get("advertise_host") or config.get("listen_host") or "")
     # Only ASCII hostnames/IPs may appear in generated shell snippets.
@@ -427,6 +451,7 @@ def proxy_status(
             "upload_capacity_mbps": config.get("vpn_upload_mbps"),
             "policy": config.get("bandwidth_policy", {}),
             "firewall_active": services["firewall"] == "active",
+            "protection_state": _bandwidth_protection(config, stats, services["firewall"] == "active"),
         },
         "client_access": {
             "available": bool({"enable", "disable"}.issubset(actions) and not disabled_error),
