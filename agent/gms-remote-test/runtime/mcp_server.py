@@ -99,7 +99,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.107"
+SERVER_VERSION = "0.22.108"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -202,9 +202,9 @@ _CATALOG_CACHE: dict[str, Any] = {"loaded_at": 0.0, "commands": None, "registry_
 # The MCP server is a protocol adapter, not a second business layer. When the
 # CLI command maps 1:1 to a Controller REST endpoint (read-only listing and
 # status commands), the SDK call skips the subprocess + jq pipeline entirely
-# and returns the same JSON envelope. Anything not in the table — or any SDK
-# failure — falls back to the historical CLI path, so behavior never changes
-# for commands the SDK does not cover yet.
+# and returns the same JSON envelope. Only unsupported argument shapes or
+# unavailable SDK setup can select the CLI before a request is issued. A
+# failed Controller request is terminal for this invocation, not a retry.
 # ---------------------------------------------------------------------------
 _SDK_CLI_ROUTES: dict[str, tuple[str, str]] = {
     # CLI command -> (HTTP method, Controller /api endpoint)
@@ -228,63 +228,77 @@ def _sdk_fast_call(command: str, args: list[str]) -> tuple[str, bool] | None:
     if route is None:
         return None
     method, endpoint = route
+    if method != "GET":
+        return None
+    normalized = normalize_command(command)
+    # Only translate argument shapes with an explicit CLI mapping. Unknown
+    # flags, surplus positionals and CLI-specific filters stay with the CLI's
+    # authoritative parser; do not forward arbitrary query parameters.
+    values = list(args)
     params: dict[str, Any] = {}
-    positional: list[str] = []
-    index = 0
-    # Boolean flags injected by the dispatcher never consume a positional.
-    _PASSTHROUGH_FLAGS = {"--json", "--non-interactive"}
-    while index < len(args):
-        token = str(args[index])
-        if token in _PASSTHROUGH_FLAGS:
-            pass
-        elif token.startswith("--"):
-            if "=" in token:
-                key, _, value = token[2:].partition("=")
+    if normalized == "gms-rt-cluster-devices":
+        if values:
+            if len(values) == 2 and values[0] == "--worker" and values[1] and not values[1].startswith("-"):
+                params["worker_id"] = values[1]
+            elif len(values) == 1 and values[0].startswith("--worker=") and values[0][9:]:
+                params["worker_id"] = values[0][9:]
             else:
-                key = token[2:]
-                index += 1
-                value = str(args[index]) if index < len(args) else ""
-            params[key.replace("-", "_")] = value
+                return None
+    elif normalized in ("gms-rt-jobs-list", "gms-rt-jobs-status", "gms-rt-jobs-events"):
+        if "{job_id}" in endpoint:
+            if not values or not values[0] or values[0].startswith("-"):
+                return None
+            endpoint = endpoint.format(job_id=urllib.parse.quote(values.pop(0), safe=""))
+        if normalized == "gms-rt-jobs-list":
+            if len(values) > 1:
+                return None
+            fields = ("limit",)
+        elif normalized == "gms-rt-jobs-events":
+            if len(values) > 2:
+                return None
+            fields = ("after", "limit")
         else:
-            positional.append(token)
-        index += 1
-
-    # The shell command exposes --worker and performs --query filtering
-    # client-side.  The HTTP inventory route accepts worker_id only; retain
-    # the shell implementation whenever query semantics are requested.
-    if normalize_command(command) == "gms-rt-cluster-devices":
-        if "query" in params:
-            return None
-        if "worker" in params:
-            params["worker_id"] = params.pop("worker")
+            if values:
+                return None
+            fields = ()
+        for field, value in zip(fields, values):
+            if not re.fullmatch(r"[0-9]{1,18}", value):
+                return None
+            number = int(value)
+            maximum = 500 if normalized == "gms-rt-jobs-list" else 2000
+            if field == "limit" and not 1 <= number <= maximum:
+                return None
+            params[field] = value
+    elif values:
+        return None
 
     try:
+        from gms_agent.client import GmsApiError
         if _sdk_client is None:
             from gms_agent import GmsClient
 
             _sdk_client = GmsClient()
-        # Profile TOML moved the token file: follow it, then
-        # request() re-reads the file contents itself.
         fresh_token = _fresh_token_file_env().get("GMS_AUTH_TOKEN_FILE")
         if fresh_token and fresh_token != _sdk_client.token_path:
             _sdk_client.refresh_token(fresh_token)
-        if "{job_id}" in endpoint:
-            if not positional:
-                return None
-            endpoint = endpoint.format(job_id=urllib.parse.quote(positional[0], safe=""))
-            positional = positional[1:]
-        # jobs-list / jobs-events carry the numeric filters as positionals.
-        if normalize_command(command) == "gms-rt-jobs-list" and positional:
-            params.setdefault("limit", positional.pop(0))
-        if normalize_command(command) == "gms-rt-jobs-events" and positional:
-            params.setdefault("after", positional.pop(0))
-            if positional:
-                params.setdefault("limit", positional.pop(0))
-        envelope = _sdk_client.request(method, endpoint, params=params or None)
     except Exception:
-        # SDK unavailable/misconfigured/endpoint mismatch: silently fall back
-        # to the CLI path, which remains the authoritative implementation.
+        # No Controller request has been made yet.
         return None
+    try:
+        envelope = _sdk_client.request(method, endpoint, params=params or None)
+    except GmsApiError as error:
+        return json.dumps({
+            "ok": False, "exit_code": error.exit_code,
+            "diagnostics": str(error), "command": normalized,
+        }, ensure_ascii=False), True
+    except Exception:
+        # The request may already have reached the Controller. Preserve an
+        # explicit failure without retrying through another transport.
+        return json.dumps({
+            "ok": False, "exit_code": 7,
+            "diagnostics": "SDK request failed; no automatic CLI retry",
+            "command": normalized,
+        }, ensure_ascii=False), True
     envelope["command"] = normalize_command(command)
     return json.dumps(envelope, ensure_ascii=False), False
 
@@ -588,10 +602,15 @@ def run_cli(
         )
     args_list = args if isinstance(args, list) else ([args] if args else [])
     normalized = normalize_command(command)
-    sdk_result = _sdk_fast_call(normalized, args_list)
+    # Explicit timeout, stdin or environment options belong to the CLI path;
+    # the SDK must not silently ignore execution constraints.
+    sdk_result = (
+        _sdk_fast_call(normalized, args_list)
+        if timeout is None and stdin_text is None and not env_extra else None
+    )
     if sdk_result is not None:
-        output = sdk_result[0]
-        return _render_cli_result(normalized, output) or output, is_error_text(output)
+        output, sdk_error = sdk_result
+        return _render_cli_result(normalized, output) or output, sdk_error or is_error_text(output)
     try:
         argv = build_argv(command, args)
     except ValueError as error:
