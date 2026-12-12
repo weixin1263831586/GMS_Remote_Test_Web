@@ -655,6 +655,14 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             run.get("worker_id") or plan.get("worker_id")
             or cluster.config.local_worker_id
         )
+        checkpoint = _run_result(run)
+        build_receipt = checkpoint.get("build_receipt") or {}
+        share_id = str(flash_plan.get("firmware_share_id") or "").strip()
+        expected_sha256 = str(
+            (checkpoint.get("firmware_sha256") if share_id else build_receipt.get("artifact_sha256")) or ""
+        ).strip().lower()
+        if expected_sha256 and not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
+            return {"success": False, "error": "Invalid recorded firmware artifact SHA256"}
         command_id = str(run.get("flash_command_id") or "")
         recovered_stage_id = str(run.get("flash_stage_id") or "")
         if not command_id:
@@ -681,6 +689,10 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 return {"success": True, "running": True, "command_id": command_id,
                         "stage_id": recovered_stage_id, "command_status": status}
             flash_result = command.get("result") or {}
+            actual_sha256 = str((command.get("payload") or {}).get("sha256") or "")
+            if expected_sha256 and actual_sha256 != expected_sha256:
+                return {"success": False, "command_id": command_id, "stage_id": recovered_stage_id,
+                        "reconcile_required": True, "error": "Flash receipt does not match the expected artifact SHA256"}
             uncertain = (
                 status not in {"completed", "failed", "cancelled"}
                 or flash_result.get("remote_confirmation") == "unconfirmed"
@@ -692,7 +704,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                         "stage_id": recovered_stage_id, "reconcile_required": bool(uncertain),
                         "error": command.get("error") or flash_result.get("error") or f"cluster flash {status or 'unknown'}"}
             return {"success": True, "running": False, "command_id": command_id,
-                    "stage_id": recovered_stage_id, "flash_result": flash_result}
+                    "stage_id": recovered_stage_id, "flash_result": flash_result,
+                    "firmware_sha256": actual_sha256}
 
         recovery_error = self.recovery_preflash_error(cluster, worker_id, run)
         if recovery_error:
@@ -700,13 +713,13 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
 
         build_plan = _run_build_plan(run)
         is_ssh_build = bool(build_plan.get("provider") == "ssh" or build_plan.get("server_id"))
-        share_id = str(flash_plan.get("firmware_share_id") or "").strip()
         cleanup_path = ""
         if share_id:
             staged = self.resolve_firmware_share(run)
             if not staged.get("success"):
                 return staged
             firmware_path = str(staged.get("artifact_path") or staged.get("artifact_url") or "")
+            expected_sha256 = expected_sha256 or str(staged.get("firmware_sha256") or "").strip().lower()
             # 排队阶段已持久化的暂存文件由 retention 管理；旧版在途 Run
             # 的兜底解析没有持久引用，上传完成后即可清理。
             if not (run.get("artifact_path") or run.get("artifact_url")):
@@ -747,6 +760,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                     "devices": ",".join(devices),
                     "reservation_id": reservation_id,
                     "automation_run_id": run["id"],
+                    **({"expected_sha256": expected_sha256} if expected_sha256 else {}),
                     **({"aoa_firmware_sha256": declaration["sha256"]} if declaration else {}),
                     "firmware_file": (path.name, source, "application/octet-stream"),
                 })
@@ -786,8 +800,12 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             return {**result, "success": False, "reconcile_required": True,
                     "command_id": command_id, "stage_id": stage_id,
                     "error": result.get("error") or "firmware stage did not return a command id"}
+        actual_sha256 = str((result.get("response") or {}).get("sha256") or result.get("sha256") or "")
+        if expected_sha256 and actual_sha256 != expected_sha256:
+            return {"success": False, "command_id": command_id, "stage_id": stage_id,
+                    "reconcile_required": True, "error": "Firmware staging receipt does not match the expected artifact SHA256"}
         return {"success": True, "running": True, "command_id": command_id,
-                "stage_id": stage_id, "deduplicated": bool(
+                "stage_id": stage_id, "firmware_sha256": actual_sha256, "deduplicated": bool(
                     result.get("response", {}).get("deduplicated")
                 )}
 
