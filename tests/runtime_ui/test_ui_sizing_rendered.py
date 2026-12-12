@@ -86,6 +86,10 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                 </div>
                 <nav class="ui-pagination" id="pager-center"><button>上一页</button><button disabled>下一页</button></nav>
                 <button id="emoji-center" class="btn-xs"><span class="test-action-icon" aria-hidden="true">🔄</span> 刷新设备</button>
+                <button id="svg-leading" class="btn-xs" data-busy-size="icon"><svg class="ui-icon" viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10"/></svg> 刷新设备</button>
+                <button id="svg-trailing" class="btn-xs" data-busy-size="icon">刷新设备 <svg class="ui-icon" viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10"/></svg></button>
+                <button id="icon-only" class="ui-icon-button ui-icon-button--dense" aria-label="刷新"><svg class="ui-icon" viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10"/></svg></button>
+                <details class="ui-more-menu" open><div class="ui-more-dropdown"><button id="menu-left" class="btn-xs">菜单项目</button></div></details>
                 <div id="narrow-actions" class="narrow ui-action-group">
                   <button class="btn-xs" data-busy-size="plain">恢复推荐</button>
                   <button class="btn-xs" data-busy-size="short">全选</button>
@@ -114,7 +118,8 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                     self.assertEqual(result["align"], "center", result)
                     self.assertAlmostEqual(result["x"], 0, delta=1, msg=str(result))
                     self.assertAlmostEqual(result["y"], 0, delta=2, msg=str(result))
-            for selector in ("#segmented-center button", "#pager-center button", "#emoji-center"):
+            for selector in ("#segmented-center button", "#pager-center button", "#emoji-center",
+                             "#svg-leading", "#svg-trailing", "#icon-only"):
                 for result in page.locator(selector).evaluate_all("""nodes => nodes.map(node => {
                     const range = document.createRange();
                     range.selectNodeContents(node);
@@ -132,6 +137,14 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                     self.assertAlmostEqual(result["x"], 0, delta=2, msg=str(result))
                     self.assertAlmostEqual(result["y"], 0, delta=2, msg=str(result))
                     self.assertFalse(result["clipped"], result)
+            for selector in ("#svg-leading", "#svg-trailing"):
+                button = page.locator(selector)
+                self.assertEqual(button.locator("svg").evaluate(
+                    "el => [getComputedStyle(el).marginInlineStart, getComputedStyle(el).marginInlineEnd]"),
+                    ["0px", "0px"])
+                self.assertEqual(button.evaluate("el => getComputedStyle(el).columnGap"), "3px")
+            self.assertEqual(page.locator("#menu-left").evaluate(
+                "el => getComputedStyle(el).justifyContent"), "flex-start")
             for selector in ("#long-label", "#two-lines"):
                 measured = page.locator(selector).evaluate("""node => ({
                     width: node.offsetWidth, height: node.offsetHeight,

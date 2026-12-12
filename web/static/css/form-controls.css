@@ -123,8 +123,9 @@ button:where(
     transition: color .15s ease, border-color .15s ease, background-color .15s ease;
     box-shadow: none;
 }
-/* Shared content layout. Text and recognized leading glyphs are one centered
-   group. Rich markup and explicit line breaks keep their block layout. */
+/* One content layout for ordinary, segmented and pagination actions.
+   Keep explicit line breaks/rich labels in their block formatting context.
+   The gap belongs to the group, never to a leading or trailing icon. */
 button:where(
     .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
     .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
@@ -147,7 +148,32 @@ button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], 
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    gap: var(--ui-control-icon-gap-compact);
+    line-height: var(--ui-control-line-height);
     text-align: center;
+}
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    :has(> :not(svg.ui-icon, .test-action-icon, .reboot-icon)), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)):has(> :is(svg.ui-icon, .test-action-icon, .reboot-icon)) > :is(svg.ui-icon, .test-action-icon, .reboot-icon),
+button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(svg.ui-icon, .test-action-icon, .reboot-icon)))):has(> :is(svg.ui-icon, .test-action-icon, .reboot-icon)) > :is(svg.ui-icon, .test-action-icon, .reboot-icon) {
+    flex: none;
+    margin-inline: 0;
+    vertical-align: middle;
 }
 /* Font fallback may place visible CJK/Latin ink above its centered line box.
    Reserve one CSS pixel of downward optical compensation without moving the
@@ -171,7 +197,8 @@ button:where(
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
 )) {
-    padding-block-start: 2px;
+    --ui-action-content-block-start: 2px;
+    padding-block-start: var(--ui-action-content-block-start);
 }
 button:where(
     .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
