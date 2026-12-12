@@ -65,6 +65,16 @@ async def test_source_collection_precedes_model_and_is_not_version_proof(monkeyp
     assert model.call_args.kwargs['source_candidates'][0]['path'] == 'Test.java'
     assert result['read_model']['conclusion']['status'] == 'possible'
     assert result['reused'] is False
+    # Collection-side provenance covers every provider and pins the raw
+    # synthesis inputs, not the response projection.
+    assert set(result['collection_provenance']) == {
+        'suite', 'history', 'mainline_exemptions', 'mainline_patches',
+        'background', 'source', 'device', 'redmine',
+    }
+    assert result['collection_provenance']['source']['content_sha256']
+    assert result['collection_provenance']['source']['owner'] == 'owner'
+    # Identical request and identical live evidence: every synthesis input
+    # re-proves, so the receipt is reusable.
     again = await diagnosis_service.diagnose_report(
         ReportDiagnosisRequest(test_name='Class#test', class_names=['Class']), object()
     )
@@ -73,19 +83,41 @@ async def test_source_collection_precedes_model_and_is_not_version_proof(monkeyp
     assert again['ai_result'] == result['ai_result']
     assert again['read_model'] == result['read_model']
     assert model.call_count == 1
+    # The live SDK index moved: the stored source hits no longer re-prove and
+    # the conclusion is recollected even though the input fingerprint is unchanged.
+    monkeypatch.setattr(
+        diagnosis_service,
+        'search_indexed_source',
+        lambda *a: [{'project': 'android', 'path': 'Moved.java', 'line': 99}],
+    )
+    moved = await diagnosis_service.diagnose_report(
+        ReportDiagnosisRequest(test_name='Class#test', class_names=['Class']), object()
+    )
+    assert moved['reused'] is False
+    assert moved['diagnosis_id'] != result['diagnosis_id']
+    assert model.call_count == 2
     changed = await diagnosis_service.diagnose_report(
         ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'], source_path='/other'),
         object(),
     )
     assert changed['reused'] is False
     assert changed['diagnosis_id'] != result['diagnosis_id']
-    assert model.call_count == 2
+    assert model.call_count == 3
     receipt = await diagnosis_service.get_diagnosis_receipt(result['diagnosis_id'], object())
     assert receipt['subject_type'] == 'report_input'
     assert receipt['report_id'] == ''
     assert receipt['status'] == 'completed'
-    assert receipt['result']['ai_result']['root_cause'] == 'candidate'
-    assert receipt['result']['read_model'] == result['read_model']
+    # A read path cannot re-prove the collectors, so it returns structure only:
+    # no evidence bodies, no conclusion, no raw batch checkpoint content.
+    assert receipt['evidence_redacted'] is True
+    assert receipt['result']['observation'] == 'structural_only'
+    assert 'ai_result' not in receipt['result']
+    assert 'read_model' not in receipt['result']
+    assert 'source_search_results' not in receipt['result']
+    assert 'linked_evidence' not in receipt['result']
+    assert 'Test.java' not in repr(receipt['result'])
+    assert receipt['result']['collection_provenance']['source']['content_sha256']
+    assert receipt['result']['evidence_collection']['source'] == 'available'
 
 
 @pytest.mark.asyncio
@@ -277,6 +309,381 @@ async def test_reclaimed_checkpoint_recollects_evidence_without_current_verifier
     stored = repository.get(key, 'owner', 'actor')
     assert stored['status'] == 'completed'
     assert stored['generation'] == 2
+
+
+def _wire_diagnosis_service(
+    monkeypatch,
+    repository,
+    *,
+    source,
+    suite=None,
+    get_report=None,
+    principal=None,
+):
+    """Wire the real report diagnosis entry points to a temp receipt store."""
+    monkeypatch.setattr(diagnosis_service, '_diagnosis_repository', lambda: repository)
+    monkeypatch.setattr(
+        diagnosis_service,
+        'require_authenticated_user',
+        lambda _: principal or SimpleNamespace(resource_owner_id='owner', actor_id='actor'),
+    )
+    monkeypatch.setattr(diagnosis_service, 'principal_has_reports_read', lambda _: True)
+    if get_report is not None:
+        monkeypatch.setattr(diagnosis_service.test_report_db, 'get_report', get_report)
+    monkeypatch.setattr(
+        diagnosis_service,
+        'dependencies',
+        SimpleNamespace(
+            resolve_suite_target=suite or (lambda *a, **k: {'suite': 'CTS'}),
+            make_empty_suite_target=None,
+        ),
+    )
+    monkeypatch.setattr(diagnosis_service.config_manager, 'load_config', lambda: {})
+    for name in (
+        'search_knowledge_base',
+        'search_mainline_exemptions',
+        'search_mainline_security_patches',
+        'search_system_background',
+    ):
+        monkeypatch.setattr(diagnosis_service, name, AsyncMock(return_value=[]))
+    monkeypatch.setattr('features.knowledge.retrieve_public_cdd_context', lambda *a, **k: [])
+    monkeypatch.setattr(diagnosis_service, 'search_indexed_source', source)
+    monkeypatch.setattr(diagnosis_service, '_build_patch_draft', lambda _: '')
+
+
+@pytest.mark.asyncio
+async def test_unverifiable_provenance_records_do_not_authorize_reuse(monkeypatch, tmp_path):
+    """Neither an unverifiable marker nor a degraded read may vouch a receipt."""
+    import uuid
+
+    from features.diagnosis import DiagnosisRepository
+
+    request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
+    monkeypatch.setattr(diagnosis_service.config_manager, 'load_config', lambda: {})
+    fingerprint = diagnosis_service._diagnosis_fingerprint(request, None)
+    evidence_revision = diagnosis_service._diagnosis_evidence_revision(request, None)
+    providers = (
+        'suite', 'history', 'mainline_exemptions', 'mainline_patches',
+        'background', 'source', 'device', 'redmine',
+    )
+    # Two shapes that must never self-compare as re-proved evidence: the
+    # unverifiable marker the first version wrote, and a record whose digest
+    # is absent.
+    for index, marker in enumerate((
+        {'batch_status': 'failed', 'unverifiable': True},
+        {'source_type': 'sdk_source', 'content_sha256': '', 'batch_status': 'available'},
+        {'source_type': 'sdk_source', 'content_sha256': 'a' * 64, 'batch_status': 'failed'},
+    )):
+        # A fresh store per case: the previous recollection is a valid receipt
+        # that a shared store would legitimately reuse.
+        case_repository = DiagnosisRepository(tmp_path / f'case-{index}' / 'runs.sqlite3')
+        key = case_repository.begin(
+            'owner', 'actor', uuid.uuid4().hex, subject_type='report_input',
+            input_fingerprint=fingerprint, evidence_revision=evidence_revision,
+        )
+        case_repository.finish(
+            key, 'owner', 'actor', 'completed',
+            {'collection_provenance': {name: dict(marker) for name in providers}},
+            generation=1,
+        )
+        _wire_diagnosis_service(monkeypatch, case_repository, source=lambda *a: [])
+        model = Mock(return_value={'ai_enabled': False, 'root_cause': ''})
+        monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', model)
+        result = await diagnosis_service.diagnose_report(request, object())
+        assert result['reused'] is False
+        assert result['diagnosis_id'] != key
+
+
+def test_unpinnable_batch_has_no_provenance_record():
+    """A batch whose bytes cannot be pinned yields no record at all."""
+    from features.diagnosis import EvidenceBatch
+
+    assert diagnosis_service._batch_provenance_record(
+        'source', EvidenceBatch([{'path': 'Test.java', 'when': {1, 2}}], 'available'), owner_id='owner'
+    ) is None
+    for status in ('failed', 'partial'):
+        assert diagnosis_service._batch_provenance_record(
+            'source', EvidenceBatch([], status), owner_id='owner'
+        ) is None
+    record = diagnosis_service._batch_provenance_record(
+        'source', EvidenceBatch([], 'empty_or_unavailable'), owner_id='owner'
+    )
+    assert record and diagnosis_service._verifiable_provenance(record)
+    assert diagnosis_service._verifiable_provenance({'unverifiable': True}) is False
+
+
+@pytest.mark.asyncio
+async def test_unserializable_batches_on_both_sides_do_not_authorize_reuse(monkeypatch, tmp_path):
+    """Two runs whose batch values cannot be pinned are never the same evidence."""
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
+
+    def live_source(*_a):
+        return [{'project': 'android', 'path': 'Test.java', 'line': 10, 'when': {1, 2}}]
+
+    _wire_diagnosis_service(monkeypatch, repository, source=live_source)
+    providers = (
+        'suite', 'history', 'mainline_exemptions', 'mainline_patches',
+        'background', 'source', 'device', 'redmine',
+    )
+    # Both sides produce a batch that cannot be pinned, so neither records an
+    # identity; 'unverifiable' must not self-compare into a reuse decision.
+    cached = {'collection_provenance': {name: None for name in providers}}
+    assert not await diagnosis_service._receipt_inputs_reprovable(
+        cached, request, object(), None, owner_id='owner',
+    )
+
+
+@pytest.mark.asyncio
+async def test_both_runs_failed_do_not_authorize_reuse(monkeypatch, tmp_path):
+    """A repeated dependency failure is not a re-proved observation."""
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
+
+    def broken_source(*_a):
+        raise RuntimeError('sdk index unavailable')
+
+    _wire_diagnosis_service(monkeypatch, repository, source=broken_source)
+    model = Mock(return_value={'ai_enabled': False, 'root_cause': ''})
+    monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', model)
+    first = await diagnosis_service.diagnose_report(request, object())
+    assert first['evidence_collection']['source'] == 'failed'
+    assert first['collection_provenance']['source'] is None
+    second = await diagnosis_service.diagnose_report(request, object())
+    assert second['reused'] is False
+    assert second['diagnosis_id'] != first['diagnosis_id']
+    assert model.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_degraded_suite_target_does_not_authorize_reuse(monkeypatch, tmp_path):
+    """A resolver fallback is a degraded collection, not re-provable evidence."""
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
+
+    def broken_suite(*_a, **_k):
+        raise RuntimeError('suite resolver unavailable')
+
+    _wire_diagnosis_service(
+        monkeypatch,
+        repository,
+        source=lambda *a: [],
+        suite=broken_suite,
+    )
+    monkeypatch.setattr(
+        diagnosis_service.dependencies,
+        'make_empty_suite_target',
+        lambda **k: {'suite': 'CTS', 'match_notes': k.get('match_notes') or []},
+    )
+    model = Mock(return_value={'ai_enabled': False, 'root_cause': ''})
+    monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', model)
+    first = await diagnosis_service.diagnose_report(request, object())
+    assert first['evidence_collection']['suite'] == 'partial'
+    assert first['collection_provenance']['suite'] is None
+    second = await diagnosis_service.diagnose_report(request, object())
+    assert second['reused'] is False
+    assert model.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_revoked_source_after_receipt_does_not_reuse_or_leak(monkeypatch, tmp_path):
+    """Revoked source access forces recollection and never leaks stored evidence."""
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
+    granted = {'source': True}
+
+    def live_source(*_a):
+        if not granted['source']:
+            raise PermissionError('source index access revoked')
+        return [{'project': 'android', 'path': 'Secret.java', 'line': 10}]
+
+    _wire_diagnosis_service(monkeypatch, repository, source=live_source)
+    model = Mock(return_value={'ai_enabled': True, 'root_cause': 'stored hypothesis'})
+    monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', model)
+    first = await diagnosis_service.diagnose_report(request, object())
+    assert first['reused'] is False
+    granted['source'] = False
+    second = await diagnosis_service.diagnose_report(request, object())
+    assert second['reused'] is False
+    assert second['diagnosis_id'] != first['diagnosis_id']
+    assert model.call_count == 2
+    receipt = await diagnosis_service.get_diagnosis_receipt(first['diagnosis_id'], object())
+    assert receipt['status'] == 'completed'
+    assert receipt['evidence_redacted'] is True
+    rendered = repr(receipt['result'])
+    assert 'Secret.java' not in rendered
+    assert 'stored hypothesis' not in rendered
+
+
+@pytest.mark.asyncio
+async def test_legacy_receipt_observation_hides_stored_evidence_and_stages(monkeypatch, tmp_path):
+    """A pre-provenance receipt still returns status, never its stored bodies."""
+    import uuid
+
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    key = repository.begin(
+        'owner', 'actor', uuid.uuid4().hex, subject_type='report_input',
+        input_fingerprint='legacy-fp', evidence_revision='legacy-ev',
+    )
+    repository.finish(
+        key, 'owner', 'actor', 'completed',
+        {
+            'ai_result': {'root_cause': 'legacy hypothesis'},
+            'read_model': {'conclusion': {'root_cause': 'legacy hypothesis'}},
+            'source_search_results': [{'path': 'Legacy.java'}],
+            'linked_evidence': [{'reference': 'Legacy.log', 'fact': 'legacy fact'}],
+            'evidence_collection': {'source': 'available'},
+            'stages': {
+                'collecting': {
+                    'recorded_at': '2026-01-01T00:00:00Z',
+                    'providers': ['source'],
+                    'batches': {
+                        'source': {'status': 'available', 'value': [{'path': 'Legacy.java'}]},
+                    },
+                },
+                'completed': {'statuses': {'source': 'available'}},
+            },
+            'current_stage': 'completed',
+        },
+        generation=1,
+    )
+    _wire_diagnosis_service(monkeypatch, repository, source=lambda *a: [])
+    receipt = await diagnosis_service.get_diagnosis_receipt(key, object())
+    assert receipt['status'] == 'completed'
+    assert receipt['owner_id'] == 'owner'
+    assert receipt['actor_id'] == 'actor'
+    assert receipt['evidence_redacted'] is True
+    assert receipt['result']['evidence_collection'] == {'source': 'available'}
+    assert receipt['result']['stages']['collecting']['providers'] == ['source']
+    assert receipt['result']['stages']['completed']['statuses'] == {'source': 'available'}
+    assert receipt['result']['current_stage'] == 'completed'
+    rendered = repr(receipt['result'])
+    assert 'Legacy.java' not in rendered
+    assert 'Legacy.log' not in rendered
+    assert 'legacy hypothesis' not in rendered
+
+
+@pytest.mark.asyncio
+async def test_receipt_without_collection_provenance_is_never_reused(monkeypatch, tmp_path):
+    """An older receipt predating collection-side provenance must recollect."""
+    import uuid
+
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
+    monkeypatch.setattr(
+        diagnosis_service.config_manager,
+        'load_config',
+        lambda: {'ai_models': {'enabled': True, 'primary_provider': 'p', 'providers': {'p': {'model': 'm'}}}},
+    )
+    fingerprint = diagnosis_service._diagnosis_fingerprint(request, None)
+    evidence_revision = diagnosis_service._diagnosis_evidence_revision(request, None)
+    assert fingerprint and evidence_revision
+    # A completed legacy receipt that matches the reuse key but carries no
+    # collection-side provenance record.
+    key = repository.begin(
+        'owner', 'actor', uuid.uuid4().hex, subject_type='report_input',
+        input_fingerprint=fingerprint, evidence_revision=evidence_revision,
+    )
+    repository.finish(
+        key, 'owner', 'actor', 'completed', {'read_model': {'conclusion': {'status': 'possible'}}},
+        generation=1,
+    )
+    monkeypatch.setattr(diagnosis_service, '_diagnosis_repository', lambda: repository)
+    monkeypatch.setattr(
+        diagnosis_service,
+        'require_authenticated_user',
+        lambda _: SimpleNamespace(resource_owner_id='owner', actor_id='actor'),
+    )
+    monkeypatch.setattr(diagnosis_service, 'principal_has_reports_read', lambda _: True)
+    monkeypatch.setattr(
+        diagnosis_service,
+        'dependencies',
+        SimpleNamespace(
+            resolve_suite_target=lambda *a, **k: {'suite': 'CTS'},
+            make_empty_suite_target=None,
+        ),
+    )
+    for name in (
+        'search_knowledge_base',
+        'search_mainline_exemptions',
+        'search_mainline_security_patches',
+        'search_system_background',
+    ):
+        monkeypatch.setattr(diagnosis_service, name, AsyncMock(return_value=[]))
+    monkeypatch.setattr('features.knowledge.retrieve_public_cdd_context', lambda *a, **k: [])
+    monkeypatch.setattr(diagnosis_service, 'search_indexed_source', lambda *a: [])
+    monkeypatch.setattr(diagnosis_service, '_build_patch_draft', lambda _: '')
+    model = Mock(return_value={'ai_enabled': False, 'root_cause': 'recollected'})
+    monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', model)
+    result = await diagnosis_service.diagnose_report(request, object())
+    assert result['reused'] is False
+    assert result['diagnosis_id'] != key
+    assert model.call_count == 1
+    assert result['collection_provenance']['source']['content_sha256']
+
+
+@pytest.mark.asyncio
+async def test_reuse_reread_failure_recollects_instead_of_serving(monkeypatch, tmp_path):
+    """A live source that fails during the reuse re-read cannot vouch the receipt."""
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    monkeypatch.setattr(diagnosis_service, '_diagnosis_repository', lambda: repository)
+    monkeypatch.setattr(
+        diagnosis_service,
+        'require_authenticated_user',
+        lambda _: SimpleNamespace(resource_owner_id='owner', actor_id='actor'),
+    )
+    monkeypatch.setattr(diagnosis_service, 'principal_has_reports_read', lambda _: True)
+    monkeypatch.setattr(
+        diagnosis_service,
+        'dependencies',
+        SimpleNamespace(
+            resolve_suite_target=lambda *a, **k: {'suite': 'CTS'},
+            make_empty_suite_target=None,
+        ),
+    )
+    monkeypatch.setattr(diagnosis_service.config_manager, 'load_config', lambda: {})
+    searches = {
+        name: AsyncMock(return_value=[]) for name in (
+            'search_knowledge_base',
+            'search_mainline_exemptions',
+            'search_mainline_security_patches',
+            'search_system_background',
+        )
+    }
+    for name, search in searches.items():
+        monkeypatch.setattr(diagnosis_service, name, search)
+    monkeypatch.setattr('features.knowledge.retrieve_public_cdd_context', lambda *a, **k: [])
+    monkeypatch.setattr(diagnosis_service, 'search_indexed_source', lambda *a: [])
+    monkeypatch.setattr(diagnosis_service, '_build_patch_draft', lambda _: '')
+    model = Mock(return_value={'ai_enabled': False, 'root_cause': ''})
+    monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', model)
+    request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
+    first = await diagnosis_service.diagnose_report(request, object())
+    assert first['reused'] is False
+    # Next call: the SDK index read raises, so the gate cannot re-prove the
+    # stored source evidence and recollects.
+    def broken_search(*a):
+        raise RuntimeError('sdk index unavailable')
+
+    monkeypatch.setattr(diagnosis_service, 'search_indexed_source', broken_search)
+    second = await diagnosis_service.diagnose_report(request, object())
+    assert second['reused'] is False
+    assert second['diagnosis_id'] != first['diagnosis_id']
+    assert model.call_count == 2
 
 
 @pytest.mark.asyncio

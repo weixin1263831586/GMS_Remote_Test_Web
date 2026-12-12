@@ -96,10 +96,10 @@ async def debug_action(request: Request, session_id: str, body: DebugAction,
 def review_session(request: Request, session_id: str):
     return browser_session_page(request, '''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>调试会话授权</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=09710afa8014"><link rel="stylesheet" href="/static/css/modal.css?v=bda946d00236">
-<link rel="stylesheet" href="/static/css/ui-sizing.css?v=3fb15623966f"><link rel="stylesheet" href="/static/css/typography.css?v=f04c2f7b1052">
+<title>调试会话授权</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=450f5370df39"><link rel="stylesheet" href="/static/css/modal.css?v=bda946d00236">
+<link rel="stylesheet" href="/static/css/ui-sizing.css?v=97727e39259d"><link rel="stylesheet" href="/static/css/typography.css?v=d306f242fa6a">
 ''' + LOGIN_ASSETS + '''
-<script src="/static/js/pages/device-debug-review.js?v=1fa177b95e3c" defer></script></head>
+<script src="/static/js/pages/device-debug-review.js?v=efff58b14cb5" defer></script></head>
 <body class="ui-page-edge"><main class="ui-standalone-controls"><h1>调试会话授权</h1><p>请登录发起申请的 Agent 所属平台账号。批准后，Agent 可在以下设备和应用范围内连续调试，直到到期或撤销。</p>
 <button id="review-login-open" type="button">登录 / 切换审批账号</button>
 <dl id="details" class="ui-detail-grid"></dl><p id="status" role="status">正在读取调试请求…</p>

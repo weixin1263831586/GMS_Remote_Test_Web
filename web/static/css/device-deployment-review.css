@@ -8,4 +8,8 @@ a{margin-inline-start:var(--ui-spacing-sm);color:var(--primary-light)}
 #review-login-error{color:var(--danger-color);margin:0}
 #review-login-error:empty{display:none}
 #review-login-open{margin-block:var(--ui-spacing-sm)}
+/* Standalone review actions are ordinary form controls: the comfortable
+   desktop height, raised to the touch target on narrow viewports. The dense
+   24px role stays reserved for toolbars and compact table rows. */
+main.ui-standalone-controls > button{min-height:var(--ui-control-height)}
 @media(max-width:560px){main.ui-standalone-controls > button{min-height:var(--ui-touch-target-height)}}

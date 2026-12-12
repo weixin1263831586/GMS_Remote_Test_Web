@@ -22,6 +22,7 @@ from pathlib import Path
 
 from features.sdk.source_provider import (
     SourceProviderError,
+    SourceRegistry,
     SSHGitProvider,
     load_provider_configs,
 )
@@ -889,6 +890,117 @@ class SSHGitMultiRepoTests(unittest.TestCase):
         pool.return_value.submit.assert_not_called()
         self.assertEqual(result["repos_pending"], result["repos_total"])
         self.assertFalse(result["coverage_complete"])
+
+
+class SSHGitWorkspaceManifestTests(unittest.TestCase):
+    """The workspace a remote build compiles is pinned over the same transport."""
+
+    MANIFESTS = "/remote/sdk/.repo/manifests"
+    MANIFEST_COMMIT = "d" * 40
+    MANIFEST_BLOB = "e" * 40
+
+    def setUp(self):
+        from features.sdk import source_ssh_git as module
+
+        patcher = unittest.mock.patch.object(module, "ssh_executor", _GatewayExecutor())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _handler(self, manifest_dir: bool = True, commit: str = ""):
+        def handler(command: str, timeout: int):
+            from foundation.command_result import CommandResult
+
+            if command.startswith("test -d "):
+                stdout = "__GMS_MANIFEST_DIR__\n" if manifest_dir else ""
+                return CommandResult(stdout=stdout, code=0)
+            tokens = shlex.split(command)
+            self.assert_git_readonly(tokens)
+            expression = tokens[-1]
+            if expression == "main^{commit}":
+                return CommandResult(stdout=(commit or self.MANIFEST_COMMIT) + "\n", code=0)
+            if expression == f"{commit or self.MANIFEST_COMMIT}:default.xml":
+                return CommandResult(stdout=self.MANIFEST_BLOB + "\n", code=0)
+            return CommandResult(stdout="", stderr=f"unexpected: {expression}", code=3)
+
+        return handler
+
+    def assert_git_readonly(self, tokens: list[str]) -> None:
+        self.assertEqual(tokens[:3], ["git", "--no-optional-locks", "-C"])
+        self.assertIn(tokens[4], {"rev-parse", "log", "grep", "show", "cat-file"})
+
+    def test_remote_manifest_pin_reads_the_build_checkout(self):
+        gateway = _FakeSSHGateway(self._handler())
+        provider = _make_provider(gateway)
+
+        pin = provider.workspace_manifest("main", workspace="/remote/sdk")
+
+        self.assertEqual(pin["workspace_mode"], "repo")
+        self.assertEqual(pin["manifest_commit"], self.MANIFEST_COMMIT)
+        self.assertEqual(pin["manifest_blob"], self.MANIFEST_BLOB)
+        self.assertTrue(pin["manifest_id"])
+        # The pin was read from the checkout the build will compile, over the
+        # whitelisted read-only git commands only.
+        self.assertTrue(all(
+            self.MANIFESTS in command
+            for command, _ in gateway.commands if command.startswith("git ")
+        ))
+
+    def test_unknown_remote_checkout_fails_closed(self):
+        # Neither a repo workspace nor a single repository: no pin is invented.
+        gateway = _FakeSSHGateway(self._handler(manifest_dir=False, commit=""))
+        provider = _make_provider(gateway)
+
+        with self.assertRaises(SourceProviderError) as ctx:
+            provider.workspace_manifest("main", workspace="/remote/not-a-repo")
+        self.assertEqual(ctx.exception.status_code, 422)
+
+
+class SSHGitWorkspacePinTests(unittest.TestCase):
+    """The build-side pin refuses a checkout that is not at the pinned revision."""
+
+    def setUp(self):
+        from features.sdk import source_ssh_git as module
+
+        patcher = unittest.mock.patch.object(module, "ssh_executor", _GatewayExecutor())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_checkout_behind_the_requested_revision_is_a_conflict(self):
+        head_commit = "f" * 40
+        wanted_commit = "d" * 40
+
+        def handler(command: str, timeout: int):
+            from foundation.command_result import CommandResult
+
+            if command.startswith("test -d "):
+                return CommandResult(stdout="__GMS_MANIFEST_DIR__\n", code=0)
+            tokens = shlex.split(command)
+            expression = tokens[-1]
+            if expression == "HEAD^{commit}":
+                return CommandResult(stdout=head_commit + "\n", code=0)
+            if expression == "main^{commit}":
+                return CommandResult(stdout=wanted_commit + "\n", code=0)
+            return CommandResult(stdout="c" * 40 + "\n", code=0)
+
+        gateway = _FakeSSHGateway(handler)
+        registry = SourceRegistry(
+            [ProviderConfig(
+                source_id="android-206", provider="ssh_git", repo_root="/remote/sdk",
+                default_revision="main", ssh_host="10.10.10.206", ssh_port=22,
+                ssh_username="hcq", ssh_password="secret",
+            )],
+            b"test-secret",
+        )
+        provider = registry.get("android-206")
+        provider._ssh = gateway
+
+        import features.sdk as sdk
+
+        with unittest.mock.patch.object(sdk, "source_registry", lambda: registry), \
+                self.assertRaises(SourceProviderError) as ctx:
+            sdk.pin_workspace_manifest("android-206", "main", workspace="/remote/sdk")
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("commit", str(ctx.exception))
 
 
 class SSHGitConfigTests(unittest.TestCase):

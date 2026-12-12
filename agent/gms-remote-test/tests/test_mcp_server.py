@@ -1208,6 +1208,33 @@ class AsyncBurnSubmissionTests(unittest.TestCase):
             captured["args"], ["/a/img", "D1,D2", "false", "--async"],
         )
 
+    def test_async_submission_rejects_wait_online_instead_of_dropping_it(self):
+        # 受理型烧写在响应返回时即结束；声明 wait_online 会阻塞却实际被
+        # 丢弃，会在副作用（已受理烧写）之后才暴露。必须在调用 CLI 前拒绝。
+        captured = self._capture()
+        for arguments in (
+            {"wait_online": True},
+            {"wait_online": True, "wait_online_max": 900},
+            {"wait_online": True, "wait": False},
+        ):
+            text, is_error = mcp_server.burn_firmware_tool({
+                "firmware_path": "/a/img", "device": "D1",
+                "approval_token": "tok", **arguments,
+            })
+            self.assertTrue(is_error, arguments)
+            self.assertIn("wait=true", text)
+        self.assertEqual(captured, {})
+
+    def test_wait_online_max_without_wait_online_is_rejected(self):
+        captured = self._capture()
+        text, is_error = mcp_server.burn_firmware_tool({
+            "firmware_path": "/a/img", "device": "D1", "approval_token": "tok",
+            "wait": True, "wait_online_max": 900,
+        })
+        self.assertTrue(is_error)
+        self.assertIn("wait_online", text)
+        self.assertEqual(captured, {})
+
     def test_burn_status_reads_the_controller_record_via_cli(self):
         captured = self._capture()
         _text, is_error = mcp_server.burn_status_tool({"operation_id": "a" * 32})

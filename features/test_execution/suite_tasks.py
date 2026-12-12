@@ -140,9 +140,14 @@ class SuiteTaskStore:
                     "ALTER TABLE suite_tasks ADD COLUMN fence_token TEXT NOT NULL DEFAULT ''"
                 )
             if "recovery_executor_id" not in columns:
-                # Process-scoped recovery lease: names the process that won the
-                # right to advance this row's generation, so a duplicate
-                # recovery start cannot run side effects twice.
+                # Process-scoped recovery lease: create writes the creator's
+                # identity for generation 1, and reclaim rewrites it for the
+                # process that won the right to advance the row, so a live
+                # holder cannot be stolen and a duplicate recovery start
+                # cannot run side effects twice. Rows recorded before this
+                # column exist stay anonymous (''), which reclaim treats as
+                # no provable holder: takeover still requires evidence, it is
+                # never assumed from the column's presence.
                 connection.execute(
                     "ALTER TABLE suite_tasks ADD COLUMN recovery_executor_id TEXT NOT NULL DEFAULT ''"
                 )
@@ -192,11 +197,14 @@ class SuiteTaskStore:
         payload["created_at"] = created_at
         payload["updated_at"] = float(payload.get("updated_at") or created_at)
         with sqlite_transaction(self._connect()) as connection:
+            # Generation 1's recovery lease is recorded for the creator in the
+            # same transaction as the row: a live creator's first generation
+            # cannot be taken over by another Controller's startup recovery.
             connection.execute(
                 """INSERT INTO suite_tasks
                        (task_id, owner_id, kind, status, execution_generation,
-                        created_at, updated_at, payload_json)
-                   VALUES (?, ?, ?, ?, 1, ?, ?, ?)""",
+                        created_at, updated_at, payload_json, recovery_executor_id)
+                   VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)""",
                 (
                     task_id,
                     owner_id,
@@ -205,11 +213,66 @@ class SuiteTaskStore:
                     created_at,
                     float(payload["updated_at"]),
                     json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                    _recovery_lease(),
                 ),
             )
             self._stage(connection, payload)
         flush_task_outbox(self.db_path)
         return 1
+
+    def reject_created(self, task_id: str, *, error: str) -> bool:
+        """Close a just-created row the registry never accepted for execution.
+
+        The CAS is scoped to the current process's untouched generation-1 row:
+        the exact status ``create`` wrote, the creator's lease, no fence token.
+        A row that advanced past that shape — any executor handoff, any
+        reclaim — is left for the ordinary fenced paths. The terminal state and
+        its mirror receipt commit in the same transaction, so a delivery
+        recovery can never re-advertise the rejected creation as ``queued``.
+        """
+        with sqlite_transaction(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT payload_json, execution_generation, fence_token, recovery_executor_id "
+                "FROM suite_tasks WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            task = json.loads(str(row["payload_json"]))
+            if (
+                int(row["execution_generation"]) != 1
+                or str(row["fence_token"] or "") != ""
+                or str(row["recovery_executor_id"] or "") != _recovery_lease()
+                or str(task.get("status") or "") != "queued"
+                or int(task.get("execution_generation") or 0) != 1
+            ):
+                return False
+            closed = {
+                **task,
+                "status": "error",
+                "error": error,
+                "retryable": False,
+                "updated_at": time.time(),
+                "execution_generation": 1,
+            }
+            cursor = connection.execute(
+                """UPDATE suite_tasks
+                   SET status='error', updated_at=?, payload_json=?, recovery_executor_id=''
+                   WHERE task_id=? AND execution_generation=1 AND fence_token=''
+                     AND recovery_executor_id=?""",
+                (
+                    float(closed["updated_at"]),
+                    json.dumps(closed, ensure_ascii=False, separators=(",", ":")),
+                    task_id,
+                    _recovery_lease(),
+                ),
+            )
+            if cursor.rowcount != 1:
+                return False
+            self._stage(connection, closed)
+        flush_task_outbox(self.db_path)
+        return True
 
     def holds(self, task_id: str, generation: int) -> bool:
         """True only while this generation still owns a non-terminal transfer.
@@ -272,14 +335,20 @@ class SuiteTaskStore:
         generation compare-and-swap. The winner holds the write lock while
         issuing a fence and records its identity until the row reaches
         a terminal state, so a duplicate recovery start cannot win again while
-        the first one is still publishing. A dead process's lease is taken
-        over by the next pass — the pid/start-time pair proves the winner is
-        gone, and a reused pid never matches.
+        the first one is still publishing. The lease also covers generation 1:
+        the identity written at creation belongs to the creating Controller,
+        so startup recovery takes over only once that process is proven gone.
+        Any live holder — including this same process, whose re-entry would
+        duplicate the publishing attempt it already owns — makes this return
+        ``None``; a row is only reclaimed once its recorded holder is gone.
+        A dead holder's lease — including an unreaped zombie, which no longer
+        executes — is taken over by the next pass; the pid/start-time pair
+        proves the winner is gone, and a reused pid never matches.
         """
         registry = bound_task_registry()
         if registry is None:
             raise RuntimeError('suite transfer execution requires the shared task registry')
-        executor = f"{os.getpid()}:{process_start_token(os.getpid())}"
+        executor = _recovery_lease()
         now = time.time()
         with sqlite_transaction(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -458,6 +527,21 @@ logger = logging.getLogger(__name__)
 _SUITE_TASK_TTL = 3600
 MAX_SUITE_ARCHIVE_BYTES = 50 * 1024 * 1024 * 1024
 _last_suite_cleanup = 0.0
+
+
+def _recovery_lease() -> str:
+    """This process's identity as the holder of a row's recovery lease."""
+    return f"{os.getpid()}:{process_start_token(os.getpid())}"
+
+
+def public_suite_task(task: dict[str, Any]) -> dict[str, Any]:
+    """Client-facing projection of one transfer row: no fence credential.
+
+    ``fence_token`` authorizes side effects against the shared registry and
+    must never leave the server; the status endpoints project through this
+    before responding.
+    """
+    return {key: value for key, value in task.items() if key != "fence_token"}
 
 
 def update_suite_task(task_id: str, *, generation: int, **updates):

@@ -31,12 +31,12 @@
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong[data-service-state="active"] { color: var(--success-color); }
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong:is([data-service-state="activating"], [data-service-state="deactivating"]) { color: var(--warning-color); }
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong:is([data-service-state="failed"], [data-service-state="unavailable"]) { color: var(--danger-color); }
-/* Keep the shared XL dialog and table geometry; only the dense client list
-   uses compact cell insets. Horizontal scrolling is a narrow-width fallback. */
+/* Keep the shared XL dialog and table geometry; the dense client list takes the
+   compact cell inset from the shared table role that owns --ui-table-cell-padding-inline.
+   Horizontal scrolling is a narrow-width fallback. */
 .tech-dialog--vpn-proxy .vpn-proxy-table-wrap {
   overflow: auto; max-height: 288px; scrollbar-gutter: stable;
   min-width: 0; max-width: 100%;
-  --ui-table-cell-padding-inline: var(--ui-spacing-xs);
 }
 .tech-dialog--vpn-proxy .vpn-proxy-table-wrap table {
   border-collapse: collapse; table-layout: auto; min-width: 0; width: 100%;
@@ -112,9 +112,10 @@
 .tech-dialog--vpn-proxy #vpn-proxy-policy-details { margin-top: var(--ui-spacing-sm); }
 .tech-dialog--vpn-proxy #vpn-proxy-policy-details summary { cursor: pointer; }
 .tech-dialog--vpn-proxy #vpn-proxy-client-limit { margin-top: var(--ui-spacing-sm); }
+/* Chart labels inherit the dialog body's small text role; only color here. */
 .tech-dialog--vpn-proxy .vpn-proxy-bandwidth-trend {
   display:block; width:100%; height:140px; min-width:0;
-  font-size:var(--ui-type-size-small); color:var(--text-secondary);
+  color:var(--text-secondary);
 }
 .tech-dialog--vpn-proxy .vpn-proxy-bandwidth-trend text { fill:currentColor; }
 .tech-dialog--vpn-proxy .vpn-proxy-bandwidth-trend .vpn-proxy-trend-gridline { stroke:var(--tech-edge-soft); stroke-dasharray:3 4; }

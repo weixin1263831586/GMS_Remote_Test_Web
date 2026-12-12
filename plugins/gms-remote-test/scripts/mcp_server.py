@@ -101,7 +101,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.112"
+SERVER_VERSION = "0.22.113"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -1050,7 +1050,9 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     Controller registers the burn in its task registry and answers at once, so
     a client that caps one tool call at 60s never truncates a flash. Poll
     ``gms_rt_burn_status`` afterwards. wait=true keeps the synchronous
-    semantics of the same CLI command (one call for the whole transfer+flash).
+    semantics of the same CLI command (one call for the whole transfer+flash),
+    so wait_online is only reachable there; an async submission rejects it
+    rather than dropping the flag and returning at acceptance.
     """
     firmware_path = str(arguments.get("firmware_path") or "").strip()
     device = str(arguments.get("device") or "").strip()
@@ -1076,15 +1078,32 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
         wipe_str = "true" if wipe_data else "false"
     else:
         wipe_str = "false" if str(wipe_data).strip().lower() in ("0", "false", "no") else "true"
+    wait = arguments.get("wait") is True
     wait_online = arguments.get("wait_online")
+    wait_online_max = arguments.get("wait_online_max")
+    if wait_online_max is not None and not wait_online:
+        return (
+            "wait_online_max only bounds --wait-online; pass wait_online=true "
+            "with wait=true, or omit wait_online_max",
+            True,
+        )
     extra: list[str] = []
     if wait_online:
+        # 受理型烧写在响应返回时即结束，设备上线等待只能在终态之后做；
+        # 静默丢弃 --wait-online 会让调用方误以为已等到上线。
+        if not wait:
+            return (
+                "denied: an accepted (async) burn returns at acceptance and "
+                "cannot block until the devices are online. Pass wait=true for "
+                "one synchronous call that waits, or poll gms_rt_burn_status "
+                "until status is succeeded/partial/failed and then run "
+                "gms_rt_devices_wait.",
+                True,
+            )
         extra.append("--wait-online")
-        if arguments.get("wait_online_max") is not None:
+        if wait_online_max is not None:
             try:
-                extra.append(
-                    f"--wait-online={max(1, int(arguments['wait_online_max']))}"
-                )
+                extra.append(f"--wait-online={max(1, int(wait_online_max))}")
             except (TypeError, ValueError):
                 return "wait_online_max must be an integer (seconds)", True
     args = [firmware_path, device, wipe_str, *extra]
@@ -1092,7 +1111,7 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     # 进子进程 argv：/proc/<pid>/cmdline 对同机用户可读。CLI 侧 firmware.sh
     # 优先读 env，跑完即随进程消失。
     env_extra = {"GMS_RT_BURN_APPROVAL_TOKEN": approval_token}
-    if arguments.get("wait") is True:
+    if wait:
         timeout = 1800
         if arguments.get("timeout") is not None:
             try:

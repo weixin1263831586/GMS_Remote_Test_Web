@@ -159,20 +159,24 @@ class LocalGitProvider:
     def _manifest_is_dir(self, path: str) -> bool:
         return os.path.isdir(path)
 
-    def workspace_manifest(self, revision: str = "") -> dict[str, Any]:
-        """Pin the configured SDK workspace to an immutable manifest identity.
+    def workspace_manifest(self, revision: str = "", *, workspace: str = "") -> dict[str, Any]:
+        """Pin a workspace checkout to an immutable manifest identity.
 
         Answers "which code was this workspace synced from" for a build or a
         device, and hands out a signed ``manifest_id`` that
-        :meth:`verify_workspace_manifest` can later re-check. A source without a
+        :meth:`verify_workspace_manifest` can later re-check. ``workspace``
+        defaults to the configured ``repo_root``; a caller that names another
+        checkout (a build template's directory) must already have proven that
+        path belongs to this source and the same host. A source without a
         configured workspace cannot produce this evidence and fails closed.
         """
-        if not str(self.config.repo_root or "").strip():
+        root = str(workspace or "").strip() or str(self.config.repo_root or "").strip()
+        if not root:
             raise SourceProviderError(
                 "该 SDK 源没有配置工作区（repo_root），无法固定 manifest 版本", status_code=422
             )
         manifest = read_workspace_manifest(
-            workspace=self.config.repo_root,
+            workspace=root,
             git=self._manifest_git,
             is_dir=self._manifest_is_dir,
             revision=revision,

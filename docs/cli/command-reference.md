@@ -42,7 +42,7 @@
 | `gms-rt-auth-logout` | Revoke the current human API session and remove its local cookie jar | gms-rt-auth-logout |
 | `gms-rt-auth-scopes-check` | Pre-flight check that the current credential carries required agent scopes (default: Redmine evidence chain) | gms-rt-auth-scopes-check [--requires s1,s2] |
 | `gms-rt-auth-status` | Show whether authentication is required and describe the current principal/session | gms-rt-auth-status |
-| `gms-rt-burn-firmware` | Transfer and burn a firmware image, synchronously or as an accepted background burn | gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN \| env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]] [--burn-mode auto\|uf] [--async] |
+| `gms-rt-burn-firmware` | Transfer and burn a firmware image, synchronously or as an accepted background burn | gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN \| env GMS_RT_BURN_APPROVAL_TOKEN] [--burn-mode auto\|uf] [--wait-online[=SECONDS] \| --async] |
 | `gms-rt-burn-gsi` | Transfer and burn a GSI image, with optional online wait | gms-rt-burn-gsi <gsi_path> <devices> [wipe_data] [--wait-online[=SECONDS]] |
 | `gms-rt-burn-status` | Read one accepted asynchronous firmware burn from the Controller task record | gms-rt-burn-status <operation_id> |
 | `gms-rt-cluster-command-events` | Read incremental Worker command events | gms-rt-cluster-command-events <command_id> [after_sequence] [limit] |

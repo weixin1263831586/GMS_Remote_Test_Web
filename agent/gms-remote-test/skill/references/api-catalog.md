@@ -331,7 +331,7 @@ error when the reference is ambiguous or unknown.
 gms-rt-test-suites-result android-cts-17_r1
 gms-rt-test-start RK3572 CTS CtsPermissionTestCases /path/to/android-cts/tools --wait --max-wait 3600
 gms-rt-burn-firmware firmware.zip RK3572 --wait-online
-gms-rt-burn-firmware firmware.zip RK3572 --async   # accepted + operation_id
+gms-rt-burn-firmware firmware.zip RK3572 --async   # accepted + operation_id; no --wait-online
 gms-rt-burn-status <operation_id>
 gms-rt-burn-gsi system.img RK3572 --wait-online=900
 ```

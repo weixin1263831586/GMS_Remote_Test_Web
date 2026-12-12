@@ -14,7 +14,12 @@ from foundation.command_result import CommandResult
 
 
 class _Store:
-    """Minimal fenced task store recording every write in order."""
+    """Minimal fenced task store recording every write in order.
+
+    ``holds`` models a store whose creation was accepted by the registry; the
+    acceptance and rejection paths themselves are exercised against the real
+    ``SuiteTaskStore`` and registry in ``test_suite_task_authority.py``.
+    """
 
     def __init__(self, events):
         self.events = events
@@ -26,6 +31,10 @@ class _Store:
         row = dict(fields, execution_generation=self.generation, status="queued")
         self.rows[fields["task_id"]] = row
         return self.generation
+
+    def holds(self, task_id, generation):
+        row = self.rows.get(task_id)
+        return row is not None and int(row.get("execution_generation") or 0) == int(generation)
 
     def update(self, task_id, expected_generation=None, **fields):
         self.events.append(("update", fields.get("status")))

@@ -239,9 +239,11 @@ class DerivationReuseTests(EvidencePipelineFixture, unittest.TestCase):
                 sha256="b" * 64,
             )
         self.assertIsNotNone(reused)
-        rel, status, note = reused
+        rel, status, note, budget = reused
         self.assertEqual(status, "partial")
         self.assertIn("派生预算", note)
+        # 复用副本携带源派生实际使用的预算，不冒充当前预算下的结果。
+        self.assertEqual(budget, 0)
         copied = store.resolve_internal(rel)
         self.assertTrue(copied.is_file())
         self.assertEqual(copied.read_text(encoding="utf-8"), "indexed member only\n")

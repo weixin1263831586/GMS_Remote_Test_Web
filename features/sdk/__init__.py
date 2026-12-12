@@ -7,7 +7,16 @@ from .source_codesearch import (
     search_indexed_paths,
     search_indexed_source,
 )
-from .source_manifest import WorkspaceManifest, manifest_conflict, manifest_identity
+from .source_manifest import (
+    BINDING_KIND_LOCAL,
+    BINDING_KIND_SSH,
+    WorkspaceManifest,
+    manifest_conflict,
+    manifest_identity,
+    public_workspace_binding,
+    workspace_binding,
+    workspace_binding_conflict,
+)
 from .source_provider import (
     SourceProviderError,
     initialize_source_runtime,
@@ -24,15 +33,43 @@ _SDK_SOURCE_HIDDEN_KEYS = frozenset({
 
 
 def pin_workspace_manifest(source_id: str, revision: str = "", *, workspace: str = "") -> dict:
-    """Pin a configured SDK source and check the local checkout when supplied."""
+    """Pin an SDK source and (optionally) the checkout a build will compile.
+
+    Without ``workspace`` this pins the source's own workspace. With it, the
+    caller (a build job) names the directory it is about to build in: the
+    checkout must be at the pinned revision (otherwise the job would compile
+    code the pin does not describe), and the returned pin records the host and
+    directory it was read from. A local pin must be that same directory; a
+    remote pin is read by the source's remote provider over its
+    admin-configured SSH connection instead of trusting the local host.
+    """
     provider = source_registry().get(source_id)
-    pin = provider.workspace_manifest(revision)
-    if workspace:
-        if provider.kind != "local_git" or Path(provider.config.repo_root).resolve() != Path(workspace).resolve():
+    root = str(workspace or "").strip()
+    if not root:
+        return provider.workspace_manifest(revision)
+    if provider.kind == "local_git":
+        if Path(provider.config.repo_root).resolve() != Path(root).resolve():
             raise SourceProviderError("SDK 源与构建工作目录不一致", status_code=409)
-        mismatch = manifest_conflict(pin, provider.workspace_manifest("HEAD"))
-        if mismatch:
-            raise SourceProviderError(mismatch, status_code=409)
+        binding = workspace_binding(kind=BINDING_KIND_LOCAL, workspace=root)
+    elif provider.kind == "ssh_git":
+        binding = workspace_binding(
+            kind=BINDING_KIND_SSH,
+            workspace=root,
+            host=provider.config.ssh_host,
+            port=provider.config.ssh_port,
+            username=provider.config.ssh_username,
+        )
+    else:
+        raise SourceProviderError(
+            f"SDK 源 '{source_id}'（{provider.kind}）无法校验构建工作目录的来源",
+            status_code=422,
+        )
+    head = provider.workspace_manifest("HEAD", workspace=root)
+    pin = provider.workspace_manifest(revision, workspace=root)
+    mismatch = manifest_conflict(pin, head)
+    if mismatch:
+        raise SourceProviderError(mismatch, status_code=409)
+    pin["workspace_binding"] = binding
     return pin
 
 
@@ -70,6 +107,8 @@ def list_sdk_sources(request):
 
 
 __all__ = [
+    "BINDING_KIND_LOCAL",
+    "BINDING_KIND_SSH",
     "SourceProviderError",
     "WorkspaceManifest",
     "configure_codesearch_hints",
@@ -79,6 +118,7 @@ __all__ = [
     "manifest_conflict",
     "manifest_identity",
     "pin_workspace_manifest",
+    "public_workspace_binding",
     "registry_state",
     "sdk_sources_available",
     "search_indexed_paths",
@@ -86,4 +126,6 @@ __all__ = [
     "source_api",
     "source_manage_api",
     "verify_workspace_manifest",
+    "workspace_binding",
+    "workspace_binding_conflict",
 ]

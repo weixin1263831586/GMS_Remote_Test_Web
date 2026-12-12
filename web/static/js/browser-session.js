@@ -477,7 +477,9 @@
             else { recoveryWake = false; clearTimer(); }
         }, stopSignal);
         schedule(immediate ? 0 : (typeof interval === 'function' ? interval() : interval));
-        return {stop, wake: () => schedule(0), signal: stopSignal};
+        // wake() during an in-flight tick coalesces into that tick's
+        // completion instead of being silently dropped.
+        return {stop, wake: () => { if (running) recoveryWake = true; else schedule(0); }, signal: stopSignal};
     };
 
     // In-flight XHR registry: uploads and downloads join the document lifetime

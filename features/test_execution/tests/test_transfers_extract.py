@@ -33,6 +33,21 @@ def _dev_request():
     return SimpleNamespace(headers={}, cookies={}, state=SimpleNamespace())
 
 
+def _creator_process_is_gone():
+    """Evidence that the crashed Controller no longer exists.
+
+    Startup recovery may take over a row only once its recorded creator is
+    proven gone; these crash tests keep the test process alive, so they inject
+    that evidence instead of pretending a live Controller lost its lease.
+    """
+    from unittest.mock import patch
+
+    return patch(
+        "features.test_execution.suite_tasks.process_identity_matches",
+        return_value=False,
+    )
+
+
 def _bind_suite_store(testcase):
     from features.test_execution.suite_tasks import SuiteTaskStore
 
@@ -350,6 +365,7 @@ class LocalSuiteExtractTests(unittest.IsolatedAsyncioTestCase):
                 with (
                     patch.object(transfers_api, "is_config_host_local", return_value=True),
                     patch.object(transfers_api, "get_default_suites_path", return_value=str(root)),
+                    _creator_process_is_gone(),
                 ):
                     recover_suite_tasks()
             finally:
@@ -899,7 +915,8 @@ class RemoteSuiteDownloadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(active), 1)
             self.assertEqual(active[0].get("transport"), "ssh")
             self.assertTrue(str(active[0].get("stage_dir") or "").startswith("/srv/suites/.suite-stage-"))
-            recover_suite_tasks()
+            with _creator_process_is_gone():
+                recover_suite_tasks()
         finally:
             runtime = transfers_api.runtime.get_runtime()
             runtime.config_manager, runtime.ssh_manager, runtime.get_client_id_from_request = old
@@ -984,7 +1001,8 @@ class RemoteSuiteDownloadTests(unittest.IsolatedAsyncioTestCase):
                     self._FakeRequest(),
                     SuiteDownloadRequest(url="https://example.com/suite.zip"),
                 )
-            recover_suite_tasks()
+            with _creator_process_is_gone():
+                recover_suite_tasks()
         finally:
             runtime = transfers_api.runtime.get_runtime()
             runtime.config_manager, runtime.ssh_manager, runtime.get_client_id_from_request = old
@@ -1046,3 +1064,183 @@ class RemoteSuiteDownloadTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SuiteTransferAcceptanceTests(unittest.IsolatedAsyncioTestCase):
+    """创建即验收：注册表未接受时 HTTP 拒绝，且恢复后不产生任何副作用。"""
+
+    def setUp(self):
+        super().setUp()
+        _bind_suite_store(self)
+
+    def _local_runtime(self, suites_path):
+        class ConfigManager:
+            def load_config(self):
+                return {"suites_path": suites_path}
+
+        runtime_instance = transfers_api.runtime.get_runtime()
+        old_config = runtime_instance.config_manager
+        runtime_instance.config_manager = ConfigManager()
+
+        def restore():
+            transfers_api.runtime.get_runtime().config_manager = old_config
+
+        self.addCleanup(restore)
+
+    def _store(self):
+        return transfers_api.runtime.get_runtime().suite_task_store
+
+    async def test_unaccepted_creation_is_refused_and_never_executes_later(self):
+        """投递失败 → 503 → 投递恢复/重启后没有解压、没有远端动作。"""
+        from unittest.mock import patch
+
+        from foundation import task_mirror
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "suites"
+            root.mkdir()
+            archive = root / "suite.zip"
+            archive.write_bytes(b"unused")
+            self._local_runtime(str(root))
+
+            def explode(*_args, **_kwargs):
+                raise AssertionError("a refused transfer must not extract")
+
+            with (
+                patch.object(transfers_api, "is_config_host_local", return_value=True),
+                patch.object(transfers_api, "get_default_suites_path", return_value=str(root)),
+                patch.object(transfers_api, "_extract_archive_local_with_progress", side_effect=explode),
+                patch.object(transfers_api, "_schedule_suite_task") as schedule,
+                patch("foundation.task_mirror._deliver_task", return_value=(False, "")),
+            ):
+                response = await extract_test_suite_archive(_dev_request(), SuiteExtractRequest(
+                    archive_path=str(archive),
+                    extract_dir=str(root),
+                    target_dir_name="suite",
+                ))
+
+            self.assertEqual(response.status_code, 503, response.body)
+            payload = json.loads(response.body)
+            self.assertEqual(payload.get("code"), "DEPENDENCY_UNAVAILABLE")
+            self.assertFalse(payload.get("success"))
+            schedule.assert_not_called()
+            self.assertEqual(self._store().list_active(), [])
+            self.assertEqual(list(root.glob(".suite-stage-*")), [])
+
+            # 故障恢复后重放：投影终态化，重启恢复不重建副作用。
+            import sqlite3
+
+            with sqlite3.connect(self._store().db_path) as conn:
+                conn.execute("UPDATE task_status_outbox SET retry_at=0")
+            with patch.object(task_mirror, "_deliver_task", wraps=task_mirror._deliver_task):
+                self.assertEqual(task_mirror.flush_task_outbox(self._store().db_path), 2)
+
+            from features.test_execution.transfers_api import recover_suite_tasks
+
+            with (
+                patch.object(transfers_api, "is_config_host_local", return_value=True),
+                patch.object(transfers_api, "get_default_suites_path", return_value=str(root)),
+                patch.object(transfers_api, "_schedule_suite_task") as recovered_schedule,
+            ):
+                self.assertEqual(recover_suite_tasks(), [])
+            recovered_schedule.assert_not_called()
+
+    async def test_remote_download_is_refused_before_any_remote_side_effect(self):
+        """远端下载：注册表未接受时连 mkdir/curl 都不发出。"""
+        from unittest.mock import patch
+
+        commands = []
+
+        class SshManager:
+            @asynccontextmanager
+            async def async_optional_connection(self, _config):
+                yield object()
+
+            def execute_command(self, _ssh, command, timeout=None):
+                commands.append(command)
+                return CommandResult(stdout="", stderr="", code=0)
+
+        with TemporaryDirectory() as tmp:
+            class ConfigManager:
+                def load_config(self):
+                    return {
+                        "ubuntu_host": "test-host",
+                        "ubuntu_user": "tester",
+                        "suites_path": tmp,
+                    }
+
+                def get_ubuntu_user(self, config):
+                    return config["ubuntu_user"]
+
+                def is_config_host_local(self, _config):
+                    return False
+
+            runtime_instance = transfers_api.runtime.get_runtime()
+            old = (
+                runtime_instance.config_manager,
+                runtime_instance.ssh_manager,
+            )
+            runtime_instance.config_manager = ConfigManager()
+            runtime_instance.ssh_manager = SshManager()
+
+            def restore():
+                current = transfers_api.runtime.get_runtime()
+                current.config_manager, current.ssh_manager = old
+
+            self.addCleanup(restore)
+            with patch("foundation.task_mirror._deliver_task", return_value=(False, "")):
+                response = await download_test_suite_from_url(
+                    SimpleNamespace(headers={}, cookies={}, state=SimpleNamespace()),
+                    SuiteDownloadRequest(url="https://example.com/suite.zip"),
+                )
+
+        self.assertEqual(commands, [])
+        self.assertEqual(response.status_code, 503, response.body)
+        self.assertEqual(json.loads(response.body).get("code"), "DEPENDENCY_UNAVAILABLE")
+        self.assertEqual(self._store().list_active(), [])
+
+    async def test_status_endpoints_project_away_the_fence_credential(self):
+        """状态接口只回公共投影：绝不回 fence_token。"""
+        from unittest.mock import patch
+
+        from features.test_execution.transfers_api import (
+            get_test_suite_download_status,
+            get_test_suite_extract_status,
+        )
+
+        store = self._store()
+        store.create({
+            "task_id": "download-1",
+            "owner_id": "owner-1",
+            "actor_id": "actor-1",
+            "kind": "download",
+            "status": "downloading",
+            "archive_path": "/srv/suites/cts.zip",
+        })
+        store.create({
+            "task_id": "extract-1",
+            "owner_id": "owner-1",
+            "actor_id": "actor-1",
+            "kind": "extract",
+            "status": "extracting",
+        })
+        # 恢复过后的世代带真实 fence 凭据。
+        with patch(
+            "features.test_execution.suite_tasks.process_identity_matches",
+            return_value=False,
+        ):
+            reclaimed = store.reclaim("download-1")
+        self.assertTrue(reclaimed["fence_token"])
+
+        responses = [
+            await get_test_suite_download_status(_dev_request(), "download-1"),
+            await get_test_suite_extract_status(_dev_request(), "extract-1"),
+        ]
+        for response in responses:
+            body = json.loads(response.body)
+            self.assertTrue(body["success"])
+            self.assertNotIn("fence_token", body["task"])
+            self.assertIn("task_id", body["task"])
+            self.assertIn("execution_generation", body["task"])
+            self.assertIn("status", body["task"])
+            self.assertNotIn(reclaimed["fence_token"], response.body.decode())

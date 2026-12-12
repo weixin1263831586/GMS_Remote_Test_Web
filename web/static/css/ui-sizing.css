@@ -283,6 +283,30 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     padding-block: var(--ui-action-content-block-start, 0px) 0;
     padding-inline: var(--ui-button-inset-compact);
 }
+/* A cell-resident field keeps the same dense control height as its row action,
+   and the narrow-screen touch target instead of a page-local height. */
+:is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
+    > tbody > tr > :is(td, th)
+    > :is(select, input:not(:where([type=checkbox], [type=radio], [type=file], [type=hidden], [type=range], [type=color], [type=button], [type=submit], [type=reset], [type=image]))) {
+    box-sizing: border-box;
+    height: var(--ui-control-height-dense);
+    min-height: var(--ui-control-height-dense);
+    vertical-align: middle;
+}
+@media (max-width: 560px) {
+    :is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
+        > tbody > tr > :is(td, th)
+        > :is(select, input:not(:where([type=checkbox], [type=radio], [type=file], [type=hidden], [type=range], [type=color], [type=button], [type=submit], [type=reset], [type=image]))) {
+        height: var(--ui-touch-target-height);
+        min-height: var(--ui-touch-target-height);
+    }
+}
+/* A dialog client table lists many narrow metric columns in one scroll region.
+   That region uses the compact cell inset so its action column stays reachable
+   without horizontal clipping at 1280x720. */
+.vpn-proxy-table-wrap > table > :is(thead, tbody) > tr > :is(th, td) {
+    --ui-table-cell-padding-inline: var(--ui-spacing-xs);
+}
 .suite-file-table-head, .suite-file-row { align-items: center; }
 .suite-file-table-head { min-height: var(--ui-table-header-height); }
 .suite-file-row { min-height: var(--ui-table-row-height); }

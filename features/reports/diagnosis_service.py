@@ -13,6 +13,7 @@ from features.auth import require_authenticated_user
 from features.diagnosis import DiagnosisRepository, EvidenceBatch, run_diagnosis
 from features.sdk import search_indexed_source
 from foundation.config import settings
+from foundation.diagnosis_evidence import build_evidence_reference, validate_evidence_reference
 from foundation.diagnosis_gate import bind_claims, causal_links_from_claims
 from foundation.diagnosis_version import report_version_context
 from foundation.error_model import ApiError
@@ -47,7 +48,7 @@ class ReportDiagnosisPermissionError(PermissionError):
     """Authenticated actor lacks reports.read."""
 
 
-DIAGNOSIS_POLICY_VERSION = '2'
+DIAGNOSIS_POLICY_VERSION = '3'
 DIAGNOSIS_REUSE_MAX_AGE_SECONDS = 12 * 3600
 
 
@@ -117,8 +118,10 @@ def _diagnosis_evidence_revision(request: ReportDiagnosisRequest, report: dict |
             'report_artifact_id': str(report.get('report_artifact_id') or ''),
             'attempt_id': str(report.get('attempt_id') or ''),
             'cluster_job_id': str(report.get('cluster_job_id') or ''),
-            # One stored-evidence manifest. Live SDK, knowledge and Redmine fetches
-            # still happen after this decision and are not a second reuse key.
+            # One stored-evidence manifest. Live SDK, knowledge and Redmine
+            # fetches are not covered by this key, so a receipt that carries
+            # them is refused at reuse time (_unverifiable_live_sections)
+            # instead of being served as current.
             'stored_evidence': _stored_evidence_manifest(report),
         }
     )
@@ -163,6 +166,247 @@ def _stored_evidence_manifest(report: dict) -> dict:
     }
 
 
+def _request_class_names(request: ReportDiagnosisRequest) -> list[str]:
+    class_names = [c for c in (request.class_names or []) if c]
+    return class_names or _extract_class_names_from_text(request.test_name, request.error_message)
+
+
+def _diagnosis_query_context(request: ReportDiagnosisRequest) -> dict:
+    """Collection inputs shared by the live run and the reuse gate.
+
+    Both sides must derive the same queries from the same request so a
+    re-read during reuse proves the same evidence the stored run read.
+    """
+    failure_location = StackTraceUtils.extract_failure_location(request.stack_trace or '', request.test_name)
+    class_names = _request_class_names(request)
+    keywords = _extract_failure_keywords(
+        request.test_name, request.error_message, request.stack_trace, request.module, class_names
+    )
+    return {'failure_location': failure_location, 'class_names': class_names, 'keywords': keywords}
+
+
+_PROVENANCE_SOURCE_TYPES = {
+    'suite': 'report',
+    'source': 'sdk_source',
+    'history': 'knowledge_document',
+    'background': 'knowledge_document',
+    'mainline_exemptions': 'knowledge_document',
+    'mainline_patches': 'knowledge_document',
+    'device': 'device_artifact',
+    'redmine': 'redmine_snapshot',
+}
+
+
+#: Collection states whose bytes may be re-proved for reuse. A degraded or
+#: failed read is never evidence: repeating it must recollect, not reuse.
+REPROVABLE_BATCH_STATUSES = frozenset({'available', 'empty_or_unavailable'})
+
+
+def _batch_provenance_record(name: str, batch: EvidenceBatch, *, owner_id: str) -> dict | None:
+    """Collection-side identity of one synthesis input, or ``None``.
+
+    Built from the batch the synthesizer actually consumed — not from any
+    response projection — so reuse is a decision about evidence bytes: a
+    digest over the raw batch value pins exactly what was read under the
+    recorded owner and access scope, and the batch status travels beside it.
+
+    ``None`` means the batch carries no re-provable identity: a value that
+    does not round-trip through JSON, or a degraded/failed collection. Two
+    such runs must never look identical, so nothing is recorded for them and
+    reuse is refused.
+    """
+    if batch.status not in REPROVABLE_BATCH_STATUSES:
+        return None
+    try:
+        digest = _stable_hash(batch.value)
+    except (TypeError, ValueError):
+        return None
+    record = build_evidence_reference(
+        source_type=_PROVENANCE_SOURCE_TYPES.get(name, 'unknown'),
+        source_locator=f'reports_diagnosis:{name}',
+        content_sha256=digest,
+        owner=owner_id,
+        access_scope='reports.read',
+        completeness='partial',
+        source_operation='read',
+    )
+    record['batch_status'] = batch.status
+    return record
+
+
+def _verifiable_provenance(record) -> bool:
+    """Whether a stored record may authorize a re-read of its source.
+
+    Only a canonical reference with a real digest, recorded from an
+    admissible collection state, proves what a stored run read.
+    """
+    if not isinstance(record, dict) or validate_evidence_reference(record):
+        return False
+    return bool(record.get('content_sha256')) and (
+        str(record.get('batch_status') or '') in REPROVABLE_BATCH_STATUSES
+    )
+
+
+def _report_providers(
+    request: ReportDiagnosisRequest,
+    http_request: Request,
+    report: dict | None,
+    *,
+    context: dict,
+) -> dict:
+    """Evidence collectors for one diagnosis, bound to the request's inputs."""
+    failure_location = context['failure_location']
+    class_names = context['class_names']
+    keywords = context['keywords']
+
+    async def _resolve_suite_target():
+        try:
+            if dependencies.resolve_suite_target is None:
+                raise RuntimeError('Suite target resolver is not configured')
+            return await run_owned_thread(
+                dependencies.resolve_suite_target,
+                config_manager.load_config(),
+                test_type=request.test_type,
+                suite_version=request.suite_version,
+                module=request.module,
+                test_name=request.test_name,
+                class_names=class_names,
+                source_path=request.source_path,
+            )
+        except Exception as target_error:
+            logger.warning('Suite target resolution failed: %s', redact_sensitive_text(target_error))
+            if dependencies.make_empty_suite_target is None:
+                raise RuntimeError('Empty suite target factory is not configured') from target_error
+            return EvidenceBatch(
+                dependencies.make_empty_suite_target(
+                    test_type=request.test_type,
+                    suite_version=request.suite_version,
+                    test_name=request.test_name,
+                    class_names=class_names,
+                    match_notes=[f'Resolution failed: {redact_sensitive_text(target_error)}'],
+                ),
+                'partial',
+            )
+
+    # 第五路召回：Android 系统机制背景知识（ADR 0014, background-only）。
+    # 报告上下文的 Android 版本统一转换为 API level 透传，version-aware
+    # rerank 在这条主入口同样生效（diagnosis_recalls 统一 helper）。
+    background_query = ' '.join(keywords[:6]) or request.test_name or (request.error_message or '')[:120]
+    background_api_level = android_api_level_from_request(request)
+
+    async def _collect_background():
+        from features.knowledge import retrieve_public_cdd_context
+
+        background_hits = await search_system_background(
+            background_query,
+            android_api_level=background_api_level,
+        )
+        try:
+            context_hits = await run_owned_thread(
+                retrieve_public_cdd_context,
+                background_query,
+                android_api_level=background_api_level,
+                existing_hits=background_hits,
+            )
+        except Exception as exc:
+            logger.warning('Public CDD context unavailable: %s', type(exc).__name__)
+            return EvidenceBatch([background_hits, []], 'partial' if background_hits else 'failed')
+        return EvidenceBatch(
+            [background_hits, context_hits], 'available' if background_hits or context_hits else 'empty_or_unavailable'
+        )
+
+    async def _collect_source():
+        source_search_results = []
+        failed_searches = 0
+        search_terms = list(class_names[:3])
+        if failure_location and failure_location.get('file_name'):
+            search_terms.append(failure_location['file_name'])
+        search_terms.extend(keywords[:3])
+
+        source_search_coros = [
+            run_owned_thread(search_indexed_source, term, failure_location, 5, request.android_version or '')
+            for term in dict.fromkeys(search_terms)
+            if term
+        ]
+        if source_search_coros:
+            seen_paths = set()
+            for hits in await asyncio.gather(*source_search_coros, return_exceptions=True):
+                if isinstance(hits, Exception):
+                    failed_searches += 1
+                    logger.warning('Source search failed: %s', redact_sensitive_text(hits))
+                    continue
+                for hit in hits or []:
+                    dedup_key = (hit.get('project'), hit.get('path'), hit.get('line'))
+                    if dedup_key not in seen_paths:
+                        seen_paths.add(dedup_key)
+                        source_search_results.append(hit)
+        return EvidenceBatch(
+            source_search_results[:10],
+            ('partial' if source_search_results else 'failed')
+            if failed_searches
+            else ('available' if source_search_results else 'empty_or_unavailable'),
+        )
+
+    async def _collect_linked(provider):
+        if not report or provider is None:
+            return EvidenceBatch([], 'empty_or_unavailable')
+        result = await run_owned_thread(provider, http_request, report, keywords)
+        entries = result.get('entries') or []
+        # A retained snapshot/attempt is only a bounded candidate for this testcase.
+        return EvidenceBatch(entries, 'partial' if entries else 'empty_or_unavailable')
+
+    return {
+        'suite': _resolve_suite_target,
+        'history': lambda: search_knowledge_base(http_request, request, keywords),
+        'mainline_exemptions': lambda: search_mainline_exemptions(request),
+        'mainline_patches': lambda: search_mainline_security_patches(request),
+        'background': _collect_background,
+        'source': _collect_source,
+        'device': lambda: _collect_linked(getattr(dependencies, 'collect_device_evidence', None)),
+        'redmine': lambda: _collect_linked(getattr(dependencies, 'collect_issue_evidence', None)),
+    }
+
+
+async def _receipt_inputs_reprovable(
+    cached: dict,
+    request: ReportDiagnosisRequest,
+    http_request: Request,
+    report: dict | None,
+    *,
+    owner_id: str,
+) -> bool:
+    """Re-prove every synthesis input of a stored receipt under current authority.
+
+    Reuse requires, for every provider, a stored record that is itself a real
+    admissible read and a fresh re-read under the caller's current authority
+    that reproduces it exactly. Nothing else is comparable: a missing marker
+    (older receipts), an unserializable value on either side, a degraded or
+    failed collection, a changed source, or a revoked permission all force
+    full recollection. The stored conclusion is never served on the strength
+    of its own response fields.
+    """
+    provenance = cached.get('collection_provenance')
+    if not isinstance(provenance, dict):
+        return False
+    providers = _report_providers(request, http_request, report, context=_diagnosis_query_context(request))
+    if set(provenance) != set(providers):
+        return False
+    for name, provider in providers.items():
+        stored = provenance[name]
+        if not _verifiable_provenance(stored):
+            return False
+        try:
+            fresh = await provider()
+        except Exception:
+            return False
+        batch = fresh if isinstance(fresh, EvidenceBatch) else EvidenceBatch(
+            fresh, 'available' if fresh else 'empty_or_unavailable',
+        )
+        if _batch_provenance_record(name, batch, owner_id=owner_id) != stored:
+            return False
+    return True
+
+
 async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request) -> dict:
     """Analyze supplied failure data using the actual caller's authority."""
     principal = require_authenticated_user(http_request)
@@ -199,7 +443,9 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         subject_id=request.report_id if report is not None else None,
         max_age_seconds=DIAGNOSIS_REUSE_MAX_AGE_SECONDS,
     )
-    if reusable is not None:
+    if reusable is not None and await _receipt_inputs_reprovable(
+        reusable['result'], request, http_request, report, owner_id=owner,
+    ):
         cached = dict(reusable['result'])
         cached['diagnosis_id'] = reusable['diagnosis_id']
         cached['reused'] = True
@@ -240,6 +486,7 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
             async with request_cancellation(http_request) as stop:
                 result = await _diagnose(
                     request, http_request, report,
+                    owner_id=owner,
                     stage_recorder=_record_stage,
                     stop=stop,
                     resume_from=resumed_stages,
@@ -365,6 +612,59 @@ def _diagnosis_repository() -> DiagnosisRepository:
     return DiagnosisRepository(settings.data_root / 'diagnosis' / 'runs.sqlite3', initialize=False)
 
 
+#: Stage checkpoint keys that describe the run without carrying evidence text.
+_STAGE_OBSERVATION_KEYS = ('recorded_at', 'providers', 'statuses', 'keys', 'round')
+#: Provenance keys that identify a read without exposing what was read.
+_PROVENANCE_OBSERVATION_KEYS = (
+    'source_type', 'content_sha256', 'completeness', 'batch_status', 'source_operation',
+)
+_RUN_FLAG_KEYS = ('cancel_requested', 'cancel_requested_at', 'cancelled_at', 'interrupted', 'reason')
+
+
+def _receipt_observation(receipt: dict) -> dict:
+    """Owner-visible receipt structure with evidence bodies and conclusions removed.
+
+    A stored receipt holds the evidence its collector read and the conclusion
+    derived from it. Neither can be re-proved on a read path: the original
+    request inputs are deliberately not persisted, so the caller's current
+    source permission and the sources' current versions cannot be re-read
+    here. What is returned is what the receipt itself still proves — which
+    providers were collected at which state, which stages ran, and the run's
+    lifecycle flags — with every raw batch, evidence entry and conclusion
+    field dropped. Full content is only obtainable by re-running the
+    diagnosis, which re-collects under the caller's current authority.
+    """
+    stored = receipt.get('result') if isinstance(receipt.get('result'), dict) else {}
+    stages: dict[str, dict] = {}
+    raw_stages = stored.get('stages')
+    for name, stage in (raw_stages.items() if isinstance(raw_stages, dict) else ()):
+        if isinstance(stage, dict):
+            stages[str(name)] = {
+                key: stage[key] for key in _STAGE_OBSERVATION_KEYS if key in stage
+            }
+    provenance: dict[str, dict] = {}
+    raw_provenance = stored.get('collection_provenance')
+    for name, record in (raw_provenance.items() if isinstance(raw_provenance, dict) else ()):
+        if isinstance(record, dict):
+            provenance[str(name)] = {
+                key: record[key] for key in _PROVENANCE_OBSERVATION_KEYS if key in record
+            }
+    evidence_collection = stored.get('evidence_collection')
+    observation = {
+        'observation': 'structural_only',
+        'evidence_collection': dict(
+            evidence_collection if isinstance(evidence_collection, dict) else {}
+        ),
+        'collection_provenance': provenance,
+        'current_stage': str(stored.get('current_stage') or ''),
+        'stages': stages,
+    }
+    for flag in _RUN_FLAG_KEYS:
+        if flag in stored:
+            observation[flag] = stored[flag]
+    return observation
+
+
 async def get_diagnosis_receipt(identifier: str, http_request: Request) -> dict:
     principal = require_authenticated_user(http_request)
     if not principal_has_reports_read(principal):
@@ -380,6 +680,10 @@ async def get_diagnosis_receipt(identifier: str, http_request: Request) -> dict:
         owner_id=owner,
     ):
         raise ApiError.not_found('Diagnosis not found')
+    # Owner/actor scoping and status stay visible; the stored evidence and
+    # conclusion do not survive a read that cannot re-prove them.
+    receipt['result'] = _receipt_observation(receipt)
+    receipt['evidence_redacted'] = True
     return receipt
 
 
@@ -388,114 +692,15 @@ async def _diagnose(
     http_request: Request,
     report: dict | None,
     *,
+    owner_id: str,
     stage_recorder=None,
     stop=None,
     resume_from=None,
 ) -> dict:
-    failure_location = StackTraceUtils.extract_failure_location(request.stack_trace or '', request.test_name)
-    class_names = [c for c in (request.class_names or []) if c]
-    if not class_names:
-        class_names = _extract_class_names_from_text(request.test_name, request.error_message)
-
-    keywords = _extract_failure_keywords(
-        request.test_name, request.error_message, request.stack_trace, request.module, class_names
-    )
-
-    async def _resolve_suite_target():
-        try:
-            if dependencies.resolve_suite_target is None:
-                raise RuntimeError('Suite target resolver is not configured')
-            return await run_owned_thread(
-                dependencies.resolve_suite_target,
-                config_manager.load_config(),
-                test_type=request.test_type,
-                suite_version=request.suite_version,
-                module=request.module,
-                test_name=request.test_name,
-                class_names=class_names,
-                source_path=request.source_path,
-            )
-        except Exception as target_error:
-            logger.warning('Suite target resolution failed: %s', redact_sensitive_text(target_error))
-            if dependencies.make_empty_suite_target is None:
-                raise RuntimeError('Empty suite target factory is not configured') from target_error
-            return EvidenceBatch(
-                dependencies.make_empty_suite_target(
-                    test_type=request.test_type,
-                    suite_version=request.suite_version,
-                    test_name=request.test_name,
-                    class_names=class_names,
-                    match_notes=[f'Resolution failed: {redact_sensitive_text(target_error)}'],
-                ),
-                'partial',
-            )
-
-    # 第五路召回：Android 系统机制背景知识（ADR 0014, background-only）。
-    # 报告上下文的 Android 版本统一转换为 API level 透传，version-aware
-    # rerank 在这条主入口同样生效（diagnosis_recalls 统一 helper）。
-    background_query = ' '.join(keywords[:6]) or request.test_name or (request.error_message or '')[:120]
-    background_api_level = android_api_level_from_request(request)
-
-    async def _collect_background():
-        from features.knowledge import retrieve_public_cdd_context
-
-        background_hits = await search_system_background(
-            background_query,
-            android_api_level=background_api_level,
-        )
-        try:
-            context = await run_owned_thread(
-                retrieve_public_cdd_context,
-                background_query,
-                android_api_level=background_api_level,
-                existing_hits=background_hits,
-            )
-        except Exception as exc:
-            logger.warning('Public CDD context unavailable: %s', type(exc).__name__)
-            return EvidenceBatch([background_hits, []], 'partial' if background_hits else 'failed')
-        return EvidenceBatch(
-            [background_hits, context], 'available' if background_hits or context else 'empty_or_unavailable'
-        )
-
-    async def _collect_source():
-        source_search_results = []
-        failed_searches = 0
-        search_terms = list(class_names[:3])
-        if failure_location and failure_location.get('file_name'):
-            search_terms.append(failure_location['file_name'])
-        search_terms.extend(keywords[:3])
-
-        source_search_coros = [
-            run_owned_thread(search_indexed_source, term, failure_location, 5, request.android_version or '')
-            for term in dict.fromkeys(search_terms)
-            if term
-        ]
-        if source_search_coros:
-            seen_paths = set()
-            for hits in await asyncio.gather(*source_search_coros, return_exceptions=True):
-                if isinstance(hits, Exception):
-                    failed_searches += 1
-                    logger.warning('Source search failed: %s', redact_sensitive_text(hits))
-                    continue
-                for hit in hits or []:
-                    dedup_key = (hit.get('project'), hit.get('path'), hit.get('line'))
-                    if dedup_key not in seen_paths:
-                        seen_paths.add(dedup_key)
-                        source_search_results.append(hit)
-        return EvidenceBatch(
-            source_search_results[:10],
-            ('partial' if source_search_results else 'failed')
-            if failed_searches
-            else ('available' if source_search_results else 'empty_or_unavailable'),
-        )
-
-    async def _collect_linked(provider):
-        if not report or provider is None:
-            return EvidenceBatch([], 'empty_or_unavailable')
-        result = await run_owned_thread(provider, http_request, report, keywords)
-        entries = result.get('entries') or []
-        # A retained snapshot/attempt is only a bounded candidate for this testcase.
-        return EvidenceBatch(entries, 'partial' if entries else 'empty_or_unavailable')
+    context = _diagnosis_query_context(request)
+    failure_location = context['failure_location']
+    class_names = context['class_names']
+    keywords = context['keywords']
 
     async def _synthesize(batches):
         background = batches['background'].value or ([], [])
@@ -531,16 +736,7 @@ async def _diagnose(
             }
 
     ai_result, batches = await run_diagnosis(
-        {
-            'suite': _resolve_suite_target,
-            'history': lambda: search_knowledge_base(http_request, request, keywords),
-            'mainline_exemptions': lambda: search_mainline_exemptions(request),
-            'mainline_patches': lambda: search_mainline_security_patches(request),
-            'background': _collect_background,
-            'source': _collect_source,
-            'device': lambda: _collect_linked(getattr(dependencies, 'collect_device_evidence', None)),
-            'redmine': lambda: _collect_linked(getattr(dependencies, 'collect_issue_evidence', None)),
-        },
+        _report_providers(request, http_request, report, context=context),
         _synthesize,
         required={'suite': {'available', 'partial'}},
         stage_recorder=stage_recorder,
@@ -583,6 +779,12 @@ async def _diagnose(
         'ai_result': ai_result,
         'source_search_results': source_search_results[:10],
         'evidence_collection': {name: batch.status for name, batch in batches.items()},
+        # Collection-side identity of every synthesis input. The reuse gate
+        # reads this record, never the response sections derived from it.
+        'collection_provenance': {
+            name: _batch_provenance_record(name, batch, owner_id=owner_id)
+            for name, batch in batches.items()
+        },
         'linked_evidence': linked_evidence,
         'evidence_ledger': evidence_ledger,
         'claim_bindings': claim_bindings,

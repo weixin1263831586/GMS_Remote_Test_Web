@@ -393,11 +393,17 @@ class BuildService:
         return started
 
     def start_job(self, job_id: str, server_password: str = "") -> dict[str, Any]:
+        """Launch a queued job after re-checking its recorded workspace pin.
+
+        Every return path is the public job view: the internal row keeps the
+        host/account/directory binding that authorizes the launch, and callers
+        never receive it.
+        """
         job = self.store.get_job(job_id)
         if not job:
             raise BuildNotFoundError("Build job not found")
         if job["status"] != JOB_QUEUED:
-            return job
+            return self._decorate_job(job)
         effective_password = server_password or self._runtime_passwords.get(job["id"])
         server = self._with_runtime_password(self._get_server(job["server_id"]), effective_password)
         template = self._get_template(job["template_id"])
@@ -409,25 +415,16 @@ class BuildService:
         backend = self._backend(server)
         with self._launch_lock(job_id) as owns_launch:
             if not owns_launch:
-                return self.store.get_job(job_id)
+                return self._decorate_job(self.store.get_job(job_id))
             claimed = self.store.claim_queued_job(
                 job_id, server_id=server["id"],
                 max_concurrent=int(server.get("max_concurrent_jobs") or 1),
                 remote_workspace=prepared.workspace,
             )
             if claimed is None:
-                return self.store.get_job(job_id)
+                return self._decorate_job(self.store.get_job(job_id))
             try:
-                source_id = str(claimed.get("sdk_source_id") or "")
-                if source_id:
-                    current_pin = self._pin_workspace_manifest(
-                        source_id, str(claimed.get("sdk_revision") or ""), prepared.workspace, server,
-                    )
-                    from features.sdk import manifest_conflict
-
-                    mismatch = manifest_conflict(json.loads(claimed.get("manifest_json") or "{}"), current_pin)
-                    if mismatch:
-                        raise BuildExecutionError(mismatch)
+                self._recheck_workspace_manifest(claimed, prepared.workspace, server)
                 started = backend.start(
                     server=server, job_id=job_id, prepared=prepared,
                     init_commands=prepared.init_commands,
@@ -443,8 +440,8 @@ class BuildService:
                     error=str(exc), finished_at=utc_now_iso(),
                 )
                 self._runtime_passwords.pop(job_id)
-                return failed
-            return self.store.update_job(
+                return self._decorate_job(failed)
+            updated = self.store.update_job(
                 job_id,
                 expected_status=JOB_RUNNING,
                 expected_generation=claimed.get("attempt_generation"),
@@ -452,6 +449,7 @@ class BuildService:
                 remote_session=started["session"],
                 remote_log_path=started["log_path"],
             )
+            return self._decorate_job(updated)
 
     @contextmanager
     def _launch_lock(self, job_id: str) -> Iterator[bool]:
@@ -817,17 +815,155 @@ class BuildService:
     def _pin_workspace_manifest(
         source_id: str, revision: str, workspace: str, server: dict[str, Any],
     ) -> dict[str, Any] | None:
-        """Pin the checkout used by the build where its identity can be checked."""
+        """Pin the checkout the build will compile, with its host and account.
+
+        The pin records the Git objects of the workspace *the job builds in*
+        plus the environment they were read from: a local backend reads the
+        Controller filesystem, an SSH backend reads the build host over the
+        source's own configured connection. The build server and the SDK source
+        must name the same connection *before* that read happens, so a
+        divergent deployment is refused without contacting either host. The
+        read itself keeps the audited SSH transport and its host-key check.
+        """
         if not str(source_id or "").strip():
             return None
-        if server.get("backend") != "local":
-            raise BuildExecutionError("远端构建暂无法校验 SDK 工作区来源")
-        from features.sdk import SourceProviderError, pin_workspace_manifest
+        if server.get("backend") not in ("local", "ssh"):
+            raise BuildExecutionError(
+                f"构建后端 {server.get('backend')} 不支持校验 SDK 工作区来源"
+            )
+        from features.sdk import (
+            SourceProviderError,
+            pin_workspace_manifest,
+            source_registry,
+        )
 
         try:
-            return pin_workspace_manifest(source_id.strip(), revision, workspace=workspace)
+            provider = source_registry().get(source_id.strip())
         except SourceProviderError as exc:
             raise BuildExecutionError(f"无法固定 SDK 工作区 manifest 版本：{exc}") from exc
+        BuildService._require_source_on_server(provider, server)
+        try:
+            pin = pin_workspace_manifest(source_id.strip(), revision, workspace=workspace)
+        except SourceProviderError as exc:
+            raise BuildExecutionError(f"无法固定 SDK 工作区 manifest 版本：{exc}") from exc
+        BuildService._require_pin_on_server(pin, server)
+        return pin
+
+    @staticmethod
+    def _server_connection(server: dict[str, Any]) -> tuple[str, int, str]:
+        """The ``(host, port, username)`` a build server connects with."""
+        try:
+            return (
+                str(server.get("host") or "").strip(),
+                int(server.get("port") or 22),
+                str(server.get("username") or "").strip(),
+            )
+        except (TypeError, ValueError) as exc:
+            raise BuildExecutionError("构建服务器连接参数无法用于工作区绑定校验") from exc
+
+    @staticmethod
+    def _require_source_on_server(provider: Any, server: dict[str, Any]) -> None:
+        """Refuse a source/build-server pair before any remote read.
+
+        The SDK source and the build server are two admin-configured entries
+        that must describe the same machine: a local backend can only build a
+        Controller-local checkout, and an SSH backend can only build a checkout
+        its own connection reads. Checking the configuration first means a
+        divergent entry costs no SSH round trip and no data transfer.
+        """
+        kind = str(getattr(provider, "kind", ""))
+        if server.get("backend") == "local":
+            if kind != "local_git":
+                raise BuildExecutionError(
+                    "SDK 源工作区不在构建本机，无法固定本次构建的工作区来源"
+                )
+            return
+        host, port, username = BuildService._server_connection(server)
+        config = getattr(provider, "config", None)
+        provider_target = (
+            str(getattr(config, "ssh_host", "") or "").strip(),
+            int(getattr(config, "ssh_port", 0) or 0),
+            str(getattr(config, "ssh_username", "") or "").strip(),
+        )
+        if kind != "ssh_git" or not host or provider_target != (host, port, username):
+            raise BuildExecutionError(
+                "SDK 源工作区不在该构建服务器上（主机/端口/账号不一致），"
+                "无法固定本次构建的工作区来源"
+            )
+
+    @staticmethod
+    def _require_pin_on_server(pin: dict[str, Any], server: dict[str, Any]) -> None:
+        """The pinned checkout must be the one this build host compiles.
+
+        A pin read on another machine says nothing about this build, so the
+        recorded binding is compared with the server the job will launch on.
+        The configuration check runs first; this confirms what the source
+        actually reported before the pin is stored.
+        """
+        binding = pin.get("workspace_binding") if isinstance(pin, dict) else None
+        binding = binding if isinstance(binding, dict) else {}
+        if server.get("backend") == "local":
+            if binding.get("kind") != "local":
+                raise BuildExecutionError(
+                    "SDK 源工作区不在构建本机，无法固定本次构建的工作区来源"
+                )
+            return
+        try:
+            actual = (
+                str(binding.get("host") or "").strip(),
+                int(binding.get("port") or 0),
+                str(binding.get("username") or "").strip(),
+            )
+        except (TypeError, ValueError) as exc:
+            raise BuildExecutionError("构建服务器连接参数无法用于工作区绑定校验") from exc
+        expected = BuildService._server_connection(server)
+        if binding.get("kind") != "ssh" or not expected[0] or actual != expected:
+            raise BuildExecutionError(
+                "SDK 源工作区不在该构建服务器上（主机/端口/账号不一致），"
+                "无法固定本次构建的工作区来源"
+            )
+
+    def _recheck_workspace_manifest(
+        self, claimed: dict[str, Any], workspace: str, server: dict[str, Any],
+    ) -> None:
+        """Re-check the recorded workspace pin against the environment now.
+
+        A queued job can be promoted long after creation, on a host that changed
+        in between. The recorded pin is resolved again in the same host and
+        directory before the launch command runs; a manifest that moved or a
+        pin taken elsewhere fails the attempt instead of compiling an
+        unrecorded tree. Only a job that never named an SDK source is exempt:
+        a job that declared one but cannot show its pin must not start.
+        """
+        source_id = str(claimed.get("sdk_source_id") or "").strip()
+        recorded: Any
+        try:
+            recorded = json.loads(claimed.get("manifest_json") or "{}")
+        except json.JSONDecodeError:
+            recorded = None
+        if not source_id:
+            if isinstance(recorded, dict) and recorded:
+                raise BuildExecutionError(
+                    "构建任务记载了工作区 manifest 却没有声明 SDK 源，"
+                    "无法在启动前复核来源"
+                )
+            return
+        if not isinstance(recorded, dict) or not recorded:
+            raise BuildExecutionError(
+                "构建任务声明了 SDK 源但缺少工作区 manifest 记载，"
+                "无法在启动前复核来源；请重建该任务"
+            )
+        from features.sdk import manifest_conflict, workspace_binding_conflict
+
+        current_pin = self._pin_workspace_manifest(
+            source_id, str(claimed.get("sdk_revision") or ""), workspace, server,
+        ) or {}
+        mismatch = (
+            workspace_binding_conflict(recorded, current_pin)
+            or manifest_conflict(recorded, current_pin)
+        )
+        if mismatch:
+            raise BuildExecutionError(f"构建前工作区来源复核失败：{mismatch}")
 
     def _seal_artifacts(self, job_id: str, artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Record the SHA-256 of every artifact the job reported.
@@ -960,6 +1096,10 @@ class BuildService:
         Matching a device is a separate authorized read of that device, so this
         reports the build side only. A missing pin or digest keeps the binding
         unresolved rather than claiming a fingerprint belongs to this build.
+        The published manifest only says that a workspace/environment binding
+        was recorded and what shape it has: host, account and directory stay
+        internal, and no field here asserts that this build ran, compiled that
+        tree, or reached any device.
         """
         fingerprint = str(manifest.get("build_fingerprint") or "")
         missing = []
@@ -1391,7 +1531,28 @@ class BuildService:
         return public
 
     @staticmethod
+    def _public_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+        """Publish the manifest pin without its internal host/path binding.
+
+        The stored row keeps the host, account and directory digest needed to
+        re-check the workspace before a launch; callers of the job/evidence API
+        only learn that a binding was recorded and what shape it has. Nothing
+        here says the build compiled, ran, or matched a device.
+        """
+        from features.sdk import public_workspace_binding
+
+        published = dict(manifest or {})
+        binding = published.get("workspace_binding")
+        if isinstance(binding, dict) and "recorded" in binding:
+            # Already the public shape (an inner caller decorated first): keep
+            # it instead of degrading it a second time.
+            return published
+        published["workspace_binding"] = public_workspace_binding(binding)
+        return published
+
+    @staticmethod
     def _decorate_job(job: dict[str, Any]) -> dict[str, Any]:
+        """Job row as returned to callers: parsed fields, public manifest."""
         decorated = dict(job)
         try:
             decorated["parameters"] = json.loads(job.get("parameters_json") or "{}")
@@ -1407,4 +1568,10 @@ class BuildService:
             except json.JSONDecodeError:
                 value = {}
             decorated[field] = value if isinstance(value, dict) else {}
+        if decorated["manifest"]:
+            decorated["manifest"] = BuildService._public_manifest(decorated["manifest"])
+        # The raw column keeps the internal host/account/directory binding and
+        # is not part of the published job; ``manifest`` above is the public
+        # view of the same record.
+        decorated.pop("manifest_json", None)
         return decorated

@@ -114,19 +114,25 @@ def command_reports_running(output: str | None) -> bool:
     return any(line.strip() == 'RUNNING' for line in (output or '').splitlines())
 
 
+def _stat_fields(pid: int) -> list[str]:
+    """Fields after ``comm`` in ``/proc/<pid>/stat``; empty when unavailable."""
+    try:
+        raw = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
+    except OSError:
+        return []
+    fields = raw.rsplit(')', 1)[-1].split()
+    return fields if len(fields) > 19 else []
+
+
 def process_start_token(pid: int) -> str:
     """Linux start-time token for ``pid``; a reused pid has a different value.
 
     Empty when the process is gone or ``/proc`` is unavailable, which lets a
     caller treat "no token" as "cannot prove the same process".
     """
-    try:
-        raw = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
-    except OSError:
-        return ''
-    fields = raw.rsplit(')', 1)[-1].split()
+    fields = _stat_fields(pid)
     # Field 22 (starttime) is index 19 of the fields that follow comm.
-    return fields[19] if len(fields) > 19 else ''
+    return fields[19] if fields else ''
 
 
 def process_is_alive(pid: int) -> bool:
@@ -156,6 +162,11 @@ def process_identity_matches(process_id: str, process_start: str) -> bool:
     except (TypeError, ValueError):
         return False
     if not process_is_alive(pid):
+        return False
+    # A zombie no longer executes anything: an unreaped dead executor must
+    # not keep its lease, even though its /proc entry still answers.
+    fields = _stat_fields(pid)
+    if fields and fields[0] == 'Z':
         return False
     recorded, current = process_start_token(pid), str(process_start or '')
     if recorded and current:

@@ -10,6 +10,21 @@ from pathlib import Path
 from features.test_execution.suite_tasks import SuiteTaskStore
 
 
+def _creator_process_is_gone():
+    """Evidence that the crashed Controller no longer exists.
+
+    Startup recovery may take over a row only once its recorded creator is
+    proven gone; a store-level test keeps this process alive, so it injects
+    that evidence instead of pretending a live Controller lost its lease.
+    """
+    from unittest.mock import patch
+
+    return patch(
+        "features.test_execution.suite_tasks.process_identity_matches",
+        return_value=False,
+    )
+
+
 class SuiteTaskStoreTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -106,7 +121,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
         registry = TaskRegistry(Path(self.temp.name) / "registry.sqlite3")
         with patch.object(task_mirror, "_registry", registry):
             self.store.create(self.task())
-            reclaimed = self.store.reclaim("task-1")
+            with _creator_process_is_gone():
+                reclaimed = self.store.reclaim("task-1")
             self.assertEqual(reclaimed["execution_generation"], 2)
             stale = self.store.update(
                 "task-1", expected_generation=1, status="completed", progress=100,
@@ -130,7 +146,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
             archive = Path(self.temp.name) / "suite.zip"
             with zipfile.ZipFile(archive, "w") as handle:
                 handle.writestr("suite/plan.xml", "<suite/>")
-            reclaimed = self.store.reclaim("task-2")
+            with _creator_process_is_gone():
+                reclaimed = self.store.reclaim("task-2")
             self.assertFalse(commit_downloaded_archive(
                 "task-2", str(archive), generation=1, filename="suite.zip", store=self.store,
             ))
@@ -211,7 +228,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
         self.store.update(
             "task-archive", expected_generation=1, status="downloading", progress=10,
         )
-        self.store.reclaim("task-archive")
+        with _creator_process_is_gone():
+            self.store.reclaim("task-archive")
 
         self.assertFalse(publish_downloaded_archive(
             "task-archive", str(archive), generation=1, filename="cts.zip", store=self.store,
@@ -271,7 +289,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
             patch("features.test_execution.transfers_api._schedule_suite_task", side_effect=_close),
         ):
             config.load_config.return_value = {}
-            recover_suite_tasks()
+            with _creator_process_is_gone():
+                recover_suite_tasks()
 
         self.assertTrue(zipfile.is_zipfile(archive))
         self.assertEqual(Path(str(archive) + ".part").read_bytes(), b"partial-swap")
@@ -307,7 +326,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
             patch("features.test_execution.transfers_api._schedule_suite_task"),
         ):
             config.load_config.return_value = {}
-            recover_suite_tasks()
+            with _creator_process_is_gone():
+                recover_suite_tasks()
 
         self.assertTrue(zipfile.is_zipfile(archive))
         self.assertFalse(previous.exists())
@@ -343,7 +363,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
             patch("features.test_execution.transfers_api.get_default_suites_path", return_value=str(root)),
         ):
             config.load_config.return_value = {}
-            recover_suite_tasks()
+            with _creator_process_is_gone():
+                recover_suite_tasks()
 
         visible = root / "suite" / "payload.txt"
         self.assertEqual(visible.read_bytes(), b"previous-suite")
@@ -477,7 +498,8 @@ class SuiteTaskStoreTests(unittest.TestCase):
             "status": "queued",
         })
         self.store.update("extract-1", expected_generation=1, status="extracting", progress=0)
-        self.store.reclaim("extract-1")
+        with _creator_process_is_gone():
+            self.store.reclaim("extract-1")
 
         with patch.object(suite_tasks.runtime, "suite_task_store", self.store):
             asyncio.run(suite_tasks.run_suite_extract_task(

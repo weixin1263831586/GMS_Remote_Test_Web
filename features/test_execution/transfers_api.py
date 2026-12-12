@@ -53,6 +53,9 @@ from .suite_tasks import (
     cleanup_old_suite_tasks as _cleanup_old_suite_tasks,
 )
 from .suite_tasks import (
+    public_suite_task as _public_suite_task,
+)
+from .suite_tasks import (
     publish_extracted_suite as _publish_extracted_suite,
 )
 from .suite_tasks import (
@@ -328,7 +331,7 @@ async def get_test_suite_download_status(request: Request, task_id: str):
     )
     if not task:
         return error_response("Download task not found", 404)
-    return JSONResponse(content={"success": True, "task": task})
+    return JSONResponse(content={"success": True, "task": _public_suite_task(task)})
 
 
 @router.get("/api/test/suites/archives")
@@ -426,7 +429,7 @@ async def get_test_suite_extract_status(request: Request, task_id: str):
     )
     if not task:
         return error_response("Extract task not found", 404)
-    return JSONResponse(content={"success": True, "task": task})
+    return JSONResponse(content={"success": True, "task": _public_suite_task(task)})
 
 
 def recover_suite_tasks() -> list[asyncio.Task]:
@@ -446,10 +449,22 @@ def recover_suite_tasks() -> list[asyncio.Task]:
         if not task_id:
             continue
         # 启动恢复：先在本进程内竞得唯一恢复权，再推进注册表世代。
-        reclaimed = runtime.suite_task_store.reclaim(task_id)
+        # 单行隔离：一个任务竞权失败（注册表暂不可用、活持有者租约未释放）
+        # 只跳过该任务，不中断同一批其余任务的恢复。
+        try:
+            reclaimed = runtime.suite_task_store.reclaim(task_id)
+        except RuntimeError as exc:
+            logger.warning("Suite transfer recovery skipped task %s: %s", task_id, exc)
+            continue
         if reclaimed is None:
             continue
         generation = int(reclaimed["execution_generation"])
+        if not runtime.suite_task_store.holds(task_id, generation):
+            # Re-check before the first side effect of the pass: reconciling a
+            # remote stage or restoring a local tree must not act for a
+            # generation whose authority moved on between reclaim and here.
+            logger.info("Suite transfer recovery skipped task %s: authority moved", task_id)
+            continue
         if str(reclaimed.get("transport") or "") == "ssh":
             suite_remote_publish.recover_ssh_suite_task(reclaimed, generation)
             continue
@@ -618,6 +633,10 @@ async def extract_test_suite_archive(request: Request, req: TestSuiteExtractRequ
                 shutil.rmtree(staged_parent, ignore_errors=True)
             return JSONResponse(content={"success": True, **result})
         except HTTPException:
+            raise
+        except ApiError:
+            # open_transfer 的依赖不可用属于语义化基础设施失败：透传其
+            # 错误码 envelope（503 DEPENDENCY_UNAVAILABLE），不落成 500。
             raise
         except Exception:
             suite_transfers.close_transfer(

@@ -114,12 +114,24 @@ class SearchSystemBackgroundTests(unittest.TestCase):
         self.assertTrue(out[0]["license"])
 
 
+def _request(**fields):
+    from features.reports.api_helpers import ReportDiagnosisRequest
+
+    return ReportDiagnosisRequest(test_name="Class#test", class_names=["Class"], **fields)
+
+
+def _context(request=None):
+    from features.reports.diagnosis_service import _diagnosis_query_context
+
+    return _diagnosis_query_context(request or _request())
+
+
 class DiagnosisPayloadTests(unittest.TestCase):
     def test_diagnosis_source_exposes_background_key(self):
         """编排返回的 payload 必须带 system_background_results（分栏命名）。"""
         import inspect
 
-        from features.reports.diagnosis_service import _diagnose
+        from features.reports.diagnosis_service import _diagnose, _report_providers
 
         source = inspect.getsource(_diagnose)
         tree = ast.parse(source)
@@ -128,16 +140,29 @@ class DiagnosisPayloadTests(unittest.TestCase):
             and any(isinstance(key, ast.Constant) and key.value == "system_background_results" for key in node.keys)
             for node in ast.walk(tree)
         ))
-        self.assertIn("search_system_background", source)
+        # 第五路召回由生产 collector 工厂提供（_diagnose 唯一采集入口）。
+        self.assertIn("background", _report_providers(_request(), object(), None, context=_context()))
 
     def test_diagnosis_forwards_api_level_from_request(self):
         """编排必须把报告上下文的 API level 传给第五路召回（版本贯通回归）。"""
-        import inspect
+        from unittest.mock import patch
 
-        from features.reports.diagnosis_service import _diagnose
+        from features.reports import diagnosis_service
 
-        source = inspect.getsource(_diagnose)
-        self.assertIn("android_api_level_from_request", source)
+        captured = {}
+
+        async def fake_background(query, *, android_api_level=None):
+            captured['api_level'] = android_api_level
+            return []
+
+        request = _request(suite_version="16.0_r1")
+        providers = diagnosis_service._report_providers(
+            request, object(), None, context=_context(request),
+        )
+        with patch.object(diagnosis_service, "search_system_background", fake_background), \
+                patch("features.knowledge.retrieve_public_cdd_context", lambda *a, **k: []):
+            asyncio.run(providers["background"]())
+        self.assertEqual(captured['api_level'], 36)
 
 
 class AndroidApiLevelFromRequestTests(unittest.TestCase):

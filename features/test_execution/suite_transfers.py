@@ -14,6 +14,9 @@ import time
 import uuid
 from typing import Any
 
+from foundation.error_model import ApiError
+from foundation.task_mirror import bound_task_registry
+
 from . import runtime, suite_remote_publish
 
 
@@ -21,13 +24,23 @@ logger = logging.getLogger(__name__)
 
 
 def open_transfer(identity, **fields: Any) -> tuple[str, int]:
-    """Record one suite transfer before its publication starts."""
+    """Record one suite transfer, accepted only when the registry can address it.
+
+    A row the shared registry cannot verify is never handed back as a running
+    task: the caller would start side effects that no fence can govern, and
+    the row would sit silently until a later recovery pass executed it. The
+    rejection is committed instead — the untouched generation-1 row closes as
+    terminal with its mirror receipt in the same transaction — so a delivery
+    recovery after the outage cannot resume the refused transfer.
+    """
     store = runtime.suite_task_store
     if store is None:
         raise RuntimeError("suite task store is not configured")
+    if bound_task_registry() is None:
+        raise ApiError.dependency_unavailable("套件传输注册表未接入，任务不能启动")
     task_id = str(uuid.uuid4())
     now = time.time()
-    generation = store.create({
+    generation = int(store.create({
         "task_id": task_id,
         "owner_id": identity.owner_id,
         "actor_id": identity.actor_id,
@@ -36,8 +49,14 @@ def open_transfer(identity, **fields: Any) -> tuple[str, int]:
         "created_at": now,
         "updated_at": now,
         **fields,
-    })
-    return task_id, int(generation)
+    }))
+    if not store.holds(task_id, generation):
+        if store.reject_created(task_id, error="套件传输未被共享注册表接受，任务未启动"):
+            raise ApiError.dependency_unavailable("套件传输注册表暂不可用，任务未启动")
+        # Rejection could not CAS: another lifecycle already took the row, so
+        # this caller must not claim that nothing will run.
+        raise ApiError.conflict("套件传输已被其他执行者接管，不能重复启动")
+    return task_id, generation
 
 
 def close_transfer(task_id: str, generation: int, status: str, **fields: Any) -> None:

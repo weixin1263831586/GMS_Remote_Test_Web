@@ -85,8 +85,8 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GMS助手</title>
 <link rel="stylesheet" href="/static/css/theme.css?v=f73ae7a7827f">
-<link rel="stylesheet" href="/static/css/ui-sizing.css?v=3fb15623966f">
-<link rel="stylesheet" href="/static/css/typography.css?v=f04c2f7b1052">
+<link rel="stylesheet" href="/static/css/ui-sizing.css?v=97727e39259d">
+<link rel="stylesheet" href="/static/css/typography.css?v=d306f242fa6a">
 <style>
   html, body { margin: 0; height: 100%; background: var(--page-background);
       }
@@ -309,7 +309,7 @@ async def _proxy_gms_assistant_path(path: str, request: Request, proxy_base: str
         if path.startswith("public/agents/") and path.endswith("/chat"):
             return HTMLResponse(
                 """<!doctype html><html lang='zh-CN' data-ui-type-root='assistant-unconfigured'><meta charset='utf-8'>
-<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=f73ae7a7827f"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=3fb15623966f"><link rel="stylesheet" href="/static/css/typography.css?v=f04c2f7b1052"><style>
+<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=f73ae7a7827f"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=97727e39259d"><link rel="stylesheet" href="/static/css/typography.css?v=d306f242fa6a"><style>
 body{margin:0;color:var(--text-primary);background:var(--page-background)}
 main{max-width:640px;margin:8vh auto;padding:28px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px}
 code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}

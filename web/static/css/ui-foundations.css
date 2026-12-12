@@ -11,16 +11,14 @@
     stroke-linejoin: round;
     pointer-events: none;
 }
-/* Colored emoji and outline symbols share the existing icon geometry. */
+/* Colored emoji and outline symbols share the existing icon geometry.
+   Emoji font stack and glyph sizes are typography rules (typography/shared-diagrams.css). */
 :is(.ui-icon--emoji, .test-action-icon) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     line-height: 1;
-    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
 }
-.ui-icon--emoji { font-size: 1em; }
-.ui-icon-button > .ui-icon--emoji { font-size: var(--ui-control-icon-size); }
 /* One color system for shared outline symbols. Color follows action semantics,
    not arbitrary page styles. Brand favicons remain unmodified. */
 /* Unrecognized icons keep the original currentColor fallback. */

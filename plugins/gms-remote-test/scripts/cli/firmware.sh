@@ -65,6 +65,13 @@ gms-rt-burn-firmware() {
         error "--burn-mode must be auto or uf"
         return "$GMS_RT_EXIT_USAGE"
     fi
+    if [ "$wait_online" = "1" ] && [ "$async_burn" = "1" ]; then
+        # 受理型烧写在响应返回时即结束，设备上线等待只能在终态之后做。
+        # 静默忽略 --wait-online 会让调用方以为已经等到上线，因此在任何
+        # 传输、审批或提交之前直接拒绝。
+        error "--wait-online 与 --async 互斥：异步受理烧写请先 gms-rt-burn-status 等到终态，再 gms-rt-devices-wait；需要阻塞等待则去掉 --async"
+        return "$GMS_RT_EXIT_USAGE"
+    fi
 
     [ -z "$firmware_path" ] && { error "Firmware path required. Usage: gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]] [--async]"; return 1; }
     [ -z "$devices" ] && { error "Devices required. Usage: gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]] [--async]"; return 1; }
@@ -148,9 +155,6 @@ gms-rt-burn-firmware() {
             fi
             success "Firmware burn accepted"
             echo "$body" | jq '.'
-            if [ "$wait_online" = "1" ]; then
-                warning "--wait-online 与 --async 互斥：设备上线等待请在烧写终态后执行 gms-rt-devices-wait"
-            fi
             return 0
         fi
         success "Firmware burn completed successfully"

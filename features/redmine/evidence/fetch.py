@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from .service import (
     ATTACHMENT_CONNECT_TIMEOUT_SECONDS,
     ATTACHMENT_READ_TIMEOUT_SECONDS,
     DERIVE_CONCURRENCY,
+    DERIVED_TEXT_MAX_CHARS,
     DOWNLOAD_POLICIES,
     MAX_ATTACHMENT_BYTES,
     MAX_REDIRECTS,
@@ -521,6 +523,7 @@ class EvidenceFetcher:
         derived_rel = ""
         derived_error = ""
         derived_status = ""
+        derived_budget = 0
         kind = str(artifact.get("kind") or "unknown")
         # 派生是原件字节的纯函数：同一 owner 的其它终态快照已按这个摘要
         # 派生出文本时，本快照发布自己的独立副本，不再重复转码/OCR/解包。
@@ -538,7 +541,7 @@ class EvidenceFetcher:
                 exclude_snapshot_id=str(artifact.get("snapshot_id") or ""),
             )
         if reused is not None:
-            derived_rel, derived_status, derived_error = reused
+            derived_rel, derived_status, derived_error, derived_budget = reused
         elif kind in {"text", "log"}:
             derived_rel, derived_error = await asyncio.to_thread(
                 derive_text_file, self.store, artifact_id, snapshot_rel, absolute,
@@ -579,6 +582,7 @@ class EvidenceFetcher:
             stored_path=target_rel,
             derived_text_path=derived_rel,
             derived_status=derived_status,
+            derived_budget=derived_budget,
             detected_content_type=detected_type,
             error="; ".join(part for part in (size_note, derived_error) if part),
         )
@@ -756,20 +760,21 @@ class EvidenceFetcher:
                         )
                 except Exception as exc:  # 派生器未捕获的异常也只记派生状态
                     derived_rel, note = "", f"派生异常: {type(exc).__name__}"
-                if derived_rel:
-                    derived_status = "partial" if note else "ready"
-                else:
-                    derived_status = "missing" if note else "empty"
                 existing = self.store.get_artifact(job["artifact_id"]) or {}
+                retained_error = str(existing.get("error") or "")
+                derived_status = _derivation_status(
+                    derived_rel, note, retained_error, empty_status="empty",
+                )
                 merged_error = "; ".join(
                     part
-                    for part in (str(existing.get("error") or ""), str(note or ""))
+                    for part in (retained_error, str(note or ""))
                     if part
                 )
                 self.store.update_artifact(
                     job["artifact_id"],
                     derived_text_path=derived_rel,
                     derived_status=derived_status,
+                    derived_budget=DERIVED_TEXT_MAX_CHARS,
                     error=merged_error,
                 )
                 if derived_status in {"missing", "partial"}:
@@ -957,22 +962,92 @@ class EvidenceFetcher:
         write_atomic_bytes(path, data)
 
 
+_COVERAGE_GAP_MARKERS = ("未提取", "未计入索引", "索引不完整", "未覆盖")
+# 旧部署/旧语义里"字符预算不足导致索引不全"的告警词：重建会用当前预算重跑
+# 同一份字节并给出自己的结论，因此这些片段由新结论取代。
+_BUDGET_VERDICT_MARKERS = ("超阈值", "上限", "超过阈值", "派生预算")
+_BUDGET_NUMBER_RE = re.compile(r"(\d+)\s*字符(?:派生)?预算")
+
+
+def _budget_note_is_superseded(part: str, current_budget: int) -> bool:
+    """Whether one error part is a budget verdict the current rebuild re-decides.
+
+    Only notes in the budget vocabulary (``超阈值``/``上限``/``超过阈值``/
+    ``派生预算``) can be superseded, and only when they do not quote the
+    current budget: a part that names today's budget describes today's own
+    outcome, so keeping it is the honest reading even if the rerun reported
+    nothing new. Every other note (a read-side member limit, an unsupported
+    format, an unreadable member) states a gap this rebuild did not
+    re-examine and is always retained.
+    """
+    if not any(marker in part for marker in _BUDGET_VERDICT_MARKERS):
+        return False
+    match = _BUDGET_NUMBER_RE.search(part)
+    if match and int(match.group(1)) == int(current_budget):
+        return False
+    return True
+
+
+def _retains_coverage_gap(error: str) -> bool:
+    """Whether an error field still reports evidence the index does not cover.
+
+    A derivation status is not decided by the newest run alone: a retained
+    note about a skipped/unreadable member keeps the artifact out of ``ready``
+    because nothing in a later run proves that gap closed. Completeness is only
+    claimed when the text exists *and* no coverage gap remains recorded.
+    """
+    return any(
+        marker in part
+        for part in str(error or "").split("; ")
+        if part
+        for marker in _COVERAGE_GAP_MARKERS
+    )
+
+
+def _derivation_status(
+    derived: str, note: str, retained_error: str, *, empty_status: str,
+) -> str:
+    """Status for one finished derivation from text, new note and retained gaps.
+
+    ``empty_status`` is what the owning call site records when a derivation ran
+    and produced no text (``empty`` for OCR/archives, "" for original UTF-8
+    text that needs no derived copy).
+    """
+    if derived:
+        return "partial" if note or _retains_coverage_gap(retained_error) else "ready"
+    if note or _retains_coverage_gap(retained_error):
+        return "missing"
+    return empty_status
+
+
 def repair_budget_indexes(store, snapshot):
+    """Rebuild indexes whose recorded derivation predates the current budget.
+
+    Older deployments capped the derived text at a much smaller character
+    budget; rows derived under such a cap keep ``derived_status`` of
+    ``partial``/``missing`` with a budget note. The rebuild is gated by the
+    budget actually recorded on the row (``derived_budget``), not by the error
+    text alone: search runs this on every query, so re-deriving a row that is
+    already current would repeat the same full parse and reach no new state.
+    A recorded ``0`` marks a pre-migration row and is rebuilt once.
+    """
     repaired = False
     snapshot_id = snapshot["snapshot_id"]
     artifacts = store.list_artifacts(snapshot_id)
-    # 内部路径同样用一次快照级读取，不逐附件开库；候选筛选仍只看
-    # status/derived_status/error，与修复语义一致。
+    # 内部路径同样用一次快照级读取，不逐附件开库；候选筛选只看
+    # status/derived_status 与该行记录的实际派生预算。
     internal_paths = store._internal_artifact_paths(snapshot_id)
     for artifact in artifacts:
         error = str(artifact.get("error") or "")
         if (artifact.get("status") != "ready"
-                or artifact.get("derived_status") not in {"partial", "missing"}
-                or not any(marker in error for marker in ("超阈值", "上限", "超过阈值", "派生预算"))):
+                or artifact.get("derived_status") not in {"partial", "missing"}):
             continue
-        stored_path = str(
-            (internal_paths.get(str(artifact["artifact_id"])) or {}).get("stored_path") or ""
-        )
+        internals = internal_paths.get(str(artifact["artifact_id"])) or {}
+        recorded_budget = int(internals.get("derived_budget") or 0)
+        if recorded_budget == DERIVED_TEXT_MAX_CHARS:
+            # 当前预算下已经得出结论：无论索引是否完整，重复解析都不会改变它。
+            continue
+        stored_path = str(internals.get("stored_path") or "")
         if not stored_path:
             continue
         try:
@@ -992,12 +1067,15 @@ def repair_budget_indexes(store, snapshot):
         except (OSError, ValueError):
             continue
         preserved = [part for part in error.split("; ")
-                     if not any(marker in part for marker in ("超阈值", "上限", "超过阈值"))]
-        status = "ready" if derived else ("empty" if artifact["kind"] == "archive" else "")
-        if note:
-            status = "partial" if derived else "missing"
+                     if part and not _budget_note_is_superseded(part, DERIVED_TEXT_MAX_CHARS)]
+        kept_error = "; ".join(preserved)
+        status = _derivation_status(
+            derived, note, kept_error,
+            empty_status="empty" if artifact["kind"] == "archive" else "",
+        )
         store.update_artifact(
             artifact["artifact_id"], derived_text_path=derived, derived_status=status,
+            derived_budget=DERIVED_TEXT_MAX_CHARS,
             error="; ".join([*preserved, *([note] if note else [])]),
         )
         repaired = True

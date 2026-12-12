@@ -8,27 +8,29 @@
     const labels = {pending: '等待批准（上传后 5 分钟内有效）', queued: '已批准，等待执行…', running: '正在传输并安装…', interrupted: '执行中断，请核实设备安装状态后重新提交',
         completed: '安装完成', failed: '安装失败', expired: '请求已过期，请重新上传 APK'};
     let busy = false;
-    let timer;
     let failures = 0;
-    let stopped = false;
+    let actionMessage = '';
+    let actionEpoch = 0;
     const reviewAccount = window.DeviceReviewLogin.consumeSuccessfulLogin();
+    // Single scheduling owner: transport recovery wakes the poll, ticks are
+    // serialized by the poller, and pagehide aborts the in-flight read.
+    const poll = window.gmsStartPolling(refresh, {
+        interval: () => Math.min(30000, 3000 * 2 ** failures), immediate: true});
 
     async function request(method, path) {
         try {
             return await window.GmsApi.requestJson(path, {method, credentials: 'same-origin',
-                headers: {'Accept': 'application/json'}});
+                headers: {'Accept': 'application/json'}, signal: poll.signal});
         } catch (error) {
             if ([401, 403].includes(error.status)) {
-                stopped = true;
-                clearTimeout(timer);
+                poll.stop();
                 details.replaceChildren();
                 const reason = '登录已失效或权限不足，请重新登录发起申请的 Agent 所属平台账号。';
                 window.DeviceReviewLogin.open(reason);
                 throw new Error(reason);
             }
             if (error.status === 404) {
-                stopped = true;
-                clearTimeout(timer);
+                poll.stop();
                 details.replaceChildren();
                 const reason = reviewAccount
                     ? `账号 ${reviewAccount} 已登录成功，但无法读取此请求。请求不存在或属于其他账号，请切换为发起申请的 Agent 所属平台账号；仍不可用时请由原 Agent 重新申请。`
@@ -40,12 +42,15 @@
         }
     }
 
-    async function refresh() {
-        clearTimeout(timer);
-        if (stopped) return;
-        let poll = true;
+    async function refresh(signal) {
+        if (poll.signal.aborted || busy) return;
+        const epoch = actionEpoch;
+        let pollAgain = true;
         try {
             const {deployment: d} = await request('GET', endpoint);
+            // A read that raced a user action is stale: the action's
+            // follow-up read decides the rendered state.
+            if (signal.aborted || epoch !== actionEpoch) return;
             const precheck = d.result?.installed_identity_precheck;
             const installed = d.installed_identity || precheck?.installed_identity;
             const entries = [['APK', d.filename], ['包名', d.package || '未知'],
@@ -61,33 +66,36 @@
             window.GmsDetailList.render(details, entries);
             status.textContent = labels[d.status] || d.status;
             if (d.result?.error) status.textContent += '：' + d.result.error;
+            if (actionMessage) {
+                status.textContent = actionMessage;
+                actionMessage = '';
+            }
             approve.disabled = busy || d.status !== 'pending';
             failures = 0;
-            poll = ['running', 'queued', 'pending'].includes(d.status);
+            pollAgain = ['running', 'queued', 'pending'].includes(d.status);
         } catch (error) {
+            if (error?.name === 'AbortError' || epoch !== actionEpoch) return;
             status.textContent = error.message;
             approve.disabled = true;
             failures += 1;
         } finally {
-            if (poll && !stopped) timer = setTimeout(refresh, Math.min(30000, 3000 * 2 ** failures));
+            if (!pollAgain) poll.stop();
         }
     }
 
     approve.addEventListener('click', async () => {
         if (busy) return;
         busy = true;
+        actionEpoch += 1;
         approve.disabled = true;
-        let errorMessage = '';
         try {
             await request('POST', endpoint + '/approve');
         } catch (error) {
-            errorMessage = error.message;
+            actionMessage = error.message;
+            status.textContent = error.message;
         } finally {
             busy = false;
-            await refresh();
-            if (errorMessage) status.textContent = errorMessage;
+            poll.wake();
         }
     });
-    window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); }, {once: true});
-    refresh();
 })();

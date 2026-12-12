@@ -76,12 +76,15 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             expect(page.locator("#viewBtnCases")).to_have_class(
                 re.compile(r"\bactive\b")
             )
+            # The view persists through the identity-scoped tab store the page
+            # itself uses; a bare key would cross accounts.
             self.assertEqual(
                 page.evaluate(
                     "({top: currentTab, inner: caseView, saved: "
-                    "sessionStorage.getItem('redmineCaseView')})"
+                    "gmsPrivateSessionStorage.getItem('redmineCaseView'), "
+                    "unscoped: sessionStorage.getItem('redmineCaseView')})"
                 ),
-                {"top": "cases", "inner": "cases", "saved": "cases"},
+                {"top": "cases", "inner": "cases", "saved": "cases", "unscoped": None},
             )
             self.assertIn("tab=cases", page.url)
             self.assertIn("case_view=cases", page.url)

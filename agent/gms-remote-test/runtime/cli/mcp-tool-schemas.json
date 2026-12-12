@@ -402,11 +402,11 @@
         },
         "wait_online": {
           "type": "boolean",
-          "description": "Block until devices come back online after burn."
+          "description": "Block until devices come back online after the burn completes. Requires wait=true: an accepted (async) burn returns at acceptance, so wait_online with the default wait=false is rejected instead of waiting."
         },
         "wait_online_max": {
           "type": "integer",
-          "description": "Max seconds for --wait-online (default 600)."
+          "description": "Max seconds for --wait-online (default 600); only valid together with wait_online=true and wait=true."
         },
         "timeout": {
           "type": "integer",

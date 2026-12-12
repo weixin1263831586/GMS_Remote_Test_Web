@@ -8,6 +8,7 @@ produced by the same ``git rev-parse`` calls the production provider makes.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 from pathlib import Path
@@ -18,6 +19,8 @@ from features.sdk import (
     SourceProviderError,
     pin_workspace_manifest,
     verify_workspace_manifest,
+    workspace_binding,
+    workspace_binding_conflict,
 )
 from features.sdk.source_manifest import manifest_conflict
 from features.sdk.source_provider import ProviderConfig, SourceRegistry
@@ -252,6 +255,36 @@ def test_missing_manifest_blob_fails_closed(tmp_path: Path):
     assert ctx.value.status_code == 422
 
 
+def test_build_workspace_pin_carries_the_local_binding(tmp_path: Path, monkeypatch):
+    """A build checkout pinned on this host records where it was read."""
+    from features import sdk
+
+    repo = tmp_path / "source"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--initial-branch=main")
+    head = _commit(repo, {"README": "sdk"}, "init")
+    registry = SourceRegistry(
+        [ProviderConfig(source_id="sdk", provider="local_git", repo_root=str(repo))],
+        b"secret",
+    )
+    monkeypatch.setattr(sdk, "source_registry", lambda: registry)
+
+    pin = sdk.pin_workspace_manifest("sdk", "main", workspace=str(repo))
+
+    assert pin["manifest_commit"] == head
+    assert pin["workspace_binding"] == {
+        "kind": "local",
+        "workspace_path_sha256": hashlib.sha256(
+            os.path.realpath(repo).encode("utf-8")
+        ).hexdigest(),
+    }
+    # Internal comparison evidence only: the published shape hides host/account
+    # and the directory itself never leaves this record.
+    assert sdk.public_workspace_binding(pin["workspace_binding"]) == {
+        "recorded": True, "kind": "local", "workspace_path_recorded": True,
+    }
+
+
 def test_public_surface_needs_an_initialised_runtime():
     # The cross-feature surface must not invent an empty registry: an
     # uninitialised process is a deployment error, not "no manifest".
@@ -273,3 +306,49 @@ def test_conflict_names_the_field_that_moved():
     assert "形态" in manifest_conflict(base, {**base, "workspace_mode": "single_repo"})
     # A moving label alone is not a conflict; the objects it resolved to are.
     assert manifest_conflict(base, {**base, "revision": "HEAD"}) == ""
+
+
+def test_workspace_binding_names_where_the_checkout_was_read():
+    local = workspace_binding(kind="local", workspace="/srv/aosp")
+    # The directory itself is never in the payload; only its digest travels.
+    assert set(local) == {"kind", "workspace_path_sha256"}
+    assert workspace_binding_conflict(
+        {"workspace_binding": local}, {"workspace_binding": dict(local)}
+    ) == ""
+
+    remote = workspace_binding(
+        kind="ssh", workspace="/remote/sdk", host="build-1", port=22, username="builder",
+    )
+    assert remote["host"] == "build-1" and remote["username"] == "builder"
+    assert "构建主机" in workspace_binding_conflict(
+        {"workspace_binding": remote}, {"workspace_binding": {**remote, "host": "build-2"}}
+    )
+    assert "工作目录" in workspace_binding_conflict(
+        {"workspace_binding": remote},
+        {"workspace_binding": workspace_binding(
+            kind="ssh", workspace="/remote/other", host="build-1", port=22,
+            username="builder",
+        )},
+    )
+    # A remote pin is not the local checkout, even with the same directory name.
+    assert workspace_binding_conflict(
+        {"workspace_binding": remote}, {"workspace_binding": local}
+    )
+
+
+def test_workspace_binding_refuses_an_unattributable_checkout():
+    for kind, kwargs in (
+        ("local", {"workspace": "relative/ws"}),
+        ("ssh", {"workspace": "/remote/sdk", "port": 22, "username": "builder"}),
+        ("ssh", {"workspace": "/remote/sdk", "host": "build-1", "port": 22}),
+        ("nfs", {"workspace": "/remote/sdk"}),
+    ):
+        with pytest.raises(SourceProviderError) as ctx:
+            workspace_binding(kind=kind, **kwargs)
+        assert ctx.value.status_code == 422
+    # A pin recorded before bindings existed, or a host that cannot be
+    # determined now, is reported instead of assumed unchanged.
+    assert "缺少" in workspace_binding_conflict({"manifest_commit": "a" * 40}, {})
+    assert "无法确认" in workspace_binding_conflict(
+        {"workspace_binding": {"kind": "local", "workspace_path_sha256": "x"}}, {}
+    )

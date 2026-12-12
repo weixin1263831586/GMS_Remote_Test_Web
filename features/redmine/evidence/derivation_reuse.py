@@ -81,13 +81,15 @@ def reuse_derivation(
     attachment_id: str,
     sha256: str,
     exclude_snapshot_id: str = "",
-) -> tuple[str, str, str] | None:
+) -> tuple[str, str, str, int] | None:
     """Publish another snapshot's derivation of these exact bytes, if any.
 
-    Returns ``(derived_text_path, derived_status, note)`` relative to the owner
-    evidence root, or ``None`` when this snapshot must derive the text itself.
-    ``note`` repeats the source warning for an incomplete index so the snapshot
-    keeps reporting it.
+    Returns ``(derived_text_path, derived_status, note, derived_budget)``
+    relative to the owner evidence root, or ``None`` when this snapshot must
+    derive the text itself. ``note`` repeats the source warning for an
+    incomplete index so the snapshot keeps reporting it, and
+    ``derived_budget`` is the budget that produced the reused index: the
+    published copy must not claim it was derived under a different one.
     """
     digest = str(sha256 or "").strip().lower()
     if not digest or not attachment_id:
@@ -114,7 +116,7 @@ def reuse_derivation(
             if status == "empty":
                 # The source derivation ran and found no text: re-running OCR
                 # on the same bytes cannot produce a different answer.
-                return "", "empty", ""
+                return "", "empty", "", 0
             continue
         if status not in _REUSABLE_STATUSES:
             continue
@@ -130,5 +132,6 @@ def reuse_derivation(
             continue
         _copy_member_index(source, target)
         note = str(candidate.get("error") or "") if status == "partial" else ""
-        return target_rel, status, note
+        budget = int(candidate.get("derived_budget") or 0)
+        return target_rel, status, note, budget
     return None

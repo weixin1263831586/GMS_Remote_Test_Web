@@ -767,7 +767,7 @@
   {
     "name": "gms-rt-burn-firmware",
     "summary": "Transfer and burn a firmware image, synchronously or as an accepted background burn",
-    "usage": "gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--wait-online[=SECONDS]] [--burn-mode auto|uf] [--async]",
+    "usage": "gms-rt-burn-firmware <firmware_path> <devices> [wipe_data] [--approval-token TOKEN | env GMS_RT_BURN_APPROVAL_TOKEN] [--burn-mode auto|uf] [--wait-online[=SECONDS] | --async]",
     "category": "burn",
     "mode": "mutating",
     "requires_auth": true,

@@ -29,6 +29,8 @@ over the audited SSH layer.
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -43,6 +45,11 @@ MANIFEST_FILE = "default.xml"
 WORKSPACE_MODE_REPO = "repo"
 WORKSPACE_MODE_SINGLE_REPO = "single_repo"
 _EVIDENCE_KIND = "workspace_manifest"
+
+# Where the pinned checkout lives: on the Controller (``local``) or on a
+# build host (``ssh``) reached over the audited SSH layer.
+BINDING_KIND_LOCAL = "local"
+BINDING_KIND_SSH = "ssh"
 
 _OBJECT_RE = re.compile(r"^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$")
 _REVISION_RE = re.compile(r"^[A-Za-z0-9_.\/@{}~^-]+$")
@@ -203,4 +210,103 @@ def manifest_conflict(expected: dict[str, Any], current: dict[str, Any]) -> str:
     ):
         if before[field] != after[field]:
             return f"{message}（{before[field] or 'empty'} → {after[field] or 'empty'}）"
+    return ""
+
+
+def workspace_binding(
+    *, kind: str, workspace: str, host: str = "", port: int = 0, username: str = "",
+) -> dict[str, Any]:
+    """Which host and directory the pinned checkout was read from.
+
+    The manifest objects say *what* code the workspace holds; this says *where*
+    they were read, so a pin taken on one build host is never accepted for a
+    job launched elsewhere. This record is internal comparison evidence: the
+    path appears only as a digest and the connection identity stays inside the
+    stored job. Callers that publish evidence go through
+    :func:`public_workspace_binding`, which reports that a binding exists and
+    its shape, never the host, account or directory.
+    """
+    kind = str(kind or "")
+    if kind not in (BINDING_KIND_LOCAL, BINDING_KIND_SSH):
+        raise SourceProviderError("未知的工作区绑定类型", status_code=422)
+    root = str(workspace or "").strip()
+    if not root.startswith("/"):
+        raise SourceProviderError("工作区路径无效", status_code=422)
+    if kind == BINDING_KIND_LOCAL:
+        # Both sides of a local comparison name the same directory, so
+        # symlinked or differently written paths cannot fake a conflict.
+        root = os.path.realpath(root)
+    else:
+        root = root.rstrip("/")
+    binding: dict[str, Any] = {
+        "kind": kind,
+        "workspace_path_sha256": hashlib.sha256(root.encode("utf-8")).hexdigest(),
+    }
+    if kind == BINDING_KIND_SSH:
+        host = str(host or "").strip()
+        port = int(port or 0)
+        username = str(username or "").strip()
+        if not host or port <= 0 or not username:
+            raise SourceProviderError("远端工作区绑定缺少构建主机或登录账号", status_code=422)
+        binding["host"] = host
+        binding["port"] = port
+        binding["username"] = username
+    return binding
+
+
+def public_workspace_binding(binding: Any) -> dict[str, Any]:
+    """The publishable shape of a workspace binding.
+
+    Build job and evidence responses may say *that* the pin was taken from a
+    Controller-local checkout or from the build host, and that the workspace
+    directory and connection were recorded. They must not disclose the host,
+    the login account or the directory, and nothing here claims the build ran,
+    compiled this tree or reached any device.
+    """
+    record = binding if isinstance(binding, dict) else {}
+    kind = str(record.get("kind") or "")
+    if kind not in (BINDING_KIND_LOCAL, BINDING_KIND_SSH):
+        return {"recorded": False}
+    published: dict[str, Any] = {
+        "recorded": True,
+        "kind": kind,
+        "workspace_path_recorded": bool(record.get("workspace_path_sha256")),
+    }
+    if kind == BINDING_KIND_SSH:
+        published["connection_recorded"] = bool(
+            record.get("host") and record.get("port") and record.get("username")
+        )
+    return published
+
+
+def workspace_binding_conflict(
+    expected: dict[str, Any], current: dict[str, Any]
+) -> str:
+    """Describe why a recorded pin cannot describe the current build workspace.
+
+    Empty means the same checkout on the same host. A pin recorded without a
+    binding (or a workspace whose host cannot be determined now) is reported
+    rather than assumed unchanged: the manifest objects alone cannot prove the
+    build compiled that tree. Messages name the field that moved and never
+    repeat the host, account or directory values, because a job error is shown
+    to callers.
+    """
+    before = expected.get("workspace_binding") if isinstance(expected, dict) else None
+    after = current.get("workspace_binding") if isinstance(current, dict) else None
+    if not isinstance(before, dict) or not before:
+        return (
+            "记载的工作区 manifest 缺少工作区/主机绑定（该任务早于工作区绑定记录），"
+            "无法确认构建环境；请重建该任务以记录构建环境后再启动"
+        )
+    if not isinstance(after, dict) or not after:
+        return "当前无法确认构建工作区所属环境"
+    for field, message in (
+        ("kind", "工作区绑定类型已变化"),
+        ("host", "构建主机已变化"),
+        ("port", "构建主机端口已变化"),
+        ("username", "构建主机登录账号已变化"),
+        ("workspace_path_sha256", "构建工作目录已变化"),
+    ):
+        if str(before.get(field) or "") != str(after.get(field) or ""):
+            return message
     return ""
