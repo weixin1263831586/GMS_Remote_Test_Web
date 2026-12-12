@@ -93,6 +93,38 @@ def test_flash_reuses_the_persisted_share_artifact(tmp_path):
     assert image.read_bytes() == b"shared-firmware"
 
 
+def test_flash_preserves_share_digest_in_dispatch_and_checks_final_receipt(tmp_path):
+    import hashlib
+
+    image = tmp_path / "update.img"
+    image.write_bytes(b"shared-firmware")
+    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    session = FakeSession()
+    session.queue(FakeResponse(json_data={"success": True, "stage_id": "stage-1",
+                                         "command_id": "cmd-1", "sha256": digest}))
+    session.queue(FakeResponse(json_data={"success": True, "command": {
+        "id": "cmd-1", "status": "completed", "payload": {"sha256": "a" * 64},
+        "result": {"success": True},
+    }}))
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
+    run = {**_run(), "artifact_path": str(image),
+           "result_json": json.dumps({"firmware_sha256": digest})}
+    with patch("features.cluster.get_cluster_service", return_value=cluster), \
+            patch("foundation.config.config_manager.load_config", return_value={
+                "firmware_shares": {"allowed_prefixes": [str(tmp_path)]},
+            }):
+        executor = HttpAutomationExecutor(base_url="http://controller", session=session)
+        staged = executor.flash(run)
+        assert staged["success"] is True
+        assert staged["firmware_sha256"] == digest
+        assert session.calls[0][2]["data"].fields["expected_sha256"] == digest
+        result = executor.flash({**run, "flash_command_id": "cmd-1"})
+    assert result["success"] is False
+    assert result["reconcile_required"] is True
+    assert [call[0] for call in session.calls] == ["POST", "GET"]
+
+
 def test_flash_dispatch_timeout_preserves_reservation_for_reconciliation(tmp_path):
     image = tmp_path / "update.img"
     image.write_bytes(b"shared-firmware")
