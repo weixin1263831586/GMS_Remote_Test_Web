@@ -1,7 +1,37 @@
 // Retry references are suite-relative directory names, not local browser uploads.
+function syncRetryReportFields() {
+    const mode = qs('automation-test-mode').value;
+    const retry = mode === 'retry' || (!mode && Boolean(selectedProfile().test_plan?.retry_dir));
+    qs('automation-retry-fields').hidden = !retry;
+    qs('automation-test-module').closest('label').hidden = retry || mode === 'skip';
+    if (!retry) {
+        atsReads.cancel('retry-reports');
+        qs('automation-retry-report-options').hidden = true;
+    }
+}
+
+function onAutomationTestModeChange() {
+    syncRetryReportFields();
+    invalidateRunPreflight();
+}
+
 function clearRetryReportSelection() {
     atsReads.cancel('retry-reports');
     qs('automation-retry-dir').value = '';
+    const options = qs('automation-retry-report-options');
+    options.replaceChildren();
+    options.hidden = true;
+    invalidateRunPreflight();
+}
+
+function selectRetryReport() {
+    const options = qs('automation-retry-report-options');
+    if (!options.value || options.hidden) return;
+    qs('automation-retry-dir').value = options.value;
+    qs('automation-test-mode').value = 'retry';
+    qs('automation-test-module').value = '';
+    options.hidden = true;
+    syncRetryReportFields();
     invalidateRunPreflight();
 }
 
@@ -14,6 +44,7 @@ async function browseRetryReports() {
     if (!worker || !suite) return toast('请先选择测试主机和原始测试套件');
     const scopeMatches = () => activeWorkflowPane === 'create' && atsWizardStep === 3
         && qs('workflow-pane-create').classList.contains('show')
+        && !qs('automation-retry-fields').hidden
         && selectedWorkerId() === worker && qs('automation-test-suite').value === suite;
     try {
         await withAtsRead('retry-reports', undefined, async signal => {
@@ -28,17 +59,11 @@ async function browseRetryReports() {
                     && typeof item.name === 'string'
                     && /^\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}(?:\.\d+)?(?:_\d+)?$/.test(item.name))
                 .map(item => item.name))].sort((a, b) => b.localeCompare(a));
+            const options = qs('automation-retry-report-options');
+            options.replaceChildren(new Option('请选择原始报告文件夹', ''), ...folders.map(name => new Option('📁 ' + name, name)));
+            options.hidden = !folders.length;
             if (!folders.length) return toast('当前主机的所选套件 results 目录暂无可 Retry 的报告');
-            const answer = await GmsDialogs.form('选择测试报告', [{
-                name: 'folder', label: '原始结果目录', required: true,
-                options: folders.map(name => ({value: name, label: '📁 ' + name})),
-                value: folders.includes(qs('automation-retry-dir').value) ? qs('automation-retry-dir').value : '',
-            }], {message: worker + ' · ' + suite.replace(/\/tools\/?$/, '') + '/results', submitLabel: '选择报告'});
-            if (signal.aborted || !scopeMatches() || !folders.includes(answer?.folder)) return;
-            qs('automation-retry-dir').value = answer.folder;
-            qs('automation-test-mode').value = 'retry';
-            qs('automation-test-module').value = '';
-            invalidateRunPreflight();
+            options.focus();
         });
     } catch (error) {
         toast('加载测试报告失败：' + error.message);
@@ -88,7 +113,7 @@ function collectTestPlan() {
     const mode = qs('automation-test-mode').value;
     if (mode === 'normal') { delete plan.retry_dir; delete plan.test_mode; }
     if (mode === 'skip') { plan.test_mode = 'skip'; delete plan.retry_dir; }
-    if (mode === 'retry') {
+    if (mode === 'retry' || (!mode && plan.retry_dir)) {
         const folder = qs('automation-retry-dir').value.trim();
         if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$/.test(folder)) throw new Error('请选择有效的历史报告原始结果目录');
         if (!plan.test_suite) throw new Error('Retry 必须指定原始测试套件');
