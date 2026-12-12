@@ -61,14 +61,16 @@ async def run_diagnosis(
     max_supplement_rounds: int = 1,
     stage_recorder: Callable[[str, dict[str, Any]], None] | None = None,
     resume_from: Mapping[str, Any] | None = None,
+    revalidate_batch: Callable[[str, EvidenceBatch], Awaitable[bool]] | None = None,
 ) -> tuple[_Result, dict[str, EvidenceBatch]]:
     """Collect authorized sources concurrently, synthesize, and optionally run bounded supplemental collection.
 
     Required sources declare which collection states may reach synthesis.
     Domain adapters own authorization and collection-specific coverage checks.
     ``resume_from`` is the stage map of an interrupted run. Only available,
-    round-trippable batches from the same provider inventory are reused.
-    Missing, failed or partial batches are collected again before synthesis.
+    round-trippable batches from the same provider inventory are eligible for reuse.
+    The adapter must revalidate current authorization and immutable evidence identity
+    before reuse. Missing, failed, partial or unverified batches are recollected.
     """
     requirements = required or {}
     if requirements.keys() - providers.keys():
@@ -87,8 +89,8 @@ async def run_diagnosis(
             raise RequiredEvidenceUnavailableError(f"Required diagnosis evidence {name}: {batch.status}")
         return batch
 
-    def _restore(saved: Mapping[str, Any] | None) -> dict[str, EvidenceBatch] | None:
-        if not isinstance(saved, Mapping):
+    async def _restore(saved: Mapping[str, Any] | None) -> dict[str, EvidenceBatch] | None:
+        if revalidate_batch is None or not isinstance(saved, Mapping):
             return None
         collecting = saved.get("collecting")
         if not isinstance(collecting, Mapping):
@@ -115,8 +117,16 @@ async def run_diagnosis(
             if status != "available" or not _json_round_trips(value):
                 continue
             try:
-                restored[name] = _admit(name, EvidenceBatch(value, status))
-            except (RequiredEvidenceUnavailableError, ValueError):
+                batch = _admit(name, EvidenceBatch(value, status))
+                if await revalidate_batch(name, batch) is True:
+                    restored[name] = batch
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # A stale receipt, revoked permission or unavailable verifier
+                # cannot authorize reuse. The normal provider will re-collect
+                # with the current caller's authority.
+                logger.warning("Diagnosis checkpoint revalidation failed: %s", name)
                 continue
         return restored
 
@@ -132,7 +142,7 @@ async def run_diagnosis(
             return EvidenceBatch(None, "failed")
         return _admit(name, value)
 
-    restored = _restore(resume_from)
+    restored = await _restore(resume_from)
     batches = {} if restored is None else restored
     pending = {name: provider for name, provider in providers.items() if name not in batches}
     if restored is None or pending:
