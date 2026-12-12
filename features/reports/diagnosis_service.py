@@ -47,7 +47,7 @@ class ReportDiagnosisPermissionError(PermissionError):
     """Authenticated actor lacks reports.read."""
 
 
-DIAGNOSIS_POLICY_VERSION = '1'
+DIAGNOSIS_POLICY_VERSION = '2'
 DIAGNOSIS_REUSE_MAX_AGE_SECONDS = 12 * 3600
 
 
@@ -153,6 +153,13 @@ def _stored_evidence_manifest(report: dict) -> dict:
         if isinstance(report.get('host_log_errors'), (dict, list))
         else '',
         'linked_evidence': snapshots,
+        # Build provenance changes invalidate both receipts and checkpoints,
+        # even when a legacy importer leaves updated_at unchanged.
+        'trusted_build': {
+            key: report[key]
+            for key in ('trusted_build', 'build_manifest', 'build_artifact', 'source')
+            if isinstance(report.get(key), dict)
+        },
     }
 
 
