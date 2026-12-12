@@ -54,7 +54,11 @@ def test_managed_install_is_default_only_with_verified_signed_release():
     cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
            "routing_policy": {"mode": "smart"}}
     assert mod._install_scripts(cfg, {}) == {"linux": "", "windows": ""}
-    commands = mod._install_scripts(cfg, {"policy_version": "7"})
+    with patch.object(mod, "_run_proxy_socket", return_value={
+            "action": "routing-get", "policy": {"mode": "smart"},
+            "revision": "a" * 64, "policy_version": "7"}):
+        routing = mod._routing_status(cfg, {"routing-get", "routing-set"})
+    commands = mod._install_scripts(cfg, routing)
     for command in commands.values():
         assert "client/mihomo-client.py service-install" in command
         assert "trusted-public.pem" in command

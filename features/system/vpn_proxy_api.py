@@ -174,15 +174,22 @@ def _host(config: dict) -> str:
     return hostname if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", hostname) else ""
 
 
+def _signed_policy_endpoint(config: dict) -> str:
+    host = _host(config)
+    if not host or config.get("installer_enabled") is not True or not isinstance(config.get("routing_policy"), dict):
+        return ""
+    return f"http://{host}:{_port(config.get('installer_port'), 8089)}/policy.json"
+
+
 def _install_scripts(config: dict, routing: dict | None = None) -> dict:
     """Only generate commands for a signed managed deployment; never execute downloaded scripts."""
-    host = _host(config)
-    if (not host or not config.get('installer_enabled')
-            or not isinstance(config.get('routing_policy'), dict)
-            or not routing or not routing.get('policy_version')):
+    endpoint = _signed_policy_endpoint(config)
+    if (not endpoint or not routing or routing.get("available") is not True
+            or routing.get("signed_policy_url") != endpoint
+            or not _valid_policy_version(routing.get("policy_version"))
+            or not isinstance(routing.get("revision"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", routing["revision"])):
         return {'linux': '', 'windows': ''}
-    port = _port(config.get('installer_port'), 8089)
-    endpoint = f'http://{host}:{port}/policy.json'
     return {
         'linux': f'python3 client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
         'windows': f'python.exe client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
@@ -393,13 +400,18 @@ def _aggregate_clients(stats: dict | None, config: dict, disabled: list[str], st
     }
 
 
+def _valid_policy_version(value) -> bool:
+    return (isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,18}", value) is not None
+            and int(value) <= (1 << 63) - 1)
+
+
 def _routing_status(config: dict, actions) -> dict:
     """Expose deployed policy, not a claim about the remote client's state."""
     policy = config.get("routing_policy")
-    host = _host(config)
+    endpoint = _signed_policy_endpoint(config)
     configured = isinstance(policy, dict)
     mode = policy.get("mode", "smart") if configured else None
-    ready = configured and "routing-set" in actions and bool(host) and config.get("installer_enabled") is True
+    ready = configured and "routing-set" in actions and bool(endpoint)
     revision = None
     policy_version = None
     history = []
@@ -416,8 +428,7 @@ def _routing_status(config: dict, actions) -> dict:
                 # Bind the displayed policy to the same publisher response as the digest.
                 policy = published["policy"]
                 version = published.get("policy_version")
-                if (isinstance(version, str) and re.fullmatch(r"[1-9][0-9]{0,18}", version)
-                        and int(version) <= (1 << 63) - 1):
+                if _valid_policy_version(version):
                     policy_version = version
                     observed = published.get("receipt_summary")
                     if (isinstance(observed, dict)
@@ -442,7 +453,7 @@ def _routing_status(config: dict, actions) -> dict:
             "revision": revision, "policy_version": policy_version, "history": history,
             "receipt_summary": receipt_summary,
             "domain_edit_available": bool(ready and revision and {"routing-domain-add", "routing-domain-remove"}.issubset(actions)),
-            "signed_policy_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/policy.json" if policy_version else "",
+            "signed_policy_url": endpoint if policy_version else "",
             "mode": mode, "policy": policy if configured else None,
             "local_proxy_url": "http://127.0.0.1:17890" if ready else "",
             "client_applied": None}

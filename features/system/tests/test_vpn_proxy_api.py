@@ -23,7 +23,8 @@ def test_only_predeclared_control_actions_are_accepted():
 def test_installer_commands_require_signed_deployment_and_trusted_local_runtime():
     cfg = {'advertise_host': 'proxy.internal', 'installer_port': 8089,
            'installer_enabled': True, 'routing_policy': {'mode': 'smart'}}
-    routing = {'policy_version': '7'}
+    routing = {'policy_version': '7', 'available': True, 'revision': 'a' * 64,
+               'signed_policy_url': 'http://proxy.internal:8089/policy.json'}
     result = mod._install_scripts(cfg, routing)
     for command in result.values():
         assert 'http://proxy.internal:8089/policy.json' in command
@@ -33,6 +34,9 @@ def test_installer_commands_require_signed_deployment_and_trusted_local_runtime(
         assert '\n' not in command
     empty = {'linux': '', 'windows': ''}
     assert mod._install_scripts(cfg) == empty
+    for override in ({'signed_policy_url': 'http://other.invalid/policy.json'},
+                     {'policy_version': '0'}, {'revision': ''}, {'available': False}):
+        assert mod._install_scripts(cfg, {**routing, **override}) == empty
     assert mod._install_scripts({**cfg, 'routing_policy': None}, routing) == empty
     assert mod._install_scripts({**cfg, 'advertise_host': 'evil; reboot'}, routing) == empty
     assert mod._install_scripts({**cfg, 'installer_enabled': False}, routing) == empty
