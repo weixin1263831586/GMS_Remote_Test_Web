@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import shutil
 import uuid
+from functools import partial
 from pathlib import Path
 
 from fastapi import APIRouter, Header, Query, Request
-from fastapi.responses import FileResponse
 
 from foundation.error_model import ApiError
-from foundation.files import evidence_download_headers
+from foundation.evidence_delivery import (
+    pinned_evidence_handoff,
+    pinned_evidence_response,
+)
+from foundation.files import (
+    EvidenceDigestMismatchError,
+    EvidenceFileChangedError,
+    open_regular_file,
+)
 from foundation.private_config import atomic_binary_output
 
 from .api import _authenticate, service
@@ -24,6 +33,7 @@ from .repository import utc_now
 
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _artifact_root() -> Path:
@@ -312,8 +322,13 @@ def list_artifacts(job_id: str, request: Request):
     }
 
 
+# Serve one job artifact as the exact bytes its recorded checksum describes.
+# Access control and path containment stay here; the artifact is then copied and
+# hashed through the shared evidence delivery, and the copy must digest to the
+# checksum recorded when the Worker uploaded it, so the ETag always describes
+# the delivered bytes.
 @router.get("/jobs/{job_id}/artifacts/{artifact_id}/download")
-def download_artifact(job_id: str, artifact_id: str, request: Request):
+async def download_artifact(job_id: str, artifact_id: str, request: Request):
     job = service().repository.get_job(job_id)
     if not job:
         raise ApiError.not_found("job not found")
@@ -327,6 +342,36 @@ def download_artifact(job_id: str, artifact_id: str, request: Request):
         raise ApiError.not_found("artifact not found")
     artifact = artifacts[0]
     path = (_artifact_root() / artifact["relative_path"]).resolve()
-    if not path.is_relative_to(_artifact_root().resolve()) or not path.is_file():
+    if not path.is_relative_to(_artifact_root().resolve()):
         raise ApiError.not_found("artifact file not found")
-    return FileResponse(path, filename=artifact["filename"], headers=evidence_download_headers(artifact.get("sha256")))
+    try:
+        pinned = await pinned_evidence_handoff(
+            partial(open_regular_file, path),
+            expected_sha256=artifact.get("sha256"),
+            name=path.name,
+        )
+    except OSError as exc:
+        raise _artifact_download_error(exc) from exc
+    return pinned_evidence_response(pinned, filename=artifact["filename"])
+
+
+def _artifact_download_error(exc: OSError) -> ApiError:
+    """Map a failed artifact copy to its typed envelope without host paths.
+
+    A digest that disagrees with the record and a file that changed while it was
+    copied are both version conflicts (409): nothing is served, and the caller
+    should fetch the artifact again. A missing file is 404 and an unreadable one
+    is a dependency failure; neither carries artifact bytes or host paths.
+    """
+    if isinstance(exc, EvidenceDigestMismatchError):
+        return ApiError.conflict(
+            "artifact bytes do not match the checksum recorded at upload",
+            details=exc.details,
+        )
+    if isinstance(exc, EvidenceFileChangedError):
+        # Not a digest verdict: no expected/actual checksum is reported.
+        return ApiError.conflict("artifact changed while it was read; fetch it again")
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError, IsADirectoryError)):
+        return ApiError.not_found("artifact file not found")
+    logger.warning("[ARTIFACT] artifact is unreadable: %s", type(exc).__name__)
+    return ApiError.dependency_unavailable("artifact file is not readable")
