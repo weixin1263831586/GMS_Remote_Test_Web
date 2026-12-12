@@ -24,6 +24,34 @@ class RuntimeFirmwareAoaTests(RuntimeUiHarness):
         page.evaluate("burnFirmware()")
         expect(page.locator("#firmware-aoa-profile option")).to_have_count(2)
 
+    def test_erase_checkbox_uses_shared_choice_typography_and_updates_notice(self):
+        page = self.new_page()
+        try:
+            self.prepare(page)
+            erase = page.locator("#firmware-erase-flash")
+            notice = page.locator("#firmware-erase-notice")
+            expect(erase).not_to_be_checked()
+            expect(notice).to_contain_text("固件烧写可能清除数据")
+            styles = page.evaluate("""() => {
+                const read = id => {
+                    const label = document.getElementById(id).closest('label');
+                    const css = getComputedStyle(label);
+                    return [css.fontSize, css.fontWeight, label.classList.contains('ui-choice-row')];
+                };
+                return [read('firmware-erase-flash'), read('firmware-aoa-enabled')];
+            }""")
+            assert styles[0] == styles[1] and styles[0][2], styles
+            erase.check()
+            expect(notice).to_contain_text("将擦除 Flash 全部存储数据")
+            erase.uncheck()
+            expect(notice).not_to_contain_text("将擦除 Flash")
+            erase.check()
+            page.evaluate("closeFirmwareModal(); burnFirmware()")
+            expect(erase).not_to_be_checked()
+            expect(notice).to_contain_text("固件烧写可能清除数据")
+        finally:
+            page.close()
+
     def test_reopening_dialog_does_not_duplicate_profiles_or_reset_disabled_state(self):
         page = self.new_page()
         try:

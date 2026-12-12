@@ -16,6 +16,7 @@ async function burnFirmware() {
     if (!validateLocalUsbDeviceSelection('烧写固件')) return;
 
     document.getElementById('firmware-erase-flash').checked = false;
+    updateFirmwareEraseNotice();
     renderFirmwareTargetDevices();
     const loading = loadFirmwareAoaProfiles();
     ModalManager.open('firmware-modal');
@@ -44,6 +45,13 @@ function renderFirmwareTargetDevices() {
 }
 
 let firmwareAoaLoadRevision = 0;
+
+function updateFirmwareEraseNotice() {
+    const enabled = document.getElementById('firmware-erase-flash').checked;
+    document.getElementById('firmware-erase-notice').textContent = enabled
+        ? '⚠️ 将擦除 Flash 全部存储数据，擦除成功后烧写固件；仅支持单台本地 USB 设备，请确认目标设备。'
+        : '⚠️ 固件烧写可能清除数据，请确认目标设备。';
+}
 
 function toggleFirmwareAoa() {
     const enabled = document.getElementById('firmware-aoa-enabled').checked;
