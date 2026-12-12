@@ -92,12 +92,14 @@ class AoaAdbSuppression:
         self.serial = serial
         self._on_end = on_end
         self._ended = False
+        self._end_lock = threading.Lock()
 
     def end(self) -> None:
-        if self._ended:
-            return
-        self._ended = True
-        self._on_end(self.serial)
+        with self._end_lock:
+            if self._ended:
+                return
+            self._ended = True
+            self._on_end(self.serial)
 
 
 def begin_suppression(serial: str = "") -> AoaAdbSuppression:
@@ -117,13 +119,12 @@ def begin_suppression(serial: str = "") -> AoaAdbSuppression:
         _SESSIONS += 1
         if target:
             _SESSION_SERIALS.append(target)
-        active = tuple(_SESSION_SERIALS)
-        first = _SESSIONS == 1
-    # 每次开会话都刷新本进程 flag（含本进程全部活动 serial）：同进程并发
-    # 回放另一台设备时，跨进程读者也要看到新的回放目标。
-    _shared_state.mark_suppressed(active)
-    if first:
-        _kill_adb_server()
+        # Publish the new state before releasing the lock: an older begin/end
+        # must never overwrite it, and no session may return before the first
+        # session finishes suppressing the daemon.
+        _shared_state.mark_suppressed(tuple(_SESSION_SERIALS))
+        if _SESSIONS == 1:
+            _kill_adb_server()
 
     def _end_session(ended_serial: str) -> None:
         global _SESSIONS
@@ -132,13 +133,11 @@ def begin_suppression(serial: str = "") -> AoaAdbSuppression:
             # 按 serial 而非末位出栈：会话结束顺序与开始顺序无关。
             if ended_serial in _SESSION_SERIALS:
                 _SESSION_SERIALS.remove(ended_serial)
-            last = _SESSIONS == 0
-            remaining = tuple(_SESSION_SERIALS)
-        if last:
-            # Only unlink this process's own flag: a concurrent process
-            # may still hold live sessions whose suppression must survive.
-            _shared_state.clear_suppressed()
-        else:
-            _shared_state.mark_suppressed(remaining)
+            if _SESSIONS == 0:
+                # Only unlink this process's own flag, while still holding
+                # the lock so a newly opened session cannot lose its flag.
+                _shared_state.clear_suppressed()
+            else:
+                _shared_state.mark_suppressed(tuple(_SESSION_SERIALS))
 
     return AoaAdbSuppression(target, _end_session)
