@@ -17,11 +17,12 @@ import logging
 import re
 import sqlite3
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 
 from features.auth import principal_actor_id, require_agent_scope
 from features.redmine.evidence.fetch import EvidenceFetcher, start_evidence_fetch
@@ -37,7 +38,16 @@ from features.users import owner_id_from_request
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
-from foundation.files import EvidenceFileChangedError, evidence_download_headers, evidence_file_sha256
+from foundation.evidence_delivery import (
+    pinned_evidence_handoff,
+    pinned_evidence_response,
+)
+from foundation.files import (
+    EvidenceDigestMismatchError,
+    EvidenceFileChangedError,
+    evidence_file_sha256,
+    open_regular_file,
+)
 from foundation.responses import error_response
 from foundation.timestamps import elapsed_seconds
 
@@ -525,13 +535,50 @@ async def download_evidence_artifact(artifact_id: str, request: Request):
 
     from features.redmine.utils import attachment_content_disposition
 
-    headers = evidence_download_headers(artifact.get("sha256"))
-    headers["Content-Disposition"] = attachment_content_disposition(artifact.get("original_filename"))
-    return FileResponse(
-        path,
+    # The artifact is copied and hashed before the response starts, and the copy
+    # must digest to the checksum recorded for the artifact; otherwise nothing is
+    # served. The ETag therefore always describes the delivered bytes.
+    try:
+        pinned = await pinned_evidence_handoff(
+            partial(open_regular_file, path),
+            expected_sha256=artifact.get("sha256"),
+            name=path.name,
+        )
+    except OSError as exc:
+        raise _artifact_delivery_error(exc) from exc
+    return pinned_evidence_response(
+        pinned,
         media_type=str(artifact.get("content_type") or "application/octet-stream"),
-        headers=headers,
+        headers={
+            "Content-Disposition": attachment_content_disposition(
+                artifact.get("original_filename")
+            )
+        },
     )
+
+
+def _artifact_delivery_error(exc: OSError) -> ApiError:
+    """Map a failed artifact copy to its typed envelope without host paths.
+
+    A digest that disagrees with the record and a file that changed while it was
+    copied are both version conflicts (409): nothing is served, and the caller
+    should read the artifact again. A missing file is 404 and an unreadable one
+    is a dependency failure; neither carries evidence bytes or host paths.
+    """
+    if isinstance(exc, EvidenceDigestMismatchError):
+        return ApiError.conflict(
+            "artifact 文件与记录的校验和不一致；请刷新证据快照后重试",
+            details=exc.details,
+        )
+    if isinstance(exc, EvidenceFileChangedError):
+        # Not a digest verdict: no expected/actual checksum is reported.
+        return ApiError.conflict("artifact 文件在读取期间发生变化；请重新下载")
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError, IsADirectoryError)):
+        return ApiError.not_found("artifact 文件缺失")
+    logger.warning(
+        "[EVIDENCE] artifact 文件不可读: %s", type(exc).__name__
+    )
+    return ApiError.dependency_unavailable("证据文件暂不可读")
 
 
 # 文本窗口流式读取的块大小：逐块增量解码并只保留目标窗口，避免把

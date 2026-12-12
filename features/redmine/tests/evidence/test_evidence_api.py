@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
 import unittest
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,6 +22,9 @@ from features.auth import CurrentUser
 from features.redmine.evidence import api as evidence_api
 from features.redmine.evidence import search_api as evidence_search_api
 from features.redmine.evidence.api import _snapshot_fresh
+from features.redmine.utils import attachment_content_disposition, sanitize_attachment_filename
+from foundation import evidence_delivery
+from foundation import files as evidence_files
 
 
 def _make_config_manager(base_url: str):
@@ -41,6 +46,28 @@ def _make_config_manager(base_url: str):
         ),
     )
     return manager
+
+
+@contextlib.contextmanager
+def _pinned_copies():
+    """Record every private evidence directory the shared pin creates."""
+    created = []
+    real_scratch_dir = evidence_delivery.make_runtime_scratch_dir
+
+    def recording_scratch_dir(prefix):
+        directory = real_scratch_dir(prefix)
+        created.append(Path(directory))
+        return directory
+
+    with patch.object(
+        evidence_delivery, "make_runtime_scratch_dir", side_effect=recording_scratch_dir
+    ):
+        yield created
+
+
+def _released(created):
+    """Private evidence directories that are still on disk."""
+    return [str(path) for path in created if path.exists()]
 
 
 class EvidenceApiTests(unittest.TestCase):
@@ -111,11 +138,14 @@ class EvidenceApiTests(unittest.TestCase):
         derived_rel = f"648526/{self.snapshot['snapshot_id']}/derived/{artifact['artifact_id']}.txt"
         store.resolve_internal(derived_rel).parent.mkdir(parents=True, exist_ok=True)
         store.resolve_internal(derived_rel).write_bytes(payload)
+        self.artifact_payload = payload
+        # 登记摘要必须是原件真实字节的摘要：下载按它核对交付内容。
+        self.artifact_digest = hashlib.sha256(payload).hexdigest()
         store.update_artifact(
             artifact["artifact_id"],
             status="ready",
             size_bytes=len(payload),
-            sha256="b" * 64,
+            sha256=self.artifact_digest,
             stored_path=rel,
             derived_text_path=derived_rel,
         )
@@ -560,13 +590,25 @@ class EvidenceApiTests(unittest.TestCase):
         self.assertIn("issue-fetch", response.json()["error"])
 
     def test_artifact_download_streams_original(self):
-        response = self.client.get(
-            f"/api/redmine-agent/artifacts/{self.artifact_id}/download",
-            headers={"x-test-owner": "owner-a"},
-        )
+        with _pinned_copies() as created:
+            response = self.client.get(
+                f"/api/redmine-agent/artifacts/{self.artifact_id}/download",
+                headers={"x-test-owner": "owner-a"},
+            )
+
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.content, b"AssertionError line one\nline two\n")
-        self.assertEqual(response.headers.get("x-evidence-sha256"), "b" * 64)
+        self.assertEqual(response.content, self.artifact_payload)
+        # ETag 与 X-Evidence-SHA256 描述实际交付的原件字节，而不是登记值本身。
+        self.assertEqual(response.headers.get("x-evidence-sha256"), self.artifact_digest)
+        self.assertEqual(response.headers.get("etag"), f'"{self.artifact_digest}"')
+        self.assertEqual(response.headers.get("cache-control"), "private, no-store")
+        self.assertEqual(response.headers.get("accept-ranges"), "bytes")
+        # Content-Disposition 保留 Redmine 原始文件名，而不是副本的暂存名。
+        self.assertEqual(
+            response.headers.get("content-disposition"),
+            attachment_content_disposition("logcat.log"),
+        )
+        self.assertEqual(_released(created), [])
 
     # --------------------------------------------------- 断点续传（Range）
 
@@ -578,8 +620,11 @@ class EvidenceApiTests(unittest.TestCase):
         + b"\xff\xfe\x00end\r\n"
     )
 
-    def _install_download_artifact(self, *, sha256: str, payload: bytes) -> str:
-        """写一个原件 artifact（指定已记录校验和，可为空=未记录）。"""
+    def _install_download_artifact(
+        self, *, sha256: str, payload: bytes,
+        original_filename="resume.bin", content_type="application/octet-stream",
+    ) -> str:
+        """写一个原件 artifact（指定已登记摘要，可为空=旧数据未记录）。"""
         from features.redmine.evidence.store import owner_evidence_store
 
         store = owner_evidence_store("owner-a")
@@ -587,8 +632,8 @@ class EvidenceApiTests(unittest.TestCase):
             snapshot_id=self.snapshot["snapshot_id"],
             attachment_id=f"resume-{sha256[:8] or 'unknown'}",
             filename="resume.bin",
-            original_filename="resume.bin",
-            content_type="application/octet-stream",
+            original_filename=original_filename,
+            content_type=content_type,
             kind="binary",
             declared_size=len(payload),
         )
@@ -597,6 +642,7 @@ class EvidenceApiTests(unittest.TestCase):
             f"{artifact['artifact_id']}/resume.bin"
         )
         target = store.resolve_internal(rel)
+        self.installed_path = target
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(payload)
         store.update_artifact(
@@ -690,56 +736,201 @@ class EvidenceApiTests(unittest.TestCase):
             sha256=hashlib.sha256(payload).hexdigest(), payload=payload
         )
         url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
-        response = self.client.get(
-            url,
-            headers={
-                "x-test-owner": "owner-b",
-                "Range": "bytes=0-3",
-                "If-Range": f'"{hashlib.sha256(payload).hexdigest()}"',
-            },
-        )
+        with _pinned_copies() as created:
+            response = self.client.get(
+                url,
+                headers={
+                    "x-test-owner": "owner-b",
+                    "Range": "bytes=0-3",
+                    "If-Range": f'"{hashlib.sha256(payload).hexdigest()}"',
+                },
+            )
+            denied_scope = self.client.get(
+                url,
+                headers={
+                    "x-test-owner": "owner-a",
+                    "x-test-scopes": "redmine.read",
+                    "Range": "bytes=0-3",
+                },
+            )
+
         self.assertEqual(response.status_code, 404)
         self.assertIsNone(response.headers.get("content-range"))
         self.assertIsNone(response.headers.get("etag"))
         self.assertTrue(response.json()["error"])
         self.assertNotIn(payload[:8], response.content)
 
-        denied_scope = self.client.get(
-            url,
-            headers={
-                "x-test-owner": "owner-a",
-                "x-test-scopes": "redmine.read",
-                "Range": "bytes=0-3",
-            },
-        )
         self.assertEqual(denied_scope.status_code, 403)
         self.assertNotIn(payload[:8], denied_scope.content)
+        # 权限与归属先于钉住：被拒的请求不复制原件，也不产生需要清理的副本。
+        self.assertEqual(created, [])
 
-    def test_download_without_recorded_checksum_does_not_claim_verification(self):
-        """未记录校验和：X-Evidence-SHA256 为空，ETag 不得冒充内容哈希。"""
+    def test_download_without_recorded_checksum_binds_the_delivered_bytes(self):
+        """旧数据缺校验和：按实际完整交付的原件计算哈希，ETag 绑定真实字节。"""
         payload = self.RESUME_PAYLOAD
+        actual = hashlib.sha256(payload).hexdigest()
         artifact_id = self._install_download_artifact(sha256="", payload=payload)
         url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
         owner = {"x-test-owner": "owner-a"}
 
-        response = self.client.get(url, headers=owner)
+        with _pinned_copies() as created:
+            response = self.client.get(url, headers=owner)
+            # 续传绑定到同一真实摘要，而不是 mtime+size 元数据 ETag。
+            resumed = self.client.get(
+                url, headers={**owner, "Range": "bytes=0-3", "If-Range": f'"{actual}"'}
+            )
+
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, payload)
-        self.assertFalse(response.headers.get("x-evidence-sha256"))
-        self.assertNotEqual(
-            response.headers.get("etag"),
-            f'"{hashlib.sha256(payload).hexdigest()}"',
-        )
+        self.assertEqual(response.headers.get("x-evidence-sha256"), actual)
+        self.assertEqual(response.headers.get("etag"), f'"{actual}"')
         self.assertEqual(response.headers.get("cache-control"), "private, no-store")
 
-        # 未记录校验和仍可按字节续传（浏览器/下载器的普通 Range），
-        # 只是校验器退化为库的 stat 派生值。
-        resumed = self.client.get(
-            url, headers={**owner, "Range": "bytes=0-3"}
-        )
         self.assertEqual(resumed.status_code, 206)
         self.assertEqual(resumed.content, payload[:4])
-        self.assertFalse(resumed.headers.get("x-evidence-sha256"))
+        self.assertEqual(resumed.headers.get("content-range"), f"bytes 0-3/{len(payload)}")
+        self.assertEqual(resumed.headers.get("etag"), f'"{actual}"')
+        self.assertEqual(resumed.headers.get("x-evidence-sha256"), actual)
+        self.assertEqual(_released(created), [])
+
+    def test_download_refuses_bytes_that_disagree_with_the_declared_digest(self):
+        """登记摘要与原件字节不符：响应开始之前拒绝，409 并给出双方摘要。"""
+        payload = self.RESUME_PAYLOAD
+        declared = hashlib.sha256(b"declared by an earlier download").hexdigest()
+        artifact_id = self._install_download_artifact(sha256=declared, payload=payload)
+        url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
+
+        with _pinned_copies() as created:
+            response = self.client.get(url, headers={"x-test-owner": "owner-a"})
+
+        body = response.json()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(body["code"], "STATE_CONFLICT")
+        self.assertEqual(body["details"], {
+            "expected_sha256": declared,
+            "actual_sha256": hashlib.sha256(payload).hexdigest(),
+        })
+        # 摘要不符的响应既不声明 ETag，也不携带任何证据字节。
+        self.assertIsNone(response.headers.get("etag"))
+        self.assertIsNone(response.headers.get("x-evidence-sha256"))
+        self.assertNotIn(payload[:8], response.content)
+        self.assertEqual(_released(created), [])
+
+    def test_download_refuses_a_replaced_file_whose_record_keeps_the_old_digest(self):
+        """同名换档而登记未更新：不能用旧摘要标注新字节，409。"""
+        payload = self.RESUME_PAYLOAD
+        recorded = hashlib.sha256(payload).hexdigest()
+        artifact_id = self._install_download_artifact(sha256=recorded, payload=payload)
+        url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
+        owner = {"x-test-owner": "owner-a"}
+        self.assertEqual(self.client.get(url, headers=owner).content, payload)
+
+        replacement = b"replacement revision\n" + payload
+        self.installed_path.write_bytes(replacement)
+
+        with _pinned_copies() as created:
+            response = self.client.get(url, headers=owner)
+
+        body = response.json()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(body["code"], "STATE_CONFLICT")
+        self.assertEqual(body["details"], {
+            "expected_sha256": recorded,
+            "actual_sha256": hashlib.sha256(replacement).hexdigest(),
+        })
+        self.assertIsNone(response.headers.get("etag"))
+        self.assertNotIn(replacement[:8], response.content)
+        self.assertEqual(_released(created), [])
+
+    def test_download_after_same_name_replacement_serves_only_the_new_revision(self):
+        """同名换档且登记已更新：旧 If-Range 只能拿到完整新版本，绝不拼接。"""
+        old = self.RESUME_PAYLOAD
+        old_digest = hashlib.sha256(old).hexdigest()
+        artifact_id = self._install_download_artifact(sha256=old_digest, payload=old)
+        url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
+        owner = {"x-test-owner": "owner-a"}
+
+        first = self.client.get(
+            url, headers={**owner, "Range": "bytes=0-3", "If-Range": f'"{old_digest}"'}
+        )
+        self.assertEqual((first.status_code, first.content), (206, old[:4]))
+
+        new = b"replacement revision\n" + old
+        new_digest = hashlib.sha256(new).hexdigest()
+        self.installed_path.write_bytes(new)
+        from features.redmine.evidence.store import owner_evidence_store
+
+        owner_evidence_store("owner-a").update_artifact(
+            artifact_id, size_bytes=len(new), sha256=new_digest
+        )
+
+        stale = self.client.get(
+            url, headers={**owner, "Range": "bytes=0-3", "If-Range": f'"{old_digest}"'}
+        )
+        self.assertEqual((stale.status_code, stale.content), (200, new))
+        self.assertEqual(stale.headers.get("etag"), f'"{new_digest}"')
+        self.assertEqual(stale.headers.get("x-evidence-sha256"), new_digest)
+        self.assertIsNone(stale.headers.get("content-range"))
+
+        fresh = self.client.get(
+            url, headers={**owner, "Range": "bytes=0-3", "If-Range": f'"{new_digest}"'}
+        )
+        self.assertEqual((fresh.status_code, fresh.content), (206, new[:4]))
+        self.assertEqual(fresh.headers.get("content-range"), f"bytes 0-3/{len(new)}")
+
+    def test_download_reports_a_file_rewritten_during_the_copy_as_conflict(self):
+        """复制期间原件被改写：非摘要判定的版本冲突，409 建议重读且不伪造摘要。"""
+        payload = self.RESUME_PAYLOAD
+        digest = hashlib.sha256(payload).hexdigest()
+        artifact_id = self._install_download_artifact(sha256=digest, payload=payload)
+        url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
+        original = evidence_files.evidence_file_version
+        calls = {"count": 0}
+
+        def _grow_after_first_version(handle):
+            version = original(handle)
+            calls["count"] += 1
+            if calls["count"] == 1:
+                with self.installed_path.open("ab") as extra:
+                    extra.write(b"grew while copying")
+            return version
+
+        with patch.object(
+            evidence_files, "evidence_file_version", side_effect=_grow_after_first_version
+        ), _pinned_copies() as created:
+            response = self.client.get(url, headers={"x-test-owner": "owner-a"})
+
+        body = response.json()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(body["code"], "STATE_CONFLICT")
+        self.assertNotIn("details", body)
+        self.assertNotIn(digest, response.text)
+        self.assertNotIn(payload[:8], response.content)
+        self.assertEqual(_released(created), [])
+
+    def test_download_keeps_the_original_filename_and_content_type(self):
+        payload = self.RESUME_PAYLOAD
+        digest = hashlib.sha256(payload).hexdigest()
+        original_filename = "日志 版本(1).log"
+        artifact_id = self._install_download_artifact(
+            sha256=digest, payload=payload,
+            original_filename=original_filename, content_type="text/plain",
+        )
+
+        response = self.client.get(
+            f"/api/redmine-agent/artifacts/{artifact_id}/download",
+            headers={"x-test-owner": "owner-a"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, payload)
+        self.assertTrue(response.headers["content-type"].startswith("text/plain"))
+        disposition = response.headers["content-disposition"]
+        self.assertTrue(disposition.startswith("attachment;"))
+        self.assertNotIn("resume.bin", disposition)
+        encoded = disposition.split("filename*=UTF-8''", 1)[1]
+        self.assertEqual(urllib.parse.unquote(encoded), sanitize_attachment_filename(original_filename))
+        self.assertEqual(disposition, attachment_content_disposition(original_filename))
 
     def test_create_rejects_bad_download_policy(self):
         response = self.client.post(
