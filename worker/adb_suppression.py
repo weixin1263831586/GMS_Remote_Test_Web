@@ -82,10 +82,7 @@ def active_replay_serials(now: float | None = None) -> set[str]:
 
 
 def _kill_adb_server() -> None:
-    try:
-        run_checked_command(["adb", "kill-server"], timeout=15, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return
+    run_checked_command(["adb", "kill-server"], timeout=15, check=True)
 
 
 class AoaAdbSuppression:
@@ -123,10 +120,16 @@ def begin_suppression(serial: str = "") -> AoaAdbSuppression:
         # leaves the previous sessions intact and cannot start unguarded AOA.
         active = [*_SESSION_SERIALS, target] if target else list(_SESSION_SERIALS)
         _shared_state.mark_suppressed(active)
+        if _SESSIONS == 0:
+            try:
+                _kill_adb_server()
+            except (OSError, subprocess.SubprocessError):
+                # A failed daemon stop is not a valid suppression session.
+                # Do not publish local ownership or leave a phantom hold.
+                _shared_state.clear_suppressed()
+                raise
         _SESSIONS += 1
         _SESSION_SERIALS[:] = active
-        if _SESSIONS == 1:
-            _kill_adb_server()
 
     def _end_session(ended_serial: str) -> None:
         global _SESSIONS
