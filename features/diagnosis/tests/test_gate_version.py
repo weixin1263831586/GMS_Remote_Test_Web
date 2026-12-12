@@ -36,6 +36,22 @@ def test_conflicting_evidence_revision_is_not_bound():
     assert matched[0]['evidence_ids'] == ['EV-1']
 
 
+def test_unproved_claim_identifiers_and_ambiguous_evidence_are_not_bound():
+    digest = 'a' * 64
+    ledger = [{'evidence_id': 'EV-1', 'refs': ['kernel/mmap.c']}]
+    for field, value in (('sha256', digest), ('evidence_revision', 'rev-a')):
+        result = {'evidence': [{'reference': 'EV-1', field: value}]}
+        assert bind_claims(result, ledger)[0]['evidence_ids'] == []
+    ledger[0]['sha256'] = digest
+    ledger[0]['evidence_revision'] = 'rev-a'
+    assert bind_claims({'evidence': [{'reference': 'EV-1 and EV-999'}]}, ledger)[0]['evidence_ids'] == []
+    ledger.append({'evidence_id': 'EV-2', 'sha256': digest, 'evidence_revision': 'rev-a'})
+    assert bind_claims({'evidence': [{'reference': 'EV-1 and EV-2', 'sha256': digest}]}, ledger)[0]['evidence_ids'] == ['EV-1', 'EV-2']
+    ledger.append({'evidence_id': 'ev-1', 'sha256': 'b' * 64})
+    assert bind_claims({'evidence': [{'reference': 'EV-1'}]}, ledger)[0]['evidence_ids'] == []
+    assert bind_claims({'evidence': [{'reference': 'kernel/mmap.c'}]}, ledger)[0]['evidence_ids'] == []
+
+
 def test_confirmed_claim_without_a_causal_link_is_rejected():
     gate = {
         'reproducible_source_evidence_count': 1,
@@ -192,6 +208,27 @@ def test_trusted_build_requires_manifest_artifact_and_source():
     assert context['status'] == 'confirmed'
     assert context['missing'] == []
     assert context['trusted_build'] == 'source_commit'
+
+
+def test_trusted_build_rejects_conflicting_identifier_aliases():
+    from foundation.diagnosis_version import resolve_trusted_build
+
+    commit, digest = 'a' * 40, 'b' * 64
+    manifest = {'source_commit': commit, 'artifact_sha256': digest, 'build_fingerprint': 'fp'}
+    artifact = {'sha256': digest, 'build_fingerprint': 'fp'}
+    assert resolve_trusted_build(
+        manifest, artifact, {'commit': commit, 'source_commit': 'c' * 40}
+    ) is SourceVersionMatch.CONFLICT
+    assert resolve_trusted_build(
+        manifest, {**artifact, 'artifact_sha256': 'c' * 64}, {'commit': commit}
+    ) is SourceVersionMatch.CONFLICT
+    assert resolve_trusted_build(
+        manifest, artifact, {'commit': commit, 'source_commit': 'HEAD'}
+    ) is SourceVersionMatch.UNKNOWN
+    assert resolve_trusted_build(
+        manifest, {**artifact, 'artifact_sha256': digest.upper()},
+        {'commit': commit, 'source_commit': commit.upper()},
+    ) is SourceVersionMatch.SOURCE_COMMIT
 
 
 def test_version_context_uses_only_verified_current_attempt():

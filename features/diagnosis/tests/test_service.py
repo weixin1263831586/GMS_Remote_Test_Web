@@ -169,3 +169,63 @@ async def test_non_round_trippable_collection_runs_again():
         },
     )
     assert calls["source"] == 3
+
+
+@pytest.mark.asyncio
+async def test_resume_reuses_available_batches_and_recollects_incomplete_ones():
+    calls = []
+    stages = []
+    names = ["ready", "partial", "failed", "empty", "nonserializable"]
+
+    def provider(name):
+        async def collect():
+            calls.append(name)
+            return EvidenceBatch({"name": name}, "available")
+        return collect
+
+    async def synthesize(batches):
+        return [batch.value["name"] for batch in batches.values()]
+
+    checkpoint = {
+        "providers": sorted(names),
+        "batches": {
+            "ready": {"status": "available", "value": {"name": "ready"}},
+            "partial": {"status": "partial", "value": []},
+            "failed": {"status": "failed", "value": None},
+            "empty": {"status": "empty_or_unavailable", "value": []},
+        },
+    }
+    result, batches = await run_diagnosis(
+        {name: provider(name) for name in names}, synthesize,
+        resume_from={"collecting": checkpoint},
+        stage_recorder=lambda stage, detail: stages.append((stage, detail)),
+    )
+    assert set(calls) == set(names) - {"ready"}
+    assert result == names
+    assert all(batch.status == "available" for batch in batches.values())
+    assert stages[0][1]["batches"]["failed"]["status"] == "available"
+
+
+@pytest.mark.asyncio
+async def test_nonserializable_provider_does_not_discard_other_checkpoint_evidence():
+    calls = []
+    stages = []
+
+    async def ready():
+        calls.append("ready")
+        return {"path": "A.java"}
+
+    async def opaque():
+        calls.append("opaque")
+        return ("non-round-trippable",)
+
+    async def synthesize(batches):
+        return batches["ready"].value
+
+    providers = {"ready": ready, "opaque": opaque}
+    await run_diagnosis(providers, synthesize, stage_recorder=lambda s, d: stages.append((s, d)))
+    checkpoint = stages[0][1]
+    assert set(checkpoint["batches"]) == {"ready"}
+    await run_diagnosis(providers, synthesize, resume_from={"collecting": checkpoint})
+    assert calls.count("ready") == 1
+    assert calls.count("opaque") == 2

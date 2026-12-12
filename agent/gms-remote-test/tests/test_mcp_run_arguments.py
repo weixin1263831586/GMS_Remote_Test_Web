@@ -2,7 +2,9 @@
 
 import io
 import json
+import subprocess
 import sys
+import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -91,3 +93,62 @@ def test_legacy_decoding_does_not_allow_mutating_commands(runner, encoded):
     })
     assert error is True and "not agent-safe" in text
     runner.assert_not_called()
+
+
+class SdkDispatchBoundaryTests(unittest.TestCase):
+    def test_controller_failure_is_not_retried_via_cli(self):
+        from gms_agent.client import GmsApiError
+
+        for status, exit_code in ((401, 3), (403, 4), (409, 5), (503, 6), (0, 6)):
+            with self.subTest(status=status), patch.object(server, "_sdk_client") as sdk, \
+                    patch.object(server, "_fresh_token_file_env", return_value={}), \
+                    patch.object(server.subprocess, "run") as cli:
+                sdk.request.side_effect = GmsApiError("request rejected", exit_code, status)
+                text, error = server.run_cli("devices-list")
+                self.assertTrue(error)
+                self.assertEqual(json.loads(text)["exit_code"], exit_code)
+                sdk.request.assert_called_once()
+                cli.assert_not_called()
+
+    def test_unexpected_sdk_failure_is_not_retried(self):
+        with patch.object(server, "_sdk_client") as sdk, \
+                patch.object(server, "_fresh_token_file_env", return_value={}), \
+                patch.object(server.subprocess, "run") as cli:
+            sdk.request.side_effect = RuntimeError("transport failure")
+            text, error = server.run_cli("jobs-status", ["job"])
+            self.assertTrue(error)
+            self.assertEqual(json.loads(text)["exit_code"], 7)
+            cli.assert_not_called()
+
+    def test_unmapped_arguments_use_authoritative_cli_parser(self):
+        with patch.object(server, "_sdk_client") as sdk:
+            for command, args in (
+                ("devices-list", ["unexpected"]),
+                ("jobs-status", ["job", "extra"]),
+                ("jobs-events", ["job", "1", "2001"]),
+                ("jobs-list", ["--limit", "1"]),
+                ("cluster-devices", ["--query", "serial"]),
+                ("cluster-devices", ["--unknown", "value"]),
+            ):
+                with self.subTest(command=command, args=args):
+                    self.assertIsNone(server._sdk_fast_call(command, args))
+            sdk.request.assert_not_called()
+
+    def test_sdk_uses_only_mapped_query_and_positional_values(self):
+        with patch.object(server, "_sdk_client") as sdk, \
+                patch.object(server, "_fresh_token_file_env", return_value={}):
+            sdk.request.return_value = {"ok": True, "data": []}
+            self.assertFalse(server._sdk_fast_call("jobs-events", ["job", "5", "10"])[1])
+            sdk.request.assert_called_once_with(
+                "GET", "/cluster/jobs/job/events", params={"after": "5", "limit": "10"}
+            )
+
+    def test_explicit_execution_options_do_not_use_sdk(self):
+        with patch.object(server, "_sdk_fast_call") as fast, \
+                patch.object(server.subprocess, "run") as cli:
+            cli.return_value = subprocess.CompletedProcess([], 0, '{"ok":true,"data":[]}', "")
+            self.assertFalse(server.run_cli("devices-list", timeout=3)[1])
+            fast.assert_not_called()
+            self.assertEqual(cli.call_args.kwargs["timeout"], 3)
+
+

@@ -39,19 +39,17 @@ def _json_round_trips(value: Any) -> bool:
 
 
 def _serializable_batches(batches: Mapping[str, EvidenceBatch]) -> dict[str, dict[str, Any]] | None:
-    """Return every batch only when each one survives a JSON round trip.
+    """Persist only evidence that round-trips, never invent missing values.
 
-    A partial checkpoint would make the next executor invent the values that
-    could not be stored. Report evidence often holds tuples and live objects,
-    so those runs collect again.
+    The provider inventory is recorded separately; a resumed executor must
+    collect any provider whose evidence could not be persisted.
     """
     encoded: dict[str, dict[str, Any]] = {}
     for name, batch in batches.items():
         payload = {"status": batch.status, "value": batch.value}
-        if not _json_round_trips(payload):
-            return None
-        encoded[name] = payload
-    return encoded
+        if _json_round_trips(payload):
+            encoded[name] = payload
+    return encoded if encoded or not batches else None
 
 
 async def run_diagnosis(
@@ -68,9 +66,9 @@ async def run_diagnosis(
 
     Required sources declare which collection states may reach synthesis.
     Domain adapters own authorization and collection-specific coverage checks.
-    ``resume_from`` is the stage map of an interrupted run. Collection is
-    skipped only when every stored batch round-trips through JSON. The skipped
-    path does not rewrite the collecting checkpoint.
+    ``resume_from`` is the stage map of an interrupted run. Only available,
+    round-trippable batches from the same provider inventory are reused.
+    Missing, failed or partial batches are collected again before synthesis.
     """
     requirements = required or {}
     if requirements.keys() - providers.keys():
@@ -96,21 +94,30 @@ async def run_diagnosis(
         if not isinstance(collecting, Mapping):
             return None
         raw = collecting.get("batches")
-        if not isinstance(raw, Mapping) or set(raw) != set(providers):
+        if not isinstance(raw, Mapping) or set(raw) - set(providers):
+            return None
+        inventory = collecting.get("providers")
+        # Legacy complete checkpoints did not always record the inventory.
+        # Partial checkpoints must explicitly identify the same provider set.
+        if inventory is None:
+            if set(raw) != set(providers):
+                return None
+        elif not isinstance(inventory, list) or inventory != sorted(providers):
             return None
         restored: dict[str, EvidenceBatch] = {}
-        for name in providers:
-            item = raw.get(name)
+        for name, item in raw.items():
             if not isinstance(item, Mapping) or "status" not in item or "value" not in item:
                 return None
             status = item["status"]
             value = item["value"]
-            if not isinstance(status, str) or not _json_round_trips(status) or not _json_round_trips(value):
+            if not isinstance(status, str) or status not in {"available", "empty_or_unavailable", "partial", "failed"}:
                 return None
+            if status != "available" or not _json_round_trips(value):
+                continue
             try:
                 restored[name] = _admit(name, EvidenceBatch(value, status))
             except (RequiredEvidenceUnavailableError, ValueError):
-                return None
+                continue
         return restored
 
     async def collect(name, provider):
@@ -125,10 +132,12 @@ async def run_diagnosis(
             return EvidenceBatch(None, "failed")
         return _admit(name, value)
 
-    batches = _restore(resume_from)
-    if batches is None:
+    restored = _restore(resume_from)
+    batches = {} if restored is None else restored
+    pending = {name: provider for name, provider in providers.items() if name not in batches}
+    if restored is None or pending:
         tasks = [asyncio.create_task(collect(name, provider))
-                 for name, provider in providers.items()]
+                 for name, provider in pending.items()]
         try:
             values = await asyncio.gather(*tasks)
         finally:
@@ -137,12 +146,14 @@ async def run_diagnosis(
                     task.cancel()
             if tasks:
                 await run_owned_task(asyncio.gather(*tasks, return_exceptions=True))
-        batches = dict(zip(providers, values))
+        batches.update(zip(pending, values))
+        batches = {name: batches[name] for name in providers}
         detail: dict[str, Any] = {"providers": sorted(providers)}
         safe = _serializable_batches(batches)
         if safe is not None:
             detail["batches"] = safe
         _record("collecting", detail)
+    batches = {name: batches[name] for name in providers}
     _record(
         "synthesizing",
         {"statuses": {name: batch.status for name, batch in batches.items()}},

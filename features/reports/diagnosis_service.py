@@ -445,9 +445,9 @@ async def _diagnose(
             )
         except Exception as exc:
             logger.warning('Public CDD context unavailable: %s', type(exc).__name__)
-            return EvidenceBatch((background_hits, []), 'partial' if background_hits else 'failed')
+            return EvidenceBatch([background_hits, []], 'partial' if background_hits else 'failed')
         return EvidenceBatch(
-            (background_hits, context), 'available' if background_hits or context else 'empty_or_unavailable'
+            [background_hits, context], 'available' if background_hits or context else 'empty_or_unavailable'
         )
 
     async def _collect_source():

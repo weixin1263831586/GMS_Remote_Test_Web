@@ -63,9 +63,27 @@ def resolve_trusted_build(manifest, artifact, source) -> SourceVersionMatch:
     artifact = artifact or {}
     source = source or {}
     manifest_commit = _immutable_commit(manifest.get("source_commit"))
-    source_commit = _immutable_commit(source.get("commit") or source.get("source_commit"))
+    source_identifiers = [
+        _immutable_commit(source[key])
+        for key in ("commit", "source_commit") if source.get(key)
+    ]
     manifest_digest = _sha256(manifest.get("artifact_sha256"))
-    artifact_digest = _sha256(artifact.get("sha256") or artifact.get("artifact_sha256"))
+    artifact_identifiers = [
+        _sha256(artifact[key])
+        for key in ("sha256", "artifact_sha256") if artifact.get(key)
+    ]
+    # Aliases describe the same identity. A valid primary field cannot hide
+    # an explicitly conflicting or malformed secondary field.
+    commits = {value for value in source_identifiers if value}
+    digests = {value for value in artifact_identifiers if value}
+    if (
+        len(commits) > 1 or len(digests) > 1
+        or (manifest_commit and commits - {manifest_commit})
+        or (manifest_digest and digests - {manifest_digest})
+    ):
+        return SourceVersionMatch.CONFLICT
+    source_commit = source_identifiers[0] if source_identifiers and all(source_identifiers) else ""
+    artifact_digest = artifact_identifiers[0] if artifact_identifiers and all(artifact_identifiers) else ""
     manifest_fingerprint = str(manifest.get("build_fingerprint") or "").strip()
     artifact_fingerprint = str(artifact.get("build_fingerprint") or "").strip()
     present = [manifest_commit, source_commit, manifest_digest, artifact_digest, manifest_fingerprint]

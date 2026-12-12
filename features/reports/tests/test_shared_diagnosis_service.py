@@ -195,7 +195,7 @@ async def test_cancel_request_stays_running_until_stop_is_confirmed(monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_reclaimed_serializable_checkpoint_skips_report_providers(monkeypatch, tmp_path):
+async def test_reclaimed_checkpoint_reuses_available_and_recollects_incomplete_providers(monkeypatch, tmp_path):
     from features.diagnosis import DiagnosisRepository
     from foundation.database import connect_sqlite
 
@@ -218,6 +218,10 @@ async def test_reclaimed_serializable_checkpoint_skips_report_providers(monkeypa
     }
     batches['suite'] = {'status': 'partial', 'value': {'suite': 'CTS'}}
     batches['background'] = {'status': 'empty_or_unavailable', 'value': [[], []]}
+    batches['source'] = {
+        'status': 'available',
+        'value': [{'project': 'android', 'path': 'Test.java', 'line': 10}],
+    }
     key = repository.begin(
         'owner', 'actor', 'rep-1', subject_type='report',
         input_fingerprint=fingerprint, evidence_revision=evidence_revision,
@@ -227,8 +231,15 @@ async def test_reclaimed_serializable_checkpoint_skips_report_providers(monkeypa
         conn.execute('UPDATE diagnosis_leases SET expires_at=0 WHERE diagnosis_id=?', (key,))
     assert repository.recover_expired() == 1
 
-    def refuse(*args, **kwargs):
-        raise AssertionError('collected provider must not run when the checkpoint round-trips')
+    source = Mock(side_effect=AssertionError('available source must not be recollected'))
+    suite = Mock(return_value={'suite': 'CTS'})
+    linked = Mock(return_value={'entries': []})
+    searches = {
+        name: AsyncMock(return_value=[]) for name in (
+            'search_knowledge_base', 'search_mainline_exemptions',
+            'search_mainline_security_patches', 'search_system_background',
+        )
+    }
 
     monkeypatch.setattr(diagnosis_service, '_diagnosis_repository', lambda: repository)
     monkeypatch.setattr(
@@ -242,25 +253,27 @@ async def test_reclaimed_serializable_checkpoint_skips_report_providers(monkeypa
         diagnosis_service,
         'dependencies',
         SimpleNamespace(
-            resolve_suite_target=refuse,
-            collect_device_evidence=refuse,
-            collect_issue_evidence=refuse,
+            resolve_suite_target=suite,
+            collect_device_evidence=linked,
+            collect_issue_evidence=linked,
         ),
     )
-    for name in (
-        'search_knowledge_base',
-        'search_mainline_exemptions',
-        'search_mainline_security_patches',
-        'search_system_background',
-        'search_indexed_source',
-    ):
-        monkeypatch.setattr(diagnosis_service, name, refuse)
+    for name, search in searches.items():
+        monkeypatch.setattr(diagnosis_service, name, search)
+    monkeypatch.setattr(diagnosis_service, 'search_indexed_source', source)
+    monkeypatch.setattr('features.knowledge.retrieve_public_cdd_context', lambda *a, **k: [])
     monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', lambda *a, **k: {'ai_enabled': False, 'root_cause': ''})
     result = await diagnosis_service.diagnose_report(request, object())
     assert result['diagnosis_id'] == key
     assert result['reused'] is False
-    assert result['evidence_collection']['suite'] == 'partial'
+    assert result['evidence_collection']['suite'] == 'available'
+    assert result['evidence_collection']['source'] == 'available'
     assert result['evidence_collection']['background'] == 'empty_or_unavailable'
+    source.assert_not_called()
+    suite.assert_called_once()
+    assert linked.call_count == 2
+    for search in searches.values():
+        search.assert_awaited_once()
     stored = repository.get(key, 'owner', 'actor')
     assert stored['status'] == 'completed'
     assert stored['generation'] == 2

@@ -9,8 +9,32 @@ from typing import Any
 _EVIDENCE_ID = re.compile(r'\bEV-\d+\b', re.IGNORECASE)
 
 
+def _unique_ledger_entries(ledger: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Exclude ambiguous IDs instead of letting a later record replace evidence."""
+    entries: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for entry in ledger:
+        if not isinstance(entry, dict):
+            continue
+        identifier = str(entry.get('evidence_id') or '')
+        if not identifier:
+            continue
+        key = identifier.upper()
+        if key in seen:
+            duplicates.add(key)
+        else:
+            seen.add(key)
+            entries[key] = entry
+    return {
+        str(entry['evidence_id']): entry
+        for key, entry in entries.items() if key not in duplicates
+    }
+
+
 def bind_claims(result: dict[str, Any], ledger: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Resolve explicit evidence IDs and bounded citations against the ledger."""
+    unique = _unique_ledger_entries(ledger)
     bindings: list[dict[str, Any]] = []
     for item in result.get('evidence') or []:
         if not isinstance(item, dict):
@@ -19,15 +43,17 @@ def bind_claims(result: dict[str, Any], ledger: list[dict[str, Any]]) -> list[di
         citation = reference.lower()
         explicit_ids = {value.upper() for value in _EVIDENCE_ID.findall(reference)}
         bound: list[str] = []
-        for entry in ledger:
-            evidence_id = str(entry['evidence_id'])
-            cited_digest = str(item.get('sha256') or '').strip().lower()
+        cited_digest = str(item.get('sha256') or '').strip().lower()
+        cited_revision = str(item.get('evidence_revision') or '').strip()
+        for evidence_id, entry in unique.items():
             recorded_digest = str(entry.get('sha256') or '').strip().lower()
-            if cited_digest and recorded_digest and cited_digest != recorded_digest:
+            if cited_digest and (
+                not re.fullmatch(r'[0-9a-f]{64}', cited_digest)
+                or cited_digest != recorded_digest
+            ):
                 continue
-            cited_revision = str(item.get('evidence_revision') or '').strip()
             recorded_revision = str(entry.get('evidence_revision') or '').strip()
-            if cited_revision and recorded_revision and cited_revision != recorded_revision:
+            if cited_revision and cited_revision != recorded_revision:
                 continue
             if explicit_ids:
                 if evidence_id.upper() in explicit_ids:
@@ -51,6 +77,10 @@ def bind_claims(result: dict[str, Any], ledger: list[dict[str, Any]]) -> list[di
                     break
             if matched:
                 bound.append(evidence_id)
+        # A citation naming several IDs is one claim. It cannot become
+        # valid merely because one of the named evidence records exists.
+        if explicit_ids and {value.upper() for value in bound} != explicit_ids:
+            bound = []
         bindings.append(
             {
                 'reference': reference[:120],
@@ -93,11 +123,7 @@ def causal_links_from_claims(claims: list[dict[str, Any]] | None) -> list[dict[s
 
 
 def _ledger_by_id(gate: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {
-        str(item.get('evidence_id')): item
-        for item in gate.get('evidence_ledger') or []
-        if isinstance(item, dict) and item.get('evidence_id')
-    }
+    return _unique_ledger_entries(gate.get('evidence_ledger') or [])
 
 
 def _is_reproducible_source_read(entry: dict[str, Any] | None) -> bool:
