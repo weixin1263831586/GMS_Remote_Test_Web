@@ -519,3 +519,25 @@ def test_routing_status_pairs_published_policy_with_revision():
         assert state["revision"] is None
         assert state["policy"] == cfg["routing_policy"]
         assert state["client_applied"] is None
+
+
+def test_signed_policy_version_requires_publisher_revision():
+    cfg = {"installer_enabled": True, "routing_policy": {"mode": "smart"}}
+    published = {"action": "routing-get", "policy": {"mode": "smart"},
+                 "revision": "a" * 64, "policy_version": "9007199254740993"}
+    with patch.object(mod, "_host", return_value="proxy.internal"), \
+            patch.object(mod, "_run_proxy_socket", return_value=published):
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["policy_version"] == "9007199254740993"
+        assert state["signed_policy_url"] == "http://proxy.internal:8089/policy.json"
+        assert state["client_applied"] is None
+        for bad in (True, 1, "0", "9223372036854775808", "1e3"):
+            published["policy_version"] = bad
+            state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+            assert state["policy_version"] is None
+            assert not state["signed_policy_url"]
+        published["policy_version"] = "1"
+        published["revision"] = ""
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["policy_version"] is None
+        assert not state["signed_policy_url"]

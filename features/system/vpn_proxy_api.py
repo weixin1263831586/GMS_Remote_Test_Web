@@ -386,6 +386,7 @@ def _routing_status(config: dict, actions) -> dict:
     mode = policy.get("mode", "smart") if configured else None
     ready = configured and "routing-set" in actions and bool(host) and config.get("installer_enabled") is True
     revision = None
+    policy_version = None
     if ready and "routing-get" in actions:
         try:
             published = _run_proxy_socket("routing-get")
@@ -397,10 +398,15 @@ def _routing_status(config: dict, actions) -> dict:
                 revision = published["revision"]
                 # Bind the displayed policy to the same publisher response as the digest.
                 policy = published["policy"]
+                version = published.get("policy_version")
+                if (isinstance(version, str) and re.fullmatch(r"[1-9][0-9]{0,18}", version)
+                        and int(version) <= (1 << 63) - 1):
+                    policy_version = version
         except ApiError:
             pass  # Publication state is unknown; never display a fabricated digest.
     return {"available": bool(ready), "configured": configured,
-            "revision": revision,
+            "revision": revision, "policy_version": policy_version,
+            "signed_policy_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/policy.json" if policy_version else "",
             "mode": mode, "policy": policy if configured else None,
             "profile_url": f"http://{host}:{_port(config.get('installer_port'), 8089)}/mihomo.json" if ready else "",
             "local_proxy_url": "http://127.0.0.1:17890" if ready else "",
