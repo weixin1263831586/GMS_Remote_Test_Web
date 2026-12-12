@@ -337,6 +337,17 @@ class CredentialLifecycleTests(unittest.TestCase):
         self.assertIn("residual=0", result.stdout)
         self.assertIn("used_bearer=1", result.stdout)
 
+    def test_all_burn_request_paths_forward_the_explicit_burn_mode(self):
+        result = self.run_snippet(
+            '_gms_curl_authenticated() { printf "%s\\n" "$@"; }\n'
+            '_post_firmware_burn_path /tmp/update.img D1 true uf\n'
+            '_post_firmware_burn_upload /tmp/update.img D1 true uf\n'
+            '_post_firmware_burn_async /tmp/update.img D1 true uf'
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines().count("burn_mode=uf"), 3)
+        self.assertIn("/burn/firmware/async", result.stdout)
+
     def test_burn_request_in_command_substitution_cleans_header(self):
         result = self.run_snippet(
             'curl() { printf "ok\\nHTTP_STATUS:200\\n"; }\n'

@@ -228,6 +228,15 @@ _post_firmware_burn_path() {
     local remote_path="$1"
     local devices="$2"
     local wipe_data="$3"
+    local burn_mode="${4:-auto}"
+    local async_burn="${5:-0}"
+    local endpoint="${API_BASE}/burn/firmware"
+    local timeout="$CURL_BURN_TIMEOUT"
+    if [ "$async_burn" = "1" ]; then
+        endpoint="${endpoint}/async"
+        timeout=120
+    fi
+    burn_mode="${burn_mode:-auto}"
     local device_list
     device_list=$(echo "$devices" | tr ' ' ',')
 
@@ -249,12 +258,13 @@ _post_firmware_burn_path() {
     fi
     local response curl_status
     response=$(_gms_curl_authenticated -sS -w "\nHTTP_STATUS:%{http_code}" \
-        --max-time "$CURL_BURN_TIMEOUT" \
+        --max-time "$timeout" \
         "${approval_curl_args[@]}" \
-        -X POST "${API_BASE}/burn/firmware" \
+        -X POST "$endpoint" \
         -F "firmware_path=${remote_path}" \
         -F "devices=${device_list}" \
-        -F "wipe_data=${wipe_data}")
+        -F "wipe_data=${wipe_data}" \
+        -F "burn_mode=${burn_mode}")
     curl_status=$?
     [ -n "$approval_header_file" ] && rm -f -- "$approval_header_file"
     printf '%s\n' "$response"
@@ -265,6 +275,8 @@ _post_firmware_burn_upload() {
     local firmware_path="$1"
     local devices="$2"
     local wipe_data="$3"
+    local burn_mode="${4:-auto}"
+    burn_mode="${burn_mode:-auto}"
     local device_list
     local device_query
     device_list=$(echo "$devices" | tr ' ' ',')
@@ -290,7 +302,8 @@ _post_firmware_burn_upload() {
         -X POST "${API_BASE}/burn/firmware?devices=${device_query}" \
         -F "firmware_file=@${firmware_path}" \
         -F "firmware_path=$(basename "$firmware_path")" \
-        -F "wipe_data=${wipe_data}")
+        -F "wipe_data=${wipe_data}" \
+        -F "burn_mode=${burn_mode}")
     curl_status=$?
     [ -n "$approval_header_file" ] && rm -f -- "$approval_header_file"
     printf '%s\n' "$response"
@@ -298,44 +311,7 @@ _post_firmware_burn_upload() {
 }
 
 _post_firmware_burn_async() {
-    local remote_path="$1"
-    local devices="$2"
-    local wipe_data="$3"
-    local burn_mode="$4"
-    local device_list
-    device_list=$(echo "$devices" | tr ' ' ',')
-
-    # 与同步烧写同一纪律：approval token 只经 0600 header 文件传递，
-    # 不进 URL query（访问日志留存）也不进 curl argv（同机可读）。
-    local approval_curl_args=()
-    local approval_header_file=""
-    if [ -n "${GMS_RT_BURN_APPROVAL_TOKEN:-}" ]; then
-        approval_header_file=$(mktemp "${TMPDIR:-/tmp}/gms-approval-header.XXXXXX") || {
-            error "无法创建 approval header 临时文件"
-            return "$GMS_RT_EXIT_OPERATION"
-        }
-        chmod 600 "$approval_header_file" 2>/dev/null || true
-        printf 'X-GMS-Approval-Token: %s\n' "$GMS_RT_BURN_APPROVAL_TOKEN" \
-            > "$approval_header_file"
-        approval_curl_args=(--header "@$approval_header_file")
-    fi
-    # 受理接口只登记任务并立即返回；镜像必须已在测试主机上，因此使用
-    # 路径提交而不是 multipart 流。
-    local burn_mode_args=()
-    [ -n "$burn_mode" ] && burn_mode_args=(-F "burn_mode=${burn_mode}")
-    local response curl_status
-    response=$(_gms_curl_authenticated -sS -w "\nHTTP_STATUS:%{http_code}" \
-        --max-time 120 \
-        "${approval_curl_args[@]}" \
-        -X POST "${API_BASE}/burn/firmware/async" \
-        -F "firmware_path=${remote_path}" \
-        -F "devices=${device_list}" \
-        -F "wipe_data=${wipe_data}" \
-        "${burn_mode_args[@]}")
-    curl_status=$?
-    [ -n "$approval_header_file" ] && rm -f -- "$approval_header_file"
-    printf '%s\n' "$response"
-    return "$curl_status"
+    _post_firmware_burn_path "$1" "$2" "$3" "${4:-auto}" 1
 }
 
 _copy_firmware_to_test_host() {

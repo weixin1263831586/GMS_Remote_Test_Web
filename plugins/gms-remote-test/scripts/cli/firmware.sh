@@ -95,7 +95,7 @@ gms-rt-burn-firmware() {
             if [ "$async_burn" = "1" ]; then
                 response=$(_post_firmware_burn_async "$remote_path" "$devices" "$wipe_data" "$burn_mode")
             else
-                response=$(_post_firmware_burn_path "$remote_path" "$devices" "$wipe_data")
+                response=$(_post_firmware_burn_path "$remote_path" "$devices" "$wipe_data" "$burn_mode")
             fi
         elif [ "$upload_mode" = "direct" ]; then
             error "Direct firmware transfer failed"
@@ -122,7 +122,7 @@ gms-rt-burn-firmware() {
 
         # Set COLUMNS for curl progress bar width (60% of terminal)
         export COLUMNS=$bar_width
-        response=$(_post_firmware_burn_upload "$firmware_path" "$devices" "$wipe_data")
+        response=$(_post_firmware_burn_upload "$firmware_path" "$devices" "$wipe_data" "$burn_mode")
         unset COLUMNS
     fi
 

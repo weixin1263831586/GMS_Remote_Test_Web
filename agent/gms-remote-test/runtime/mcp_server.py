@@ -1112,7 +1112,7 @@ def burn_status_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     this MCP process, its restart and a Controller restart.
     """
     operation_id = str(arguments.get("operation_id") or "").strip()
-    if not operation_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", operation_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", operation_id):
         return "Missing or invalid required argument: operation_id", True
     return run_cli("gms-rt-burn-status", [operation_id])
 

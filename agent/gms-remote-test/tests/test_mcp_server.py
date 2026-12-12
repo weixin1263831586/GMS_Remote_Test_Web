@@ -1229,7 +1229,7 @@ class AsyncBurnSubmissionTests(unittest.TestCase):
         self.assertNotIn("output.log", source)
 
     def test_burn_status_rejects_path_traversal(self):
-        for evil in ("../escape", "a/b", "", "burn-../../etc"):
+        for evil in ("../escape", "a/b", "", "burn-../../etc", "legacy-burn-id", "A" * 32, "a" * 31):
             text, is_error = mcp_server.burn_status_tool({"operation_id": evil})
             self.assertTrue(is_error, evil)
             self.assertIn("operation_id", text)
