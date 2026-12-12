@@ -733,13 +733,41 @@ class AutomationOrchestrator:
             # long operation. It now owns both failure state and cleanup;
             # the stale worker must not release its reserved resources.
             return current or run
+        failure_payload = dict(payload or {})
+        # The first poll may already be terminal. Save its receipt even on
+        # failure, and never treat an unconfirmed exit as a released device.
+        references = {}
+        command_id = str(failure_payload.get("command_id") or "")
+        stage = run["status"]
+        if command_id and stage == RUN_STATUS_FLASHING:
+            references["flash_command_id"] = command_id
+        elif command_id and stage == RUN_STATUS_AOA_RECOVERING:
+            references["aoa_command_id"] = command_id
+        checkpoint = {"failure_checkpoint": {
+            "stage": stage, "command_id": command_id,
+            "reconcile_required": bool(failure_payload.get("reconcile_required")),
+            "error": error,
+        }}
+        if stage == RUN_STATUS_WIFI_CONNECTING and command_id:
+            checkpoint["wifi_connection"] = {"command_id": command_id, "verified": False}
+        release_run = {**run, **references, "result_json": self._merged_result_json(run, checkpoint)}
         release = getattr(self.executor, "release_resources", None)
-        if callable(release) and not (payload or {}).get("reconcile_required"):
+        if run.get("device_reservation_id"):
+            cleanup = {"state": "reconcile_required", "error": error}
+            if callable(release) and not failure_payload.get("reconcile_required"):
+                try:
+                    outcome = release(release_run)
+                    cleanup = {"state": "released" if outcome.get("success") else "pending",
+                               "error": str(outcome.get("error") or "")}
+                except Exception:
+                    logger.warning("Failed to release resources for %s", run["id"], exc_info=True)
+                    cleanup = {"state": "pending", "error": "Device cleanup unavailable"}
+            checkpoint["resource_cleanup"] = cleanup
+        elif callable(release) and not failure_payload.get("reconcile_required"):
             try:
-                release(run)
+                release(release_run)
             except Exception:
                 logger.warning("Failed to release resources for %s", run["id"], exc_info=True)
-        failure_payload = dict(payload or {})
         reporter = getattr(self.executor, "report_result", None)
         if status != RUN_STATUS_REPORTING_FAILED and callable(reporter):
             try:
@@ -756,6 +784,8 @@ class AutomationOrchestrator:
             current_stage=status,
             error=error,
             finished_at=utc_now_iso(),
+            result_json=self._merged_result_json(run, checkpoint),
+            **references,
         )
         if not applied:
             return updated

@@ -619,7 +619,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if not command or command.get("status") not in {"completed", "failed", "cancelled"}:
                 return {"success": False, "error": "关联设备命令尚未确认结束，已保留预约"}
             cmd_result = command.get("result") or {}
-            if cmd_result.get("remote_confirmation") == "unconfirmed" or cmd_result.get("retain_device_lock"):
+            if (cmd_result.get("remote_confirmation") == "unconfirmed" or cmd_result.get("retain_device_lock")
+                    or cmd_result.get("reconcile_required")):
                 return {"success": False, "error": "关联远端操作尚未确认退出，已保留设备锁与预约"}
         target_status = "released" if run.get("status") == "completed" else "cancelled"
         try:

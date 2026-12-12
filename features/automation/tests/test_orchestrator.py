@@ -553,3 +553,29 @@ class AutomationOrchestratorTests(unittest.TestCase):
             store.create_run(failed)
             self.assertEqual(AutomationOrchestrator(store, StubAutomationExecutor("connect_wifi"))
                              .advance_run("run_wifi_failed")["status"], "wifi_failed")
+
+
+    def test_failed_first_flash_receipt_is_preserved_and_uncertain_exit_retains_claim(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class FailedFlash(StubAutomationExecutor):
+            def flash(self, run):
+                return {"success": False, "command_id": "cmd-flash",
+                        "reconcile_required": True, "error": "Worker disconnected"}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest(devices=["ABC"], test_plan={"test_type": "CTS"}).to_run_dict("run_uncertain")
+            run.update(status="flashing", current_stage="flashing", device_reservation_id="reservation")
+            store.create_run(run)
+            executor = FailedFlash()
+            with patch.object(executor, "release_resources") as release:
+                result = AutomationOrchestrator(store, executor).advance_run(run["id"])
+            release.assert_not_called()
+            self.assertEqual(result["status"], "flash_failed")
+            self.assertEqual(result["flash_command_id"], "cmd-flash")
+            snapshot = json.loads(result["result_json"])
+            self.assertEqual(snapshot["resource_cleanup"]["state"], "reconcile_required")

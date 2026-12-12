@@ -643,6 +643,11 @@ class AutomationService:
         # 计算能力集合并校验，旧 Run 的能力快照仅作审计参考，不自动成为新
         # Run 的授权依据——否则提权过期或权限收回后仍可通过 Retry 复用
         # 历史高权限快照。
+        if old.get('device_reservation_id'):
+            from features.automation.orchestrator import cleanup_state
+
+            if cleanup_state(old) in {'pending', 'reconcile_required'}:
+                raise ValueError('Previous run device cleanup is not confirmed; reconcile before rerunning')
         retry_plan = json.loads(old['test_plan_json'])
         granted_capabilities = automation_granted_capabilities(
             principal, retry_plan, elevated=elevated

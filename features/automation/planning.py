@@ -189,7 +189,11 @@ class AutomationPlanner:
 
     def tick(self) -> dict[str, int]:
         counts = {'automatic_retries': 0, 'scheduled_batches': 0, 'advanced_batches': 0}
+        from features.automation.orchestrator import cleanup_state
+
         for run in self.store.terminal_followups():
+            if cleanup_state(run) in {'pending', 'reconcile_required'}:
+                continue
             try:
                 decision, child = self._retry(run)
             except (ValueError, LookupError):
@@ -200,6 +204,8 @@ class AutomationPlanner:
             if not run or run['status'] not in TERMINAL_STATUSES:
                 continue
             if run['followup_state'] in ('', 'retried'):
+                continue
+            if cleanup_state(run) in {'pending', 'reconcile_required'}:
                 continue
             no_test = json_object(run['test_plan_json']).get('test_mode') == 'skip'
             failed = run['status'] != 'completed' or (not no_test and json_object(run['test_summary_json']).get('outcome') != 'passed')
