@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import unittest
 import zipfile
 from pathlib import Path
@@ -567,6 +568,10 @@ class ResolveReportAttachmentsCleanupTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+        # 断言「打包目录保留」只描述请求内的状态：发送方负责清理，测试自己
+        # 也不能把 runtime scratch 目录留在 data/tmp 里跨运行堆积。
+        for directory in self.created_dirs:
+            shutil.rmtree(directory, ignore_errors=True)
 
     def _fake_db(self, reports: dict):
         class _Db:
