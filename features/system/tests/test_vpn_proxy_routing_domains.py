@@ -1,0 +1,50 @@
+"""Routing mutations must use the existing privileged publisher contract."""
+from unittest.mock import MagicMock, patch
+
+from features.system import vpn_proxy_api as mod
+
+
+def test_domain_edit_requires_capability_and_confirmed_result():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    request = mod.ProxyRoutingRequest(action="routing-domain-add", domain="Example.COM")
+    reply = {"action": "routing-domain-add", "client": "example.com",
+             "policy": {"mode": "smart", "proxy_domains": ["example.com"]},
+             "revision": "a" * 64}
+    with patch.object(mod, "_deployed_config", return_value=cfg), \
+            patch.object(mod, "_control_capabilities", return_value={"routing-set", "routing-domain-add"}), \
+            patch.object(mod, "_run_proxy_socket", return_value=reply) as call:
+        assert mod.proxy_routing_control(request, _admin=MagicMock())["success"]
+        call.assert_called_once_with("routing-domain-add", "example.com")
+        reply["policy"]["proxy_domains"] = []
+        assert mod.proxy_routing_control(request, _admin=MagicMock()).status_code == 503
+        call.reset_mock()
+        invalid = mod.ProxyRoutingRequest(action="routing-domain-add", domain="example.com,DIRECT")
+        assert mod.proxy_routing_control(invalid, _admin=MagicMock()).status_code == 400
+        mixed = mod.ProxyRoutingRequest(mode="smart", action="routing-domain-add", domain="example.com")
+        assert mod.proxy_routing_control(mixed, _admin=MagicMock()).status_code == 400
+        call.assert_not_called()
+    with patch.object(mod, "_deployed_config", return_value=cfg), \
+            patch.object(mod, "_control_capabilities", return_value={"routing-set"}), \
+            patch.object(mod, "_run_proxy_socket") as call:
+        assert mod.proxy_routing_control(request, _admin=MagicMock()).status_code == 503
+        call.assert_not_called()
+
+
+def test_history_and_domain_capability_are_bound_to_publication_evidence():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    entry = {"version": "2", "revision": "b" * 64}
+    reply = {"action": "routing-get", "policy": {"mode": "smart", "proxy_domains": ["example.com"]},
+             "revision": "b" * 64, "policy_version": "2",
+             "history": [entry, {"version": "invalid", "revision": "c" * 64}]}
+    actions = {"routing-get", "routing-set", "routing-domain-add", "routing-domain-remove"}
+    with patch.object(mod, "_run_proxy_socket", return_value=reply):
+        state = mod._routing_status(cfg, actions)
+        assert state["domain_edit_available"] is True
+        assert state["history"] == [entry]
+        assert state["client_applied"] is None
+        reply["revision"] = ""
+        state = mod._routing_status(cfg, actions)
+        assert state["domain_edit_available"] is False
+        assert state["history"] == []
