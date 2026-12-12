@@ -33,7 +33,7 @@ async function browseRetryReports() {
                 name: 'folder', label: '原始结果目录', required: true,
                 options: folders.map(name => ({value: name, label: '📁 ' + name})),
                 value: folders.includes(qs('automation-retry-dir').value) ? qs('automation-retry-dir').value : '',
-            }], {message: worker + ' · ' + suite.replace(/\\/tools\\/?$/, '') + '/results', submitLabel: '选择报告'});
+            }], {message: worker + ' · ' + suite.replace(/\/tools\/?$/, '') + '/results', submitLabel: '选择报告'});
             if (signal.aborted || !scopeMatches() || !folders.includes(answer?.folder)) return;
             qs('automation-retry-dir').value = answer.folder;
             qs('automation-test-mode').value = 'retry';
