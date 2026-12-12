@@ -307,3 +307,41 @@ def test_trusted_build_verifies_report_build_ids_and_provenance():
     )
     assert unverified['trusted_build'] == 'unknown'
     assert unverified['status'] != 'confirmed'
+
+def test_each_causal_claim_must_cite_its_own_reproducible_source():
+    gate = {
+        'reproducible_source_evidence_count': 2,
+        'evidence_ledger': [
+            {'evidence_id': 'source-1', 'reproducible': True, 'source_operation': 'read'},
+            {'evidence_id': 'source-2', 'reproducible': True, 'source_operation': 'read'},
+            {'evidence_id': 'log-1', 'reproducible': False},
+        ],
+        'claim_bindings': [{'evidence_ids': ['source-1']}, {'evidence_ids': ['log-1']}],
+        'causal_links': [
+            {'claim': 'first cause', 'evidence_ids': ['source-1']},
+            {'claim': 'second cause', 'evidence_ids': ['source-2', 'log-1']},
+        ],
+    }
+    result = {'root_cause_type': 'confirmed'}
+    errors = confirmed_source_errors(gate, result)
+    assert any('second cause' in error and 'no cited reproducible source' in error for error in errors)
+    gate['claim_bindings'].append({'evidence_ids': ['source-2']})
+    assert not confirmed_source_errors(gate, result)
+
+
+def test_report_version_projection_cannot_mask_a_persisted_conflict():
+    diagnosis = {
+        'ai_result': {'root_cause': 'model hypothesis', 'root_cause_type': 'confirmed'},
+        'source_version_status': 'confirmed',
+        'claim_bindings': [{'evidence_ids': ['EV-1']}],
+        'evidence_ledger': [
+            {'evidence_id': 'EV-1', 'sha256': 'c' * 64, 'integrity': 'verified'},
+        ],
+        'causal_links': [{'claim': 'cause', 'evidence_ids': ['EV-1']}],
+    }
+    assert report_conclusion_gate(diagnosis)['status'] == 'confirmed'
+    for context in ({'status': 'conflict'}, {'status': 'confirmed', 'trusted_build': 'conflict'}):
+        diagnosis['version_context'] = context
+        gate = report_conclusion_gate(diagnosis)
+        assert gate['status'] == 'unknown'
+        assert 'Conflicting source/build version evidence' in gate['missing_information']
