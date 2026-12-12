@@ -3,14 +3,17 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import hashlib
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
 
 from features.auth import (
     authentication_required,
@@ -18,6 +21,12 @@ from features.auth import (
 )
 from features.users import get_client_display_id_from_request
 from foundation.config_paths import make_runtime_scratch_dir
+from foundation.error_model import ApiError
+from foundation.files import (
+    EvidenceFileChangedError,
+    evidence_download_headers,
+    evidence_file_version,
+)
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response
 
@@ -46,6 +55,8 @@ from .repository import test_report_db
 
 router = APIRouter()
 REPORT_FILE_VIEW_MAX_BYTES = 1024 * 1024
+REPORT_EVIDENCE_MEDIA_TYPE = "application/octet-stream"
+REPORT_EVIDENCE_CHUNK_BYTES = 1024 * 1024
 
 
 def _encode_report_cursor(report: dict) -> str:
@@ -111,6 +122,156 @@ def _is_registered_report_file_path(
             if _is_path_under(path, logs_dir):
                 return True
     return False
+
+
+def _discard_pinned_evidence(directory: str) -> None:
+    """Remove this request's private evidence directory once the response ends."""
+    try:
+        shutil.rmtree(directory)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "[DOWNLOAD] Pinned report evidence not removed: %s",
+            redact_sensitive_text(exc),
+        )
+
+
+def _pin_report_evidence(path: str, *, root: str) -> tuple[str, str, str]:
+    """Copy one contained report member into a private directory and digest it.
+
+    ``root`` is the result (or logs) root of the report the caller selected, so a
+    sibling report directory never widens what ``raw=true`` can serve: a member
+    whose resolved target leaves that root is refused. The copy lives in a
+    request-scoped directory under the canonical runtime scratch root, and
+    ``O_NOFOLLOW``/``O_NONBLOCK`` keep a member swapped for a link or a FIFO
+    between resolution and open from redirecting or stalling the read.
+
+    Range/If-Range resume has to be bound to known bytes, so the served file is
+    this private copy rather than the retained member: a ranged request then reads
+    exactly the bytes that were hashed instead of re-opening a path that could
+    have been replaced after it was verified. Each range request therefore costs
+    one server-side copy of the member; a JSON byte-page response over the opened
+    descriptor is the lower-cost shape for very large logs.
+    """
+    base = os.path.realpath(root)
+    target = os.path.realpath(path)
+    if not base or target == base or not target.startswith(base + os.sep):
+        raise ApiError.not_found("Report file not found")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(target, flags), "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise IsADirectoryError(target)
+        # The member is a regular file: blocking reads are safe from here on.
+        os.set_blocking(source.fileno(), True)
+        directory = str(make_runtime_scratch_dir("gms-report-evidence-"))
+        pinned = os.path.join(directory, os.path.basename(target))
+        try:
+            digest = hashlib.sha256()
+            written = 0
+            sink_descriptor = os.open(
+                pinned,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            with os.fdopen(sink_descriptor, "wb") as sink:
+                before = evidence_file_version(source)
+                for chunk in iter(
+                    lambda: source.read(REPORT_EVIDENCE_CHUNK_BYTES), b""
+                ):
+                    digest.update(chunk)
+                    sink.write(chunk)
+                    written += len(chunk)
+            if evidence_file_version(source) != before or written != info.st_size:
+                raise EvidenceFileChangedError(
+                    "Report file changed while it was pinned for download"
+                )
+        except BaseException:
+            _discard_pinned_evidence(directory)
+            raise
+    return directory, pinned, digest.hexdigest()
+
+
+class _PinnedEvidenceResponse(FileResponse):
+    """Serve the private copy through the shared FileResponse byte-range transport.
+
+    The private directory is removed in ``finally``: normal completion, a 206
+    range slice, a 416 rejection, an unexpected error and an ASGI disconnect that
+    aborts the body all release it.
+    """
+
+    def __init__(
+        self,
+        directory: str,
+        path: str,
+        *,
+        digest: str,
+    ) -> None:
+        headers = evidence_download_headers(digest)
+        super().__init__(
+            path,
+            media_type=REPORT_EVIDENCE_MEDIA_TYPE,
+            filename=os.path.basename(path),
+            headers=headers,
+        )
+        self.evidence_directory = directory
+        self.digest_bound = bool(headers.get("ETag"))
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            if not self.digest_bound:
+                # Without a strong validator Starlette would answer with an
+                # mtime+size metadata ETag, which cannot bind a resumed range to
+                # these bytes.
+                await ApiError.internal(
+                    "Report evidence cannot be bound to a checksum"
+                ).to_response()(scope, receive, send)
+                return
+            await super().__call__(scope, receive, send)
+        finally:
+            _discard_pinned_evidence(self.evidence_directory)
+
+
+def _pinned_evidence_response(
+    directory: str,
+    pinned: str,
+    *,
+    digest: str,
+) -> FileResponse:
+    """Answer with the private copy, refusing to serve unbound evidence bytes."""
+    response = _PinnedEvidenceResponse(directory, pinned, digest=digest)
+    if not response.digest_bound:
+        _discard_pinned_evidence(directory)
+        raise ApiError.internal("Report evidence cannot be bound to a checksum")
+    return response
+
+
+async def _report_evidence_response(
+    path: str,
+    *,
+    root: str,
+) -> FileResponse:
+    """Serve one contained report member as exact retained evidence bytes."""
+    try:
+        directory, pinned, digest = await asyncio.to_thread(
+            _pin_report_evidence, path, root=root
+        )
+    except ApiError:
+        raise
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError) as exc:
+        logger.warning("[DOWNLOAD] Report member disappeared before raw download")
+        raise ApiError.not_found("Report file not found") from exc
+    except EvidenceFileChangedError as exc:
+        raise ApiError.conflict(
+            "Report file changed while it was prepared for download; request it again"
+        ) from exc
+    except OSError as exc:
+        logger.error(
+            "[DOWNLOAD] Report member is unreadable: %s", redact_sensitive_text(exc)
+        )
+        raise ApiError.dependency_unavailable("Report file is not readable") from exc
+    return _pinned_evidence_response(directory, pinned, digest=digest)
 
 
 def _decorate_report_for_client(
@@ -282,9 +443,22 @@ async def download_report(
     report_timestamp: str = Query(None),
     download: bool = Query(False),
     file: str = Query(None),
+    raw: Annotated[
+        bool,
+        Query(
+            description=(
+                "Serve the member selected by file= as exact retained bytes "
+                "(attachment with Range/If-Range) instead of the JSON preview"
+            )
+        ),
+    ] = False,
     path: str = Query(None, include_in_schema=False),
 ):
-    """Unified report interface: list files, download ZIP, or view file content."""
+    """Unified report interface: list files, download ZIP, or read file content.
+
+    Without ``raw`` a selected ``file`` returns the bounded JSON text preview
+    and no ``file`` returns the file listing.
+    """
     principal = require_authenticated_user(request)
     # Report file browsing/download needs reports.read for agent
     # principals (human roles carry it via ROLE_PERMISSIONS; admin via '*').
@@ -302,6 +476,10 @@ async def download_report(
             return error_response(
                 "Absolute report paths are no longer accepted; use report_timestamp and file",
                 410,
+            )
+        if raw and (download or not file):
+            raise ApiError.malformed_request(
+                "raw=true requires the file parameter and cannot be combined with download=true"
             )
         if report_id or report_timestamp:
             principal = require_authenticated_user(request)
@@ -366,9 +544,6 @@ async def download_report(
                     ",".join(bundle.sources),
                     bundle.file_count,
                 )
-                from fastapi.responses import FileResponse
-                from starlette.background import BackgroundTask
-
                 return FileResponse(
                     bundle.path,
                     media_type="application/zip",
@@ -395,11 +570,19 @@ async def download_report(
                 if not relative or relative.startswith("/") or ".." in relative.split("/"):
                     return error_response("Report file not found", 404)
                 if relative.startswith("logs/"):
+                    root = logs_dir
                     candidate = os.path.join(logs_dir, relative[5:])
                 else:
+                    root = report_dir
                     candidate = os.path.join(report_dir, relative)
+                # Registration bounds a member to some report the caller may
+                # read; raw additionally bounds the served bytes to the exact
+                # result/logs root of the report selected here, so a symlinked
+                # or sibling report directory cannot widen it.
                 if not _is_registered_report_file_path(candidate, request) or not os.path.isfile(candidate):
                     return error_response("Report file not found", 404)
+                if raw:
+                    return await _report_evidence_response(candidate, root=root)
                 with open(candidate, "rb") as report_file:
                     raw_content = report_file.read(REPORT_FILE_VIEW_MAX_BYTES + 1)
                 truncated = len(raw_content) > REPORT_FILE_VIEW_MAX_BYTES
@@ -445,6 +628,9 @@ async def download_report(
         else:
             return error_response("Please provide report_id or report_timestamp", 400)
 
+    except ApiError as exc:
+        # Typed failures keep their own code/status envelope.
+        return exc.to_response()
     except Exception as e:
         logger.error(
             "[DOWNLOAD] Request failed: %s", redact_sensitive_text(e), exc_info=True

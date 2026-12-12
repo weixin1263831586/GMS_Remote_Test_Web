@@ -1,5 +1,7 @@
 import asyncio
+import hashlib
 import json
+import os
 import unittest
 import zipfile
 from pathlib import Path
@@ -21,6 +23,8 @@ from features.reports.files_api import (
     download_report,
     list_reports,
 )
+from foundation.config_paths import make_runtime_scratch_dir, runtime_tmp_root
+from foundation.error_model import ApiError
 
 
 CURRENT_USER = CurrentUser(
@@ -641,6 +645,629 @@ class ResolveReportAttachmentsCleanupTests(unittest.TestCase):
         self.assertEqual(len(attachments), 1)
         self.assertTrue(attachments[0].exists())
         self.assertTrue(self.created_dirs[0].exists())
+
+
+_UNSET = object()
+
+
+def _http_scope(request_headers=None):
+    """Minimal ASGI HTTP scope for invoking a response object directly."""
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/reports/download",
+        "raw_path": b"/api/reports/download",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (str(key).lower().encode("latin-1"), str(value).encode("latin-1"))
+            for key, value in (request_headers or {}).items()
+        ],
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 80),
+    }
+
+
+class RawReportFileDownloadTests(unittest.IsolatedAsyncioTestCase):
+    """raw=true serves the member selected by file= as exact retained bytes."""
+
+    # 多字节 UTF-8 混排不可解码字节：任何按字符切片/解码的实现都会破坏内容。
+    PAYLOAD = "本机报告：STS/CTS\n".encode() + bytes(range(0x80, 0x88)) + b"\xff\xfe\x00tail"
+
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        root = Path(self._tmp.name)
+        self.suite_root = root / "android-cts"
+        self.result_dir = self.suite_root / "results" / "2026.07.20_12.00.00"
+        self.result_dir.mkdir(parents=True)
+        self.report_file = self.result_dir / "device_info.bin"
+        self.report_file.write_bytes(self.PAYLOAD)
+        self.digest = hashlib.sha256(self.PAYLOAD).hexdigest()
+        self.report = {
+            "timestamp": self.result_dir.name,
+            "result_dir": str(self.result_dir),
+            "owner_id": CURRENT_USER.id,
+        }
+        # 同级另一个已注册报告：其目录绝不允许扩大本次 raw 下载的根。
+        self.sibling_dir = self.suite_root / "results" / "2026.07.21_09.00.00"
+        self.sibling_dir.mkdir(parents=True)
+        self.sibling_file = self.sibling_dir / "sibling.bin"
+        self.sibling_file.write_bytes(b"sibling report evidence")
+        self.sibling_report = {
+            "timestamp": self.sibling_dir.name,
+            "result_dir": str(self.sibling_dir),
+            "owner_id": CURRENT_USER.id,
+        }
+        self.logs_dir = self.suite_root / "logs" / self.result_dir.name
+        self.logs_dir.mkdir(parents=True)
+        self.log_file = self.logs_dir / "host_log.txt"
+        self.log_file.write_bytes(b"host log \x00\xff bytes")
+        self.request = SimpleNamespace(
+            state=SimpleNamespace(current_user=CURRENT_USER)
+        )
+
+    def _call(self, *, file=_UNSET, download=False, raw=_UNSET):
+        reports = [self.report, self.sibling_report]
+        fake_db = type(
+            "FakeDb",
+            (),
+            {"get_reports": lambda _self, **_kwargs: reports},
+        )()
+        kwargs = {
+            "report_id": None,
+            "report_timestamp": self.result_dir.name,
+            "download": download,
+            "file": self.report_file.name if file is _UNSET else file,
+            "path": None,
+        }
+        if raw is not _UNSET:
+            kwargs["raw"] = raw
+        with patch("features.reports.files_api.test_report_db", fake_db), patch(
+            "features.reports.files_api.get_accessible_report_by_timestamp",
+            return_value=self.report,
+        ), patch(
+            "features.reports.files_api.can_access_report",
+            return_value=True,
+        ), patch.object(files_api.dependencies, "file_utils", object()):
+            return asyncio.run(download_report(self.request, **kwargs))
+
+    async def _collect(self, response, request_headers=None):
+        scope = _http_scope(request_headers)
+        messages = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            messages.append(message)
+
+        await response(scope, receive, send)
+        status = messages[0]["status"]
+        headers = {
+            key.decode("latin-1"): value.decode("latin-1")
+            for key, value in messages[0]["headers"]
+        }
+        body = b"".join(
+            message.get("body", b"")
+            for message in messages
+            if message["type"] == "http.response.body"
+        )
+        return status, headers, body
+
+    def test_raw_download_returns_exact_bytes_with_digest_attachment(self):
+        response = self._call(raw=True)
+        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+
+        self.assertEqual(response.media_type, "application/octet-stream")
+        self.assertNotEqual(Path(response.path), self.report_file)
+        # 私有副本落在 <data_root>/tmp 下的本次请求目录里。
+        self.assertTrue(
+            Path(response.evidence_directory).is_relative_to(runtime_tmp_root())
+        )
+        self.assertEqual(
+            response.headers["content-disposition"],
+            'attachment; filename="device_info.bin"',
+        )
+        self.assertEqual(response.headers["x-evidence-sha256"], self.digest)
+        self.assertEqual(response.headers["etag"], f'"{self.digest}"')
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        self.assertEqual(response.headers["accept-ranges"], "bytes")
+
+        status, headers, body = asyncio.run(self._collect(response))
+        self.assertEqual(status, 200)
+        self.assertEqual(body, self.PAYLOAD)
+        self.assertEqual(headers["content-length"], str(len(self.PAYLOAD)))
+        # 响应结束后整个请求目录被清理。
+        self.assertFalse(Path(response.evidence_directory).exists())
+
+    def test_raw_download_digest_belongs_to_the_selected_member(self):
+        other = self.result_dir / "device_info_extra.bin"
+        other.write_bytes(b"another retained member")
+        response = self._call(raw=True, file=other.name)
+        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+
+        self.assertEqual(
+            response.headers["x-evidence-sha256"],
+            hashlib.sha256(other.read_bytes()).hexdigest(),
+        )
+        self.assertNotEqual(response.headers["x-evidence-sha256"], self.digest)
+
+    def test_raw_download_serves_logs_member_inside_logs_root(self):
+        response = self._call(raw=True, file="logs/host_log.txt")
+        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+
+        status, headers, body = asyncio.run(self._collect(response))
+        self.assertEqual(status, 200)
+        self.assertEqual(body, self.log_file.read_bytes())
+        self.assertEqual(
+            headers["x-evidence-sha256"],
+            hashlib.sha256(self.log_file.read_bytes()).hexdigest(),
+        )
+
+    def test_raw_download_refuses_logs_member_escaping_logs_root(self):
+        outside = self.suite_root / "results" / "outside-log.txt"
+        outside.write_bytes(b"outside the logs root")
+        os.symlink(outside, self.logs_dir / "linked-log.txt")
+
+        for name in ("logs/linked-log.txt", "logs/../results/outside-log.txt"):
+            response = self._call(raw=True, file=name)
+
+            self.assertEqual(response.status_code, 404)
+            self.assertNotIn(b"outside the logs root", response.body)
+
+    def test_raw_download_range_returns_exact_byte_slice(self):
+        response = self._call(raw=True)
+        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+        start, end = 6, 15
+
+        status, headers, body = asyncio.run(self._collect(
+            response,
+            {"range": f"bytes={start}-{end}"},
+        ))
+
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.PAYLOAD[start:end + 1])
+        self.assertEqual(
+            headers["content-range"],
+            f"bytes {start}-{end}/{len(self.PAYLOAD)}",
+        )
+        self.assertEqual(headers["content-length"], str(end - start + 1))
+        self.assertEqual(headers["etag"], f'"{self.digest}"')
+
+    def test_raw_download_if_range_binds_range_to_digest(self):
+        matching = self._call(raw=True)
+        self.addCleanup(files_api._discard_pinned_evidence, matching.evidence_directory)
+        stale = self._call(raw=True)
+        self.addCleanup(files_api._discard_pinned_evidence, stale.evidence_directory)
+
+        status, headers, body = asyncio.run(self._collect(
+            matching,
+            {"range": "bytes=0-3", "if-range": f'"{self.digest}"'},
+        ))
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.PAYLOAD[:4])
+
+        # 陈旧校验值不得沿用 Range：退回完整字节，且不带 content-range。
+        status, headers, body = asyncio.run(self._collect(
+            stale,
+            {"range": "bytes=0-3", "if-range": '"stale-digest"'},
+        ))
+        self.assertEqual(status, 200)
+        self.assertEqual(body, self.PAYLOAD)
+        self.assertNotIn("content-range", headers)
+        self.assertEqual(headers["content-length"], str(len(self.PAYLOAD)))
+
+    def test_raw_download_range_is_not_ranged_after_member_replacement(self):
+        response = self._call(raw=True)
+        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+        self.report_file.write_bytes(b"replaced payload with other bytes")
+
+        status, headers, body = asyncio.run(self._collect(
+            response,
+            {"range": "bytes=0-3", "if-range": f'"{self.digest}"'},
+        ))
+
+        # 已钉住的内容继续服务原始字节：Range 绝不会读到替换后的新内容。
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.PAYLOAD[:4])
+        self.assertNotIn(b"replaced payload", body)
+        self.assertEqual(headers["etag"], f'"{self.digest}"')
+
+    def test_raw_download_refuses_traversal_outside_registered_report_dirs(self):
+        outside = self.result_dir.parent / "outside.txt"
+        outside.write_text("not report evidence", encoding="utf-8")
+
+        traversal = self._call(raw=True, file="../outside.txt")
+
+        self.assertEqual(traversal.status_code, 404)
+        self.assertNotIn(b"not report evidence", traversal.body)
+
+    def test_raw_download_refuses_symlink_escaping_report_dir(self):
+        outside = Path(self._tmp.name) / "secret.txt"
+        outside.write_text("outside payload", encoding="utf-8")
+        os.symlink(outside, self.result_dir / "linked.bin")
+
+        response = self._call(raw=True, file="linked.bin")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn(b"outside payload", response.body)
+
+    def test_raw_containment_ignores_other_registered_report_directories(self):
+        outside = Path(self._tmp.name) / "secret.txt"
+        outside.write_text("outside payload", encoding="utf-8")
+        os.symlink(outside, self.result_dir / "linked.bin")
+
+        # 注册扫描即使放行，raw 仍只以本次选中报告的 result/logs 根为界。
+        with patch.object(
+            files_api, "_is_registered_report_file_path", return_value=True
+        ):
+            response = self._call(raw=True, file="linked.bin")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn(b"outside payload", response.body)
+
+    def test_raw_download_refuses_member_of_another_registered_report(self):
+        # 同级报告已注册（注册扫描放行），但 raw 只服务本次选中的报告根。
+        with patch.object(
+            files_api, "_is_registered_report_file_path", return_value=True
+        ):
+            response = self._call(raw=True, file="../2026.07.21_09.00.00/sibling.bin")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn(b"sibling report evidence", response.body)
+
+    def test_raw_download_reports_disappeared_file_as_typed_404(self):
+        with patch.object(
+            files_api,
+            "_pin_report_evidence",
+            side_effect=FileNotFoundError(str(self.report_file)),
+        ), self.assertLogs(files_api.logger, level="WARNING"):
+            response = self._call(raw=True)
+
+        payload = json.loads(response.body)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(payload["code"], "NOT_FOUND")
+        self.assertNotIn(str(self.result_dir), response.body.decode("utf-8"))
+
+    def test_raw_download_reports_unreadable_file_as_dependency_failure(self):
+        with patch.object(
+            files_api,
+            "_pin_report_evidence",
+            side_effect=PermissionError("permission denied: /srv/secret/report.bin"),
+        ), self.assertLogs(files_api.logger, level="ERROR"):
+            response = self._call(raw=True)
+
+        payload = json.loads(response.body)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(payload["code"], "DEPENDENCY_UNAVAILABLE")
+        self.assertNotIn("/srv/secret", response.body.decode("utf-8"))
+
+    def test_raw_download_refuses_digest_when_bytes_change_during_pinning(self):
+        original = files_api.evidence_file_version
+        calls = {"count": 0}
+
+        def _version_after_growth(handle):
+            version = original(handle)
+            calls["count"] += 1
+            if calls["count"] == 1:
+                with open(self.report_file, "ab") as extra:
+                    extra.write(b"grew while pinning")
+            return version
+
+        with patch.object(
+            files_api, "evidence_file_version", side_effect=_version_after_growth
+        ):
+            response = self._call(raw=True)
+
+        payload = json.loads(response.body)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(payload["code"], "STATE_CONFLICT")
+        self.assertNotIn(self.digest, response.body.decode("utf-8"))
+
+    def test_pinned_evidence_response_refuses_metadata_etag_without_binding(self):
+        directory = str(make_runtime_scratch_dir("gms-report-evidence-test-"))
+        self.addCleanup(files_api._discard_pinned_evidence, directory)
+        pinned = os.path.join(directory, "report.bin")
+        with open(pinned, "wb") as handle:
+            handle.write(b"pinned evidence")
+
+        with patch.object(
+            files_api,
+            "evidence_download_headers",
+            return_value={"Cache-Control": "private, no-store"},
+        ), self.assertRaises(ApiError) as raised:
+            files_api._pinned_evidence_response(directory, pinned, digest=self.digest)
+
+        # 没有强校验器时绝不用 Starlette 的 mtime+size 元数据 ETag 顶替内容绑定。
+        self.assertEqual(raised.exception.code, "INTERNAL_ERROR")
+        self.assertFalse(Path(directory).exists())
+
+    def test_pinned_evidence_response_cleans_up_when_the_client_disconnects(self):
+        directory, pinned, digest = files_api._pin_report_evidence(
+            str(self.report_file), root=str(self.result_dir)
+        )
+        response = files_api._pinned_evidence_response(
+            directory, pinned, digest=digest
+        )
+
+        async def _disconnect_after_headers():
+            messages = []
+
+            async def receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def send(message):
+                messages.append(message)
+                # 首个 body chunk 之后客户端断开：ASGI 服务器抛出传输异常。
+                if message["type"] == "http.response.body":
+                    raise ConnectionResetError("client disconnected")
+
+            with self.assertRaises(ConnectionResetError):
+                await response(_http_scope(), receive, send)
+            return messages
+
+        asyncio.run(_disconnect_after_headers())
+
+        # 断开也必须清理，不能把私有副本留在磁盘上。
+        self.assertFalse(Path(directory).exists())
+
+    def test_pinned_evidence_response_cleans_up_on_unsatisfiable_range(self):
+        response = self._call(raw=True)
+        self.addCleanup(files_api._discard_pinned_evidence, response.evidence_directory)
+
+        status, headers, _body = asyncio.run(self._collect(
+            response,
+            {"range": f"bytes={len(self.PAYLOAD) + 10}-"},
+        ))
+
+        self.assertEqual(status, 416)
+        self.assertEqual(
+            headers["content-range"], f"bytes */{len(self.PAYLOAD)}"
+        )
+        self.assertFalse(Path(response.evidence_directory).exists())
+
+    def test_raw_download_never_hangs_on_a_fifo_member(self):
+        fifo = self.result_dir / "hanging.bin"
+        os.mkfifo(fifo)
+
+        response = self._call(raw=True, file=fifo.name)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn(b"hang", response.body)
+
+    def test_preview_stays_json_without_raw(self):
+        response = self._call()
+
+        payload = json.loads(response.body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["content_type"], "text/plain")
+        self.assertEqual(
+            payload["content"],
+            self.PAYLOAD.decode("utf-8", errors="replace"),
+        )
+        self.assertFalse(payload["truncated"])
+        self.assertNotIn("x-evidence-sha256", response.headers)
+        self.assertNotIn("etag", response.headers)
+
+    def test_raw_requires_file_and_rejects_zip_download_combination(self):
+        with patch(
+            "features.reports.files_api.create_local_report_bundle"
+        ) as bundle:
+            without_file = asyncio.run(download_report(
+                self.request,
+                report_id=None,
+                report_timestamp=self.result_dir.name,
+                download=False,
+                file=None,
+                path=None,
+                raw=True,
+            ))
+            with_zip = self._call(download=True, raw=True)
+
+        self.assertEqual(without_file.status_code, 400)
+        self.assertEqual(json.loads(without_file.body)["code"], "MALFORMED_REQUEST")
+        self.assertEqual(with_zip.status_code, 400)
+        self.assertEqual(json.loads(with_zip.body)["code"], "MALFORMED_REQUEST")
+        bundle.assert_not_called()
+
+    def test_raw_download_keeps_reports_read_scope(self):
+        scope_denied = SimpleNamespace(
+            role="agent",
+            resource_owner_id=CURRENT_USER.resource_owner_id,
+            has_permission=lambda _scope: False,
+        )
+        with patch(
+            "features.reports.files_api.require_authenticated_user",
+            return_value=scope_denied,
+        ):
+            response = self._call(raw=True)
+
+        payload = json.loads(response.body)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(payload["code"], "FORBIDDEN")
+        self.assertIn("reports.read", response.body.decode("utf-8"))
+
+    def test_raw_download_keeps_account_access_check(self):
+        report = self.report
+        fake_db = type(
+            "FakeDb",
+            (),
+            {"get_reports": lambda _self, **_kwargs: [report]},
+        )()
+        with patch("features.reports.files_api.test_report_db", fake_db), patch(
+            "features.reports.files_api.get_accessible_report_by_timestamp",
+            return_value=self.report,
+        ), patch(
+            "features.reports.files_api.can_access_report",
+            return_value=False,
+        ), patch.object(files_api.dependencies, "file_utils", object()):
+            response = asyncio.run(download_report(
+                self.request,
+                report_id=None,
+                report_timestamp=self.result_dir.name,
+                download=False,
+                file=self.report_file.name,
+                path=None,
+                raw=True,
+            ))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn(self.PAYLOAD, response.body)
+
+
+class RawReportFileRouteTests(unittest.TestCase):
+    """Exercise raw=true through the registered HTTP route, not the handler only."""
+
+    PAYLOAD = b"%PDF-1.7 \xe6\x9c\xac\xe6\x9c\xba \x00\xff" + bytes(range(0x80, 0xa0))
+
+    def setUp(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        result_dir = Path(self._tmp.name) / "android-cts" / "results" / "2026.07.20_12.00.00"
+        result_dir.mkdir(parents=True)
+        self.report_file = result_dir / "host_log.bin"
+        self.report_file.write_bytes(self.PAYLOAD)
+        self.digest = hashlib.sha256(self.PAYLOAD).hexdigest()
+        report = {
+            "timestamp": result_dir.name,
+            "result_dir": str(result_dir),
+            "owner_id": CURRENT_USER.id,
+        }
+        self.report_timestamp = result_dir.name
+
+        class FakeDb:
+            @staticmethod
+            def get_reports(_self=None, **_kwargs):
+                return [report]
+
+        self._patches = [
+            patch("features.reports.files_api.test_report_db", FakeDb()),
+            patch(
+                "features.reports.files_api.get_accessible_report_by_timestamp",
+                return_value=report,
+            ),
+            patch(
+                "features.reports.files_api.can_access_report",
+                return_value=True,
+            ),
+        ]
+        for item in self._patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def test_identity(request, call_next):
+            request.state.current_user = CURRENT_USER
+            return await call_next(request)
+
+        app.include_router(files_api.router)
+        self.app = app
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+    def _params(self, **overrides):
+        params = {
+            "report_timestamp": self.report_timestamp,
+            "file": self.report_file.name,
+        }
+        params.update(overrides)
+        return params
+
+    def test_route_serves_raw_bytes_and_honours_range_and_if_range(self):
+        full = self.client.get(
+            "/api/reports/download", params=self._params(raw="true")
+        )
+        ranged = self.client.get(
+            "/api/reports/download",
+            params=self._params(raw="true"),
+            headers={"Range": "bytes=2-9", "If-Range": f'"{self.digest}"'},
+        )
+        stale = self.client.get(
+            "/api/reports/download",
+            params=self._params(raw="true"),
+            headers={"Range": "bytes=2-9", "If-Range": '"stale"'},
+        )
+
+        self.assertEqual(full.status_code, 200)
+        self.assertEqual(full.content, self.PAYLOAD)
+        self.assertEqual(full.headers["content-type"], "application/octet-stream")
+        self.assertEqual(
+            full.headers["content-disposition"],
+            'attachment; filename="host_log.bin"',
+        )
+        self.assertEqual(full.headers["etag"], f'"{self.digest}"')
+        self.assertEqual(full.headers["x-evidence-sha256"], self.digest)
+        self.assertEqual(full.headers["accept-ranges"], "bytes")
+
+        self.assertEqual(ranged.status_code, 206)
+        self.assertEqual(ranged.content, self.PAYLOAD[2:10])
+        self.assertEqual(
+            ranged.headers["content-range"],
+            f"bytes 2-9/{len(self.PAYLOAD)}",
+        )
+        self.assertEqual(stale.status_code, 200)
+        self.assertEqual(stale.content, self.PAYLOAD)
+
+    def test_route_keeps_json_preview_when_raw_is_absent(self):
+        response = self.client.get("/api/reports/download", params=self._params())
+
+        payload = response.json()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(payload["success"])
+        self.assertEqual(
+            payload["content"],
+            self.PAYLOAD.decode("utf-8", errors="replace"),
+        )
+        self.assertNotIn("etag", response.headers)
+
+    def test_route_denies_wrong_scope_and_wrong_owner_for_raw(self):
+        scope_denied = SimpleNamespace(
+            role="agent",
+            resource_owner_id=CURRENT_USER.resource_owner_id,
+            has_permission=lambda _scope: False,
+        )
+        with patch(
+            "features.reports.files_api.require_authenticated_user",
+            return_value=scope_denied,
+        ):
+            denied_scope = self.client.get(
+                "/api/reports/download", params=self._params(raw="true")
+            )
+        with patch(
+            "features.reports.files_api.can_access_report",
+            return_value=False,
+        ):
+            wrong_owner = self.client.get(
+                "/api/reports/download", params=self._params(raw="true")
+            )
+
+        self.assertEqual(denied_scope.status_code, 403)
+        self.assertEqual(
+            denied_scope.json()["error"]["scope_required"], "reports.read"
+        )
+        self.assertEqual(wrong_owner.status_code, 404)
+        self.assertNotIn(self.PAYLOAD, wrong_owner.content)
+
+    def test_route_declares_raw_as_optional_boolean_query_parameter(self):
+        parameter = next(
+            item
+            for item in self.app.openapi()["paths"]["/api/reports/download"]["get"]["parameters"]
+            if item["name"] == "raw"
+        )
+
+        self.assertEqual(parameter["in"], "query")
+        self.assertFalse(parameter["required"])
+        self.assertEqual(parameter["schema"]["type"], "boolean")
+        self.assertFalse(parameter["schema"]["default"])
 
 
 if __name__ == "__main__":
