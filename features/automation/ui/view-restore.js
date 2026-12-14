@@ -10,7 +10,7 @@ function toast(message) {
 function compactTime(value) {
     return value ? formatLocalTimestamp(value) : '-';
 }
-function formatDevices(value) {
+function formatDevices(value, workerId = '') {
     if (!value) return '-';
     try {
         const parsed = typeof value === 'string' ? JSON.parse(value) : value;
@@ -19,7 +19,9 @@ function formatDevices(value) {
             if (typeof item === 'string') return item;
             return item.serial || item.device_id || item.serial_no || '';
         }).filter(Boolean);
-        return serials.length ? serials.join(', ') : String(value);
+        const prefix = workerId ? workerId + ':' : '';
+        const display = serials.map(serial => prefix && typeof serial === 'string' && serial.startsWith(prefix) ? serial.slice(prefix.length) : serial);
+        return display.length ? display.join(', ') : String(value);
     } catch (_) {
         return String(value);
     }
