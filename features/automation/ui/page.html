@@ -26,10 +26,10 @@
     <nav class="workflow-tabs workspace-tabs" role="tablist" aria-label="GMS ATS workflow">
         <button type="button" role="tab" aria-selected="true" class="workflow-tab active workspace-tab" data-workflow="runs" data-click="switchWorkflowPane" data-a0="runs">自动化任务</button>
         <button type="button" role="tab" aria-selected="false" class="workflow-tab workspace-tab" data-workflow="plans" data-click="switchWorkflowPane" data-a0="plans">定时计划</button>
+        <button id="ops-indicator" type="button" role="tab" aria-selected="false" class="workflow-tab workspace-tab" data-workflow="ops" data-click="switchWorkflowPane" data-a0="ops" title="查看自动化运行告警">运行告警</button>
     </nav>
     <div class="ats-actions workspace-actions">
         <span id="worker-indicator" class="worker-dot down" title="Worker 状态">Worker</span>
-        <button id="ops-indicator" type="button" class="worker-dot down" data-click="switchWorkflowPane" data-a0="ops" title="运行告警">运行告警</button>
         <button type="button" data-click="loadAll" data-busy-size="short">刷新</button>
         <button type="button" class="primary" data-workflow="create" data-click="switchWorkflowPane" data-a0="create">新建任务</button>
         <button type="button" id="ats-new-plan" class="primary" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button>
@@ -134,20 +134,24 @@
         <section class="panel stage-panel">
             <div class="panel-header ui-panel-heading stage-header">
                 <div class="stage-title-block">
-                    <span class="stage-nav-label">运维</span>
-                    <span class="panel-description">全局停机开关与运维事件台账（无人值守告警）</span>
+                    <span class="stage-nav-label">运行告警</span>
+                    <span class="panel-description">平台健康与自动化运维事件</span>
                 </div>
                 <div class="log-actions">
-                    <button type="button" data-click="switchWorkflowPane" data-a0="runs">任务监控</button>
-                    <button type="button" data-click="loadOpsStatus" data-busy-size="plain">刷新状态</button>
+                    <button type="button" data-click="refreshOpsPanel" data-busy-size="plain">🔄 刷新</button>
                     <button type="button" id="ops-kill-switch" data-click="toggleKillSwitch" data-busy-size="plain">暂停推进</button>
                 </div>
             </div>
-            <div class="stage-pane">
-                <div id="ops-status-strip" class="run-value muted"></div>
-                <p class="history-help">暂停推进（kill-switch）只停止新的自动化运行认领与计划调度；正在执行的步骤完成后停止，超时清理、磁盘卫生与告警照常运行。恢复后队列自动继续。</p>
-                <div id="ops-disk" class="run-value muted"></div>
-                <div id="ops-events" class="run-list"></div>
+            <div class="stage-pane ats-ops-pane">
+                <div id="ops-status-strip" class="ats-ops-health ui-workspace-toolbar ui-workspace-divider" role="status"></div>
+                <details class="ats-ops-maintenance">
+                    <summary>磁盘清理与暂停推进说明</summary>
+                    <div class="ats-ops-maintenance-body">
+                        <p class="ats-help">暂停推进仅阻止新任务认领与计划调度；正在执行的步骤结束后停止。清理、超时处理和告警继续运行，恢复后队列继续。</p>
+                        <div id="ops-disk"></div>
+                    </div>
+                </details>
+                <div id="ops-events" class="ats-ops-table-scroll ui-workspace-scroll" aria-label="运行告警记录"></div>
             </div>
         </section>
     </section>
