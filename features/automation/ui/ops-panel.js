@@ -105,40 +105,9 @@ async function readOpsEvents(signal) {
     } catch { /* events refresh is background-only */ }
 }
 
-let opsTableGutterObserver = null;
-
-function alignOpsTableHeader(host) {
-    if (opsTableGutterObserver) opsTableGutterObserver.disconnect();
-    opsTableGutterObserver = null;
-    const table = host.querySelector('table.ui-table--scroll-rows');
-    if (!table) return;
-    const head = table.tHead;
-    const body = table.tBodies[0];
-    if (!head || !body) return;
-    const align = () => {
-        // The row group's scrollbar starts below the header. Keep all seven
-        // column boundaries aligned without assuming OS scrollbar width.
-        const gutter = Math.max(0, body.offsetWidth - body.clientWidth);
-        head.style.paddingInlineEnd = gutter ? gutter + 'px' : '';
-    };
-    align();
-    if (typeof ResizeObserver === 'function') {
-        opsTableGutterObserver = new ResizeObserver(align);
-        opsTableGutterObserver.observe(body);
-        // Register the observer with the page's shared lifecycle owner.
-        if (window.GmsResources && typeof window.GmsResources.observe === 'function') {
-            window.GmsResources.observe(opsTableGutterObserver);
-        }
-    }
-}
-
 function renderOpsEvents() {
     const host = qs('ops-events');
     if (!host) return;
-    if (opsTableGutterObserver) {
-        opsTableGutterObserver.disconnect();
-        opsTableGutterObserver = null;
-    }
     if (!opsEventsCache.length) {
         host.innerHTML = '<div class="ui-empty-state">暂无运维事件</div>';
         return;
@@ -166,7 +135,7 @@ function renderOpsEvents() {
     host.innerHTML = `<table class="ui-table list-table ats-ops-table ui-table--scroll-rows" role="table">
         <thead><tr><th>级别</th><th>事件类型</th><th>对象</th><th>告警内容</th><th>发生时间</th><th>状态</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody></table>`;
-    alignOpsTableHeader(host);
+    window.GmsFixedHeaderTables?.mount(host);
 }
 
 async function ackOpsEvent(eventId) {
