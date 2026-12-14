@@ -149,7 +149,10 @@ def _queue_plain_test_plan(
 ) -> None:
     """Build one confirmed ATS-backed test plan for chat or explicit actions."""
     from features.assistant.plan_context import (
-        _select_devices, _select_suite, build_test_plan, summarize_test_plan,
+        _select_devices,
+        _select_suite,
+        build_test_plan,
+        summarize_test_plan,
     )
 
     intent = dict(params or {})
