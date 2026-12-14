@@ -195,8 +195,14 @@ class DependencyRuleTests(unittest.TestCase):
         }
         leaked = sorted(name for name in public_names if 'Repository' in name)
         self.assertEqual(leaked, [], f'cluster_port leaked storage contracts: {leaked}')
+        contract_path = ROOT / 'foundation' / 'cluster_contracts.py'
+        contract_tree = ast.parse(contract_path.read_text(encoding='utf-8'))
+        self.assertIn(
+            ('foundation.cluster_contracts', 'ClusterServiceContract'),
+            imported_symbols(ROOT / 'foundation' / 'cluster_port.py'),
+        )
         service_contract = next(
-            node for node in tree.body
+            node for node in contract_tree.body
             if isinstance(node, ast.ClassDef) and node.name == 'ClusterServiceContract'
         )
         attributes = {
