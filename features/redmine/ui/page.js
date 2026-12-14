@@ -140,7 +140,4 @@ if (!redmineAnalysisOnly) {
   window.GmsResources.listen(window, 'gms:embedded-visibility', syncRedmineStatusRefresh);
   syncRedmineStatusRefresh();
 }
-// 窄屏页头（tabs+筛选行）换行变高后，晨报工具栏吸附点需要重算。
-window.GmsResources.listen(window, 'resize', function () {
-  if (currentTab === 'daily-brief') syncDailyBriefStickyTop();
-});
+

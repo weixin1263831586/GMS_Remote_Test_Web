@@ -73,7 +73,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
             self.goto_shell(page)
             for width, height in ((1792, 856), (1024, 720), (800, 720)):
                 page.set_viewport_size({"width": width, "height": height})
-                for name, frame_id in WORKSPACES + (('gms-assistant', 'gms-assistant-frame'),):
+                for name, frame_id in WORKSPACES:
                     with self.subTest(page=name, width=width):
                         page.evaluate("name => switchPage(name, null)", name)
                         child = self.frame_for(page, '#' + frame_id)

@@ -160,23 +160,11 @@ function projectOptionsHtml(selectedId) {
 }
 
 // ---- Tab switching ----
-function syncDailyBriefStickyTop() {
-  // 区块工具栏（「Redmine 单号分析」/「每日晨报 · 待回复事项」）吸附点 =
-  // 真实页头（tabs+筛选行）的实测高度；页头 sticky/fixed 在视口顶部，
-  // 窄屏换行变高时 resize 后重算。
-  var header = document.querySelector('body > header');
-  var top = header ? Math.ceil(header.getBoundingClientRect().height) : 44;
-  document.querySelectorAll('.daily-brief-card').forEach(function (card) {
-    card.style.setProperty('--daily-brief-sticky-top', top + 'px');
-  });
-}
-
 function switchTab(tab, force) {
   var target = document.getElementById('tab-' + tab) ? tab : 'stats';
   window.GmsEmbeddedWorkspace.activateView(target);
   currentTab = target;
   updateRedmineToolbar();
-  if (target === 'daily-brief') syncDailyBriefStickyTop();
   try { window.GmsPageRefresh.tabs.write('redmineLastTab', target); } catch(_) {}
   var url = new URL(window.location.href);
   if (target === 'stats') url.searchParams.delete('tab');

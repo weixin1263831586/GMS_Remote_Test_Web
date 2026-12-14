@@ -203,8 +203,7 @@
     .daily-brief-card[data-device-picker-open] .daily-brief-single-section > .daily-brief-toolbar { z-index:6; }
     .daily-brief-head { padding:8px 16px; background:var(--ui-row-selected-bg); }
     .daily-brief-toolbar { justify-content:space-between;
-      /* 滚动晨报 tab 时两个区块标题保持可见：工具栏吸附在页头（tabs+筛选
-         行）下方；--daily-brief-sticky-top 由 JS 按页头实测高度写入。 */
+      /* The active tab owns scrolling; the toolbar sticks to its content edge. */
       position:sticky; top:0; z-index:5; background:var(--panel); }
     .daily-brief-toolbar .daily-brief-title { white-space:nowrap; }
     .daily-brief-single-form, .daily-brief-run-controls { justify-content:flex-end; }

@@ -79,7 +79,7 @@ async def _read_capped_request_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 _ASSISTANT_BOOT_SHELL = """<!doctype html>
-<html lang="zh-CN" data-ui-type-root="assistant-boot">
+<html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="assistant-boot">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

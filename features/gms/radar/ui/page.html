@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-ui-type-root="update-radar">
+<html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="update-radar">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/css/ui-foundations.css?v=e63c76931784">
   <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
   <style>
-    *{box-sizing:border-box}body{margin:0;background:var(--page-background);color:var(--text-primary);}
+    *{box-sizing:border-box}body{margin:0;background:var(--page-background);color:var(--text-primary);display:flex;flex-direction:column;}
     main{min-width:0}h1{margin:0 0 6px}h2{margin:0 0 12px}p{margin:6px 0}.muted{color:var(--text-secondary)}
     .panel{padding:var(--ui-spacing-md);margin-top:var(--ui-spacing-sm)}.scope,.actions{flex-wrap:wrap}.scope span{border:1px solid var(--border-color);background:var(--light-bg);border-radius:var(--ui-radius-control);padding:4px 10px}
     .status{white-space:pre-wrap;color:var(--primary-light)}#message{min-height:24px;white-space:pre-wrap}#message[data-error=true],.error{color:var(--danger-color)}
@@ -49,7 +49,7 @@
     <button id="scan" class="primary" type="button" title="全量扫描当前选择的监听任务" disabled data-busy-size="long">立即全量扫描</button>
   </div>
 </header>
-<main class="ui-page-edge">
+<main class="ui-page-edge ui-workspace-scroll">
   <h1>📡 GMS更新雷达</h1>
   <p class="muted">按所选任务扫描GMS更新，保留每次扫描前后的差异，并通过邮件发送汇总。</p>
   <p id="schedule-status" class="status" aria-live="polite">正在读取扫描计划…</p>
