@@ -428,20 +428,24 @@ def list_hosts(request: Request):
     return {"success": True, "hosts": hosts}
 
 
+def require_command_access(request: Request, command_id: str) -> None:
+    """Authorize command reads and event streams against the same owner."""
+    user = get_authenticated_user(request)
+    if user is None and authentication_required():
+        user = require_authenticated_user(request)
+    if user and user.role != "admin" and not is_elevated(request):
+        # The repository's authoritative resolution also serves task projection.
+        owner_id = service().repository.command_owner(command_id)
+        if not owner_id or owner_id != user.resource_owner_id:
+            raise ApiError.not_found("command not found")
+
+
 @router.get("/commands/{command_id}")
 def get_command(command_id: str, request: Request):
     command = service().repository.get_command(command_id)
     if not command:
         raise ApiError.not_found("command not found")
-    user = get_authenticated_user(request)
-    if user is None and authentication_required():
-        user = require_authenticated_user(request)
-    if user and user.role != "admin" and not is_elevated(request):
-        # Use the same authoritative owner as transactional task projection.
-        # A job-linked command must not grant access through a conflicting
-        # payload owner, including after the parent job disappears.
-        if service().repository.command_owner(command_id) != user.resource_owner_id:
-            raise ApiError.not_found("command not found")
+    require_command_access(request, command_id)
     return {"success": True, "command": _redact_command_payload(command)}
 
 
