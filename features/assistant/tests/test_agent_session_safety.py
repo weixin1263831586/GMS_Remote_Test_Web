@@ -378,7 +378,7 @@ def test_duplicate_plan_confirmation_submits_only_once(monkeypatch):
             calls.append(submitted["operation_id"])
             return {"success": True}
 
-        monkeypatch.setattr(api, "_execute_plan", fake_execute)
+        monkeypatch.setattr(api, "_execute_plain_test_plan", fake_execute)
         request = _bare_request()
         body = api.AgentChatRequest(session_id="s-confirm", message="确认执行")
 
@@ -420,7 +420,7 @@ def test_failed_plan_confirmation_keeps_plan_reconfirmable(monkeypatch):
             calls.append(submitted["operation_id"])
             return {"success": False, "error": "没有可用设备"}
 
-        monkeypatch.setattr(api, "_execute_plan", fake_execute)
+        monkeypatch.setattr(api, "_execute_plain_test_plan", fake_execute)
         request = _bare_request()
         body = api.AgentChatRequest(session_id="s-confirm", message="确认执行")
 

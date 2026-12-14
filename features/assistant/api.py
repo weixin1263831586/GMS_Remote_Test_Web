@@ -70,7 +70,7 @@ from features.assistant.session_registry import (
     restore_session as _restore_session,
 )
 from features.assistant.test_runs import (
-    _execute_plan,  # historic compatibility; new plans use the ATS submitter
+    _execute_plan as _execute_plan,  # retained only for historical tests/recovery
     _monitor_agent_run,
     submit_pending_plan_once,
 )

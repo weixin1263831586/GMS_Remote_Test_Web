@@ -9,8 +9,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from foundation.config import config_manager
 from features.assistant.test_runs import MAX_AGENT_RETRIES, _legacy_plan_error
+from foundation.config import config_manager
 
 
 def automation_body_for_plain_test(plan: dict[str, Any]) -> dict[str, Any]:
