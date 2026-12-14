@@ -131,7 +131,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             # otherwise leaves a visible gap below the operations toolbar.
             layout = page.evaluate("""() => {
                 const table = document.querySelector('#ops-events .ats-ops-table');
-                const heading = document.querySelector('#workflow-pane-ops .panel-header');
+                const heading = document.querySelector('#workflow-pane-ops [role="toolbar"]');
                 const headerCells = [...table.tHead.rows[0].cells];
                 const box = el => el.getBoundingClientRect();
                 return {
@@ -156,6 +156,41 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             self.assertTrue(all(row["lines"] and row["height"] <= 50 for row in geometry), geometry)
             self.assertEqual(disk_requests, [], disk_requests)
             self.capture_ats_evidence(page, "07-ops-compact")
+            # Force enough rows to overflow. Native vertical scrolling must
+            # start at tbody, not at the table header or outer workspace.
+            scroll = page.evaluate("""async () => {
+                const table = document.querySelector('#ops-events .ats-ops-table');
+                const body = table.tBodies[0];
+                const head = table.tHead;
+                const host = document.getElementById('ops-events');
+                while (body.rows.length < 65)
+                    body.appendChild(body.rows[0].cloneNode(true));
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                const box = node => node.getBoundingClientRect();
+                const headerTop = box(head).top;
+                const firstTop = box(body.rows[0]).top;
+                const columns = [...head.rows[0].cells].map(cell => box(cell).right);
+                body.scrollTop = 120;
+                const bodyColumns = [...body.rows[0].cells].map(cell => box(cell).right);
+                return {
+                    headerIsFixed: Math.abs(box(head).top - headerTop) <= 1,
+                    rowsMoved: box(body.rows[0]).top < firstTop - 50,
+                    headerAboveBody: box(head).bottom <= box(body).top + 1,
+                    bodyScrollable: body.scrollHeight > body.clientHeight + 1,
+                    bodyScrollTop: body.scrollTop,
+                    outerOverflowY: getComputedStyle(host).overflowY,
+                    bodyOverflowY: getComputedStyle(body).overflowY,
+                    columnOffset: Math.max(...columns.map((x, i) => Math.abs(x - bodyColumns[i]))),
+                };
+            }""")
+            self.assertTrue(scroll["headerIsFixed"], scroll)
+            self.assertTrue(scroll["rowsMoved"], scroll)
+            self.assertTrue(scroll["headerAboveBody"], scroll)
+            self.assertTrue(scroll["bodyScrollable"], scroll)
+            self.assertGreater(scroll["bodyScrollTop"], 0, scroll)
+            self.assertEqual(scroll["outerOverflowY"], "hidden", scroll)
+            self.assertEqual(scroll["bodyOverflowY"], "auto", scroll)
+            self.assertLessEqual(scroll["columnOffset"], 20, scroll)
             page.reload(wait_until="domcontentloaded")
             expect(page.locator("#ops-indicator")).to_have_attribute("aria-selected", "true")
             expect(page.locator("#ops-indicator")).to_have_text("运行告警")
