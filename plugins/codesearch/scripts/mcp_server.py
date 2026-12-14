@@ -19,8 +19,12 @@ from typing import Any
 
 
 SERVER_NAME = "codesearch"
+
+
 def read_package_version(manifest: Path) -> str:
     metadata = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid CodeSearch package identity")
     version = metadata.get("version")
     if metadata.get("name") != SERVER_NAME or not isinstance(version, str) or not re.fullmatch(
         r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", version

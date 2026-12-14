@@ -7,6 +7,7 @@ on:
       - 'audit/main-ci-fix-*'
       - 'audit/mainline-gerrit-match-*'
       - 'audit/main-full-review-*'
+      - 'audit/main-unification-*'
     paths:
       - 'scripts/release/**'
       - 'scripts/backup/gms_backup.py'
@@ -45,7 +46,10 @@ jobs:
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - name: Shell syntax
-        run: bash -n install.sh scripts/release/install_compiled.sh scripts/release/install_from_github.sh scripts/release/publish_github_release.sh
+        run: |
+          for script in install.sh scripts/release/*.sh; do
+            bash -n "$script" || exit 1
+          done
       - name: Python release contract tests (stdlib only)
         run: python3 -m unittest -v tests.test_compiled_release tests.test_github_release_install
       - name: Python syntax for compiled entrypoints

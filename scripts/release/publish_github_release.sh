@@ -51,6 +51,14 @@ fi
 for part in "$DIST/$name" "$DIST/$name.sha256" "$DIST/$name.sig"; do
   [[ -s "$part" ]] || fail "signed release artifact missing: $part"
 done
+python3 - "$DIST/$name.sha256" "$name" <<'PY' || fail "invalid release checksum file"
+import pathlib
+import re
+import sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+if not re.fullmatch(rb"[0-9a-fA-F]{64} [ *]" + re.escape(sys.argv[2].encode()) + rb"\n?", data):
+    raise SystemExit("checksum must identify exactly the selected archive")
+PY
 (cd "$DIST" && sha256sum -c "$name.sha256") || fail "release checksum validation failed"
 tmp="$(mktemp -d -t gms-release-publish-XXXXXXXX)"
 trap 'rm -rf -- "$tmp"' EXIT
@@ -69,7 +77,7 @@ identity="$(python3 "$SCRIPT_DIR/release_identity.py" "$DIST/$name")" || fail "i
 read -r VERSION REF <<< "$identity"
 tag="gms-v$VERSION"
 if [[ -n "$EXPECTED_REF" ]]; then
-  expected_commit="$(git rev-parse --verify "$EXPECTED_REF^{commit}")" || fail "invalid expected ref"
+  expected_commit="$(git rev-parse --verify --end-of-options "$EXPECTED_REF^{commit}")" || fail "invalid expected ref"
   [[ "$expected_commit" == "$REF" ]] || fail "expected ref differs from signed source commit"
 fi
 
@@ -101,7 +109,7 @@ $fingerprint
 ### Copy into another server
 
 \`\`\`bash
-curl -fsSLo gms-install.sh https://raw.githubusercontent.com/weixin1263831586/GMS_Remote_Test_Web/$REF/scripts/release/install_from_github.sh && bash gms-install.sh --fingerprint $fingerprint $(if "$PRERELEASE"; then printf '%s' "--tag $tag"; fi)
+curl -fsSLo gms-install.sh https://raw.githubusercontent.com/weixin1263831586/GMS_Remote_Test_Web/$REF/scripts/release/install_from_github.sh && bash gms-install.sh --fingerprint $fingerprint --tag $tag
 \`\`\`
 
 This command downloads the release archive, SHA-256, detached GPG signature
