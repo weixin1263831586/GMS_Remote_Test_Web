@@ -439,13 +439,7 @@
     background: color-mix(in srgb, var(--primary-color) 22%, var(--card-bg));
     border-color: color-mix(in srgb, var(--primary-color) 50%, var(--border-color));
 }
-#page-test-suites .suite-file-table {
-    display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1 1 auto;
-    /* The shared file table owns horizontal scrolling; only its rowgroup
-       scrolls vertically, leaving the column headings fixed and unscrolled. */
-    overflow-x: auto;
-    overflow-y: hidden;
-}
+#page-test-suites .suite-file-table { flex: 1 1 auto; }
 #page-test-suites .suite-file-table > :is(.suite-file-table-head, .suite-file-list) {
     min-width: var(--suite-table-min-width);
 }
@@ -455,15 +449,11 @@
     align-items: center; column-gap: var(--suite-row-gap);
 }
 #page-test-suites .suite-file-table-head {
-    flex: 0 0 auto;
-    background: var(--ui-table-header-bg); border-bottom: 1px solid var(--border-color);
-
+    background: var(--ui-table-header-bg);
+    border-bottom: 1px solid var(--border-color);
 }
 #page-test-suites .suite-file-table-head > :last-child { text-align: center; }
-#page-test-suites .suite-file-list {
-    min-height: 0; flex: 1 1 auto; overflow-y: auto; overflow-x: hidden;
-    overscroll-behavior-y: contain;
-}
+
 #page-test-suites.page-ui-rework .suite-file-row {
     border-radius: 0;
     border: 0; border-bottom: 1px solid var(--border-color);
