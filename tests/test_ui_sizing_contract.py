@@ -670,6 +670,16 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIn("border-spacing: 0;", data_table_rules)
         self.assertIn(".aoa-command-table", data_table_rules)
 
+        users_markup = (ROOT / "web/shell/pages/users.html").read_text(encoding="utf-8")
+        self.assertEqual(users_markup.count(
+            'agent-access-list-section ui-workspace-panel ui-workspace-toolbar-panel ui-panel-frame'
+        ), 2)
+        self.assertEqual(users_markup.count(
+            'agent-access-table-wrap ui-workspace-content--intrinsic ui-workspace-panel--scroll ui-panel-unframed'
+        ), 2)
+        self.assertEqual(users_markup.count(
+            'agent-access-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider'
+        ), 2)
         for name, toolbar, scroll in (
             ("users.html", "users-list-toolbar", "users-table-wrap"),
             ("devices.html", "inventory-toolbar", "devices-table-wrap"),
