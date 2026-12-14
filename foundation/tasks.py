@@ -422,4 +422,6 @@ class WallClockTrigger:
     def failed(self, now: datetime) -> None:
         """Keep the occurrence pending; the next attempt waits for ``retry_delay``."""
         self._attempts += 1
-        self._retry_after = _aware(now) + timedelta(seconds=self.retry_delay)
+        self._retry_after = next_retry_at(
+            now, attempts=self._attempts, max_attempts=self.max_attempts, delay=self.retry_delay,
+        )
