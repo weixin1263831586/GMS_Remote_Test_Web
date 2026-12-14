@@ -1652,3 +1652,151 @@ class RuntimeDevicesTests(RuntimeUiHarness):
             self.assertEqual(state["pages"], ["desktop"])
         finally:
             page.close()
+
+    def _stub_factory_reset(self, page, *, worker, devices):
+        """Pin factory reset to one channel; record toasts, logs and refreshes."""
+        page.evaluate(
+            """({worker, devices}) => {
+                window.__factoryState = {requests: [], toasts: [], logs: [], refreshes: 0};
+                state.devices = devices.map(serial => ({
+                    device_id: serial, serial, status: 'online', protocol: 'adb', locked: false,
+                }));
+                state.selectedDevices = new Set(devices);
+                state.usbipConnected = false;
+                selectedClusterWorker = () => worker;
+                selectedRebootDeviceIds = () => [...devices];
+                showConfirmDialog = async () => true;
+                addLogEntry = (message, tone) => window.__factoryState.logs.push([message, tone]);
+                showToast = (message, tone) => window.__factoryState.toasts.push([message, tone]);
+                loadDevices = async () => { window.__factoryState.refreshes++; return []; };
+                startBurnDeviceProtocolRefresh = () => () => {};
+            }""",
+            {"worker": worker, "devices": devices},
+        )
+
+    def test_factory_reset_reports_each_direct_failure_instead_of_success(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self._stub_factory_reset(page, worker="", devices=["FR-OK", "FR-BAD", "FR-UNKNOWN"])
+            page.evaluate("""() => {
+                apiCall = async (url, method, body) => {
+                    window.__factoryState.requests.push({url, method, body});
+                    return {success: true, data: {results: [
+                        {device: 'FR-OK', success: true, output: 'userdata erased'},
+                        {device: 'FR-BAD', success: false, output: 'fastbootd not reachable'},
+                        {device: 'FR-UNKNOWN', success: false, output: 'format exit unconfirmed',
+                         retain_lock: true, remote_exit_confirmed: false},
+                    ]}};
+                };
+            }""")
+            page.evaluate("factoryResetDevices()")
+            page.wait_for_function("window.__factoryState.logs.length >= 3")
+            state = page.evaluate("window.__factoryState")
+            self.assertEqual(state["requests"], [
+                {"url": "/api/devices/factory-reset", "method": "POST",
+                 "body": {"devices": ["FR-OK", "FR-BAD", "FR-UNKNOWN"]}},
+            ])
+            toasts = [(message, tone) for message, tone in state["toasts"]]
+            # 逐台失败与未确认退出都要单独暴露；不得出现整体成功文案。
+            self.assertTrue(any(tone == "error" and "FR-UNKNOWN" in message
+                                and "核对设备占用锁" in message for message, tone in toasts), toasts)
+            self.assertTrue(any(tone == "error" and "FR-BAD" in message
+                                and "fastbootd not reachable" in message for message, tone in toasts), toasts)
+            self.assertFalse(any("已擦除数据并重启" in message for message, _ in toasts), toasts)
+            logs = [message for message, _tone in state["logs"]]
+            self.assertFalse(any("恢复出厂完成" in message for message in logs), logs)
+            self.assertEqual(state["refreshes"], 1)
+        finally:
+            page.close()
+
+    def test_factory_reset_does_not_claim_completion_when_a_device_is_unreported(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self._stub_factory_reset(page, worker="", devices=["FR-1", "FR-2"])
+            page.evaluate("""() => {
+                apiCall = async () => ({success: true, data: {results: [
+                    {device: 'FR-1', success: true},
+                ]}});
+            }""")
+            page.evaluate("factoryResetDevices()")
+            page.wait_for_function("window.__factoryState.logs.length >= 2")
+            state = page.evaluate("window.__factoryState")
+            toasts = [message for message, _tone in state["toasts"]]
+            # FR-2 没有逐台结果＝擦除未确认，不能算成功。
+            self.assertTrue(any("FR-2" in message and "未返回擦除结果" in message for message in toasts), toasts)
+            self.assertFalse(any("已擦除数据并重启" in message for message in toasts), toasts)
+            self.assertEqual(state["refreshes"], 1)
+        finally:
+            page.close()
+
+    def test_factory_reset_worker_accepted_timeout_asks_for_review_without_retry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self._stub_factory_reset(page, worker="worker-246", devices=["FR-REMOTE"])
+            page.evaluate("""() => {
+                window.__factoryCalls = [];
+                executeClusterCommandAndWait = async (payload) => {
+                    window.__factoryCalls.push(payload);
+                    // 等待窗口超时：已受理但擦除结果未定。
+                    const error = new Error('远端设备操作超时');
+                    error.acceptedCommandId = 'cmd-fr-1';
+                    throw error;
+                };
+            }""")
+            page.evaluate("factoryResetDevices()")
+            page.wait_for_function("window.__factoryState.toasts.length > 0")
+            state = page.evaluate("window.__factoryState")
+            self.assertEqual(page.evaluate("window.__factoryCalls"), [
+                {"worker_id": "worker-246", "devices": ["FR-REMOTE"], "action": "factory_reset"},
+            ])
+            toasts = [(message, tone) for message, tone in state["toasts"]]
+            self.assertEqual(len(toasts), 1, toasts)
+            message, tone = toasts[0]
+            self.assertEqual(tone, "warning")
+            self.assertIn("cmd-fr-1", message)
+            self.assertIn("待核对", message)
+            self.assertNotIn("已擦除数据并重启", message)
+            # accepted 后不自动重试，只刷新一次设备状态。
+            self.assertEqual(len(page.evaluate("window.__factoryCalls")), 1)
+            self.assertEqual(state["refreshes"], 1)
+        finally:
+            page.close()
+
+    def test_factory_reset_worker_terminal_success_after_accepted_polling(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self._stub_factory_reset(page, worker="worker-246", devices=["FR-REMOTE"])
+            page.evaluate("""() => {
+                // 真实等待函数的最短路径：POST accepted 后轮询到终态 completed。
+                window.__factoryPolls = 0;
+                apiCall = async (url, method, body) => {
+                    if (url === '/api/cluster/devices/actions') {
+                        window.__factoryState.requests.push({url, method, body});
+                        return {success: true, accepted: true, command_id: 'cmd-fr-2'};
+                    }
+                    window.__factoryPolls++;
+                    return {command: {status: 'completed', result: {
+                        results: [{device: 'FR-REMOTE', success: true}],
+                    }}};
+                };
+            }""")
+            page.evaluate("factoryResetDevices()")
+            # 轮询间隔 2s，第一条命令结果才会到终态。
+            page.wait_for_function("window.__factoryState.logs.length >= 2", timeout=15000)
+            state = page.evaluate("window.__factoryState")
+            self.assertEqual(state["requests"], [{
+                "url": "/api/cluster/devices/actions", "method": "POST",
+                "body": {"worker_id": "worker-246", "devices": ["FR-REMOTE"],
+                         "action": "factory_reset"},
+            }])
+            self.assertGreaterEqual(page.evaluate("window.__factoryPolls"), 1)
+            toasts = [(message, tone) for message, tone in state["toasts"]]
+            self.assertIn(("设备已擦除数据并重启，稍后自动开机", "success"), toasts)
+            logs = [message for message, _tone in state["logs"]]
+            self.assertTrue(any("恢复出厂完成" in message for message in logs), logs)
+        finally:
+            page.close()

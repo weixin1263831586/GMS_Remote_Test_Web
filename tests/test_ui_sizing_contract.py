@@ -50,6 +50,9 @@ _SPECIAL_TABLE_RULES = {
     "features/redmine/ui/page.css": {
         ".analysis-doc .md-table th, .analysis-doc .md-table td",  # Markdown prose
     },
+    # Shared fixed-header table role: tbody is the single vertical scroll owner
+    # below the header, so its min-height is scroll geometry, not cell geometry.
+    "web/static/css/ui-foundations.css": {"table.ui-table--scroll-rows > tbody"},
     "web/static/css/common.css": {
         ".input-table td", ".input-table td:first-child", ".input-table td:last-child",
     },
@@ -687,8 +690,11 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIn(":has(> table)", rule)
         self.assertIn("scrollbar-gutter: auto;", rule)
         # Ordinary scroll owners are automatic; stable alignment is explicit.
-        workspace = source.split(".ui-workspace-scroll {", 1)[1].split("}", 1)[0]
-        self.assertIn("scrollbar-gutter: auto;", workspace)
+        # Read the standalone role rule; combined selectors such as
+        # `.ui-sidebar-list.ui-workspace-scroll` add padding but no gutter policy.
+        workspace = re.search(r"(?m)^\.ui-workspace-scroll \{\n([^}]*)\}", source)
+        self.assertIsNotNone(workspace)
+        self.assertIn("scrollbar-gutter: auto;", workspace.group(1))
         sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         self.assertRegex(sizing, r"\.ui-scroll--stable\s*\{\s*scrollbar-gutter:\s*stable;")
         self.assertNotIn("scrollbar-gutter: auto;", (CSS / "device-inventory.css").read_text(encoding="utf-8"))

@@ -92,7 +92,8 @@ def test_shared_tools_and_websites_cards_use_square_dimensions():
         source = (WEB / "shell" / "pages" / page).read_text(encoding="utf-8")
         assert "tools-header-add" not in source
         assert "tools-page-body.html" in source
-    assert 'class="tools-footer"' in page_body
+    # The footer keeps its role class; shared scroll roles may extend the list.
+    assert re.search(r'class="tools-footer\b', page_body)
     assert 'data-tools-add' in page_body
     css = _CSS.read_text(encoding="utf-8")
     card = re.search(r"\.tool-card\s*\{([^}]*)\}", css)

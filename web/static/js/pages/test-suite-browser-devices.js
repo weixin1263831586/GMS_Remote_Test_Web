@@ -381,7 +381,9 @@ async function rebootDevices() {
 
 // 恢复出厂：MASTER_CLEAR 擦除 userdata 后自动重启，不可逆，确认文案
 // 单独强调后果。通道与 reboot 一致：选了集群 Worker 走 actions 命令，
-// 否则走本地 /api/devices/factory-reset。
+// 否则走本地 /api/devices/factory-reset。两条通道都返回逐台 results：
+// POST 本身（200 信封或 accepted）只代表命令已受理，因此只有每台都确认
+// 擦除成功才报完成。
 async function factoryResetDevices() {
     if (!validateRebootDeviceSelection()) return;
 
@@ -408,17 +410,96 @@ async function factoryResetDevices() {
             showToast('所选设备当前不可恢复出厂，请重新选择', 'warning');
             return;
         }
-        await apiCall(workerId ? '/api/cluster/devices/actions' : '/api/devices/factory-reset', 'POST',
-            workerId ? {worker_id: workerId, devices, action: 'factory_reset'}
-                     : {devices});
-        addWorkerLog(workerId, `恢复出厂完成：${devices.length} 台设备已擦除数据并重启`, 'warning');
-        showToast('设备已擦除数据并重启，稍后自动开机', 'success');
-        if (state.usbipConnected) {
-            scheduleUsbipReconnect('USB/IP 设备正在恢复出厂');
+        addWorkerLog(workerId, `正在恢复出厂 ${devices.length} 台设备...`, 'info');
+        // Cluster 通道是异步命令：等待窗口到期只回 accepted + command_id，
+        // executeClusterCommandAndWait 继续轮询命令终态并返回 command.result。
+        // silentToast 关闭 apiCall 的原始报错，由下方分支按结果语义补回。
+        let result;
+        try {
+            result = workerId
+                ? await executeClusterCommandAndWait({
+                    worker_id: workerId,
+                    devices,
+                    action: 'factory_reset',
+                }, null, {silentToast: true})
+                : await apiCall('/api/devices/factory-reset', 'POST', {devices}, {silentToast: true});
+        } catch (error) {
+            // 只信任等待函数标注的 acceptedCommandId（等待超时、断网或取消）：
+            // 命令已受理而擦除结果未定，提示待核对，不自动重试。
+            if (error?.acceptedCommandId) {
+                showToast(`命令已受理（${error.acceptedCommandId}），擦除结果待核对，请勿重复下发`, 'warning');
+                addWorkerLog(workerId, `恢复出厂命令已受理待核对：${error.acceptedCommandId}`, 'warning');
+                loadDevices(true).catch(() => {});
+                return;
+            }
+            // 立即失败的 ApiError 逐台详情在 error.details；终态 failed/cancelled
+            // 的详情挂在 error.command（已结算的失败，不是"已受理"）。
+            const source = error?.command?.result ?? error?.details ?? {};
+            const failure = settleFactoryResetOutcome(
+                source, workerId, devices, error?.message || ''
+            );
+            if (failure !== null) {
+                if (error.message) showToast(error.message, 'error');
+                throw error;
+            }
+            return;
         }
+        const failure = settleFactoryResetOutcome(result, workerId, devices);
+        if (failure !== null) throw new Error(failure);
     } catch (error) {
         addLogEntry('恢复出厂失败: ' + error.message, 'error');
     }
+}
+
+// 成功信封、502 的 details.results 与终态 failed/cancelled 的 command.result
+// 共用同一逐台结算：擦除未确认（退出未确认/对账/漏报设备）与明确失败都
+// 记录并刷新设备状态，只有每台确认成功才报完成。返回失败消息（调用方继续
+// 抛出并保留错误语义）或 null（全部确认成功，已提示并刷新）。
+function settleFactoryResetOutcome(payload, workerId, devices, envelopeError = '') {
+    const envelope = payload && typeof payload === 'object' ? payload : {};
+    const items = [envelope.data?.results, envelope.results, envelope.result?.results]
+        .find(Array.isArray) || [];
+    const envelopeMessage = envelopeError
+        || (envelope.success === false ? (envelope.error || '') : '');
+    const isUnconfirmed = item => item.retain_lock === true
+        || item.remote_exit_confirmed === false
+        || item.remote_confirmation === 'unconfirmed'
+        || item.reconcile_required === true;
+    // 漏报设备与空结果同义：擦除未被确认，不能当成成功。
+    const reported = new Set(items.map(item => item.device));
+    const missing = devices
+        .filter(device => !reported.has(device))
+        .map(device => ({device, error: '未返回擦除结果'}));
+    const unconfirmed = items.filter(isUnconfirmed).concat(missing);
+    const failed = items.filter(item => !item.success && !isUnconfirmed(item));
+    const succeeded = items.filter(item => item.success && !isUnconfirmed(item));
+    const detail = list => list.map(
+        item => `${item.device}: ${item.error || item.output || '未知错误'}`
+    ).join('; ');
+    if (unconfirmed.length) {
+        const text = `恢复出厂退出未确认，请核对设备占用锁：${detail(unconfirmed)}`;
+        showToast(text, 'error');
+        addWorkerLog(workerId, text, 'error');
+    }
+    if (failed.length) {
+        const text = `恢复出厂 ${failed.length} 台失败：${detail(failed)}`;
+        showToast(text, 'error');
+        addWorkerLog(workerId, text, 'error');
+    }
+    if (unconfirmed.length || failed.length) {
+        // 擦除会让设备重启：刷新直到重新上线；未确认的设备只列明细，
+        // 不给整批重试建议。
+        loadDevices(true).catch(() => {});
+        startBurnDeviceProtocolRefresh(devices);
+        return envelopeMessage || `恢复出厂未完成：成功 ${succeeded.length} 台，`
+            + `失败 ${failed.length} 台，未确认 ${unconfirmed.length} 台`;
+    }
+    addWorkerLog(workerId, `恢复出厂完成：${devices.length} 台设备已擦除数据并重启`, 'warning');
+    showToast('设备已擦除数据并重启，稍后自动开机', 'success');
+    if (state.usbipConnected) {
+        scheduleUsbipReconnect('USB/IP 设备正在恢复出厂');
+    }
+    return null;
 }
 
 async function wakeDevices() {

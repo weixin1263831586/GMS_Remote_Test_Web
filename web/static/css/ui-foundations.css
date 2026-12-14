@@ -533,7 +533,8 @@ button.ui-compact-list-copy {
 /* Shared fixed-header data-table role. A table stays semantic; only tbody owns
    vertical scrolling, so its scrollbar begins below the 36px heading.
    Column templates are provided by the business table, never duplicated for
-   the header and body. */
+   the header and body. A host without one keeps an even single column instead
+   of referencing a token that only the owning workspace defines. */
 table.ui-table--scroll-rows {
     display: flex;
     flex-direction: column;
@@ -557,7 +558,7 @@ table.ui-table--scroll-rows > tbody {
 }
 table.ui-table--scroll-rows > :is(thead, tbody) > tr {
     display: grid;
-    grid-template-columns: var(--ui-scroll-table-columns);
+    grid-template-columns: var(--ui-scroll-table-columns, minmax(0, 1fr));
     width: 100%;
 }
 table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {

@@ -1173,23 +1173,28 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
             }""")
             header_h = page.evaluate(
                 "Math.ceil(document.querySelector('body > header').getBoundingClientRect().height)")
+            tab = page.locator('#tab-daily-brief')
             single_bar = page.locator(
                 '#tab-daily-brief .daily-brief-single-section .daily-brief-toolbar')
             summary_bar = page.locator('#tab-daily-brief .daily-brief-summary .daily-brief-toolbar')
-            page.locator('#tab-daily-brief').evaluate("el => el.scrollTop = el.scrollHeight")
+            # 晨报 tab 自己拥有滚动，吸附点是该容器的内容区上边缘：
+            # 页头下缘再加容器自身的页边距，而不是文档坐标 0。
+            sticky_edge = tab.evaluate("""node => node.getBoundingClientRect().top
+                + node.clientTop + parseFloat(getComputedStyle(node).paddingTop)""")
+            tab.evaluate("el => el.scrollTop = el.scrollHeight")
             page.wait_for_timeout(120)
             self.assertEqual(page.evaluate("window.scrollY"), 0)
             self.assertGreater(page.locator('#tab-daily-brief').evaluate("el => el.scrollTop"), 0)
             self.assertEqual(page.locator('#tab-daily-brief').evaluate(
                 "el => getComputedStyle(el).scrollbarGutter"), "auto")
-            # 深滚到晨报区：摘要工具栏吸附在页头下缘；「单号分析」工具栏
+            # 深滚到晨报区：摘要工具栏吸附在内容区上边缘；「单号分析」工具栏
             # 随自己的区块滚出视口（top 为负）——同时只有一条工具栏驻留。
             self.assertAlmostEqual(
                 summary_bar.evaluate('(node) => node.getBoundingClientRect().top'),
-                header_h, delta=1)
+                sticky_edge, delta=1)
             self.assertLess(
                 single_bar.evaluate('(node) => node.getBoundingClientRect().top'),
-                header_h - 10)
+                sticky_edge - 10)
             # 回到顶部：两条工具栏都在自然位置（未被吸附，卡片上沿有间距）。
             page.locator('#tab-daily-brief').evaluate("el => el.scrollTop = 0")
             page.wait_for_timeout(120)
