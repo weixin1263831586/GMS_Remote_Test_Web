@@ -1260,6 +1260,11 @@
             "title": "Aoa Record",
             "type": "object"
           },
+          "aoa_run_when_adb_online": {
+            "default": false,
+            "title": "Aoa Run When Adb Online",
+            "type": "boolean"
+          },
           "aoa_semantic_plan": {
             "anyOf": [
               {
@@ -6116,6 +6121,43 @@
           }
         },
         "summary": "Automation Dashboard"
+      }
+    },
+    "/api/automation/gerrit/patchset/resolve": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Req",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Automation Patchset"
       }
     },
     "/api/automation/gerrit/poll": {
