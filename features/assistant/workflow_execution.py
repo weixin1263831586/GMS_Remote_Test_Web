@@ -43,7 +43,7 @@ from features.assistant.session_registry import (
 from features.assistant.session_registry import (
     save_session_anchor as _save_session_anchor,
 )
-from features.assistant.test_runs import MAX_AGENT_RETRIES
+from features.assistant.plan_submission import MAX_AGENT_RETRIES
 from features.assistant.workflow_draft import (
     detect_plan_action,
     draft_blocks,
