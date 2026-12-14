@@ -78,8 +78,9 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_ats_ops_health_and_alerts_are_compact_single_line_and_restore_tab(self):
+    def test_ats_ops_alerts_are_single_line_without_disk_ui_and_restore_tab(self):
         page = self.new_page()
+        disk_requests = []
 
         def fulfill_ops(route):
             path = route.request.url.split("?", 1)[0]
@@ -102,9 +103,9 @@ class RuntimeAutomationTests(RuntimeUiHarness):
                      "status": "acknowledged", "acknowledged_by": "admin",
                      "created_at": "2026-12-12T16:00:00Z"},
                 ]}
-            elif path.endswith("/api/ops/disk"):
-                data = {"disk_free_gb": 73.35, "candidate_size_gb": 0,
-                        "candidate_count": 0, "candidates": [], "largest_dirs": []}
+            elif "/api/ops/disk" in path:
+                disk_requests.append(path)
+                data = {}
             else:
                 data = {}
             route.fulfill(status=200, content_type="application/json",
@@ -118,9 +119,11 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             tab = page.locator('#ops-indicator')
             expect(tab).to_have_attribute("role", "tab")
             expect(tab).to_have_attribute("aria-selected", "true")
-            expect(tab).to_have_text("运行告警（72）")
+            expect(tab).to_have_text("运行告警")
             expect(page.locator("#workflow-pane-ops")).to_have_class(re.compile(r"\bactive\b"))
-            expect(page.locator("#ops-status-strip")).to_contain_text("73.35 GB")
+            expect(page.locator("#ops-status-strip, #ops-disk, .ats-ops-maintenance")).to_have_count(0)
+            expect(page.locator("#workflow-pane-ops")).not_to_contain_text("磁盘剩余")
+            expect(page.locator("#ops-kill-switch")).to_have_text("暂停推进")
             expect(page.locator("#ops-events .ats-ops-table tbody tr")).to_have_count(2)
             expect(page.locator("#ops-events .run-card")).to_have_count(0)
             expect(page.locator("#ops-events button[data-click='ackOpsEvent']")).to_have_count(1)
@@ -132,13 +135,13 @@ class RuntimeAutomationTests(RuntimeUiHarness):
                 }))"""
             )
             self.assertTrue(all(row["lines"] and row["height"] <= 50 for row in geometry), geometry)
-            expect(page.locator("#ops-disk")).to_be_hidden()
-            page.locator(".ats-ops-maintenance summary").click()
-            expect(page.locator("#ops-disk")).to_be_visible()
+            self.assertEqual(disk_requests, [], disk_requests)
             self.capture_ats_evidence(page, "07-ops-compact")
             page.reload(wait_until="domcontentloaded")
             expect(page.locator("#ops-indicator")).to_have_attribute("aria-selected", "true")
+            expect(page.locator("#ops-indicator")).to_have_text("运行告警")
             expect(page.locator("#workflow-pane-ops")).to_have_class(re.compile(r"\bactive\b"))
+            self.assertEqual(disk_requests, [], disk_requests)
             page.locator('[data-workflow="runs"]').click()
             expect(page.locator("#ops-indicator")).to_have_attribute("aria-selected", "false")
         finally:
