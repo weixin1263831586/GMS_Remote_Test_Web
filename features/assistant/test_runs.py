@@ -1,4 +1,4 @@
-"""Start, prepare, and monitor one Agent test plan."""
+"""Historical Agent job compatibility; new tests submit through ATS runs."""
 
 from __future__ import annotations
 
@@ -11,11 +11,7 @@ from typing import Any
 from fastapi import Request
 
 from features.assistant.executor import _json_body
-from features.assistant.plan_submission import (
-    MAX_AGENT_RETRIES,
-    validate_plain_test_plan as _legacy_plan_error,
-    submit_pending_plan_once,
-)
+from features.assistant.plan_submission import validate_plain_test_plan as _legacy_plan_error
 from features.assistant.failure_analysis import (
     _latest_report_for_client,
     _report_failed,
