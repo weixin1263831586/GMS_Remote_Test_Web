@@ -32,7 +32,6 @@
 .critical-kind, .critical-version { white-space: nowrap; }
 .critical-matrix-group, .critical-matrix-status, .critical-source { text-align: center; }
 .critical-matrix-status, .critical-matrix-group { border-left: 1px solid var(--border); }
-.critical-matrix-table tbody tr:hover { background: var(--lighter-bg); }
 .critical-matrix-table .critical-exemptions { white-space: normal; overflow-wrap: anywhere; }
 .critical-text-button { background: transparent; color: inherit; border: 0; padding: 0; height: auto; text-align: inherit; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
 .critical-text-button:is(:hover,:focus-visible) { text-decoration: underline; }

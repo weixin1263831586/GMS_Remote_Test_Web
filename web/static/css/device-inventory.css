@@ -23,8 +23,6 @@
 #devices-main-view .device-management-table:has(.device-release-action) { --inventory-action-width: calc(3 * var(--ui-action-width-short) + var(--ui-action-width-icon) + 3 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px); }
 #devices-main-view .device-management-table th { position: sticky; top: 0; z-index: 1;  white-space: nowrap;  }
 #devices-main-view .device-management-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#devices-main-view .device-management-table tbody tr[data-device-id]:hover { background: var(--ui-row-hover-bg); }
-#devices-main-view .device-management-table tbody tr.is-selected { background: var(--ui-row-selected-bg); }
 #devices-main-view .device-management-table .ui-stack { flex-direction: row; align-items: center; gap: 8px; }
 #devices-main-view .device-management-table .ui-stack > * { min-width: 0; max-width: 100%; }
 #devices-main-view .device-management-table .ui-status { flex: none; gap: 4px; padding: 3px 6px; }

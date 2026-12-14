@@ -432,7 +432,6 @@
     border-radius: var(--ui-radius-card);
 }
 :where(table) th { position: sticky; top: 0; z-index: 1;  }
-:where(table) tbody tr:hover { background: var(--ui-row-hover-bg); }
 
 .redmine-settings-fields {
   min-width: 0;

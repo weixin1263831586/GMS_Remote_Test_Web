@@ -76,7 +76,6 @@
 .dash-stat-card .label, .dash-stat-card .sub { color: var(--muted); }
 
 .table-wrap th { position: sticky; top: 0; z-index: 1; }
-.table-wrap tbody tr:hover { background: var(--ui-row-hover-bg); }
 
 
 /* Cluster control-center redesign (2026-11-18): scoped to the cluster iframe. */

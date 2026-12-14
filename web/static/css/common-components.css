@@ -612,7 +612,6 @@ select option {
 }
 #device-config-modal .dcfg-action-column { width: var(--dcfg-action-column-width); }
 #device-config-modal #dcfg-results table:has(th:nth-child(7)) { min-width: 960px; }
-#device-config-modal .dcfg-tab table tr:hover td { background: var(--ui-row-hover-bg); }
 
 #device-config-modal .dcfg-tab table td .dcell {
 
@@ -1073,7 +1072,7 @@ select option {
     background: var(--light-bg);
 }
 #reports-table-body tr.notification-report-target {
-    background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+    background: var(--ui-row-selected-bg);
     box-shadow: inset 3px 0 var(--primary-color);
 }
 .notification-report-focus-label {

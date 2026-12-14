@@ -43,7 +43,7 @@ async function readRuns(signal) {
     qs('task-empty-create').hidden = Boolean(filtered || atsRuns.length);
     if (!atsRuns.length) { list.replaceChildren(); return true; }
     const html = atsRuns.map(run => `
-        <tr class="task-row${run.id === selectedRunId ? ' active' : ''}" data-run-key="${esc(run.id)}">
+        <tr class="task-row" aria-selected="${run.id === selectedRunId}" data-run-key="${esc(run.id)}">
             <td title="${esc(`${run.profile_id || '手动任务'} · ${run.id} · 创建者 ${run.created_by_username || run.created_by || '-'}`)}"><strong>${esc(atsProfiles.find(profile => profile.id === run.profile_id)?.name || run.profile_id || '手动任务')}</strong> <span class="muted">${esc(run.id)} · 创建者 ${esc(run.created_by_username || run.created_by || '-')}</span>
             ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}" data-busy-size="plain">私人助理 ↗</button>` : ''}
             ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}" data-busy-size="plain">重跑来源</button>` : ''}

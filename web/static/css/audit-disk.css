@@ -107,8 +107,6 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #page-security-audit .audit-disk-row { cursor: pointer; }
-#page-security-audit .audit-disk-row.selected { background: color-mix(in srgb, var(--primary-color) 10%, var(--card-bg)); }
-#page-security-audit .audit-disk-row:focus-visible { outline: 2px solid var(--primary-light); outline-offset: -2px; }
 #page-security-audit .audit-disk-location { color: var(--text-secondary); }
 #page-security-audit .audit-disk-number { font-variant-numeric: tabular-nums; }
 #page-security-audit .audit-disk-priority {

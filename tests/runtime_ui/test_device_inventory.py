@@ -450,6 +450,27 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                 displayDevicesManagement(allDevices);
             }""")
             table = page.locator('.device-management-table')
+            page.set_viewport_size({'width': 1792, 'height': 900})
+            checkbox = table.locator('.inventory-device-select').first
+            row = checkbox.locator('xpath=ancestor::tr[1]')
+            page.mouse.move(0, 0)
+            normal = row.evaluate("node => getComputedStyle(node).backgroundColor")
+            checkbox.check()
+            page.mouse.move(0, 0)
+            self.assertTrue(row.evaluate("node => node.classList.contains('is-selected')"))
+            selected = row.evaluate("""node => {
+                const probe = document.createElement('div');
+                probe.style.backgroundColor = 'var(--ui-row-selected-bg)';
+                document.body.append(probe);
+                const expected = getComputedStyle(probe).backgroundColor;
+                probe.remove();
+                return [getComputedStyle(node).backgroundColor, expected];
+            }""")
+            self.assertEqual(selected[0], selected[1])
+            self.assertNotEqual(selected[0], normal)
+            checkbox.uncheck()
+            page.mouse.move(0, 0)
+            self.assertEqual(row.evaluate("node => getComputedStyle(node).backgroundColor"), normal)
             for width in (1920, 1792, 1440, 1280, 900, 390):
                 with self.subTest(width=width):
                     page.set_viewport_size({'width': width, 'height': 900})

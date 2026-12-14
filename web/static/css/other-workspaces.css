@@ -25,9 +25,6 @@
 .page-ui-rework :is(.list-table, .users-table, .agent-access-table) tbody td {
     border-bottom: 1px solid var(--border-color);
 }
-.page-ui-rework :is(.list-table, .users-table, .agent-access-table) tbody tr:hover {
-    background: var(--ui-row-hover-bg);
-}
 /* 测试工作台：保留三列配置、设备/操作两列、双日志 Tab 与所有按钮。 */
 #page-test.page-ui-rework :is(.input-container, .adb-frame, .control-frame, .log-frame) {
     background: var(--card-bg); border: 1px solid var(--border-color);

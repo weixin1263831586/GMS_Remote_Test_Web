@@ -735,7 +735,6 @@ table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
 }
 .ui-dashboard .dept-table { width: 100%; min-width: 760px; border-collapse: collapse; }
 .ui-dashboard .dept-table :is(th, td) { text-align: left; white-space: nowrap; }
-.ui-dashboard .dept-table tbody tr:hover { background: var(--light-bg); }
 
 /* Standard panel heading and distribution chart geometry. */
 .ui-panel-heading {

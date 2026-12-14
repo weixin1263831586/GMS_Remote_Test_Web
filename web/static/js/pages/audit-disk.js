@@ -36,14 +36,17 @@ function setDiskAuditRefreshState(loading, message) {
     if (text && message) text.textContent = message;
 }
 
-function selectDiskArtifact(id) {
+function selectDiskArtifact(id, explicit = true) {
     const item = diskArtifactAuditState.items.find(entry => entry.id === id);
     const detail = $('audit-disk-detail');
     if (!item || !detail) return;
-    diskArtifactAuditState.selectedId = id;
+    // Default detail preview is not an explicit selection. Activating the
+    // selected row again clears selection while keeping its detail readable.
+    if (explicit) {
+        diskArtifactAuditState.selectedId = diskArtifactAuditState.selectedId === id ? '' : id;
+    }
     document.querySelectorAll('#audit-disk-table-body tr[data-artifact-id]').forEach(row => {
-        row.classList.toggle('selected', row.dataset.artifactId === id);
-        row.setAttribute('aria-selected', String(row.dataset.artifactId === id));
+        row.setAttribute('aria-selected', String(row.dataset.artifactId === diskArtifactAuditState.selectedId));
     });
     // Long values occupy a full row; short independent metrics share a row.
     const basicFacts = [
@@ -180,6 +183,7 @@ function filterDiskArtifacts() {
     if (count) count.textContent = filtered.length + ' / ' +
         diskArtifactAuditState.items.length + ' 类';
     if (!filtered.length) {
+        diskArtifactAuditState.selectedId = '';
         tbody.innerHTML = '<tr><td colspan="6" class="table-placeholder">当前筛选条件下没有匹配的产物分类</td></tr>';
         $('audit-disk-detail').innerHTML = '<div><span>提示</span><strong>无匹配分类</strong></div>';
         return;
@@ -211,14 +215,18 @@ function filterDiskArtifacts() {
         const select = () => selectDiskArtifact(row.dataset.artifactId);
         row.addEventListener('click', select);
         row.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
+            if (event.key === 'Escape' && diskArtifactAuditState.selectedId === row.dataset.artifactId) {
+                event.preventDefault();
+                select();
+            } else if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 select();
             }
         });
     });
     const selected = filtered.find(item => item.id === diskArtifactAuditState.selectedId);
-    selectDiskArtifact((selected || filtered[0]).id);
+    if (!selected) diskArtifactAuditState.selectedId = '';
+    selectDiskArtifact((selected || filtered[0]).id, false);
 }
 
 async function loadDiskArtifactAudit(force = false) {

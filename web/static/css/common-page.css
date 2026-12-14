@@ -337,13 +337,6 @@
     text-align: center;
 }
 
-.users-table tbody tr {
-    transition: background 0.12s ease;
-}
-
-.users-table tbody tr:hover {
-    background: var(--ui-row-hover-bg);
-}
 
 .users-col-identity { width: 200px; }
 .users-col-ip { width: 150px; }

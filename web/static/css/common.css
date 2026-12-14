@@ -848,12 +848,6 @@ body {
     text-align: center;
 }
 .list-table th[data-click] { cursor: pointer; }
-.list-table tbody tr {
-    transition: background 0.12s ease;
-}
-.list-table tbody tr:hover {
-    background: var(--ui-row-hover-bg);
-}
 .table-load-more {
     padding: 12px;
     text-align: center;
