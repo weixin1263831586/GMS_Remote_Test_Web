@@ -102,3 +102,49 @@ async def test_old_monitor_finishing_analysis_keeps_new_run(monkeypatch):
     assert session["active_run"] is replacement
     assert session["status"] == "monitoring"
     clear_anchor.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_plan", [
+    {"pre_actions": [{"type": "flash", "firmware_path": "/tmp/image.img"}]},
+    {"pre_actions": [{"type": "aoa_recovery", "profile": "fixture"}]},
+    {"pre_actions": [{"type": "connect_wifi", "ssid": ""}]},
+    {"pre_actions": "connect_wifi"},
+    {"flash": {"mode": "firmware", "firmware_share_id": "fixture"}},
+    {"aoa": {"mode": "user_build_recovery"}},
+    {"type": "workflow_draft"},
+])
+async def test_legacy_test_entrypoint_rejects_composite_or_invalid_stages(
+    invalid_plan, monkeypatch,
+):
+    """Never silently ignore requested pre-actions and start a test."""
+    from features.assistant import test_runs
+
+    monkeypatch.setattr(
+        test_runs, "_latest_report_for_client",
+        Mock(side_effect=AssertionError("must not query baseline report")),
+    )
+    start = AsyncMock(side_effect=AssertionError("must not launch test"))
+    monkeypatch.setattr(test_runs, "_start_test_with_plan", start)
+    session = {"session_id": "bad-plan", "owner_id": "alice", "status": "planning"}
+    plan = {
+        "type": "test_execution",
+        "request": {"devices": ["ABC"], "test_suite": "cts"},
+        **invalid_plan,
+    }
+    result = await test_runs._execute_plan(session, SimpleNamespace(), plan)
+    assert result["success"] is False
+    assert result["error"]
+    assert session["status"] == "planning"
+    assert "active_run" not in session
+    start.assert_not_awaited()
+
+
+def test_legacy_test_entrypoint_retains_plain_test_and_wifi_compatibility():
+    from features.assistant.test_runs import _legacy_plan_error
+
+    assert _legacy_plan_error({"type": "test_execution", "pre_actions": []}) == ""
+    assert _legacy_plan_error({
+        "type": "test_execution",
+        "pre_actions": [{"type": "connect_wifi", "ssid": "lab-wifi", "password": "secret"}],
+    }) == ""

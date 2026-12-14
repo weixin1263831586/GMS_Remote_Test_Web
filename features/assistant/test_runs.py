@@ -109,11 +109,36 @@ async def _start_test_with_plan(session: dict[str, Any], request_shim: AgentRequ
     return payload
 
 
+def _legacy_plan_error(plan: dict[str, Any]) -> str:
+    """Reject composite stages before the historical test-only runner can act.
+
+    ATS is the sole owner of build, firmware flash and AOA orchestration.
+    The older Agent path remains a compatibility adapter for plain tests and
+    its existing Wi-Fi action, never a generic stage dispatcher.
+    """
+    if plan.get("type") not in (None, "test_execution"):
+        return "此计划不是普通测试计划，请通过 GMS ATS 工作流执行"
+    if any(plan.get(name) for name in ("flash", "firmware", "aoa", "build", "workflow_draft")):
+        return "编译、固件和 AOA 阶段只能通过 GMS ATS 工作流执行"
+    actions = plan.get("pre_actions") or []
+    if not isinstance(actions, list):
+        return "测试前置阶段格式无效，请重新生成执行计划"
+    for action in actions:
+        if not isinstance(action, dict) or action.get("type") != "connect_wifi":
+            return "测试前置阶段不受旧执行入口支持，请改用 GMS ATS 工作流"
+        if not str(action.get("ssid") or "").strip():
+            return "测试前连接 Wi-Fi 缺少 SSID，请先配置网络"
+    return ""
+
+
 async def _run_pre_actions(
     session: dict[str, Any],
     plan: dict[str, Any],
     request: AgentRequestShim,
 ) -> dict[str, Any]:
+    invalid = _legacy_plan_error(plan)
+    if invalid:
+        return {"success": False, "error": invalid}
     actions = plan.get("pre_actions") or []
     if not actions:
         return {"success": True}
@@ -390,6 +415,9 @@ async def _monitor_agent_run(
 
 
 async def _execute_plan(session: dict[str, Any], request: Request, plan: dict[str, Any]) -> dict[str, Any]:
+    invalid = _legacy_plan_error(plan)
+    if invalid:
+        return {"success": False, "error": invalid}
     req = plan.get("request", {})
     if not req.get("devices"):
         return {"success": False, "error": "没有可用设备"}
