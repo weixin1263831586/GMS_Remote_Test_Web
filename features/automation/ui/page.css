@@ -191,7 +191,7 @@ input:disabled, select:disabled, button:disabled {
 .build-config-fields.is-disabled { opacity: .42; }
 .build-config-section[hidden] { display: none; }
 .gerrit-patch-section {
-    border-top: 1px dashed var(--border, rgba(128, 128, 128, .35));
+    border-top: 1px solid var(--border-color);
     padding-top: var(--ui-spacing-sm);
 }
 .gerrit-patch-section[hidden] { display: none; }

@@ -73,6 +73,10 @@ class DependencyRuleTests(unittest.TestCase):
     def test_features_never_import_other_feature_internals(self):
         offenders = []
         for path in (ROOT / 'features').rglob('*.py'):
+            # Internal test fixtures may construct another feature's repository;
+            # production modules must still respect the typed port boundary.
+            if 'tests' in path.relative_to(ROOT / 'features').parts:
+                continue
             feature = path.relative_to(ROOT / 'features').parts[0]
             for name in imports(path):
                 if not name.startswith('features.'):

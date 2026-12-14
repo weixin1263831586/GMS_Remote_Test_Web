@@ -152,7 +152,7 @@
 | `gms-rt-test-logs-list` | List saved test logs visible to the current principal | gms-rt-test-logs-list |
 | `gms-rt-test-logs-stream` | Stream live test logs until interrupted | gms-rt-test-logs-stream |
 | `gms-rt-test-modules` | List available tradefed modules for a suite (testcases/ directory) | gms-rt-test-modules <tools_path\|suite_name> [--filter PATTERN] |
-| `gms-rt-test-start` | Start a test with smart args, suite short names, device prefixes, and optional --wait | gms-rt-test-start <device> [type] [module] [case] <suite> [--worker ID] [--wait[=SECONDS]] [--max-wait SECONDS] \| --retry <timestamp> [device] [type] <suite> [options] |
+| `gms-rt-test-start` | Start an explicitly authorized manual single Cluster test (not an ATS build/flash/Wi-Fi workflow); optionally wait for its durable job | gms-rt-test-start <device> [type] [module] [case] <suite> [--worker ID] [--wait[=SECONDS]] [--max-wait SECONDS] \| --retry <timestamp> [device] [type] <suite> [options] |
 | `gms-rt-test-suites` | List available test suite installations and tools paths | gms-rt-test-suites [base_path] |
 | `gms-rt-test-suites-result` | List tradefed results for a suite path or short suite name | gms-rt-test-suites-result <tools_path\|suite_name> [--force-refresh] |
 | `gms-rt-usbip-connect` | Start a USB/IP connection to a specified device host | gms-rt-usbip-connect <user@ip> [password] |

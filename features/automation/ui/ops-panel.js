@@ -125,6 +125,10 @@ function alignOpsTableHeader(host) {
     if (typeof ResizeObserver === 'function') {
         opsTableGutterObserver = new ResizeObserver(align);
         opsTableGutterObserver.observe(body);
+        // Register the observer with the page's shared lifecycle owner.
+        if (window.GmsResources && typeof window.GmsResources.observe === 'function') {
+            window.GmsResources.observe(opsTableGutterObserver);
+        }
     }
 }
 
