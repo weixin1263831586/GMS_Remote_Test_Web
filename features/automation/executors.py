@@ -1293,6 +1293,17 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                        and item.get("automation_run_id") == run.get("id")), None)
         if report is None:
             return {"success": False, "error": "Report does not match the run, job and attempt"}
+        # The Cluster index copies these identities from the authorized job
+        # request. A matching attempt cannot override contradictory provenance.
+        for field, expected in (
+            ("build_id", run.get("jenkins_build_number")),
+            ("build_artifact_id", run.get("build_artifact_id")),
+            ("worker_id", run.get("worker_id")),
+            ("gerrit_change_id", run.get("gerrit_change_id")),
+            ("gerrit_patchset", run.get("gerrit_patchset")),
+        ):
+            if expected and report.get(field) and str(report[field]) != str(expected):
+                return {"success": False, "error": f"Report provenance conflicts with {field}"}
         timestamp = report.get("timestamp") or report.get("report_timestamp") or ""
         return {
             "success": True,
