@@ -4,6 +4,61 @@ from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class DiskAuditRefreshTests(RuntimeUiHarness):
+    def test_default_disk_audit_details_fit_without_permanent_side_scrollbar(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('security-audit', null)")
+            page.evaluate("""() => {
+                document.getElementById('audit-main-view').style.display = 'none';
+                document.getElementById('audit-outbox-panel').style.display = 'none';
+                document.getElementById('audit-disk-panel').style.display = 'flex';
+                diskArtifactAuditState.items = [{
+                    id: 'firmware', name: '固件分片暂存',
+                    scope: 'Controller', bytes: 184 * 1024 * 1024,
+                    aged_bytes: 0, aged_files: 0, files: 1, directories: 1,
+                    older_7d_bytes: 0, older_30d_bytes: 0, older_90d_bytes: 0,
+                    cleanup: '条件清理', age_days: 1, present: true,
+                    complete: true, status: 'scanned',
+                    description: '成功烧写后清理，失败分片依赖后续上传或过期回收',
+                    breakdown: [{type: '.img', files: 1, bytes: 184 * 1024 * 1024}],
+                }];
+                selectDiskArtifact('firmware');
+            }""")
+            for width, height in ((1912, 914), (1792, 856)):
+                with self.subTest(viewport=(width, height)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    layout = page.evaluate("""() => {
+                        const side = document.querySelector('#audit-disk-panel .audit-side-panels');
+                        const details = side.querySelectorAll('details');
+                        const rect = side.getBoundingClientRect();
+                        return {
+                            gutter: getComputedStyle(side).scrollbarGutter,
+                            overflow: getComputedStyle(side).overflowY,
+                            hasScrollbar: side.scrollHeight > side.clientHeight + 1,
+                            count: side.querySelectorAll(':scope > .audit-side-card').length,
+                            allCollapsed: [...details].every(detail => !detail.open),
+                            lastBottom: side.lastElementChild.getBoundingClientRect().bottom,
+                            bottom: rect.bottom,
+                            evidencePreserved: side.textContent.includes('184.0 MiB')
+                                && side.textContent.includes('.img')
+                                && side.textContent.includes('Windows Source')
+                                && side.textContent.includes('禁止仅凭文件年龄清理'),
+                        };
+                    }""")
+                    self.assertEqual(layout["gutter"], "auto", layout)
+                    self.assertEqual(layout["overflow"], "auto", layout)
+                    self.assertEqual(layout["count"], 3, layout)
+                    self.assertTrue(layout["allCollapsed"], layout)
+                    self.assertTrue(layout["evidencePreserved"], layout)
+                    self.assertFalse(layout["hasScrollbar"], layout)
+                    self.assertLessEqual(layout["lastBottom"], layout["bottom"] + 1, layout)
+            page.locator("#audit-disk-detail .audit-disk-extra summary").click()
+            page.locator(".audit-notes-card summary").click()
+            self.assertTrue(page.locator("#audit-disk-detail .audit-disk-extra").evaluate("el => el.open"))
+        finally:
+            page.close()
+
     def test_disk_sidebar_cards_scroll_instead_of_clipping_content(self):
         """Disk details and scan scope retain complete text at constrained heights."""
         page = self.new_page()
@@ -20,7 +75,7 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                     document.getElementById('audit-disk-panel').style.display = 'flex';
                     const detail = document.getElementById('audit-disk-detail');
                     // Populate long details without making a network or device request.
-                    for (let i = 0; i < 12; i++) {
+                    for (let i = 0; i < 35; i++) {
                         const row = document.createElement('div');
                         const label = document.createElement('span');
                         const value = document.createElement('strong');
