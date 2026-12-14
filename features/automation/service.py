@@ -389,12 +389,12 @@ class AutomationService:
             )
             and (not suite_path or suite.get('tools_path') == suite_path)
         ]
+        # The Cluster directory includes heartbeat freshness and admission
+        # state, unlike a raw inventory record. Read it once for this preflight.
+        worker_directory = {item['id']: item for item in cluster.list_workers() if item.get('id')}
         if test_mode_skip:
             # 纯烧写/纯 AOA run：不要求测试套件，只校验 Worker 可执行性。
-            worker = next(
-                (item for item in cluster.list_workers() if item.get('id') == worker_id),
-                None,
-            )
+            worker = worker_directory.get(worker_id)
             if not worker:
                 raise ValueError(f'Worker {worker_id} is not online')
             if not cluster.has_command_agent(worker_id):
@@ -414,7 +414,7 @@ class AutomationService:
                 constrained = any(selector.get(key) for key in ('product', 'variant', 'build_id', 'android_version', 'board', 'serial_prefix'))
                 advanced = bool(plan.get('preparations') or plan.get('shard_count'))
                 if advanced:
-                    suite_worker = next((item for item in cluster.list_workers() if item.get('id') == suite.get('worker_id')), {})
+                    suite_worker = worker_directory.get(suite.get('worker_id'), {})
                     if not (suite_worker.get('capabilities') or {}).get('execution_options_v1'):
                         last_error = 'No matching Worker supports preparations or explicit sharding; update the Worker Agent'
                         continue
@@ -448,10 +448,7 @@ class AutomationService:
             if not selected:
                 raise ValueError(last_error or 'No Worker has the requested suite and idle devices')
         else:
-            worker = next(
-                (item for item in cluster.list_workers() if item.get('id') == worker_id),
-                None,
-            )
+            worker = worker_directory.get(worker_id)
             if not worker:
                 raise ValueError(f'Worker {worker_id} is not online')
             if (plan.get('preparations') or plan.get('shard_count')) and not (worker.get('capabilities') or {}).get('execution_options_v1'):
@@ -476,10 +473,7 @@ class AutomationService:
                 raise ValueError(f'Test suite {requested} is not available on Worker {worker_id}')
 
         if required_memory and auto_selected:
-            auto_worker = next(
-                (item for item in cluster.list_workers() if item.get('id') == worker_id),
-                {},
-            )
+            auto_worker = worker_directory.get(worker_id, {})
             available_memory = float(auto_worker.get('memory_available_gb') or 0)
             if available_memory and available_memory < required_memory:
                 raise ValueError(
@@ -488,7 +482,7 @@ class AutomationService:
                 )
 
         if wifi_ssid and worker_id != cluster.config.local_worker_id:
-            wifi_worker = next((item for item in cluster.list_workers() if item.get('id') == worker_id), {})
+            wifi_worker = worker_directory.get(worker_id, {})
             if (wifi_worker.get('capabilities') or {}).get('wifi_verification_v1') is not True:
                 raise ValueError('Selected Worker does not support verified Wi-Fi; update Worker Agent')
         suite_path = str((selected or {}).get('tools_path') or '')
