@@ -141,6 +141,16 @@ class ActionExecutor:
         except HTTPException as exc:
             return http_error_result(tool_name, exc)
 
+        # Test launches are durable ATS runs. Never let a generic Agent
+        # tool invocation bypass their idempotency, retry or device lease.
+        # Normal chat confirmations submit through plain_test_submission.
+        if tool_name == "test_start":
+            message = "请先生成普通测试计划并确认，通过 GMS ATS 工作流启动测试。"
+            return ToolResult(
+                success=False, tool_name=tool_name, error=message,
+                formatted_text=message, page="automation",
+            )
+
         handler = self._handlers.get(tool_name)
         if handler:
             return await guarded_tool_call(
