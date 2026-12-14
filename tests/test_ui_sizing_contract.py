@@ -686,9 +686,11 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertIn(name, rule)
         self.assertIn(":has(> table)", rule)
         self.assertIn("scrollbar-gutter: auto;", rule)
-        # Non-tabular scroll owners retain the original stable-gutter contract.
-        self.assertIn(".ui-workspace-scroll {", source)
-        self.assertIn("scrollbar-gutter: stable;", source)
+        # Ordinary scroll owners are automatic; stable alignment is explicit.
+        workspace = source.split(".ui-workspace-scroll {", 1)[1].split("}", 1)[0]
+        self.assertIn("scrollbar-gutter: auto;", workspace)
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        self.assertRegex(sizing, r"\.ui-scroll--stable\s*\{\s*scrollbar-gutter:\s*stable;")
         self.assertNotIn("scrollbar-gutter: auto;", (CSS / "device-inventory.css").read_text(encoding="utf-8"))
 
     def test_device_inventory_inherits_stack_spacing(self):

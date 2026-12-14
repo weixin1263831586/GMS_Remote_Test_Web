@@ -35,7 +35,7 @@
    compact cell inset from the shared table role that owns --ui-table-cell-padding-inline.
    Horizontal scrolling is a narrow-width fallback. */
 .tech-dialog--vpn-proxy .vpn-proxy-table-wrap {
-  overflow: auto; max-height: 288px; scrollbar-gutter: stable;
+  overflow: auto; max-height: 288px;
   min-width: 0; max-width: 100%;
 }
 .tech-dialog--vpn-proxy .vpn-proxy-table-wrap table {

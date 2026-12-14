@@ -124,7 +124,7 @@
                             <button type="button" data-click="refreshSelectedBuildLog" data-busy-size="plain">刷新日志</button>
                         </div>
                     </div>
-                    <pre id="build-log" class="log-view ui-log-content">选择构建任务查看日志。</pre>
+                    <pre id="build-log" class="log-view ui-log-content ui-scroll--stable">选择构建任务查看日志。</pre>
                 </div>
             </div>
         </section>
@@ -328,7 +328,7 @@
                             </div>
                             <button type="button" data-click="loadDevices" data-a0="true" data-busy-size="short">刷新</button>
                         </div>
-                        <div id="automation-device-list" class="checkbox-list device-checkbox-grid"></div>
+                        <div id="automation-device-list" class="checkbox-list device-checkbox-grid ui-scroll--stable"></div>
                     </fieldset>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label><span id="automation-aoa-caption">AOA 恢复（可选）</span>
@@ -500,7 +500,7 @@
                     </div>
                 </div>
                 <details class="live-progress" open><summary>模块与准备进度（日志观测，最终结果以归档报告为准）</summary><div id="automation-live-progress" aria-live="polite">尚无模块进度</div></details>
-                <div id="automation-events" class="events log-console muted">选择一条运行查看 Controller、Worker 与 Cluster Job 时间线。</div>
+                <div id="automation-events" class="events log-console muted ui-scroll--stable">选择一条运行查看 Controller、Worker 与 Cluster Job 时间线。</div>
             </div>
         </section>
     </section></div>

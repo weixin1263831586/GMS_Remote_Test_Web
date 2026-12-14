@@ -283,7 +283,7 @@
     /* The shell owns the backdrop and viewport; the embedded reader owns the only frame. */
     html.redmine-analysis-view, html.redmine-analysis-view body {
         background:transparent; width:100%; height:100%; min-height:0;
-        overflow:hidden; scrollbar-gutter:auto;
+        overflow:hidden;
     }
     #redmine-analysis-loading { flex:1; display:grid; place-items:center; color:var(--text-secondary); }
     html.redmine-analysis-view .modal.daily-brief-analysis-overlay {
@@ -291,7 +291,7 @@
     }
         .daily-brief-modal-title { display:flex; min-width:0; align-items:center; gap:6px; line-height:1.35; white-space:nowrap; }
     .daily-brief-modal-subject { min-width:0; flex:1 1 auto; color:var(--text-primary);   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .daily-brief-modal-body { display:flex; flex-direction:column; gap:var(--ui-spacing-sm); scrollbar-gutter:stable; }
+    .daily-brief-modal-body { display:flex; flex-direction:column; gap:var(--ui-spacing-sm); }
     .daily-brief-statistics-modal .daily-brief-modal-body { flex:0 1 auto; }
     .daily-brief-section { margin:0; border:1px solid var(--border); border-radius:var(--ui-radius-card); background:var(--card-bg); overflow:hidden; flex:0 0 auto; }
     .daily-brief-section summary { padding:10px 12px; cursor:pointer;  color:var(--primary-light); background:color-mix(in srgb, var(--lighter-bg) 46%, transparent); user-select:none; }

@@ -418,6 +418,12 @@ html.ui-workspace-viewport > body {
     display: none;
 }
 
+/* Ordinary content uses the browser's automatic gutter. Opt in only when
+   asynchronous content or paired header/footer geometry must keep its width. */
+.ui-scroll--stable {
+    scrollbar-gutter: stable;
+}
+
 /* Native tables retain semantic rows and sticky headings. The vertical
    lane paints the header color above the data track; no independent thumb,
    width, radius or hover appearance is defined here. Split tbody/file-list

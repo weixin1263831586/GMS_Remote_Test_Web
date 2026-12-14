@@ -1,5 +1,4 @@
 /* Compact key/value groups within the shared audit sidebar cards. */
-#page-security-audit #audit-disk-panel .ui-aside-stack { scrollbar-gutter: auto; }
 #page-security-audit #audit-disk-panel .audit-mail-facts--compact {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -249,7 +249,6 @@ input:disabled, select:disabled, button:disabled {
         + (var(--device-picker-visible-rows) - 1) * var(--ui-spacing-xs) + 2 * var(--ui-spacing-sm) + 2px);
     overflow-y: auto;
     overflow-x: hidden;
-    scrollbar-gutter: stable;
 }
 @media (max-width: 560px) {
     .device-checkbox-grid { --device-picker-visible-rows: 2; }
@@ -453,7 +452,6 @@ textarea { min-height: 76px; resize: vertical;  }
 
 
     line-height: 1.5;
-    scrollbar-gutter: stable;
 }
 .build-job {
     border: 1px solid var(--line);
@@ -537,9 +535,6 @@ textarea { min-height: 76px; resize: vertical;  }
     overflow: auto;
     padding: 10px 12px;
     background: var(--darker-bg);
-
-
-    scrollbar-gutter: stable;
 }
 .log-console { color: var(--text); }
 .event-line {

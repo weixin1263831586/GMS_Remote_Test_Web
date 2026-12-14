@@ -528,7 +528,7 @@ button.ui-compact-list-copy {
     min-height: 0;
     min-width: 0;
     overflow: auto;
-    scrollbar-gutter: stable;
+    scrollbar-gutter: auto;
 }
 /* Shared fixed-header data-table role. A table stays semantic; only tbody owns
    vertical scrolling, so its scrollbar begins below the 36px heading.
@@ -564,17 +564,9 @@ table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
     min-width: 0;
 }
 
-/* Navigation lists and bounded document content use the full width until
-   they actually overflow. Preserve stable gutters on dedicated log/terminal
-   and other inner scroll surfaces where a width change can disrupt reading. */
-.ui-workspace-scroll:is(.ui-sidebar-body, .ui-sidebar-list),
-.ui-workspace-viewport .ui-page-edge.ui-workspace-scroll {
-    scrollbar-gutter: auto;
-}
-
 /* Table headers must paint to the inner right edge while no vertical scroll is
    needed. Native scrollbars still consume space when the table actually overflows.
-   Keep stable gutters for dedicated inner scroll regions that require them. */
+   A stable gutter is an explicit opt-in for non-table content. */
 :is(.ui-workspace-scroll, .ui-workspace-panel--scroll,
     .users-table-wrap, .devices-table-wrap, .list-table-wrap,
     .agent-access-table-wrap, .audit-table-wrap):has(> table) {

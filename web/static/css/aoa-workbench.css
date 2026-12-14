@@ -265,7 +265,6 @@
     line-height: 20px;
     overflow: hidden;
     padding: 0 9px;
-    scrollbar-gutter: stable;
 }
 .aoa-command-list-header, .aoa-command-list { min-width: 440px; box-sizing: border-box; }
 .aoa-command-label { grid-column: 2; grid-row: 1; white-space: nowrap; }
@@ -281,7 +280,6 @@
     min-height: 0;
     overflow: auto;
     padding: 5px;
-    scrollbar-gutter: stable;
 }
 .aoa-command-list li { border-bottom: 1px solid var(--border-color); border-left: 2px solid transparent; padding: 2px 4px 2px 2px; }
 .aoa-command-list li:last-child { border-bottom: 0; }

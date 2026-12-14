@@ -478,7 +478,6 @@ body {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    scrollbar-gutter: stable;
 }
 
 .embedded-frame-shell {
@@ -671,13 +670,6 @@ body {
 
 .tools-grid-frame {
     padding: 0;
-}
-
-/* Match the native scrollbar lane in both rows; overlay scrollbars take no
-   space. The footer remains fixed while the category stack scrolls. */
-.tools-scroll,
-.tools-footer {
-    scrollbar-gutter: stable;
 }
 
 .tools-footer {

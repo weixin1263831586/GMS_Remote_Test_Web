@@ -115,7 +115,6 @@
 .tech-dialog--test-results #test-results-list {
   border-color: var(--tech-edge-soft);
   background: var(--tech-input);
-  scrollbar-gutter: stable;
 }
 /* Keep every Tradefed column in the viewport. Wrap long identifiers only
    when their allocated column cannot contain them, rather than clipping. */
@@ -263,7 +262,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
   overflow-x: auto; overflow-y: auto;
   border: 1px solid var(--tech-edge-soft); border-radius: 8px;
   background: var(--tech-input);
-  scrollbar-gutter: stable;
 }
 #firmware-share-modal .firmware-share-table-scroll:focus-visible {
   outline: 2px solid var(--tech-bright); outline-offset: -2px;
@@ -424,7 +422,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 .tech-dialog--ui-control .ui-control-filter-row { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--ui-spacing-sm); margin-bottom: var(--ui-spacing-sm); }
 .tech-dialog--ui-control .ui-control-filter-row > input { flex: 1 1 auto; min-width: 0; }
 .tech-dialog--ui-control .ui-control-filter-check { white-space: nowrap; flex: none; }
-.tech-dialog--ui-control #ui-control-elements { flex: 1 1 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
+.tech-dialog--ui-control #ui-control-elements { flex: 1 1 0; min-height: 0; overflow: auto; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 .tech-dialog--ui-control .ui-control-empty { padding: 14px; text-align: center; color: var(--text-secondary); }
 @media (max-width: 800px) {
   .tech-dialog--ui-control .ui-control-workspace { flex: 0 0 auto; grid-template-columns: minmax(0,1fr); }
@@ -551,7 +549,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
 }
 #system-redmine-settings-frame {
   display: block;
