@@ -315,3 +315,115 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
     if (next) next.disabled = busy || !canNext;
     if (label && text !== undefined) label.textContent = text;
 }
+
+
+/*
+ * Single shared fixed-header table lifecycle. Business tables retain their
+ * native markup, colgroup, column widths, rows, sort actions and pagination.
+ * Only this adapter owns header/body scrolling and scrollbar alignment.
+ *
+ * Converting an ordinary table to CSS grid requires a column template. Read
+ * existing <col> widths when present; otherwise measure the native header
+ * before enabling the shared ui-table--scroll-rows role. Never guess business
+ * column widths or maintain per-page sticky-header handlers.
+ */
+(function installFixedHeaderTables() {
+    'use strict';
+    const selector = [
+        'table.ui-table--scroll-rows',
+        ':is(.ui-workspace-panel--scroll, .list-table-wrap, .audit-table-wrap, .agent-access-table-wrap) > table:is(.list-table, .users-table, .agent-access-table)'
+    ].join(', ');
+    const managed = new WeakMap();
+
+    function columnTemplate(table) {
+        const header = table.tHead?.rows?.[0];
+        if (!header || !header.cells.length) return '';
+        const columns = [...(table.querySelector(':scope > colgroup')?.children || [])];
+        if (columns.length === header.cells.length) {
+            return columns.map(col => col.style.width || col.getAttribute('width') || 'minmax(0, 1fr)').join(' ');
+        }
+        const widths = [...header.cells].map(cell => cell.getBoundingClientRect().width);
+        if (widths.some(width => width <= 0)) return '';
+        return widths.map(width => 'minmax(0, ' + Math.max(1, width).toFixed(3) + 'fr)').join(' ');
+    }
+
+    function refresh(table, recalculate = false) {
+        const record = managed.get(table);
+        if (!record || !table.isConnected) return;
+        if (record.measured && recalculate && record.host.clientWidth) {
+            // Measure in native table layout so the original colgroup and CSS
+            // remain authoritative under responsive resizes.
+            const top = record.body.scrollTop;
+            table.classList.remove('ui-table--scroll-rows');
+            record.host.classList.remove('ui-table-scroll-host');
+            table.style.removeProperty('--ui-scroll-table-columns');
+            const columns = columnTemplate(table);
+            if (columns) table.style.setProperty('--ui-scroll-table-columns', columns);
+            table.classList.add('ui-table--scroll-rows');
+            record.host.classList.add('ui-table-scroll-host');
+            record.body.scrollTop = top;
+        }
+        const gutter = Math.max(0, record.body.offsetWidth - record.body.clientWidth);
+        const next = gutter ? gutter + 'px' : '';
+        if (record.head.style.paddingInlineEnd !== next) record.head.style.paddingInlineEnd = next;
+    }
+
+    function attach(table) {
+        if (managed.has(table) || !table.parentElement) return;
+        const head = table.tHead, body = table.tBodies[0];
+        // Do not rewrite multilevel headings or tables outside a scroll workspace.
+        if (!head || head.rows.length !== 1 || !body || table.tBodies.length !== 1) return;
+        const header = head.rows[0];
+        if (!header.cells.length || [...header.cells].some(cell => cell.colSpan !== 1)) return;
+        const host = table.parentElement;
+        const alreadyShared = table.classList.contains('ui-table--scroll-rows');
+        if (!alreadyShared) {
+            const columns = columnTemplate(table);
+            if (!columns) return; // hidden initial tab: retry after it is shown
+            table.style.setProperty('--ui-scroll-table-columns', columns);
+            table.classList.add('ui-table--scroll-rows');
+        }
+        host.classList.add('ui-table-scroll-host');
+        const record = {host, head, body, measured: !alreadyShared, queued: false};
+        managed.set(table, record);
+        const queue = (recalculate = false) => {
+            if (record.queued) {
+                record.recalculate ||= recalculate;
+                return;
+            }
+            record.queued = true;
+            record.recalculate = recalculate;
+            requestAnimationFrame(() => {
+                record.queued = false;
+                const resize = record.recalculate;
+                record.recalculate = false;
+                refresh(table, resize);
+            });
+        };
+        record.resize = new ResizeObserver(() => queue(record.measured));
+        record.resize.observe(host);
+        record.mutations = new MutationObserver(() => queue(false));
+        record.mutations.observe(body, {childList: true});
+        queue(false);
+    }
+
+    function findTables(root) {
+        if (root.nodeType !== Node.ELEMENT_NODE) return;
+        if (root.matches?.(selector)) attach(root);
+        root.querySelectorAll?.(selector).forEach(attach);
+    }
+
+    function init() {
+        findTables(document.body);
+        const observer = new MutationObserver(mutations => {
+            for (const mutation of mutations) {
+                for (const node of mutation.addedNodes) findTables(node);
+            }
+        });
+        observer.observe(document.body, {subtree: true, childList: true});
+        window.addEventListener('pagehide', () => observer.disconnect(), {once: true});
+    }
+    window.GmsFixedHeaderTables = {mount: findTables};
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, {once: true});
+    else init();
+})();
