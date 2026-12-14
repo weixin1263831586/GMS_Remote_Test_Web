@@ -6,6 +6,7 @@ import asyncio
 import logging
 import uuid
 from threading import Thread
+from typing import Any
 
 from fastapi import APIRouter, Request
 
@@ -142,11 +143,16 @@ async def _wait_for_command(
                 message = current.get("error") or "worker device action failed"
                 # 结构化失败标记进入 ApiError.details。工作台 aoaApi 从
                 # error.details 读取，再挂到错误对象上引导一键部署。
-                details = {
+                details: dict[str, Any] = {
                     key: True
                     for key in ("calibration_app_missing", "reconcile_required")
                     if (current.get("result") or {}).get(key)
                 }
+                if action in {"bootloader_lock", "bootloader_unlock"}:
+                    results = (current.get("result") or {}).get("results")
+                    if isinstance(results, list):
+                        details["results"] = results
+                    details["command_id"] = command["id"]
                 raise ApiError.upstream_failure(message, details=details or None)
             result = current.get("result") or {}
             if action == "screenshot" and result.get("image"):

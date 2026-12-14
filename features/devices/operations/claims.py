@@ -13,6 +13,7 @@ from features.auth import (
 )
 from foundation import cluster_port
 from foundation.cluster_port import get_cluster_service, get_local_worker_id
+from foundation.error_model import ApiError
 from foundation.responses import error_response
 from foundation.security import sanitize_device_ids
 
@@ -193,6 +194,22 @@ def acquire_device_operation_claim(
                 status_code=409,
             )
         records.extend(new_records)
+    if borrowed and operation in {"bootloader-lock", "bootloader-unlock"}:
+        try:
+            cluster = get_cluster_service()
+        except RuntimeError:
+            release_device_operation_claim(source_id, records)
+            return "", [], ApiError.dependency_unavailable(
+                "设备预约服务暂不可用，无法授权 Bootloader 操作",
+            ).to_response()
+        try:
+            cluster_port.protect_borrowed_claims(cluster, local_worker_id, borrowed)
+        except ApiError as exc:
+            release_device_operation_claim(source_id, records)
+            return "", [], exc.to_response()
+        except Exception:
+            release_device_operation_claim(source_id, records)
+            raise
     request.state.device_lease_tokens = [
         {
             "lease_id": row["id"],

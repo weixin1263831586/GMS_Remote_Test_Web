@@ -494,7 +494,10 @@ function isSelectableBootloaderDevice(device) {
     if (device.transport === 'adb_proxy') return false;
     const status = workspaceDeviceStatus(device);
     if (status === 'fastboot') {
-        return !device.locked && !device.cluster_worker_id;
+        // 空闲的 Worker Fastboot 同样可执行 bootloader 锁定/解锁：
+        // Worker API/执行器支持 fastboot 通道，执行集由 lockSelectedDevices
+        // 按 isSelectableBootloaderDevice 过滤，与勾选资格共用同一谓词。
+        return !device.locked;
     }
     return !device.locked && ['online', 'available'].includes(status);
 }
@@ -502,7 +505,13 @@ function isSelectableBootloaderDevice(device) {
 function isSelectableWorkspaceDevice(device) {
     if (typeof device === 'string') return true;
     const status = workspaceDeviceStatus(device);
-    if (status === 'fastboot' || status === 'loader') {
+    if (status === 'fastboot') {
+        // 勾选层：空闲的 Worker Fastboot 可勾选并进入专用 Bootloader 执行集
+        // （lockSelectedDevices 按 isSelectableBootloaderDevice 过滤）。
+        // CTS、重启和烧写仍用各自执行谓词，不继承这里的放宽。
+        return !device.locked && device.transport !== 'adb_proxy';
+    }
+    if (status === 'loader') {
         // 当前 GSI 直刷 Fastbootd 仅由本机 /api/burn/gsi 支持；
         // 远端 Worker 仍需从 available 状态发起。
         // Loader/MaskROM 设备由固件烧写链路直接处理（跳过 reboot loader）。
@@ -556,7 +565,13 @@ function selectedRebootDeviceIds() {
 }
 
 function selectedWorkspaceDeviceIds() {
-    return selectedDeviceIdsMatching(isSelectableWorkspaceDevice);
+    // 旧执行契约：GSI/烧写等执行集只接受本机可操作的 Fastboot——勾选层
+    // 放宽（isSelectableWorkspaceDevice 允许空闲 Worker Fastboot 勾选，
+    // 供专用 Bootloader 谓词使用）后，这里必须重新排除远端 Fastboot。
+    return selectedDeviceIdsMatching(device =>
+        !(workspaceDeviceStatus(device) === 'fastboot' && device.cluster_worker_id)
+        && isSelectableWorkspaceDevice(device)
+    );
 }
 
 function selectedBurnableDeviceIds() {

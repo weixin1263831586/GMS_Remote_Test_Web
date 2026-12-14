@@ -347,6 +347,13 @@ def claim_fencing_tokens(
     return service.devices.fencing_tokens(records, attempt_id, device_ids=device_ids)
 
 
+def protect_borrowed_claims(
+    service: ClusterServiceContract, worker_id: str, records: list[dict[str, Any]],
+) -> None:
+    """Keep a borrowed reservation and its aliases fenced until exit confirmation."""
+    service.devices.protect_borrowed_claims(worker_id, records)
+
+
 def force_release_local_aoa_operation(
     service: ClusterServiceContract, device_key: str, local_worker_id: str,
 ) -> tuple[bool, str]:

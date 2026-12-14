@@ -16,7 +16,6 @@ OEM_COMMAND="$2"
 if [[ "$OEM_COMMAND" != "-" ]]; then
     fastboot -s "$SERIAL" oem "$OEM_COMMAND"
 fi
-if fastboot -s "$SERIAL" reboot fastboot; then
-    wait_for_fastbootd "$SERIAL"
-    fastboot -s "$SERIAL" reboot
-fi
+fastboot -s "$SERIAL" reboot fastboot
+wait_for_fastbootd "$SERIAL"
+fastboot -s "$SERIAL" reboot

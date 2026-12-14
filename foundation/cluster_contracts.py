@@ -84,6 +84,9 @@ class DeviceResourcesContract(Protocol):
         self, records: list[dict[str, Any]], attempt_id: str, *,
         device_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]: ...
+    def protect_borrowed_claims(
+        self, worker_id: str, records: list[dict[str, Any]],
+    ) -> None: ...
     def release_local_aoa(
         self, device_key: str, local_worker_id: str,
     ) -> tuple[bool, str]: ...

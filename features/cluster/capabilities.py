@@ -204,3 +204,8 @@ class DeviceResources:
         return self._repository.force_release_local_aoa_operation(
             device_key, local_worker_id,
         )
+
+    def protect_borrowed_claims(
+        self, worker_id: str, records: list[dict[str, Any]],
+    ) -> None:
+        self._repository.protect_borrowed_claims(worker_id, records)

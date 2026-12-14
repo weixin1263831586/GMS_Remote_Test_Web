@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from foundation.error_model import ApiError
 from foundation.task_lifecycle import validate_transition
 from foundation.timestamps import utc_iso
 
@@ -188,6 +189,23 @@ class ClusterClaimRepositoryMixin:
         of the private helper.
         """
         return self._claim_devices(worker_id, [device_id])
+
+    def protect_borrowed_claims(self, worker_id: str, records: list[dict[str, Any]]) -> None:
+        """Arm exit confirmation for the borrowed leases and their physical aliases."""
+        claims = {}
+        for record in records:
+            device_key = record["device_key"]
+            claims[device_key] = record
+            for target in self.alias_claim_targets(worker_id, device_key):
+                key = target["device_key"]
+                if key == device_key:
+                    continue
+                alias = self.claims.active_claim(key)
+                if not alias or (alias["source_id"], alias["owner_id"]) != (record["source_id"], record["owner_id"]):
+                    raise ApiError.conflict("设备预约已失去同一物理设备的别名租约")
+                claims[key] = alias
+        if claims and not self.claims.require_exit_confirmation(list(claims.values())):
+            raise ApiError.conflict("设备预约租约已变化，无法授权修改操作")
 
     def acquire_device_operation_claim(
         self,

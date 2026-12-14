@@ -568,6 +568,100 @@ async function submitWifiConfig() {
     }
 }
 
+// Bootloader 批量操作的逐设备结果分类（对应 features/devices/bootloader_api.py
+// 的响应层契约）：
+// - applied_pending_boot：命令已生效、设备未回到 Android——不是操作失败；
+//   重复下发会重复执行解锁/上锁这类高风险操作；
+// - 未确认退出：retain_lock、remote_exit_confirmed=false 或逐设备
+//   reconcile_required——错误语义优先于"已生效"展示；
+// - 其余失败：逐台保留错误详情。
+function summarizeBootloaderResults(items) {
+    const results = Array.isArray(items) ? items.filter(Boolean) : [];
+    const succeeded = results.filter(item => item.success);
+    const failed = results.filter(item => !item.success);
+    const isUnconfirmed = item => item.retain_lock === true
+        || item.remote_exit_confirmed === false
+        || item.reconcile_required === true;
+    const unconfirmed = failed.filter(isUnconfirmed);
+    const applied = failed.filter(item => item.applied_pending_boot && !isUnconfirmed(item));
+    const plain = failed.filter(item => !isUnconfirmed(item) && !item.applied_pending_boot);
+    return {results, succeeded, failed, unconfirmed, applied, plain};
+}
+
+const bootloaderResultDetail = items => items.map(
+    item => `${item.device}: ${item.error || item.output || '未知错误'}`
+).join('; ');
+
+// 统一结算入口：成功/2xx 信封、502 的 details.results 与终态 failed/cancelled
+// 的 command.result 共用同一分类与渲染，避免两份重复判断和 toast。
+// 返回失败消息（调用方继续抛出，保留错误语义与提权流程）或 null。
+// acceptedCommandId（已受理待核对）不经过这里，由调用方单独处理。
+function settleBootloaderOutcome(payload, actionText, workerId, devices, envelopeError = '') {
+    const envelope = payload && typeof payload === 'object' ? payload : {};
+    const outcome = summarizeBootloaderResults(
+        envelope.data?.results || envelope.results || envelope.result?.results || []
+    );
+    if (envelope.reconcile_required === true && !outcome.unconfirmed.length) {
+        // 批次级对账标记：全部失败记录按未确认退出对待。
+        outcome.unconfirmed = outcome.failed.slice();
+        outcome.applied = [];
+        outcome.plain = [];
+    }
+    const envelopeMessage = envelopeError
+        || (envelope.success === false ? (envelope.error || '') : '');
+    if (!outcome.results.length) {
+        // 没有任何逐设备记录=操作未确认执行（accepted 不是成功，空结果
+        // 不能当成全部成功）。
+        const message = envelopeMessage || `设备${actionText}没有返回逐设备结果`;
+        showToast(message, 'error');
+        return message;
+    }
+    if (envelopeMessage && !outcome.failed.length) {
+        // 信封报失败但逐设备全成功属矛盾状态，按失败处理（旧保护）。
+        return envelopeMessage;
+    }
+    const failures = [];
+    if (outcome.unconfirmed.length) {
+        // 未确认退出：不显示"已生效"结论，保留设备占用锁待核对。
+        const detail = bootloaderResultDetail(outcome.unconfirmed);
+        showToast(`[${actionText}] 远端命令退出未确认，请核对设备占用锁：${detail}`, 'error');
+        failures.push(`远端命令退出未确认：${detail}`);
+    }
+    if (outcome.plain.length) {
+        const detail = bootloaderResultDetail(outcome.plain);
+        showToast(`[${actionText}] ${outcome.plain.length} 台设备命令未生效：${detail}`, 'error');
+        failures.push(`命令未生效：${detail}`);
+    }
+    for (const item of outcome.applied) {
+        const reason = String(item.error || item.output || '').split('\n')
+            .map(line => line.trim()).filter(Boolean).pop() || '等待设备启动';
+        addLogEntry(`[${item.device}] ${actionText}命令已生效，设备未回到 Android：${reason}`, 'warning');
+    }
+    if (outcome.succeeded.length || outcome.applied.length) {
+        // 分类别汇总，不提供整批重试建议：未生效与未确认只逐台列出。
+        const parts = [];
+        if (outcome.succeeded.length) parts.push(`成功 ${outcome.succeeded.length} 台`);
+        if (outcome.applied.length) parts.push(`已生效待开机 ${outcome.applied.length} 台`);
+        if (outcome.applied.length && !outcome.plain.length && !outcome.unconfirmed.length) {
+            parts.push('请勿重复执行');
+        }
+        const summary = `设备${actionText}命令已下发：${parts.join('，')}`;
+        showToast(summary, outcome.applied.length ? 'warning' : 'success');
+        addWorkerLog(workerId, summary, outcome.applied.length ? 'warning' : 'info');
+        // 已生效/成功的设备会经历 fastboot→正常启动的状态转换：轮询刷新
+        // 直到设备重新上线，避免界面停留在旧状态。
+        loadDevices(true).catch(() => {});
+        startBurnDeviceProtocolRefresh(devices);
+    }
+    if (failures.length) {
+        return envelopeMessage || failures.join('；');
+    }
+    if (!outcome.failed.length) {
+        addWorkerLog(workerId, `设备${actionText}完成`, 'info');
+    }
+    return null;
+}
+
 async function lockSelectedDevices(action) {
     if (!validateBootloaderDeviceSelection()) return;
 
@@ -586,37 +680,60 @@ async function lockSelectedDevices(action) {
         const granted = await requestElevatedAccess(`${actionText}设备 Bootloader`);
         if (!granted) return;
         const workerId = selectedClusterWorker();
-        // 执行集：Bootloader 操作只接受本机 fastboot/ADB 可用设备（审核 P2）。
-        const devices = selectedWorkspaceDeviceIds();
+        // 执行集：专用 Bootloader 谓词——空闲的本机或 Worker Fastboot 及
+        // ADB 可用设备；ADB Proxy 与占用设备被谓词排除（审核 P2）。
+        const devices = selectedDeviceIdsMatching(isSelectableBootloaderDevice);
         if (!devices.length) {
             showToast('所选设备当前不可执行 Bootloader 操作，请重新选择', 'warning');
             return;
         }
         addWorkerLog(workerId, `正在${actionText}设备...`, 'info');
+        // Cluster 通道是异步命令：等待窗口到期 POST 只回 accepted + command_id
+        // （accepted 表示"已受理"，不是成功），executeClusterCommandAndWait
+        // 继续轮询命令终态并返回 command.result。silentToast 关闭 apiCall 的
+        // 原始报错，由下方分支按结果语义补回。
         let result;
-        if (workerId) {
-            result = await apiCall('/api/cluster/devices/actions', 'POST', {
-                worker_id: workerId, devices,
-                action: action === 'lock' ? 'bootloader_lock' : 'bootloader_unlock'
-            });
-        } else {
-            result = await apiCall(`/api/devices/bootloader-${action}`, 'POST', {
-                devices
-            });
+        try {
+            result = workerId
+                ? await executeClusterCommandAndWait({
+                    worker_id: workerId,
+                    devices,
+                    action: action === 'lock' ? 'bootloader_lock' : 'bootloader_unlock',
+                }, null, {silentToast: true})
+                : await apiCall(`/api/devices/bootloader-${action}`, 'POST', {devices}, {silentToast: true});
+        } catch (error) {
+            // 只信任等待函数标注的 acceptedCommandId（仅在等待窗口超时、
+            // 断网或取消时出现）：终态 502 信封里的 details.command_id 属于
+            // 已结算的失败命令，不得当成"已受理待核对"（尤其
+            // reconcile_required）。
+            if (error?.acceptedCommandId) {
+                showToast(`命令已受理（${error.acceptedCommandId}），结果待核对，请勿重复下发`, 'warning');
+                addWorkerLog(workerId, `Bootloader 命令已受理待核对：${error.acceptedCommandId}`, 'warning');
+                // 刷新意图已表达；断网时传输层会在 requestRaw 正确拒绝
+                // （GmsService 断路器），结果未知阶段不进入协议刷新。
+                loadDevices(true).catch(() => {});
+                return;
+            }
+            // 立即失败的 ApiError 逐设备详情在 error.details；等待函数抛出的
+            // 终态 failed/cancelled 详情挂在 error.command。两者都不含
+            // acceptedCommandId。
+            const source = error?.command?.result ?? error?.details ?? {};
+            const failureMessage = settleBootloaderOutcome(
+                source, actionText, workerId, devices, error?.message || ''
+            );
+            if (failureMessage !== null) {
+                // 失败语义：原始报错补回（silentToast 已关闭 apiCall 的报错），
+                // 继续抛出保留提权与错误日志。
+                if (error.message) showToast(error.message, 'error');
+                throw error;
+            }
+            // 已生效待开机/混合批次已由统一结算展示并刷新，不再按失败上报。
+            return;
         }
-        const operationResults = result?.data?.results || result?.results || [];
-        const failedResults = operationResults.filter(item => !item.success);
-        if (result?.success === false || failedResults.length > 0) {
-            const detail = failedResults.map(
-                item => `${item.device}: ${item.error || item.output || '未知错误'}`
-            ).join('; ');
-            throw new Error(result?.error || detail || `设备${actionText}失败`);
+        const successMessage = settleBootloaderOutcome(result, actionText, workerId, devices);
+        if (successMessage !== null) {
+            throw new Error(successMessage);
         }
-        addWorkerLog(workerId, `设备${actionText}完成`, 'info');
-        // 解锁/锁定后设备会重启并经历 fastboot→正常启动的状态转换，
-        // 轮询刷新直到设备重新上线，避免界面停留在旧状态。
-        loadDevices(true).catch(() => {});
-        startBurnDeviceProtocolRefresh(devices);
     } catch (error) {
         addLogEntry(`设备${actionText}失败: ${error.message}`, 'error');
     } finally {

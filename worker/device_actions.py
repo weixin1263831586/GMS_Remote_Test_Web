@@ -27,7 +27,13 @@ from foundation.device_action_spec import (
     wifi_connect_shell_command,
     wifi_connection_verified,
 )
-from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
+from foundation.fastboot_workflow import (
+    FastbootPreparationError,
+    FastbootPreparer,
+    fastboot_failure_detail,
+    subprocess_runner,
+    vendor_partition,
+)
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
 from foundation.processes import run_checked_command, run_local_command, run_local_stream, start_detached_process
@@ -621,6 +627,126 @@ def _unconfirmed_exit(*commands: CommandResult) -> dict[str, bool]:
     return {}
 
 
+# Bootloader 锁定/解锁：进入 bootloader Fastboot 复用 FastbootPreparer
+# 默认预算（120s）；OEM/flashing/reboot 各 30s；OEM 生效后等 Android
+# 恢复 ADB 的窗口——fastboot 消失不能证明 Android 已启动。
+BOOTLOADER_ANDROID_WAIT_SECONDS = 90
+BOOTLOADER_ANDROID_POLL_SECONDS = 3
+
+
+class _BootloaderFlowStoppedError(RuntimeError):
+    """本地流程终止信号：一条命令退出未确认，禁止一切后续命令。
+
+    在 FastbootPreparer 看到不可信结果之前抛出，不参与成功或兜底判定。
+    """
+
+    def __init__(self, result: CommandResult, stage: str):
+        super().__init__(f"{stage} 退出未确认，停止后续命令")
+        self.result = result
+        self.stage = stage
+
+
+def _rockchip_bootloader_identity(identity: str) -> bool:
+    """可观测信号（serial/board/product）判定 Rockchip：RKxxxx / rockchip。"""
+    return bool(re.search(r"rk\d{4}|rockchip", identity or "", re.IGNORECASE))
+
+
+def _bootloader_side_effect_argv(argv: list[str]) -> bool:
+    """副作用命令：fastboot oem/flashing/reboot 与 adb reboot bootloader。"""
+    return (
+        (len(argv) >= 4 and argv[3] in {"oem", "flashing", "reboot"})
+        or (argv[0] == "adb" and argv[3:] == ["reboot", "bootloader"])
+    )
+
+
+def _bootloader_lock_unlock_via_fastboot(
+    serial: str,
+    verb: str,
+    validate_fencing: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """锁定/解锁 bootloader：进入 bootloader Fastboot 后按平台下发命令。
+
+    复用 ``FastbootPreparer`` 的模式切换、OEM 命令选择与 uboot 拒绝处理
+    （仅明确 unrecognized 才按 profile 换备选命令）。identity（serial +
+    ro.board.platform + getvar product）观测到 RKxxxx/rockchip → ``oem``
+    命令后单次 reboot 回系统；其他平台保留标准 ``fastboot flashing``。
+
+    安全约束（副作用不可逆）：副作用命令执行前立即 revalidate fencing；
+    任何一条命令退出未确认（超时/通道关闭，即使 code=0、即使输出含
+    unrecognized）就地截断——不重发、不兜底、不重启，结果带
+    ``remote_exit_confirmed: False`` 与 ``retain_lock`` 上报（OEM 已生效
+    时附 ``applied_pending_boot``）；OEM 生效但未确认重启回 Android 同样
+    按 ``applied_pending_boot`` 报告，绝不重发 reboot。
+    """
+    output: list[str] = []
+
+    def runner(argv: list[str], timeout: int) -> CommandResult:
+        # 探测与副作用共用同一 wrapper：副作用执行前 revalidate；
+        # 退出未确认就在 FastbootPreparer 看到之前截断。
+        if _bootloader_side_effect_argv(argv) and callable(validate_fencing):
+            validate_fencing()
+        result = subprocess_runner(argv, timeout)
+        if remote_work_unconfirmed(result):
+            raise _BootloaderFlowStoppedError(result, " ".join(argv[3:]) or argv[0])
+        return result
+
+    def failure_item(**fields: Any) -> dict[str, Any]:
+        return {"device": serial, "success": False,
+                "output": "\n".join(part for part in output if part), **fields}
+
+    def stopped_item(exc: _BootloaderFlowStoppedError, *, applied: bool = False) -> dict[str, Any]:
+        output.append(str(exc))
+        return failure_item(**_unconfirmed_exit(exc.result), retain_lock=True,
+                            **({"applied_pending_boot": True} if applied else {}))
+
+    def wait_android_started() -> dict[str, Any]:
+        """fastboot 消失不能证明 Android 已启动：get-state + shell 可用确认。"""
+        deadline = time.monotonic() + BOOTLOADER_ANDROID_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            state = run_local_command(["adb", "-s", serial, "get-state"], timeout=5)
+            if state.ok and state.stdout.strip() == "device" and _adb_transport_alive(serial):
+                output.append("OEM 命令已生效，设备已重启并恢复 ADB")
+                return {"device": serial, "success": True,
+                        "output": "\n".join(part for part in output if part)}
+            time.sleep(BOOTLOADER_ANDROID_POLL_SECONDS)
+        output.append("OEM 命令已生效，但未观察到设备重启恢复 ADB（Android 未起来）")
+        return failure_item(applied_pending_boot=True)
+
+    preparer = FastbootPreparer(runner)
+    try:
+        prepared = preparer.prepare_bootloader(serial)
+        if not _rockchip_bootloader_identity(prepared.identity):
+            # 非识别平台保留标准 flashing；设备自行完成后续流程，不附加重启。
+            completed = runner(["fastboot", "-s", serial, "flashing", verb], 30)
+            output.append(completed.output)
+            if fastboot_failure_detail(completed) is not None:
+                return failure_item()
+            return {"device": serial, "success": True,
+                    "output": "\n".join(part for part in output if part)}
+        output.append(preparer.apply_oem_action(prepared, verb))
+    except _BootloaderFlowStoppedError as exc:
+        return stopped_item(exc)
+    except FastbootPreparationError as exc:
+        # uboot 明确拒绝（unrecognized 兜底已尝试）、进入失败或传输类失败：
+        # 按干净失败上报，设备由人工处置。
+        output.append(str(exc))
+        return failure_item()
+    # OEM 已生效：单次 reboot 回系统（uboot 解锁擦除后常自行重启，先探测；
+    # listing 退出未确认即截断停止，不视作自行重启）。
+    try:
+        listing = runner(["fastboot", "devices"], 10)
+        if listing.ok and not _fastboot_lists_serial(listing, serial):
+            return wait_android_started()
+        reboot = runner(["fastboot", "-s", serial, "reboot"], 30)
+    except _BootloaderFlowStoppedError as exc:
+        return stopped_item(exc, applied=True)
+    output.append(reboot.output)
+    if fastboot_failure_detail(reboot) is not None:
+        output.append("重启请求被设备拒绝；OEM 命令已生效，设备仍在 fastboot")
+        return failure_item(applied_pending_boot=True)
+    return wait_android_started()
+
+
 def execute_device_action(
     action: str,
     device_ids: list[str],
@@ -943,6 +1069,18 @@ def execute_device_action(
         return {"results": results, "summary": {"total": len(results),
                 "success": sum(bool(item["success"]) for item in results),
                 "failed": sum(not item["success"] for item in results)}}
+    if action in {"bootloader_lock", "bootloader_unlock"}:
+        # 手动锁定/解锁走完整 FastbootPreparer 流程（进入等待、平台 OEM
+        # 路由、退出未确认即停），不再盲目直发 flashing 命令。
+        verb = "lock" if action == "bootloader_lock" else "unlock"
+        results = [
+            _bootloader_lock_unlock_via_fastboot(
+                serial, verb, options.get("_validate_fencing"))
+            for serial in serials
+        ]
+        return {"results": results, "summary": {"total": len(results),
+                "success": sum(bool(item["success"]) for item in results),
+                "failed": sum(not item["success"] for item in results)}}
     results = []
     for serial in serials:
         commands: list[list[str]]
@@ -963,16 +1101,6 @@ def execute_device_action(
             commands = [["adb", "-s", serial, "shell", "getprop"]]
         elif action == "bootloader_status":
             commands = [["adb", "-s", serial, "shell", "getprop", "ro.boot.verifiedbootstate"]]
-        elif action in {"bootloader_lock", "bootloader_unlock"}:
-            # ADB 到 Fastboot 的整个过程始终锁定指定序列号。
-            if attached[serial].get("state") != "fastboot":
-                reboot = run_local_command(["adb", "-s", serial, "reboot", "bootloader"], timeout=30)
-                if not reboot.ok:
-                    results.append({"device": serial, "success": False, "output": reboot.output,
-                                    **_unconfirmed_exit(reboot)})
-                    continue
-            verb = "lock" if action == "bootloader_lock" else "unlock"
-            commands = [["fastboot", "-s", serial, "flashing", verb]]
         else:
             raise ValueError(f"unsupported device action: {action}")
         output = []

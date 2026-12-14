@@ -24,24 +24,6 @@ from ..operation_guards import (
 logger = logging.getLogger(__name__)
 
 
-def _protect_borrowed_claims(repository, worker_id: str, records: list[dict]) -> None:
-    """Arm expiry isolation for the exact reservation leases and their physical aliases."""
-    claims = {}
-    for record in records:
-        device_key = record["device_key"]
-        claims[device_key] = record
-        for target in repository.alias_claim_targets(worker_id, device_key):
-            key = target["device_key"]
-            if key == device_key:
-                continue
-            alias = repository.claims.active_claim(key)
-            if not alias or (alias["source_id"], alias["owner_id"]) != (record["source_id"], record["owner_id"]):
-                raise ApiError.conflict("设备预约已失去同一物理设备的别名租约")
-            claims[key] = alias
-    if claims and not repository.claims.require_exit_confirmation(list(claims.values())):
-        raise ApiError.conflict("设备预约租约已变化，无法授权修改操作")
-
-
 def device_action_claim_payload(
     repository, worker_id: str, device_ids: list[str], operation_id: str,
     owner_id: str, *, username: str = "",
@@ -85,7 +67,8 @@ def device_action_claim_payload(
         "release_lease_tokens": [token for token in tokens if token["device_id"] in missing],
     }
     try:
-        _protect_borrowed_claims(repository, worker_id, borrowed)
+        if borrowed:
+            repository.protect_borrowed_claims(worker_id, borrowed)
     except Exception:
         if missing:
             release_current_operation_claim(repository, payload, status="failed")
@@ -114,7 +97,7 @@ def operation_claim_payload(
         if not claim or claim.get("source_id") != expected_source:
             raise ApiError.conflict("device reservation claim is missing or expired")
         records = [claim]
-        _protect_borrowed_claims(repository, worker_id, records)
+        repository.protect_borrowed_claims(worker_id, records)
         claim_source = expected_source
         release_on_terminal = False
     else:
