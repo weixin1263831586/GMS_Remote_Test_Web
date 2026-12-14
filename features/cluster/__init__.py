@@ -27,7 +27,6 @@ from .jobs.requests import request_fingerprint
 from .local_bridge import start_local_bridge, stop_local_bridge
 from .models import ClusterDeviceAction
 from .report_index import index_cluster_report
-from .repository import ClusterRepository
 from .service import ClusterService
 from .worker_auth import authenticate_worker, worker_tokens
 
@@ -143,7 +142,6 @@ def register_cluster_port() -> None:
 __all__ = [
     "ClusterConfig",
     "ClusterDeviceAction",
-    "ClusterRepository",
     "ClusterService",
     "authenticate_worker",
     "build_argv_from_spec",

@@ -216,6 +216,28 @@ class DependencyRuleTests(unittest.TestCase):
         self.assertIsInstance(claims_property.returns, ast.Name)
         self.assertEqual(claims_property.returns.id, 'DeviceClaimRegistry')
 
+    def test_cluster_repository_is_not_exported_as_public_feature_api(self):
+        """Business consumers must not obtain Cluster storage from the package."""
+        path = ROOT / 'features' / 'cluster' / '__init__.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        imports_from_storage = [
+            node for node in tree.body
+            if isinstance(node, ast.ImportFrom)
+            and node.level == 1 and node.module == 'repository'
+        ]
+        self.assertEqual(imports_from_storage, [])
+        exports = [
+            item.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Name) and target.id == '__all__'
+            and isinstance(node.value, (ast.List, ast.Tuple))
+            for item in node.value.elts
+            if isinstance(item, ast.Constant) and isinstance(item.value, str)
+        ]
+        self.assertNotIn('ClusterRepository', exports)
+
     def test_cluster_repository_never_imports_device_executor(self):
         """Repository recovery and claim rollback must not depend on execution."""
         offenders = []
