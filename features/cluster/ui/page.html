@@ -105,7 +105,7 @@ button:disabled{cursor:not-allowed;opacity:.5}
       </section>
     </div>
     <section id="detail" class="cluster-pnl cluster-task-detail" tabindex="-1" hidden>
-      <div class="section-head ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider"><h2><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#book"></use></svg> 任务详情</h2><div class="actions ui-toolbar-actions"><button id="job-open-test" type="button">打开测试页</button><button id="job-open-report" type="button">分析报告</button><button id="job-open-ats" type="button">打开 GMS ATS</button><button id="close-job-detail" type="button" aria-label="关闭任务详情">关闭</button></div></div>
+      <div class="section-head ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider"><h2><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#book"></use></svg> 任务详情</h2><div class="actions ui-toolbar-actions"><button id="job-open-test" type="button" hidden>打开测试页</button><button id="job-open-report" type="button" hidden>分析报告</button><button id="job-open-ats" type="button" hidden>查看 ATS 任务</button><button id="close-job-detail" type="button" aria-label="关闭任务详情">关闭</button></div></div>
       <div id="job-summary" class="meta"></div><details open><summary>原始任务数据</summary><pre id="job-detail"></pre></details><h3>远端运行日志</h3><pre id="job-logs"></pre><div id="artifacts" class="job-artifacts"></div>
     </section>
   </div>

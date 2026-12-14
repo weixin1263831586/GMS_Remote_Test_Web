@@ -163,8 +163,19 @@
         return snapshot();
     }
 
+    // Explicit business anchors describe a new destination. Never inherit
+    // unrelated Run/Job/Attempt/report IDs from the previous workspace.
+    // Draft-only updates and ordinary page switches keep their existing state.
+    function navigationPatch(patch) {
+        const taskKeys = ['cluster_job_id', 'attempt_id', 'automation_run_id',
+            'report_id', 'report_timestamp', 'artifact_id'];
+        const anchors = [...taskKeys, 'gerrit_change_id', 'redmine_issue_id'];
+        if (!anchors.some(key => Object.hasOwn(patch, key))) return patch;
+        return {...Object.fromEntries(taskKeys.map(key => [key, ''])), ...patch};
+    }
+
     function navigate(page, patch = {}) {
-        update({...patch, origin_page: page}, {source: 'navigate'});
+        update({...navigationPatch(patch), origin_page: page}, {source: 'navigate'});
         if (typeof window.switchPage === 'function') window.switchPage(page, null);
         const frame = frameForPage(page);
         // 懒加载 iframe 尚未完成首帧（surface-ready）时，同步 postMessage
