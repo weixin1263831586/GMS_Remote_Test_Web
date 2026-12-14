@@ -503,6 +503,11 @@ class AutomationOrchestrator:
             )
         if status == RUN_STATUS_WIFI_CONNECTING:
             result = self.executor.connect_wifi(run)
+            if result.get("retry") is True:
+                return self._retry_stage(
+                    run, result, RUN_STATUS_WIFI_FAILED, max_attempts=3, delay=10,
+                    reconcile_on_exhaustion=True,
+                )
             if result.get("running") and result.get("success") is True:
                 return self._stay(run, "Waiting for verified Wi-Fi connection", result,
                                   result_json=self._merged_result_json(run, {"wifi_connection": result}))
