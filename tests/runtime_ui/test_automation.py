@@ -127,6 +127,25 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(page.locator("#ops-events .ats-ops-table tbody tr")).to_have_count(2)
             expect(page.locator("#ops-events .run-card")).to_have_count(0)
             expect(page.locator("#ops-events button[data-click='ackOpsEvent']")).to_have_count(1)
+            # The shared list-table removes the native table border spacing that
+            # otherwise leaves a visible gap below the operations toolbar.
+            layout = page.evaluate("""() => {
+                const table = document.querySelector('#ops-events .ats-ops-table');
+                const heading = document.querySelector('#workflow-pane-ops .panel-header');
+                const headerCells = [...table.tHead.rows[0].cells];
+                const box = el => el.getBoundingClientRect();
+                return {
+                    collapse: getComputedStyle(table).borderCollapse,
+                    toolbarGap: box(table).top - box(heading).bottom,
+                    headerInset: box(headerCells[0]).top - box(table).top,
+                    columnGaps: headerCells.slice(1).map((cell, index) =>
+                        box(cell).left - box(headerCells[index]).right),
+                };
+            }""")
+            self.assertEqual(layout["collapse"], "collapse", layout)
+            self.assertLessEqual(abs(layout["toolbarGap"]), 1, layout)
+            self.assertLessEqual(abs(layout["headerInset"]), 1, layout)
+            self.assertTrue(all(abs(gap) <= 1 for gap in layout["columnGaps"]), layout)
             geometry = page.locator("#ops-events .ats-ops-table tbody tr").evaluate_all(
                 """rows => rows.map(row => ({
                     height: row.getBoundingClientRect().height,
