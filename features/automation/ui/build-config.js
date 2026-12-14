@@ -479,7 +479,8 @@ function handleFlashModeChange({invalidate = true} = {}) {
     const buildSection = qs('build-config-section');
     if (buildSection) buildSection.hidden = qs('automation-flash-mode').value !== 'build';
     const compile = document.querySelector('.build-panel-actions');
-    if (compile) compile.hidden = qs('automation-flash-mode').value !== 'build';
+    if (compile) compile.hidden = qs('automation-flash-mode').value !== 'build' || atsReturnToPlanEditor;
+    qs('automation-aoa-caption').textContent = skip ? 'AOA 恢复（可选）' : '烧写后 AOA 恢复';
     const label = qs('device-selection-label');
     if (label) label.textContent = skip ? '目标设备（可多选）' : '目标设备（烧写模式限选 1 台）';
     document.querySelectorAll('#automation-device-list input[type="checkbox"]').forEach(input => {
