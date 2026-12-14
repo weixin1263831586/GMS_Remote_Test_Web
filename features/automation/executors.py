@@ -390,7 +390,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if not build_number and run.get("jenkins_queue_url"):
                 queue = client.get_queue_item(run["jenkins_queue_url"])
                 if not queue.get("success"):
-                    return queue
+                    return {**queue, **({} if queue.get("retry") is True else {"reconcile_required": True})}
                 if queue.get("cancelled"):
                     return {"success": False, "error": "Jenkins queue item was cancelled"}
                 build_number = queue.get("build_number", "")
@@ -400,6 +400,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 return {"success": False, "error": "Jenkins build number missing"}
             result = client.get_build(run.get("jenkins_job", ""), build_number)
         result["jenkins_build_number"] = build_number
+        if not result.get("success") and result.get("retry") is not True:
+            result["reconcile_required"] = True
         if result.get("success") and not result.get("building") and result.get("result") == "SUCCESS":
             artifact = JenkinsClient.select_artifact(result, str(jenkins_plan.get("artifact_pattern") or ""))
             if artifact.get("success"):
