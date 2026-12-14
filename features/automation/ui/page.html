@@ -132,12 +132,9 @@
 
     <section id="workflow-pane-ops" class="workflow-pane" aria-hidden="true">
         <section class="panel stage-panel">
-            <div class="panel-header ui-panel-heading stage-header">
-                <div class="stage-title-block">
-                    <span class="stage-nav-label">运行告警</span>
-                    <span class="panel-description">自动化运维事件</span>
-                </div>
-                <div class="log-actions">
+            <div class="ui-panel-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" role="toolbar" aria-label="运行告警操作">
+                <strong>运行告警</strong>
+                <div class="ui-toolbar-actions">
                     <button type="button" data-click="refreshOpsPanel" data-busy-size="plain">🔄 刷新</button>
                     <button type="button" id="ops-kill-switch" data-click="toggleKillSwitch" data-busy-size="plain">暂停推进</button>
                 </div>
