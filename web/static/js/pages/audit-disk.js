@@ -48,10 +48,10 @@ function selectDiskArtifact(id) {
     // Long values occupy a full row; short independent metrics share a row.
     const basicFacts = [
         ['产物类型', item.name],
-        ['扫描范围', item.scope, true],
-        ['审计状态', diskAuditStatusText(item), true],
-        ['清理机制', item.cleanup, true],
-        ['参考阈值', Number(item.age_days || 0) + ' 天', true],
+        ['扫描范围', item.scope],
+        ['审计状态', diskAuditStatusText(item)],
+        ['清理机制', item.cleanup],
+        ['参考阈值', Number(item.age_days || 0) + ' 天'],
     ];
     const usageFacts = [
         ['已统计大小', formatDiskArtifactBytes(item.bytes), true],
@@ -78,7 +78,7 @@ function selectDiskArtifact(id) {
         ])).join('') + '</div>' : '';
     const description = escapeHtml(item.description || '') +
         (item.note ? '<span> · ' + escapeHtml(item.note) + '</span>' : '');
-    detail.innerHTML = sectionHtml('分类属性') + basicFacts.map(factHtml).join('') +
+    detail.innerHTML = basicFacts.map(factHtml).join('') +
         sectionHtml('占用统计') + usageFacts.map(factHtml).join('') + fileTypeFacts +
         (description ? '<p class="audit-disk-description">' + description + '</p>' : '');
 }

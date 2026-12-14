@@ -45,7 +45,15 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                             hasScrollbar: side.scrollHeight > side.clientHeight + 1,
                             count: side.querySelectorAll(':scope > .audit-side-card').length,
                             notesVisible: details.length === 0 && bounds(notes).height > 0,
-                            scanValueAligned: Math.abs(bounds(scanValue).top - bounds(scanLabel).top) <= 2,
+                            scanValueAligned: Math.abs(bounds(scanValue).left - bounds(scanLabel).left) <= 2
+                                && bounds(scanValue).top >= bounds(scanLabel).bottom - 1,
+                            metricsStacked: [...side.querySelectorAll('.audit-disk-fact-half')].every(node => {
+                                const [label, value] = node.children;
+                                return Math.abs(bounds(label).left - bounds(value).left) <= 2
+                                    && bounds(value).top >= bounds(label).bottom - 1;
+                            }),
+                            fullWidthCategoryFacts: [...side.querySelectorAll('#audit-disk-detail > div:not(.audit-disk-breakdown-grid):not(.audit-disk-fact-half)')]
+                                .every(node => bounds(node).width >= bounds(node.parentElement).width * 0.85),
                             grouped: Array.from(side.querySelectorAll('#audit-disk-detail .audit-disk-section-title'), node => node.textContent),
                             paired: [...side.querySelectorAll('.audit-disk-fact-half')].filter(node =>
                                 bounds(node).width < bounds(node.parentElement).width * 0.6).length,
@@ -72,8 +80,10 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                     self.assertEqual(layout["count"], 3, layout)
                     self.assertTrue(layout["notesVisible"], layout)
                     self.assertTrue(layout["scanValueAligned"], layout)
-                    self.assertEqual(layout["grouped"], ["分类属性", "占用统计", "文件类型占用（前 6 项）"], layout)
-                    self.assertGreaterEqual(layout["paired"], 10, layout)
+                    self.assertTrue(layout["metricsStacked"], layout)
+                    self.assertTrue(layout["fullWidthCategoryFacts"], layout)
+                    self.assertEqual(layout["grouped"], ["占用统计", "文件类型占用（前 6 项）"], layout)
+                    self.assertEqual(layout["paired"], 8, layout)
                     self.assertEqual(layout["clippedCards"], 0, layout)
                     self.assertTrue(all(width >= 60 for width in layout["cellWidths"]), layout)
                     self.assertTrue(layout["noEvidenceDisclosure"], layout)
