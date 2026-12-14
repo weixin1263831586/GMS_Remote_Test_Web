@@ -379,6 +379,63 @@ textarea { min-height: 76px; resize: vertical;  }
     display: flex;
     flex-direction: column;
 }
+.ats-ops-pane { min-width: 0; overflow: hidden; }
+.ats-ops-health {
+    min-width: 0;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--ui-spacing-sm) calc(2 * var(--ui-spacing-sm));
+    padding: var(--ui-spacing-sm);
+}
+.ats-ops-health > span { white-space: nowrap; }
+.ats-ops-maintenance {
+    flex: 0 0 auto;
+    min-width: 0;
+    border-bottom: 1px solid var(--line);
+}
+.ats-ops-maintenance > summary {
+    padding: var(--ui-spacing-sm);
+    color: var(--muted);
+    cursor: pointer;
+}
+.ats-ops-maintenance-body { display: grid; gap: var(--ui-spacing-sm); padding: 0 var(--ui-spacing-sm) var(--ui-spacing-sm); }
+.ats-ops-disk-summary, .ats-ops-disk-directories {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--ui-spacing-sm);
+}
+.ats-ops-disk-summary .ui-toolbar-actions { margin-left: auto; flex-wrap: wrap; }
+.ats-ops-table-scroll {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+}
+.ats-ops-table {
+    width: 100%;
+    min-width: 900px;
+    table-layout: fixed;
+}
+.ats-ops-table :is(th, td) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+}
+.ats-ops-table th:nth-child(1) { width: 8%; }
+.ats-ops-table th:nth-child(2) { width: 17%; }
+.ats-ops-table th:nth-child(3) { width: 15%; }
+.ats-ops-table th:nth-child(5) { width: 17%; }
+.ats-ops-table th:nth-child(6) { width: 9%; }
+.ats-ops-table th:nth-child(7) {
+    width: calc(var(--ui-action-width-plain) + 2 * var(--ui-table-cell-padding-inline) + 2px);
+}
+.ats-ops-table td .ui-table-actions { flex-wrap: nowrap; }
+.ats-ops-table .badge { max-width: 100%; }
+.ats-ops-table-scroll > .ui-empty-state { padding: var(--ui-spacing-sm); }
 .stage-header { flex-wrap: wrap; row-gap: 8px; }
 .stage-nav-label { color: var(--muted);   letter-spacing: .04em; }
 .stage-title-block { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
