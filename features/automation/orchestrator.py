@@ -314,11 +314,14 @@ class AutomationOrchestrator:
                 artifact_path=result.get("artifact_path", run.get("artifact_path", "")),
                 result_json=self._merged_result_json(run, {"build_receipt": {
                     "job_id": result.get("jenkins_build_number", ""),
-                    "artifact_id": (result.get("artifact") or {}).get("id", ""),
+                    "artifact_id": (result.get("artifact") or {}).get("artifact_id")
+                    or (result.get("artifact") or {}).get("id", ""),
                     "artifact_sha256": (result.get("artifact") or {}).get("sha256", ""),
+                    "artifact_error": result.get("artifact_error", ""),
                 }}),
                 build_artifact_id=(
-                    (result.get("artifact") or {}).get("id", "")
+                    (result.get("artifact") or {}).get("artifact_id")
+                    or (result.get("artifact") or {}).get("id", "")
                     or (
                         f"{result.get('jenkins_build_number', '')}:"
                         f"{result.get('artifact_path') or result.get('artifact_url') or ''}"
@@ -368,6 +371,12 @@ class AutomationOrchestrator:
                 "flash_command_id": result.get("command_id", run.get("flash_command_id", "")),
             }
             if result.get("running"):
+                if result.get("firmware_sha256"):
+                    flash_updates["result_json"] = self._merged_result_json(run, {"flash_staging": {
+                        "command_id": flash_updates["flash_command_id"],
+                        "stage_id": flash_updates["flash_stage_id"],
+                        "firmware_sha256": result["firmware_sha256"],
+                    }})
                 return self._stay(
                     run, "Firmware flash is still running", result, **flash_updates
                 )
