@@ -384,7 +384,7 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
             table.classList.add('ui-table--scroll-rows');
         }
         host.classList.add('ui-table-scroll-host');
-        const record = {host, head, body, measured: !alreadyShared, queued: false};
+        const record = {host, head, body, measured: !alreadyShared, queued: false, lastWidth: host.clientWidth};
         managed.set(table, record);
         const queue = (recalculate = false) => {
             if (record.queued) {
@@ -400,7 +400,12 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
                 refresh(table, resize);
             });
         };
-        record.resize = new ResizeObserver(() => queue(record.measured));
+        record.resize = new ResizeObserver(() => {
+            const width = host.clientWidth;
+            const changed = width !== record.lastWidth;
+            record.lastWidth = width;
+            queue(record.measured && changed);
+        });
         record.resize.observe(host);
         record.mutations = new MutationObserver(() => queue(false));
         record.mutations.observe(body, {childList: true});
@@ -417,10 +422,20 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
         findTables(document.body);
         const observer = new MutationObserver(mutations => {
             for (const mutation of mutations) {
+                if (mutation.type === 'attributes') {
+                    // Tabs and workspaces can become visible long after initial
+                    // paint. Retry native column measurement on reveal.
+                    const target = mutation.target;
+                    if (!target.matches?.('table.ui-table--scroll-rows')) findTables(target);
+                    continue;
+                }
                 for (const node of mutation.addedNodes) findTables(node);
             }
         });
-        observer.observe(document.body, {subtree: true, childList: true});
+        observer.observe(document.body, {
+            subtree: true, childList: true, attributes: true,
+            attributeFilter: ['hidden', 'aria-hidden', 'class', 'style']
+        });
         window.addEventListener('pagehide', () => observer.disconnect(), {once: true});
     }
     window.GmsFixedHeaderTables = {mount: findTables};
