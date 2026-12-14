@@ -535,12 +535,27 @@ async function wakeDevices() {
         let succeeded = 0;
         let locked = 0;
         for (const item of results) {
+            // 每条设置项单独一行日志，与设备上实际执行的两条命令一一对应，
+            // 便于对照 Settings 页面逐项核对。
+            const settingLogs = [];
+            if (item.screen_timeout === '2147483647') {
+                settingLogs.push('Settings -> Display -> Screen timeout -> None');
+            }
+            if (item.stay_on === '7') {
+                settingLogs.push('Settings -> System -> Developer options -> Stay awake');
+            }
+            const logWithSettings = (message, type) => {
+                addWorkerLog(workerId, message, type);
+                for (const line of settingLogs) {
+                    addWorkerLog(workerId, `[${item.device}] 已设置 ${line}`, 'success');
+                }
+            };
             if (item.success && item.screen === 'on' && item.keyguard === 'unlocked') {
                 succeeded++;
-                addWorkerLog(workerId, `[${item.device}] 已亮屏并退出锁屏`, 'success');
+                logWithSettings(`[${item.device}] 已亮屏并退出锁屏`, 'success');
             } else if (item.screen === 'on' && item.keyguard === 'locked') {
                 locked++;
-                addWorkerLog(workerId, `[${item.device}] 已亮屏，仍处于锁屏状态`, 'warning');
+                logWithSettings(`[${item.device}] 已亮屏，仍处于锁屏状态`, 'warning');
             } else {
                 addWorkerLog(workerId, `[${item.device}] 未确认亮屏及解锁: ${item.output || '状态未知'}`, 'error');
             }

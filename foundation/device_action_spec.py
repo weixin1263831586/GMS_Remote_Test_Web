@@ -64,7 +64,17 @@ WAKE_SCREEN_SHELL_COMMAND = (
     "then keyguard=locked; "
     "elif echo \"$policy\" | grep -Eq 'mKeyguardShowing=false|^[[:space:]]*showing=false'; "
     "then keyguard=unlocked; break; else keyguard=unknown; fi; sleep 1; done; "
-    "echo GMS_KEYGUARD=$keyguard"
+    "echo GMS_KEYGUARD=$keyguard; "
+    # 亮屏解锁后维持设备可用状态：屏幕超时设为 Never（0x7FFFFFFF，与
+    # Settings -> Display -> Screen timeout 的 None 同值），并在任意供电
+    # 方式下保持屏幕常亮。自动化测试期间设备一旦进入 suspend，adb 连接
+    # 中断会让安装/卸载请求落在休眠窗口内，表现为安装失败且设备端不返回
+    # 错误原因。这两项属于加固，失败不影响亮屏解锁本身的结论，因此把实际
+    # 写入值回显出来供调用方核对。
+    "settings put system screen_off_timeout 2147483647 >/dev/null 2>&1; "
+    "settings put global stay_on_while_plugged_in 7 >/dev/null 2>&1; "
+    "echo GMS_SCREEN_TIMEOUT=$(settings get system screen_off_timeout 2>/dev/null); "
+    "echo GMS_STAY_ON=$(settings get global stay_on_while_plugged_in 2>/dev/null)"
 )
 
 
@@ -74,11 +84,22 @@ def wake_screen_result(device: str, ok: bool, output: str) -> dict:
     screen = "on" if "GMS_SCREEN=on" in lines else "unknown"
     keyguard = ("unlocked" if "GMS_KEYGUARD=unlocked" in lines else
                 "locked" if "GMS_KEYGUARD=locked" in lines else "unknown")
+
+    def setting(prefix: str) -> str:
+        for line in lines:
+            if line.startswith(prefix):
+                return line[len(prefix):].strip()
+        return ""
+
+    # 唤醒时同步写入的屏幕保持设置；回显实际值，让调用方能确认设备端
+    # 真的接受了 Never/常亮，而不是只相信命令退出码。
     return {
         "device": device,
         "success": ok and screen == "on" and keyguard == "unlocked",
         "screen": screen,
         "keyguard": keyguard,
+        "screen_timeout": setting("GMS_SCREEN_TIMEOUT="),
+        "stay_on": setting("GMS_STAY_ON="),
         "output": output.strip(),
     }
 
