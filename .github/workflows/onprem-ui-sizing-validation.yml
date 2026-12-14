@@ -100,6 +100,7 @@ jobs:
             tests/architecture/test_timestamp_ownership.py \
             tests/test_timestamp_contract.py \
             tests/test_ui_sizing_contract.py \
+            tests/architecture/test_scrollbar_contract.py \
             tests/test_typography_contract.py \
             tests/architecture/test_ui_icon_semantics.py \
             features/reports/tests/test_analysis_agent.py \

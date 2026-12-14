@@ -67,6 +67,96 @@ BUTTON_FOCUS_GEOMETRY = """selector => {
 
 
 class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
+    def test_scrollbar_visual_contract_across_local_documents(self):
+        """Use the styles loaded by each real document, not injected test CSS."""
+        page = self.new_page()
+        probe = r"""() => {
+            const host = document.createElement('div');
+            host.className = 'ui-workspace-scroll';
+            Object.assign(host.style, {
+                position: 'fixed', left: '12px', top: '100px',
+                width: '120px', height: '120px', padding: '0',
+                border: '0', boxSizing: 'border-box', zIndex: '2147483647'
+            });
+            const child = document.createElement('div');
+            Object.assign(child.style, {width: '20px', height: '20px'});
+            host.append(child);
+            document.body.append(host);
+            const lane = () => ({
+                x: host.offsetWidth - host.clientWidth,
+                y: host.offsetHeight - host.clientHeight
+            });
+            const color = token => {
+                child.style.backgroundColor = 'var(' + token + ')';
+                return getComputedStyle(child).backgroundColor;
+            };
+            try {
+                const short = lane();
+                const gutter = getComputedStyle(host).scrollbarGutter;
+                host.classList.add('ui-scroll--stable');
+                const stable = getComputedStyle(host).scrollbarGutter;
+                host.classList.remove('ui-scroll--stable');
+                Object.assign(child.style, {width: '300px', height: '300px'});
+                const long = lane();
+                const bar = getComputedStyle(host, '::-webkit-scrollbar');
+                const thumb = getComputedStyle(host, '::-webkit-scrollbar-thumb');
+                const track = getComputedStyle(host, '::-webkit-scrollbar-track');
+                host.scrollTop = 60;
+                host.scrollLeft = 60;
+                return {
+                    short, long, gutter, stable,
+                    width: bar.width, height: bar.height,
+                    thumb: thumb.backgroundColor, radius: thumb.borderTopLeftRadius,
+                    track: track.backgroundColor,
+                    expectedThumb: color('--border-color'),
+                    expectedTrack: color('--darker-bg'),
+                    scrollTop: host.scrollTop, scrollLeft: host.scrollLeft
+                };
+            } finally { host.remove(); }
+        }"""
+        standalone = ("/gms-update-center", "/gms-update-radar", "/redmine-agent?settings=1")
+        try:
+            for width, height in ((1792, 856), (1280, 720), (800, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.goto_shell(page)
+                self._assert_scrollbar_probe(page.evaluate(probe), "shell")
+                for name, frame_id in WORKSPACES:
+                    with self.subTest(width=width, workspace=name):
+                        page.evaluate("name => switchPage(name, null)", name)
+                        child = self.frame_for(page, '#' + frame_id)
+                        child.wait_for_function("""() => {
+                            const link = document.querySelector('link[href*="/static/css/ui-sizing.css"]');
+                            return document.body && link && link.sheet;
+                        }""")
+                        self._assert_scrollbar_probe(child.evaluate(probe), name)
+                for route in standalone:
+                    with self.subTest(width=width, workspace=route):
+                        page.goto(self.base_url + route, wait_until="domcontentloaded")
+                        page.wait_for_function("""() => {
+                            const link = document.querySelector('link[href*="/static/css/ui-sizing.css"]');
+                            return document.body && link && link.sheet;
+                        }""")
+                        self._assert_scrollbar_probe(page.evaluate(probe), route)
+        finally:
+            page.close()
+
+    def _assert_scrollbar_probe(self, actual, workspace):
+        evidence = {"workspace": workspace, **actual}
+        self.assertEqual(actual["width"], "8px", evidence)
+        self.assertEqual(actual["height"], "8px", evidence)
+        self.assertEqual(actual["radius"], "4px", evidence)
+        self.assertEqual(actual["thumb"], actual["expectedThumb"], evidence)
+        self.assertEqual(actual["track"], actual["expectedTrack"], evidence)
+        self.assertEqual(actual["gutter"], "auto", evidence)
+        self.assertEqual(actual["stable"], "stable", evidence)
+        self.assertEqual(actual["short"], {"x": 0, "y": 0}, evidence)
+        # Chromium may use overlay scrollbars, but a classic scrollbar must
+        # occupy exactly the shared 8px lane rather than a UA-dependent width.
+        self.assertIn(actual["long"]["x"], (0, 8), evidence)
+        self.assertIn(actual["long"]["y"], (0, 8), evidence)
+        self.assertGreater(actual["scrollTop"], 0, evidence)
+        self.assertGreater(actual["scrollLeft"], 0, evidence)
+
     def test_embedded_workspace_headers_are_outside_document_scroll(self):
         page = self.new_page()
         try:
