@@ -49,7 +49,7 @@ async function readRuns(signal) {
             ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}" data-busy-size="plain">重跑来源</button>` : ''}
             ${run.plan_batch_id ? `<span class="muted">计划批次 ${esc(run.plan_batch_id)}</span>` : ''}
             </td>
-            <td title="${esc(`${formatDevices(run.devices_json)} · ${run.worker_id || '-'}`)}">${esc(formatDevices(run.devices_json))} <span class="muted">${esc(run.worker_id || '-')}</span></td>
+            <td title="${esc(`${formatDevices(run.devices_json)} · ${run.worker_id || '-'}`)}">${esc(formatDevices(run.devices_json, run.worker_id))} <span class="muted">${esc(run.worker_id || '-')}</span></td>
             <td>${esc([run.test_type, run.test_summary?.suite_version, run.test_module].filter(Boolean).join(' · ') || '-')}</td>
             <td>${esc(statusLabel(run.current_stage || run.status))}${run.status === 'artifact_fetching' ? renderArtifactDownload(run.artifact_download) : ''}</td>
             <td><span class="badge ui-status ${automationStatusTone(run.status)} ${esc(run.status)}">${esc(statusLabel(run.status))}</span>${renderTestOutcome(run)}${run.error && FAILURE_STATUSES.has(run.status) ? `<span class="muted" title="${esc(run.error)}"> · 查看失败原因</span>` : ''}</td>
