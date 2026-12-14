@@ -3010,7 +3010,7 @@
   },
   {
     "name": "gms-rt-test-start",
-    "summary": "Start a test with smart args, suite short names, device prefixes, and optional --wait",
+    "summary": "Start an explicitly authorized manual single Cluster test (not an ATS build/flash/Wi-Fi workflow); optionally wait for its durable job",
     "usage": "gms-rt-test-start <device> [type] [module] [case] <suite> [--worker ID] [--wait[=SECONDS]] [--max-wait SECONDS] | --retry <timestamp> [device] [type] <suite> [options]",
     "category": "test",
     "mode": "mutating",
