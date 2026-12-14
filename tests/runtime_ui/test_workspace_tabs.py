@@ -76,7 +76,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
             Object.assign(host.style, {
                 position: 'fixed', left: '12px', top: '100px',
                 width: '120px', height: '120px', padding: '0',
-                border: '0', boxSizing: 'border-box', zIndex: '2147483647'
+                border: '0', boxSizing: 'border-box', overflow: 'auto', zIndex: '2147483647'
             });
             const child = document.createElement('div');
             Object.assign(child.style, {width: '20px', height: '20px'});
@@ -95,6 +95,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                 const gutter = getComputedStyle(host).scrollbarGutter;
                 host.classList.add('ui-scroll--stable');
                 const stable = getComputedStyle(host).scrollbarGutter;
+                const stableLane = lane();
                 host.classList.remove('ui-scroll--stable');
                 Object.assign(child.style, {width: '300px', height: '300px'});
                 const long = lane();
@@ -103,8 +104,8 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                 const track = getComputedStyle(host, '::-webkit-scrollbar-track');
                 host.scrollTop = 60;
                 host.scrollLeft = 60;
-                return {
-                    short, long, gutter, stable,
+                const normal = {
+                    short, long, gutter, stable, stableLane,
                     width: bar.width, height: bar.height,
                     thumb: thumb.backgroundColor, radius: thumb.borderTopLeftRadius,
                     track: track.backgroundColor,
@@ -112,6 +113,18 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                     expectedTrack: color('--darker-bg'),
                     scrollTop: host.scrollTop, scrollLeft: host.scrollLeft
                 };
+                host.classList.add('sidebar-nav');
+                const sidebar = {
+                    width: getComputedStyle(host, '::-webkit-scrollbar').width,
+                    radius: getComputedStyle(host, '::-webkit-scrollbar-thumb').borderTopLeftRadius
+                };
+                host.classList.remove('sidebar-nav');
+                host.classList.add('workspace-tabs');
+                host.scrollLeft = 40;
+                return {...normal, sidebar, hiddenTab: {
+                    display: getComputedStyle(host, '::-webkit-scrollbar').display,
+                    scrollable: getComputedStyle(host).overflowX === 'auto'
+                }};
             } finally { host.remove(); }
         }"""
         standalone = ("/gms-update-center", "/gms-update-radar", "/redmine-agent?settings=1")
@@ -150,6 +163,9 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
         self.assertEqual(actual["gutter"], "auto", evidence)
         self.assertEqual(actual["stable"], "stable", evidence)
         self.assertEqual(actual["short"], {"x": 0, "y": 0}, evidence)
+        self.assertIn(actual["stableLane"]["x"], (0, 8), evidence)
+        self.assertEqual(actual["sidebar"], {"width": "4px", "radius": "2px"}, evidence)
+        self.assertEqual(actual["hiddenTab"], {"display": "none", "scrollable": True}, evidence)
         # Chromium may use overlay scrollbars, but a classic scrollbar must
         # occupy exactly the shared 8px lane rather than a UA-dependent width.
         self.assertIn(actual["long"]["x"], (0, 8), evidence)
