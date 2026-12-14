@@ -57,7 +57,12 @@ def test_real_jsonrpc_call_accepts_array_and_legacy_encoded_array(runner, encode
     with patch("sys.stdin", io.StringIO(json.dumps(message) + "\n")), patch("sys.stdout", output):
         server.main()
     assert json.loads(output.getvalue())["result"]["isError"] is False
-    runner.assert_called_once_with("apk-source-read", args, stdin_text=None, timeout=None)
+    # Optional None-valued kwargs may be omitted by the stdio adapter, while
+    # the executed CLI argv and timeout semantics must remain unchanged.
+    runner.assert_called_once()
+    assert runner.call_args.args == ("apk-source-read", args)
+    assert runner.call_args.kwargs.get("stdin_text") is None
+    assert runner.call_args.kwargs.get("timeout") is None
 
 
 @pytest.mark.parametrize("args", [
