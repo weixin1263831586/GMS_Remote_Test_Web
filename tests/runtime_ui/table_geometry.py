@@ -344,6 +344,9 @@ class TableGeometryMixin:
             self.assertEqual([item["action"] for item in result["actions"]],
                              ["analyze", "retry", "results", "logs", "download", "delete"])
             self.assertFalse(any(item["inline"] for item in result["actions"]))
+            for width, height in ((1792, 856), (1440, 900), (1280, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert_table_content_centered(self, page.locator('#page-reports .list-table'), min_cells=10)
         finally:
             page.close()
 

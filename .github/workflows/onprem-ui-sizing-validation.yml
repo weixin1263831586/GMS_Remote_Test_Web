@@ -131,6 +131,8 @@ jobs:
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_cancelled_step_rejects_late_poll_snapshot \
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_agent_prose_timestamps_render_and_export_in_browser_timezone \
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_timestamped_summary_and_raw_evidence_in_multiple_timezones \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_shell_data_tables_share_header_and_row_geometry \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_independent_workspaces_use_shared_table_geometry \
             tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_aoa_profile_and_file_browser_times_use_local_timezone \
             tests/runtime_ui/test_device_review_login.py::ReviewLoginBrowserTests::test_review_timestamps_follow_browser_timezone \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_sdk_first_load_keeps_toolbar_and_table_stationary \

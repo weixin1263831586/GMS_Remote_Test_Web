@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
+from tests.runtime_ui.table_geometry import assert_table_content_centered
 
 
 class RuntimeUiFoundationsTests(RuntimeUiHarness):
@@ -435,36 +436,37 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             self.goto_shell(page)
             for route in ('/gerrit-dashboard', '/redmine-agent', '/cluster',
                           '/automation', '/gms-update-center'):
-                with self.subTest(route=route):
-                    page.goto(self.base_url + route, wait_until='domcontentloaded')
-                    result = page.evaluate("""route => {
-                        const table = document.createElement('table');
-                        if (route === '/redmine-agent' || route === '/gerrit-dashboard') {
-                            table.className = 'dept-table';
-                        }
-                        table.innerHTML = '<thead><tr><th>名称</th><th>操作</th></tr></thead>'
-                            + '<tbody><tr><td>数据</td><td><button>编辑</button></td></tr></tbody>';
-                        table.style.width = '600px';
-                        document.body.append(table);
-                        try {
-                            return {
-                                header: table.tHead.rows[0].getBoundingClientRect().height,
-                                row: table.tBodies[0].rows[0].getBoundingClientRect().height,
-                                align: getComputedStyle(table.tBodies[0].rows[0].cells[0]).verticalAlign,
+                page.goto(self.base_url + route, wait_until='domcontentloaded')
+                for width, height in ((1792, 856), (1280, 720), (800, 720)):
+                    with self.subTest(route=route, width=width):
+                        page.set_viewport_size({'width': width, 'height': height})
+                        page.evaluate("""route => {
+                            const table = document.createElement('table');
+                            table.id = 'standalone-table-alignment';
+                            table.className = route === '/redmine-agent' || route === '/gerrit-dashboard'
+                                ? 'dept-table' : 'ui-table';
+                            table.innerHTML = '<thead><tr><th>名称</th><th>状态</th><th>选择</th><th>操作</th></tr></thead>'
+                                + '<tbody><tr><td>数据</td><td><span class="ui-status">正常</span></td>'
+                                + '<td><input type="checkbox"></td><td><button class="btn-xs">编辑</button></td></tr></tbody>';
+                            table.style.cssText = 'position:fixed;top:100px;left:0;width:600px';
+                            document.body.append(table);
+                        }""", route)
+                        table = page.locator('#standalone-table-alignment')
+                        try:
+                            samples = assert_table_content_centered(self, table, min_cells=8)
+                            self.assertTrue(all(abs(cell["rowHeight"] - 36) <= 1 for cell in samples), samples)
+                            result = table.evaluate("""table => ({
                                 headerAlignment: [...table.tHead.rows[0].cells].map(cell => getComputedStyle(cell).textAlign),
                                 headerTheme: [...table.tHead.rows[0].cells].every(cell => {
                                     const style = getComputedStyle(cell);
                                     return style.backgroundColor === 'rgb(43, 38, 55)' && style.color === 'rgb(255, 255, 255)' && style.backgroundImage === 'none';
-                                }),
-                            };
-                        } finally { table.remove(); }
-                    }""", route)
-                    self.assertAlmostEqual(result['header'], 36, delta=1, msg=str(result))
-                    self.assertAlmostEqual(result['row'], 36, delta=1, msg=str(result))
-                    self.assertEqual(result['align'], 'middle')
-                    self.assertTrue(result['headerTheme'], result)
-                    if route in ('/redmine-agent', '/gerrit-dashboard'):
-                        self.assertEqual(result['headerAlignment'], ['left', 'left'])
+                                })
+                            })""")
+                            self.assertTrue(result['headerTheme'], result)
+                            if route in ('/redmine-agent', '/gerrit-dashboard'):
+                                self.assertEqual(result['headerAlignment'], ['left'] * 4, result)
+                        finally:
+                            table.evaluate('table => table.remove()')
         finally:
             page.close()
 

@@ -1,6 +1,7 @@
 """Disk audit refresh must visibly rescan and never queue duplicate reads."""
 
 from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.table_geometry import assert_table_content_centered
 
 
 class DiskAuditRefreshTests(RuntimeUiHarness):
@@ -75,6 +76,7 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                                 && side.textContent.includes('禁止仅凭文件年龄清理'),
                         };
                     }""")
+                    assert_table_content_centered(self, page.locator('.audit-disk-table'), min_cells=12)
                     self.assertEqual(layout["gutter"], "auto", layout)
                     self.assertEqual(layout["overflow"], "auto", layout)
                     self.assertEqual(layout["count"], 3, layout)
