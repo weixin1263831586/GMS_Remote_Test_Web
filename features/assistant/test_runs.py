@@ -125,15 +125,15 @@ async def _run_pre_actions(
         if action.get("type") != "connect_wifi":
             continue
         if not _is_local_worker_id(worker_id):
-            from features.cluster import ClusterDeviceAction, device_action
+            from foundation.cluster_port import submit_device_action
 
-            response = await device_action(ClusterDeviceAction(
-                worker_id=worker_id,
-                devices=devices,
-                action="wifi",
-                ssid=action.get("ssid") or "",
-                password=action.get("password") or "",
-            ), request)
+            response = await submit_device_action(request, {
+                "worker_id": worker_id,
+                "devices": devices,
+                "action": "wifi",
+                "ssid": action.get("ssid") or "",
+                "password": action.get("password") or "",
+            })
             payload = _jsonable(response)
             wifi_ssid = action.get("ssid") or ""
         else:
