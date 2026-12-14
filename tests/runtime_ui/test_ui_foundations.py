@@ -70,7 +70,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         target = page.locator(selector)
                         expect(target).to_be_visible()
                         target.evaluate("table => window.GmsFixedHeaderTables.mount(table)")
-                        expect(target).to_have_class("ui-table--scroll-rows")
+                        self.assertTrue(target.evaluate("table => table.classList.contains('ui-table--scroll-rows')"))
                         result = target.evaluate("""async table => {
                             const head = table.tHead, body = table.tBodies[0];
                             const host = table.parentElement;
