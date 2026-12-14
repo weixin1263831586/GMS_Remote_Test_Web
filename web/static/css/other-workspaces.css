@@ -14,13 +14,9 @@
     color: var(--text-primary);
 }
 /* 设备管理同构 KPI：复用 page-stat-* 字段，按钮筛选交互保持原样。 */
-/* 表格和日志：公共行高、悬浮高亮及 sticky 表头。 */
+/* 表格与日志保留公共行高、悬浮高亮；滚动表头由 ui-sizing.css 负责。 */
 .page-ui-rework :is(.list-table, .users-table, .agent-access-table) {
     width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums;
-}
-.page-ui-rework :is(.list-table, .users-table, .agent-access-table) thead th {
-    position: sticky; top: 0; z-index: 1;
-
 }
 .page-ui-rework :is(.list-table, .users-table, .agent-access-table) tbody td {
     border-bottom: 1px solid var(--border-color);
@@ -239,11 +235,7 @@
     overflow:auto;
 }
 #page-security-audit .audit-log-table { table-layout: fixed; min-width: 780px; }
-#page-security-audit .audit-log-table thead th {
-    position: sticky; top: 0; z-index: 2;
-    text-align: left;
-
-}
+#page-security-audit .audit-log-table thead th { text-align: left; }
 #page-security-audit .audit-log-table :is(th:nth-child(2),th:nth-child(3),th:nth-child(6)),
 #page-security-audit .audit-log-table :is(td:nth-child(2),td:nth-child(3),td:nth-child(6)) { text-align: center; }
 #page-security-audit.page-ui-rework .audit-log-table tbody td {
@@ -319,10 +311,7 @@
     color:var(--text-primary);
 }
 #page-security-audit .audit-mail-table { min-width:780px; table-layout:fixed; }
-#page-security-audit .audit-mail-table thead th {
-    position:sticky; top:0; z-index:2;
-    text-align:left;
-}
+#page-security-audit .audit-mail-table thead th { text-align:left; }
 #page-security-audit .audit-mail-table th:last-child,
 #page-security-audit .audit-mail-table td:last-child { text-align:center; }
 #page-security-audit.page-ui-rework .audit-mail-table tbody td {
