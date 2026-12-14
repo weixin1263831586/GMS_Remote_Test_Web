@@ -1330,6 +1330,57 @@ class RuntimeNavigationTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_security_audit_scroll_automatically_appends_until_exhausted(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                state.elevated = true;
+                state.elevatedUntil = Date.now() + 60000;
+                securityAuditState.loaded = false;
+                window.__auditScrollRequests = [];
+                const previous = apiCall;
+                apiCall = (url, ...args) => {
+                    if (!String(url).startsWith('/api/security-audit/logs?')) {
+                        return previous(url, ...args);
+                    }
+                    const params = new URL(url, location.href).searchParams;
+                    const offset = Number(params.get('offset'));
+                    window.__auditScrollRequests.push(offset);
+                    return Promise.resolve({data: {
+                        records: Array.from({length: offset === 200 ? 20 : 100}, (_, i) => ({
+                            id: 'scroll-audit-' + (offset + i), source: 'web',
+                            timestamp: '2026-12-14T00:00:00Z', operation: 'GET /test',
+                            status_code: 200, duration_ms: 1,
+                        })),
+                        has_more: offset < 200,
+                        stats: {total: 220, web: 220, cli: 0, errors: 0},
+                    }});
+                };
+            }""")
+            page.evaluate("switchPage('security-audit')")
+            page.evaluate("switchSecurityAuditView('logs')")
+            rows = page.locator('#security-audit-table-body tr[data-audit-id]')
+            host = page.locator('#audit-main-view .audit-table-wrap')
+            expect(rows).to_have_count(100)
+            expect(page.locator('#audit-load-more-wrapper, #audit-load-more-btn')).to_have_count(0)
+            for count in (200, 220):
+                host.evaluate("""el => {
+                    el.scrollTop = el.scrollHeight;
+                    el.dispatchEvent(new Event('scroll'));
+                    el.dispatchEvent(new Event('scroll'));
+                }""")
+                expect(rows).to_have_count(count)
+            host.evaluate("""el => {
+                el.scrollTop = el.scrollHeight;
+                el.dispatchEvent(new Event('scroll'));
+            }""")
+            self.assertEqual(page.evaluate("window.__auditScrollRequests"), [0, 100, 200])
+            self.assertFalse(page.evaluate("securityAuditState.hasMore"))
+            self.assertEqual(rows.evaluate_all("rows => new Set(rows.map(row => row.dataset.auditId)).size"), 220)
+        finally:
+            page.close()
+
     def test_first_visit_defaults_to_test_page(self):
         page = self.new_page()
         page_errors = []
