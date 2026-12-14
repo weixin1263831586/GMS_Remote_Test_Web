@@ -221,7 +221,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     if (base === 'runs') { loadDashboard().catch(err => toast(err.message)); loadRuns().catch(err => toast(err.message)); }
     if (target === 'build') loadBuildJobs().catch(err => toast(err.message));
     if (target === 'plans') loadTestPlans().catch(err => toast(err.message));
-    if (target === 'ops') Promise.all([loadOpsStatus(), loadOpsEvents(), loadOpsDisk()]).catch(err => toast(err.message));
+    if (target === 'ops') Promise.all([loadOpsStatus(), loadOpsEvents()]).catch(err => toast(err.message));
 }
 
 // Automation page entry chunk; loaded by page.html in dependency order.
@@ -389,7 +389,7 @@ async function loadAtsData(silent, initial, signal) {
         if (!current()) return;
     }
     if (activeWorkflowPane === 'plans') await settle([loadTestPlans({signal})]);
-    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents({signal}), loadOpsDisk({signal})]);
+    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents({signal})]);
     if (!initial && !current()) return;
     if (failures.length) {
         if (initial) throw new Error(failures.join('；'));
@@ -422,7 +422,7 @@ async function refreshAutomationActivity(signal) {
         }
         if (current() && activeWorkflowPane === 'plans') await loadTestPlans(options);
         if (current() && activeWorkflowPane === 'ops') {
-            await Promise.all([loadOpsStatus(options), loadOpsEvents(options), loadOpsDisk(options)]);
+            await Promise.all([loadOpsStatus(options), loadOpsEvents(options)]);
         }
         if (current() && activeWorkflowPane === 'build') {
             await loadBuildJobs(options);
