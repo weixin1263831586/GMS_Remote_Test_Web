@@ -4,6 +4,68 @@ from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class SuiteBrowserSearchRaceTests(RuntimeUiHarness):
+    def test_suite_table_header_stays_fixed_with_row_only_vertical_scroll(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('test-suites', null)")
+            for width, height in ((1792, 856), (1440, 720), (390, 844)):
+                with self.subTest(width=width, height=height):
+                    page.set_viewport_size({"width": width, "height": height})
+                    geometry = page.evaluate("""() => {
+                        const table = document.querySelector('#page-test-suites .suite-file-table');
+                        const head = table.querySelector('.suite-file-table-head');
+                        const list = table.querySelector('#suite-file-list');
+                        list.replaceChildren();
+                        for (let i = 0; i < 90; i++) {
+                            const row = document.createElement('div');
+                            row.className = 'suite-file-row';
+                            row.setAttribute('role', 'row');
+                            for (const label of ['文件' + i, '说明', '目录', '-', '打开']) {
+                                const cell = document.createElement('span');
+                                cell.textContent = label;
+                                row.append(cell);
+                            }
+                            list.append(row);
+                        }
+                        const box = node => node.getBoundingClientRect();
+                        const headTop = box(head).top;
+                        const headBottom = box(head).bottom;
+                        const rowTop = box(list.firstElementChild).top;
+                        list.scrollTop = 150;
+                        const rowAfterScroll = box(list.firstElementChild).top;
+                        const headerAfterScroll = box(head).top;
+                        const listTop = box(list).top;
+                        const horizontal = table.scrollWidth > table.clientWidth + 1;
+                        if (horizontal) table.scrollLeft = 80;
+                        const firstHeaderCell = box(head.firstElementChild);
+                        const firstRowCell = box(list.firstElementChild.firstElementChild);
+                        return {
+                            outerOverflowY: getComputedStyle(table).overflowY,
+                            listOverflowY: getComputedStyle(list).overflowY,
+                            scrolling: list.scrollHeight > list.clientHeight,
+                            scrolled: list.scrollTop > 0,
+                            headerStayed: Math.abs(headerAfterScroll - headTop) <= 1,
+                            firstRowMoved: rowAfterScroll < rowTop - 50,
+                            listStartsBelowHeader: Math.abs(listTop - headBottom) <= 1,
+                            headerRowAligned: Math.abs(firstHeaderCell.left - firstRowCell.left) <= 1,
+                            horizontal,
+                            scrollLeft: table.scrollLeft,
+                        };
+                    }""")
+                    self.assertEqual(geometry["outerOverflowY"], "hidden", geometry)
+                    self.assertEqual(geometry["listOverflowY"], "auto", geometry)
+                    self.assertTrue(geometry["scrolling"], geometry)
+                    self.assertTrue(geometry["scrolled"], geometry)
+                    self.assertTrue(geometry["headerStayed"], geometry)
+                    self.assertTrue(geometry["firstRowMoved"], geometry)
+                    self.assertTrue(geometry["listStartsBelowHeader"], geometry)
+                    self.assertTrue(geometry["headerRowAligned"], geometry)
+                    if geometry["horizontal"]:
+                        self.assertGreater(geometry["scrollLeft"], 0, geometry)
+        finally:
+            page.close()
+
     def test_new_query_and_clear_invalidate_older_requests(self):
         page = self.new_page()
         try:
