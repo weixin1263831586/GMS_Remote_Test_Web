@@ -362,6 +362,36 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
     scrollbar-width: auto;
     scrollbar-color: auto;
 }
+/* Blink activates custom scrollbars only when the base pseudo-element
+   is styled. A :vertical-only rule leaves native arrows in standalone pages. */
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+    background: var(--darker-bg);
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-track {
+    background: var(--darker-bg);
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 4px;
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-button {
+    display: none;
+}
 :is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
     .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
     .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar:vertical {
