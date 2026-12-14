@@ -4,6 +4,41 @@
 
 
 class TableGeometryMixin:
+    def test_shared_scroll_rows_center_content_without_changing_cell_layout(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const host = document.createElement('div');
+                host.style.cssText = 'position:fixed;top:0;left:0;width:360px;height:180px';
+                host.innerHTML = '<table class="ui-table ui-table--scroll-rows" style="--ui-scroll-table-columns:1fr 1fr 1fr">'
+                    + '<thead><tr><th>名称</th><th>状态</th><th>操作</th></tr></thead>'
+                    + '<tbody><tr><td>普通文本</td><td><span class="ui-status">正常</span></td>'
+                    + '<td><div class="ui-table-actions"><button>确认</button></div></td></tr></tbody></table>';
+                document.body.append(host);
+                try {
+                    const rect = node => node.getBoundingClientRect();
+                    const center = box => (box.top + box.bottom) / 2;
+                    return [...host.querySelectorAll('th, td')].map(cell => {
+                        const range = document.createRange();
+                        range.selectNodeContents(cell);
+                        const child = cell.querySelector('button, .ui-status');
+                        const content = child ? rect(child) : range.getBoundingClientRect();
+                        return {height: rect(cell).height, delta: center(content) - center(rect(cell)),
+                            align: getComputedStyle(cell).alignContent,
+                            display: getComputedStyle(cell).display};
+                    });
+                } finally { host.remove(); }
+            }""")
+            self.assertEqual(len(result), 6, result)
+            for cell in result:
+                self.assertAlmostEqual(cell["height"], 36, delta=1, msg=str(result))
+                self.assertEqual(cell["align"], "center", result)
+                self.assertEqual(cell["display"], "block", result)
+                self.assertLessEqual(abs(cell["delta"]), 3, result)
+        finally:
+            page.close()
+
     def test_data_table_empty_rows_and_action_heading(self):
         page = self.new_page()
         try:

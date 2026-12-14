@@ -154,6 +154,38 @@ class RuntimeAutomationTests(RuntimeUiHarness):
                 }))"""
             )
             self.assertTrue(all(row["lines"] and row["height"] <= 50 for row in geometry), geometry)
+            # Measure actual text/element boxes, not the ineffective
+            # vertical-align computed value on blockified grid cells.
+            for width, height in ((1792, 856), (1440, 900), (1280, 720), (800, 720)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    alignment = page.locator("#ops-events .ats-ops-table").evaluate("""table => {
+                        const box = node => node.getBoundingClientRect();
+                        const center = rect => (rect.top + rect.bottom) / 2;
+                        return [...table.querySelectorAll('thead tr, tbody tr')].map(row => ({
+                            height: box(row).height,
+                            cells: [...row.cells].map(cell => {
+                                const range = document.createRange();
+                                range.selectNodeContents(cell);
+                                const control = cell.querySelector('button, .ui-status');
+                                const content = control ? box(control) : range.getBoundingClientRect();
+                                return {
+                                    label: cell.textContent.trim(),
+                                    height: box(cell).height,
+                                    offset: content.height ? center(content) - center(box(cell)) : null,
+                                    align: getComputedStyle(cell).alignContent,
+                                };
+                            })
+                        }));
+                    }""")
+                    for row in alignment:
+                        self.assertAlmostEqual(row["height"], 36, delta=1, msg=str(alignment))
+                        for cell in row["cells"]:
+                            self.assertEqual(cell["align"], "center", alignment)
+                            self.assertAlmostEqual(cell["height"], row["height"], delta=1, msg=str(alignment))
+                            if cell["offset"] is not None:
+                                self.assertLessEqual(abs(cell["offset"]), 3, alignment)
+            page.set_viewport_size({"width": 1792, "height": 856})
             self.assertEqual(disk_requests, [], disk_requests)
             self.capture_ats_evidence(page, "07-ops-compact")
             # Force enough rows to overflow. Native vertical scrolling must

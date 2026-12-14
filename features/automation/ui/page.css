@@ -405,7 +405,6 @@ textarea { min-height: 76px; resize: vertical;  }
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    vertical-align: middle;
 }
 .ats-ops-table td .ui-table-actions { flex-wrap: nowrap; }
 .ats-ops-table .badge { max-width: 100%; }

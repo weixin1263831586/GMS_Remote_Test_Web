@@ -282,6 +282,14 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     padding: var(--ui-table-cell-padding-block) var(--ui-table-cell-padding-inline);
     vertical-align: middle;
 }
+/* Scroll-row tables use grid rows, so their cells are blockified grid items.
+   vertical-align applies only to native table cells. Align the block contents
+   instead of the grid item itself: the full-height cell keeps its divider,
+   header background, text ellipsis and native inline/control layout. */
+table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
+    align-content: center;
+}
+
 /* A data row keeps its 36px height whether a cell holds text or a row action;
    the action button uses the dense control role. */
 :is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
