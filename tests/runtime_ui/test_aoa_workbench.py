@@ -245,6 +245,10 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
                         return {
                             header: singleLine(table.querySelector('.aoa-command-list-header').children),
                             rows: rows.every(row => singleLine(row.children)),
+                            rowCentered: [table.querySelector('.aoa-command-list-header'), ...rows]
+                                .every(row => [...row.children].filter(el => el.getClientRects().length
+                                    && getComputedStyle(el).visibility === 'visible')
+                                    .every(el => Math.abs(center(el) - center(row)) <= 2)),
                             compact: rows.every(row => row.closest('li').getBoundingClientRect().height <= 32),
                             nowrap: rows.every(row => getComputedStyle(row.querySelector('code')).whiteSpace === 'nowrap'),
                             actions: rows.every(row => {

@@ -1750,6 +1750,30 @@ class UiSizingContractTests(unittest.TestCase):
                 failures.append(f"{path}: {violation}")
         self.assertFalse(failures, "\n" + "\n".join(failures))
 
+    def test_non_native_table_rows_have_one_cross_axis_alignment_owner(self):
+        row_roles = (".suite-file-table-head", ".suite-file-row",
+                     ".aoa-command-list-header", ".aoa-command-row")
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        shared = [rule for _, selector, rule, _ in _css_leaf_rules(sizing)
+                  if all(role in selector.split(", ") for role in row_roles)
+                  and re.search(r"align-items:\s*center\b", rule)]
+        self.assertEqual(len(shared), 1, shared)
+        overrides = []
+        for path in _tracked_ui_sources():
+            if path.as_posix() == "web/static/css/ui-sizing.css":
+                continue
+            source = (ROOT / path).read_text(encoding="utf-8")
+            styles = [source] if path.suffix == ".css" else re.findall(
+                r"<style\b[^>]*>(.*?)</style\s*>", source, re.I | re.S)
+            for style in styles:
+                for _, selector, rule, line in _css_leaf_rules(style):
+                    # Match the row itself, not an intentional nested control.
+                    if any(part.strip().endswith(role)
+                           for part in selector.split(",") for role in row_roles):
+                        if re.search(r"(?<![\w-])align-(?:items|content|self)\s*:", rule):
+                            overrides.append(f"{path}:{line}: {selector}")
+        self.assertEqual(overrides, [], "\n".join(overrides))
+
     def test_table_geometry_scanner_detects_repeated_tokens_and_inline_rules(self):
         samples = (
             ("feature.css", ".ordinary td { height: 36px; }"),

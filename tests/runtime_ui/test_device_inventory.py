@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
+from tests.runtime_ui.table_geometry import assert_table_content_centered
 
 
 class RuntimeDeviceInventoryTests(RuntimeUiHarness):
@@ -469,6 +470,8 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                         });
                     }""")
                     self.assertEqual(clipped, [])
+                    if width >= 900:
+                        assert_table_content_centered(self, table, min_cells=10)
         finally:
             page.close()
 

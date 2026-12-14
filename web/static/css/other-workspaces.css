@@ -449,7 +449,7 @@
 #page-test-suites .suite-file-table-head,
 #page-test-suites.page-ui-rework .suite-file-row {
     display: grid; grid-template-columns: var(--suite-table-cols);
-    align-items: center; column-gap: var(--suite-row-gap);
+    column-gap: var(--suite-row-gap);
 }
 #page-test-suites .suite-file-table-head {
     flex: 0 0 auto;

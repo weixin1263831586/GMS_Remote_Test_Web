@@ -249,7 +249,6 @@
     overflow-y: hidden;
 }
 .aoa-command-list-header, .aoa-command-row {
-    align-items: center;
     display: grid;
 
     gap: 6px;

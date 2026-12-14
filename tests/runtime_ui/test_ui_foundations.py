@@ -280,7 +280,16 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                                     cell.innerHTML = '<div class="device-group-header">Worker</div>';
                                     groupHeight = group.getBoundingClientRect().height;
                                 }
+                                const centerOffset = cell => {
+                                    const bounds = cell.getBoundingClientRect();
+                                    const button = cell.querySelector('button');
+                                    const range = document.createRange();
+                                    range.selectNodeContents(cell);
+                                    const content = button ? button.getBoundingClientRect() : range.getBoundingClientRect();
+                                    return content.height ? (content.top + content.bottom - bounds.top - bounds.bottom) / 2 : 0;
+                                };
                                 results.push({
+                                    centerOffsets: [...head.rows[0].cells, ...row.cells].map(centerOffset),
                                     headerTheme: [...head.rows[0].cells].every(cell => {
                                         const style = getComputedStyle(cell);
                                         return style.backgroundColor === 'rgb(43, 38, 55)' && style.color === 'rgb(255, 255, 255)' && style.backgroundImage === 'none';
@@ -338,6 +347,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         self.assertTrue(item['middle'], item)
                         self.assertTrue(item['padding'], item)
                         self.assertTrue(item['headerTheme'], item)
+                        for offset in item.get('centerOffsets', []):
+                            self.assertLessEqual(abs(offset), 3, item)
                         if item['name'] == 'suite-file-table':
                             self.assertEqual(item['actionHeading'], 'center', item)
                         if item.get('groupHeight') is not None:
