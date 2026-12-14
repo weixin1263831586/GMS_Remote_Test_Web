@@ -1112,7 +1112,7 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
             page.goto(f'{self.base_url}/redmine-agent', wait_until='domcontentloaded')
             page.set_viewport_size({'width': 1200, 'height': 500})
             page.evaluate("switchTab('daily-brief')")
-            page.wait_for_function("typeof syncDailyBriefStickyTop === 'function'")
+            page.wait_for_function("document.querySelector('#tab-daily-brief').classList.contains('active')")
             page.evaluate("""() => {
                 singleIssueAnalysisHistory = Array.from({length: 12}, (_, index) => ({
                     run: {run_id: 'history-' + index, status: 'completed', started_at: '2026-09-16T10:00:00'},
@@ -1128,15 +1128,16 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
                     })),
                 };
                 document.getElementById('dailyBriefCard').innerHTML = renderDailyBriefInner(dailyBriefCache);
-                syncDailyBriefStickyTop();
             }""")
             header_h = page.evaluate(
                 "Math.ceil(document.querySelector('body > header').getBoundingClientRect().height)")
             single_bar = page.locator(
                 '#tab-daily-brief .daily-brief-single-section .daily-brief-toolbar')
             summary_bar = page.locator('#tab-daily-brief .daily-brief-summary .daily-brief-toolbar')
-            page.evaluate("window.scrollTo(0, 999999)")
+            page.locator('#tab-daily-brief').evaluate("el => el.scrollTop = el.scrollHeight")
             page.wait_for_timeout(120)
+            self.assertEqual(page.evaluate("window.scrollY"), 0)
+            self.assertGreater(page.locator('#tab-daily-brief').evaluate("el => el.scrollTop"), 0)
             # 深滚到晨报区：摘要工具栏吸附在页头下缘；「单号分析」工具栏
             # 随自己的区块滚出视口（top 为负）——同时只有一条工具栏驻留。
             self.assertAlmostEqual(
@@ -1146,7 +1147,7 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
                 single_bar.evaluate('(node) => node.getBoundingClientRect().top'),
                 header_h - 10)
             # 回到顶部：两条工具栏都在自然位置（未被吸附，卡片上沿有间距）。
-            page.evaluate("window.scrollTo(0, 0)")
+            page.locator('#tab-daily-brief').evaluate("el => el.scrollTop = 0")
             page.wait_for_timeout(120)
             self.assertGreater(
                 single_bar.evaluate('(node) => node.getBoundingClientRect().top'),
