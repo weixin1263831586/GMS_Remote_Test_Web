@@ -576,6 +576,9 @@ class AutomationOrchestrator:
                 report_timestamp=result.get("report_timestamp", ""),
                 report_id=result.get("report_id", run.get("report_id", "")),
                 test_summary_json=self._report_snapshot(run, result.get('report') or {}, collected=True),
+                result_json=self._merged_result_json(run, {
+                    "report_receipt": result.get("provenance") or {},
+                }),
             )
         if status == RUN_STATUS_ANALYZING:
             result = self.executor.analyze_report(run)

@@ -1223,9 +1223,19 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             # right job but missing build/worker provenance are not trusted.
             if expected and str(report.get(field) or "") != str(expected):
                 return {"success": False, "error": f"Report provenance missing or conflicting: {field}"}
+        # The ATS report capsule binds the exact job and physical device
+        # attestation; Cluster does not need a new business-specific Port.
+        from features.automation.provenance import report_provenance
+
+        try:
+            evidence = report_provenance(run, report)
+        except (TypeError, ValueError) as exc:
+            return {"success": False, "reconcile_required": True,
+                    "error": f"ATS report provenance not verified: {exc}"}
         timestamp = report.get("timestamp") or report.get("report_timestamp") or ""
         return {
             "success": True,
+            "provenance": evidence,
             "report_timestamp": timestamp,
             "report_id": report.get("report_id") or timestamp,
             "report": report,
