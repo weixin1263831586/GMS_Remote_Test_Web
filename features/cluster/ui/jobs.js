@@ -109,7 +109,8 @@ async function resolveClusterJobNavigation(job){
   }catch(_){/* Missing, inaccessible or temporarily unavailable: fail closed. */}
   return {kind:'unresolved',runId:''};
  }
- return {kind:job?.source_type==='test-ui'||candidate.startsWith('agent-op:')?'test':'unresolved',runId:''};
+ const historicalAgent=String(job?.request?.idempotency_key||'').startsWith('agent-op:')||candidate.startsWith('agent-op:');
+ return {kind:job?.source_type==='test-ui'||historicalAgent?'test':'unresolved',runId:''};
 }
 let selectedClusterJobNavigation={kind:'unresolved',runId:''};
 function matchesClusterJobReport(job,report){

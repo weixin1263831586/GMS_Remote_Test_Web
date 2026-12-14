@@ -1024,6 +1024,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             "local_server": plan.get("local_server", ""),
             "devices": _run_devices(run),
             "automation_run_id": run.get("id", ""),
+            "idempotency_key": run.get("id", ""),
             "device_reservation_id": run.get("device_reservation_id", ""),
             "build_id": run.get("jenkins_build_number", ""),
             "build_artifact_id": run.get("build_artifact_id", ""),

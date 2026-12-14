@@ -8,7 +8,7 @@ from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import Any, Protocol
 
 from paramiko import SFTPClient, SSHClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket
@@ -142,6 +142,24 @@ class SafePathJoin(Protocol):
     def __call__(self, base_dir: str, *parts: str) -> str: ...
 
 
+def test_task_identity(automation_run_id: str = "", idempotency_key: str = "") -> tuple[str, str]:
+    """Separate ATS provenance from submission identity, accepting legacy receipts.
+
+    The old Agent prefix remains a reserved compatibility namespace. Its
+    value must never become an ATS relationship or reservation identity.
+    ATS submissions without an explicit key retain their historic receipt key.
+    """
+    run_id = str(automation_run_id or "").strip()
+    key = str(idempotency_key or "").strip()
+    if run_id.startswith("agent-op:"):
+        if key and key != run_id:
+            raise ValueError("Conflicting legacy Agent operation and idempotency key")
+        key, run_id = run_id, ""
+    if run_id and key.startswith("agent-op:"):
+        raise ValueError("Agent operation key cannot identify an ATS run")
+    return run_id, key or run_id
+
+
 class TestStartRequest(BaseModel):
     # 空值表示部署配置中的本地 Worker。
     worker_id: str = ""
@@ -154,6 +172,7 @@ class TestStartRequest(BaseModel):
     devices: list[str] = Field(default_factory=list)
     client_id: str = "test_client"
     automation_run_id: str = ""
+    idempotency_key: str = Field(default="", max_length=256)
     device_reservation_id: str = ""
     build_id: str = ""
     build_artifact_id: str = ""
@@ -165,6 +184,13 @@ class TestStartRequest(BaseModel):
     queue_timeout_seconds: int = Field(default=0, ge=0, le=604800, strict=True)
     execution_timeout_seconds: int = Field(default=0, ge=0, le=604800, strict=True)
     output_idle_timeout_seconds: int = Field(default=0, ge=0, le=86400, strict=True)
+
+    @model_validator(mode="after")
+    def separate_task_identity(self) -> "TestStartRequest":
+        self.automation_run_id, self.idempotency_key = test_task_identity(
+            self.automation_run_id, self.idempotency_key,
+        )
+        return self
 
 
 class ClusterTestStarter(Protocol):

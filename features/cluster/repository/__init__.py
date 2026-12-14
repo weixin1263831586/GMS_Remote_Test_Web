@@ -13,6 +13,7 @@ from typing_extensions import Unpack
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
+from foundation.runtime_contracts import test_task_identity
 from foundation.task_mirror import (
     ensure_task_outbox,
     flush_task_outbox,
@@ -566,6 +567,12 @@ class ClusterRepository(
                 return None
             result = dict(row)
             result["request"] = json.loads(result.pop("request_json") or "{}")
+            request_data = result["request"]
+            if str(request_data.get("automation_run_id") or "").startswith("agent-op:"):
+                run_id, key = test_task_identity(
+                    request_data["automation_run_id"], request_data.get("idempotency_key", ""),
+                )
+                request_data.update(automation_run_id=run_id, idempotency_key=key)
             attempt = conn.execute("SELECT * FROM cluster_job_attempts WHERE id=?", (result["current_attempt_id"],)).fetchone()
             result["attempt"] = dict(attempt) if attempt else None
             if result["attempt"]:
@@ -574,7 +581,7 @@ class ClusterRepository(
             return result
 
     def get_job_by_automation_run(self, automation_run_id: str) -> dict[str, Any] | None:
-        if not automation_run_id:
+        if not automation_run_id or automation_run_id.startswith("agent-op:"):
             return None
         with self.connect() as conn:
             row = conn.execute(
@@ -582,6 +589,25 @@ class ClusterRepository(
                    WHERE json_extract(request_json, '$.automation_run_id')=?
                    ORDER BY created_at DESC LIMIT 1""",
                 (automation_run_id,),
+            ).fetchone()
+        return self.get_job(row["id"]) if row else None
+
+    def get_job_by_request_key(self, request_key: str) -> dict[str, Any] | None:
+        """Fallback for historical Jobs whose atomic receipt is missing.
+
+        Do not rewrite stored requests or receipts during a read. Preserve
+        the original key across upgrades while exposing ATS provenance separately.
+        """
+        if not request_key:
+            return None
+        with self.connect() as conn:
+            row = conn.execute(
+                """SELECT id FROM cluster_jobs
+                   WHERE json_extract(request_json, '$.idempotency_key')=?
+                      OR (COALESCE(json_extract(request_json, '$.idempotency_key'), '')=''
+                          AND json_extract(request_json, '$.automation_run_id')=?)
+                   ORDER BY created_at DESC LIMIT 1""",
+                (request_key, request_key),
             ).fetchone()
         return self.get_job(row["id"]) if row else None
 

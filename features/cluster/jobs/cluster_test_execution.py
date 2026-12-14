@@ -12,7 +12,7 @@ from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.execution_spec import SUITE_MODULE_EXTENSIONS
 from foundation.responses import error_response, success_response
-from foundation.runtime_contracts import TestStartRequest
+from foundation.runtime_contracts import TestStartRequest, test_task_identity
 from foundation.runtime_env import env_get
 
 
@@ -129,12 +129,15 @@ def start_cluster_test(request: TestStartRequest, client_id: str, *, actor_id: s
     """Translate the existing test form into a durable remote Worker job."""
     repository = get_cluster_service().repository
     owner_id = client_id
-    # automation_run_id（含 agent 的 agent-op:<operation_id>）是幂等去重键。
-    # 去重检查与任务创建必须在同一把跨进程 guard 内完成（ADR 0016 的
-    # job_request_guard / cluster_job_requests 回执表）：否则并发同 ID
-    # 请求都可能在创建前查不到既有任务而各自建 Job。回执与任务同事务
-    # 持久化；request_hash 保证同一 ID 换参数时显式冲突而不是静默复用。
-    if request.automation_run_id:
+    # Keep the existing cross-process receipt/guard contract. The key is
+    # independent of ATS provenance; old Agent keys map to the same receipt.
+    try:
+        run_id, request_key = test_task_identity(
+            request.automation_run_id, getattr(request, "idempotency_key", ""),
+        )
+    except ValueError as exc:
+        return error_response(str(exc), 400)
+    if request_key:
         # 指纹覆盖所有影响任务行为/权限/关联的参数：核心执行
         # 参数 + 设备预约（权限边界）+ 构建/Gerrit/Redmine 关联（报告
         # 归属）。local_server 等纯展示字段不纳入。
@@ -153,17 +156,21 @@ def start_cluster_test(request: TestStartRequest, client_id: str, *, actor_id: s
                 'execution_timeout_seconds', 'output_idle_timeout_seconds') if getattr(request, key, None)},
         })
         try:
-            with repository.job_request_guard(owner_id, request.automation_run_id):
+            with repository.job_request_guard(owner_id, request_key):
                 return _start_cluster_test_guarded(
                     request, client_id, fingerprint, actor_id=actor_id,
+                    run_id=run_id, request_key=request_key,
                 )
         except ApiError as exc:
             return exc.to_response()
-    return _start_cluster_test_guarded(request, client_id, None, actor_id=actor_id)
+    return _start_cluster_test_guarded(
+        request, client_id, None, actor_id=actor_id, run_id=run_id, request_key=request_key,
+    )
 
 
 def _start_cluster_test_guarded(
     request: TestStartRequest, client_id: str, fingerprint: str | None, *, actor_id: str,
+    run_id: str, request_key: str,
 ) -> Response:
     repository = get_cluster_service().repository
     owner_id = client_id
@@ -174,16 +181,16 @@ def _start_cluster_test_guarded(
             return error_response("Device reservation is missing or expired", 409)
         if reservation.get("owner_id") != owner_id:
             return error_response("Device reservation belongs to another owner", 409)
-        if request.automation_run_id and reservation.get("source_id") != request.automation_run_id:
+        if run_id and reservation.get("source_id") != run_id:
             return error_response("Device reservation belongs to another automation run", 409)
-    if request.automation_run_id:
+    if request_key:
         # 回执优先（原子去重）；哈希不符（同 ID 换参数）抛 409 不吞。
         # 无回执时回退 request_json 扫描，兜住历史上创建的无回执任务。
         existing = repository.find_job_request(
-            owner_id, request.automation_run_id, fingerprint or ""
+            owner_id, request_key, fingerprint or ""
         )
         if existing is None:
-            existing = repository.get_job_by_automation_run(request.automation_run_id)
+            existing = repository.get_job_by_request_key(request_key)
             if existing and existing.get("owner_id") == owner_id and fingerprint:
                 # 历史无回执任务：语义级比对关键字段，同 ID 换参数显式冲突。
                 prior = existing.get("request") or {}
@@ -209,11 +216,17 @@ def _start_cluster_test_guarded(
                     ).lower()
                 ):
                     return ApiError.conflict(
-                        "automation_run_id 已绑定不同参数的既有任务，请更换 operation_id 或复用原参数",
+                        "Idempotency key 已绑定不同参数的既有任务，请更换提交标识或复用原参数",
                     ).to_response()
         if existing:
             if existing.get("owner_id") != owner_id:
-                return error_response("Automation job belongs to another owner", 409)
+                return error_response("Test job belongs to another owner", 409)
+            prior_run, _ = test_task_identity(
+                (existing.get("request") or {}).get("automation_run_id", ""),
+                (existing.get("request") or {}).get("idempotency_key", ""),
+            )
+            if prior_run != run_id:
+                return ApiError.conflict("Idempotency key belongs to a different ATS association").to_response()
             # 崩溃窗口补偿：Job+回执已提交而 start_test 派发命令未写时
             # （Controller 在两段提交之间退出），直接返回 deduplicated
             # 会留下一个永远不会执行的 Job。replay_job_command 恢复
@@ -313,7 +326,7 @@ def _start_cluster_test_guarded(
     data = {"worker_id": request.worker_id, "suite_key": selected_suite["suite_key"],
             "suite_path": tools_path, "devices": request.devices, "argv": cmd_parts,
             "env": {}, "owner_id": owner_id, "actor_id": actor_id,
-            "source_type": "automation" if request.automation_run_id else "test-ui", "priority": 100,
+            "source_type": "automation" if run_id else "test-ui", "priority": 100,
             "exclusive_host": full_suite, "required_memory_gb": required_memory_gb,
             "test_module": request.test_module, "test_case": request.test_case,
             "retry_dir": request.retry_dir}
@@ -322,10 +335,11 @@ def _start_cluster_test_guarded(
         # 回执与任务同一事务提交（create_job_with_leases 内部处理）：
         # 崩溃后要么两者都在（find_job_request 命中），要么都不在（重试
         # 走创建），不存在"任务在、回执丢"的半状态。
-        data["_idempotency_key"] = request.automation_run_id
+        data["_idempotency_key"] = request_key
         data["_request_hash"] = fingerprint
     data.update({
-        "automation_run_id": request.automation_run_id,
+        "automation_run_id": run_id,
+        "idempotency_key": request_key,
         "device_reservation_id": request.device_reservation_id,
         "build_id": request.build_id,
         "build_artifact_id": request.build_artifact_id,
