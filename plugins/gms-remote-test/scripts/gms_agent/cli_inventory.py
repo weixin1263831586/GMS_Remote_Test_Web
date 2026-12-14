@@ -108,20 +108,15 @@ def _tool_records(shard_path: Path) -> list:
     return tools
 
 
-def load_tool_registry(path: Path) -> ToolRegistry:
-    """Load and validate the capability registry next to ``path``.
-
-    Tool groups affect disclosure, not authorization. Invalid metadata must
-    not enable a direct HTTP route, introduce an unregistered tool or leave a
-    bound command without a typed declaration.
-    """
-    entries = json.loads(path.read_text(encoding="utf-8"))
+def load_command_registry(path: Path) -> list:
+    """Read one canonical command catalog for discovery, routing and MCP."""
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Command registry unreadable: {error}") from error
     if not isinstance(entries, list):
         raise ValueError("Command registry must be a list")
-    routes: dict = {}
-    toolsets: dict = {}
-    names: set = set()
-    bound: list = []
+    names = set()
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("Invalid command registry entry")
@@ -129,6 +124,27 @@ def load_tool_registry(path: Path) -> ToolRegistry:
         if not isinstance(name, str) or canonical_command_name(name) != name or name in names:
             raise ValueError("Invalid or duplicate command registry name")
         names.add(name)
+        for flag in ("requires_auth", "requires_elevation", "requires_explicit_authorization",
+                     "human_session_required", "agent_safe_unattended", "external_side_effects",
+                     "supports_json", "resource_intensive"):
+            if flag in entry and not isinstance(entry[flag], bool):
+                raise ValueError(f"{name}: {flag} must be boolean")
+    return entries
+
+
+def load_tool_registry(path: Path) -> ToolRegistry:
+    """Load and validate the capability registry next to ``path``.
+
+    Tool groups affect disclosure, not authorization. Invalid metadata must
+    not enable a direct HTTP route, introduce an unregistered tool or leave a
+    bound command without a typed declaration.
+    """
+    entries = load_command_registry(path)
+    routes: dict = {}
+    toolsets: dict = {}
+    bound: list = []
+    for entry in entries:
+        name = entry["name"]
         tools = entry.get("mcp_tools", [])
         groups = entry.get("mcp_toolsets", {})
         if (
@@ -190,8 +206,8 @@ def cli_command_names(cli: Path) -> set[str]:
                    for name in re.findall(r"^(gms-rt-[a-z0-9-]+)\(\)", text, re.M)}
     registry = cli.parent / "cli" / "command-registry.json"
     if registry.is_file():
-        names = [entry["name"] for entry in json.loads(registry.read_text(encoding="utf-8"))]
-        if len(names) != len(frozenset(names)) or frozenset(names) != implemented:
+        names = {entry["name"] for entry in load_command_registry(registry)}
+        if names != implemented:
             raise ValueError("CLI command registry does not match implementations")
     elif any("command-registry.json" in text for text in sources):
         raise ValueError("CLI command registry missing")
