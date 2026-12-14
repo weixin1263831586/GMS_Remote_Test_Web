@@ -6,7 +6,7 @@ import re
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
-from requests.exceptions import RequestException, SSLError, Timeout
+from requests.exceptions import ConnectionError, RequestException, SSLError, Timeout
 
 from foundation.outbound import create_http_session, same_http_origin
 from foundation.transport_policy import SERVICE_REST, transport_error_from_exception
@@ -86,10 +86,12 @@ class JenkinsClient:
         except RequestException as exc:
             failure = transport_error_from_exception(exc, service="Jenkins")
             retryable = not isinstance(exc, SSLError) and (
-                isinstance(exc, Timeout) or failure.kind == "unavailable"
+                isinstance(exc, (Timeout, ConnectionError))
             )
             return None, {"success": False, "error": str(failure), "retry": retryable}
         status = response.status_code
+        if 300 <= status < 400:
+            return None, {"success": False, "error": "Jenkins status polling redirect is not allowed"}
         if not 200 <= status < 300:
             return None, {
                 "success": False, "error": f"Jenkins status query failed (HTTP {status})",
