@@ -584,3 +584,58 @@ class AutomationOrchestratorTests(unittest.TestCase):
             self.assertEqual(result["flash_command_id"], "cmd-flash")
             snapshot = json.loads(result["result_json"])
             self.assertEqual(snapshot["resource_cleanup"]["state"], "reconcile_required")
+
+    def test_post_flash_retry_is_paced_persisted_and_exhausted_after_restart(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class Probe(StubAutomationExecutor):
+            calls = 0
+
+            def verify_post_flash(self, run):
+                self.calls += 1
+                return {"success": True, "running": True, "retry": True,
+                        "error": "Device still booting"}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest(test_plan={
+                "flash": {"verify": {"retries": 2, "retry_delay": 10}},
+            }).to_run_dict("run_retry_budget")
+            run.update(status="post_flash_verifying", current_stage="post_flash_verifying")
+            store.create_run(run)
+            executor = Probe()
+            first = AutomationOrchestrator(store, executor).advance_run(run["id"])
+            self.assertEqual(first["status"], "post_flash_verifying")
+            self.assertEqual(json.loads(first["result_json"])["stage_retry"]["attempts"], 1)
+            self.assertTrue(first["not_before"])
+            reopened = AutomationOrchestrator(store, executor)
+            reopened.advance_run(run["id"])
+            self.assertEqual(executor.calls, 1)
+            seed_run(store, run["id"], not_before="2000-01-01T00:00:00.000000Z")
+            last = reopened.advance_run(run["id"])
+            self.assertEqual(last["status"], "flash_failed")
+            self.assertEqual(executor.calls, 2)
+            self.assertEqual(last["not_before"], "")
+
+    def test_delayed_stage_can_still_be_cancelled_without_waiting(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest().to_run_dict("run_delayed_cancel")
+            run.update(status="report_collecting", current_stage="report_collecting",
+                       not_before="2099-01-01T00:00:00.000000Z")
+            store.create_run(run)
+            executor = StubAutomationExecutor()
+            orchestrator = AutomationOrchestrator(store, executor)
+            self.assertEqual(orchestrator.advance_run(run["id"])["status"], "report_collecting")
+            result = orchestrator.cancel_run(run["id"])
+            self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(result["not_before"], "")
+
