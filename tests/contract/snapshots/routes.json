@@ -315,6 +315,12 @@
     "methods": [
       "POST"
     ],
+    "path": "/api/automation/gerrit/patchset/resolve"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
     "path": "/api/automation/gerrit/poll"
   },
   {
