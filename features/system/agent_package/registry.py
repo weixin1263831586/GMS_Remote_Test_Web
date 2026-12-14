@@ -31,13 +31,16 @@ import asyncio
 import hashlib
 import logging
 import re
+import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import Response
 
 from features.system.agent_package.builder import build_package_bytes, payload_files, read_declared_version
+from foundation.config_paths import runtime_data_root
 from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response
 from foundation.runtime_env import env_get
@@ -75,12 +78,43 @@ def _build_archive(version: str) -> bytes:
 # registry rebuilds the zip from the live working tree on EVERY request, so
 # the same version string could serve different bytes after an edit (and
 # installed hosts that already see that version never re-download). The
-# FIRST build after process start pins (sha256, archive) for that version;
-# any later rebuild whose sha256 differs is refused (500) instead of being
-# served — same version, same bytes, for every client, forever.
+# First publication records the digest in durable release metadata. The
+# in-memory cache only avoids rebuilding bytes; it is not the authority.
+# The publication ledger survives restarts and archive cleanup.
 _IMMUTABLE_CACHE: dict[str, tuple[str, bytes]] = {}
 _SOURCE_STAMPS: dict[str, tuple] = {}
 _ARCHIVE_LOCK = threading.Lock()
+
+
+def _publication_ledger_path() -> Path:
+    # Release identities are durable metadata, not reclaimable package bytes.
+    return runtime_data_root(PROJECT_ROOT) / "settings" / "agent-publications.sqlite3"
+
+
+def _pin_publication(version: str, digest: str) -> None:
+    """Atomically bind a version to its first digest across worker processes.
+
+    Never replace or prune a binding when package bytes are removed.
+    Database errors propagate to the endpoint, which must fail closed.
+    """
+    path = _publication_ledger_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path, timeout=30)) as connection:
+        with connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS publications "
+                "(version TEXT PRIMARY KEY, sha256 TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO publications(version, sha256) VALUES (?, ?) "
+                "ON CONFLICT(version) DO NOTHING",
+                (version, digest),
+            )
+            pinned = connection.execute(
+                "SELECT sha256 FROM publications WHERE version = ?", (version,)
+            ).fetchone()[0]
+            if pinned != digest:
+                raise DriftedVersionError(version, pinned, digest)
 
 
 def _immutable_archive(version: str) -> bytes:
@@ -92,7 +126,9 @@ def _archive_for_source(version: str) -> bytes:
     if _bundled_agent is not None:
         if version != _bundled_agent.VERSION:
             raise FileNotFoundError("bundled Agent package version unavailable")
-        return _bundled_agent.ARCHIVE
+        archive = _bundled_agent.ARCHIVE
+        _pin_publication(version, hashlib.sha256(archive).hexdigest())
+        return archive
     # Metadata changes trigger a full rebuild/hash; unchanged files reuse bytes.
     stamp = tuple((str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_mode)
                   for path, _ in payload_files(AGENT_PACKAGE_DIR)
@@ -114,7 +150,9 @@ def _archive_for_source(version: str) -> bytes:
         _SOURCE_STAMPS[version] = stamp
         return pinned_archive
     archive = build_package_bytes(AGENT_PACKAGE_DIR, version, client="universal")
-    _IMMUTABLE_CACHE[version] = (hashlib.sha256(archive).hexdigest(), archive)
+    digest = hashlib.sha256(archive).hexdigest()
+    _pin_publication(version, digest)
+    _IMMUTABLE_CACHE[version] = (digest, archive)
     _SOURCE_STAMPS[version] = stamp
     return archive
 
@@ -170,7 +208,7 @@ async def agent_package_manifest(request: Request):
         return error_response("agent package payload 未生成", status_code=404)
     try:
         archive = await asyncio.to_thread(_immutable_archive, version)
-    except (DriftedVersionError, FileNotFoundError, ValueError):
+    except (DriftedVersionError, OSError, sqlite3.Error, ValueError):
         message = record_internal_error(
             logger, "Agent package 构建", "agent package manifest build failed"
         )
@@ -211,7 +249,7 @@ async def agent_package_download(version: str, request: Request):
         )
     try:
         archive = await asyncio.to_thread(_immutable_archive, version)
-    except (DriftedVersionError, FileNotFoundError, ValueError):
+    except (DriftedVersionError, OSError, sqlite3.Error, ValueError):
         message = record_internal_error(
             logger, "Agent package 构建", "agent package download build failed"
         )
