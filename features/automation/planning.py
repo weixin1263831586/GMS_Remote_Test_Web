@@ -123,7 +123,8 @@ class AutomationPlanner:
         principal = self._authorize(base)
         body = {key: base[key] for key in AutomationRunCreateRequest.model_fields if key in base}
         body.update(test_plan=json_object(base['test_plan_json']), devices=json.loads(base['devices_json']))
-        self.service._prepare_cluster_plan(body, body['test_plan'])
+        self.service._require_patch_authority(body['test_plan'].get('build') or {}, principal)
+        self.service._prepare_cluster_plan(body, body['test_plan'], owner_id=principal.resource_owner_id)
         run = AutomationRunCreateRequest(**body).to_run_dict(self.service.new_run_id())
         run.update(created_by=base['created_by'], actor_id=principal.actor_id,
                    created_by_username=base['created_by_username'],
@@ -176,6 +177,12 @@ class AutomationPlanner:
             plan.pop(key, None)
         principal = self._authorize({**run, 'test_plan_json': json.dumps(plan)})
         retry_capabilities = automation_granted_capabilities(principal, plan)
+        origin = evidence.get('retry_origin') or {}
+        patch_receipt = (evidence.get('build_receipt') or {}).get('applied_gerrit_patch')
+        firmware_sha256 = (evidence.get('flash_receipt') or {}).get('firmware_sha256')
+        if expected and origin.get('fingerprint') == expected:
+            patch_receipt = patch_receipt or origin.get('applied_gerrit_patch')
+            firmware_sha256 = firmware_sha256 or origin.get('firmware_sha256')
         child = AutomationRunCreateRequest(
             profile_id=run['profile_id'], project=run['project'], branch=run['branch'],
             artifact_path=run['artifact_path'], devices=json.loads(run['devices_json']), test_plan=plan,
@@ -203,6 +210,8 @@ class AutomationPlanner:
                          'build_id': run.get('jenkins_build_number', ''),
                          'build_artifact_id': run.get('build_artifact_id', ''),
                          'fingerprint': plan.get('retry_fingerprint', ''),
+                         'applied_gerrit_patch': patch_receipt,
+                         'firmware_sha256': firmware_sha256,
                      }}, ensure_ascii=False))
         return 'retried', {'run': child, 'secrets': {}}
 

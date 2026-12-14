@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import posixpath
 import re
@@ -395,8 +396,8 @@ class SshTmuxBuildBackend:
         commands = [
             "#!/usr/bin/env bash",
             "set -o pipefail",
-            f"cd {shlex.quote(prepared.workspace)}",
-            *[str(cmd) for cmd in init_commands or []],
+            f"cd {shlex.quote(prepared.workspace)} || exit $?",
+            *["{\n" + str(cmd) + "\n} || exit $?" for cmd in init_commands or [] if str(cmd).strip()],
             prepared.command,
         ]
         script = "\n".join(commands) + "\n"
@@ -424,7 +425,7 @@ class SshTmuxBuildBackend:
             f"rm -f {shlex.quote(log_path)} {shlex.quote(rc_path)} {shlex.quote(done_path)} && "
             f"printf %s {shlex.quote(script_b64)} | base64 -d > {shlex.quote(script_path)} && "
             f"chmod +x {shlex.quote(script_path)} && "
-            f"tmux kill-session -t {shlex.quote(session)} 2>/dev/null || true; "
+            f"(tmux kill-session -t {shlex.quote(session)} 2>/dev/null || true) && "
             f"{tmux_command}"
         )
         code, out, err = self._run(server, remote, timeout=30)
@@ -473,7 +474,25 @@ class SshTmuxBuildBackend:
             if line.isdigit():
                 rc = int(line)
                 break
-        artifacts = self.discover_artifacts(server=server, workspace=job.get("remote_workspace", ""), patterns=artifact_patterns)
+        workspace = job.get("remote_workspace", "")
+        patch = json.loads(job.get("manifest_json") or "{}").get("gerrit_patch")
+        if patch:
+            if rc:
+                return {"status": "failed", "error": "补丁准备或固件编译失败，请查看构建日志"}
+            from .gerrit_workspace import GERRIT_BUILD_MARKER, patch_source_receipt
+
+            marker = str(PurePosixPath(workspace) / GERRIT_BUILD_MARKER)
+            code, evidence, _ = self._run(
+                server, shlex.join(["head", "-c", "512", "--", marker]), timeout=10,
+            )
+            receipt = patch_source_receipt(evidence, patch) if code == 0 else None
+            if not receipt:
+                return {"status": "failed", "error": "缺少已应用 Gerrit Patchset 的构建回执"}
+            artifacts = self.discover_artifacts(
+                server=server, workspace=workspace, patterns=artifact_patterns, newer_than=marker,
+            )
+            return {"status": "completed", "artifacts": artifacts, "applied_gerrit_patch": receipt}
+        artifacts = self.discover_artifacts(server=server, workspace=workspace, patterns=artifact_patterns)
         if rc == 0:
             return {"status": "completed", "artifacts": artifacts}
         return {"status": "failed", "error": f"build exited with code {rc}", "artifacts": artifacts}
@@ -617,10 +636,13 @@ class SshTmuxBuildBackend:
         finally:
             _close_quietly(sftp, ssh)
 
-    def discover_artifacts(self, *, server: dict[str, Any], workspace: str, patterns: list[str]) -> list[dict[str, Any]]:
+    def discover_artifacts(
+        self, *, server: dict[str, Any], workspace: str, patterns: list[str], newer_than: str = "",
+    ) -> list[dict[str, Any]]:
         if not patterns:
             return []
         find_parts = []
+        freshness = f"-newer {shlex.quote(newer_than)} " if newer_than else ""
         for pattern in patterns[:20]:
             relative = PurePosixPath(str(pattern))
             parts = relative.parts
@@ -636,7 +658,7 @@ class SshTmuxBuildBackend:
             full_pattern = PurePosixPath(workspace) / relative
             find_parts.append(
                 f"find {shlex.quote(str(search_root))} -maxdepth {remaining_depth} "
-                f"-path {shlex.quote(str(full_pattern))} -type f "
+                f"-path {shlex.quote(str(full_pattern))} -type f {freshness}"
                 "-printf '%p\\t%s\\t%TY-%Tm-%TdT%TH:%TM:%TSZ\\n' 2>/dev/null || true"
             )
         command = " ; ".join(find_parts)

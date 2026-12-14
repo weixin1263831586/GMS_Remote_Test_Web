@@ -29,6 +29,7 @@ from .access import (
 from .api import router
 from .authority import (
     AUTOMATION_PLAN_CAPABILITIES,
+    AutomationCapabilityError,
     MachineAuthorityError,
     automation_authority,
     automation_granted_capabilities,
@@ -62,6 +63,7 @@ __all__ = [
     "AUTOMATION_PLAN_CAPABILITIES",
     "ROLE_PERMISSIONS",
     "AuthService",
+    "AutomationCapabilityError",
     "CurrentUser",
     "IdentityContext",
     "MachineAuthorityError",

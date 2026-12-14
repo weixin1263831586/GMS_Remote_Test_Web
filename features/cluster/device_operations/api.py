@@ -273,6 +273,10 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         if getattr(request.state, "auth_method", None) == "machine_authority":
             _require_machine_reservation(request, body.worker_id, requested)
     automation_run_id = str(body.automation_run_id or "").strip()
+    if body.aoa_run_when_adb_online:
+        if not automation_run_id or body.action != "aoa_sequence":
+            raise ApiError.invalid_semantics("烧写后必须回放仅适用于 ATS AOA 序列")
+        action_payload["skip_if_adb_online"] = False
     if body.action == "wifi" and body.verify_wifi and automation_run_id:
         action_payload["wifi_run_id"] = automation_run_id
     if body.aoa_semantic_plan is not None:
@@ -320,7 +324,9 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     else:
         operation_id = f"device-action-{uuid.uuid4().hex}"
     action_payload["request_sha256"] = digest
-    action_payload["skip_if_adb_online"] = bool(automation_run_id) and body.action == "aoa_sequence"
+    action_payload["skip_if_adb_online"] = (
+        bool(automation_run_id) and body.action == "aoa_sequence" and not body.aoa_run_when_adb_online
+    )
     needs_mapping = (body.aoa_touch_mapping is not None or body.aoa_source_touch_mapping is not None
         or body.aoa_mapping_policy in {"unsupported", "direct_calibrated", "pointer_calibrated"}
         or (body.action == "aoa_record_input" and (body.aoa_record.get("touch_mapping") is not None

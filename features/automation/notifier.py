@@ -141,7 +141,24 @@ def _send_gerrit(run: dict[str, Any], reporting: dict[str, Any]) -> dict[str, An
             str(run.get("created_by") or "automation")
         ).get_gerrit_dashboard_config()
         verified = None
-        if reporting.get("gerrit_verified_label"):
+        result = json.loads(run.get("result_json") or "{}")
+        receipt = (result.get("build_receipt") or {}).get("applied_gerrit_patch") or {}
+        firmware_sha256 = (result.get("flash_receipt") or {}).get("firmware_sha256")
+        observed = result.get("post_flash") or {}
+        origin = result.get("retry_origin") or {}
+        if (
+            run.get("source_type") == "auto_retry" and origin.get("fingerprint")
+            and observed.get("fingerprint") == origin["fingerprint"]
+        ):
+            receipt = origin.get("applied_gerrit_patch") or {}
+            firmware_sha256 = origin.get("firmware_sha256")
+        patchset = str(run.get("gerrit_patchset") or "")
+        verified_source = bool(
+            receipt.get("commit") and receipt.get("tree") and run.get("build_artifact_id")
+            and firmware_sha256 and observed.get("verified") is True
+            and receipt.get("change_id") == str(change_id) and receipt.get("patchset") == patchset
+        )
+        if reporting.get("gerrit_verified_label") and verified_source:
             # Verified 只反映用例结果，不反映流水线是否跑完：报告可靠且
             # 无失败才投 +1，明确存在失败用例投 -1；统计缺失或不完整时
             # 不投票，提示人工检查（执行完成 ≠ 测试通过）。
@@ -155,12 +172,15 @@ def _send_gerrit(run: dict[str, Any], reporting: dict[str, Any]) -> dict[str, An
                     "gerrit verified vote withheld: report outcome unknown (%s)",
                     run.get("id") or run.get("profile_id") or "-",
                 )
+        if verified is None and not reporting.get("gerrit_comment"):
+            return {"transport": "gerrit", "sent": False, "reason": "未确认补丁固件来源或测试结果"}
         result = _run_async(post_gerrit_review(
             cfg,
             change_id=str(change_id),
-            patchset=str(run.get("gerrit_patchset") or ""),
+            patchset=patchset,
             message=_summarize(run) if reporting.get("gerrit_comment") else "",
             verified=verified,
+            expected_commit=receipt.get("commit", "") if verified is not None else "",
         ))
         return {"transport": "gerrit", **result}
     except Exception:

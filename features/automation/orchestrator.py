@@ -371,6 +371,9 @@ class AutomationOrchestrator:
                     or (result.get("artifact") or {}).get("id", ""),
                     "artifact_sha256": (result.get("artifact") or {}).get("sha256", ""),
                     "artifact_error": result.get("artifact_error", ""),
+                    "applied_gerrit_patch": (
+                        ((result.get("build") or {}).get("manifest") or {}).get("applied_gerrit_patch")
+                    ),
                 }}),
                 build_artifact_id=(
                     (result.get("artifact") or {}).get("artifact_id")
@@ -497,8 +500,14 @@ class AutomationOrchestrator:
                 return self._fail(run, RUN_STATUS_AOA_FAILED,
                                   "AOA recovery did not verify ADB online",
                                   {**result, "reconcile_required": True})
+            skipped = aoa_result.get("skipped") is True
+            if skipped and (json.loads(run["test_plan_json"]).get("aoa") or {}).get("run_when_adb_online"):
+                return self._fail(run, RUN_STATUS_AOA_FAILED, "Required AOA sequence was not played", result)
             return self._transition(
-                run, RUN_STATUS_POST_FLASH_VERIFYING, "AOA recovery completed, verifying firmware", result,
+                run, RUN_STATUS_POST_FLASH_VERIFYING,
+                "ADB is already online, verifying firmware" if skipped
+                else "AOA sequence completed, verifying firmware", result,
+                result_json=self._merged_result_json(run, {"aoa_result": aoa_result}),
                 aoa_command_id=result.get("command_id", run.get("aoa_command_id", "")),
             )
         if status == RUN_STATUS_WIFI_CONNECTING:

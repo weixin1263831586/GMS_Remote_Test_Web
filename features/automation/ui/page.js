@@ -58,6 +58,9 @@ function renderTaskReview() {
             ['源码目录', qs('build-workspace').value],
             ['Lunch Target', qs('build-lunch-target').value],
             ['编译命令', plan.build?.parameters?.build_command],
+            ['SDK 来源', plan.build?.sdk_source_id || '不绑定'],
+            ...(plan.build?.sdk_revision ? [['SDK Revision', plan.build.sdk_revision]] : []),
+            ...(plan.build?.gerrit_patch ? [['Gerrit 补丁', `Change ${plan.build.gerrit_patch.change_id} / Patchset ${plan.build.gerrit_patch.patchset}（服务端解析校验）`]] : []),
         ] : kind.value === 'firmware' ? [
             ['固件来源', qs('automation-artifact').value],
         ] : [['固件操作', '不编译、不烧写']]],
@@ -65,16 +68,22 @@ function renderTaskReview() {
             ['测试主机', optionText('automation-worker')],
             ['目标设备', selected.join('、') || '按模板规则自动选择空闲设备'],
             ['AOA 恢复', plan.aoa?.mode === 'user_build_recovery' ? (optionText('automation-aoa-profile') || '任务模板') : '不执行'],
-            ...(plan.aoa?.mode === 'user_build_recovery' ? [['ADB 等待', plan.aoa.wait_adb_seconds ? plan.aoa.wait_adb_seconds + ' 秒' : '沿用配置']] : []),
+            ...(plan.aoa?.mode === 'user_build_recovery' ? [
+                ['ADB 等待', plan.aoa.wait_adb_seconds ? plan.aoa.wait_adb_seconds + ' 秒' : '沿用配置'],
+                ['回放时机', plan.aoa.run_when_adb_online ? '烧写后必须回放' : '仅在 ADB 不可用时恢复'],
+            ] : []),
             ['Wi-Fi 验证', plan.wifi?.ssid || '不连接指定网络'],
         ]],
         ['测试与 Retry', [
-            ['测试方式', plan.test_mode === 'skip' ? '跳过测试' : plan.retry_dir ? '历史报告 Retry' : '正常测试'],
+            ['测试方式', plan.test_mode === 'skip' ? '跳过测试（仅固件准备）' : plan.retry_dir ? '历史报告 Retry' : '正常测试'],
             ...(plan.test_mode === 'skip' ? [] : [
                 ['测试类型', plan.test_type],
-                ['测试套件', optionText('automation-test-suite') || '自动匹配'],
-                ...(plan.retry_dir ? [['原始结果目录', plan.retry_dir]] : [['测试范围', plan.test_module || '按测试配置执行']]),
-                ['失败重试', plan.retry_policy.max_retries ? plan.retry_policy.max_retries + ' 次 / 间隔 ' + plan.retry_policy.delay_seconds + ' 秒' : '关闭'],
+                ['测试套件', plan.test_suite || optionText('automation-test-suite') || '自动匹配'],
+                ...(plan.retry_dir ? [
+                    ['历史报告目录', plan.retry_dir],
+                    ['Retry 主机', plan.worker_id || optionText('automation-worker')],
+                ] : [['测试范围', plan.test_module || '按测试配置执行']]),
+                ['失败用例自动 Retry', plan.retry_policy.max_retries ? plan.retry_policy.max_retries + ' 次 / 间隔 ' + plan.retry_policy.delay_seconds + ' 秒（仅归档失败用例，不重复构建或烧写）' : '关闭'],
             ]),
         ]],
     ];
@@ -270,7 +279,7 @@ async function dryRunProfile() {
         const result = qs('dryrun-result');
         const req = data.run_request || {};
         result.innerHTML = `<span class="badge ui-status ${data.matched ? 'completed is-success' : 'failed is-danger'}">${data.matched ? '匹配' : '未匹配'}</span>`
-            + (data.matched ? `<div class="muted" style="margin-top:6px">将创建运行：${esc(req.profile_id || profileId)} / ${esc(req.test_plan?.test_type || '-')} / 设备 ${(req.devices || []).length}</div>` : '');
+            + (data.matched ? `<div class="muted" style="margin-top:6px">匹配成功（预览，未创建运行）：${esc(req.profile_id || profileId)} / ${esc(req.test_plan?.test_type || '-')} / 设备 ${(req.devices || []).length}</div>` : '');
         toast(data.matched ? '试运行：匹配，会创建运行' : '试运行：未匹配');
     } catch (err) { toast(err.message); }
 }

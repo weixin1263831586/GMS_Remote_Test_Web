@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from features.auth import (
     AGENT_ROLE,
+    AutomationCapabilityError,
     CurrentUser,
     MachineAuthorityError,
     browser_session_page,
@@ -23,12 +24,14 @@ from features.auth import (
     require_human_principal_when_auth_required,
     require_role,
 )
+from features.automation.build_inputs import resolve_build_patchset
 from features.automation.repository import AutomationStore
 from features.automation.service import (
     AutomationNotFoundError,
     AutomationService,
 )
 from features.cluster import get_cluster_service
+from features.gerrit import GerritSourceError
 from features.users import owner_id_from_request
 from foundation import cluster_port
 from foundation.config import settings
@@ -234,7 +237,7 @@ async def dry_run_automation_profile(
         data = automation_service.dry_run_profile(profile_id, req)
     except AutomationNotFoundError as exc:
         return error_response(str(exc), 404)
-    return {'success': True, 'data': data}
+    return {'success': True, 'data': mask_profile_secrets(data)}
 
 
 @router.post('/runs')
@@ -253,6 +256,8 @@ async def create_automation_run(
             req, created_by=owner, principal=principal,
             elevated=is_elevated(request),
         )
+    except AutomationCapabilityError as exc:
+        raise _automation_capability_error(exc) from exc
     except ValueError as exc:
         return error_response(str(exc), 400)
     return {'success': True, 'data': run}
@@ -271,8 +276,37 @@ async def preflight_automation_run(
         data = automation_service.preflight(
             req, principal=principal, elevated=is_elevated(request)
         )
+        build = (req.get('test_plan') or {}).get('build') or {}
+        if 'gerrit_patch' in build:
+            data['gerrit_patch'] = await resolve_build_patchset(principal.resource_owner_id, build['gerrit_patch'])
+    except GerritSourceError as exc:
+        raise ApiError.from_status(str(exc), exc.status_code) from exc
+    except AutomationCapabilityError as exc:
+        raise _automation_capability_error(exc) from exc
     except ValueError as exc:
         return error_response(str(exc), 409)
+    return {'success': True, 'data': data}
+
+
+def _automation_capability_error(exc: AutomationCapabilityError) -> ApiError:
+    return ApiError.forbidden(
+        str(exc),
+        details={'elevation_required': True, 'missing_capabilities': exc.missing},
+        next_actions=({'action': '使用管理员凭据临时提权，或请管理员授予所需权限'},),
+    )
+
+
+@router.post('/gerrit/patchset/resolve')
+async def resolve_automation_patchset(
+    req: dict[str, Any],
+    admin: CurrentUser = Depends(require_role("admin")),
+):
+    try:
+        data = await resolve_build_patchset(admin.resource_owner_id, req)
+    except ValueError as exc:
+        raise ApiError.invalid_semantics(str(exc)) from exc
+    except GerritSourceError as exc:
+        raise ApiError.from_status(str(exc), exc.status_code) from exc
     return {'success': True, 'data': data}
 
 
@@ -483,9 +517,18 @@ async def get_automation_run_trace(
             'commit': {
                 'gerrit_change_id': run.get('gerrit_change_id') or '',
                 'branch': run.get('branch') or '',
+                'project': run.get('project') or '',
                 'gerrit_patchset': run.get('gerrit_patchset') or '',
                 'gerrit_subject': run.get('gerrit_subject') or '',
+                'applied_patch': (
+                    (result_summary.get('build_receipt') or {}).get('applied_gerrit_patch')
+                    or (result_summary.get('retry_origin') or {}).get('applied_gerrit_patch')
+                ),
             },
+            'firmware_sha256': (
+                (result_summary.get('flash_receipt') or {}).get('firmware_sha256')
+                or (result_summary.get('retry_origin') or {}).get('firmware_sha256') or ''
+            ),
             'report_timestamp': run.get('report_timestamp') or '',
             'report_id': run.get('report_id') or '',
             'result_summary': result_summary,

@@ -43,6 +43,10 @@ async function deleteBuildJob(jobId) {
 }
 
 async function compileAndJump() {
+    if (gerritPatchActive()) {
+        toast('已开启 Gerrit 补丁：独立编译不检出补丁，请用「预检并启动」创建任务');
+        return;
+    }
     try {
         const build = collectBuildPlan({forceBuild: true});
         if (!build) throw new Error('请填写编译服务器、模板、源码目录和 lunch target');

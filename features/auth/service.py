@@ -281,6 +281,15 @@ class AuthService(
             ).fetchone()
         return self._row_to_user(row)
 
+    def get_enabled_account(self, account_id: str) -> CurrentUser | None:
+        """Resolve a background task owner by stable platform account ID."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM platform_users WHERE id = ? AND disabled = 0",
+                (account_id.strip(),),
+            ).fetchone()
+        return self._row_to_user(row)
+
     def user_exists(self, username: str) -> bool:
         with self._connect() as conn:
             return conn.execute(

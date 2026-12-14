@@ -62,6 +62,8 @@ class BuildServerConfig(BaseModel):
     max_concurrent_jobs: int = 1
     backend: str = "ssh"
     artifact_patterns: list[str] = Field(default_factory=list)
+    gerrit_patch_builds: bool = False
+    gerrit_fetch_base: str = ""
 
 
 class BuildTemplateConfig(BaseModel):

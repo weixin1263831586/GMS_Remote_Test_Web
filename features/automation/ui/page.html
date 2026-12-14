@@ -38,7 +38,7 @@
             <div class="ats-more-dropdown ui-more-dropdown">
                 <div id="ats-plan-menu" hidden><button type="button" data-click="openPlanImport">导入计划</button><button type="button" id="plan-export-selected" data-click="exportSelectedPlan" disabled>导出所选模板</button><button type="button" id="plan-bulk-pause" data-click="bulkPauseTestPlans" disabled>批量暂停所选</button><button type="button" id="plan-bulk-edit" data-click="openPlanBatchEditor" disabled>批量设置调度</button></div>
                 <button type="button" data-click="switchWorkflowPane" data-a0="build">独立构建任务</button>
-                <button type="button" data-click="pollGerrit">轮询 Gerrit</button>
+                <button type="button" data-click="pollGerrit" title="立即拉取 Gerrit 并按运行模板创建新任务；这是真实操作，不是试运行">轮询 Gerrit（创建新运行）</button>
                 <button type="button" data-click="tickWorker" data-a0="http">推进队列</button>
             </div>
         </details>
@@ -216,7 +216,7 @@
                         <span id="automation-profile-summary" class="field-hint">模板自动回填参数，可在本次任务中调整</span>
                     </label></div>
                     <details class="profile-dryrun">
-                        <summary>Gerrit 匹配调试（可选）</summary>
+                        <summary>Gerrit 匹配调试（只匹配，不触发构建）</summary>
                         <div class="compact-stack">
                             <div class="ui-form-grid ui-form-grid--wide">
                                 <label>项目<input id="dryrun-project" placeholder="如 rk3576_android16"></label>
@@ -224,6 +224,7 @@
                                 <label>Change-Id<input id="dryrun-change-id" placeholder="Change-Id / change number"></label>
                                 <label>Patchset<input id="dryrun-patchset" placeholder="如 7"></label>
                             </div>
+                            <p class="field-hint">这里只按运行模板的 Gerrit 规则试算是否匹配，不访问 Gerrit、不创建运行；真实触发由「轮询 Gerrit」或后端 Webhook 完成。</p>
                             <div class="ats-dryrun-actions"><div id="dryrun-result" class="muted" aria-live="polite"></div><button type="button" data-click="dryRunProfile" data-busy-size="plain">匹配试运行</button></div>
                         </div>
                     </details>
@@ -261,6 +262,15 @@
                                 <span id="build-template-hint" class="field-hint">模板限定初始化、编译超时和产物规则</span>
                             </label>
                         </div>
+                        <div class="form-row ui-form-grid ui-form-grid--wide build-sdk-row">
+                            <label>SDK 来源
+                                <select id="build-sdk-source"></select>
+                                <span id="build-sdk-source-status" class="field-status">不绑定 SDK 来源；仍按源码目录与 Lunch Target 执行</span>
+                            </label>
+                            <label>SDK Revision
+                                <input id="build-sdk-revision" maxlength="128" placeholder="留空使用来源默认 Revision" data-input="invalidateRunPreflight">
+                            </label>
+                        </div>
                         <div class="compact-stack build-target-row">
                             <label>源码目录
                                 <div class="inline-field">
@@ -276,6 +286,18 @@
                                 </div>
                                 <span id="build-lunch-status" class="field-status">选择源码目录后自动读取该目录的 Lunch Target</span>
                             </label>
+                        </div>
+                        <div id="gerrit-patch-section" class="compact-stack gerrit-patch-section" hidden>
+                            <label class="ui-choice-row"><input type="checkbox" id="build-gerrit-enabled" data-change="toggleGerritPatchInputs"> 应用 Gerrit 补丁（编译前检出指定 Change / Patchset）</label>
+                            <div id="gerrit-patch-fields" class="form-row ui-form-grid ui-form-grid--wide" hidden>
+                                <label>Change（必填数字）<input id="build-gerrit-change" inputmode="numeric" maxlength="16" placeholder="Gerrit change 编号" data-input="invalidateRunPreflight"></label>
+                                <label>Patchset（必填数字）<input id="build-gerrit-patchset" inputmode="numeric" maxlength="8" placeholder="补丁集编号" data-input="invalidateRunPreflight"></label>
+                                <div class="inline-field">
+                                    <button type="button" data-click="resolveGerritPatchset" data-busy-size="short">查询补丁</button>
+                                    <span id="build-gerrit-patch-info" class="field-status" aria-live="polite"></span>
+                                </div>
+                            </div>
+                            <p class="field-hint">仅提交数字 Change 与 Patchset；commit 由构建服务在编译前解析校验，客户端不提交 SHA。自动触发仍由服务端配置管理。</p>
                         </div>
                         <label class="build-command-field">编译命令
                             <input id="build-command" type="text" list="ats-build-command-suggestions" value="./build.sh -UCKApu -J 8" autocomplete="off" spellcheck="false">
@@ -317,7 +339,7 @@
                     </fieldset>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label><span id="automation-aoa-caption">AOA 恢复（可选）</span>
-                            <select id="automation-aoa-profile" data-change="invalidateRunPreflight">
+                            <select id="automation-aoa-profile" data-change="onAoaProfileChange">
                                 <option value="">沿用任务模板</option>
                                 <option value="off">不执行 AOA</option>
                             </select>
@@ -326,7 +348,8 @@
                             <input id="automation-aoa-wait" type="number" min="0" max="600" value="0" data-input="invalidateRunPreflight">
                         </label>
                     </div>
-                    <p class="field-hint">AOA 配置从当前账号的 AOA 工作台读取；服务器冻结并校验配置、固件兼容声明及 USB 物理身份。</p>
+                    <label id="automation-aoa-replay-field" class="ui-choice-row"><input id="automation-aoa-replay" type="checkbox" data-change="onAoaReplayChange"> 烧写后必须回放（默认仅在 ADB 不可用时恢复）</label>
+                    <p class="field-hint">AOA 配置从当前账号的 AOA 工作台读取；烧写后仅在设备 ADB 不可用时触发恢复，由服务器冻结并校验配置、固件兼容声明及 USB 物理身份。</p>
                     <label for="automation-wifi-ssid">连接并验证 Wi-Fi（可选）</label>
                     <div class="inline-field">
                         <input id="automation-wifi-ssid" maxlength="32" data-input="invalidateRunPreflight" placeholder="留空跳过 Wi-Fi">
@@ -347,9 +370,9 @@
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>测试执行方式
                             <select id="automation-test-mode" data-change="onAutomationTestModeChange">
-                                <option value="">沿用模板 / 正常测试</option>
-                                <option value="normal">正常测试</option>
-                                <option value="retry">指定历史报告 Retry</option>
+                                <option value="">沿用模板（模板含历史报告时按 Retry 执行）</option>
+                                <option value="normal">正常测试（重跑选定的测试范围）</option>
+                                <option value="retry">指定历史报告 Retry（只重跑报告内失败用例）</option>
                                 <option value="skip">不执行测试（仅固件准备）</option>
                             </select>
                         </label>
@@ -375,19 +398,21 @@
                         <input id="automation-test-module" data-input="invalidateRunPreflight">
                     </label>
                     <div class="compact-stack" id="automation-retry-fields" hidden>
-                        <label for="automation-retry-dir">Retry 原始结果目录</label>
+                        <label for="automation-retry-dir">历史报告目录（原始结果目录名）</label>
                         <div class="inline-field">
-                            <input id="automation-retry-dir" maxlength="256" data-input="invalidateRunPreflight" placeholder="选择原始报告目录">
+                            <input id="automation-retry-dir" maxlength="256" readonly placeholder="通过「选择报告」挑选历史报告目录" aria-describedby="automation-retry-summary">
                             <button type="button" data-click="browseRetryReports" data-busy-size="long"><span aria-hidden="true">📁</span> 选择报告</button>
                         </div>
                         <select id="automation-retry-report-options" aria-label="选择原始报告文件夹" data-change="selectRetryReport" hidden></select>
+                        <input id="automation-retry-source" type="hidden">
+                        <p id="automation-retry-summary" class="field-hint" aria-live="polite">选择历史报告后，使用当前测试主机与套件重跑其中的失败用例；不重新构建或烧写。</p>
                     </div>
-                    <div class="ui-panel-heading"><strong>失败用例 Retry</strong></div>
+                    <div class="ui-panel-heading"><strong>失败用例自动 Retry</strong></div>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>失败用例自动重试上限<input id="automation-max-retries" type="number" min="0" max="5" value="0" data-input="invalidateRunPreflight"></label>
                         <label>重试间隔（秒）<input id="automation-retry-delay" type="number" min="10" max="3600" value="60" data-input="invalidateRunPreflight"></label>
                     </div>
-                    <p class="field-hint ats-help">0 表示关闭。仅重试已归档的失败用例，沿用主机及套件；不重复构建或烧写。执行异常、未知结果及取消不重试。</p>
+                    <p class="field-hint ats-help">0 表示关闭。失败用例自动 Retry 仅针对本次任务归档的失败用例，沿用主机及套件，不重复构建或烧写；执行异常、未知结果及取消不重试。需要按历史报告重跑失败用例时，请在上方选择「指定历史报告 Retry」。</p>
                     <details class="advanced-test-options">
                         <summary>高级测试参数（可选）</summary>
                         <div class="plan-options" id="automation-preparations">
@@ -524,15 +549,15 @@
     <script src="/automation/state.js?v=20261204-first-tab-paint"></script>
     <script src="/automation/patch-utils.js?v=20261204-lifecycle-retry"></script>
     <script src="/automation/view-restore.js"></script>
-    <script src="/automation/build-config.js?v=86aa580ea853"></script>
+    <script src="/automation/build-config.js?v=20261214-wizard-binding"></script>
     <script src="/automation/devices.js?v=20261204-lifecycle-retry"></script>
     <script src="/automation/runs.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/events.js?v=20261203"></script>
-    <script src="/automation/build-jobs.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/run-launch.js?v=20261125-run-consolidation"></script>
+    <script src="/automation/build-jobs.js?v=20261214-wizard-binding"></script>
+    <script src="/automation/run-launch.js?v=20261214-wizard-binding"></script>
     <script src="/automation/plans.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/ops-panel.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/trace.js?v=20261202-modal-final"></script>
-    <script src="/automation/page.js?v=20261207-shared-tabs"></script>
+    <script src="/automation/trace.js?v=20261214-wizard-binding"></script>
+    <script src="/automation/page.js?v=20261214-wizard-binding"></script>
 </body>
 </html>

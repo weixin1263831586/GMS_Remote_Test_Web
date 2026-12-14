@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from features.build.models import BuildServerConfig, BuildTemplateConfig
+from features.build.models import JOB_COMPLETED, JOB_RUNNING, BuildServerConfig, BuildTemplateConfig
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.task_lifecycle import idempotency_key, validate_transition
 from foundation.task_mirror import (
@@ -63,6 +63,7 @@ JOB_COLUMNS = [
     'sdk_source_id',
     'sdk_revision',
     'manifest_json',
+    'patch_receipt_json',
     'log_seal_json',
 ]
 
@@ -131,6 +132,7 @@ class BuildStore:
                 ('sdk_source_id', "TEXT NOT NULL DEFAULT ''"),
                 ('sdk_revision', "TEXT NOT NULL DEFAULT ''"),
                 ('manifest_json', "TEXT NOT NULL DEFAULT ''"),
+                ('patch_receipt_json', "TEXT NOT NULL DEFAULT ''"),
                 ('log_seal_json', "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col_name not in existing_cols:
@@ -195,6 +197,8 @@ class BuildStore:
             # retry against a different pin is not the same build.
             or str(prior.get('sdk_source_id') or '') != str(job.get('sdk_source_id') or '')
             or str(prior.get('sdk_revision') or '') != str(job.get('sdk_revision') or '')
+            or json.loads(prior.get('manifest_json') or '{}').get('gerrit_patch')
+            != json.loads(job.get('manifest_json') or '{}').get('gerrit_patch')
         ):
             raise ValueError('Automated build idempotency conflict')
         if prior['actor_id'] != actor:
@@ -279,6 +283,11 @@ class BuildStore:
         }
         if immutable & updates.keys():
             raise ValueError('Build task identity is immutable')
+        if 'patch_receipt_json' in updates and (
+            updates.get('status') != JOB_COMPLETED or expected_status != JOB_RUNNING
+            or expected_generation is None or not expected_token
+        ):
+            raise ValueError('A patch receipt requires completion of the claimed build attempt')
         allowed = set(JOB_COLUMNS) - {'id', 'created_at'}
         clean = {key: str(value) for key, value in updates.items() if key in allowed}
         clean['updated_at'] = utc_now_iso()

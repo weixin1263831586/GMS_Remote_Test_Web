@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
+from features.automation.build_inputs import build_parameters, resolve_build_patchset
 from features.automation.executor_contract import (
     AutomationExecutor as AutomationExecutor,
 )
@@ -181,6 +182,29 @@ def _validated_controller_artifact(value: str) -> Path:
     return path
 
 
+def _aoa_port_binding_error(
+    inventory: dict[str, dict[str, Any]], device_ids: list[str],
+) -> str:
+    """Explicit configuration error for missing permanent USB port bindings.
+
+    AOA 恢复依赖设备的永久物理 USB 端口绑定。清单中已登记但缺少 usb 属性
+    属于持久配置缺口，给出明确错误（fail-fast，不占用预约重试）；设备忙/
+    离线（不在清单中）不在此判定，保留既有的有限重试语义。
+    """
+    missing = []
+    for device_id in device_ids:
+        item = inventory.get(device_id) or {}
+        if item and not str((item.get("properties") or {}).get("usb") or "").strip():
+            missing.append(device_id)
+    if not missing:
+        return ""
+    return (
+        "Devices have no persistent USB port binding for AOA recovery: "
+        f"{', '.join(missing)}; bind physical USB ports in the Worker device "
+        "inventory before flashing"
+    )
+
+
 def _jenkins_config_from_run(run: dict[str, Any], fallback: dict[str, Any]) -> dict[str, Any]:
     from foundation.outbound import same_http_origin
 
@@ -275,20 +299,33 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             try:
                 from features.build import get_build_service
 
-                parameters = dict(build_plan.get("parameters") or {})
-                for key in ("workspace", "lunch_target", "build_command"):
-                    if key in build_plan and key not in parameters:
-                        parameters[key] = build_plan[key]
+                patch_options = {}
+                if "gerrit_patch" in build_plan:
+                    from asyncio import run as run_async
+
+                    patch = run_async(resolve_build_patchset(run["created_by"], build_plan["gerrit_patch"]))
+                    if run.get("actor_id") == "automation:gerrit" and any(
+                        run.get(key) != patch[field] for key, field in (
+                            ("project", "project"), ("branch", "branch"),
+                            ("gerrit_change_id", "change_id"), ("gerrit_patchset", "patchset"),
+                        )
+                    ):
+                        return {"success": False, "error": "Gerrit Patchset 与触发事件不一致"}
+                    patch_options["gerrit_patch"] = patch
                 job = get_build_service().create_job(
                     {
                         "server_id": build_plan.get("server_id", ""),
                         "template_id": build_plan.get("template_id", "rk-android-build"),
+                        # SDK 绑定随 profile build 段透传：build 服务在创建期
+                        # pin 工作区 manifest（fail-closed），启动前再 recheck。
+                        "sdk_source_id": str(build_plan.get("sdk_source_id", "") or ""),
+                        "sdk_revision": str(build_plan.get("sdk_revision", "") or ""),
                         "server_password": (
                             self.build_password_provider(run.get("id", ""))
                             if self.build_password_provider
                             else build_plan.get("server_password", "")
                         ),
-                        "parameters": parameters,
+                        "parameters": build_parameters(build_plan),
                         "source_type": run.get("source_type", "automation"),
                         "source_key": f"automation-build:{run.get('id', '')}",
                         # ADR 0010/0012: the build belongs to the creating
@@ -299,6 +336,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                         "automation_run_id": run.get("id", ""),
                     },
                     start=True,
+                    **patch_options,
                 )
                 return {
                     "success": True,
@@ -350,16 +388,16 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                         candidates = artifacts[:1]
                     else:
                         # Build templates may also collect partition images,
-                        # logs and version metadata. Prefer the complete update
-                        # image, and never resolve ambiguous outputs by order.
-                        images = [item for item in artifacts
-                                  if str(item.get("path") or "").lower().endswith(".img")]
-                        updates = [item for item in images
-                                   if Path(str(item["path"])).name.lower() == "update.img"]
-                        candidates = updates or images
+                        # logs and version metadata. Only a unique update.img
+                        # is firmware; partition images are never inferred as
+                        # firmware, and non-standard complete images go through
+                        # the explicit artifact/share selection instead.
+                        candidates = [item for item in artifacts
+                                      if Path(str(item.get("path") or "")).name.lower() == "update.img"]
                         if len(candidates) != 1:
                             return {**result, "artifact_path": "", "artifact_url": "",
-                                    "artifact_error": "Build must produce one unambiguous firmware image"}
+                                    "artifact_error": ("Build must produce exactly one complete update.img; "
+                                                       "partition images are never inferred as firmware")}
                     if candidates:
                         artifact = candidates[0]
                         result["artifact_path"] = artifact.get("path", "")
@@ -479,7 +517,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             flash_plan = plan.get("flash") if isinstance(
                 plan.get("flash"), dict
             ) else {}
-            requires_local_usb = flash_plan.get("mode") != "skip"
+            aoa_enabled = self.aoa_enabled(run)
+            requires_local_usb = flash_plan.get("mode") != "skip" or aoa_enabled
 
             existing = cluster_port.reservation_by_source(cluster, run["id"])
             if existing:
@@ -501,11 +540,15 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                         "success": False,
                         "error": (
                             "ADB Proxy devices cannot be used for ATS firmware "
-                            "flashing because they have no USB/Fastboot channel: "
-                            f"{', '.join(unsupported)}; set flash.mode=skip for "
-                            "test-only runs"
+                            "flashing or AOA because they have no USB/Fastboot channel: "
+                            f"{', '.join(unsupported)}"
                         ),
                     }
+                if aoa_enabled:
+                    port_error = _aoa_port_binding_error(
+                        inventory, [item["id"] for item in existing["devices"]])
+                    if port_error:
+                        return {"success": False, "error": port_error}
                 if not cluster_port.renew_reservation(cluster, existing["id"]):
                     return {"success": False, "reconcile_required": True,
                             "error": "Existing device reservation lost its execution authority"}
@@ -565,16 +608,19 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                         "success": False,
                         "error": (
                             "ADB Proxy devices cannot be used for ATS firmware "
-                            "flashing because they have no USB/Fastboot channel: "
-                            f"{', '.join(unsupported)}; set flash.mode=skip for "
-                            "test-only runs"
+                            "flashing or AOA because they have no USB/Fastboot channel: "
+                            f"{', '.join(unsupported)}"
                         ),
                     }
             else:
+                inventory = {
+                    item["id"]: item
+                    for item in worker_devices(cluster, worker_id)
+                }
                 prefix = str(selector.get("serial_prefix") or "")
                 board = str(selector.get("board") or "").lower()
                 candidates = []
-                for item in worker_devices(cluster, worker_id):
+                for item in inventory.values():
                     properties = item.get("properties") or {}
                     product_board = str(
                         properties.get("board") or properties.get("product") or ""
@@ -600,6 +646,14 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                         "error": f"not enough idle devices on {worker_id}: have {len(candidates)}, need {minimum}",
                     }
                 normalized = candidates[:minimum]
+
+            if aoa_enabled:
+                # 已登记设备缺永久 USB 端口绑定是配置错误：预约前明确失败；
+                # 忙/离线设备不在清单中，由下方 reserve 的既有有限重试兜底。
+                # 复用当前一次清单查询，不再重复 worker inventory。
+                port_error = _aoa_port_binding_error(inventory, normalized)
+                if port_error:
+                    return {"success": False, "error": port_error}
 
             snapshots = self.snapshot_devices(
                 lambda owner_worker_id: worker_devices(cluster, owner_worker_id),

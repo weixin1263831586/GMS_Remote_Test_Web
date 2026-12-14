@@ -5,7 +5,7 @@ from features.build.executor import BuildExecutionError
 from features.build.models import JOB_CANCELLED, JOB_FAILED, JOB_QUEUED, JOB_RUNNING
 from features.build.provenance import BuildEvidenceError
 from features.build.repository import BuildStore
-from features.build.service import BuildArtifactConflictError, BuildService
+from features.build.service import BuildArtifactConflictError, BuildNotFoundError, BuildService
 
 
 def get_build_service() -> BuildService:
@@ -41,6 +41,7 @@ __all__ = [
     "BuildArtifactConflictError",
     "BuildEvidenceError",
     "BuildExecutionError",
+    "BuildNotFoundError",
     "BuildStore",
     "get_build_service",
     "open_build_artifact",

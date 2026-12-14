@@ -184,6 +184,7 @@ async def post_gerrit_review(
     patchset: str = "",
     message: str = "",
     verified: int | None = None,
+    expected_commit: str = "",
 ) -> dict[str, Any]:
     """Publish one ATS review using configured REST, then SSH fallback.
 
@@ -194,6 +195,8 @@ async def post_gerrit_review(
     """
     if not str(change_id or "").strip():
         return {"sent": False, "error": "Gerrit change id is missing"}
+    if expected_commit and not str(patchset or "").strip():
+        return {"sent": False, "error": "Gerrit review with a pinned commit requires a Patchset"}
     pinned: dict[str, Any] = {}
     revision = str(patchset or "current")
     if str(patchset or "").strip():
@@ -201,6 +204,8 @@ async def post_gerrit_review(
             pinned = await resolve_patchset_source(
                 cfg, change_id=str(change_id), patchset=str(patchset),
             )
+            if expected_commit:
+                compare_patchset_source(pinned, commit=expected_commit)
         except GerritSourceError as exc:
             return {"sent": False, "error": f"Gerrit patch set 来源不可信：{exc}"}
         revision = str(pinned["patchset"])

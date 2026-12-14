@@ -301,3 +301,16 @@ def test_retry_fingerprint_cannot_override_configured_identity():
     assert not result["retry"]
     executor._verify_cluster_post_flash.assert_not_called()
 
+
+def test_ssh_build_does_not_infer_firmware_from_a_single_partition_image():
+    """分区 img 不是固件：即使只有一个也不推断，明确报错。"""
+    build = Mock()
+    build.poll_job.return_value = {"id": "job-1", "status": "completed",
+                                   "artifacts": [{"path": "out/boot.img"}]}
+    run = {"id": "run", "jenkins_build_number": "job-1",
+           "test_plan_json": json.dumps({"build": {"provider": "ssh"}})}
+    with patch("features.build.get_build_service", return_value=build):
+        result = HttpAutomationExecutor().poll_build(run)
+    assert result["artifact_path"] == ""
+    assert "update.img" in result["artifact_error"]
+

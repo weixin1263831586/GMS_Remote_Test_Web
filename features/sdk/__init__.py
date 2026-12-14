@@ -33,27 +33,12 @@ _SDK_SOURCE_FIELDS = frozenset({
 })
 
 
-def pin_workspace_manifest(
-    source_id: str, revision: str = "", *, workspace: str = "",
-    expected_binding: dict | None = None,
-) -> dict:
-    """Pin an SDK source and (optionally) the checkout a build will compile.
-
-    Without ``workspace`` this pins the source's own workspace. With it, the
-    caller (a build job) names the directory it is about to build in: the
-    checkout must be at the pinned revision (otherwise the job would compile
-    code the pin does not describe), and the returned pin records the host and
-    directory it was read from. A local pin must be that same directory; a
-    remote pin is read by the source's remote provider over its
-    admin-configured SSH connection. Build callers supply the expected binding
-    so the provider that will perform the reads is checked before any I/O.
-    """
+def validate_workspace_source(
+    source_id: str, workspace: str, expected_binding: dict | None = None, *, require_registered_root: bool = False,
+):
+    """Verify the configured provider and workspace binding without connecting to the SDK."""
     provider = source_registry().get(source_id)
-    root = str(workspace or "").strip()
-    if not root:
-        if expected_binding is not None:
-            raise SourceProviderError("校验预期绑定需要指定工作区", status_code=422)
-        return provider.workspace_manifest(revision)
+    root = workspace.strip()
     if provider.kind == "local_git":
         if Path(provider.config.repo_root).resolve() != Path(root).resolve():
             raise SourceProviderError("SDK 源与构建工作目录不一致", status_code=409)
@@ -66,6 +51,14 @@ def pin_workspace_manifest(
             port=provider.config.ssh_port,
             username=provider.config.ssh_username,
         )
+        if require_registered_root:
+            registered = workspace_binding(
+                kind=BINDING_KIND_SSH, workspace=provider.config.repo_root,
+                host=provider.config.ssh_host, port=provider.config.ssh_port,
+                username=provider.config.ssh_username,
+            )
+            if workspace_binding_conflict({"workspace_binding": registered}, {"workspace_binding": binding}):
+                raise SourceProviderError("补丁编译目录须与已登记 SDK 的目录一致", status_code=409)
     else:
         raise SourceProviderError(
             f"SDK 源 '{source_id}'（{provider.kind}）无法校验构建工作目录的来源",
@@ -77,6 +70,20 @@ def pin_workspace_manifest(
         )
         if mismatch:
             raise SourceProviderError(f"SDK 源工作区不在该构建服务器上：{mismatch}", status_code=409)
+    return provider, binding
+
+
+def pin_workspace_manifest(
+    source_id: str, revision: str = "", *, workspace: str = "",
+    expected_binding: dict | None = None,
+) -> dict:
+    """Pin the manifest and confirm that the named checkout is at that revision."""
+    root = workspace.strip()
+    if not root:
+        if expected_binding is not None:
+            raise SourceProviderError("校验预期绑定需要指定工作区", status_code=422)
+        return source_registry().get(source_id).workspace_manifest(revision)
+    provider, binding = validate_workspace_source(source_id, root, expected_binding)
     head = provider.workspace_manifest("HEAD", workspace=root)
     pin = provider.workspace_manifest(revision, workspace=root)
     mismatch = manifest_conflict(pin, head)
@@ -125,6 +132,7 @@ __all__ = [
     "search_indexed_source",
     "source_api",
     "source_manage_api",
+    "validate_workspace_source",
     "verify_workspace_manifest",
     "workspace_binding",
     "workspace_binding_conflict",

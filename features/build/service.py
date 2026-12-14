@@ -25,6 +25,13 @@ from features.build.executor import (
     build_log_markers,
     validate_workspace,
 )
+from features.build.gerrit_workspace import (
+    gerrit_fetch_base,
+    isolated_workspace,
+    patch_artifact_patterns,
+    patch_identity,
+    prepare_patch_build,
+)
 from features.build.models import (
     JOB_CANCELLED,
     JOB_COMPLETED,
@@ -283,18 +290,24 @@ class BuildService:
             raise BuildNotFoundError("Build job not found")
         self._runtime_passwords.pop(job_id)
 
-    def create_job(self, request: dict[str, Any], *, start: bool = True) -> dict[str, Any]:
+    def create_job(
+        self, request: dict[str, Any], *, start: bool = True, gerrit_patch: dict | None = None,
+    ) -> dict[str, Any]:
         req = BuildJobCreateRequest(**(request or {}))
         if not req.owner.strip():
             raise ValueError("Build owner id is required")
         if not req.actor_id.strip():
             raise ValueError("Build job requires an explicit acting principal")
+        patch = patch_identity(gerrit_patch) if gerrit_patch is not None else None
+        if patch and not req.automation_run_id:
+            raise ValueError("Gerrit patch builds require an authorized ATS run")
         identity = {
             "owner": req.owner, "actor_id": req.actor_id,
             "automation_run_id": req.automation_run_id, "source_key": req.source_key,
             "server_id": req.server_id, "template_id": req.template_id,
             "parameters_json": json.dumps(req.parameters, ensure_ascii=False, separators=(",", ":")),
             "sdk_source_id": req.sdk_source_id, "sdk_revision": req.sdk_revision,
+            "manifest_json": json.dumps({"gerrit_patch": patch}) if patch else "",
         }
         existing = self.store.find_automated_job(identity)
         if existing is not None:
@@ -304,10 +317,12 @@ class BuildService:
                 if start:
                     existing = self.start_job(existing["id"], server_password=req.server_password)
             return self._decorate_job(existing)
-        server = self._with_runtime_password(self._get_server(req.server_id), req.server_password)
-        template = self._get_template(req.template_id)
-        if template.get("server_id") and template["server_id"] != server["id"]:
-            raise BuildExecutionError("template is not allowed on selected server")
+        server, template, prepared = self._prepare_definition(
+            req.server_id, req.template_id, req.parameters,
+        )
+        server = self._with_runtime_password(server, req.server_password)
+        if patch:
+            self._validate_sdk_definition(server, req.sdk_source_id, prepared, patch_requested=True)
 
         # 并发控制：非密码认证的服务器才允许排队（密码在重启后丢失）
         start = self._maybe_defer_for_capacity(server, start, owner=req.owner)
@@ -315,13 +330,17 @@ class BuildService:
         # Workspace provenance is pinned before the job exists: an SDK source
         # that cannot resolve its workspace fails job creation instead of
         # producing a build nothing can be traced back to.
-        prepared = build_command_from_template(template, server, req.parameters)
         manifest_pin = self._pin_workspace_manifest(
             req.sdk_source_id, req.sdk_revision, prepared.workspace, server,
         )
+        job_id = self.new_job_id()
+        workspace = prepared.workspace
+        if patch:
+            manifest_pin["gerrit_patch"] = patch
+            workspace = isolated_workspace(server, job_id)
         now = utc_now_iso()
         job = self.store.create_job({
-            "id": self.new_job_id(),
+            "id": job_id,
             "server_id": server["id"],
             "template_id": template["id"],
             "source_type": req.source_type,
@@ -331,7 +350,7 @@ class BuildService:
             "automation_run_id": req.automation_run_id,
             "status": JOB_QUEUED,
             "remote_session": "",
-            "remote_workspace": prepared.workspace,
+            "remote_workspace": workspace,
             "remote_log_path": "",
             "command": prepared.command,
             "parameters_json": json.dumps(req.parameters, ensure_ascii=False, separators=(",", ":")),
@@ -353,6 +372,46 @@ class BuildService:
         if start:
             job = self.start_job(job["id"], server_password=req.server_password)
         return self._decorate_job(job)
+
+    def _prepare_definition(self, server_id, template_id, parameters):
+        server = self._get_server(server_id)
+        template = self._get_template(template_id)
+        if template.get("server_id") and template["server_id"] != server["id"]:
+            raise BuildExecutionError("template is not allowed on selected server")
+        return server, template, build_command_from_template(template, server, parameters)
+
+    def validate_definition(
+        self, server_id: str, template_id: str, parameters: dict[str, Any],
+        *, sdk_source_id: str = "", patch_requested: bool = False,
+    ) -> None:
+        """Validate configured inputs without opening SSH or creating a job."""
+        server, _, prepared = self._prepare_definition(server_id, template_id, parameters)
+        self._validate_sdk_definition(server, sdk_source_id, prepared, patch_requested=patch_requested)
+
+    def _validate_sdk_definition(self, server, source_id, prepared, *, patch_requested):
+        from features.sdk import SourceProviderError, validate_workspace_source
+
+        if patch_requested:
+            self._require_patch_server(server, source_id)
+            patch_artifact_patterns(prepared.artifact_patterns)
+        if not source_id:
+            return
+        try:
+            validate_workspace_source(
+                source_id, prepared.workspace, self._expected_workspace_binding(prepared.workspace, server),
+                require_registered_root=patch_requested,
+            )
+        except SourceProviderError as exc:
+            raise BuildExecutionError(str(exc)) from exc
+
+    @staticmethod
+    def _require_patch_server(server: dict[str, Any], source_id: str) -> None:
+        if (
+            not source_id or server.get("backend") != "ssh"
+            or not server.get("gerrit_patch_builds") or not server.get("workspace_root")
+        ):
+            raise BuildExecutionError("补丁编译需要已登记 SDK 和允许 Gerrit 补丁编译的 SSH 服务器")
+        gerrit_fetch_base(server)
 
     def _maybe_defer_for_capacity(self, server: dict[str, Any], start: bool, *, owner: str = "") -> bool:
         """达到并发上限时将任务排队（仅非密码认证服务器支持排队）。"""
@@ -409,11 +468,14 @@ class BuildService:
         effective_password = server_password or self._runtime_passwords.get(job["id"])
         server = self._with_runtime_password(self._get_server(job["server_id"]), effective_password)
         template = self._get_template(job["template_id"])
+        parameters = json.loads(job.get("parameters_json") or "{}")
         prepared = build_command_from_template(
             template,
             server,
-            json.loads(job.get("parameters_json") or "{}"),
+            parameters,
         )
+        manifest = json.loads(job.get("manifest_json") or "{}")
+        patch = manifest.get("gerrit_patch")
         backend = self._backend(server)
         with self._launch_lock(job_id) as owns_launch:
             if not owns_launch:
@@ -421,12 +483,22 @@ class BuildService:
             claimed = self.store.claim_queued_job(
                 job_id, server_id=server["id"],
                 max_concurrent=int(server.get("max_concurrent_jobs") or 1),
-                remote_workspace=prepared.workspace,
+                remote_workspace=job["remote_workspace"] if patch else prepared.workspace,
             )
             if claimed is None:
                 return self._decorate_job(self.store.get_job(job_id))
             try:
                 self._recheck_workspace_manifest(claimed, prepared.workspace, server)
+                if patch:
+                    self._validate_sdk_definition(
+                        server, claimed.get("sdk_source_id", ""), prepared, patch_requested=True,
+                    )
+                    job_root = isolated_workspace(server, job_id)
+                    if claimed["remote_workspace"] != job_root:
+                        raise BuildExecutionError("Gerrit build workspace changed before launch")
+                    prepared = prepare_patch_build(
+                        server, template, parameters, prepared, job_root, manifest,
+                    )
                 started = backend.start(
                     server=server, job_id=job_id, prepared=prepared,
                     init_commands=prepared.init_commands,
@@ -516,10 +588,12 @@ class BuildService:
         server = self._with_runtime_password(self._get_server(job["server_id"]), self._runtime_passwords.get(job_id))
         template = self._get_template(job["template_id"])
         backend = self._backend(server)
+        manifest = json.loads(job.get("manifest_json") or "{}")
+        patterns = list(template.get("artifact_patterns") or server.get("artifact_patterns") or [])
         result = backend.poll(
             server=server,
             job=job,
-            artifact_patterns=list(template.get("artifact_patterns") or server.get("artifact_patterns") or []),
+            artifact_patterns=patch_artifact_patterns(patterns) if manifest.get("gerrit_patch") else patterns,
         )
         status = result.get("status")
         if status == "lost":
@@ -538,6 +612,10 @@ class BuildService:
                 "artifact_json": json.dumps(result.get("artifacts") or [], ensure_ascii=False, separators=(",", ":")),
                 "finished_at": utc_now_iso(),
             }
+            if manifest.get("gerrit_patch"):
+                updates["patch_receipt_json"] = json.dumps(
+                    result["applied_gerrit_patch"], ensure_ascii=False, separators=(",", ":"),
+                )
         elif status == JOB_FAILED:
             updates = {
                 "status": JOB_FAILED,
@@ -834,31 +912,31 @@ class BuildService:
         """
         if not str(source_id or "").strip():
             return None
-        if server.get("backend") not in ("local", "ssh"):
-            raise BuildExecutionError(
-                f"构建后端 {server.get('backend')} 不支持校验 SDK 工作区来源"
-            )
         from features.sdk import (
-            BINDING_KIND_LOCAL,
-            BINDING_KIND_SSH,
             SourceProviderError,
             pin_workspace_manifest,
-            workspace_binding,
         )
 
         try:
-            if server["backend"] == "local":
-                expected_binding = workspace_binding(kind=BINDING_KIND_LOCAL, workspace=workspace)
-            else:
-                host, port, username = BuildService._server_connection(server)
-                expected_binding = workspace_binding(
-                    kind=BINDING_KIND_SSH, workspace=workspace, host=host, port=port, username=username,
-                )
             return pin_workspace_manifest(
-                source_id.strip(), revision, workspace=workspace, expected_binding=expected_binding,
+                source_id.strip(), revision, workspace=workspace,
+                expected_binding=BuildService._expected_workspace_binding(workspace, server),
             )
         except SourceProviderError as exc:
             raise BuildExecutionError(f"无法固定 SDK 工作区 manifest 版本：{exc}") from exc
+
+    @staticmethod
+    def _expected_workspace_binding(workspace: str, server: dict[str, Any]) -> dict[str, Any]:
+        from features.sdk import BINDING_KIND_LOCAL, BINDING_KIND_SSH, workspace_binding
+
+        if server.get("backend") == "local":
+            return workspace_binding(kind=BINDING_KIND_LOCAL, workspace=workspace)
+        if server.get("backend") == "ssh":
+            host, port, username = BuildService._server_connection(server)
+            return workspace_binding(
+                kind=BINDING_KIND_SSH, workspace=workspace, host=host, port=port, username=username,
+            )
+        raise BuildExecutionError("构建后端不支持校验 SDK 工作区来源")
 
     @staticmethod
     def _server_connection(server: dict[str, Any]) -> tuple[str, int, str]:
@@ -1475,6 +1553,7 @@ class BuildService:
     @staticmethod
     def _public_server(server: dict[str, Any]) -> dict[str, Any]:
         public = dict(server)
+        public.pop("gerrit_fetch_base", None)
         if isinstance(public.get("auth"), dict):
             public["auth"] = {"type": public["auth"].get("type", "")}
         return public
@@ -1519,6 +1598,9 @@ class BuildService:
             decorated[field] = value if isinstance(value, dict) else {}
         if decorated["manifest"]:
             decorated["manifest"] = BuildService._public_manifest(decorated["manifest"])
+        raw_patch_receipt = decorated.pop("patch_receipt_json", "")
+        if raw_patch_receipt:
+            decorated["manifest"]["applied_gerrit_patch"] = json.loads(raw_patch_receipt)
         # The raw column keeps the internal host/account/directory binding and
         # is not part of the published job; ``manifest`` above is the public
         # view of the same record.

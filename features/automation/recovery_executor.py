@@ -10,6 +10,7 @@ from foundation.aoa_hid_mode import profile_hid_options
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS, commands_digest
 from foundation.aoa_recovery_policy import (
     firmware_compatibility,
+    has_touch,
     require_verified_recovery,
     target_firmware_context,
 )
@@ -29,11 +30,16 @@ def freeze_recovery(plan: dict, owner_id: str) -> None:
         return
     if recovery.get("mode") != "user_build_recovery":
         raise ValueError("unsupported AOA recovery mode")
+    required = recovery.get("run_when_adb_online", False)
+    if type(required) is not bool:
+        raise ValueError("AOA run_when_adb_online must be boolean")
+    if required and ((plan.get("flash") or {}).get("mode") == "skip" or not recovery.get("profile")):
+        raise ValueError("必须回放 AOA 需要烧写固件并选择已保存的 AOA 配置")
     commands = recovery.get("commands") or []
     if not isinstance(commands, list) or any(not isinstance(item, str) for item in commands):
         raise ValueError("AOA recovery commands must be an array of strings")
     profile = {}
-    if not commands and recovery.get("profile"):
+    if recovery.get("profile") and (required or not commands):
         from features.devices import profile_store
 
         profile = next((p for p in profile_store().list_profiles(owner_id, include_all=False)
@@ -42,6 +48,8 @@ def freeze_recovery(plan: dict, owner_id: str) -> None:
             raise ValueError("AOA profile not found in the creating account")
         commands = profile["commands"]
     commands = [str(item).strip() for item in commands if str(item).strip()]
+    if not commands:
+        raise ValueError("请为 AOA 恢复选择含回放指令的配置")
     aoa_profile.parse_profile_commands(commands)
     profile_hid_options(profile.get("metadata", recovery.get("metadata") or {}))
     firmware_compatibility(profile.get("metadata", recovery.get("metadata") or {}), commands)
@@ -68,7 +76,11 @@ class RecoveryExecutorMixin:
             (inventory.get(item["id"], {}).get("properties") or {}).get("usb") or "")}
             for item in devices]
         if self.aoa_enabled(run) and any(not d["usb_port_path"] for d in snapshots):
-            raise ValueError("AOA recovery requires a physical USB port before flashing")
+            missing = ", ".join(d["serial"] for d in snapshots if not d["usb_port_path"])
+            raise ValueError(
+                "AOA recovery requires a frozen physical USB port before flashing; "
+                f"devices without a port binding: {missing}"
+            )
         if self.aoa_enabled(run):
             from features.devices import replay_mapping_options
 
@@ -97,6 +109,8 @@ class RecoveryExecutorMixin:
         if calibration.get("mapping") and not frozen.get("aoa_source_touch_mapping") and not frozen.get("aoa_semantic_plan"):
             raise ValueError("AOA mapping snapshot is missing; create a new run before flashing")
         mappings = mapping_options({**profile_hid_options(metadata), **frozen})
+        if recovery.get("run_when_adb_online") and has_touch(commands) and not mappings.get("aoa_semantic_plan"):
+            raise ValueError("必须回放触屏操作需要带画面前置条件的语义模板")
         require_verified_recovery(commands, mappings, metadata)
         if identity.get("aoa_firmware_compatibility") != firmware_compatibility(metadata, commands):
             raise ValueError("AOA firmware compatibility snapshot changed; create a new run")
@@ -263,6 +277,7 @@ class RecoveryExecutorMixin:
                     # 幂等重放键：远程路径按 run+action 派生确定性
                     # operation_id，响应丢失后的重试不再整段重放点击序列。
                     "automation_run_id": str(run.get("id") or ""),
+                    **({"aoa_run_when_adb_online": True} if recovery.get("run_when_adb_online") else {}),
                 },
                 headers=self._auth_headers(run),
                 timeout=30,

@@ -85,7 +85,33 @@ async function loadAoaProfiles({signal} = {}) {
             ...(data.profiles || []).map(profile => new Option(profile.name || profile.id, profile.id)));
         if (Array.from(select.options).some(option => option.value === selected)) select.value = selected;
         else if (selected) invalidateRunPreflight('AOA 配置已变更，请重新选择');
+        syncAoaReplayState();
     });
+}
+
+// 「烧写后必须回放」只在烧写流程 + 明确选择有效 AOA 配置时可用；
+// 关闭 / 跳过烧写 / 沿用模板时一律清空，回到默认的按需恢复语义。
+function syncAoaReplayState() {
+    const input = qs('automation-aoa-replay');
+    if (!input) return;
+    const aoa = qs('automation-aoa-profile').value;
+    const enabled = currentFlashMode() !== 'skip'
+        && Boolean(aoa) && aoa !== 'off'
+        && Array.from(qs('automation-aoa-profile').options).some(option => option.value === aoa);
+    input.disabled = !enabled;
+    if (!enabled && input.checked) {
+        input.checked = false;
+        invalidateRunPreflight();
+    }
+}
+
+function onAoaProfileChange() {
+    syncAoaReplayState();
+    invalidateRunPreflight();
+}
+
+function onAoaReplayChange() {
+    invalidateRunPreflight();
 }
 
 async function useDefaultWorkflowWifi() {
@@ -150,8 +176,11 @@ function applySelectedProfile() {
     qs('automation-wifi-ssid').value = profile.test_plan?.wifi?.ssid || '';
     qs('automation-aoa-profile').value = '';
     qs('automation-aoa-wait').value = 0;
+    // 模板 / 计划步骤携带的回放语义按计划回填；无来源时保持按需恢复。
+    qs('automation-aoa-replay').checked = Boolean(profile.test_plan?.aoa?.run_when_adb_online);
     qs('automation-test-mode').value = '';
     qs('automation-retry-dir').value = profile.test_plan?.retry_dir || '';
+    qs('automation-retry-source').value = '';
     qs('automation-max-retries').value = profile.test_plan?.retry_policy?.max_retries ?? 0;
     qs('automation-retry-delay').value = profile.test_plan?.retry_policy?.delay_seconds ?? 60;
     for (const [id, key] of Object.entries({'automation-shard-count': 'shard_count', 'automation-queue-timeout': 'queue_timeout_seconds', 'automation-execution-timeout': 'execution_timeout_seconds', 'automation-idle-timeout': 'output_idle_timeout_seconds'})) {
@@ -167,6 +196,10 @@ function applySelectedProfile() {
     for (const key of ['product', 'variant', 'build_id', 'android_version', 'board', 'serial_prefix']) qs(`automation-selector-${key}`).value = selector[key] || '';
     renderSelectedProfileSummary(profile);
     if (!profile.id) {
+        renderSdkSourceOptions();
+        qs('build-sdk-revision').value = '';
+        qs('build-gerrit-enabled').checked = false;
+        syncGerritPatchInputs();
         syncArtifactMode();
         syncBuildSectionState();
         return;
@@ -179,6 +212,13 @@ function applySelectedProfile() {
     renderBuildTemplates(build.template_id);
     renderBuildWorkspaces(registeredWorkspaces(selectedBuildServer()), pendingBuildWorkspace);
     setSelectValue('build-workspace', pendingBuildWorkspace);
+    renderSdkSourceOptions(build.sdk_source_id);
+    setSelectValue('build-sdk-revision', build.sdk_revision);
+    const gerritPatch = build.gerrit_patch && typeof build.gerrit_patch === 'object' ? build.gerrit_patch : null;
+    qs('build-gerrit-enabled').checked = Boolean(gerritPatch);
+    qs('build-gerrit-change').value = gerritPatch ? String(gerritPatch.change_id || '') : '';
+    qs('build-gerrit-patchset').value = gerritPatch ? String(gerritPatch.patchset || '') : '';
+    syncGerritPatchInputs();
     invalidateLunchOptions(pendingBuildLunchTarget
         ? `请读取源码目录，确认 Profile 中的 ${pendingBuildLunchTarget} 是否可用`
         : '选择源码目录后自动读取该目录的 Lunch Target');
@@ -197,15 +237,6 @@ function applySelectedProfile() {
 }
 
 let registeredBuildSources = [];
-function registeredWorkspaces(server) {
-    const root = String(server.workspace_root || '').replace(/\/$/, '');
-    if (!root || !server.host || !server.username) return [];
-    return [...new Set(registeredBuildSources.filter(source => source.provider === 'ssh_git'
-        && source.ssh_host === server.host && source.ssh_username === server.username
-        && Number(source.ssh_port || 22) === Number(server.port || 22)
-        && String(source.repo_root || '').startsWith(root + '/')
-        && !String(source.repo_root).split('/').includes('..')).map(source => source.repo_root))];
-}
 async function refreshRegisteredBuildWorkspaces({signal} = {}) {
     return withAtsRead('registered-build-sources', signal, readRegisteredBuildWorkspaces);
 }
@@ -235,8 +266,10 @@ async function readBuildConfig(signal) {
     renderBuildTemplates();
     applyBuildTemplateDefaults();
     renderBuildWorkspaces(registeredWorkspaces(selectedBuildServer()));
+    renderSdkSourceOptions();
     invalidateLunchOptions('选择源码目录后自动读取该目录的 Lunch Target');
     qs('build-server').onchange = handleBuildServerChange;
+    qs('build-sdk-source').onchange = onBuildSdkSourceChange;
     qs('build-template').onchange = () => {
         applyBuildTemplateDefaults();
         invalidateRunPreflight();
@@ -309,7 +342,9 @@ function collectBuildPlan({forceBuild = false} = {}) {
         throw new Error('请先读取当前源码目录的 Lunch Target');
     }
     if (!buildCommand) throw new Error('请输入编译命令');
-    return {
+    const sdkSourceId = qs('build-sdk-source')?.value.trim() || '';
+    const sdkRevision = qs('build-sdk-revision')?.value.trim() || '';
+    const plan = {
         provider: 'ssh',
         server_id: serverId,
         template_id: templateId,
@@ -319,6 +354,156 @@ function collectBuildPlan({forceBuild = false} = {}) {
             build_command: buildCommand,
         },
     };
+    if (sdkSourceId) {
+        // SDK 绑定只放在构建顶层（sdk_source_id / sdk_revision），与
+        // build 服务的 pin 链路字段对齐；parameters 仅保留模板参数。
+        plan.sdk_source_id = sdkSourceId;
+        if (sdkRevision) plan.sdk_revision = sdkRevision;
+        const gerritPatch = collectGerritPatch();
+        if (gerritPatch) plan.gerrit_patch = gerritPatch;
+    }
+    return plan;
+}
+
+// Gerrit 手动补丁：仅当选择已登记 SDK 来源并显式开启时生效；只提交
+// 数字 Change 与 Patchset，commit SHA 由构建服务在服务端解析校验。
+function gerritPatchActive() {
+    const section = qs('gerrit-patch-section');
+    return Boolean(section && !section.hidden && qs('build-gerrit-enabled')?.checked);
+}
+
+function collectGerritPatch() {
+    if (!gerritPatchActive()) return null;
+    const change = qs('build-gerrit-change').value.trim();
+    const patchset = qs('build-gerrit-patchset').value.trim();
+    if (!/^\d+$/.test(change) || !/^\d+$/.test(patchset)) {
+        throw new Error('应用 Gerrit 补丁需要填写数字 Change 和 Patchset');
+    }
+    return {change_id: change, patchset};
+}
+
+async function resolveGerritPatchset() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '查询中', () => resolveGerritPatchset());
+    }
+    const change = qs('build-gerrit-change').value.trim();
+    const patchset = qs('build-gerrit-patchset').value.trim();
+    if (!gerritPatchActive() || !/^\d+$/.test(change) || !/^\d+$/.test(patchset)) {
+        setBuildFieldStatus('build-gerrit-patch-info', '请先填写数字 Change 和 Patchset', 'error');
+        return;
+    }
+    setBuildFieldStatus('build-gerrit-patch-info', '正在查询 Gerrit…', 'loading');
+    syncBuildSectionState();
+    try {
+        const data = await api('/api/automation/gerrit/patchset/resolve', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({change_id: change, patchset}),
+        });
+        // 返回期间用户可能切换 SDK 来源、关闭开关或修改输入：丢弃陈旧结果。
+        const unchanged = gerritPatchActive()
+            && qs('build-gerrit-change').value.trim() === change
+            && qs('build-gerrit-patchset').value.trim() === patchset;
+        if (!unchanged) return;
+        setBuildFieldStatus('build-gerrit-patch-info', [
+            data.project || '-', data.branch || '-', String(data.commit || '-').slice(0, 12),
+        ].join(' · '), 'ready');
+        if (data.patchset !== undefined && String(data.patchset) !== patchset) {
+            toast(`Gerrit 返回 patchset ${data.patchset}，与输入不一致`);
+        }
+    } catch (error) {
+        if (!gerritPatchActive()
+            || qs('build-gerrit-change').value.trim() !== change
+            || qs('build-gerrit-patchset').value.trim() !== patchset) return;
+        setBuildFieldStatus('build-gerrit-patch-info', error.message, 'error');
+    } finally {
+        syncBuildSectionState();
+    }
+}
+
+// 与 registeredWorkspaces 同一条过滤规则：来源必须与所选编译服务器
+// （host/user/port）一致，且仓库根落在服务器 workspace_root 之内。
+function registeredSdkSources(server = selectedBuildServer()) {
+    const root = String(server.workspace_root || '').replace(/\/$/, '');
+    if (!root || !server.host || !server.username) return [];
+    return registeredBuildSources.filter(source => source.provider === 'ssh_git'
+        && source.ssh_host === server.host && source.ssh_username === server.username
+        && Number(source.ssh_port || 22) === Number(server.port || 22)
+        && String(source.repo_root || '').startsWith(root + '/')
+        && !String(source.repo_root).split('/').includes('..'));
+}
+
+function registeredWorkspaces(server) {
+    return [...new Set(registeredSdkSources(server).map(source => source.repo_root))];
+}
+
+function renderSdkSourceOptions(preferredId = '') {
+    const select = qs('build-sdk-source');
+    if (!select) return;
+    const workspace = qs('build-workspace').value;
+    const preferred = String(preferredId || select.value || '');
+    // 绑定必须与当前源码目录一致：目录 / 服务器切换后旧绑定立即失效，
+    // 同时清掉随旧来源回填的 Revision，避免把上一棵源码树的 pin 带进新构建。
+    const usable = registeredSdkSources()
+        .filter(source => String(source.repo_root || '') === workspace);
+    select.replaceChildren(new Option('不绑定 SDK 来源', ''),
+        ...usable.map(source => new Option(`${source.source_id}（${source.repo_root}）`, source.source_id)));
+    if (preferred && Array.from(select.options).some(option => option.value === preferred)) {
+        select.value = preferred;
+    } else if (usable.length === 1) {
+        select.value = usable[0].source_id;
+    } else {
+        select.value = '';
+    }
+    if (select.value !== preferred) qs('build-sdk-revision').value = '';
+    syncBuildSourceBindings();
+    updateStepIndicators();
+}
+
+function onBuildSdkSourceChange() {
+    const source = registeredSdkSources()
+        .find(item => item.source_id === qs('build-sdk-source').value);
+    // 切换来源时重新推导 Revision：有默认值回填默认值，否则清空，
+    // 不残留上一个来源的 Revision。
+    qs('build-sdk-revision').value = source?.default_revision ? String(source.default_revision) : '';
+    syncBuildSourceBindings();
+    invalidateRunPreflight();
+    updateStepIndicators();
+}
+
+function syncBuildSourceBindings() {
+    const sdkSourceId = qs('build-sdk-source')?.value.trim() || '';
+    const status = qs('build-sdk-source-status');
+    if (status) {
+        status.textContent = sdkSourceId
+            ? 'SDK 来源随构建任务透传；构建服务在编译前校验来源与 Revision'
+            : '不绑定 SDK 来源；仍按源码目录与 Lunch Target 执行';
+    }
+    const section = qs('gerrit-patch-section');
+    if (!section) return;
+    section.hidden = !sdkSourceId;
+    if (section.hidden && qs('build-gerrit-enabled')?.checked) {
+        qs('build-gerrit-enabled').checked = false;
+        syncGerritPatchInputs();
+        invalidateRunPreflight();
+    }
+}
+
+function syncGerritPatchInputs() {
+    const enabled = Boolean(qs('build-gerrit-enabled')?.checked);
+    qs('gerrit-patch-fields').hidden = !enabled;
+    if (!enabled) {
+        qs('build-gerrit-change').value = '';
+        qs('build-gerrit-patchset').value = '';
+        setBuildFieldStatus('build-gerrit-patch-info', '');
+    }
+}
+
+function toggleGerritPatchInputs() {
+    syncGerritPatchInputs();
+    syncBuildSectionState();
+    invalidateRunPreflight();
+    updateStepIndicators();
 }
 
 function promptBuildPassword(serverId) {
@@ -436,6 +621,28 @@ function syncBuildSectionState() {
     if (lunchRefresh) {
         lunchRefresh.disabled = !enabled || !workspace?.value || lunchRefresh.dataset.loading === 'true';
     }
+    const sdkSource = qs('build-sdk-source');
+    const sdkRevision = qs('build-sdk-revision');
+    const hasSdkSource = Boolean(sdkSource?.value);
+    if (sdkSource) sdkSource.disabled = !enabled || !Array.from(sdkSource.options).some(option => option.value);
+    if (sdkRevision) sdkRevision.disabled = !enabled || !hasSdkSource;
+    const gerritEnabled = qs('build-gerrit-enabled');
+    const gerritActive = !enabled || !hasSdkSource ? false : Boolean(gerritEnabled?.checked);
+    if (gerritEnabled) gerritEnabled.disabled = !enabled || !hasSdkSource;
+    for (const id of ['build-gerrit-change', 'build-gerrit-patchset']) {
+        const input = qs(id);
+        if (input) input.disabled = !gerritActive;
+    }
+    const gerritResolve = document.querySelector('[data-click="resolveGerritPatchset"]');
+    if (gerritResolve) gerritResolve.disabled = !gerritActive;
+    const compileButton = document.querySelector('.build-panel-actions [data-click="compileAndJump"]');
+    if (compileButton) {
+        const patchActive = !enabled ? false : gerritPatchActive();
+        compileButton.disabled = patchActive;
+        compileButton.title = patchActive
+            ? '已开启 Gerrit 补丁：独立编译不会检出补丁，请通过「预检并启动」创建任务'
+            : '只创建独立构建任务，不会继续烧写和测试';
+    }
     updateStepIndicators();
 }
 
@@ -480,7 +687,7 @@ function handleFlashModeChange({invalidate = true} = {}) {
     if (buildSection) buildSection.hidden = qs('automation-flash-mode').value !== 'build';
     const compile = document.querySelector('.build-panel-actions');
     if (compile) compile.hidden = qs('automation-flash-mode').value !== 'build' || atsReturnToPlanEditor;
-    qs('automation-aoa-caption').textContent = skip ? 'AOA 恢复（可选）' : '烧写后 AOA 恢复';
+    qs('automation-aoa-caption').textContent = skip ? 'AOA 恢复（可选）' : '烧写后 AOA 恢复（仅 ADB 不可用时）';
     const label = qs('device-selection-label');
     if (label) label.textContent = skip ? '目标设备（可多选）' : '目标设备（烧写模式限选 1 台）';
     document.querySelectorAll('#automation-device-list input[type="checkbox"]').forEach(input => {
@@ -497,6 +704,7 @@ function handleFlashModeChange({invalidate = true} = {}) {
         checked.slice(1).forEach(input => { input.checked = false; });
     }
     syncBuildSectionState();
+    syncAoaReplayState();
     syncAutomationWorkspaceSelection();
     if (invalidate) invalidateRunPreflight();
     updateStepIndicators();
@@ -526,9 +734,13 @@ function runFormSignature() {
         server: qs('build-server')?.value || '', template: qs('build-template')?.value || '',
         workspace: qs('build-workspace')?.value || '', lunch: qs('build-lunch-target')?.value || '',
         command: qs('build-command')?.value || '', worker: selectedWorkerId(), devices: checked,
+        sdkSource: qs('build-sdk-source')?.value || '', sdkRevision: qs('build-sdk-revision')?.value.trim() || '',
+        gerritPatch: gerritPatchActive()
+            ? `${qs('build-gerrit-change')?.value.trim() || ''}/${qs('build-gerrit-patchset')?.value.trim() || ''}` : '',
         type: qs('automation-test-type')?.value || '', suite: qs('automation-test-suite')?.value || '',
         wifiSsid: qs('automation-wifi-ssid').value,
         aoaProfile: qs('automation-aoa-profile').value, aoaWait: qs('automation-aoa-wait').value,
+        aoaReplay: qs('automation-aoa-replay')?.checked === true,
         testMode: qs('automation-test-mode').value, retryDir: qs('automation-retry-dir').value.trim(),
         module: qs('automation-test-module')?.value.trim() || '', extra: qs('automation-test-plan')?.value.trim() || '',
     });
@@ -610,6 +822,7 @@ async function handleBuildServerChange() {
     applyBuildTemplateDefaults();
     const registered = registeredWorkspaces(selectedBuildServer());
     renderBuildWorkspaces(registered);
+    renderSdkSourceOptions();
     invalidateLunchOptions();
     if (registered.length) {
         setBuildFieldStatus('build-workspace-status', `已复用 ${registered.length} 个 SDK 配置源码目录`, 'ready');
@@ -622,6 +835,7 @@ async function handleBuildServerChange() {
 
 async function handleBuildWorkspaceChange() {
     invalidateRunPreflight();
+    renderSdkSourceOptions();
     invalidateLunchOptions('正在读取所选源码目录的 Lunch Target…');
     if (qs('build-workspace').value) await refreshLunchOptions({silent: true});
 }

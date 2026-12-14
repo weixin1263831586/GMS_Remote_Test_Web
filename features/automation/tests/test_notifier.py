@@ -5,6 +5,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from features.automation.notifier import notify_run_completion
 
 
+_PATCH_FIRMWARE = {
+    'build_artifact_id': 'build-1:image',
+    'result_json': json.dumps({
+        'build_receipt': {'applied_gerrit_patch': {
+            'change_id': '123', 'patchset': '7', 'commit': 'a' * 40, 'tree': 'b' * 40,
+        }},
+        'flash_receipt': {'firmware_sha256': 'c' * 64},
+        'post_flash': {'verified': True},
+    }),
+}
+
+
 class AutomationNotifierTests(unittest.TestCase):
     def test_invalid_test_plan_is_treated_as_unconfigured(self):
         result = notify_run_completion({'test_plan_json': '{invalid'})
@@ -44,6 +56,7 @@ class AutomationNotifierTests(unittest.TestCase):
 
     def test_gerrit_transport_posts_comment_and_verified_vote(self):
         run = {
+            **_PATCH_FIRMWARE,
             'created_by': 'alice',
             'status': 'completed',
             'gerrit_change_id': '123',
@@ -76,6 +89,7 @@ class AutomationNotifierTests(unittest.TestCase):
     def test_gerrit_verified_is_negative_when_reported_cases_failed(self):
         # 报告可靠且存在失败用例：即使流水线走到 completed，也必须投 -1。
         run = {
+            **_PATCH_FIRMWARE,
             'id': 'ats-failed',
             'created_by': 'alice',
             'status': 'completed',
@@ -107,13 +121,14 @@ class AutomationNotifierTests(unittest.TestCase):
         # 不投 Verified 票（comment 仍发送，提示人工检查）。
         for summary in ('', '{"outcome":"incomplete"}', '{"total": 100}'):
             run = {
+                **_PATCH_FIRMWARE,
                 'created_by': 'alice',
                 'status': 'completed',
                 'gerrit_change_id': '123',
                 'gerrit_patchset': '7',
                 'test_summary_json': summary,
                 'test_plan_json': json.dumps({'reporting': {
-                    'transports': ['gerrit'], 'gerrit_verified_label': True,
+                    'transports': ['gerrit'], 'gerrit_verified_label': True, 'gerrit_comment': True,
                 }}),
             }
             manager = MagicMock()
@@ -128,6 +143,19 @@ class AutomationNotifierTests(unittest.TestCase):
 
             self.assertTrue(result['sent'][0]['sent'])
             self.assertIsNone(sender.await_args.kwargs['verified'])
+
+    def test_gerrit_verified_is_withheld_without_applied_patch(self):
+        run = {
+            'created_by': 'alice',
+            'gerrit_change_id': '123',
+            'gerrit_patchset': '7',
+            'test_summary_json': json.dumps({'outcome': 'passed', 'counts_complete': True}),
+            'test_plan_json': json.dumps({'reporting': {'gerrit_verified_label': True}}),
+        }
+        with patch('features.gerrit.post_gerrit_review', AsyncMock()) as sender:
+            result = notify_run_completion(run)
+        self.assertFalse(result['sent'][0]['sent'])
+        sender.assert_not_awaited()
 
     def test_redmine_transport_writes_note_with_owner_credentials(self):
         run = {

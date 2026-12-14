@@ -330,7 +330,8 @@
         error.remediation = structured?.next_actions || structured?.remediation || '';
         error.details = structured?.details || structured?.error_details || structured?.network_quality
             || (structured !== result ? structured : {});
-        error.elevationRequired = response.status === 403 && detail?.elevation_required === true;
+        error.elevationRequired = response.status === 403
+            && (detail?.elevation_required === true || error.details?.elevation_required === true);
         error.requestId = response.headers.get('X-Request-ID') || '';
         error.traceId = response.headers.get('X-Trace-ID') || '';
         return error;

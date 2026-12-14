@@ -178,12 +178,24 @@ input:disabled, select:disabled, button:disabled {
     grid-template-rows: auto var(--ui-control-height) auto;
     align-content: start;
 }
+/* SDK 来源行与编译服务器/模板行同构，但保持独立语义类，便于选择器唯一定位。 */
+.build-sdk-row { align-items: start; }
+.build-sdk-row > label {
+    grid-template-rows: auto var(--ui-control-height) auto;
+    align-content: start;
+}
 .build-target-row > label,
 .build-target-row .inline-field,
 .build-target-row select { min-width: 0; }
 
 .build-config-fields.is-disabled { opacity: .42; }
 .build-config-section[hidden] { display: none; }
+.gerrit-patch-section {
+    border-top: 1px dashed var(--border, rgba(128, 128, 128, .35));
+    padding-top: var(--ui-spacing-sm);
+}
+.gerrit-patch-section[hidden] { display: none; }
+.gerrit-patch-section > label { margin: 0; }
 .inline-field {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
