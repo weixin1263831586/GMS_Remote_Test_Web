@@ -301,6 +301,11 @@ textarea { min-height: 76px; resize: vertical;  }
 .task-main-layout { height: 100%; min-height: 0; gap: var(--ui-spacing-sm); }
 .task-main-layout > .stage-panel { height: auto; flex: 1 1 0; }
 .task-table-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* ATS list geometry follows the existing Shell filter + data table pattern:
+   separate shared frames and the standard gap; pager remains at the bottom. */
+:is(#workflow-pane-runs, #workflow-pane-plans) .ats-list-toolbar {
+    margin-block-end: var(--ui-spacing-sm);
+}
 .task-table, .ats-plan-table { width: 100%; min-width: 1100px; table-layout: fixed; border-collapse: collapse; }
 .ats-list-toolbar .history-report-filter { display: flex; align-items: center; gap: var(--ui-spacing-xs); white-space: nowrap; }
 .task-table-scroll > .ui-empty-state { min-height: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); }
