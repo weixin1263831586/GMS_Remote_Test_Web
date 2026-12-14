@@ -163,7 +163,7 @@ def test_two_process_builds_never_prune_the_version_being_written(tmp_path):
     started, entered, release = context.Event(), context.Event(), context.Event()
     next_started, next_entered, next_release = context.Event(), context.Event(), context.Event()
     next_release.set()
-    first = context.Process(target=_build_in_process, args=(str(tmp_path), "0.9.0", started, entered, release))
+    first = context.Process(target=_build_in_process, args=(str(tmp_path), "0.9.1", started, entered, release))
     second = context.Process(target=_build_in_process, args=(str(tmp_path), "0.10.0", next_started, next_entered, next_release))
     try:
         first.start()
@@ -184,3 +184,16 @@ def test_two_process_builds_never_prune_the_version_being_written(tmp_path):
             if process.is_alive():
                 process.kill()
                 process.join()
+
+
+def test_completed_release_cannot_be_replaced_with_different_bytes(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_package, "build_package_bytes",
+                        lambda _plugin, _version, *, client: ("original:" + client).encode())
+    first = build_package.build_packages(tmp_path, "1.2.3", 0)
+    assert build_package.build_packages(tmp_path, "1.2.3", 0) == first
+    monkeypatch.setattr(build_package, "build_package_bytes",
+                        lambda _plugin, _version, *, client: ("changed:" + client).encode())
+    with pytest.raises(ValueError, match="already exists with different content"):
+        build_package.build_packages(tmp_path, "1.2.3", 0)
+    assert build_package._completed_version(tmp_path / "1.2.3")
+    assert json.loads((tmp_path / "1.2.3/manifest.json").read_text()) == first

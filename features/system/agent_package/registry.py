@@ -170,7 +170,7 @@ async def agent_package_manifest(request: Request):
         return error_response("agent package payload 未生成", status_code=404)
     try:
         archive = await asyncio.to_thread(_immutable_archive, version)
-    except (DriftedVersionError, FileNotFoundError):
+    except (DriftedVersionError, FileNotFoundError, ValueError):
         message = record_internal_error(
             logger, "Agent package 构建", "agent package manifest build failed"
         )
@@ -211,7 +211,7 @@ async def agent_package_download(version: str, request: Request):
         )
     try:
         archive = await asyncio.to_thread(_immutable_archive, version)
-    except (DriftedVersionError, FileNotFoundError):
+    except (DriftedVersionError, FileNotFoundError, ValueError):
         message = record_internal_error(
             logger, "Agent package 构建", "agent package download build failed"
         )

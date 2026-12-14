@@ -205,3 +205,9 @@ Checkbox / Radio 的可视标记统一为 `--ui-choice-size`（16px）；标签�
 ### 数据表格内容垂直对齐
 
 普通原生表格由公共 `vertical-align: middle` 对齐；Grid 滚动表格由公共 `align-content: center` 对齐完整单元格内部内容；AOA 命令列表及测试套件文件行由同一公共 `align-items: center` 规则对齐。不得用局部 padding 或固定 line-height 模拟垂直居中。普通数据行/表头保持 36px，普通操作控件复用 24px；AOA 的紧凑行高、多行内容自然增长、窄屏触控尺寸和叙述型/详情/表单表格保留明确的语义特例。验收使用真实 Chromium DOM 坐标：文字范围考虑字体度量（中心偏差不超过 3px），控件和文本不得越出单元格；动态刷新后重复检查。业务只保留列宽、横向对齐、内容及交互。
+
+## 第一方浏览器资源版本规范
+
+业务源码只声明资源路径，不保存 `?v=...`。Shell 模板、Controller 本地 iframe 及 CSS 响应统一由 `foundation/browser_assets.py` 派生资源内容摘要；公共 CSS 的绝对路径 import 和 url 依赖参与摘要计算。生产部署在进程生命周期内缓存已计算摘要，更新部署需要重启；开发模式根据内容重新计算。未携带版本的静态资源（包括动态 JS 加载）必须重新验证缓存；业务专用白名单资源路由沿用 no-store / no-cache，不通过任意文件路径暴露资产。带版本的 URL 仅短期缓存，不宣称历史版本字节长期不可变。第三方上游 iframe 的资源策略由上游负责。
+
+维护命令 `python tools/scripts/maintenance/asset_revisions.py --check` 禁止源码固定缓存标签；`--write` 只清除历史标签，不再写回版本号。Agent 发布版本与浏览器内容摘要相互独立，见 `agent/gms-remote-test/package.yaml`。

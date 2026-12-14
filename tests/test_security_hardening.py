@@ -127,6 +127,7 @@ class SecurityHardeningTests(unittest.TestCase):
     def test_static_assets_are_revalidated_until_fingerprinted(self):
         source = Path('bootstrap/application.py').read_text(encoding='utf-8')
         self.assertIn('public, max-age=300, must-revalidate', source)
+        self.assertIn('public, no-cache', source)
         self.assertNotIn('public, max-age=86400, immutable', source)
 
     def test_usb_dispatcher_is_event_driven(self):

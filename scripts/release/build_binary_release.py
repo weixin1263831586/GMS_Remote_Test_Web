@@ -191,12 +191,9 @@ def _write_agent_module(directory: Path) -> Path:
     """Embed the canonical public Agent package without shipping backend sources."""
     # The archive builder itself is stdlib-only. Load that implementation
     # without executing features.system's runtime initialization on the build host.
-    build_package_bytes = runpy.run_path(str(ROOT / "features/system/agent_package/builder.py"))["build_package_bytes"]
-    declaration = (ROOT / "agent/gms-remote-test/package.yaml").read_text(encoding="utf-8")
-    match = re.search(r"^version: (\d+\.\d+\.\d+)\s*$", declaration, re.M)
-    if match is None:
-        raise RuntimeError("Agent package declaration missing a valid version")
-    archive = build_package_bytes(ROOT / "plugins/gms-remote-test", match[1])
+    builder = runpy.run_path(str(ROOT / "features/system/agent_package/builder.py"))
+    version = builder["read_declared_version"](ROOT / "agent/gms-remote-test/package.yaml")
+    archive = builder["build_package_bytes"](ROOT / "plugins/gms-remote-test", version)
     bootstrap = (ROOT / "agent/gms-remote-test/runtime/gms-agent").read_text(encoding="utf-8")
     if not bootstrap or "__GMS_AGENT_DEFAULT_SERVER__" not in bootstrap:
         raise RuntimeError("Agent bootstrap missing server placeholder")
@@ -204,7 +201,7 @@ def _write_agent_module(directory: Path) -> Path:
     module = directory / "_gms_bundled_agent.py"
     module.write_text(
         "import base64\n"
-        f"VERSION = {match[1]!r}\n"
+        f"VERSION = {version!r}\n"
         f"ARCHIVE = base64.b64decode({base64.b64encode(archive)!r})\n"
         f"BOOTSTRAP = {bootstrap!r}\n",
         encoding="utf-8",

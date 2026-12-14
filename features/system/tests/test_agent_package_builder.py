@@ -36,7 +36,7 @@ def pkg_dir_without_kimi_manifest():
 class BuilderContractTests(unittest.TestCase):
     def test_single_root_layout(self):
         plugin_dir = REPO_ROOT / "plugins" / "gms-remote-test"
-        data = builder.build_package_bytes(plugin_dir, "0.0.0-test", client="universal")
+        data = builder.build_package_bytes(plugin_dir, _package_version(), client="universal")
         with zipfile.ZipFile(BytesIO(data)) as archive:
             names = archive.namelist()
         roots = {name.split("/")[0] for name in names}
@@ -60,7 +60,7 @@ class BuilderContractTests(unittest.TestCase):
     def test_client_variants_carry_only_their_manifests(self):
         plugin_dir = REPO_ROOT / "plugins" / "gms-remote-test"
         for client, expected in builder.CLIENT_MANIFESTS.items():
-            data = builder.build_package_bytes(plugin_dir, "0.0.0-test", client=client)
+            data = builder.build_package_bytes(plugin_dir, _package_version(), client=client)
             with zipfile.ZipFile(BytesIO(data)) as archive:
                 names = archive.namelist()
             # Manifest entries live directly at the package root (or in
@@ -81,7 +81,7 @@ class BuilderContractTests(unittest.TestCase):
 
     def test_executable_bits_preserved(self):
         plugin_dir = REPO_ROOT / "plugins" / "gms-remote-test"
-        data = builder.build_package_bytes(plugin_dir, "0.0.0-test", client="universal")
+        data = builder.build_package_bytes(plugin_dir, _package_version(), client="universal")
         with zipfile.ZipFile(BytesIO(data)) as archive:
             modes = {
                 info.filename: (info.external_attr >> 16) & 0o777
@@ -94,6 +94,11 @@ class BuilderContractTests(unittest.TestCase):
         # with "Permission denied".
         self.assertEqual(modes["gms-remote-test/scripts/mcp_launcher.py"], 0o755)
         self.assertEqual(modes["gms-remote-test/skills/gms-remote-test/SKILL.md"], 0o644)
+
+    def test_generated_package_rejects_mismatched_release_version(self):
+        plugin_dir = REPO_ROOT / "plugins" / "gms-remote-test"
+        with self.assertRaises(ValueError):
+            builder.build_package_bytes(plugin_dir, "999.0.0")
 
     def test_missing_manifest_raises(self):
         with pkg_dir_without_kimi_manifest() as plugin_dir:
