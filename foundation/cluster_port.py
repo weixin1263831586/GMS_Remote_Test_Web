@@ -16,29 +16,29 @@ from typing import Any
 
 from starlette.requests import Request
 
-from foundation.device_claims import DeviceClaimRegistry
 from foundation.cluster_contracts import (
-    ClusterConfigContract,
-    WorkerInventoryContract,
-    DurableJobsContract,
-    DeviceResourcesContract,
-    ClusterServiceContract,
-    FrozenFirmwareRecovery,
-    PreparedFirmwareRecovery,
-    FirmwareRecoveryResult,
-    ClusterServiceProvider,
-    WorkerTokens,
-    CancelJob,
-    AuthenticateWorker,
-    DeviceActionRequest,
     AoaPlaybackControl,
+    AuthenticateWorker,
+    CancelJob,
+    ClusterConfigContract as ClusterConfigContract,
+    ClusterServiceContract,
+    ClusterServiceProvider,
+    DeviceActionRequest,
+    DeviceResourcesContract as DeviceResourcesContract,
+    DurableJobsContract as DurableJobsContract,
     FirmwareRecoveryCheck,
-    RunWorkerCommand,
-    RequireWorkerSession,
-    RequireClusterEnabled,
+    FirmwareRecoveryResult,
+    FrozenFirmwareRecovery as FrozenFirmwareRecovery,
+    PreparedFirmwareRecovery,
     PrepareFirmwareRecovery,
+    RequireClusterEnabled,
+    RequireWorkerSession,
     RunFirmwareRecovery,
+    RunWorkerCommand,
+    WorkerInventoryContract as WorkerInventoryContract,
+    WorkerTokens,
 )
+from foundation.device_claims import DeviceClaimRegistry
 
 
 # Default lifetime of a device reservation: a run that stops renewing for six
