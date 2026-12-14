@@ -869,6 +869,11 @@ body {
     border-collapse: collapse;
     table-layout: fixed;
 }
+.list-table thead {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
 /* One painted divider for shared Shell list headers; no layout border. */
 :is(.list-table, .users-table, .agent-access-table) > thead > tr > :is(th, td) {
     border-bottom: 0;
