@@ -1,7 +1,50 @@
-/* Disk audit inherits audit-log/mail cards, header, filters and table-row sizing. */
-/* Disk audit contains three variable-height info cards. Let this column scroll
-   independently of the artifact table instead of shrinking/clipping cards. */
-#page-security-audit #audit-disk-panel .ui-aside-stack { scrollbar-gutter: stable; }
+/* Disk audit inherits shared audit/mail cards, title, filters and table sizing.
+   Only genuinely overflowing detail content needs its own scrollbar. */
+#page-security-audit #audit-disk-panel .ui-aside-stack { scrollbar-gutter: auto; }
+#page-security-audit #audit-disk-panel .audit-mail-facts {
+    gap: var(--ui-spacing-xs);
+    padding: var(--ui-spacing-sm);
+}
+#page-security-audit #audit-disk-panel .audit-disk-extra { min-width: 0; }
+#page-security-audit #audit-disk-panel .audit-disk-extra > summary {
+    cursor: pointer;
+    padding: var(--ui-spacing-sm);
+    color: var(--text-secondary);
+    border-top: 1px solid var(--border-color);
+}
+#page-security-audit #audit-disk-panel .audit-disk-extra-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-spacing-xs);
+    padding: var(--ui-spacing-sm);
+}
+#page-security-audit #audit-disk-panel .audit-disk-extra-content > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--ui-spacing-xs);
+    min-width: 0;
+}
+#page-security-audit #audit-disk-panel .audit-disk-extra-content > div > span {
+    flex: 0 0 auto;
+    color: var(--text-secondary);
+}
+#page-security-audit #audit-disk-panel .audit-disk-extra-content > div > strong {
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+#page-security-audit #audit-disk-panel .audit-disk-extra-content :is(.audit-disk-description, .audit-disk-scope-note) {
+    margin: 0;
+    padding: var(--ui-spacing-xs) 0;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+#page-security-audit #audit-disk-panel .audit-notes-card > summary {
+    cursor: pointer;
+    list-style-position: inside;
+}
 #page-security-audit .audit-disk-table { min-width: 1010px; table-layout: fixed; }
 #page-security-audit .audit-disk-table thead th {
     position: sticky; top: 0; z-index: 2;
