@@ -116,14 +116,14 @@ def load_command_registry(path: Path) -> list:
         raise ValueError(f"Command registry unreadable: {error}") from error
     if not isinstance(entries, list):
         raise ValueError("Command registry must be a list")
-    names = set()
+    names = {}
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("Invalid command registry entry")
         name = entry.get("name")
         if not isinstance(name, str) or canonical_command_name(name) != name or name in names:
             raise ValueError("Invalid or duplicate command registry name")
-        names.add(name)
+        names[name] = True
         for flag in ("requires_auth", "requires_elevation", "requires_explicit_authorization",
                      "human_session_required", "agent_safe_unattended", "external_side_effects",
                      "supports_json", "resource_intensive"):
