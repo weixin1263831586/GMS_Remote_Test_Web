@@ -63,6 +63,38 @@ class TestCliInventory(unittest.TestCase):
                 cli_inventory.load_tool_registry(registry)
 
 
+    def test_canonical_catalog_rejects_duplicate_identity_and_non_boolean_risk_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "command-registry.json"
+            command = {"name": "gms-rt-example", "human_session_required": True}
+            for entries in ([command, command], [{**command, "human_session_required": "false"}]):
+                path.write_text(json.dumps(entries), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    cli_inventory.load_command_registry(path)
+            path.write_text(json.dumps([command]), encoding="utf-8")
+            self.assertEqual(cli_inventory.load_command_registry(path), [command])
+
+    def test_native_schema_rejects_invalid_required_parameters_and_groups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "command-registry.json"
+            path.write_text("[]", encoding="utf-8")
+            shard = path.with_name(cli_inventory.TOOL_SCHEMA_SHARD)
+            record = {
+                "name": "gms_rt_run", "description": "Run", "handler": "run_tool",
+                "native": True, "toolsets": ["core"],
+                "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}},
+                                "required": ["command"]},
+            }
+            for invalid in (
+                {**record, "toolsets": ["typo"]},
+                {**record, "inputSchema": {**record["inputSchema"], "required": ["missing"]}},
+                {**record, "inputSchema": {**record["inputSchema"], "required": ["command", "command"]}},
+            ):
+                shard.write_text(json.dumps([invalid]), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    cli_inventory.load_tool_registry(path)
+
+
     def load_with_legacy_set(self):
         # Python 3.8's builtin set cannot be subscripted in an annotation.
         # object has the same restriction, even on newer test interpreters.
