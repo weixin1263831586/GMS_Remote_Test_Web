@@ -639,3 +639,50 @@ class AutomationOrchestratorTests(unittest.TestCase):
             self.assertEqual(result["status"], "cancelled")
             self.assertEqual(result["not_before"], "")
 
+    def test_recovered_jenkins_intent_does_not_submit_second_build(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest(jenkins_job="build").to_run_dict("run_build_uncertain")
+            run.update(status="jenkins_queued", current_stage="jenkins_queued",
+                       result_json=json.dumps({"build_dispatch": {"provider": "jenkins"}}))
+            store.create_run(run)
+            executor = StubAutomationExecutor()
+            with patch.object(executor, "trigger_build") as trigger:
+                result = AutomationOrchestrator(store, executor).advance_run(run["id"])
+            trigger.assert_not_called()
+            self.assertEqual(result["status"], "jenkins_failed")
+            self.assertTrue(json.loads(result["result_json"])["failure_checkpoint"]["reconcile_required"])
+
+    def test_wifi_receipt_retry_exhaustion_keeps_device_reservation(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class WifiProbe(StubAutomationExecutor):
+            def connect_wifi(self, run):
+                return {"success": True, "running": True, "retry": True}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest().to_run_dict("run_wifi_uncertain")
+            run.update(status="wifi_connecting", current_stage="wifi_connecting",
+                       device_reservation_id="reservation")
+            store.create_run(run)
+            executor = WifiProbe()
+            with patch.object(executor, "release_resources") as release:
+                for _ in range(2):
+                    result = AutomationOrchestrator(store, executor).advance_run(run["id"])
+                    self.assertEqual(result["status"], "wifi_connecting")
+                    self.assertTrue(result["not_before"])
+                    seed_run(store, run["id"], not_before="2000-01-01T00:00:00.000000Z")
+                result = AutomationOrchestrator(store, executor).advance_run(run["id"])
+            release.assert_not_called()
+            self.assertEqual(result["status"], "wifi_failed")
+            self.assertTrue(json.loads(result["result_json"])["failure_checkpoint"]["reconcile_required"])
+
