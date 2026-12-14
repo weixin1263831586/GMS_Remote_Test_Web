@@ -13,7 +13,7 @@ function opsConfirm(title, message) {
 
 // 受阻横幅：排队/等设备/烧写前的运行依赖平台健康度。自动化 Worker 停止
 // 或推进被暂停时，不在这里的运行会一直"卡住"，用户通常去运行列表猜——
-// 把根因直接顶到运行监控页首，并可一键跳运维处理。
+// 把根因直接顶到运行监控页首，跳转到同级运行告警 Tab。
 function renderBlockedRunsBanner() {
     const host = qs('runs-blocker-banner');
     if (!host) return;
@@ -34,7 +34,7 @@ function renderBlockedRunsBanner() {
         <div class="run-value ats-blocker-banner">
             <strong>⚠ 新运行受阻：${esc(reasons.join('；'))}</strong>
             <span class="muted">排队 / 等待设备 / 烧写前的运行将保持等待，直到恢复推进。</span>
-            <button type="button" class="primary" data-click="switchWorkflowPane" data-a0="ops">前往运维${alertCount > 0 ? `（${alertCount} 条未确认告警）` : ''}</button>
+            <button type="button" class="primary" data-click="switchWorkflowPane" data-a0="ops">查看运行告警${alertCount > 0 ? `（${alertCount}）` : ''}</button>
         </div>`;
 }
 
