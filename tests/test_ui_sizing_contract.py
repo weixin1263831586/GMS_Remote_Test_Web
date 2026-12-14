@@ -660,6 +660,37 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertRegex(disk, rf'id="{panel_id}" class="[^"]*ui-workspace-stack[^"]*"')
         self.assertNotIn('id="audit-retention-panel"', disk)
 
+    def test_ats_lists_reuse_separate_shell_filter_and_data_table_frames(self):
+        markup = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
+        self.assertEqual(markup.count(
+            'class="ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar"'
+        ), 2)
+        self.assertEqual(markup.count(
+            'class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"'
+        ), 2)
+        self.assertEqual(markup.count(
+            'class="panel stage-panel ui-workspace-panel ui-panel-unframed"'
+        ), 2)
+        for name in ("devices", "users"):
+            source = (ROOT / "web/shell/pages" / f"{name}.html").read_text(encoding="utf-8")
+            self.assertIn("ui-workspace-toolbar--filter", source)
+            self.assertIn("ui-workspace-panel--scroll", source)
+
+    def test_shared_data_table_scrollbars_reserve_no_unused_header_width(self):
+        source = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        rule = source.split("/* Table headers must paint to the inner right edge", 1)[1]
+        rule = rule.split("}", 1)[0]
+        for name in (".ui-workspace-scroll", ".ui-workspace-panel--scroll",
+                     ".users-table-wrap", ".devices-table-wrap", ".list-table-wrap",
+                     ".agent-access-table-wrap", ".audit-table-wrap"):
+            self.assertIn(name, rule)
+        self.assertIn(":has(> table)", rule)
+        self.assertIn("scrollbar-gutter: auto;", rule)
+        # Non-tabular scroll owners retain the original stable-gutter contract.
+        self.assertIn(".ui-workspace-scroll {", source)
+        self.assertIn("scrollbar-gutter: stable;", source)
+        self.assertNotIn("scrollbar-gutter: auto;", (CSS / "device-inventory.css").read_text(encoding="utf-8"))
+
     def test_device_inventory_inherits_stack_spacing(self):
         markup = (ROOT / "web/shell/pages/devices.html").read_text(encoding="utf-8")
         self.assertRegex(markup, r'id="devices-main-view" class="ui-workspace-stack">\s*<div class="page-stat-row">')
