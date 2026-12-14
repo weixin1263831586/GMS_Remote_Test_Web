@@ -8,7 +8,6 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from features.automation.artifacts import hash_stream_and_rewind
 from features.automation.build_artifact_transfer import (
