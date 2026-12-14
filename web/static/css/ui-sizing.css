@@ -347,3 +347,47 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
     padding-inline: 0;
     padding-block-end: 0;
 }
+
+/* Native table scrollbar track begins below the single fixed header.
+   Keep the table's native layout, colgroup, colspan, sort and row rendering.
+   Use the existing 36px header token and 8px scrollbar standard. Never
+   convert an ordinary table to flex/grid at runtime. The header-colored
+   lane is visual only; the native scroll host and sticky behavior remain.
+   Independent tbody/file-list scroll surfaces do not need this inset. */
+@supports selector(::-webkit-scrollbar) {
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child) {
+    scrollbar-gutter: auto;
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar:vertical {
+    width: 8px;
+    background: linear-gradient(to bottom, var(--ui-table-header-bg) 0 var(--ui-table-header-height), var(--darker-bg) var(--ui-table-header-height));
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-track:vertical {
+    margin-top: var(--ui-table-header-height);
+    background: var(--darker-bg);
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-thumb:vertical {
+    background: var(--border-color);
+    border-radius: 4px;
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-thumb:vertical:hover {
+    background: var(--text-muted);
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-button:vertical {
+    display: none;
+}
+}
