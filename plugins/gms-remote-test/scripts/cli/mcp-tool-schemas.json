@@ -446,7 +446,7 @@
   },
   {
     "name": "gms_rt_test_start",
-    "description": "Start a GMS test (CTS/GTS/GTS-ROOT/GTS-INTERACTIVE/VTS/STS) on a device, or retry a previous report (retry=<timestamp> from a failed report). Returns a cluster_job_id; follow up with gms_rt_jobs_status polling (every 20-30s) and gms_rt_jobs_events instead of long blocking waits — MCP clients often cap a single tool call at 60s, so prefer wait=false plus polling.",
+    "description": "Manual one-shot Cluster test only (CTS/GTS/GTS-ROOT/GTS-INTERACTIVE/VTS/STS), requiring explicit per-run authorization. This submits directly to the durable Cluster Job and returns cluster_job_id; it does NOT create an ATS Automation Run and must not be used to independently orchestrate build, firmware flash, AOA, Wi-Fi, or automatic Retry. For these multi-stage workflows use the GMS ATS orchestration entrypoint and its persistent run/retry ownership. The optional retry=<timestamp> is a manually requested report-directory rerun, NOT the ATS governed Retry policy. Poll with gms_rt_jobs_status (20-30s) and gms_rt_jobs_events; prefer wait=false because MCP clients commonly limit tool execution to 60s.",
     "inputSchema": {
       "type": "object",
       "properties": {
