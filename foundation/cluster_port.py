@@ -20,23 +20,33 @@ from foundation.cluster_contracts import (
     AoaPlaybackControl,
     AuthenticateWorker,
     CancelJob,
-    ClusterConfigContract as ClusterConfigContract,
     ClusterServiceContract,
     ClusterServiceProvider,
     DeviceActionRequest,
-    DeviceResourcesContract as DeviceResourcesContract,
-    DurableJobsContract as DurableJobsContract,
     FirmwareRecoveryCheck,
     FirmwareRecoveryResult,
-    FrozenFirmwareRecovery as FrozenFirmwareRecovery,
     PreparedFirmwareRecovery,
     PrepareFirmwareRecovery,
     RequireClusterEnabled,
     RequireWorkerSession,
     RunFirmwareRecovery,
     RunWorkerCommand,
-    WorkerInventoryContract as WorkerInventoryContract,
     WorkerTokens,
+)
+from foundation.cluster_contracts import (
+    ClusterConfigContract as ClusterConfigContract,
+)
+from foundation.cluster_contracts import (
+    DeviceResourcesContract as DeviceResourcesContract,
+)
+from foundation.cluster_contracts import (
+    DurableJobsContract as DurableJobsContract,
+)
+from foundation.cluster_contracts import (
+    FrozenFirmwareRecovery as FrozenFirmwareRecovery,
+)
+from foundation.cluster_contracts import (
+    WorkerInventoryContract as WorkerInventoryContract,
 )
 from foundation.device_claims import DeviceClaimRegistry
 
