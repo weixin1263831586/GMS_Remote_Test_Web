@@ -14,7 +14,9 @@ process under the runtime scratch root, carrying the serials under replay so
 consumers can tell "this device is in accessory mode" from "adb is unavailable".
 
 The TTL outlives the longest permitted AOA operation so a process that dies
-before its cleanup cannot wedge the host forever.
+before its cleanup cannot wedge the host forever. A flag whose owner process
+has already exited is ignored immediately: the TTL only covers owners this
+process cannot probe, such as a PID hidden behind another namespace.
 """
 
 from __future__ import annotations
@@ -75,6 +77,38 @@ def clear_suppressed(pid: int | None = None) -> None:
         return
 
 
+def _flag_pid(flag: Path) -> int | None:
+    """Return the owner pid encoded in a flag name, or None when unreadable."""
+    suffix = ".flag"
+    name = flag.name
+    if not name.endswith(suffix):
+        return None
+    try:
+        return int(name[: -len(suffix)].rsplit("-", 1)[1])
+    except (IndexError, ValueError):
+        return None
+
+
+def _pid_exists(pid: int) -> bool:
+    """True while ``pid`` is still a live process on this host.
+
+    ``os.kill(pid, 0)`` probes existence without signalling the target. An
+    owner that already exited must stop suppressing adb at once instead of
+    holding the host for the rest of the TTL, which is exactly what a service
+    restart during accessory-mode playback leaves behind. Anything the probe
+    cannot determine counts as alive so a real session is never released early.
+    """
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError):
+        return True
+    return True
+
+
 def _live_flags(now: float | None = None) -> list[Path]:
     current = time.time() if now is None else now
     try:
@@ -84,10 +118,14 @@ def _live_flags(now: float | None = None) -> list[Path]:
     live = []
     for flag in flags:
         try:
-            if (current - flag.stat().st_mtime) <= FLAG_TTL_SECONDS:
-                live.append(flag)
+            if (current - flag.stat().st_mtime) > FLAG_TTL_SECONDS:
+                continue
         except OSError:
             continue
+        owner = _flag_pid(flag)
+        if owner is not None and not _pid_exists(owner):
+            continue
+        live.append(flag)
     return live
 
 

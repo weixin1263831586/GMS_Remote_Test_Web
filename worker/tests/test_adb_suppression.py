@@ -137,6 +137,10 @@ def test_per_pid_flags_survive_other_process_session_end(tmp_path, monkeypatch):
     monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
     pid_holder = {"pid": 100}
     monkeypatch.setattr(os, "getpid", lambda: pid_holder["pid"])
+    # flag 归属的 PID 是伪造值，存活探测在本测试里恒为真：这里只验证
+    # 每个进程只清理自己的 flag。
+    monkeypatch.setattr(
+        "foundation.adb_suppression._pid_exists", lambda _pid: True)
     stopped_pids = []
     monkeypatch.setattr(adb_suppression, "_kill_adb_server",
                         lambda: stopped_pids.append(pid_holder["pid"]))
@@ -290,6 +294,62 @@ def test_last_end_cannot_remove_a_new_session_flag(suppression_env, monkeypatch)
         finally:
             session_b.end()
     assert not shared.suppressed()
+
+
+def test_flag_from_dead_owner_stops_suppressing_before_ttl(tmp_path, monkeypatch):
+    """崩溃/重启进程留下的 flag 立即失效，不必等 TTL 走完。"""
+    from foundation import adb_suppression as shared
+
+    monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
+    monkeypatch.setattr(adb_suppression, "_SESSIONS", 0)
+    monkeypatch.setattr(adb_suppression, "_SESSION_SERIALS", [])
+
+    dead_pid = _reaped_pid()
+    shared.mark_suppressed(["RK3588-1"], pid=dead_pid)
+    assert shared.flag_path(dead_pid).exists()
+
+    assert shared.suppressed() is False
+    assert shared.active_serials() == set()
+    assert adb_suppression.adb_daemon_suppressed() is False
+
+
+def test_flag_from_live_owner_keeps_suppressing(tmp_path, monkeypatch):
+    """存活进程的 flag 仍是抑制依据，不能被存活探测误判。"""
+    import os
+
+    from foundation import adb_suppression as shared
+
+    monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
+    monkeypatch.setattr(adb_suppression, "_SESSIONS", 0)
+    monkeypatch.setattr(adb_suppression, "_SESSION_SERIALS", [])
+
+    shared.mark_suppressed(["RK3588-1"], pid=os.getpid())
+    assert shared.suppressed() is True
+    assert shared.active_serials() == {"RK3588-1"}
+
+
+def test_flag_with_unreadable_owner_keeps_ttl_rule(tmp_path, monkeypatch):
+    """归属无法解析时保守沿用 TTL，绝不提前解除真实会话。"""
+    import os
+
+    from foundation import adb_suppression as shared
+
+    monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
+    uid = getattr(os, "getuid", lambda: 0)()
+    flag = tmp_path / f"gms-aoa-adb-suppression-{uid}-unknown.flag"
+    flag.write_text('{"pid": 0, "serials": ["RK3588-1"]}', encoding="utf-8")
+
+    assert shared.suppressed() is True
+    assert shared.active_serials() == {"RK3588-1"}
+
+
+def _reaped_pid() -> int:
+    """A pid whose process has already exited."""
+    import subprocess
+
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    return proc.pid
 
 
 @pytest.mark.parametrize("failure", ["timeout", "exit", "missing"])
