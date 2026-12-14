@@ -86,6 +86,30 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         if not layout["overflowY"] and not layout["overflowX"]:
                             self.assertAlmostEqual(layout["reserved"], 0, delta=1, msg=layout)
                             self.assertAlmostEqual(layout["headerGap"], 0, delta=1.5, msg=layout)
+                        if width == 1912:
+                            # Removing the permanent gutter must not disable
+                            # native scrolling when the table genuinely overflows.
+                            overflow = host.evaluate("""host => {
+                                const old = {height: host.style.height, minHeight: host.style.minHeight,
+                                             flex: host.style.flex, top: host.scrollTop};
+                                host.style.minHeight = '0px';
+                                host.style.height = '48px';
+                                host.style.flex = '0 0 48px';
+                                host.scrollTop = host.scrollHeight;
+                                const result = {
+                                    canScroll: host.scrollHeight > host.clientHeight + 1,
+                                    moved: host.scrollTop > 0,
+                                    gutter: getComputedStyle(host).scrollbarGutter,
+                                };
+                                Object.assign(host.style, {
+                                    height: old.height, minHeight: old.minHeight, flex: old.flex
+                                });
+                                host.scrollTop = old.top;
+                                return result;
+                            }""")
+                            self.assertTrue(overflow["canScroll"], overflow)
+                            self.assertTrue(overflow["moved"], overflow)
+                            self.assertEqual(overflow["gutter"], "auto", overflow)
         finally:
             page.close()
 
