@@ -52,64 +52,74 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_data_table_headers_fill_right_edge_without_unused_scrollbar_gutter(self):
-        """A table may scroll when needed but must not reserve an empty gutter."""
+    def test_fixed_header_table_owner_on_devices_users_reports_and_audit(self):
+        """One shared scroll owner: thead fixed, tbody scrollable, colspan safe."""
         page = self.new_page()
         try:
             self.goto_shell(page)
-            for width in (1912, 1792, 1440):
-                page.set_viewport_size({"width": width, "height": 856})
+            for width, height in ((1912, 914), (1440, 900)):
+                page.set_viewport_size({"width": width, "height": height})
                 for name, selector in (
-                    ("devices", "#devices-main-view .devices-table-wrap"),
-                    ("users", "#users-main-view .users-table-wrap"),
+                    ("devices", "#devices-main-view .devices-table-wrap > table"),
+                    ("users", "#users-main-view .users-table-wrap > table"),
+                    ("reports", "#page-reports .list-table-wrap > table"),
+                    ("security-audit", "#audit-main-view .audit-table-wrap > table"),
                 ):
-                    page.evaluate("(pageName) => switchPage(pageName, null)", name)
-                    host = page.locator(selector)
-                    expect(host).to_be_visible()
-                    layout = host.evaluate("""host => {
-                        const table = host.querySelector('table');
-                        const last = table.tHead.rows[0].lastElementChild;
-                        const box = host.getBoundingClientRect();
-                        const style = getComputedStyle(host);
-                        const borderRight = parseFloat(style.borderRightWidth) || 0;
-                        return {
-                            gutter: style.scrollbarGutter,
-                            overflowY: host.scrollHeight > host.clientHeight + 1,
-                            overflowX: host.scrollWidth > host.clientWidth + 1,
-                            headerGap: box.right - borderRight - last.getBoundingClientRect().right,
-                            reserved: host.offsetWidth - host.clientWidth
-                                - (parseFloat(style.borderLeftWidth) || 0) - borderRight,
-                        };
-                    }""")
-                    with self.subTest(page=name, width=width):
-                        self.assertEqual(layout["gutter"], "auto", layout)
-                        if not layout["overflowY"] and not layout["overflowX"]:
-                            self.assertAlmostEqual(layout["reserved"], 0, delta=1, msg=layout)
-                            self.assertAlmostEqual(layout["headerGap"], 0, delta=1.5, msg=layout)
-                        if width == 1912:
-                            # Removing the permanent gutter must not disable
-                            # native scrolling when the table genuinely overflows.
-                            overflow = host.evaluate("""host => {
-                                const old = {height: host.style.height, minHeight: host.style.minHeight,
-                                             flex: host.style.flex, top: host.scrollTop};
-                                host.style.minHeight = '0px';
-                                host.style.height = '48px';
-                                host.style.flex = '0 0 48px';
-                                host.scrollTop = host.scrollHeight;
-                                const result = {
-                                    canScroll: host.scrollHeight > host.clientHeight + 1,
-                                    moved: host.scrollTop > 0,
-                                    gutter: getComputedStyle(host).scrollbarGutter,
-                                };
-                                Object.assign(host.style, {
-                                    height: old.height, minHeight: old.minHeight, flex: old.flex
-                                });
-                                host.scrollTop = old.top;
-                                return result;
-                            }""")
-                            self.assertTrue(overflow["canScroll"], overflow)
-                            self.assertTrue(overflow["moved"], overflow)
-                            self.assertEqual(overflow["gutter"], "auto", overflow)
+                    with self.subTest(width=width, page=name):
+                        page.evaluate("(value) => switchPage(value, null)", name)
+                        target = page.locator(selector)
+                        expect(target).to_be_visible()
+                        target.evaluate("table => window.GmsFixedHeaderTables.mount(table)")
+                        expect(target).to_have_class("ui-table--scroll-rows")
+                        result = target.evaluate("""async table => {
+                            const head = table.tHead, body = table.tBodies[0];
+                            const host = table.parentElement;
+                            const count = head.rows[0].cells.length;
+                            const sample = document.createElement('tr');
+                            for (let i = 0; i < count; i++) {
+                                const cell = document.createElement('td');
+                                cell.textContent = 'row-' + i;
+                                sample.append(cell);
+                            }
+                            for (let i = 0; i < 75; i++) body.append(sample.cloneNode(true));
+                            await new Promise(requestAnimationFrame);
+                            await new Promise(requestAnimationFrame);
+                            const box = el => el.getBoundingClientRect();
+                            const beforeHead = box(head).top;
+                            const beforeRow = box(body.lastElementChild).top;
+                            body.scrollTop = body.scrollHeight;
+                            const afterHead = box(head).top;
+                            const afterRow = box(body.lastElementChild).top;
+                            const rightHead = [...head.rows[0].cells].map(cell => box(cell).right);
+                            const rightRow = [...body.lastElementChild.cells].map(cell => box(cell).right);
+                            const colspan = document.createElement('tr');
+                            const grouped = document.createElement('td');
+                            grouped.colSpan = count;
+                            grouped.textContent = 'group';
+                            colspan.append(grouped);
+                            body.append(colspan);
+                            const span = getComputedStyle(grouped);
+                            return {
+                                owner: table.classList.contains('ui-table--scroll-rows'),
+                                headerFixed: Math.abs(beforeHead - afterHead) <= 1,
+                                rowsScroll: afterRow < beforeRow - 20,
+                                headerAboveBody: box(head).bottom <= box(body).top + 1,
+                                hostScrollY: getComputedStyle(host).overflowY,
+                                rowsScrollY: getComputedStyle(body).overflowY,
+                                columns: count,
+                                columnError: Math.max(...rightHead.map((right, i) =>
+                                    Math.abs(right - rightRow[i]))),
+                                colspan: span.gridColumnStart + '/' + span.gridColumnEnd,
+                            };
+                        }""")
+                        self.assertTrue(result["owner"], result)
+                        self.assertTrue(result["headerFixed"], result)
+                        self.assertTrue(result["rowsScroll"], result)
+                        self.assertTrue(result["headerAboveBody"], result)
+                        self.assertEqual(result["hostScrollY"], "hidden", result)
+                        self.assertEqual(result["rowsScrollY"], "auto", result)
+                        self.assertLessEqual(result["columnError"], 2, result)
+                        self.assertEqual(result["colspan"], "1/-1", result)
         finally:
             page.close()
 
