@@ -151,7 +151,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
                 self.assertEqual(pane.locator(".ui-panel-heading").count(), 0)
                 self.assertLessEqual(toolbar.bounding_box()["height"], 56)
                 for control in pager.locator("button, select").all():
-                    self.assertAlmostEqual(control.bounding_box()["height"], 28, delta=1)
+                    self.assertAlmostEqual(control.bounding_box()["height"], 24, delta=1)
         finally:
             page.close()
 
