@@ -550,12 +550,18 @@ async def execute_workflow_plan(
     except ValueError as exc:
         return {"success": False, "error": str(exc)}
     except sqlite3.IntegrityError:
-        # source_key 唯一索引命中：同一草案被重复确认（双击/并发），
-        # 给语义化提示而不是内部错误文案。
-        return {
-            "success": False,
-            "error": "该计划已提交过 ATS 工作流，请勿重复确认；可在 GMS ATS 页查看已有 Run",
-        }
+        # The ATS transaction may have committed just before the Agent lost
+        # the response. Reattach the exact owner-bound run instead of
+        # dispatching again or leaving the conversation detached.
+        run = automation_service.get_owned_run_by_source_key(
+            str(body.get("source_key") or ""),
+            owner_id=str(session.get("owner_id") or ""),
+        )
+        if not run:
+            return {
+                "success": False,
+                "error": "同一操作标识已被占用，无法安全确认任务归属，请到 GMS ATS 页面核对",
+            }
     except Exception as exc:
         message = record_internal_error(logger, "工作流创建", "[Agent] workflow run create failed")
         logger.error("%s: %s", message, exc)

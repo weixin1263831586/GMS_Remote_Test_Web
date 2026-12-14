@@ -169,3 +169,70 @@ async def test_ats_completed_run_with_failed_report_is_not_marked_success(monkey
         assert "测试报告结果为失败" in session["messages"][-1]["content"]
     finally:
         session_registry._agent_sessions.pop(session["session_id"], None)
+
+
+@pytest.mark.asyncio
+async def test_lost_ats_create_receipt_reattaches_original_owner_run(monkeypatch):
+    import sqlite3
+    from types import SimpleNamespace
+
+    from features.assistant import workflow_execution as workflow
+    from features.assistant import session_registry
+
+    session = {
+        "session_id": "reattach-ats", "owner_id": "alice",
+        "messages": [], "steps": [], "workspace_context": {}, "active_run": None,
+    }
+    observed = []
+
+    class FakeATS:
+        def create_run(self, body, *, created_by="", principal=None, elevated=False):
+            observed.append((body["source_key"], created_by))
+            raise sqlite3.IntegrityError("UNIQUE constraint failed: source_key")
+
+        def get_owned_run_by_source_key(self, source_key, *, owner_id):
+            observed.append((source_key, owner_id))
+            return {"id": "already-created", "status": "queued"}
+
+    monitor = AsyncMock(return_value=None)
+    monkeypatch.setattr("features.automation.get_automation_service", lambda: FakeATS())
+    monkeypatch.setattr("features.auth.get_authenticated_user", lambda _req: None)
+    monkeypatch.setattr("features.auth.is_elevated", lambda _req: False)
+    monkeypatch.setattr(workflow, "_save_session_anchor", lambda _session: None)
+    monkeypatch.setattr(workflow, "monitor_workflow_run", monitor)
+    try:
+        result = await workflow.execute_workflow_plan(
+            session, SimpleNamespace(),
+            {"type": "plain_test", "operation_id": "op-1",
+             "_automation_body": {
+                 "source_type": "assistant_chat",
+                 "source_key": "agent-op:op-1",
+                 "devices": ["ABC"],
+                 "test_plan": {"flash": {"mode": "skip"}, "test_type": "CTS"},
+             }},
+        )
+        assert result["success"] is True
+        assert result["automation_run_id"] == "already-created"
+        assert observed == [("agent-op:op-1", "alice"), ("agent-op:op-1", "alice")]
+        assert session["active_run"]["automation_run_id"] == "already-created"
+    finally:
+        task = session_registry._agent_monitor_tasks.pop(session["session_id"], None)
+        if task:
+            await task
+
+
+def test_source_key_recovery_requires_same_owner_and_agent_source():
+    from types import SimpleNamespace
+
+    from features.automation.service import AutomationService
+
+    service = AutomationService.__new__(AutomationService)
+    record = {
+        "id": "run-existing", "created_by": "alice",
+        "source_type": "assistant_chat",
+    }
+    service.store = SimpleNamespace(get_run_by_source_key=lambda _key: record)
+    assert service.get_owned_run_by_source_key("agent-op:op-1", owner_id="alice") == record
+    assert service.get_owned_run_by_source_key("agent-op:op-1", owner_id="bob") is None
+    record["source_type"] = "manual"
+    assert service.get_owned_run_by_source_key("agent-op:op-1", owner_id="alice") is None

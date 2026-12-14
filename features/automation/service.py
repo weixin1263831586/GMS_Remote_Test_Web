@@ -628,6 +628,24 @@ class AutomationService:
             raise AutomationNotFoundError('Automation run not found')
         return run
 
+    def get_owned_run_by_source_key(
+        self, source_key: str, *, owner_id: str,
+    ) -> dict[str, Any] | None:
+        """Resolve a previously committed Agent submission without a second run.
+
+        Used solely after an idempotency-key collision: owner and source type
+        must match before the caller can attach a recovered conversation.
+        """
+        if not source_key or not owner_id:
+            return None
+        run = self.store.get_run_by_source_key(source_key)
+        if not run or (
+            run.get("created_by") != owner_id
+            or run.get("source_type") != "assistant_chat"
+        ):
+            return None
+        return run
+
     def get_retry_successor(self, parent_run_id: str) -> dict[str, Any] | None:
         """Resolve one committed ATS retry child without exposing its repository.
 
