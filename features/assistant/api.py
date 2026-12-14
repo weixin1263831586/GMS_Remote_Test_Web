@@ -70,9 +70,12 @@ from features.assistant.session_registry import (
     restore_session as _restore_session,
 )
 from features.assistant.test_runs import (
-    _execute_plan,
+    _execute_plan,  # historic compatibility; new plans use the ATS submitter
     _monitor_agent_run,
     submit_pending_plan_once,
+)
+from features.assistant.plain_test_submission import (
+    execute_plain_test_plan as _execute_plain_test_plan,
 )
 from features.assistant.tools import registry
 from features.assistant.workflow_draft import (
@@ -295,7 +298,7 @@ async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict
             # 确认提交状态机在 test_runs：同一计划只提交一次。
             result, repeat_hint = await submit_pending_plan_once(
                 pending_plan,
-                lambda _plan: _execute_plan(session, request, pending_plan))
+                lambda _plan: _execute_plain_test_plan(session, request, _plan))
             if result is None:
                 _append_message(session, "assistant", repeat_hint)
             elif not result.get("success"):

@@ -628,6 +628,26 @@ class AutomationService:
             raise AutomationNotFoundError('Automation run not found')
         return run
 
+    def get_retry_successor(self, parent_run_id: str) -> dict[str, Any] | None:
+        """Resolve one committed ATS retry child without exposing its repository.
+
+        Follow-up decision and child creation commit in one transaction. The
+        owner, exact parent and retry index must all match; a source key alone
+        is not sufficient evidence for Agent correlation.
+        """
+        parent = self.get_run(parent_run_id)
+        if parent.get("followup_state") != "retried":
+            return None
+        root = parent.get("retry_root_run_id") or parent_run_id
+        index = int(parent.get("retry_index") or 0) + 1
+        child = self.store.get_run_by_source_key(f"retry:{root}:{index}")
+        if not child or (
+            child.get("retry_of_run_id") != parent_run_id
+            or child.get("created_by") != parent.get("created_by")
+        ):
+            raise AutomationNotFoundError("ATS retry successor not found")
+        return child
+
     def list_run_page(self, *, limit: int = 50, **filters: Any):
         return self.store.list_run_page(limit=limit, **filters)
 

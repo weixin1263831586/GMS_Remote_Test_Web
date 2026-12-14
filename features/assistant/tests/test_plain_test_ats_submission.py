@@ -1,0 +1,68 @@
+"""New Agent test confirmations must reuse ATS instead of the historical runner."""
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from features.assistant import plain_test_submission as submission
+from features.assistant import api
+
+
+def test_plain_plan_uses_ats_with_durable_retry_policy():
+    plan = {
+        "type": "test_execution", "operation_id": "one",
+        "request": {
+            "devices": ["w1:ABC"], "worker_id": "w1",
+            "test_type": "CTS", "test_suite": "/opt/cts",
+            "test_module": "CtsWifiTestCases",
+        },
+        "policy": {"retry_count": 2},
+    }
+    body = submission.automation_body_for_plain_test(plan)
+    assert body["source_key"] == "agent-op:one"
+    assert body["devices"] == ["w1:ABC"]
+    assert body["test_plan"]["flash"] == {"mode": "skip"}
+    assert body["test_plan"]["retry_policy"] == {"max_retries": 2}
+    assert body["test_plan"]["test_module"] == "CtsWifiTestCases"
+
+
+def test_wifi_credentials_are_not_persisted_in_ats_run(monkeypatch):
+    monkeypatch.setattr(
+        submission.config_manager, "get_wifi_defaults",
+        lambda *, strict_ssid: {"ssid": strict_ssid, "password": "configured-secret"},
+    )
+    plan = {
+        "type": "test_execution", "request": {
+            "devices": ["ABC"], "test_type": "CTS", "test_suite": "/opt/cts",
+        },
+        "pre_actions": [{"type": "connect_wifi", "ssid": "lab", "password": "configured-secret"}],
+    }
+    body = submission.automation_body_for_plain_test(plan)
+    assert body["test_plan"]["wifi"] == {"ssid": "lab"}
+    assert "configured-secret" not in repr(body)
+    plan["pre_actions"][0]["password"] = "different-secret"
+    with pytest.raises(ValueError, match="凭据"):
+        submission.automation_body_for_plain_test(plan)
+
+
+@pytest.mark.asyncio
+async def test_plain_plan_submits_through_shared_workflow_executor(monkeypatch):
+    launch = AsyncMock(return_value={"success": True, "automation_run_id": "r1"})
+    monkeypatch.setattr("features.assistant.workflow_execution.execute_workflow_plan", launch)
+    plan = {
+        "type": "test_execution", "request": {
+            "devices": ["ABC"], "test_type": "CTS", "test_suite": "/opt/cts",
+        },
+    }
+    result = await submission.execute_plain_test_plan({}, object(), plan)
+    assert result["automation_run_id"] == "r1"
+    draft = launch.await_args.args[2]
+    assert draft["type"] == "plain_test"
+    assert draft["_automation_body"]["test_plan"]["flash"]["mode"] == "skip"
+
+
+def test_new_agent_confirmation_not_wired_to_historical_execute_plan():
+    import inspect
+
+    source = inspect.getsource(api._run_agent_chat)
+    assert "lambda _plan: _execute_plain_test_plan(session, request, _plan)" in source

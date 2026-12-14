@@ -8,6 +8,7 @@ run 终态，并处理待确认草案的 plan.update/replan/cancel/status 操作
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import sqlite3
@@ -501,11 +502,20 @@ async def execute_workflow_plan(
     from features.automation import get_automation_service
 
     automation_service = get_automation_service()
-    blocks = draft_blocks(draft)
-    if blocks:
-        return {"success": False, "error": blocks[0].get("reason") or "工作流缺少必要实体"}
+    plain_test = draft.get("type") == "plain_test"
+    if not plain_test:
+        blocks = draft_blocks(draft)
+        if blocks:
+            return {"success": False, "error": blocks[0].get("reason") or "工作流缺少必要实体"}
     try:
-        body = run_body_from_draft(draft, session.get("workspace_context") or {})
+        # The plain test adapter translates to the exact same ATS create_run
+        # validation and permission boundary as a composite workflow.
+        body = (
+            dict(draft.get("_automation_body") or {})
+            if plain_test else run_body_from_draft(draft, session.get("workspace_context") or {})
+        )
+        if plain_test and not body:
+            raise ValueError("普通测试没有有效的 ATS 执行计划")
         from features.auth import MachineAuthorityError, is_elevated
 
         principal = get_authenticated_user(request)
@@ -570,7 +580,11 @@ async def execute_workflow_plan(
     _save_session_anchor(session)
     _append_step(
         session, WORKFLOW_CREATE_STEP_TITLE, "running",
-        f"Run {run.get('id')}（烧写 → AOA → 测试，状态机推进由 GMS ATS 执行）",
+        (
+            f"Run {run.get('id')}（Wi-Fi → 测试 → Retry，状态机推进由 GMS ATS 执行）"
+            if plain_test else
+            f"Run {run.get('id')}（烧写 → AOA → 测试，状态机推进由 GMS ATS 执行）"
+        ),
         {"automation_run_id": run.get("id"), "status": run.get("status"),
          "progress": workflow_run_progress(run)},
     )
@@ -579,7 +593,7 @@ async def execute_workflow_plan(
         session["session_id"], monitor_workflow_run(session["session_id"], request_shim, monitor_token)
     )
     session["monitor_task_id"] = id(task)
-    return {"success": True, "automation_run_id": run.get("id")}
+    return {"success": True, "automation_run_id": run.get("id"), "data": {"automation_run_id": run.get("id")}}
 
 
 async def monitor_workflow_run(
@@ -632,6 +646,32 @@ async def monitor_workflow_run(
             if update_workflow_run_step(session, run_id, run):
                 _save_session_anchor(session)
             if status in AUTOMATION_TERMINAL_STATUSES:
+                # ATS owns automatic retries. A terminal parent is NOT the
+                # end of an Agent test plan until its persisted follow-up
+                # decision and any retry child have been observed.
+                if int(run.get("retry_limit") or 0):
+                    decision = str(run.get("followup_state") or "")
+                    if not decision:
+                        confirm_monitor_recovery(session, active)
+                        await asyncio.sleep(5)
+                        continue
+                    if decision == "retried":
+                        child = automation_service.get_retry_successor(run_id)
+                        if not _monitor_run_is_current(session, monitor_token):
+                            return
+                        if not child:
+                            raise RuntimeError("ATS retry successor is missing")
+                        run_id = str(child["id"])
+                        active["automation_run_id"] = run_id
+                        workspace_linked = False
+                        _save_session_anchor(session)
+                        _append_step(
+                            session, "ATS 自动 Retry", "running",
+                            f"Run {run_id}（第 {child.get('retry_index')} 次）",
+                            {"automation_run_id": run_id,
+                             "retry_of_run_id": child.get("retry_of_run_id") or ""},
+                        )
+                        continue
                 break
             # Non-terminal status: monitoring is back, the ATS run is not done.
             confirm_monitor_recovery(session, active)
@@ -640,7 +680,12 @@ async def monitor_workflow_run(
             return
         # cancelled 不是失败：用户/系统主动取消，收尾为 warning，文案不引导 retry。
         cancelled = status == "cancelled"
-        failed = status not in ("completed", "cancelled")
+        try:
+            summary = json.loads(run.get("test_summary_json") or "{}")
+        except (TypeError, ValueError):
+            summary = {}
+        test_failed = status == "completed" and summary.get("outcome") == "failed"
+        failed = status not in ("completed", "cancelled") or test_failed
         _append_step(
             session, "ATS 工作流结束", "warning" if cancelled else ("error" if failed else "done"),
             f"Run {run_id} → {status}"
@@ -671,6 +716,7 @@ async def monitor_workflow_run(
         _append_message(
             session, "assistant",
             f"工作流 {run_id} 已结束：{status}。"
+            + ("测试报告结果为失败。" if test_failed else "")
             + (f"原因：{run['error']}。" if run.get("error") else "")
             + closing_hint,
             data={"automation_run_id": run_id, "status": status},
