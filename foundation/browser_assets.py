@@ -7,8 +7,23 @@ import re
 from pathlib import Path
 
 
+# Feature routes own allowlists; rendering and serving share path resolution.
+_BUSINESS_ASSET_DIRS = {
+    "/automation/": "features/automation/ui",
+    "/cluster/": "features/cluster/ui",
+    "/devices-console/": "features/devices/ui",
+    "/gerrit-dashboard/": "features/gerrit/ui",
+    "/gms-update-center/": "features/gms/ui",
+    "/gms-update-radar/": "features/gms/radar/ui",
+    "/redmine-agent/assets/": "features/redmine/ui",
+}
+_ASSET_URL = (
+    "(?:" + "|".join(re.escape(prefix) for prefix in ("/static/", *_BUSINESS_ASSET_DIRS))
+    + r")[a-z0-9/._-]+\.[a-z0-9]+"
+)
 _TAG_ASSET_URL = re.compile(
-    r'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")(/static/[a-z0-9/._-]+\.[a-z0-9]+)(\?v=[a-z0-9._-]+)?(")'
+    r'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")('
+    + _ASSET_URL + r')(\?v=[a-z0-9._-]+)?(")'
 )
 # Inline <style> url(...) and stylesheet @import url(...) references.
 _CSS_ASSET_URL = re.compile(
@@ -18,6 +33,38 @@ _CSS_IMPORT = re.compile(
     r'@import\s+url\(\s*["\']?(/static/[a-z0-9/._-]+\.css)(?:\?[^"\')\s]*)?["\']?\s*\)'
 )
 _VERSION_TOKEN = re.compile(rb"\?v=[A-Za-z0-9._-]+")
+
+
+def _business_asset_path(url: str, project_root: Path) -> Path:
+    for prefix, directory in _BUSINESS_ASSET_DIRS.items():
+        if not url.startswith(prefix):
+            continue
+        name = url.removeprefix(prefix)
+        if not re.fullmatch(r"[a-z0-9_-]+(?:[.][a-z0-9_-]+)*[.](?:js|css)", name):
+            break
+        return project_root / directory / name
+    raise FileNotFoundError("unknown business asset URL")
+
+
+def business_asset_response(url: str, media_type: str):
+    """Serve an already allowlisted business asset without public caching."""
+    from fastapi.responses import Response
+
+    from foundation.error_model import ApiError
+
+    try:
+        content = _business_asset_path(url, Path(__file__).resolve().parents[1]).read_bytes()
+    except FileNotFoundError as exc:
+        raise ApiError.not_found("UI asset not found") from exc
+    return Response(
+        content,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, no-store, no-cache, must-revalidate",
+            "ETag": '"' + hashlib.sha256(content).hexdigest() + '"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 class StaticAssetVersioner:
@@ -40,7 +87,9 @@ class StaticAssetVersioner:
         self._versions: dict[str, str] = {}
 
     def _path(self, url: str) -> Path:
-        return self.directory / url.removeprefix("/static/")
+        if url.startswith("/static/"):
+            return self.directory / url.removeprefix("/static/")
+        return _business_asset_path(url, self.directory.parent.parent)
 
     def _closure(self, url: str) -> list[bytes]:
         """Own content first, then every first-party ``@import`` target in order."""

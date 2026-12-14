@@ -40,6 +40,7 @@ from features.gerrit.service import (
 )
 from features.redmine import load_redmine_user_map_for_owner
 from features.users import owner_id_from_request
+from foundation.browser_assets import business_asset_response
 from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.outbound import UnsafeOutboundURL
@@ -783,9 +784,4 @@ def _serve_page_asset(asset_name: str) -> Response:
     media_type = _PAGE_ASSET_TYPES.get(asset_name)
     if media_type is None:
         raise ApiError.not_found("unknown gerrit dashboard asset")
-    asset = Path(__file__).with_name("ui") / asset_name
-    return Response(
-        asset.read_text(encoding="utf-8"),
-        media_type=media_type,
-        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-    )
+    return business_asset_response(f"/gerrit-dashboard/{asset_name}", media_type)

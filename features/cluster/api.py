@@ -25,6 +25,7 @@ from features.auth import (
     require_resource_owner,
     require_role,
 )
+from foundation.browser_assets import business_asset_response
 from foundation.archives import is_complete_archive_file
 from foundation.error_model import ApiError
 
@@ -105,13 +106,7 @@ def cluster_ui_asset(ui_asset: str):
         # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
         # envelope），不用裸 HTTPException。
         raise ApiError.not_found("cluster ui asset not found")
-    ui_dir = Path(__file__).with_name("ui")
-    js = (ui_dir / ui_asset).read_text(encoding="utf-8")
-    return Response(
-        js,
-        media_type="application/javascript",
-        headers={"Cache-Control": "no-cache"},
-    )
+    return business_asset_response(f"/cluster/{ui_asset}", "application/javascript")
 
 
 @router.post("/workers/register")

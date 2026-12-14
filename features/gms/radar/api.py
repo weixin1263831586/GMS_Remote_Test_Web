@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response
 
+from foundation.browser_assets import business_asset_response
 from features.auth import (
     browser_session_page,
     has_role,
@@ -52,11 +53,7 @@ def radar_page(request: Request, _user=READ):
 
 @router.get('/gms-update-radar/page.js')
 def radar_script():
-    return Response(
-        Path(__file__).with_name('ui').joinpath('page.js').read_text(encoding='utf-8'),
-        media_type='application/javascript',
-        headers={'Cache-Control': 'no-cache'},
-    )
+    return business_asset_response("/gms-update-radar/page.js", "application/javascript")
 
 
 @router.get('/api/gms-update-radar/status')

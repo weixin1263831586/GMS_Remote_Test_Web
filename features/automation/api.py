@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse
 
 from features.auth import (
     AGENT_ROLE,
@@ -34,6 +34,7 @@ from features.cluster import get_cluster_service
 from features.gerrit import GerritSourceError
 from features.users import owner_id_from_request
 from foundation import cluster_port
+from foundation.browser_assets import business_asset_response
 from foundation.config import settings
 from foundation.config_paths import automation_profiles_path
 from foundation.error_model import ApiError
@@ -167,13 +168,7 @@ def automation_ui_asset(ui_asset: str):
         # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
         # envelope），不用裸 HTTPException。
         raise ApiError.not_found('automation ui asset not found')
-    ui_dir = Path(__file__).with_name('ui')
-    js = (ui_dir / ui_asset).read_text(encoding='utf-8')
-    return Response(
-        js,
-        media_type='application/javascript',
-        headers={'Cache-Control': 'no-store, no-cache, must-revalidate'},
-    )
+    return business_asset_response(f"/automation/{ui_asset}", "application/javascript")
 
 
 @router.get('/profiles')

@@ -377,3 +377,38 @@ def test_asset_digest_includes_referenced_image(tmp_path):
     image.write_text("<svg>two</svg>")
     assert versioner.digest("/static/css/style.css") != before
     assert "/static/icons/icon.svg?v=" in versioner.rewrite('<img src="/static/icons/icon.svg">')
+
+
+
+def test_business_asset_urls_share_version_mapping_and_response():
+    from foundation.browser_assets import business_asset_response
+
+    versioner = StaticAssetVersioner(ROOT / "web/static")
+    for url in (
+        "/automation/page.js", "/cluster/page.js", "/devices-console/page.js",
+        "/gerrit-dashboard/page.js", "/gms-update-center/page.js",
+        "/gms-update-radar/page.js", "/redmine-agent/assets/page.js",
+    ):
+        response = business_asset_response(url, "application/javascript")
+        digest = hashlib.sha256(response.body).hexdigest()
+        token = versioner.digest(url)
+        assert token
+        assert versioner.rewrite(f'<script src="{url}"></script>') == (
+            f'<script src="{url}?v={token}"></script>'
+        )
+        assert response.headers["etag"] == f'"{digest}"'
+        assert "private" in response.headers["cache-control"]
+        assert "no-store" in response.headers["cache-control"]
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_business_asset_digest_changes_after_content_update(tmp_path):
+    static = tmp_path / "web/static"
+    static.mkdir(parents=True)
+    asset = tmp_path / "features/automation/ui/page.js"
+    asset.parent.mkdir(parents=True)
+    asset.write_text("one")
+    url = "/automation/page.js"
+    before = StaticAssetVersioner(static, frozen=True).digest(url)
+    asset.write_text("two")
+    assert StaticAssetVersioner(static, frozen=True).digest(url) != before
