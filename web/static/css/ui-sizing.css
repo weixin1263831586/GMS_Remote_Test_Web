@@ -350,9 +350,21 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
     padding-block-end: 0;
 }
 
-/* Shared fixed-header data table geometry. Header and scrolling body
-   consume the same business-defined column template. All cell alignment
-   belongs here, not to a business page or a second shared CSS owner. */
+/* Only a data table scroll host owns horizontal scrolling. Headers stay
+   outside the vertical scrollbar and remain aligned to the same body columns.
+   This shared class is applied by GmsFixedHeaderTables at mount. */
+.ui-workspace-panel--scroll.ui-table-scroll-host,
+.list-table-wrap.ui-table-scroll-host,
+.audit-table-wrap.ui-table-scroll-host,
+.agent-access-table-wrap.ui-table-scroll-host,
+.ui-workspace-scroll.ui-table-scroll-host {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-gutter: auto;
+}
+
+/* Shared fixed-header data table geometry. Business modules continue to own
+   their native column definitions, sorting, grouping and row rendering. */
 table.ui-table--scroll-rows {
     display: flex;
     flex-direction: column;
@@ -385,4 +397,13 @@ table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
     overflow: hidden;
     text-overflow: ellipsis;
     vertical-align: middle;
+}
+table.ui-table--scroll-rows > thead > tr {
+    height: var(--ui-table-header-height);
+}
+table.ui-table--scroll-rows > tbody > tr > :is(td, th)[colspan] {
+    grid-column: 1 / -1;
+}
+table.ui-table--scroll-rows > tbody > tr > :is(td, th) {
+    max-width: none;
 }
