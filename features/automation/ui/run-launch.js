@@ -250,6 +250,7 @@ async function preflightRunOnly() {
 }
 
 async function createRun() {
+    if (atsReturnToPlanEditor) return;
     const button = qs('automation-create-run');
     if (button?.dataset.busy === 'true') return;
     if (button) {
