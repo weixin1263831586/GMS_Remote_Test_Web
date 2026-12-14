@@ -1091,6 +1091,45 @@ class ModalRedesignTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_serial_binding_footer_separates_delete_from_save_actions(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.goto(self.base_url + '/devices-console', wait_until='domcontentloaded')
+            page.evaluate("document.getElementById('binding-modal').hidden = false")
+            footer = page.locator('#binding-modal .modal-actions')
+            expect(footer).to_be_visible()
+            for hidden in (False, True):
+                with self.subTest(delete_hidden=hidden):
+                    footer.locator('#delete-binding').evaluate('(el, hidden) => el.hidden = hidden', hidden)
+                    layout = footer.evaluate("""el => {
+                        const rect = node => node.getBoundingClientRect();
+                        const f = rect(el), style = getComputedStyle(el);
+                        const left = f.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+                        const right = f.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+                        const del = el.querySelector('#delete-binding');
+                        const d = rect(del), c = rect(el.querySelector('#cancel-binding'));
+                        const s = rect(el.querySelector('button[type=submit]'));
+                        const decoration = rect(el.querySelector('.tech-footer-decoration'));
+                        return {
+                            deleteHidden: !del.getClientRects().length,
+                            leftDelta: Math.abs(d.left - left),
+                            rightDelta: Math.abs(s.right - right),
+                            order: c.right <= s.left,
+                            deleteSeparated: d.right <= decoration.left + 1 && decoration.right <= c.left + 1,
+                            aligned: Math.abs(d.top - c.top) <= 1 && Math.abs(c.top - s.top) <= 1,
+                        };
+                    }""")
+                    self.assertEqual(layout["deleteHidden"], hidden, layout)
+                    self.assertLessEqual(layout["rightDelta"], 2, layout)
+                    self.assertTrue(layout["order"], layout)
+                    if not hidden:
+                        self.assertLessEqual(layout["leftDelta"], 2, layout)
+                        self.assertTrue(layout["deleteSeparated"], layout)
+                        self.assertTrue(layout["aligned"], layout)
+        finally:
+            page.close()
+
     def test_diagnosis_panels_keep_long_content_separate_and_scrollable(self):
         page = self.new_page()
         try:
