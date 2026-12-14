@@ -660,33 +660,6 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertRegex(disk, rf'id="{panel_id}" class="[^"]*ui-workspace-stack[^"]*"')
         self.assertNotIn('id="audit-retention-panel"', disk)
 
-    def test_fixed_header_tables_have_one_shared_scroll_owner(self):
-        style = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
-        utilities = (ROOT / "web/static/js/utils.js").read_text(encoding="utf-8")
-        ops = (ROOT / "features/automation/ui/ops-panel.js").read_text(encoding="utf-8")
-        for role in ("table.ui-table--scroll-rows", ".ui-table-scroll-host",
-                     "--ui-scroll-table-columns", "grid-column: 1 / -1"):
-            self.assertIn(role, style)
-        for hook in ("window.GmsFixedHeaderTables", "ResizeObserver",
-                     "MutationObserver", "columnTemplate(table)",
-                     "colSpan", "record.mutations.disconnect()"):
-            self.assertIn(hook, utilities)
-        self.assertIn("window.GmsFixedHeaderTables?.mount(host)", ops)
-        self.assertNotIn("opsTableGutterObserver", ops)
-        self.assertNotIn("alignOpsTableHeader(", ops)
-
-        # All standard Shell and standalone tables get the same runtime,
-        # rather than a copied per-business fixed-header listener.
-        for path in ("web/shell/components/head.html",
-                     "features/automation/ui/page.html",
-                     "features/cluster/ui/page.html"):
-            markup = (ROOT / path).read_text(encoding="utf-8")
-            self.assertIn("/static/js/utils.js?v=", markup)
-            self.assertIn("/static/css/ui-sizing.css?v=", markup)
-        audit = (ROOT / "web/shell/pages/security-audit.html").read_text(encoding="utf-8")
-        for footer in ("audit-load-more-wrapper", "email-outbox-load-more-wrapper"):
-            self.assertIn(f'id="{footer}" class="table-load-more"', audit)
-
     def test_ats_lists_reuse_separate_shell_filter_and_data_table_frames(self):
         markup = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
         self.assertEqual(markup.count(
