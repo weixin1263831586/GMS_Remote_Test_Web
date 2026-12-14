@@ -100,10 +100,7 @@
 }
 
 #page-security-audit .audit-disk-table { min-width: 1010px; table-layout: fixed; }
-#page-security-audit .audit-disk-table thead th {
-    position: sticky; top: 0; z-index: 2;
-    text-align: left;
-}
+#page-security-audit .audit-disk-table thead th { text-align: left; }
 #page-security-audit .audit-disk-table :is(th:nth-child(3),th:nth-child(4),th:nth-child(6)),
 #page-security-audit .audit-disk-table :is(td:nth-child(3),td:nth-child(4),td:nth-child(6)) { text-align: center; }
 #page-security-audit.page-ui-rework .audit-disk-table tbody td {
