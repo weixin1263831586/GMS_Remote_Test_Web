@@ -132,7 +132,7 @@ function renderOpsEvents() {
             <td class="ui-table-cell--compact"><div class="ui-table-actions ui-table-actions--end">${ack}</div></td>
         </tr>`;
     }).join('');
-    host.innerHTML = `<table class="ui-table ats-ops-table">
+    host.innerHTML = `<table class="ui-table list-table ats-ops-table">
         <thead><tr><th>级别</th><th>事件类型</th><th>对象</th><th>告警内容</th><th>发生时间</th><th>状态</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody></table>`;
 }
