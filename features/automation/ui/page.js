@@ -37,6 +37,15 @@ function renderTaskReview() {
     const selected = [...qs('automation-device-list').querySelectorAll('input:checked')].map(el => el.value);
     const plan = collectTestPlan();
     const optionText = id => qs(id).selectedOptions[0]?.textContent || '';
+    const flow = [
+        ...(kind.value === 'build' ? ['编译 SDK', '获取固件'] : kind.value === 'firmware' ? ['获取固件'] : []),
+        '选择并锁定设备',
+        ...(kind.value !== 'skip' ? ['烧写固件', '验证设备版本'] : []),
+        ...(plan.aoa?.mode === 'user_build_recovery' ? ['AOA 恢复'] : []),
+        ...(plan.wifi?.ssid ? ['Wi-Fi 验证'] : []),
+        ...(plan.test_mode === 'skip' ? [] : [plan.retry_dir ? '历史报告 Retry' : 'GMS 测试', '归档报告']),
+    ];
+    qs('task-review-flow').textContent = '执行流程：' + flow.join(' → ');
     const groups = [
         ['运行配置', [
             ['任务类型', optionText('automation-flash-mode')],
@@ -111,7 +120,12 @@ function setTaskWizardStep(step) {
     });
     qs('task-wizard-back').disabled = target === 1;
     qs('task-wizard-next').hidden = target === 4;
-    qs('workflow-pane-create').querySelectorAll('[data-task-final]').forEach(button => { button.hidden = target !== 4; });
+    qs('workflow-pane-create').querySelectorAll('[data-task-final]').forEach(button => {
+        button.hidden = target !== 4 || (atsReturnToPlanEditor && button.id === 'automation-create-run');
+    });
+    const addStep = qs('automation-add-plan-step');
+    addStep.textContent = atsReturnToPlanEditor ? '添加到计划' : '加入定时计划';
+    addStep.classList.toggle('primary', atsReturnToPlanEditor);
     qs('workflow-pane-create').querySelector('.modal-body').scrollTop = 0;
 }
 
@@ -128,6 +142,7 @@ function openPlanEditor(batch = false) {
     qs('workflow-pane-plan-editor-title').textContent = batch ? '批量设置调度' : (atsEditingPlan ? '编辑定时计划' : '新建定时计划');
     qs('workflow-pane-plan-editor').querySelectorAll('[data-plan-single]').forEach(el => { el.hidden = batch; });
     qs('plan-apply-bulk').hidden = !batch;
+    syncTestPlanSchedule();
     setAtsDialog('plan-editor');
 }
 function closePlanEditor() { atsReturnToPlanEditor = false; setAtsDialog(''); }
@@ -144,11 +159,14 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     const target = pane === 'overview' ? 'runs' : (AUTOMATION_WORKFLOW_PANES.has(pane) ? pane : 'runs');
     if (target === 'create' && (previous !== 'create' || !qs('workflow-pane-create').classList.contains('show'))) {
         atsReturnToPlanEditor = qs('workflow-pane-plan-editor').classList.contains('show');
+        qs('workflow-pane-create-title').textContent = atsReturnToPlanEditor ? '配置计划步骤' : '新建自动化任务';
+        qs('workflow-pane-create').querySelector('.profile-dryrun').open = false;
         atsBackgroundPane = previous === 'plans' ? 'plans' : 'runs';
         qs('automation-flash-mode').value = 'skip';
         handleFlashModeChange();
         setTaskWizardStep(1);
     } else if (target !== 'create') {
+        atsReturnToPlanEditor = false;
         atsBackgroundPane = target === 'plans' ? 'plans' : 'runs';
     }
     if (target !== previous) {
