@@ -225,7 +225,7 @@ def _run_bootloader_lock_block(
                 # oem 命令（含 unrecognized 兜底重试）统一在 Python 侧执行：
                 # 失败会带着明确原因进入失败记录，而不是把设备留在 fastboot
                 # 后因脚本 `set -e` 退出且缺少失败记录被误报成功。
-                preparer.apply_oem_action(prepared, action)
+                oem_output = preparer.apply_oem_action(prepared, action)
 
                 lock_exec = begin_remote_execution(
                     f"bootloader_{action}",
@@ -311,7 +311,9 @@ def _run_bootloader_lock_block(
                         ) + "fastboot reboot 退出未确认，设备状态需要人工核对"
                 time.sleep(2)
                 result_output = "\n".join(
-                    part.strip() for part in (output, error) if part and part.strip()
+                    part.strip()
+                    for part in (oem_output, output, error)
+                    if part and part.strip()
                 )
                 results.append({
                     "device": device_id,

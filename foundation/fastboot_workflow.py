@@ -126,6 +126,31 @@ class FastbootPreparationError(RuntimeError):
 Runner = Callable[[list[str], int], CommandResult]
 TransportResetCallback = Callable[[str, str], None]
 
+#: fastboot 用退出码 0 报告一部分远端拒绝：`oem` 子命令不被 uboot 接受时
+#: 仍然打印 `FAILED (remote: ...)` 并返回 0。只看退出码会把"命令没执行"
+#: 当成成功，进而误报设备已上锁/已解锁。
+_FASTBOOT_FAILURE_MARKERS = (
+    "failed",
+    "error",
+    "not allowed",
+    "not supported",
+    "unknown command",
+    "unrecognized",
+)
+
+
+def fastboot_failure_detail(result: CommandResult) -> str | None:
+    """Return why a fastboot invocation failed, or ``None`` when it succeeded.
+
+    fastboot 把远端拒绝写进输出而非退出码，因此成功判定必须同时看两者。
+    """
+    if result.code != 0:
+        return result.output or f"exit code {result.code}"
+    text = (result.output or "").lower()
+    if any(marker in text for marker in _FASTBOOT_FAILURE_MARKERS):
+        return result.output or text
+    return None
+
 
 def subprocess_runner(argv: list[str], timeout: int) -> CommandResult:
     """Execute the FastbootPreparer's local argv contract."""
@@ -306,7 +331,7 @@ class FastbootPreparer:
 
     def apply_oem_action(
         self, prepared: PreparedFastbootDevice, action: str,
-    ) -> None:
+    ) -> str:
         """Run the platform oem lock/unlock command in bootloader Fastboot.
 
         版本未知（设备此前已在 fastboot、无 ADB 阶段）时默认命令可能与
@@ -314,6 +339,9 @@ class FastbootPreparer:
         顺序用备选命令重试一次。lock 与 unlock 一样保留兜底，否则 uboot
         不识别首选命令时脚本以 `set -e` 中途退出，设备会被留在 fastboot
         无法开机（RK3562 Android 17 GSI 回归）。
+
+        返回 oem 命令的实际输出，供调用方把设备端的真实响应写进操作记录：
+        uboot 拒绝命令时仍可能返回退出码 0，只凭退出码无法区分。
         """
         command = prepared.oem_argument(action)
         result = self._execute(
@@ -327,16 +355,16 @@ class FastbootPreparer:
             timeout=30,
             required=False,
         )
-        if result.code == 0:
-            return
-        if "unrecognized" not in result.output.lower():
+        failure = fastboot_failure_detail(result)
+        if failure is None:
+            return result.output
+        if "unrecognized" not in failure.lower():
             # 传输类失败（设备可能已接受命令）按原样抛出，不盲目重试。
-            detail = result.output or f"exit code {result.code}"
             raise FastbootPreparationError(
-                f"fastboot -s {prepared.serial} failed: {detail}"
+                f"fastboot -s {prepared.serial} failed: {failure}"
             )
         alternative = prepared.profile.fallback(action)
-        self._execute(
+        alt_result = self._execute(
             [
                 "fastboot",
                 "-s",
@@ -345,7 +373,14 @@ class FastbootPreparer:
                 alternative,
             ],
             timeout=30,
+            required=False,
         )
+        alt_failure = fastboot_failure_detail(alt_result)
+        if alt_failure is not None:
+            raise FastbootPreparationError(
+                f"fastboot -s {prepared.serial} failed: {alt_failure}"
+            )
+        return alt_result.output
 
     def unlock_bootloader(
         self, prepared: PreparedFastbootDevice,
