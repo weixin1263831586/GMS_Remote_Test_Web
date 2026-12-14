@@ -12,14 +12,6 @@
    - .embedded-frame-skeleton：嵌入页整页加载（公共 Shell 静态模板）；
    - .loading-orbit：数据区加载占位（utils.js/core.js loadingOrbitHtml 注入，
      redmine/gerrit/cluster/automation 看板）。共用同一套节点结构与 keyframes。 */
-/* Redmine/Gerrit 的视口预留量与 shell 的滚动条探针一致。
-   低优先级保留局部滚动区尺寸和 modal-open 的滚动锁定。 */
-:where(html.loading-orbit-page) { scrollbar-gutter: stable; overflow-y: scroll; }
-:where(.loading-orbit-page, .loading-orbit-page *)::-webkit-scrollbar { width: 8px; height: 8px; }
-:where(.loading-orbit-page, .loading-orbit-page *)::-webkit-scrollbar-track { background: var(--darker-bg); }
-:where(.loading-orbit-page, .loading-orbit-page *)::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 4px; }
-:where(.loading-orbit-page, .loading-orbit-page *)::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
-
 .embedded-frame-skeleton,
 .loading-orbit {
     display: grid;

@@ -62,7 +62,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 
 /* 控制台操作区上移 header（Redmine 同构）：状态 + 按钮组右对齐单行。 */
 
-.toolbar-actions,#console-toolbar{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.toolbar-actions,#console-toolbar{overflow-x:auto;overflow-y:hidden}
 #console-toolbar[hidden]{display:none}
 #console-toolbar .btn-group{display:flex;flex:0 0 auto;align-items:center;gap:var(--ui-spacing-xs);padding-left:9px;margin-left:1px;border-left:1px solid var(--border)}
 

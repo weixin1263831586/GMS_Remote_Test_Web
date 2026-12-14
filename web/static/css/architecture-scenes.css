@@ -15,7 +15,6 @@
   overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;
   border-radius:11px;border:1px solid color-mix(in srgb,var(--primary-color) 22%,var(--border-color));
   background:radial-gradient(ellipse at 50% 80%,color-mix(in srgb,var(--primary-color) 11%,transparent),transparent 64%),var(--darker-bg);
-  scrollbar-color:var(--border-light) var(--dark-bg);scrollbar-width:thin;
 }
 .architecture-v2 .arch-scene-scroll:focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 .architecture-v2 .arch-scene-canvas{
@@ -187,8 +186,7 @@
   color:var(--card-accent);width:17px;height:17px;
 }
 .architecture-v2 .arch-scene-tablewrap{
-  overflow:auto;max-height:295px;scrollbar-width:thin;
-  scrollbar-color:var(--border-light) transparent;
+  overflow:auto;max-height:295px;
 }
 .architecture-v2 .arch-scene-bottom-card table{
   min-width:0;width:100%;table-layout:fixed;border-collapse:collapse;

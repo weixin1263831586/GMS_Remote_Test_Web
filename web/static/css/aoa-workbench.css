@@ -404,7 +404,6 @@
         flex-wrap: nowrap;
         overflow-x: auto;
         overflow-y: hidden;
-        scrollbar-width: thin;
     }
     #aoa-panel .aoa-screen-toolbar .btn-xxs { flex: 0 0 auto; }
 }

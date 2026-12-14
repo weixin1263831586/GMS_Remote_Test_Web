@@ -175,11 +175,6 @@
     }
 }
 
-/* 覆写全局滚动条：仅宽度不同（hover/track/thumb 颜色同全局） */
-#emoji-picker::-webkit-scrollbar {
-    width: 6px;
-}
-
 #emoji-picker button {
     background: transparent;
     border: none;

@@ -693,8 +693,6 @@ table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
     height: calc(var(--ui-trend-row-height) * var(--ui-trend-visible-rows));
     margin: var(--ui-spacing-sm);
     overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-color) var(--light-bg);
 }
 .ui-dashboard .bar-row {
     box-sizing: border-box;
@@ -960,7 +958,6 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 .ui-dashboard .header-toolbar.workspace-actions {
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: thin;
 }
 .ui-dashboard .header-toolbar .filter-bar {
     flex: 0 1 auto;
@@ -970,7 +967,6 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     gap: var(--ui-spacing-sm);
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: thin;
 }
 .ui-dashboard .header-toolbar .filter-bar > div { display: flex; align-items: center; gap: var(--ui-spacing-sm); min-width: 0; }
 .ui-dashboard .header-toolbar :is(.filter-bar, .filter-bar > div)[hidden] { display: none; }
@@ -1153,7 +1149,6 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: none;
     overscroll-behavior-x: contain;
 }
 .ui-detail-strip-group { display: contents; }

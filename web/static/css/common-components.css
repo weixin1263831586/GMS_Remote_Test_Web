@@ -1123,25 +1123,6 @@ select option {
 }
 
 
-/* ==================== Scrollbar ==================== */
-::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-}
-
-::-webkit-scrollbar-track {
-    background: var(--darker-bg);
-}
-
-::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-    border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: var(--text-muted);
-}
-
 /* ==================== Responsive ==================== */
 @media (max-width: 1024px) {
     .middle-row {

@@ -321,33 +321,6 @@ body {
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    /* 侧栏很窄且滚动条紧贴导航/内容分界线，全局 8px thumb 在非交互
-       状态下常被误认为一条彩色 UI 线（颜色还随系统主题变化）。非 hover
-       时隐藏 thumb，hover 时才显示 4px 细滚动条；保留 auto 滚动能力，
-       小分辨率/浏览器缩放/菜单增删后仍可滚动访问全部菜单项。 */
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-}
-
-.sidebar-nav:hover {
-    scrollbar-color: var(--border-color) transparent;
-}
-
-.sidebar-nav::-webkit-scrollbar {
-    width: 4px;
-}
-
-.sidebar-nav::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.sidebar-nav::-webkit-scrollbar-thumb {
-    background: transparent;
-    border-radius: 2px;
-}
-
-.sidebar-nav:hover::-webkit-scrollbar-thumb {
-    background: var(--border-color);
 }
 
 /* 拖拽手柄 */
@@ -705,8 +678,6 @@ body {
 .tools-scroll,
 .tools-footer {
     scrollbar-gutter: stable;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-color) var(--dark-bg);
 }
 
 .tools-footer {
@@ -818,7 +789,6 @@ body {
     margin-inline-start: auto;
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: none;
 }
 .page-header-actions > * { flex-shrink: 0; }
 /* 拉丁混排标题（Gerrit/Redmine）保持输入原样，不吃基类 uppercase。 */
@@ -1056,20 +1026,6 @@ body {
 
 .device-grid .device-item {
     margin-bottom: 0;
-}
-
-/* 覆写全局滚动条：宽度 6px，thumb 高亮色（track/圆角近全局） */
-.device-column::-webkit-scrollbar {
-    width: 6px;
-}
-
-.device-column::-webkit-scrollbar-thumb {
-    background: var(--border-light);
-    border-radius: 3px;
-}
-
-.device-column::-webkit-scrollbar-thumb:hover {
-    background: var(--primary-light);
 }
 
 /* 主页 ADB 区"只看关注"激活态 */

@@ -132,7 +132,6 @@
     max-height: none;
     padding-block: var(--ui-spacing-sm);
     background: var(--report-surface);
-    scrollbar-width: thin;
     overscroll-behavior: contain;
 }
 #page-report-analysis #report-failure-list > .report-failure-card {
@@ -215,7 +214,6 @@
     color: var(--report-muted);
 }
 #page-report-analysis .report-stack {
-    scrollbar-width: thin;
     background: var(--report-stage);
     color: var(--text-primary);
 }
