@@ -428,7 +428,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             page.set_viewport_size({"width": 1792, "height": 960})
             self.goto_shell(page)
 
-            def check(root, selectors, *, aligned=False, control_height=28, toolbar_height=36):
+            def check(root, selectors, *, aligned=False, control_height=24, toolbar_height=36):
                 metrics = page.locator(root).evaluate("""(root, selectors) => {
                     const rows = selectors.map(s => root.querySelector(s));
                     return rows.map(row => ({
