@@ -20,6 +20,7 @@ from features.assistant.plan_context import (
     is_local_worker_id,
     local_worker_id,
 )
+from features.assistant.plan_submission import MAX_AGENT_RETRIES
 from features.assistant.session_log import (
     _append_message,
     _append_step,
@@ -43,7 +44,6 @@ from features.assistant.session_registry import (
 from features.assistant.session_registry import (
     save_session_anchor as _save_session_anchor,
 )
-from features.assistant.plan_submission import MAX_AGENT_RETRIES
 from features.assistant.workflow_draft import (
     detect_plan_action,
     draft_blocks,
