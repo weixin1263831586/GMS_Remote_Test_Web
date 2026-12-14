@@ -7,22 +7,24 @@
 
         window.xtermLoadPromise = new Promise((resolve, reject) => {
             const script1 = document.createElement('script');
-            script1.src = '/static/vendor/xterm/xterm.min.js';
+            script1.src = window.gmsDeploymentAssetUrl('/static/vendor/xterm/xterm.min.js');
             script1.onload = function() {
                 const script2 = document.createElement('script');
-                script2.src = '/static/vendor/xterm/xterm-addon-fit.min.js';
+                script2.src = window.gmsDeploymentAssetUrl('/static/vendor/xterm/xterm-addon-fit.min.js');
                 script2.onload = function() {
                     window.xtermLoaded = true;
                     resolve();
                 };
                 script2.onerror = function(error) {
+                    window.GmsService?.suspect();
                     window.xtermLoadPromise = null;
                     reject(error);
                 };
                 document.head.appendChild(script2);
             };
             script1.onerror = function(error) {
-                window.xtermLoadPromise = null;
+                window.GmsService?.suspect();
+                    window.xtermLoadPromise = null;
                 reject(error);
             };
             document.head.appendChild(script1);

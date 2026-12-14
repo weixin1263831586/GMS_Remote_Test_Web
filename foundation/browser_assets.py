@@ -156,3 +156,26 @@ def version_browser_assets(source: str, *, versioner: StaticAssetVersioner | Non
     if versioner is None:
         versioner = StaticAssetVersioner(Path(__file__).resolve().parents[1] / "web" / "static")
     return versioner.rewrite(source)
+
+
+
+def browser_deployment_generation(project_root: Path) -> str:
+    """Derive a stable generation from shipped frontend inputs at app creation.
+
+    A restart with identical frontend bytes retains its generation. Runtime
+    favicon downloads and user data are deliberately not deployment inputs.
+    Production must deploy the shipped tree atomically, before restarting.
+    """
+    digest = hashlib.sha256()
+    roots = ("web/shell", "web/templates", "web/static/js", "web/static/css",
+             "web/static/vendor", *dict.fromkeys(_BUSINESS_ASSET_DIRS.values()))
+    for directory in roots:
+        root = project_root / directory
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            name = path.relative_to(project_root).as_posix().encode()
+            digest.update(len(name).to_bytes(8, "big"))
+            digest.update(name)
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()

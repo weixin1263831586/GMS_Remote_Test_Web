@@ -33,7 +33,6 @@ import logging
 import re
 import sqlite3
 import threading
-from contextlib import closing
 from pathlib import Path
 
 from fastapi import Request
@@ -41,6 +40,7 @@ from fastapi.responses import Response
 
 from features.system.agent_package.builder import build_package_bytes, payload_files, read_declared_version
 from foundation.config_paths import runtime_data_root
+from foundation.database import connect_sqlite
 from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response
 from foundation.runtime_env import env_get
@@ -98,23 +98,21 @@ def _pin_publication(version: str, digest: str) -> None:
     Database errors propagate to the endpoint, which must fail closed.
     """
     path = _publication_ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=30)) as connection:
-        with connection:
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS publications "
-                "(version TEXT PRIMARY KEY, sha256 TEXT NOT NULL)"
-            )
-            connection.execute(
-                "INSERT INTO publications(version, sha256) VALUES (?, ?) "
-                "ON CONFLICT(version) DO NOTHING",
-                (version, digest),
-            )
-            pinned = connection.execute(
-                "SELECT sha256 FROM publications WHERE version = ?", (version,)
-            ).fetchone()[0]
-            if pinned != digest:
-                raise DriftedVersionError(version, pinned, digest)
+    with connect_sqlite(path) as connection:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS publications "
+            "(version TEXT PRIMARY KEY, sha256 TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO publications(version, sha256) VALUES (?, ?) "
+            "ON CONFLICT(version) DO NOTHING",
+            (version, digest),
+        )
+        pinned = connection.execute(
+            "SELECT sha256 FROM publications WHERE version = ?", (version,)
+        ).fetchone()[0]
+        if pinned != digest:
+            raise DriftedVersionError(version, pinned, digest)
 
 
 def _immutable_archive(version: str) -> bytes:
@@ -136,6 +134,8 @@ def _archive_for_source(version: str) -> bytes:
     cached = _IMMUTABLE_CACHE.get(version)
     if cached is not None:
         pinned_sha, pinned_archive = cached
+        # Hot caches may not bypass durable identity checks.
+        _pin_publication(version, pinned_sha)
         if _SOURCE_STAMPS.get(version) == stamp:
             return pinned_archive
         fresh = build_package_bytes(AGENT_PACKAGE_DIR, version, client="universal")

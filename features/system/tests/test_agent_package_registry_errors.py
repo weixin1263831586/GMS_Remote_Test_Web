@@ -46,6 +46,23 @@ class AgentPackageRegistryErrorTests(unittest.IsolatedAsyncioTestCase):
                 payload.write_text("original")
                 self.assertEqual(registry._immutable_archive("1.2.3"), b"original")
 
+    async def test_hot_archive_cache_cannot_bypass_ledger_conflict(self):
+        with TemporaryDirectory() as tmp:
+            payload = Path(tmp) / "scripts/runtime.sh"
+            payload.parent.mkdir()
+            payload.write_text("original")
+            digest = hashlib.sha256(b"different").hexdigest()
+            registry._pin_publication("1.2.3", digest)
+            with (
+                patch.object(registry, "_bundled_agent", None),
+                patch.object(registry, "AGENT_PACKAGE_DIR", Path(tmp)),
+                patch.object(registry, "_IMMUTABLE_CACHE", {
+                    "1.2.3": (hashlib.sha256(b"original").hexdigest(), b"original"),
+                }),
+            ):
+                with self.assertRaises(registry.DriftedVersionError):
+                    registry._immutable_archive("1.2.3")
+
     async def test_compiled_publication_cannot_rebind_source_version(self):
         registry._pin_publication("1.2.3", hashlib.sha256(b"source").hexdigest())
         bundled = ModuleType("_gms_bundled_agent")

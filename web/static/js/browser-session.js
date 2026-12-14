@@ -11,6 +11,8 @@
     const documentActor = document.querySelector('meta[name="gms-document-actor"]').content;
     const actor = parent?.gmsExpectedDocumentActor?.() ?? documentActor;
     const encodedActor = encodeURIComponent(actor);
+    const deployment = document.querySelector('meta[name="gms-browser-generation"]')?.content || '';
+    window.gmsExpectedBrowserGeneration = () => deployment;
     const accountEvent = 'gms_account_session_changed';
     const lifetime = new AbortController();
     window.GmsDocumentAbort = lifetime;
@@ -27,6 +29,30 @@
     }
 
     window.gmsReloadIdentity = reloadIdentity;
+
+    function checkDeployment(observed) {
+        if (deployment && observed && observed !== deployment) {
+            reloadIdentity();
+            return false;
+        }
+        return !lifetime.signal.aborted;
+    }
+
+    // A child opened after an upgrade cannot join the old Shell lifetime.
+    if (deployment && parent?.gmsExpectedBrowserGeneration?.()
+            && parent.gmsExpectedBrowserGeneration() !== deployment) {
+        reloadIdentity();
+        return;
+    }
+
+    window.gmsDeploymentAssetUrl = function (input) {
+        requireActiveDocument();
+        const url = new URL(input, location.href);
+        if (deployment && url.origin === location.origin && url.pathname.startsWith('/static/')) {
+            url.searchParams.set('gms_generation', deployment);
+        }
+        return url.href;
+    };
     window.gmsPublishIdentityChange = () => {
         try { localStorage.setItem(accountEvent, String(Date.now()) + ':' + Math.random()); } catch (_) {}
         reloadIdentity();
@@ -286,6 +312,7 @@
 
         const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
         headers.set('X-GMS-Expected-Actor', encodedActor);
+        if (deployment) headers.set('X-GMS-Expected-Generation', deployment);
         const callerSignal = init.signal ?? (input instanceof Request ? input.signal : null);
         const signal = callerSignal && callerSignal !== lifetime.signal
             ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal;
@@ -308,7 +335,9 @@
         } finally {
             release?.();
         }
-        if (response.headers.get('X-GMS-Identity-Changed') === '1') reloadIdentity();
+        checkDeployment(response.headers.get('X-GMS-Browser-Generation'));
+        if (response.headers.get('X-GMS-Identity-Changed') === '1'
+                || response.headers.get('X-GMS-Deployment-Changed') === '1') reloadIdentity();
         requireActiveRequest(signal);
         return response;
     }
@@ -500,9 +529,12 @@
         xhr.addEventListener('loadend', () => documentRequests.delete(xhr), {once: true});
         if (!local) return;
         xhr.setRequestHeader('X-GMS-Expected-Actor', encodedActor);
+        if (deployment) xhr.setRequestHeader('X-GMS-Expected-Generation', deployment);
         xhr.addEventListener('readystatechange', () => {
-            if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED
-                    && xhr.getResponseHeader('X-GMS-Identity-Changed') === '1') reloadIdentity();
+            if (xhr.readyState !== XMLHttpRequest.HEADERS_RECEIVED) return;
+            checkDeployment(xhr.getResponseHeader('X-GMS-Browser-Generation'));
+            if (xhr.getResponseHeader('X-GMS-Identity-Changed') === '1'
+                    || xhr.getResponseHeader('X-GMS-Deployment-Changed') === '1') reloadIdentity();
         });
     }
 

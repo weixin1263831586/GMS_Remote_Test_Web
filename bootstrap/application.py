@@ -41,6 +41,7 @@ from features.system.security_audit_utils import (
     summarize_audit_response,
 )
 from features.users import audit_request_identity
+from foundation.browser_assets import browser_deployment_generation
 from foundation.error_model import register_api_error_handler
 from foundation.log_setup import correlated_logs
 from foundation.product import (
@@ -190,6 +191,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         default_response_class=UTF8JSONResponse,
     )
     app.state.services = services
+    app.state.browser_generation = browser_deployment_generation(services.settings.project_root)
     # Convert every ApiError into the standard code/next_actions envelope.
     register_api_error_handler(app)
     auth_required = authentication_required()
@@ -367,7 +369,19 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout",
                 "/api/users/current",
             }
-            if check_actor and expected_actor is not None and unquote(expected_actor) != browser_actor_key(current_user):
+            expected_generation = (
+                request.headers.get("X-GMS-Expected-Generation") if path.startswith("/api/")
+                else request.query_params.get("gms_generation") if path.startswith("/static/")
+                else None
+            )
+            if expected_generation and expected_generation != app.state.browser_generation:
+                response = error_response(
+                    "Web 部署版本已变化，请刷新页面", status_code=409,
+                    error_code="deployment_changed",
+                )
+                response.headers["X-GMS-Deployment-Changed"] = "1"
+                response.headers["Cache-Control"] = "no-store"
+            elif check_actor and expected_actor is not None and unquote(expected_actor) != browser_actor_key(current_user):
                 response = error_response(
                     "登录身份已变化，请刷新页面", status_code=409, error_code="account_changed"
                 )
@@ -476,6 +490,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                     status_code,
                     time.perf_counter() - started_at,
                 )
+        response.headers["X-GMS-Browser-Generation"] = app.state.browser_generation
         response.headers['X-Request-ID'] = request_id
         response.headers['X-Trace-ID'] = trace_id
         response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -504,7 +519,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             response.headers['Strict-Transport-Security'] = (
                 'max-age=31536000; includeSubDomains'
             )
-        if path.startswith('/static/'):
+        if path.startswith('/static/') and response.status_code < 400:
             # Bare dependency/dynamic URLs must revalidate; versioned URLs are
             # short-lived (the server does not retain historical asset bytes).
             response.headers['Cache-Control'] = (
@@ -523,6 +538,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
     )
     static_dir = services.settings.project_root / 'web/static'
     app.state.browser_assets = templates.asset_versioner
+    templates.env.globals["browser_generation"] = app.state.browser_generation
     if static_dir.exists():
         app.mount('/static', ShellStaticFiles(
             directory=static_dir, runtime_bundle=templates.runtime_bundle,

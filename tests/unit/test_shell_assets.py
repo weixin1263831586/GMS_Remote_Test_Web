@@ -412,3 +412,21 @@ def test_business_asset_digest_changes_after_content_update(tmp_path):
     before = StaticAssetVersioner(static, frozen=True).digest(url)
     asset.write_text("two")
     assert StaticAssetVersioner(static, frozen=True).digest(url) != before
+
+
+
+def test_browser_deployment_generation_is_content_derived(tmp_path):
+    from foundation.browser_assets import browser_deployment_generation
+
+    asset = tmp_path / "web/static/js/runtime.js"
+    asset.parent.mkdir(parents=True)
+    asset.write_text("before")
+    before = browser_deployment_generation(tmp_path)
+    assert browser_deployment_generation(tmp_path) == before
+    asset.write_text("after")
+    assert browser_deployment_generation(tmp_path) != before
+    asset.write_text("before")
+    icon = tmp_path / "web/static/icons/favicons/runtime.svg"
+    icon.parent.mkdir(parents=True)
+    icon.write_text("runtime data")
+    assert browser_deployment_generation(tmp_path) == before
