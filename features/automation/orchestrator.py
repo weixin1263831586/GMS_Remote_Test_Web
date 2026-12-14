@@ -288,9 +288,49 @@ class AutomationOrchestrator:
                 result_json=self._merged_result_json(run, result),
             )
         if status == RUN_STATUS_JENKINS_QUEUED:
-            result = self.executor.trigger_build(run)
+            plan = json.loads(run.get("test_plan_json") or "{}")
+            build = plan.get("build") if isinstance(plan.get("build"), dict) else {}
+            ssh_build = build.get("provider") == "ssh" or bool(build.get("server_id"))
+            if not ssh_build:
+                # A Jenkins POST has no server-side idempotency key. Persist
+                # intent before dispatch; a recovered claim must not send it again.
+                if run.get("jenkins_queue_url") or run.get("jenkins_build_number"):
+                    return self._transition(
+                        run, RUN_STATUS_JENKINS_BUILDING, "Recovered existing build receipt",
+                    )
+                if self._result_object(run).get("build_dispatch"):
+                    return self._fail(
+                        run, RUN_STATUS_JENKINS_FAILED,
+                        "Jenkins dispatch receipt missing; reconcile before rerunning",
+                        {"reconcile_required": True},
+                    )
+                current, applied = self.store.update_run_if_status(
+                    run["id"], status, expected_lease_owner=run["lease_owner"],
+                    result_json=self._merged_result_json(run, {"build_dispatch": {
+                        "provider": "jenkins", "requested_at": utc_now_iso(),
+                    }}),
+                )
+                if not applied or not self._authority_confirmed(current):
+                    return current
+                run = current
+            try:
+                result = self.executor.trigger_build(run)
+            except Exception:
+                if ssh_build:
+                    raise
+                return self._fail(
+                    run, RUN_STATUS_JENKINS_FAILED,
+                    "Jenkins dispatch outcome is unknown; reconcile before rerunning",
+                    {"reconcile_required": True},
+                )
             if not result.get("success"):
-                return self._fail(run, RUN_STATUS_JENKINS_FAILED, result.get("error", "Jenkins trigger failed"), result)
+                return self._fail(run, RUN_STATUS_JENKINS_FAILED, result.get("error", "Jenkins trigger failed"),
+                                  {**result, **({} if ssh_build else {"reconcile_required": True})})
+            if not result.get("jenkins_queue_url") and not result.get("jenkins_build_number"):
+                return self._fail(
+                    run, RUN_STATUS_JENKINS_FAILED, "Build dispatch returned no durable receipt",
+                    {"reconcile_required": True},
+                )
             return self._transition(
                 run,
                 RUN_STATUS_JENKINS_BUILDING,
@@ -303,6 +343,11 @@ class AutomationOrchestrator:
         if status == RUN_STATUS_JENKINS_BUILDING:
             result = self.executor.poll_build(run)
             if not result.get("success"):
+                if result.get("retry") is True:
+                    return self._retry_stage(
+                        run, result, RUN_STATUS_JENKINS_FAILED, max_attempts=6, delay=30,
+                        reconcile_on_exhaustion=True,
+                    )
                 return self._fail(run, RUN_STATUS_JENKINS_FAILED, result.get("error", "Firmware build failed"), result)
             if result.get("building"):
                 return self._stay(run, "Firmware build is still running", result,
@@ -742,7 +787,7 @@ class AutomationOrchestrator:
 
     def _retry_stage(
         self, run: dict[str, Any], result: dict[str, Any], failure_status: str,
-        *, max_attempts: int, delay: int,
+        *, max_attempts: int, delay: int, reconcile_on_exhaustion: bool = False,
     ) -> dict[str, Any]:
         """Pace known-safe retries using a checkpoint under the current fence."""
         previous = self._result_object(run).get("stage_retry") or {}
@@ -757,6 +802,7 @@ class AutomationOrchestrator:
         if eligible is None:
             return self._fail(run, failure_status, error, {
                 **result, "retry_exhausted": True, "attempts": attempts,
+                **({"reconcile_required": True} if reconcile_on_exhaustion else {}),
             })
         deadline = utc_iso(eligible, timespec="microseconds")
         checkpoint = {"stage": run["status"], "attempts": attempts, "next_at": deadline}
