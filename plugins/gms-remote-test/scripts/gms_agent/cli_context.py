@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import functools
-import json
 import os
 import shlex
 import sys
 from pathlib import Path
 
 from . import profile_store
+from .cli_inventory import load_command_registry
 
 
 LOCAL_COMMANDS = {
@@ -29,14 +29,9 @@ REGISTRY_PATH = Path(__file__).resolve().parent.parent / "cli" / "command-regist
 def human_command_names():
     """Return commands that use the interactive human cookie session."""
     commands = set(HUMAN_COMMANDS)
-    if REGISTRY_PATH.is_file():
-        try:
-            entries = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            entries = []
-        for entry in entries:
-            if isinstance(entry, dict) and entry.get("human_session_required") and entry.get("name"):
-                commands.add(entry["name"])
+    for entry in load_command_registry(REGISTRY_PATH):
+        if entry.get("human_session_required") is True:
+            commands.add(entry["name"])
     return frozenset(commands)
 
 
@@ -119,7 +114,11 @@ def resolve_cli_context(profile, server, argv=None):
         or os.environ.get("GMS_RT_OUTPUT") == "json"
         or os.environ.get("GMS_RT_NON_INTERACTIVE") == "1"
     )
-    human = bool(not unattended and argv[0] in human_command_names() and interactive_allowed())
+    try:
+        human = bool(not unattended and argv[0] in human_command_names() and interactive_allowed())
+    except ValueError as error:
+        return {"mode": "error", "profile": "", "server": "", "ca_cert": "",
+                "token_file": "", "insecure": "", "error": str(error)}
     context = (profile_store.resolve_direct_cli_context(profile, server, human_session=True)
                if human else profile_store.resolve_direct_cli_context(profile, server))
     if context["mode"] == "error" and not profile:
