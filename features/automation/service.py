@@ -643,6 +643,9 @@ class AutomationService:
         # 计算能力集合并校验，旧 Run 的能力快照仅作审计参考，不自动成为新
         # Run 的授权依据——否则提权过期或权限收回后仍可通过 Retry 复用
         # 历史高权限快照。
+        checkpoint = json.loads(old.get('result_json') or '{}').get('failure_checkpoint') or {}
+        if checkpoint.get('reconcile_required'):
+            raise ValueError('Previous run execution is not confirmed; reconcile before rerunning')
         if old.get('device_reservation_id'):
             from features.automation.orchestrator import cleanup_state
 
