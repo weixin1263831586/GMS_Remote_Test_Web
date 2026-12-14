@@ -119,7 +119,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(tab).to_have_attribute("role", "tab")
             expect(tab).to_have_attribute("aria-selected", "true")
             expect(tab).to_have_text("运行告警（72）")
-            expect(page.locator("#workflow-pane-ops")).to_have_class(re.compile(r"\\bactive\\b"))
+            expect(page.locator("#workflow-pane-ops")).to_have_class(re.compile(r"\bactive\b"))
             expect(page.locator("#ops-status-strip")).to_contain_text("73.35 GB")
             expect(page.locator("#ops-events .ats-ops-table tbody tr")).to_have_count(2)
             expect(page.locator("#ops-events .run-card")).to_have_count(0)
@@ -138,7 +138,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             self.capture_ats_evidence(page, "07-ops-compact")
             page.reload(wait_until="domcontentloaded")
             expect(page.locator("#ops-indicator")).to_have_attribute("aria-selected", "true")
-            expect(page.locator("#workflow-pane-ops")).to_have_class(re.compile(r"\\bactive\\b"))
+            expect(page.locator("#workflow-pane-ops")).to_have_class(re.compile(r"\bactive\b"))
             page.locator('[data-workflow="runs"]').click()
             expect(page.locator("#ops-indicator")).to_have_attribute("aria-selected", "false")
         finally:
@@ -189,8 +189,9 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             page.goto(f"{self.base_url}/automation?tab=create", wait_until="domcontentloaded")
             page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             expect(page.locator('.workflow-tab')).to_have_count(3)
-            self.assertEqual(page.locator('.workflow-tab').all_text_contents(),
-                             ["自动化任务", "定时计划", "运行告警"])
+            tab_texts = page.locator('.workflow-tab').all_text_contents()
+            self.assertEqual(tab_texts[:2], ["自动化任务", "定时计划"])
+            self.assertTrue(tab_texts[2].startswith("运行告警"), tab_texts)
             self.assertEqual(page.locator('#workflow-pane-reports, #workflow-pane-resources').count(), 0)
             matched = page.evaluate("""() => {
                 const previous = registeredBuildSources;
@@ -647,10 +648,9 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             self.assertAlmostEqual(command_and_targets["workspaceWidth"], command_and_targets["lunchWidth"], delta=0.5)
             self.assertAlmostEqual(command_and_targets["serverTop"], command_and_targets["workerTop"], delta=0.5)
             expect(page.locator(".build-config-heading")).to_have_count(0)
-            self.assertEqual(
-                page.locator(".workflow-tab").all_text_contents(),
-                ["自动化任务", "定时计划", "运行告警"],
-            )
+            tab_texts = page.locator(".workflow-tab").all_text_contents()
+            self.assertEqual(tab_texts[:2], ["自动化任务", "定时计划"])
+            self.assertTrue(tab_texts[2].startswith("运行告警"), tab_texts)
             page.wait_for_function("!document.querySelector('#build-workspace-refresh').disabled")
             page.evaluate("document.querySelector('#build-workspace-refresh').click()")
             expect(page.locator("#build-password-input")).to_have_count(0)
