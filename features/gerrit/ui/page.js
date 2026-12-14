@@ -114,9 +114,10 @@ function fillSelect(id, items) {
 function scrollToSection(id) {
   const el = document.getElementById(id);
   if (!el) return;
-  const header = document.querySelector('header');
-  const offset = (header ? header.getBoundingClientRect().height : 0) + 14;
-  window.scrollTo({top: Math.max(0, el.getBoundingClientRect().top + window.pageYOffset - offset), behavior:'smooth'});
+  const host = el.closest('.tab-content.ui-workspace-scroll');
+  if (!host) return;
+  const top = el.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop;
+  host.scrollTo({top: Math.max(0, top - parseFloat(getComputedStyle(el).scrollMarginTop || '0')), behavior:'smooth'});
 }
 // Modal 生命周期统一走共享控制器（web/static/js/embedded-ui/modal-controller.js）：
 // 栈/z-index/inert/aria/Escape/backdrop/focus trap 单一所有者，页面只保留
@@ -214,7 +215,7 @@ function viewMemberInPersonal(owner) {
   // 跳转即按目标成员强制重拉（switchTab 默认吃缓存）并让刷新按钮
   // 进入忙碌态；立即回到个人看板顶部，不复用部门看板的滚动位置。
   withRefreshButtonBusy(function() { return switchTab('personal', true); });
-  window.scrollTo({top: 0, behavior: 'smooth'});
+  document.getElementById('tab-personal')?.scrollTo({top: 0, behavior: 'smooth'});
 }
 // 趋势标签 → Gerrit 日期查询范围由公共 GmsCalendar 提供。
 async function showGerritTrendDetail(granularity, label) {
@@ -400,6 +401,10 @@ async function loadChanges() {
       }
     }
     rows.innerHTML = items.map(renderRow).join('') || '<tr><td colspan="6" class="muted">无记录</td></tr>';
+    if (renderedGerritQueryScope !== scope) {
+      const host = rows.closest('.ui-workspace-scroll');
+      if (host) host.scrollTop = 0;
+    }
     renderedGerritQueryScope = scope;
   } catch (e) {
     if (!isLatest()) return;

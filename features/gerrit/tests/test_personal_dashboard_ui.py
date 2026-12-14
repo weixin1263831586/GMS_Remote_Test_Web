@@ -230,6 +230,51 @@ def test_resolved_owner_matches_controls_reviews_and_manual_query(dashboard, def
 
 
 
+@pytest.mark.parametrize("width,height", [(1792, 856), (1440, 900), (1024, 720)])
+def test_gerrit_query_scroll_is_owned_by_result_table_not_document(dashboard, width, height):
+    page, _ = dashboard
+    page.set_viewport_size({"width": width, "height": height})
+    open_dashboard(page)
+    page.evaluate("""() => {
+        const original = api;
+        api = (url, options) => url.includes('/changes?')
+            ? Promise.resolve({items: Array.from({length: 100}, (_, i) => ({
+                _number: i + 1, subject: 'Scroll fixture ' + i, project: 'test/project',
+                branch: 'main', status: 'NEW', owner: {name: 'Tester'},
+            }))})
+            : original(url, options);
+    }""")
+    page.locator('[data-tab="query"]').click()
+    playwright_api.expect(page.locator('#rows > tr')).to_have_count(100)
+    geometry = page.evaluate("""() => {
+        const host = document.querySelector('#tab-query .wrap');
+        const header = document.querySelector('.workspace-header');
+        const th = host.querySelector('thead th');
+        const bounds = node => node.getBoundingClientRect();
+        const before = {header: bounds(header).top, th: bounds(th).top};
+        host.scrollTop = host.scrollHeight;
+        return {
+            documentScroll: document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight,
+            windowScroll: window.scrollY,
+            hostScroll: host.scrollTop,
+            headerDelta: bounds(header).top - before.header,
+            tableHeaderDelta: bounds(th).top - before.th,
+            hostBelowHeader: bounds(host).top >= bounds(header).bottom - 1,
+            fitsViewport: bounds(host).bottom <= innerHeight + 1,
+            headerWidth: bounds(header).width,
+            viewportWidth: document.documentElement.clientWidth,
+            trackMargin: getComputedStyle(host, '::-webkit-scrollbar-track:vertical').marginTop,
+        };
+    }""")
+    assert geometry["documentScroll"] <= 1, geometry
+    assert geometry["windowScroll"] == 0, geometry
+    assert geometry["hostScroll"] > 0, geometry
+    assert abs(geometry["headerDelta"]) <= 1, geometry
+    assert abs(geometry["tableHeaderDelta"]) <= 1, geometry
+    assert geometry["hostBelowHeader"] and geometry["fitsViewport"], geometry
+    assert abs(geometry["headerWidth"] - geometry["viewportWidth"]) <= 1, geometry
+
+
 def test_query_loading_reuses_button_without_layout_shift(dashboard):
     page, _ = dashboard
     open_dashboard(page)

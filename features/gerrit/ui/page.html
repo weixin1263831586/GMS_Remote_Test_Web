@@ -8,8 +8,11 @@
   <style>
     :root { color-scheme: dark; --bg:var(--dark-bg); --panel:var(--card-bg); --panel2:var(--light-bg); --border:var(--border-color); --text:var(--text-primary); --muted:var(--text-secondary); --primary:var(--primary-color); --ok:var(--success-color); --warn:var(--warning-color); --bad:var(--danger-color); --surface:var(--light-bg); --accent:var(--lighter-bg); }
     * { box-sizing:border-box; }
-    body { margin:0;  background:var(--page-background); color:var(--text); }
-    html { scroll-padding-top:86px; }
+    /* The embedded header is outside every vertical scroll owner. */
+    html, body { height:100%; overflow:hidden; }
+    body { margin:0; background:var(--page-background); color:var(--text); display:flex; flex-direction:column; min-height:0; }
+    body > main { overflow:hidden; }
+    body > .conn-banner { flex:0 0 auto; }
 
     input { min-width:260px; }
     /* Redmine 同构：筛选与操作按钮整体右对齐聚在 Tab 行右侧，按钮组
@@ -21,12 +24,14 @@
     #owner { width:clamp(180px, 18vw, 260px); min-width:180px; }
     .tab-content { display:none; }
     .tab-content.active { display:block; }
+    #tab-query.active { display:flex; flex-direction:column; }
+    #tab-query { overflow:hidden; }
     /* 首帧页签由 tab-boot.js 决定：page.js 执行前面板与头部页签一致，
        避免 HTML 默认的个人看板先闪一下；page.js 切换后删除该属性。 */
     html[data-gerrit-initial-tab] .tab-content { display:none !important; }
     html[data-gerrit-initial-tab="personal"] #tab-personal,
-    html[data-gerrit-initial-tab="department"] #tab-department,
-    html[data-gerrit-initial-tab="query"] #tab-query { display:block !important; }
+    html[data-gerrit-initial-tab="department"] #tab-department { display:block !important; }
+    html[data-gerrit-initial-tab="query"] #tab-query { display:flex !important; }
     .stats-grid { grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); }
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:var(--shadow-md); }
@@ -35,12 +40,15 @@
     .dept-section-head { display:flex; align-items:baseline; gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); flex-wrap:wrap; }
     .dept-section-head h2 { margin:0; }
     .list-section { margin-bottom:var(--ui-spacing-lg); }
-    .list-section[id] { scroll-margin-top:86px; }
+    .list-section[id] { scroll-margin-top:var(--ui-spacing-sm); }
     table { width:100%; border-collapse:collapse; min-width:820px; }
     th,td { border-bottom:1px solid var(--border); text-align:left; }
     a { color:var(--primary-light); text-decoration:none;  }
     .muted { color:var(--muted);  line-height:1.6; }
     .wrap { overflow:auto; }
+    /* A bounded native table uses the shared scrollbar lane and header theme.
+       Keep the header attached to its own scroll host, not the document. */
+    #tab-query .wrap > table > thead > tr > th { position:sticky; top:0; z-index:2; }
     .change-title { max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .change-title a { margin-right:8px; }
     .change-title--actions { display:flex; align-items:center; gap:var(--ui-spacing-xs); max-width:none; overflow:visible; }
@@ -144,17 +152,17 @@
   </div>
   <button class="secondary" data-click="checkGerritRoute" data-busy-size="plain">检查路由</button>
 </div>
-<main>
-  <section id="tab-personal" class="tab-content active ui-page-edge">
+<main class="ui-workspace-stack">
+  <section id="tab-personal" class="tab-content active ui-page-edge ui-workspace-scroll">
     <div id="personalStatus" class="muted status-line"></div>
     <div id="personalContent"></div>
   </section>
-  <section id="tab-department" class="tab-content ui-page-edge">
+  <section id="tab-department" class="tab-content ui-page-edge ui-workspace-scroll">
     <div id="departmentStatus" class="muted status-line"></div>
     <div id="departmentContent"></div>
   </section>
-  <section id="tab-query" class="tab-content ui-page-edge">
-    <div class="wrap ui-panel-frame"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>Owner</th><th>更新时间</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <section id="tab-query" class="tab-content ui-page-edge ui-workspace-content">
+    <div class="wrap ui-panel-frame ui-workspace-scroll" role="region" aria-label="Gerrit 查询结果" tabindex="0"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>Owner</th><th>更新时间</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
 </main>
 <div id="settingsModal" class="modal">
@@ -244,6 +252,6 @@
 <script src="/static/js/embedded-ui/modal-controller.js?v=a984388c9a04"></script>
 <script src="/static/js/embedded-ui/calendar-ranges.js?v=d53257ca8316"></script>
 <script src="/gerrit-dashboard/render.js?v=20261207-control-density"></script>
-<script src="/gerrit-dashboard/page.js?v=20261207-shared-tabs"></script>
+<script src="/gerrit-dashboard/page.js?v=20261214-content-scroll"></script>
 </body>
 </html>
