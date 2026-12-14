@@ -753,10 +753,8 @@ class HttpAutomationExecutorTests(unittest.TestCase):
         from contextlib import contextmanager
         from io import BytesIO
 
-        from features.automation.executors import (
-            HttpAutomationExecutor,
-            _artifact_stage_target,
-        )
+        from features.automation.build_artifact_transfer import _artifact_stage_target
+        from features.automation.executors import HttpAutomationExecutor
         from foundation.config import settings
 
         payload = b"firmware-image-bytes"
@@ -800,10 +798,8 @@ class HttpAutomationExecutorTests(unittest.TestCase):
         from contextlib import contextmanager
         from io import BytesIO
 
-        from features.automation.executors import (
-            HttpAutomationExecutor,
-            _artifact_stage_target,
-        )
+        from features.automation.build_artifact_transfer import _artifact_stage_target
+        from features.automation.executors import HttpAutomationExecutor
         from features.build import BuildArtifactConflictError
         from foundation.config import settings
 
@@ -842,10 +838,8 @@ class HttpAutomationExecutorTests(unittest.TestCase):
         from contextlib import contextmanager
         from io import BytesIO
 
-        from features.automation.executors import (
-            HttpAutomationExecutor,
-            _artifact_stage_target,
-        )
+        from features.automation.build_artifact_transfer import _artifact_stage_target
+        from features.automation.executors import HttpAutomationExecutor
         from foundation.config import settings
 
         with TemporaryDirectory() as tmp, patch(
