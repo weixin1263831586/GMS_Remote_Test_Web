@@ -363,6 +363,27 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
     scrollbar-gutter: auto;
 }
 
+/* Non-native file browser rows use the same scroll ownership contract:
+   shared outer horizontal scroll + a fixed head + scrollable data region. */
+.ui-table--scroll-rows:not(table) {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+.ui-table--scroll-rows:not(table) > .ui-table-fixed-head {
+    flex: 0 0 auto;
+}
+.ui-table--scroll-rows:not(table) > .ui-table-scroll-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+}
+
 /* Shared fixed-header data table geometry. Business modules continue to own
    their native column definitions, sorting, grouping and row rendering. */
 table.ui-table--scroll-rows {
