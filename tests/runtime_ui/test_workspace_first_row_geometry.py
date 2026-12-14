@@ -4,6 +4,46 @@ from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class WorkspaceFirstRowGeometryTests(RuntimeUiHarness):
+    def test_audit_tables_start_at_panel_top_without_duplicate_title_rows(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('security-audit', null)")
+            for width, height in ((1792, 856), (1440, 900)):
+                page.set_viewport_size({"width": width, "height": height})
+                for view in ("audit-main-view", "audit-outbox-panel", "audit-disk-panel"):
+                    with self.subTest(view=view, width=width):
+                        geometry = page.evaluate("""view => {
+                            for (const id of ['audit-main-view', 'audit-outbox-panel', 'audit-disk-panel']) {
+                                document.getElementById(id).style.display = id === view ? 'flex' : 'none';
+                            }
+                            const root = document.getElementById(view);
+                            const panel = root.querySelector('.audit-log-panel');
+                            const host = panel.querySelector('.audit-table-wrap');
+                            const header = host.querySelector('thead');
+                            host.scrollTop = 0;
+                            const p = panel.getBoundingClientRect();
+                            const h = header.getBoundingClientRect();
+                            const aside = root.querySelector('.audit-side-panels').getBoundingClientRect();
+                            const meta = root.querySelector('.audit-mail-meta');
+                            return {
+                                firstChild: panel.firstElementChild === host,
+                                headerOffset: h.top - p.top - parseFloat(getComputedStyle(panel).borderTopWidth),
+                                panelAlignment: p.top - aside.top,
+                                headerHeight: h.height,
+                                metaInToolbar: view === 'audit-main-view' || !!meta?.closest('.audit-filter-bar'),
+                                metaVisible: !meta || meta.getBoundingClientRect().height > 0,
+                            };
+                        }""", view)
+                        self.assertTrue(geometry["firstChild"], geometry)
+                        self.assertAlmostEqual(geometry["headerOffset"], 0, delta=1, msg=str(geometry))
+                        self.assertAlmostEqual(geometry["panelAlignment"], 0, delta=1, msg=str(geometry))
+                        self.assertAlmostEqual(geometry["headerHeight"], 36, delta=1, msg=str(geometry))
+                        self.assertTrue(geometry["metaInToolbar"], geometry)
+                        self.assertTrue(geometry["metaVisible"], geometry)
+        finally:
+            page.close()
+
     def test_shell_list_headers_have_one_painted_divider(self):
         page = self.new_page()
         try:

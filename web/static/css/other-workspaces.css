@@ -230,10 +230,6 @@
     background: var(--card-bg); overflow: hidden;
 }
 #page-security-audit .audit-log-panel { display:flex; flex-direction:column; min-height:0; height:100%; }
-#page-security-audit .audit-panel-heading { display: flex; align-items: center; gap: var(--ui-spacing-sm); min-width: 0; }
-#page-security-audit .audit-panel-caption {
-    margin-left: auto;  color: var(--text-muted); white-space: nowrap;
-}
 #page-security-audit .audit-log-panel .audit-table-wrap {
     flex:1 1 auto; min-height:0; height:0; max-height:none;
     overflow:auto;
@@ -313,7 +309,9 @@
     color:var(--text-muted);  white-space:nowrap;
 }
 #page-security-audit .audit-mail-count {
-    padding:3px var(--ui-spacing-sm); border-radius:var(--ui-radius-control); min-width:var(--ui-action-width-short); text-align:center;
+    box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center;
+    height:var(--ui-control-height-dense); padding:0 var(--ui-spacing-sm); border-radius:var(--ui-radius-control);
+    min-width:var(--ui-action-width-short); text-align:center;
     background:color-mix(in srgb,var(--primary-color) 13%,var(--card-bg));
     border:1px solid color-mix(in srgb,var(--primary-color) 25%,var(--border-color));
     color:var(--text-primary);
@@ -351,7 +349,6 @@
 
 @media (max-width: 1150px) {
     #page-security-audit .audit-stats.page-stat-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
-    #page-security-audit .audit-panel-caption { display: none; }
 }
 @media (max-width: 560px) {
     #page-security-audit .audit-mail-scope { display:none; }

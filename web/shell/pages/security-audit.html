@@ -55,10 +55,6 @@
 
                 <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel" aria-label="安全审计日志">
-                        <div class="audit-panel-header ui-panel-heading">
-                            <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>安全审计日志</strong></div>
-                            <span class="audit-panel-caption">点击记录查看详情与关联日志</span>
-                        </div>
                         <div class="audit-table-wrap list-table-wrap ui-panel-unframed" role="region" aria-label="审计日志表格" tabindex="0">
                             <table class="list-table audit-log-table">
                                 <thead><tr>
@@ -152,15 +148,12 @@
                         <input type="checkbox" id="email-outbox-all-users" data-change="loadAuditOutbox" data-a0="true" />
                         全部用户
                     </label>
+                    <div class="audit-mail-meta"><span class="audit-mail-scope">默认仅显示本人记录</span><strong class="audit-mail-count" aria-live="polite">加载中...</strong></div>
                     <button class="btn-xs audit-toolbar-button" type="button" data-click="loadAuditOutbox" data-a0="true" data-busy-size="short">刷新</button>
                     <button class="btn-xs audit-toolbar-button audit-toolbar-export" id="audit-mail-export-button" type="button" data-click="exportAuditOutbox" data-busy-size="short">导出</button>
                 </div>
                 <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel audit-mail-panel" aria-label="历史邮件台账">
-                        <div class="audit-panel-header ui-panel-heading">
-                            <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg><strong>历史邮件台账</strong></div>
-                            <div class="audit-mail-meta"><span class="audit-mail-scope">默认仅显示本人记录</span><strong class="audit-mail-count" aria-live="polite">加载中...</strong></div>
-                        </div>
                         <div class="audit-table-wrap list-table-wrap ui-panel-unframed audit-mail-table-wrap" role="region" aria-label="邮件台账表格" tabindex="0">
                             <table class="list-table audit-mail-table">
                                 <thead><tr>
@@ -249,14 +242,11 @@
                         <option value="低">低关注</option>
                     </select>
                     <input id="audit-disk-search" class="entry-field ui-toolbar-search--grow" type="search" aria-label="搜索产物和目录" placeholder="搜索产物名称 / 目录 / 策略" data-input="filterDiskArtifactsByControls" />
+                    <div class="audit-mail-meta"><span id="audit-disk-scanned-at" role="status" aria-live="polite">等待扫描</span><strong class="audit-mail-count" id="audit-disk-count">-</strong></div>
                     <button id="audit-disk-refresh-btn" data-busy-size="short" class="btn-xs audit-toolbar-button" type="button" data-click="loadDiskArtifactAudit" data-a0="true" aria-busy="false">刷新</button>
                 </div>
                 <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel audit-disk-table-panel" aria-label="运行产物分类扫描结果">
-                        <div class="audit-panel-header ui-panel-heading">
-                            <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg><strong>运行产物分类</strong></div>
-                            <div class="audit-mail-meta"><span id="audit-disk-scanned-at" role="status" aria-live="polite">等待扫描</span><strong class="audit-mail-count" id="audit-disk-count">-</strong></div>
-                        </div>
                         <div class="audit-table-wrap list-table-wrap ui-panel-unframed" role="region" aria-label="磁盘产物明细" tabindex="0">
                             <table class="list-table audit-disk-table">
                                 <thead><tr>
