@@ -45,43 +45,42 @@ function selectDiskArtifact(id) {
         row.classList.toggle('selected', row.dataset.artifactId === id);
         row.setAttribute('aria-selected', String(row.dataset.artifactId === id));
     });
-    const fields = [
+    // Long values occupy a full row; short independent metrics share a row.
+    const basicFacts = [
         ['产物类型', item.name],
-        ['扫描范围', item.scope],
-        ['已统计大小', formatDiskArtifactBytes(item.bytes)],
+        ['扫描范围', item.scope, true],
+        ['审计状态', diskAuditStatusText(item), true],
+        ['清理机制', item.cleanup, true],
+        ['参考阈值', Number(item.age_days || 0) + ' 天', true],
+    ];
+    const usageFacts = [
+        ['已统计大小', formatDiskArtifactBytes(item.bytes), true],
+        ['文件 / 目录', Number(item.files || 0).toLocaleString('zh-CN') + ' / ' +
+            Number(item.directories || 0).toLocaleString('zh-CN'), true],
         ['超龄参考', formatDiskArtifactBytes(item.aged_bytes) + ' / ' +
             Number(item.aged_files || 0).toLocaleString('zh-CN') + ' 个文件'],
         ['7 / 30 / 90 天未修改', [item.older_7d_bytes, item.older_30d_bytes,
             item.older_90d_bytes].map(formatDiskArtifactBytes).join(' / ')],
-        ['文件 / 目录', Number(item.files || 0).toLocaleString('zh-CN') + ' / ' +
-            Number(item.directories || 0).toLocaleString('zh-CN')],
-        ['清理机制', item.cleanup],
-        ['参考阈值', Number(item.age_days || 0) + ' 天'],
-        ['审计状态', diskAuditStatusText(item)],
     ];
-    const factHtml = ([label, value]) =>
-        '<div><span>' + escapeHtml(label) + '</span><strong title="' +
+    const factHtml = ([label, value, half = false]) =>
+        (half ? '<div class="audit-disk-fact-half">' : '<div>') +
+        '<span>' + escapeHtml(label) + '</span><strong title="' +
         escapeJsAttr(value) + '">' + escapeHtml(value) + '</strong></div>';
-    // Keep the five decision-making fields visible. Archive/cleanup evidence
-    // stays accessible on demand without making the entire side rail scroll.
-    const summary = [fields[0], fields[1], fields[2], fields[5], fields[8]]
-        .map(factHtml).join('');
-    const optional = [fields[3], fields[4], fields[6], fields[7]]
-        .map(factHtml).join('');
+    const sectionHtml = title =>
+        '<p class="audit-disk-section-title">' + escapeHtml(title) + '</p>';
     const breakdown = Array.isArray(item.breakdown) ? item.breakdown : [];
     const fileTypeFacts = breakdown.length ?
-        '<div class="audit-disk-breakdown-title">文件类型占用（前 6 项）</div>' +
-        breakdown.slice(0, 6).map(entry => '<div><span>' +
-            escapeHtml(entry.type) + ' · ' + Number(entry.files || 0).toLocaleString('zh-CN') +
-            ' 个</span><strong>' + escapeHtml(formatDiskArtifactBytes(entry.bytes)) +
-            '</strong></div>').join('') : '';
+        sectionHtml('文件类型占用（前 6 项）') +
+        '<div class="audit-disk-breakdown-grid">' +
+        breakdown.slice(0, 6).map(entry => factHtml([
+            entry.type + ' · ' + Number(entry.files || 0).toLocaleString('zh-CN') + ' 个',
+            formatDiskArtifactBytes(entry.bytes),
+        ])).join('') + '</div>' : '';
     const description = escapeHtml(item.description || '') +
         (item.note ? '<span> · ' + escapeHtml(item.note) + '</span>' : '');
-    detail.innerHTML = summary +
-        '<details class="audit-disk-extra"><summary>更多分类证据</summary>' +
-        '<div class="audit-disk-extra-content">' + optional + fileTypeFacts +
-        '<p class="audit-disk-description">' + description + '</p>' +
-        '</div></details>';
+    detail.innerHTML = sectionHtml('分类属性') + basicFacts.map(factHtml).join('') +
+        sectionHtml('占用统计') + usageFacts.map(factHtml).join('') + fileTypeFacts +
+        (description ? '<p class="audit-disk-description">' + description + '</p>' : '');
 }
 
 function showDiskArtifactAuditGate(tbody) {

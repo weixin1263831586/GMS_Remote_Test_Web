@@ -46,6 +46,11 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                             count: side.querySelectorAll(':scope > .audit-side-card').length,
                             notesVisible: details.length === 0 && bounds(notes).height > 0,
                             scanValueAligned: Math.abs(bounds(scanValue).top - bounds(scanLabel).top) <= 2,
+                            grouped: Array.from(side.querySelectorAll('#audit-disk-detail .audit-disk-section-title'), node => node.textContent),
+                            paired: [...side.querySelectorAll('.audit-disk-fact-half')].filter(node =>
+                                bounds(node).width < bounds(node.parentElement).width * 0.6).length,
+                            clippedCards: [...side.querySelectorAll(':scope > .audit-side-card')].filter(card =>
+                                card.scrollHeight > card.clientHeight + 1).length,
                             cellWidths: Array.from(row.cells, cell => bounds(cell).width),
                             noEvidenceDisclosure: !side.querySelector('.audit-disk-extra'),
                             categoryEvidenceVisible: !!side.querySelector(
@@ -67,6 +72,9 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                     self.assertEqual(layout["count"], 3, layout)
                     self.assertTrue(layout["notesVisible"], layout)
                     self.assertTrue(layout["scanValueAligned"], layout)
+                    self.assertEqual(layout["grouped"], ["分类属性", "占用统计", "文件类型占用（前 6 项）"], layout)
+                    self.assertGreaterEqual(layout["paired"], 10, layout)
+                    self.assertEqual(layout["clippedCards"], 0, layout)
                     self.assertTrue(all(width >= 60 for width in layout["cellWidths"]), layout)
                     self.assertTrue(layout["noEvidenceDisclosure"], layout)
                     self.assertTrue(layout["categoryEvidenceVisible"], layout)
