@@ -1,4 +1,4 @@
-// Ops panel chunk: kill-switch strip, incident list and ack actions.
+// Ops panel: advancement safety switch, incident list and acknowledgement.
 // Loaded by page.html before page.js; uses the shared api()/qs()/toast()/esc()
 // helpers and the data-click delegation contract. Status is a read-only poll
 // (like loadWorkerStatus); POSTs happen only on real user actions.
@@ -53,89 +53,24 @@ async function readOpsStatus(signal) {
     } catch { /* ops status is informational; next tick retries */ }
 }
 
-async function loadOpsDisk({signal} = {}) {
-    return withAtsRead('ops-disk', signal, readOpsDisk);
-}
-
-async function readOpsDisk(signal) {
-    const wrap = qs('ops-disk');
-    if (!wrap) return;
-    try {
-        const data = await api('/api/ops/disk', {signal});
-        if (signal.aborted) return;
-        const disk = data || {};
-        const candidates = disk.candidates || [];
-        const largest = (disk.largest_dirs || []).slice(0, 3)
-            .map(item => `<span class="muted" title="${esc(item.path)}">data/${esc(item.path)}: ${esc(item.size_gb)} GB</span>`).join('');
-        wrap.innerHTML = `
-            <div class="ats-ops-disk-summary">
-                <span>磁盘剩余 <strong>${esc(disk.disk_free_gb ?? '-')} GB</strong></span>
-                <span class="muted">可清理暂存固件 ${esc(disk.candidate_size_gb ?? 0)} GB（${esc(disk.candidate_count ?? 0)} 个）</span>
-                <div class="ui-toolbar-actions">
-                    <button type="button" data-click="runDiskCleanup" data-a0="false" data-busy-size="long">清理临时文件</button>
-                    <button type="button" data-click="runDiskCleanup" data-a0="true" data-busy-size="long">清理含暂存固件（管理员）</button>
-                </div>
-            </div>
-            ${largest ? `<div class="ats-ops-disk-directories">${largest}</div>` : ''}
-            ${candidates.length ? `<p class="ats-help">最旧候选：${esc(candidates.slice(0, 3).map(item => item.path).join('，'))}</p>` : ''}`;
-    } catch { /* disk preview is informational */ }
-}
-
-async function runDiskCleanup(includeStage) {
-    const message = includeStage === 'true' || includeStage === true
-        ? '将删除超过 7 天的暂存固件与所有过期临时文件（先预览确认无排队回放引用）。继续？'
-        : '仅清理下载残片（.part）与过期上传临时目录，不碰暂存固件。继续？';
-    if (!await opsConfirm('磁盘清理', message)) return;
-    try {
-        const data = await api('/api/ops/disk/cleanup', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                dry_run: false,
-                include_stage: includeStage === 'true' || includeStage === true,
-            }),
-        });
-        toast(`已清理 ${data.removed_files ?? 0} 个文件，释放 ${((data.freed_bytes || 0) / 1024 ** 3).toFixed(2)} GB`);
-        await loadOpsDisk();
-        await loadOpsStatus();
-    } catch (error) { toast(error.message); }
-}
-
 function renderOpsStatus(data) {
-    const paused = Boolean(data.advancement_paused);
-    const alerts = Math.max(0, Number(data.open_alerts) || 0);
-    const worker = data.worker || {};
-    const age = worker.last_tick_seconds_ago;
-    const alive = Boolean(worker.running && (age == null || age < (worker.interval_seconds || 15) * 4));
-    const tab = qs('ops-indicator');
-    if (tab) {
-        // Navigation identity stays stable; status belongs in the pane.
-        tab.textContent = alerts ? `运行告警（${alerts}）` : '运行告警';
-        tab.title = paused ? `推进已暂停；未确认告警 ${alerts} 条` : `未确认告警 ${alerts} 条`;
-    }
-    const pane = qs('ops-status-strip');
-    if (pane) {
-        const status = paused ? '推进已暂停' : alive ? '推进正常' : 'Worker 未运行/停滞';
-        const state = paused ? 'cancelled is-warning' : alive ? 'completed is-success' : 'failed is-danger';
-        pane.innerHTML = `
-            <span class="badge ui-status ${state}" title="${paused ? esc(data.flag?.updated_by || '人工暂停') : ''}">${status}</span>
-            <span>Worker：<strong>${alive ? '运行中' : '未运行/停滞'}</strong></span>
-            <span>磁盘剩余：<strong>${esc(data.disk?.available_gb ?? '-')} GB</strong></span>
-            <span>未确认告警：<strong>${alerts} 条</strong></span>
-            ${paused && data.flag?.updated_at ? `<span class="muted">暂停于 ${esc(compactTime(data.flag.updated_at))}</span>` : ''}`;
-    }
+    // The tab label stays stable; the Worker indicator already owns health.
+    // Ops status is still needed for the safe advancement switch and blocked-run banner.
     const button = qs('ops-kill-switch');
-    if (button) {
-        button.textContent = paused ? '恢复推进' : '暂停推进';
-        button.classList.toggle('primary', !paused);
-    }
+    if (!button) return;
+    const paused = Boolean(data.advancement_paused);
+    button.textContent = paused ? '恢复推进' : '暂停推进';
+    button.title = paused
+        ? '恢复认领队列中的自动化运行及计划调度'
+        : '仅暂停新任务认领与计划调度；当前步骤结束后停止推进';
+    button.classList.toggle('primary', !paused);
 }
 
 async function refreshOpsPanel() {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', () => refreshOpsPanel());
     }
-    await Promise.all([loadOpsStatus(), loadOpsEvents(), loadOpsDisk()]);
+    await Promise.all([loadOpsStatus(), loadOpsEvents()]);
 }
 
 async function toggleKillSwitch() {
