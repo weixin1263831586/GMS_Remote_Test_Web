@@ -7,12 +7,6 @@ from typing import Any
 
 from fastapi import APIRouter, Header, Query, Request
 
-from features.auth import (
-    authentication_required,
-    get_authenticated_user,
-    is_elevated,
-    require_authenticated_user,
-)
 from foundation.command_result import CommandResult
 from foundation.device_action_spec import notified_device_actions
 from foundation.error_model import ApiError
@@ -24,7 +18,7 @@ from foundation.remote_execution import (
     request_remote_stop,
 )
 
-from .api import _authenticate, service
+from .api import _authenticate, require_command_access, service
 from .models import CommandAck, CommandEventBatch
 
 
@@ -46,33 +40,6 @@ def _require_worker_session(
             "stale worker session",
             next_actions=({"action": "Re-register Worker session to obtain the current generation"},),
         )
-
-
-def _require_command_access(request: Request, command: dict[str, Any]) -> None:
-    """浏览器访问单条 command 的归属校验。
-
-    command 顶层没有 owner_id：job 类命令从 job 反查，device action 等
-    从 payload.owner_id 判断（与 GET /commands/{id} 的规则一致）。
-    写入侧统一记录 resource-owner 账号（ADR 0010），此处用同一身份比较。
-    """
-    user = get_authenticated_user(request)
-    if user is None:
-        if authentication_required():
-            require_authenticated_user(request)
-        return
-    if user.role == "admin" or is_elevated(request):
-        return
-    job_id = str(command.get("job_id") or "")
-    if job_id:
-        # Commands carrying a job_id are owned by the authoritative job row.
-        # Never trust payload.owner_id to override that owner, even if the
-        # payload was populated by a different executor or an older version.
-        job = service().repository.get_job(job_id)
-        owner_id = str((job or {}).get("owner_id") or "")
-    else:
-        owner_id = str((command.get("payload") or {}).get("owner_id") or "")
-    if not owner_id or owner_id != user.resource_owner_id:
-        raise ApiError.not_found("command not found")
 
 
 def synchronize_command(command: dict[str, Any]) -> None:
@@ -452,7 +419,7 @@ def list_command_events(
     command = service().repository.get_command(command_id)
     if command is None:
         raise ApiError.not_found("command not found")
-    _require_command_access(request, command)
+    require_command_access(request, command_id)
     events = service().repository.list_command_events(command_id, after, limit)
     return {
         "success": True,
