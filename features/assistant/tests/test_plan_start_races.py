@@ -43,7 +43,7 @@ async def test_delayed_start_cannot_mutate_replaced_or_cancelled_run(context, mo
         return {"success": succeeded}
 
     monkeypatch.setattr(test_runs, stage, delayed)
-    task = asyncio.create_task(api._execute_plan(session, request, plan))
+    task = asyncio.create_task(test_runs._execute_plan(session, request, plan))
     try:
         await asyncio.wait_for(entered.wait(), timeout=5)
         replacement = {"monitor_token": "new", "cluster_job_id": "new-job"} if replace else None

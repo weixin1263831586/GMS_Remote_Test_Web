@@ -72,9 +72,6 @@ from features.assistant.session_registry import (
 from features.assistant.session_registry import (
     restore_session as _restore_session,
 )
-from features.assistant.test_runs import (
-    _execute_plan as _execute_plan,  # retained only for historical tests/recovery
-)
 from features.assistant.test_runs import _monitor_agent_run
 from features.assistant.plan_submission import submit_pending_plan_once
 from features.assistant.tools import registry

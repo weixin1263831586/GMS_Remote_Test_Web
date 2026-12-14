@@ -66,7 +66,7 @@ def test_execute_plan_resolves_report_owner_from_request_principal():
         ), patch.object(
             test_runs, "_monitor_agent_run", new=AsyncMock()
         ):
-            await api._execute_plan(session, request, plan)
+            await test_runs._execute_plan(session, request, plan)
         return get_reports
 
     get_reports = asyncio.run(scenario())
@@ -227,7 +227,7 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
             ) as save_anchor, patch.object(
                 session_registry.session_store, "drop_anchor"
             ) as drop_anchor:
-                await api._execute_plan(session, request, dict(plan))
+                await test_runs._execute_plan(session, request, dict(plan))
                 new_token = session["active_run"]["monitor_token"]
                 assert new_token != "gen-old"
                 # 让旧任务的取消回调真正执行（晚于新任务注册的竞争顺序）。

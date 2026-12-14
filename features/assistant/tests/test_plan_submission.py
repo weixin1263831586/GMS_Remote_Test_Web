@@ -68,7 +68,7 @@ async def test_start_exception_clears_run_and_anchor(monkeypatch, stage, cancell
     monkeypatch.setattr(test_runs, stage, AsyncMock(side_effect=failure))
 
     with pytest.raises(type(failure)):
-        await api._execute_plan(session, request, plan)
+        await test_runs._execute_plan(session, request, plan)
     assert session["active_run"] is None
     assert session["status"] == ("cancelled" if cancelled else "error")
     assert "s-start-error" not in session_store.load_anchors()

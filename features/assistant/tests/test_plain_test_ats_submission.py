@@ -66,6 +66,7 @@ def test_new_agent_confirmation_not_wired_to_historical_execute_plan():
 
     source = inspect.getsource(api._run_agent_chat)
     assert "lambda _plan: _execute_plain_test_plan(session, request, _plan)" in source
+    assert not hasattr(api, "_execute_plan")  # Legacy executor is not exported by HTTP API.
 
 
 @pytest.mark.asyncio

@@ -68,7 +68,7 @@ def test_execute_plan_persists_anchor_with_job_link(tmp_path):
         ), patch.object(
             test_runs, "_monitor_agent_run", new=AsyncMock()
         ):
-            await api._execute_plan(session, request, plan)
+            await test_runs._execute_plan(session, request, plan)
 
     asyncio.run(scenario())
     # _start_test_with_plan 被 mock 不会写 correlation，手工模拟其锚点写入
@@ -389,7 +389,7 @@ def test_failed_plan_start_clears_active_run_and_anchor(tmp_path):
         ), patch.object(
             session_registry.session_store, "default_sessions_path", return_value=store,
         ):
-            return await api._execute_plan(session, request, plan)
+            return await test_runs._execute_plan(session, request, plan)
 
     payload = asyncio.run(scenario())
     assert payload["success"] is False
