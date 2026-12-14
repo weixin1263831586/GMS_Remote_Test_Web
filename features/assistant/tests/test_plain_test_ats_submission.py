@@ -66,3 +66,106 @@ def test_new_agent_confirmation_not_wired_to_historical_execute_plan():
 
     source = inspect.getsource(api._run_agent_chat)
     assert "lambda _plan: _execute_plain_test_plan(session, request, _plan)" in source
+
+
+@pytest.mark.asyncio
+async def test_ats_monitor_waits_for_retry_child_and_reports_child_result(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from features.assistant import workflow_execution as workflow
+    from features.assistant import session_registry
+
+    session = {
+        "session_id": "plain-retry-monitor", "owner_id": "alice",
+        "status": "monitoring", "messages": [], "steps": [],
+        "workspace_context": {},
+        "active_run": {"automation_run_id": "parent", "monitor_token": "token"},
+    }
+    session_registry._agent_sessions[session["session_id"]] = session
+    parent_count = 0
+    successors = []
+
+    class FakeATS:
+        def get_run(self, run_id):
+            nonlocal parent_count
+            if run_id == "parent":
+                parent_count += 1
+                return {
+                    "id": "parent", "status": "completed", "retry_limit": "1",
+                    "followup_state": "" if parent_count == 1 else "retried",
+                    "test_summary_json": json.dumps({"outcome": "failed"}),
+                }
+            assert run_id == "child"
+            return {
+                "id": "child", "status": "completed", "retry_limit": "1",
+                "followup_state": "done",
+                "test_summary_json": json.dumps({"outcome": "passed"}),
+                "report_timestamp": "report-child",
+            }
+
+        def get_retry_successor(self, parent_run_id):
+            successors.append(parent_run_id)
+            return {"id": "child", "retry_of_run_id": "parent", "retry_index": "1"}
+
+    original_sleep = asyncio.sleep
+
+    async def no_delay(_seconds):
+        await original_sleep(0)
+
+    monkeypatch.setattr(workflow, "_save_session_anchor", lambda _session: None)
+    monkeypatch.setattr(session_registry, "clear_session_anchor", lambda _session: None)
+    monkeypatch.setattr(asyncio, "sleep", no_delay)
+    monkeypatch.setattr("features.automation.get_automation_service", lambda: FakeATS())
+    try:
+        await asyncio.wait_for(
+            workflow.monitor_workflow_run(
+                session["session_id"], SimpleNamespace(), "token",
+            ), timeout=3,
+        )
+        assert parent_count == 2
+        assert successors == ["parent"]
+        assert session["status"] == "done"
+        assert session["active_run"] is None
+        assert session["workspace_context"]["report_timestamp"] == "report-child"
+        assert all(step.get("status") != "running" for step in session["steps"])
+        assert any("child" in message["content"] for message in session["messages"])
+    finally:
+        session_registry._agent_sessions.pop(session["session_id"], None)
+
+
+@pytest.mark.asyncio
+async def test_ats_completed_run_with_failed_report_is_not_marked_success(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from features.assistant import workflow_execution as workflow
+    from features.assistant import session_registry
+
+    session = {
+        "session_id": "plain-failed-report", "owner_id": "alice",
+        "status": "monitoring", "messages": [], "steps": [],
+        "workspace_context": {},
+        "active_run": {"automation_run_id": "r-failed", "monitor_token": "token"},
+    }
+
+    class FailedReportATS:
+        def get_run(self, run_id):
+            assert run_id == "r-failed"
+            return {"id": run_id, "status": "completed",
+                    "test_summary_json": '{"outcome":"failed"}'}
+
+    session_registry._agent_sessions[session["session_id"]] = session
+    monkeypatch.setattr(workflow, "_save_session_anchor", lambda _session: None)
+    monkeypatch.setattr(session_registry, "clear_session_anchor", lambda _session: None)
+    monkeypatch.setattr("features.automation.get_automation_service", lambda: FailedReportATS())
+    try:
+        await asyncio.wait_for(
+            workflow.monitor_workflow_run(session["session_id"], SimpleNamespace(), "token"),
+            timeout=3,
+        )
+        assert session["status"] == "error"
+        assert "测试报告结果为失败" in session["messages"][-1]["content"]
+    finally:
+        session_registry._agent_sessions.pop(session["session_id"], None)

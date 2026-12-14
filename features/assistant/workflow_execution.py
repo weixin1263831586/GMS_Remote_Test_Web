@@ -666,8 +666,8 @@ async def monitor_workflow_run(
                         workspace_linked = False
                         _save_session_anchor(session)
                         _append_step(
-                            session, "ATS 自动 Retry", "running",
-                            f"Run {run_id}（第 {child.get('retry_index')} 次）",
+                            session, "ATS 自动 Retry", "done",
+                            f"已创建 Run {run_id}（第 {child.get('retry_index')} 次）",
                             {"automation_run_id": run_id,
                              "retry_of_run_id": child.get("retry_of_run_id") or ""},
                         )
