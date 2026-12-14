@@ -56,15 +56,15 @@
 <section class="workflow-surface ui-page-edge">
     <section id="workflow-pane-plans" class="workflow-pane" aria-hidden="true">
         <div class="task-main-layout ui-workspace-stack">
-            <section class="panel stage-panel ui-panel-frame">
+            <section class="panel stage-panel ui-workspace-panel ui-panel-unframed">
                 <div class="stage-pane">
-                    <form class="ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="定时计划筛选" data-submit="applyPlanFilters" data-prevent>
+                    <form class="ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="定时计划筛选" data-submit="applyPlanFilters" data-prevent>
                         <input id="test-plan-label-filter" class="ui-toolbar-search--grow" type="search" maxlength="100" aria-label="搜索计划名称或标签" placeholder="搜索计划名称 / 标签">
                         <select class="ui-toolbar-select--regular" id="test-plan-status-filter" aria-label="计划状态" data-change="applyPlanFilters"><option value="">全部状态</option><option value="manual">手动执行</option><option value="enabled">已启用</option><option value="paused">已暂停</option></select>
                         <button type="submit">筛选</button><button type="button" data-click="resetPlanFilters" data-busy-size="plain">重置筛选</button>
                         <span id="plan-selection-count" class="muted" aria-live="polite">已选 0 项</span>
                     </form>
-                    <div class="list-table-wrap task-table-scroll ui-workspace-scroll"><table class="ui-table list-table ats-plan-table"><thead><tr><th><input type="checkbox" id="plan-select-page" aria-label="选择本页计划" data-change="selectVisiblePlans"></th><th>计划名称 / 标签</th><th>测试步骤</th><th>执行周期</th><th>下次执行</th><th>上次执行</th><th>状态</th><th>操作</th></tr></thead><tbody id="test-plan-list"></tbody></table><div id="plan-list-empty" class="ui-empty-state"><span id="plan-list-empty-message">正在加载定时计划…</span><button type="button" id="plan-empty-create" aria-label="从空列表新建计划" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button></div></div>
+                    <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table ats-plan-table"><thead><tr><th><input type="checkbox" id="plan-select-page" aria-label="选择本页计划" data-change="selectVisiblePlans"></th><th>计划名称 / 标签</th><th>测试步骤</th><th>执行周期</th><th>下次执行</th><th>上次执行</th><th>状态</th><th>操作</th></tr></thead><tbody id="test-plan-list"></tbody></table><div id="plan-list-empty" class="ui-empty-state"><span id="plan-list-empty-message">正在加载定时计划…</span><button type="button" id="plan-empty-create" aria-label="从空列表新建计划" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button></div></div>
                     <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="定时计划分页"><span id="plan-page-label" aria-live="polite">共 0 项</span><label>每页<select id="plan-page-limit" data-change="applyPlanFilters"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label><button type="button" id="plan-page-prev" data-click="changePlanPage" data-a0="-1" disabled>上一页</button><button type="button" id="plan-page-next" data-click="changePlanPage" data-a0="1" disabled>下一页</button></nav>
                 </div>
             </section>
@@ -72,10 +72,10 @@
     </section>
 
     <section id="workflow-pane-runs" class="workflow-pane active" aria-hidden="false"><div class="task-main-layout ui-workspace-stack"><div id="dashboard-stats" class="dashboard-stats"></div>
-        <section class="panel stage-panel ui-panel-frame">
+        <section class="panel stage-panel ui-workspace-panel ui-panel-unframed">
             <div id="runs-blocker-banner"></div>
             <div class="stage-pane">
-                <form class="ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="自动化任务筛选" data-submit="applyRunHistoryFilters" data-a0="runs" data-prevent>
+                <form class="ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="自动化任务筛选" data-submit="applyRunHistoryFilters" data-a0="runs" data-prevent>
                     <input id="history-query-runs" class="ui-toolbar-search--grow" type="search" maxlength="256" aria-label="搜索任务" placeholder="搜索任务 / 设备 / 运行 ID">
                     <select class="ui-toolbar-select--regular" id="history-status-runs" aria-label="运行状态" data-change="applyRunHistoryFilters" data-a0="runs"><option value="">全部状态</option><option value="queued">排队中</option><option value="running">进行中</option><option value="testing">测试中</option><option value="completed">已完成</option><option value="failed">执行失败</option><option value="cancelled">已取消</option></select>
                     <select class="ui-toolbar-select--regular" id="history-profile_id-runs" aria-label="运行模板"><option value="">全部模板</option></select>
@@ -84,7 +84,7 @@
                     <label class="history-report-filter ui-choice-row"><input id="history-reports-only-runs" type="checkbox" data-change="applyRunHistoryFilters" data-a0="runs">仅已生成报告</label><div class="ui-toolbar-actions"><button type="submit" class="primary" data-busy-size="short">筛选</button><button type="button" data-click="clearRunHistoryFilters" data-a0="runs" data-busy-size="plain">重置筛选</button></div>
                 </form>
 
-                <div class="list-table-wrap task-table-scroll ui-workspace-scroll"><table class="ui-table list-table task-table"><thead><tr><th>任务 / 运行 ID</th><th>设备 / 主机</th><th>测试范围</th><th>当前阶段</th><th title="执行完成不代表用例全部通过；无可靠统计的记录显示结果待确认">执行状态 / 结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="automation-runs"></tbody></table><div id="task-list-empty" class="ui-empty-state"><span id="task-list-empty-message">正在加载自动化任务…</span><button type="button" id="task-empty-create" aria-label="从空列表新建任务" data-click="switchWorkflowPane" data-a0="create" hidden>新建任务</button></div></div>
+                <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table task-table"><thead><tr><th>任务 / 运行 ID</th><th>设备 / 主机</th><th>测试范围</th><th>当前阶段</th><th title="执行完成不代表用例全部通过；无可靠统计的记录显示结果待确认">执行状态 / 结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="automation-runs"></tbody></table><div id="task-list-empty" class="ui-empty-state"><span id="task-list-empty-message">正在加载自动化任务…</span><button type="button" id="task-empty-create" aria-label="从空列表新建任务" data-click="switchWorkflowPane" data-a0="create" hidden>新建任务</button></div></div>
                 <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="运行记录分页">
                     <span id="history-page-runs" aria-live="polite">第 1 页</span>
                     <label>每页<select id="history-limit-runs" data-change="applyRunHistoryFilters" data-a0="runs"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label>
