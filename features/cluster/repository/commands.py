@@ -16,7 +16,7 @@ from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import stage_task_mirror
 from foundation.timestamps import utc_iso, utc_now
 
-from ..device_operations.execution import release_current_operation_claim
+from ..operation_guards import release_current_operation_claim, require_same_request
 from ..state_machine import (
     DEVICE_COMMAND,
     HOST_COMMANDS,
@@ -383,8 +383,6 @@ class ClusterCommandRepositoryMixin:
                 if existing is not None:
                     command = self._decode(existing) or {}
                     if data.get("command_type") == "device_action":
-                        from ..device_operations.execution import require_same_request
-
                         incoming = data.get("payload") or {}
                         require_same_request(command, incoming.get("owner_id", ""), incoming.get("request_sha256", ""))
                     if attach_to_job:
@@ -605,8 +603,6 @@ class ClusterCommandRepositoryMixin:
                 })
         if failed:
             self.flush_task_status_events()
-        from ..device_operations.execution import release_current_operation_claim
-
         for item in failed:
             if item["payload"].get("claim_source_id"):
                 release_current_operation_claim(self, item["payload"], status="failed")

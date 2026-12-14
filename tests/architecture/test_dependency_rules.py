@@ -216,6 +216,17 @@ class DependencyRuleTests(unittest.TestCase):
         self.assertIsInstance(claims_property.returns, ast.Name)
         self.assertEqual(claims_property.returns.id, 'DeviceClaimRegistry')
 
+    def test_cluster_repository_never_imports_device_executor(self):
+        """Repository recovery and claim rollback must not depend on execution."""
+        offenders = []
+        for path in (ROOT / 'features' / 'cluster' / 'repository').rglob('*.py'):
+            for module in imports(path):
+                if module == 'features.cluster.device_operations' or module.startswith(
+                    'features.cluster.device_operations.'
+                ):
+                    offenders.append((str(path.relative_to(ROOT)), module))
+        self.assertEqual(offenders, [], f'Cluster repository imported executor: {offenders}')
+
     def test_business_features_do_not_reach_cluster_repository(self):
         """跨业务访问集群存储只能经 foundation.cluster_port 的能力函数。
 

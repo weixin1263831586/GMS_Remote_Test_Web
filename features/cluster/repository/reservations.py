@@ -9,7 +9,7 @@ from typing import Any
 
 from foundation.timestamps import utc_iso, utc_now
 
-from ..device_operations.execution import release_current_operation_claim, release_source_for_owner
+from ..operation_guards import release_current_operation_claim, release_source_for_owner
 
 
 def _expires(seconds: int) -> str:

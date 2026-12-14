@@ -23,7 +23,7 @@ from foundation.timestamps import utc_iso as utc_now
 
 from ..admission import worker_admission_state
 from ..config import normalize_max_jobs
-from ..device_operations.execution import release_current_operation_claim
+from ..operation_guards import release_current_operation_claim
 from ..jobs.requests import ClusterJobRequestRepositoryMixin
 from . import schema
 from .claims import ClusterClaimRepositoryMixin
