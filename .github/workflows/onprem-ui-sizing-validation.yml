@@ -172,6 +172,7 @@ jobs:
             tests/runtime_ui/test_system_settings.py \
             tests/runtime_ui/test_outbox_detail_races.py \
             tests/runtime_ui/test_disk_audit_refresh.py \
+            tests/runtime_ui/test_browser_deployment.py \
             tests/runtime_ui/test_suite_browser_search_race.py \
             --junitxml="$GMS_UI_PREVIEW_DIR/junit.xml"
       - name: Complete modal inventory and lifecycle regression on lab Chromium

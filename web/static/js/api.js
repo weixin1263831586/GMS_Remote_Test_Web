@@ -209,7 +209,7 @@ async function showAuthGate(setupRequired = false) {
     const generation = ++authGateGeneration;
     try {
         if (!authGateRenderer) {
-            ({renderAuthGate: authGateRenderer} = await import('/static/js/shell/auth-gate.js?v=d032a7f3972c'));
+            ({renderAuthGate: authGateRenderer} = await import(window.gmsDeploymentAssetUrl('/static/js/shell/auth-gate.js')));
         }
         if (generation === authGateGeneration && !window.GmsDocumentAbort.signal.aborted) {
             authGateRenderer(setupRequired);

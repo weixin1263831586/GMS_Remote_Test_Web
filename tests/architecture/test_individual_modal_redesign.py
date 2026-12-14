@@ -76,7 +76,7 @@ def test_modal_styles_contain_no_background_gradients_or_visibility_owner() -> N
         assert "z-index: var(--modal-z-index" not in styles
     head = (ROOT / "web/shell/components/head.html").read_text(encoding="utf-8")
     for name in ("modal-tech.css", "modal-tech-dialogs.css", "modal-tech-cases.css"):
-        assert head.count("/static/css/" + name + "?") == 1
+        assert head.count('href="/static/css/' + name + '"') == 1
 
 
 def test_per_dialog_css_is_not_only_a_shared_template() -> None:
@@ -151,7 +151,7 @@ def test_redmine_dynamic_dialogs_share_svg_markup() -> None:
         assert 'class="tech-frame"' not in source, filename
         assert 'class="tech-header-rule"' not in source, filename
     page = (root / "page.html").read_text(encoding="utf-8")
-    assert page.index("/static/js/dialog-frame.js?") < page.index("/redmine-agent/assets/core.js?")
+    assert page.index("/static/js/dialog-frame.js") < page.index("/redmine-agent/assets/core.js")
 
 
 def test_shell_dynamic_dialogs_share_svg_markup() -> None:
@@ -165,7 +165,7 @@ def test_shell_dynamic_dialogs_share_svg_markup() -> None:
         assert 'class="tech-header-rule"' not in source, filename
     head = (ROOT / "web/shell/components/head.html").read_text(encoding="utf-8")
     for filename in ("vpn-control.js", "security-audit.js", "report-analysis.js"):
-        assert head.index("/static/js/dialog-frame.js?") < head.index("/static/js/pages/" + filename + "?")
+        assert head.index("/static/js/dialog-frame.js") < head.index("/static/js/pages/" + filename)
 
 
 def test_dynamic_analysis_and_audit_details_use_public_modal_recipes() -> None:
@@ -175,7 +175,7 @@ def test_dynamic_analysis_and_audit_details_use_public_modal_recipes() -> None:
     assert 'class="tech-frame"' not in controller
     assert 'class="tech-header-rule"' not in controller
     head = (ROOT / "web/shell/components/head.html").read_text(encoding="utf-8")
-    assert head.index("/static/js/dialog-frame.js?") < head.index("/static/js/modal.js?")
+    assert head.index("/static/js/dialog-frame.js") < head.index("/static/js/modal.js")
     audit = (ROOT / "web/static/js/pages/security-audit.js").read_text(encoding="utf-8")
     for modal_id in ("security-audit-detail-body", "outbox-detail-body"):
         assert f'class="modal-body modal-grid" id="{modal_id}"' in audit

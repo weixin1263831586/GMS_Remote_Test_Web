@@ -76,9 +76,9 @@ def test_shell_style_bundle_keeps_modal_skin_inside_contiguous_sequence():
     ))
     assert len(links) > 8
     names = [match.group(1) for match in links]
-    assert sum("/modal-tech.css?" in name for name in names) == 1
-    assert names.index(next(name for name in names if "/modal-tech.css?" in name)) > (
-        names.index(next(name for name in names if "/modal.css?" in name))
+    assert sum("/modal-tech.css" in name for name in names) == 1
+    assert names.index(next(name for name in names if "/modal-tech.css" in name)) > (
+        names.index(next(name for name in names if "/modal.css" in name))
     )
     assert all(not source[left.end():right.start()].strip()
                for left, right in pairwise(links))
@@ -87,15 +87,15 @@ def test_shell_style_bundle_keeps_modal_skin_inside_contiguous_sequence():
 def test_embedded_documents_load_the_same_skin_after_modal_base():
     for path in EMBEDDED_UI:
         source = (ROOT / path).read_text(encoding="utf-8")
-        assert source.count('href="/static/css/modal-tech.css?') == 1, path
-        assert source.index('href="/static/css/modal.css?') < source.index(
-            'href="/static/css/modal-tech.css?'
+        assert source.count('href="/static/css/modal-tech.css"') == 1, path
+        assert source.index('href="/static/css/modal.css"') < source.index(
+            'href="/static/css/modal-tech.css"'
         ), path
     radar = (ROOT / "features/gms/radar/ui/page.html").read_text(
         encoding="utf-8"
     )
-    assert radar.index("update-radar-settings.css?") < radar.index(
-        "modal-tech.css?"
+    assert radar.index("update-radar-settings.css") < radar.index(
+        "modal-tech.css"
     )
 
 
