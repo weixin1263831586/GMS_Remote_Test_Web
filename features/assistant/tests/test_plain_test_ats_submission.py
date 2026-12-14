@@ -236,3 +236,34 @@ def test_source_key_recovery_requires_same_owner_and_agent_source():
     assert service.get_owned_run_by_source_key("agent-op:op-1", owner_id="bob") is None
     record["source_type"] = "manual"
     assert service.get_owned_run_by_source_key("agent-op:op-1", owner_id="alice") is None
+
+
+@pytest.mark.asyncio
+async def test_generic_agent_test_start_cannot_bypass_ats(monkeypatch):
+    """Explicit tool actions must not dispatch direct test-start routes."""
+    from types import SimpleNamespace
+
+    from features.assistant import executor as executor_module
+
+    monkeypatch.setattr(
+        executor_module, "require_authenticated_user",
+        lambda _request: SimpleNamespace(role="admin"),
+    )
+    action = executor_module.ActionExecutor()
+    direct = AsyncMock(side_effect=AssertionError("direct test start is forbidden"))
+    monkeypatch.setattr(action, "_call_router_function", direct)
+
+    result = await action.execute(
+        {}, object(), "test_start",
+        {"devices": ["ABC"], "test_suite": "/opt/cts"},
+    )
+    assert result.success is False
+    assert "GMS ATS" in result.error
+    direct.assert_not_called()
+
+
+def test_new_plain_test_adapter_has_no_legacy_runner_dependency():
+    import inspect
+
+    source = inspect.getsource(submission)
+    assert "features.assistant.test_runs" not in source
