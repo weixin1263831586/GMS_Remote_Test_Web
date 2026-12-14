@@ -88,11 +88,23 @@ def _bootloader_operation_response(results: list[dict], action_text: str):
             next_actions=({"action": "检查 Worker/SSH 与 fastboot 输出后重试"},),
         ).to_response()
     if success_count != len(results):
+        failed = [item for item in results if not item.get("success")]
         details = "; ".join(
             f"{item.get('device')}: {item.get('error') or item.get('output') or 'unknown error'}"
-            for item in results
-            if not item.get("success")
+            for item in failed
         )
+        if failed and all(item.get("applied_pending_boot") for item in failed):
+            # 每条失败记录都证明命令本身执行成功，只是设备没有回到 Android。
+            # 这是"已生效 + 设备未就绪"，不是"操作失败"：调用方若按失败重试
+            # 会重复下发解锁/上锁，而设备状态早已改变。
+            return ApiError.upstream_failure(
+                f"Device {action_text} applied but the device did not reach Android: {details}",
+                details={"service": "fastboot", **payload},
+                next_actions=(
+                    {"action": "确认设备当前所处模式（系统/recovery/bootloader），据此人工处置"},
+                    {"action": "该命令已生效，不要重复执行；设备未启动时按需擦除数据或重新烧写固件"},
+                ),
+            ).to_response()
         return ApiError.upstream_failure(
             f"Device {action_text} failed: {details}",
             details={"service": "fastboot", **payload},
@@ -230,6 +242,7 @@ def _run_bootloader_lock_block(
                 output, error = result.stdout, result.stderr
                 remote_fields: dict[str, object] = public_remote_execution(lock_exec)
                 retain_lock = remote_work_unconfirmed(result)
+                boot_pending = False
                 if retain_lock and result_holder is not None:
                     result_holder["retain_lock"] = True
                 if retain_lock:
@@ -239,19 +252,40 @@ def _run_bootloader_lock_block(
                 elif code == 0:
                     start_time = time.time()
                     adb_ready = False
+                    last_state = ""
                     while time.time() - start_time < 60:
                         check_result = runtime.ssh_manager.execute_command(
                             ssh, f"adb -s {device_id} get-state"
                         )
+                        last_state = (
+                            check_result.stdout or check_result.stderr or ""
+                        ).strip()
                         if _adb_state_is_ready(check_result.stdout, check_result.code):
-                            adb_ready = True
-                            break
+                            # get-state=device 只说明 adbd 已注册；系统仍在
+                            # 初始化时 shell 通道会立即关闭。与
+                            # usbip.wait_for_adb_serial_ready 保持一致，必须
+                            # 再确认一次 shell 可用，否则会把"还在开机"误报
+                            # 成解锁/上锁已完成。
+                            shell_result = runtime.ssh_manager.execute_command(
+                                ssh, f"adb -s {device_id} shell echo ready"
+                            )
+                            if shell_result.code == 0 and "ready" in shell_result.stdout:
+                                adb_ready = True
+                                break
                         time.sleep(1)
                     if not adb_ready:
-                        code = 1
+                        # oem 命令与 fastboot reboot 都已成功执行，设备却没
+                        # 回到 Android。这不是命令失败：把它报成 failed 会
+                        # 诱导调用方重复执行解锁/上锁这一高风险操作，而命令
+                        # 早已生效（例如解锁后设备停在 recovery）。保留
+                        # "已生效"证据，交由响应层给出确定语义。
+                        boot_pending = True
                         error = (
                             f"{error}\n" if error else ""
-                        ) + "设备操作后未在 60 秒内返回 ADB device 状态"
+                        ) + (
+                            "设备操作命令已生效，但设备未在 60 秒内启动到 "
+                            f"Android（当前 adb 状态: {last_state or 'unknown'}）"
+                        )
                 else:
                     # 脚本失败后设备可能停在 fastboot/fastbootd，尽力把它
                     # 重启回系统，避免界面显示"无法开机"。
@@ -281,10 +315,13 @@ def _run_bootloader_lock_block(
                 )
                 results.append({
                     "device": device_id,
-                    "success": code == 0 and not retain_lock,
+                    "success": code == 0 and not retain_lock and not boot_pending,
                     "output": result_output[-500:],
-                    **({"error": result_output[-500:]} if (code != 0 or retain_lock) else {}),
+                    **({"error": result_output[-500:]} if (
+                        code != 0 or retain_lock or boot_pending
+                    ) else {}),
                     **({"retain_lock": True} if retain_lock else {}),
+                    **({"applied_pending_boot": True} if boot_pending else {}),
                     **remote_fields,
                 })
             except Exception as exc:
