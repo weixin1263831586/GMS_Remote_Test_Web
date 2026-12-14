@@ -53,6 +53,8 @@ from foundation.error_model import ApiError
 from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskRegistryError
+from foundation.tasks import next_retry_at
+from foundation.timestamps import utc_iso, utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -411,6 +413,13 @@ class AutomationOrchestrator:
         if status == RUN_STATUS_POST_FLASH_VERIFYING:
             result = self.executor.verify_post_flash(run)
             if result.get("running"):
+                if result.get("retry") is True:
+                    verify = _run_flash_plan(run).get("verify") or {}
+                    return self._retry_stage(
+                        run, result, RUN_STATUS_FLASH_FAILED,
+                        max_attempts=max(1, int(verify.get("retries") or 30)),
+                        delay=max(1, int(verify.get("retry_delay") or 10)),
+                    )
                 return self._stay(run, "Waiting for post-flash verification", result)
             if result.get("success") is not True or result.get("verified") is not True:
                 return self._fail(run, RUN_STATUS_FLASH_FAILED,
@@ -468,6 +477,14 @@ class AutomationOrchestrator:
             if not result.get("success"):
                 return self._fail(run, RUN_STATUS_TEST_FAILED, result.get("error", "test failed"), result)
             if result.get("running"):
+                if result.get("report_pending"):
+                    # The job is already completed; only its report index
+                    # is pending. Move to the dedicated read-only stage.
+                    return self._transition(
+                        run, RUN_STATUS_REPORT_COLLECTING,
+                        "Test completed, waiting for report indexing", result,
+                        attempt_id=result.get("attempt_id", run.get("attempt_id", "")),
+                    )
                 return self._stay(run, "GMS test is still running", result,
                                   attempt_id=result.get("attempt_id", run.get("attempt_id", "")))
             return self._transition(
@@ -482,8 +499,10 @@ class AutomationOrchestrator:
         if status == RUN_STATUS_REPORT_COLLECTING:
             result = self.executor.collect_report(run)
             if not result.get("success"):
-                if result.get("retry"):
-                    return self._stay(run, result.get("error", "Waiting for report indexing"), result)
+                if result.get("retry") is True:
+                    return self._retry_stage(
+                        run, result, RUN_STATUS_TEST_FAILED, max_attempts=60, delay=10,
+                    )
                 return self._fail(run, RUN_STATUS_TEST_FAILED, result.get("error", "report collection failed"), result)
             return self._transition(
                 run,
@@ -537,7 +556,7 @@ class AutomationOrchestrator:
             raise ValueError(f"automation run not found: {run_id}")
         if run["status"] in TERMINAL_STATUSES:
             return run
-        claimed = self.store.claim_run(run_id, issue_fence)
+        claimed = self.store.claim_run(run_id, issue_fence, ignore_not_before=True)
         if claimed is None:
             raise RuntimeError("automation run is being advanced; retry cancellation")
         # The claim transaction returned this attempt's own credentials; a
@@ -574,6 +593,7 @@ class AutomationOrchestrator:
                         "Remote stop requested; waiting for exit confirmation",
                         cancel_payload,
                         result_json=self._merged_result_json(run, cancel_payload),
+                        not_before="",
                     )
             else:
                 release = getattr(self.executor, "release_resources", None)
@@ -695,7 +715,7 @@ class AutomationOrchestrator:
             {**run, "result_json": updates.get("result_json", run.get("result_json"))},
             {"stage_started_at": utc_now_iso()},
         )
-        update_payload = {"status": status, "current_stage": status, **updates}
+        update_payload = {"status": status, "current_stage": status, "not_before": "", **updates}
         if status == RUN_STATUS_COMPLETED:
             update_payload.setdefault("finished_at", utc_now_iso())
         if run["started_at"] == "" and status != RUN_STATUS_QUEUED:
@@ -713,6 +733,31 @@ class AutomationOrchestrator:
 
             updated = cleanup_completed_run(self.store, self.executor, updated, lease_owner=run["lease_owner"])
         return updated
+
+    def _retry_stage(
+        self, run: dict[str, Any], result: dict[str, Any], failure_status: str,
+        *, max_attempts: int, delay: int,
+    ) -> dict[str, Any]:
+        """Pace known-safe retries using a checkpoint under the current fence."""
+        previous = self._result_object(run).get("stage_retry") or {}
+        attempts = int(previous.get("attempts") or 0) if previous.get("stage") == run["status"] else 0
+        attempts += 1
+        error = str(result.get("error") or "Stage retry required")
+        if result.get("reconcile_required") or device_result_unconfirmed(result):
+            return self._fail(run, failure_status, error, result)
+        eligible = next_retry_at(
+            utc_now(), attempts=attempts, max_attempts=max_attempts, delay=delay,
+        )
+        if eligible is None:
+            return self._fail(run, failure_status, error, {
+                **result, "retry_exhausted": True, "attempts": attempts,
+            })
+        deadline = utc_iso(eligible, timespec="microseconds")
+        checkpoint = {"stage": run["status"], "attempts": attempts, "next_at": deadline}
+        return self._stay(
+            run, error, result, not_before=deadline,
+            result_json=self._merged_result_json(run, {"stage_retry": checkpoint}),
+        )
 
     def _stay(
         self, run: dict[str, Any], message: str,
