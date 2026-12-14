@@ -124,6 +124,8 @@ function setTaskWizardStep(step) {
     qs('workflow-pane-create').querySelectorAll('[data-task-final]').forEach(button => {
         button.hidden = target !== 4 || (atsReturnToPlanEditor && button.id === 'automation-create-run');
     });
+    const launchDescription = qs('workflow-pane-create').querySelector('.launch-panel .panel-description');
+    launchDescription.textContent = atsReturnToPlanEditor ? '仅添加配置；计划执行前重新检查资源' : '预检通过后才创建任务';
     const addStep = qs('automation-add-plan-step');
     addStep.textContent = atsReturnToPlanEditor ? '添加到计划' : '加入定时计划';
     addStep.classList.toggle('primary', atsReturnToPlanEditor);
