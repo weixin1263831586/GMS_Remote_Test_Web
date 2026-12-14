@@ -679,8 +679,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         expected_sha256 = str(
             (checkpoint.get("firmware_sha256") if share_id else build_receipt.get("artifact_sha256")) or ""
         ).strip().lower()
-        if expected_sha256 and not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
-            return {"success": False, "error": "Invalid recorded firmware artifact SHA256"}
+        staging = checkpoint.get("flash_staging") or {}
+        staged_sha256 = str(staging.get("firmware_sha256") or "").strip().lower()
         command_id = str(run.get("flash_command_id") or "")
         recovered_stage_id = str(run.get("flash_stage_id") or "")
         if not command_id:
@@ -692,6 +692,17 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 recovered_stage_id = str(
                     (existing.get("payload") or {}).get("stage_id") or ""
                 )
+        digest_conflict = (
+            any(value and not re.fullmatch(r"[a-f0-9]{64}", value)
+                for value in (expected_sha256, staged_sha256))
+            or (expected_sha256 and staged_sha256 and expected_sha256 != staged_sha256)
+            or (staged_sha256 and (not command_id or staging.get("command_id") != command_id))
+        )
+        if digest_conflict:
+            return {"success": False, "command_id": command_id, "stage_id": recovered_stage_id,
+                    "reconcile_required": bool(command_id or recovered_stage_id or staged_sha256),
+                    "error": "Recorded firmware artifact and staging receipt do not agree"}
+        expected_sha256 = expected_sha256 or staged_sha256
         if command_id:
             try:
                 polled = self._json_response(self.session.get(
@@ -703,14 +714,19 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                         "stage_id": recovered_stage_id, "poll_error": str(exc)}
             command = polled.get("response", {}).get("command") or polled.get("command") or {}
             status = str(command.get("status") or "")
-            if status in {"queued", "delivered", "accepted", "running"}:
+            actual_sha256 = str((command.get("payload") or {}).get("sha256") or "")
+            if status in {"queued", "delivered", "accepted", "running"} and not actual_sha256:
+                # Older command responses may omit the payload until terminal.
                 return {"success": True, "running": True, "command_id": command_id,
                         "stage_id": recovered_stage_id, "command_status": status}
-            flash_result = command.get("result") or {}
-            actual_sha256 = str((command.get("payload") or {}).get("sha256") or "")
             if expected_sha256 and actual_sha256 != expected_sha256:
                 return {"success": False, "command_id": command_id, "stage_id": recovered_stage_id,
                         "reconcile_required": True, "error": "Flash receipt does not match the expected artifact SHA256"}
+            if status in {"queued", "delivered", "accepted", "running"}:
+                return {"success": True, "running": True, "command_id": command_id,
+                        "stage_id": recovered_stage_id, "command_status": status,
+                        "firmware_sha256": actual_sha256}
+            flash_result = command.get("result") or {}
             uncertain = status not in {"completed", "failed", "cancelled"} or device_result_unconfirmed(flash_result)
             if status != "completed" or flash_result.get("success") is False or uncertain:
                 return {"success": False, "command_id": command_id,
