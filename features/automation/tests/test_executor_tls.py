@@ -1,5 +1,6 @@
 """Real HTTPS regression: trust the issuing CA, retain chain and name checks."""
 
+import hashlib
 import ipaddress
 import json
 import ssl
@@ -58,7 +59,10 @@ def tls_controller(tmp_path, monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             received.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
-            body = b'{"success":true,"stage_id":"stage-1","command_id":"cmd-1"}'
+            body = json.dumps({
+                "success": True, "stage_id": "stage-1", "command_id": "cmd-1",
+                "sha256": hashlib.sha256(b"firmware-over-verified-TLS").hexdigest(),
+            }).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))

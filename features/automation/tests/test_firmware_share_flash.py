@@ -1,5 +1,6 @@
 """Share-only ATS runs must stage the selected image before dispatching flash."""
 
+import hashlib
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -21,7 +22,8 @@ def test_share_only_run_uploads_image_with_the_original_device_reservation(tmp_p
     image = tmp_path / "update.img"
     image.write_bytes(b"shared-firmware")
     session = FakeSession()
-    session.queue(FakeResponse(json_data={"success": True, "stage_id": "stage-1", "command_id": "cmd-1"}))
+    session.queue(FakeResponse(json_data={"success": True, "stage_id": "stage-1", "command_id": "cmd-1",
+                                          "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}))
     resolver = Mock(return_value={"ok": True, "firmware_path": str(image)})
     cluster = service_double(repository=SimpleNamespace(
         renew_reservation=lambda reservation: reservation == "reservation-1",
@@ -78,7 +80,8 @@ def test_flash_reuses_the_persisted_share_artifact(tmp_path):
     image = tmp_path / "update.img"
     image.write_bytes(b"shared-firmware")
     session = FakeSession()
-    session.queue(FakeResponse(json_data={"success": True, "stage_id": "stage-1", "command_id": "cmd-1"}))
+    session.queue(FakeResponse(json_data={"success": True, "stage_id": "stage-1", "command_id": "cmd-1",
+                                          "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}))
     cluster = service_double(repository=SimpleNamespace(renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
     with patch("features.cluster.get_cluster_service", return_value=cluster), \
             patch("features.firmware.resolve_firmware_share_record") as resolve, \
@@ -324,6 +327,7 @@ def test_manual_firmware_upload_is_bound_to_stream_sha256(tmp_path):
     session = FakeSession()
     session.queue(FakeResponse(json_data={
         "success": True, "stage_id": "stage-digest", "command_id": "cmd-digest",
+        "sha256": expected,
     }))
     cluster = service_double(repository=SimpleNamespace(
         renew_reservation=lambda _id: True, find_correlated_command=lambda *args: None,

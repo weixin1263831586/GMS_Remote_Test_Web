@@ -51,14 +51,16 @@ def test_adb_online_skip_requires_optional_recovery(tmp_path, required, status):
 
 def test_flash_receipt_does_not_probe_adb(tmp_path, monkeypatch):
     session = FakeSession()
-    session.queue(FakeResponse(json_data={"command": {"status": "completed", "result": {"success": True}}}))
+    session.queue(FakeResponse(json_data={"command": {"status": "completed",
+        "payload": {"sha256": "a" * 64}, "result": {"success": True}}}))
     executor = HttpAutomationExecutor(session=session)
     executor._verify_cluster_post_flash = Mock(side_effect=AssertionError("ADB must wait for recovery"))
     monkeypatch.setattr("features.cluster.get_cluster_service", lambda: service_double(
         repository=SimpleNamespace(
             renew_reservation=lambda _: True, find_correlated_command=lambda *a: None)))
     result = executor.flash({"id": "run", "devices_json": '[{"serial":"w:ABC"}]',
-        "device_reservation_id": "r", "worker_id": "w", "flash_command_id": "cmd"})
+        "device_reservation_id": "r", "worker_id": "w", "flash_command_id": "cmd",
+        "result_json": json.dumps({"flash_staging": {"command_id": "cmd", "firmware_sha256": "a" * 64}})})
     assert result["success"] is True and result["running"] is False
     executor._verify_cluster_post_flash.assert_not_called()
 

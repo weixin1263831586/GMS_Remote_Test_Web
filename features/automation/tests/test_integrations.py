@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 from dataclasses import replace
@@ -239,7 +240,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
 
             session = FakeSession()
             session.queue(FakeResponse(json_data={
-                "success": True, "stage_id": "fw-1", "command_id": "cmd-1"
+                "success": True, "stage_id": "fw-1", "command_id": "cmd-1", "sha256": hashlib.sha256(image.read_bytes()).hexdigest()
             }))
             executor = StagingExecutor(base_url="http://127.0.0.1:5001", session=session)
             run = {
@@ -469,7 +470,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
             image = Path(tmp) / "update.img"
             image.write_bytes(b"firmware")
             session.queue(FakeResponse(json_data={
-                "success": True, "stage_id": "fw-1", "command_id": "cmd-flash"
+                "success": True, "stage_id": "fw-1", "command_id": "cmd-flash", "sha256": hashlib.sha256(image.read_bytes()).hexdigest()
             }))
             session.queue(FakeResponse(json_data={"success": True, "data": {
                 "cluster_job_id": "job-1", "attempt_id": "attempt-1",
