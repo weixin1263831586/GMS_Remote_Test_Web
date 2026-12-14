@@ -357,10 +357,15 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
             table.classList.remove('ui-table--scroll-rows');
             record.host.classList.remove('ui-table-scroll-host');
             table.style.removeProperty('--ui-scroll-table-columns');
+            table.style.minWidth = record.nativeMinWidth;
             const columns = columnTemplate(table);
             if (columns) table.style.setProperty('--ui-scroll-table-columns', columns);
             table.classList.add('ui-table--scroll-rows');
             record.host.classList.add('ui-table-scroll-host');
+            table.style.minWidth = record.nativeMinWidth;
+            if (table.scrollWidth > table.clientWidth + 1) {
+                table.style.minWidth = Math.ceil(table.scrollWidth) + 'px';
+            }
             record.body.scrollTop = top;
         }
         const gutter = Math.max(0, record.body.offsetWidth - record.body.clientWidth);
@@ -387,6 +392,8 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
         const header = head.rows[0];
         if (!header.cells.length || [...header.cells].some(cell => cell.colSpan !== 1)) return;
         const host = table.parentElement;
+        const nativeMinWidth = table.style.minWidth;
+        const hasColgroup = table.querySelector(':scope > colgroup')?.children.length === header.cells.length;
         const alreadyShared = table.classList.contains('ui-table--scroll-rows');
         if (!alreadyShared) {
             const columns = columnTemplate(table);
@@ -401,7 +408,10 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
         if (table.scrollWidth > table.clientWidth + 1) {
             table.style.minWidth = Math.ceil(table.scrollWidth) + 'px';
         }
-        const record = {host, head, body, measured: !alreadyShared, queued: false, lastWidth: host.clientWidth};
+        const record = {
+            host, head, body, nativeMinWidth, measured: !alreadyShared && !hasColgroup,
+            queued: false, lastWidth: host.clientWidth
+        };
         managed.set(table, record);
         const queue = (recalculate = false) => {
             if (record.queued) {
