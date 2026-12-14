@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
+from features.automation.artifacts import hash_stream_and_rewind, open_jenkins_artifact, validate_jenkins_artifact_url
 from features.automation.build_inputs import build_parameters, resolve_build_patchset
 from features.automation.executor_contract import (
     AutomationExecutor as AutomationExecutor,
@@ -778,9 +778,14 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                 # Older command responses may omit the payload until terminal.
                 return {"success": True, "running": True, "command_id": command_id,
                         "stage_id": recovered_stage_id, "command_status": status}
-            if expected_sha256 and actual_sha256 != expected_sha256:
+            if (
+                not expected_sha256
+                or not re.fullmatch(r"[a-f0-9]{64}", actual_sha256)
+                or actual_sha256 != expected_sha256
+            ):
                 return {"success": False, "command_id": command_id, "stage_id": recovered_stage_id,
-                        "reconcile_required": True, "error": "Flash receipt does not match the expected artifact SHA256"}
+                        "reconcile_required": True,
+                        "error": "Flash receipt lacks a verifiable match to the staged artifact SHA256"}
             if status in {"queued", "delivered", "accepted", "running"}:
                 return {"success": True, "running": True, "command_id": command_id,
                         "stage_id": recovered_stage_id, "command_status": status,
@@ -839,6 +844,15 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             from requests_toolbelt.multipart.encoder import MultipartEncoder
 
             with path.open("rb") as source:
+                # Bind each flash to the exact Controller file handle, even
+                # when a source or old build receipt omitted its digest.
+                controller_sha256 = hash_stream_and_rewind(source)
+                if expected_sha256 and controller_sha256 != expected_sha256:
+                    return {
+                        "success": False,
+                        "error": "Controller artifact SHA256 conflicts with the approved build/share receipt",
+                    }
+                expected_sha256 = controller_sha256
                 from foundation.aoa_recovery_policy import firmware_compatibility
 
                 declaration = (firmware_compatibility((plan.get("aoa") or {}).get("metadata") or {},
@@ -1364,8 +1378,10 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             ("gerrit_change_id", run.get("gerrit_change_id")),
             ("gerrit_patchset", run.get("gerrit_patchset")),
         ):
-            if expected and report.get(field) and str(report[field]) != str(expected):
-                return {"success": False, "error": f"Report provenance conflicts with {field}"}
+            # A missing expected field is not a match. Reports tied to the
+            # right job but missing build/worker provenance are not trusted.
+            if expected and str(report.get(field) or "") != str(expected):
+                return {"success": False, "error": f"Report provenance missing or conflicting: {field}"}
         timestamp = report.get("timestamp") or report.get("report_timestamp") or ""
         return {
             "success": True,

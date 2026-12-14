@@ -314,3 +314,86 @@ def test_ssh_build_does_not_infer_firmware_from_a_single_partition_image():
     assert result["artifact_path"] == ""
     assert "update.img" in result["artifact_error"]
 
+
+def test_manual_firmware_upload_is_bound_to_stream_sha256(tmp_path):
+    import hashlib
+
+    image = tmp_path / "manual.img"
+    image.write_bytes(b"untrusted-manual-firmware")
+    expected = hashlib.sha256(image.read_bytes()).hexdigest()
+    session = FakeSession()
+    session.queue(FakeResponse(json_data={
+        "success": True, "stage_id": "stage-digest", "command_id": "cmd-digest",
+    }))
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda _id: True, find_correlated_command=lambda *args: None,
+    ))
+    run = {**_run(), "artifact_path": str(image)}
+    with patch("features.cluster.get_cluster_service", return_value=cluster), patch(
+        "foundation.config.config_manager.load_config",
+        return_value={"firmware_shares": {"allowed_prefixes": [str(tmp_path)]}},
+    ):
+        outcome = HttpAutomationExecutor(session=session).flash(run)
+    assert outcome["success"] is True
+    assert outcome["running"] is True
+    assert outcome["firmware_sha256"] == expected
+    assert session.calls[0][2]["data"].fields["expected_sha256"] == expected
+
+
+def test_build_receipt_digest_mismatch_never_uploads_to_worker(tmp_path):
+    image = tmp_path / "update.img"
+    image.write_bytes(b"payload-other-than-receipt")
+    run = {**_run(), "artifact_path": str(image), "result_json": json.dumps({
+        "build_receipt": {"artifact_sha256": "a" * 64},
+    })}
+    run["test_plan_json"] = json.dumps({"flash": {"mode": "firmware"}})
+    session = FakeSession()
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda _id: True, find_correlated_command=lambda *args: None,
+    ))
+    with patch("features.cluster.get_cluster_service", return_value=cluster), patch(
+        "foundation.config.config_manager.load_config",
+        return_value={"firmware_shares": {"allowed_prefixes": [str(tmp_path)]}},
+    ):
+        result = HttpAutomationExecutor(session=session).flash(run)
+    assert result["success"] is False
+    assert "SHA256" in result["error"]
+    assert session.calls == []
+
+
+def test_completed_historical_flash_without_bound_digest_requires_reconciliation():
+    session = FakeSession()
+    session.queue(FakeResponse(json_data={"success": True, "command": {
+        "id": "cmd-legacy", "status": "completed",
+        "payload": {"sha256": "b" * 64}, "result": {"success": True},
+    }}))
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda _id: True, find_correlated_command=lambda *args: None,
+    ))
+    with patch("features.cluster.get_cluster_service", return_value=cluster):
+        result = HttpAutomationExecutor(session=session).flash({
+            **_run(), "flash_command_id": "cmd-legacy",
+        })
+    assert result["success"] is False
+    assert result["reconcile_required"] is True
+    assert [c[0] for c in session.calls] == ["GET"]
+
+
+def test_report_missing_expected_build_or_worker_evidence_is_not_trusted():
+    for missing_field in ("build_id", "worker_id"):
+        report = {
+            "cluster_job_id": "job-1", "attempt_id": "attempt-1",
+            "automation_run_id": "ats-1", "build_id": "build-1",
+            "worker_id": "worker-1", "report_id": "report-1",
+        }
+        report.pop(missing_field)
+        session = FakeSession()
+        session.queue(FakeResponse(json_data={"reports": [report]}))
+        result = HttpAutomationExecutor(session=session).collect_report({
+            "id": "ats-1", "cluster_job_id": "job-1",
+            "attempt_id": "attempt-1", "jenkins_build_number": "build-1",
+            "worker_id": "worker-1",
+        })
+        assert result["success"] is False
+        assert missing_field in result["error"]
+

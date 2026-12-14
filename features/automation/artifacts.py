@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import base64
 import json
+import hashlib
 import math
 import ssl
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 from urllib.error import HTTPError
 from urllib.parse import unquote, urljoin, urlparse
 from urllib.request import Request
@@ -33,6 +34,20 @@ if TYPE_CHECKING:
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _MAX_REDIRECTS = 5
 _CHUNK_BYTES = 4 * 1024 * 1024
+
+
+def hash_stream_and_rewind(source: BinaryIO) -> str:
+    """Hash the exact open file handle that will be sent to the Worker.
+
+    The source is rewound before MultipartEncoder reads it. The Worker must
+    independently verify its received bytes against this digest; a file path
+    alone is not trusted provenance, especially for manually selected images.
+    """
+    digest = hashlib.sha256()
+    while chunk := source.read(4 * 1024 * 1024):
+        digest.update(chunk)
+    source.seek(0)
+    return digest.hexdigest()
 
 
 def validate_jenkins_artifact_url(url: str, configured_url: str):
