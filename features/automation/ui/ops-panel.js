@@ -105,11 +105,11 @@ async function readOpsEvents(signal) {
     } catch { /* events refresh is background-only */ }
 }
 
-let opsTableGutterObserver = null;
+let opsTableGutterObserverRelease = null;
 
 function alignOpsTableHeader(host) {
-    if (opsTableGutterObserver) opsTableGutterObserver.disconnect();
-    opsTableGutterObserver = null;
+    if (opsTableGutterObserverRelease) opsTableGutterObserverRelease();
+    opsTableGutterObserverRelease = null;
     const table = host.querySelector('table.ui-table--scroll-rows');
     if (!table) return;
     const head = table.tHead;
@@ -123,17 +123,17 @@ function alignOpsTableHeader(host) {
     };
     align();
     if (typeof ResizeObserver === 'function') {
-        opsTableGutterObserver = new ResizeObserver(align);
-        opsTableGutterObserver.observe(body);
+        const observer = new ResizeObserver(align);
+        opsTableGutterObserverRelease = window.GmsResources.observe(observer, body);
     }
 }
 
 function renderOpsEvents() {
     const host = qs('ops-events');
     if (!host) return;
-    if (opsTableGutterObserver) {
-        opsTableGutterObserver.disconnect();
-        opsTableGutterObserver = null;
+    if (opsTableGutterObserverRelease) {
+        opsTableGutterObserverRelease();
+        opsTableGutterObserverRelease = null;
     }
     if (!opsEventsCache.length) {
         host.innerHTML = '<div class="ui-empty-state">暂无运维事件</div>';

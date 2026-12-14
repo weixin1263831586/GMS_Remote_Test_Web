@@ -1,7 +1,8 @@
 """One scrollbar paint contract for every first-party browser document."""
-from pathlib import Path
 import re
 import unittest
+from pathlib import Path
+
 
 ROOT = Path(__file__).resolve().parents[2]
 CSS = ROOT / "web/static/css"

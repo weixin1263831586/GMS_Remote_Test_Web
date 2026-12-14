@@ -117,6 +117,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
     def test_native_table_scrollbar_track_starts_below_header_without_changing_cells(self):
         """Check native table geometry and the actual painted scrollbar lane."""
         from io import BytesIO
+
         from PIL import Image
 
         page = self.new_page()
@@ -360,6 +361,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
     def test_cluster_native_scrollbar_activates_shared_base_and_insets_vertical_track(self):
         """Standalone Cluster must not rely on Shell's global scrollbar styles."""
         from io import BytesIO
+
         from PIL import Image
 
         page = self.new_page()

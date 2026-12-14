@@ -11,6 +11,7 @@ import json
 import re
 from typing import Any
 
+
 _SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 
 
