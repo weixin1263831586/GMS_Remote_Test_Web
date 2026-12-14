@@ -142,7 +142,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             page.set_viewport_size({"width": 1440, "height": 900})
             self.open_history(page)
             for name in ("runs", "plans"):
-                page.locator(f'[data-workflow="{name}"]').click()
+                page.locator(f'.workflow-tab[data-workflow="{name}"]').click()
                 pane = page.locator(f"#workflow-pane-{name}")
                 toolbar = pane.locator(".ats-list-toolbar")
                 pager = pane.locator(".ui-pagination")
