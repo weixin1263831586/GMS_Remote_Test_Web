@@ -331,6 +331,7 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
     'use strict';
     const selector = [
         'table.ui-table--scroll-rows',
+        '.ui-table--scroll-rows[role="table"]:not(table)',
         ':is(.ui-workspace-panel--scroll, .list-table-wrap, .audit-table-wrap, .agent-access-table-wrap, .table-wrap) > table:is(.list-table, .users-table, .agent-access-table, .ui-table)'
     ].join(', ');
     const managed = new WeakMap();
@@ -439,10 +440,30 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
         queue(false);
     }
 
+    function attachRoleTable(surface) {
+        if (managed.has(surface)) return;
+        const head = surface.querySelector(':scope > .ui-table-fixed-head');
+        const body = surface.querySelector(':scope > .ui-table-scroll-body');
+        if (!head || !body) return;
+        const record = {head, body, host: surface, measured: false, queued: false};
+        managed.set(surface, record);
+        const align = () => requestAnimationFrame(() => refresh(surface, false));
+        record.resize = new ResizeObserver(align);
+        record.resize.observe(body);
+        record.mutations = new MutationObserver(align);
+        record.mutations.observe(body, {childList: true});
+        align();
+    }
+
+    function mountSurface(node) {
+        if (node.tagName === 'TABLE') attach(node);
+        else attachRoleTable(node);
+    }
+
     function findTables(root) {
         if (root.nodeType !== Node.ELEMENT_NODE) return;
-        if (root.matches?.(selector)) attach(root);
-        root.querySelectorAll?.(selector).forEach(attach);
+        if (root.matches?.(selector)) mountSurface(root);
+        root.querySelectorAll?.(selector).forEach(mountSurface);
     }
 
     function init() {
