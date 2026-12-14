@@ -344,11 +344,27 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                     "build_job_id": job_id,
                     "build": job,
                 }
-                if artifacts:
-                    artifact = artifacts[0]
-                    result["artifact_path"] = artifact.get("path", "")
-                    result["artifact_url"] = artifact.get("path", "")
-                    result["artifact"] = artifact
+                if job.get("status") == "completed":
+                    flash_plan = _run_test_plan(run).get("flash") or {}
+                    if flash_plan.get("mode") == "skip":
+                        candidates = artifacts[:1]
+                    else:
+                        # Build templates may also collect partition images,
+                        # logs and version metadata. Prefer the complete update
+                        # image, and never resolve ambiguous outputs by order.
+                        images = [item for item in artifacts
+                                  if str(item.get("path") or "").lower().endswith(".img")]
+                        updates = [item for item in images
+                                   if Path(str(item["path"])).name.lower() == "update.img"]
+                        candidates = updates or images
+                        if len(candidates) != 1:
+                            return {**result, "artifact_path": "", "artifact_url": "",
+                                    "artifact_error": "Build must produce one unambiguous firmware image"}
+                    if candidates:
+                        artifact = candidates[0]
+                        result["artifact_path"] = artifact.get("path", "")
+                        result["artifact_url"] = artifact.get("path", "")
+                        result["artifact"] = artifact
                 if job.get("status") not in {"queued", "running", "completed"}:
                     fallback = (
                         "Build failed"
@@ -393,6 +409,9 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         return result
 
     def select_artifact(self, run: dict[str, Any]) -> dict[str, Any]:
+        receipt = _run_result(run).get("build_receipt") or {}
+        if receipt.get("artifact_error"):
+            return {"success": False, "error": receipt["artifact_error"]}
         if run.get("artifact_url") or run.get("artifact_path"):
             return {"success": True, "artifact_url": run.get("artifact_url", ""), "artifact_path": run.get("artifact_path", "")}
         return {"success": False, "error": "No artifact selected"}
