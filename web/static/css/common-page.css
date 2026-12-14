@@ -324,11 +324,6 @@
     table-layout: fixed;
 }
 
-.users-table thead {
-    position: sticky;
-    z-index: 2;
-    top: 0;
-}
 
 .users-table th {
 
