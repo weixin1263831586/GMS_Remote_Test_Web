@@ -534,6 +534,15 @@ button.ui-compact-list-copy {
 .ui-workspace-scroll:is(.ui-sidebar-body, .ui-sidebar-list) {
     scrollbar-gutter: auto;
 }
+
+/* Table headers must paint to the inner right edge while no vertical scroll is
+   needed. Native scrollbars still consume space when the table actually overflows.
+   Keep stable gutters for logs, navigation and non-table workspace regions. */
+:is(.ui-workspace-scroll, .ui-workspace-panel--scroll,
+    .users-table-wrap, .devices-table-wrap, .list-table-wrap,
+    .agent-access-table-wrap, .audit-table-wrap):has(> table) {
+    scrollbar-gutter: auto;
+}
 .ui-workspace-divider {
     border-bottom: 1px solid var(--border-color);
 }
