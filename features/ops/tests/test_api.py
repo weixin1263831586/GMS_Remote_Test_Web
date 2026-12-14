@@ -66,6 +66,13 @@ class OpsApiTests(unittest.TestCase):
         self.assertIn('/automation/ops-panel.js', html)
         self.assertIn('id="ops-kill-switch"', html)
         self.assertIn('id="ops-events"', html)
+        self.assertNotIn('id="ops-status-strip"', html)
+        self.assertNotIn('id="ops-disk"', html)
+        self.assertNotIn('class="ats-ops-maintenance"', html)
+        ops_script = (ui_dir / "ops-panel.js").read_text(encoding="utf-8")
+        self.assertNotIn("loadOpsDisk", ops_script)
+        self.assertNotIn("runDiskCleanup", ops_script)
+        self.assertNotIn("tab.textContent =", ops_script)
         state = (ui_dir / "state.js").read_text(encoding="utf-8")
         self.assertIn("'ops'", state)
         from features.automation import automation_ui_asset
