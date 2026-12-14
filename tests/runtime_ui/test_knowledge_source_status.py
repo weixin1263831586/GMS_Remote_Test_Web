@@ -76,7 +76,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                 button = heading.locator(f'[data-click="{action}"]')
                 expect(button).to_be_visible()
                 box = button.bounding_box()
-                self.assertAlmostEqual(box["height"], 28, delta=1)
+                self.assertAlmostEqual(box["height"], 24, delta=1)
                 self.assertAlmostEqual(box["width"], 28 if action == "kbOpenUpload" else 56, delta=1)
                 self.assertAlmostEqual(box["y"] + box["height"] / 2,
                                        sort.bounding_box()["y"] + sort.bounding_box()["height"] / 2, delta=1)
@@ -423,7 +423,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             self.assertAlmostEqual(menu_box["x"] + menu_box["width"],
                                    trigger_box["x"] + trigger_box["width"], delta=1)
             for item in dropdown.locator("button:visible, a:visible").all():
-                self.assertAlmostEqual(item.bounding_box()["height"], 28, delta=1)
+                self.assertAlmostEqual(item.bounding_box()["height"], 24, delta=1)
                 self.assertAlmostEqual(item.bounding_box()["width"], 72, delta=1)
                 self.assertEqual(item.evaluate("el => getComputedStyle(el).textAlign"), "center")
                 self.assertTrue(item.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
