@@ -258,11 +258,10 @@
 }
 .aoa-command-list-header {
     border-bottom: 1px solid var(--border-color);
-    color: var(--text-secondary);
     flex: none;
 
     /* Include the table's top border in the shared 36px header row. */
-    height: calc(var(--ui-workspace-toolbar-height) - 1px);
+    height: calc(var(--ui-table-header-height) - 1px);
     line-height: 20px;
     overflow: hidden;
     padding: 0 9px;

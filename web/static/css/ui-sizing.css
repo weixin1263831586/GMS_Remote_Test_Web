@@ -265,6 +265,7 @@ input:is([type=checkbox],[type=radio]):focus-visible {
 /* Data tables share one geometry; narrative, form and replay tables keep content-driven sizing. */
 :is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
     > thead > tr > :is(th, td),
+.ui-table-fixed-head,
 .suite-file-table-head {
     box-sizing: border-box;
     height: var(--ui-table-header-height);
