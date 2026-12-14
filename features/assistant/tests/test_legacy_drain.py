@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -179,8 +179,8 @@ async def test_failed_report_records_result_and_defers_retry_to_ats(
         "attempt_id": "attempt-3",
     })
     monkeypatch.setattr(test_runs, "_report_for_cluster_job", report_for)
-    start_test = AsyncMock()
-    monkeypatch.setattr(test_runs, "_start_test_with_plan", start_test)
+    # This module is now read-only; no legacy start or retry entrypoint exists.
+    assert not hasattr(test_runs, "_start_test_with_plan")
 
     await asyncio.wait_for(
         test_runs._monitor_agent_run(session["session_id"], SimpleNamespace()),
@@ -188,7 +188,6 @@ async def test_failed_report_records_result_and_defers_retry_to_ats(
     )
 
     # 只读监控：不重新派发任何测试/Retry。
-    start_test.assert_not_awaited()
     assert report_for.call_args.args[1] == "attempt-3"
     failure = next(
         item for item in session["messages"] if "历史集群测试失败" in item.get("content", "")
