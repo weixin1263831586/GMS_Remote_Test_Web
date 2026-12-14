@@ -135,7 +135,7 @@
             <div class="panel-header ui-panel-heading stage-header">
                 <div class="stage-title-block">
                     <span class="stage-nav-label">运行告警</span>
-                    <span class="panel-description">平台健康与自动化运维事件</span>
+                    <span class="panel-description">自动化运维事件</span>
                 </div>
                 <div class="log-actions">
                     <button type="button" data-click="refreshOpsPanel" data-busy-size="plain">🔄 刷新</button>
@@ -143,14 +143,6 @@
                 </div>
             </div>
             <div class="stage-pane ats-ops-pane">
-                <div id="ops-status-strip" class="ats-ops-health ui-workspace-toolbar ui-workspace-divider" role="status"></div>
-                <details class="ats-ops-maintenance">
-                    <summary>磁盘清理与暂停推进说明</summary>
-                    <div class="ats-ops-maintenance-body">
-                        <p class="ats-help">暂停推进仅阻止新任务认领与计划调度；正在执行的步骤结束后停止。清理、超时处理和告警继续运行，恢复后队列继续。</p>
-                        <div id="ops-disk"></div>
-                    </div>
-                </details>
                 <div id="ops-events" class="ats-ops-table-scroll ui-workspace-scroll" aria-label="运行告警记录"></div>
             </div>
         </section>
