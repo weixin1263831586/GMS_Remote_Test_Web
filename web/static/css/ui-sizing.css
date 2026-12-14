@@ -1,8 +1,6 @@
 /* Canonical UI geometry tokens; typography stays in typography.css.
    Do not shrink fonts to make labels fit. Keep existing one-line layout contracts. */
 :root {
-    /* Fallback only: individual scroll-row tables own their column widths. */
-    --ui-scroll-table-columns: minmax(0, 1fr);
     /* One shell-page edge: title, content frame and viewport perimeter.
        Internal cards/columns keep their own separate spacing tokens. */
     --ui-page-edge: 8px;
@@ -348,94 +346,4 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
 .ui-embedded-workspace .ui-page-edge {
     padding-inline: 0;
     padding-block-end: 0;
-}
-
-/* Only a data table scroll host owns horizontal scrolling. Headers stay
-   outside the vertical scrollbar and remain aligned to the same body columns.
-   This shared class is applied by GmsFixedHeaderTables at mount. */
-.ui-workspace-panel--scroll.ui-table-scroll-host,
-.list-table-wrap.ui-table-scroll-host,
-.audit-table-wrap.ui-table-scroll-host,
-.agent-access-table-wrap.ui-table-scroll-host,
-.ui-workspace-scroll.ui-table-scroll-host {
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-gutter: auto;
-}
-
-/* Non-native file browser rows use the same scroll ownership contract:
-   shared outer horizontal scroll + a fixed head + scrollable data region. */
-.ui-table--scroll-rows:not(table) {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-}
-.ui-table--scroll-rows:not(table) > .ui-table-fixed-head {
-    flex: 0 0 auto;
-}
-.ui-table--scroll-rows:not(table) > .ui-table-scroll-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-}
-
-/* Shared fixed-header data table geometry. Business modules continue to own
-   their native column definitions, sorting, grouping and row rendering. */
-table.ui-table--scroll-rows {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    width: 100%;
-    min-height: 0;
-    overflow: hidden;
-}
-table.ui-table--scroll-rows > colgroup {
-    /* Column definitions are harvested by the shared lifecycle and encoded
-       as the row grid tracks; a colgroup cannot become a flex child. */
-    display: none;
-}
-table.ui-table--scroll-rows > thead {
-    display: block;
-    flex: 0 0 auto;
-    background: var(--ui-table-header-bg);
-}
-table.ui-table--scroll-rows.ui-table--scroll-rows > thead,
-table.ui-table--scroll-rows.ui-table--scroll-rows > thead th {
-    position: static;
-    top: auto;
-    z-index: auto;
-}
-table.ui-table--scroll-rows > tbody {
-    display: block;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    overscroll-behavior-y: contain;
-}
-table.ui-table--scroll-rows > :is(thead, tbody) > tr {
-    display: grid;
-    grid-template-columns: var(--ui-scroll-table-columns, minmax(0, 1fr));
-    width: 100%;
-}
-table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    vertical-align: middle;
-}
-table.ui-table--scroll-rows > thead > tr {
-    height: var(--ui-table-header-height);
-}
-table.ui-table--scroll-rows > tbody > tr > :is(td, th)[colspan] {
-    grid-column: 1 / -1;
-}
-table.ui-table--scroll-rows > tbody > tr > :is(td, th) {
-    max-width: none;
 }
