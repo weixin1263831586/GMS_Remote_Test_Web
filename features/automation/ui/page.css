@@ -395,6 +395,7 @@ textarea { min-height: 76px; resize: vertical;  }
 }
 .ats-ops-table {
     min-width: 900px;
+    border-collapse: collapse;
     --ui-scroll-table-columns:
         minmax(70px, 8fr) minmax(140px, 17fr) minmax(125px, 15fr)
         minmax(180px, 25fr) minmax(150px, 17fr) minmax(75px, 9fr)

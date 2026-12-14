@@ -97,7 +97,7 @@ def review_session(request: Request, session_id: str):
     return browser_session_page(request, '''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>调试会话授权</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=450f5370df39"><link rel="stylesheet" href="/static/css/modal.css?v=de7cb6219565">
-<link rel="stylesheet" href="/static/css/ui-sizing.css?v=21075bf6fe2a"><link rel="stylesheet" href="/static/css/typography.css?v=724c23e40e2c">
+<link rel="stylesheet" href="/static/css/ui-sizing.css?v=21075bf6fe2a"><link rel="stylesheet" href="/static/css/typography.css?v=a81caccdb1b8">
 ''' + LOGIN_ASSETS + '''
 <script src="/static/js/pages/device-debug-review.js?v=efff58b14cb5" defer></script></head>
 <body class="ui-page-edge"><main class="ui-standalone-controls"><h1>调试会话授权</h1><p>请登录发起申请的 Agent 所属平台账号。批准后，Agent 可在以下设备和应用范围内连续调试，直到到期或撤销。</p>
