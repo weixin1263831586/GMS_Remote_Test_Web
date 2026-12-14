@@ -30,7 +30,9 @@ from foundation.device_action_spec import (
 from foundation.fastboot_workflow import (
     FastbootPreparationError,
     FastbootPreparer,
+    factory_reset_with_runner,
     fastboot_failure_detail,
+    fastboot_lists_serial,
     subprocess_runner,
     vendor_partition,
 )
@@ -522,105 +524,6 @@ def aoa_capabilities() -> dict[str, Any]:
             "aoa_affine_mapping_v2": True, "aoa_calibration_focus_v1": True, "aoa_semantic_v1": True}
 
 
-# 恢复出厂（fastboot 路径）专用超时：等设备进 bootloader / fastbootd
-# 各可达数分钟；format userdata 视分区大小可达数分钟，必须比通用 30s 长。
-FACTORY_RESET_FASTBOOT_WAIT_SECONDS = 120
-FACTORY_RESET_FASTBOOTD_WAIT_SECONDS = 90
-FACTORY_RESET_FORMAT_TIMEOUT_SECONDS = 420
-
-
-def _fastboot_lists_serial(listing: CommandResult, serial: str) -> bool:
-    """Match a fastboot devices row, not a substring of another serial or the word fastboot."""
-    if not listing.ok:
-        return False
-    for line in (listing.stdout or "").splitlines():
-        tokens = line.split()
-        if tokens and tokens[0] == serial:
-            return True
-    return False
-
-
-def _wait_fastboot_serial(serial: str, wait_seconds: int) -> bool:
-    """轮询 fastboot devices 直到目标序列号出现（bootloader/fastbootd 通用）。"""
-    deadline = time.monotonic() + wait_seconds
-    while time.monotonic() < deadline:
-        listing = run_local_command(["fastboot", "devices"], timeout=10)
-        if _fastboot_lists_serial(listing, serial):
-            return True
-        time.sleep(2)
-    return False
-
-
-def _wait_fastbootd(serial: str, wait_seconds: int) -> bool:
-    """轮询 getvar is-userspace 确认已进入 userspace fastboot（fastbootd）。
-
-    RK 等厂商的 bootloader fastboot 对 erase/format 是静默 no-op（实测
-    OKAY 但分区原封不动），真正擦除必须进 fastbootd。
-    """
-    deadline = time.monotonic() + wait_seconds
-    while time.monotonic() < deadline:
-        completed = run_local_command(["fastboot", "-s", serial, "getvar", "is-userspace"], timeout=10)
-        if completed.ok and "is-userspace: yes" in completed.output:
-            return True
-        time.sleep(2)
-    return False
-
-
-def _factory_reset_via_fastboot(serial: str) -> dict[str, Any]:
-    """擦除 userdata 恢复出厂（fastbootd format 路径）。
-
-    实测两条死路：user build 静默丢弃 MASTER_CLEAR 广播；RK bootloader
-    fastboot 的 erase/format OKAY 但不落盘。唯一可靠序列：reboot
-    bootloader → reboot fastboot（fastbootd）→ format:f2fs userdata
-    （format 失败按 ext4 → erase 兜底，非 RK 平台 erase 本身有效）→
-    fastboot reboot 并复验离开 fastboot（bootloader 可能吞掉首次 reboot，
-    最多重发 3 次）。
-    """
-    output: list[str] = []
-
-    def run(argv: list[str], timeout: int) -> tuple[bool, str]:
-        completed = run_local_command(argv, timeout=timeout)
-        text = (completed.stdout or completed.stderr).strip()
-        output.append(text)
-        return completed.ok, text
-
-    def fail(reason: str) -> dict[str, Any]:
-        output.append(reason)
-        return {"device": serial, "success": False, "output": "\n".join(output)}
-
-    if not run(["adb", "-s", serial, "reboot", "bootloader"], 30)[0]:
-        return fail("进入 bootloader 失败")
-    if not _wait_fastboot_serial(serial, FACTORY_RESET_FASTBOOT_WAIT_SECONDS):
-        return fail("设备未进入 fastboot 模式，无法执行擦除")
-    # 切入 fastbootd：bootloader 模式的擦除命令不落盘（RK 实测）。
-    run(["fastboot", "-s", serial, "reboot", "fastboot"], 60)
-    if not _wait_fastbootd(serial, FACTORY_RESET_FASTBOOTD_WAIT_SECONDS):
-        return fail("设备未进入 fastbootd（userspace fastboot），无法可靠擦除")
-    wiped = False
-    for fs_args in (["format:f2fs", "userdata"], ["format:ext4", "userdata"],
-                    ["erase", "userdata"]):
-        ok, _ = run(["fastboot", "-s", serial, *fs_args],
-                    FACTORY_RESET_FORMAT_TIMEOUT_SECONDS)
-        if ok:
-            wiped = True
-            break
-    if not wiped:
-        return fail("userdata 擦除失败（format/erase 均被设备拒绝）")
-    # cache 可能不存在（super 动态分区板型），失败不阻断。
-    run(["fastboot", "-s", serial, "erase", "cache"], 120)
-    # RK bootloader 可能吞掉 fastboot reboot：复验离开 fastboot，最多重发 3 次。
-    for _ in range(3):
-        run(["fastboot", "-s", serial, "reboot"], 30)
-        for _ in range(6):
-            listing = run_local_command(["fastboot", "devices"], timeout=10)
-            # 命令失败或超时不能当成“设备已经离开 fastboot”。
-            if listing.ok and not _fastboot_lists_serial(listing, serial):
-                return {"device": serial, "success": True,
-                        "output": "\n".join(output)}
-            time.sleep(3)
-    return fail("擦除完成，但设备多次 reboot 请求后仍停留在 fastboot，请手动重启")
-
-
 def _unconfirmed_exit(*commands: CommandResult) -> dict[str, bool]:
     if any(remote_work_unconfirmed(command) for command in commands):
         return {"remote_exit_confirmed": False, "timed_out": any(command.timed_out for command in commands)}
@@ -735,7 +638,7 @@ def _bootloader_lock_unlock_via_fastboot(
     # listing 退出未确认即截断停止，不视作自行重启）。
     try:
         listing = runner(["fastboot", "devices"], 10)
-        if listing.ok and not _fastboot_lists_serial(listing, serial):
+        if listing.ok and not fastboot_lists_serial(listing, serial):
             return wait_android_started()
         reboot = runner(["fastboot", "-s", serial, "reboot"], 30)
     except _BootloaderFlowStoppedError as exc:
@@ -1065,7 +968,22 @@ def execute_device_action(
                 "success": sum(bool(item["success"]) for item in results),
                 "failed": sum(not item["success"] for item in results)}}
     if action == "factory_reset":
-        results = [_factory_reset_via_fastboot(serial) for serial in serials]
+        validate_fencing = options.get("_validate_fencing")
+
+        def run_reset_command(argv: list[str], timeout: int) -> CommandResult:
+            return run_local_command(argv, timeout=timeout)
+
+        results = []
+        for serial in serials:
+            reset = factory_reset_with_runner(
+                serial, run_reset_command,
+                validate_fencing=validate_fencing if callable(validate_fencing) else None,
+            )
+            results.append({
+                "device": serial, "success": reset.success, "output": reset.output,
+                **({"retain_lock": True, "remote_exit_confirmed": False,
+                    "timed_out": reset.timed_out} if reset.unconfirmed else {}),
+            })
         return {"results": results, "summary": {"total": len(results),
                 "success": sum(bool(item["success"]) for item in results),
                 "failed": sum(not item["success"] for item in results)}}

@@ -64,7 +64,6 @@ def get_model_by_tool() -> dict[str, type]:
         from features.system import VNCStartRequest, VPNConnectRequest
         from features.test_execution import (
             SuiteApkAnalyzeRequest,
-            TestParseArgsRequest,
             TradefedListResultsRequest,
         )
         from features.users import ClientInfoRequest
@@ -84,7 +83,6 @@ def get_model_by_tool() -> dict[str, type]:
             "devices_scrcpy": DeviceActionRequest,
             "devices_ui_layout": UiControlRequest, "devices_ui_tap": UiTapRequest,
             "test_start": TestStartRequest,
-            "test_parse_args": TestParseArgsRequest,
             "test_suites_result": TradefedListResultsRequest,
             "suites_apk_analyze": SuiteApkAnalyzeRequest,
             "desktop_vnc_start": VNCStartRequest,

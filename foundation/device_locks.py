@@ -166,6 +166,8 @@ class DeviceLockManager:
             return False, f"设备 {device_id} 已隔离待审核，确认远端状态后再审核释放"
         if active.get("source_type") in {"local-bootloader-lock", "local-bootloader-unlock"}:
             return False, f"设备 {device_id} 正在执行 Bootloader 操作，请等待退出确认"
+        if active.get("source_type") == "local-factory_reset":
+            return False, f"设备 {device_id} 正在执行恢复出厂，请等待退出确认"
         if (
             str(active.get("source_type") or "").startswith("cluster-")
             or str(active.get("source_id") or "").startswith(("job:", "reservation:"))

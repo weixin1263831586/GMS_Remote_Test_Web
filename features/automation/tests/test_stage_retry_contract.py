@@ -7,8 +7,11 @@ from unittest.mock import Mock
 import pytest
 
 from features.automation.orchestrator import AutomationOrchestrator
-from features.automation.stage_retry import retry_policy_for, validate_stage_retries
-from foundation.task_retry import BoundedStageRetryPolicy
+from features.automation.stage_retry import (
+    BoundedStageRetryPolicy,
+    retry_policy_for,
+    validate_stage_retries,
+)
 
 
 def _run(stage="wifi_connecting", policy=None, checkpoint=None):

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from features.test_execution import suite_remote_publish, suite_transfers
 from foundation.command_result import CommandResult
+from foundation.error_model import ApiError
 
 
 class _Store:
@@ -43,6 +44,15 @@ class _Store:
             return None
         row.update(fields)
         return dict(row)
+
+    def reject_created(self, task_id, *, error=""):
+        """Close a creation the shared registry refused, as the real store does."""
+        self.events.append(("reject", error))
+        row = self.rows.get(task_id)
+        if row is None:
+            return False
+        row.update(status="error", error=error, retryable=False)
+        return True
 
 
 class SuiteTransferPublicationTests(unittest.IsolatedAsyncioTestCase):
@@ -131,6 +141,188 @@ class SuiteTransferPublicationTests(unittest.IsolatedAsyncioTestCase):
 
         statuses = [event[1] for event in self.events if event[0] == "update"]
         self.assertNotIn("completed", statuses)
+        self.assertEqual(self.store.rows[next(iter(self.store.rows))]["status"], "error")
+
+
+class StartLocalExtractTests(unittest.IsolatedAsyncioTestCase):
+    """Admission of ``POST /api/test/suites/extract-start``.
+
+    The transfer service decides whether the work may run and owns the row and
+    the schedule; the route only renders the envelope. These tests hold the
+    service to that contract, including the rejections that must happen before
+    any row or task exists.
+    """
+
+    def setUp(self):
+        self.events = []
+        self.store = _Store(self.events)
+        self._runtime = suite_transfers.runtime.get_runtime()
+        self._saved_store = self._runtime.suite_task_store
+        self._runtime.suite_task_store = self.store
+        self.addCleanup(setattr, self._runtime, "suite_task_store", self._saved_store)
+
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "suites"
+        self.root.mkdir()
+        self.config = {"suites_path": str(self.root)}
+
+    def _identity(self):
+        return SimpleNamespace(owner_id="owner-1", actor_id="actor-1")
+
+    def _valid_archive(self, name="cts.zip"):
+        import zipfile
+
+        archive = self.root / name
+        with zipfile.ZipFile(archive, "w") as handle:
+            handle.writestr("payload.txt", "content")
+        return archive
+
+    def _start(self, **overrides):
+        fields = {
+            "config": self.config,
+            "archive_path": str(self._valid_archive()),
+            "extract_dir": str(self.root),
+            "target_dir_name": "cts",
+        }
+        fields.update(overrides)
+        return suite_transfers.start_local_extract(self._identity(), **fields)
+
+    async def test_valid_archive_is_recorded_and_scheduled_once(self):
+        scheduled = []
+
+        def fake_schedule(coroutine):
+            coroutine.close()
+            scheduled.append(coroutine)
+
+        with (
+            patch.object(suite_transfers.suite_tasks, "schedule_suite_task",
+                         side_effect=fake_schedule),
+            patch.object(suite_transfers, "is_config_host_local", return_value=True),
+        ):
+            started = suite_transfers.start_local_extract(
+                self._identity(),
+                config=self.config,
+                archive_path=str(self._valid_archive()),
+                extract_dir=str(self.root),
+                target_dir_name="cts",
+            )
+
+        self.assertEqual(len(scheduled), 1)
+        self.assertEqual([event for event in self.events if event[0] == "create"], [("create", "extract")])
+        row = self.store.rows[started["task_id"]]
+        # The caller's identity and the exact generation own the work, and the
+        # resolved (not the raw) paths are recorded.
+        self.assertEqual(row["owner_id"], "owner-1")
+        self.assertEqual(row["actor_id"], "actor-1")
+        self.assertEqual(row["execution_generation"], 1)
+        self.assertEqual(row["archive_path"], str(self.root / "cts.zip"))
+        self.assertEqual(row["extract_dir"], str(self.root))
+        self.assertEqual(row["target_dir_name"], "cts")
+        self.assertEqual(started["target_dir_name"], "cts")
+
+    async def test_path_outside_the_suites_root_is_rejected_before_any_row(self):
+        escaping = self.root.parent / "escape.zip"
+        escaping.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+        with (
+            patch.object(suite_transfers, "is_config_host_local", return_value=True),
+            self.assertRaises(ApiError) as caught,
+        ):
+            suite_transfers.start_local_extract(
+                self._identity(),
+                config=self.config,
+                archive_path=str(escaping),
+                extract_dir=str(self.root),
+                target_dir_name="cts",
+            )
+        self.assertEqual(caught.exception.code, "MALFORMED_REQUEST")
+        self.assertIn("archive_path must stay inside suites_path", caught.exception.message)
+        self.assertEqual(self.events, [])
+
+    async def test_extract_dir_outside_the_suites_root_is_rejected(self):
+        with (
+            patch.object(suite_transfers, "is_config_host_local", return_value=True),
+            self.assertRaises(ApiError) as caught,
+        ):
+            self._start(extract_dir=str(self.root.parent / "elsewhere"))
+        self.assertEqual(caught.exception.code, "MALFORMED_REQUEST")
+        self.assertIn("extract_dir must stay inside suites_path", caught.exception.message)
+        self.assertEqual(self.events, [])
+
+    async def test_remote_deployment_is_refused(self):
+        with (
+            patch.object(suite_transfers, "is_config_host_local", return_value=False),
+            self.assertRaises(ApiError) as caught,
+        ):
+            self._start()
+        self.assertEqual(caught.exception.code, "MALFORMED_REQUEST")
+        self.assertIn("local host mode", caught.exception.message)
+        self.assertEqual(self.events, [])
+
+    async def test_empty_archive_path_is_rejected(self):
+        with self.assertRaises(ApiError) as caught:
+            self._start(archive_path="")
+        self.assertEqual(caught.exception.code, "MALFORMED_REQUEST")
+        self.assertEqual(self.events, [])
+
+    async def test_missing_archive_is_not_found(self):
+        with (
+            patch.object(suite_transfers, "is_config_host_local", return_value=True),
+            self.assertRaises(ApiError) as caught,
+        ):
+            self._start(archive_path=str(self.root / "absent.zip"))
+        self.assertEqual(caught.exception.code, "NOT_FOUND")
+        self.assertEqual(self.events, [])
+
+    async def test_incomplete_archive_is_rejected(self):
+        truncated = self.root / "truncated.zip"
+        truncated.write_bytes(b"PK\x03\x04" + b"\x00" * 8)
+        with (
+            patch.object(suite_transfers, "is_config_host_local", return_value=True),
+            self.assertRaises(ApiError) as caught,
+        ):
+            self._start(archive_path=str(truncated))
+        self.assertEqual(caught.exception.code, "MALFORMED_REQUEST")
+        self.assertIn("Incomplete or unsupported archive", caught.exception.message)
+        self.assertEqual(self.events, [])
+
+    async def test_registry_rejection_starts_no_task(self):
+        """A row the shared registry cannot address must not be scheduled."""
+        scheduled = []
+
+        with (
+            patch.object(suite_transfers.suite_tasks, "schedule_suite_task",
+                         side_effect=scheduled.append),
+            patch.object(suite_transfers, "is_config_host_local", return_value=True),
+            patch.object(suite_transfers, "bound_task_registry", return_value=None),
+            self.assertRaises(ApiError) as caught,
+        ):
+            self._start()
+
+        self.assertEqual(caught.exception.code, "DEPENDENCY_UNAVAILABLE")
+        self.assertEqual(scheduled, [])
+        self.assertEqual(self.events, [])
+
+    async def test_unaccepted_creation_is_rejected_and_not_scheduled(self):
+        """``holds`` refusing the new generation closes the row, not the task."""
+        scheduled = []
+
+        with (
+            patch.object(suite_transfers.suite_tasks, "schedule_suite_task",
+                         side_effect=scheduled.append),
+            patch.object(suite_transfers, "is_config_host_local", return_value=True),
+            patch.object(self.store, "holds", return_value=False),
+            self.assertRaises(ApiError) as caught,
+        ):
+            self._start()
+
+        self.assertEqual(caught.exception.code, "DEPENDENCY_UNAVAILABLE")
+        self.assertEqual(scheduled, [])
+        # The refused creation is committed as terminal rather than left queued
+        # for a later recovery pass to execute.
         self.assertEqual(self.store.rows[next(iter(self.store.rows))]["status"], "error")
 
 

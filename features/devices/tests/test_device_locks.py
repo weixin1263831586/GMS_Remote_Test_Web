@@ -199,6 +199,23 @@ class DeviceLockManagerTests(unittest.TestCase):
             self.assertIsNotNone(active)
             self.assertEqual(active["id"], successor_id)
 
+    def test_force_unlock_rejects_active_local_factory_reset(self):
+        """活动 local-factory_reset 不可强制释放：与 bootloader 同一保护。"""
+        from features.devices.locks import DeviceLockManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            locks = DeviceLockManager(Path(directory) / 'claims.sqlite3')
+            ok, _ = locks.lock_device(
+                'RESET', 'alice', 'Alice', source_type='local-factory_reset',
+            )
+            self.assertTrue(ok)
+            released, message = locks.force_unlock_device('RESET')
+            self.assertFalse(released)
+            self.assertIn('恢复出厂', message)
+            self.assertEqual(
+                locks.get_lock_status('RESET')['source_type'], 'local-factory_reset',
+            )
+
     def test_force_unlock_cannot_release_successor_or_transferred_claim(self):
         from features.devices.locks import DeviceLockManager
 

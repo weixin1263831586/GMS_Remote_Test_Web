@@ -68,11 +68,12 @@ from .suite_tasks import (
     run_suite_download_task as _run_suite_download_task,
 )
 from .suite_tasks import (
-    run_suite_extract_task as _run_suite_extract_task,
-)
-from .suite_tasks import (
     schedule_suite_task as _schedule_suite_task,
 )
+
+# The suites-root containment rule lives in the transfer service so the route
+# and the service cannot drift apart.
+from .suite_transfers import _path_within_suite_root
 from .suites import (
     get_default_suites_path,
     is_config_host_local,
@@ -88,14 +89,6 @@ router = APIRouter()
 # 一律拒绝（human-only）；agent 需要套件信息时走只读的 suites 列表接口。
 _ADD_LOCAL_ELEVATION = [Depends(require_elevated_admin_when_auth_required)]
 
-
-
-def _path_within_suite_root(path: str, suite_root: str, label: str) -> str:
-    root = os.path.realpath(os.path.expanduser(str(suite_root or '')))
-    target = os.path.realpath(os.path.expanduser(str(path or '')))
-    if not root or not target or os.path.commonpath([root, target]) != root:
-        raise ValueError(f'{label} must stay inside suites_path')
-    return target
 
 @router.post("/api/test/suites/add-local", dependencies=_ADD_LOCAL_ELEVATION)
 @handle_api_errors
@@ -370,54 +363,16 @@ async def start_test_suite_extract(
     request: Request,
     req: TestSuiteExtractRequest,
 ):
+    """Start a background local extraction; the transfer service owns the rest."""
     identity = require_identity_context(request, development_resolver=runtime.get_client_id_from_request)
-    config = runtime.config_manager.load_config()
-    if not req.archive_path:
-        return error_response("Archive path cannot be empty", 400)
-
-    extract_dir = req.extract_dir or get_default_suites_path(config)
-    target_dir_name = sanitize_suite_dir_name(req.target_dir_name, derive_suite_dir_name_from_archive(req.archive_path))
-
-    if not is_config_host_local(config):
-        return error_response("Background extraction only supports local host mode", 400)
-
-    suites_root = get_default_suites_path(config)
-    try:
-        archive_path = _path_within_suite_root(
-            req.archive_path, suites_root, 'archive_path'
-        )
-        extract_dir = _path_within_suite_root(
-            extract_dir, suites_root, 'extract_dir'
-        )
-    except ValueError as exc:
-        return error_response(str(exc), 400)
-
-    if not os.path.exists(archive_path):
-        return error_response(f"Archive not found: {req.archive_path}", 404)
-    if not is_complete_archive_file(archive_path):
-        return error_response(f"Incomplete or unsupported archive: {req.archive_path}", 400)
-
-    task_id, generation = suite_transfers.open_transfer(
+    started = suite_transfers.start_local_extract(
         identity,
-        kind="extract",
-        archive_path=archive_path,
-        extract_dir=extract_dir,
-        target_dir_name=target_dir_name,
-        extracted_count=0,
-        total_count=0,
-        message=f"Preparing extraction: {os.path.basename(req.archive_path)}",
+        config=runtime.config_manager.load_config(),
+        archive_path=req.archive_path,
+        extract_dir=req.extract_dir or "",
+        target_dir_name=req.target_dir_name or "",
     )
-
-    _schedule_suite_task(
-        _run_suite_extract_task(
-            task_id,
-            archive_path,
-            extract_dir,
-            target_dir_name,
-            generation=generation,
-        )
-    )
-    return JSONResponse(content={"success": True, "task_id": task_id, "message": "Extraction started", "archive_path": req.archive_path, "target_dir_name": target_dir_name})
+    return JSONResponse(content={"success": True, "task_id": started["task_id"], "message": "Extraction started", "archive_path": started["archive_path"], "target_dir_name": started["target_dir_name"]})
 
 
 @router.get("/api/test/suites/extract-status/{task_id}")

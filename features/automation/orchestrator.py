@@ -49,12 +49,11 @@ from features.automation.models import (
 )
 from features.automation.repository import AutomationStore
 from features.automation.run_history import report_snapshot
-from features.automation.stage_retry import retry_policy_for
+from features.automation.stage_retry import BoundedStageRetryPolicy, retry_policy_for
 from foundation.error_model import ApiError
 from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskRegistryError
-from foundation.task_retry import BoundedStageRetryPolicy
 from foundation.timestamps import utc_iso, utc_now
 
 

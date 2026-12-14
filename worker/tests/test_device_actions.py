@@ -12,7 +12,6 @@ import pytest
 
 from foundation.command_result import CommandResult
 from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURLError
-from worker import device_actions as _device_actions_module
 from worker.android_inspection import _aapt2_path
 from worker.config import WorkerConfig
 from worker.device_actions import execute_device_action, execute_usbip_action, flash_firmware
@@ -149,14 +148,82 @@ def test_factory_reset_fails_when_fastbootd_not_reachable():
         return CommandResult(stdout="is-userspace: no\n", stderr="")
 
     # 等待窗口缩到 1s：sleep 已被置空，deadline 仍基于真实 monotonic，
-    # 否则该测试会空转真实 90s。
-    with patch.object(_device_actions_module, "FACTORY_RESET_FASTBOOTD_WAIT_SECONDS", 1), \
+    # 否则该测试会空转真实 90s。常量随共享工作流落在 foundation，
+    # 必须 patch foundation.fastboot_workflow 而不是 worker 模块。
+    with patch("foundation.fastboot_workflow.FACTORY_RESET_FASTBOOTD_WAIT_SECONDS", 1), \
         patch("worker.device_actions.probe_devices", return_value=probe), patch(
         "worker.device_actions.run_local_command", side_effect=run_side_effect
     ), patch("worker.device_actions.time.sleep"):
         result = execute_device_action("factory_reset", ["worker-246:ABC"])
     assert result["results"][0]["success"] is False
     assert "fastbootd" in result["results"][0]["output"]
+
+
+def test_factory_reset_stops_and_retains_lock_when_format_exit_is_unconfirmed():
+    """format:f2fs 退出码 0 但远端退出未确认：不得继续 ext4/erase/cache/reboot。"""
+    probe = [{"serial": "ABC", "state": "available"}]
+
+    def run_side_effect(argv, **kwargs):
+        if argv == ["fastboot", "devices"]:
+            return CommandResult(stdout="ABC\tfastboot\n")
+        if argv[-1] == "is-userspace":
+            return CommandResult(stdout="is-userspace: yes\n")
+        if argv[3:] == ["format:f2fs", "userdata"]:
+            # 退出码 0，但通道关闭未看到远端退出状态。
+            return CommandResult(stdout="OKAY\n", timed_out=True, remote_exit_confirmed=False)
+        return CommandResult(stdout="OKAY\n")
+
+    with patch("worker.device_actions.probe_devices", return_value=probe), patch(
+        "worker.device_actions.run_local_command", side_effect=run_side_effect
+    ) as run, patch("worker.device_actions.time.sleep"):
+        result = execute_device_action("factory_reset", ["worker-246:ABC"])
+
+    item = result["results"][0]
+    assert result["summary"] == {"total": 1, "success": 0, "failed": 1}
+    assert item["success"] is False
+    assert item["retain_lock"] is True
+    assert item["remote_exit_confirmed"] is False
+    assert item["timed_out"] is True
+    argvs = [call.args[0] for call in run.call_args_list]
+    # 未确认即停止：后续兜底与重启副作用一律不得下发。
+    assert argvs[-1] == ["fastboot", "-s", "ABC", "format:f2fs", "userdata"]
+    assert [
+        argv for argv in argvs
+        if argv[3:4] in (["format:ext4"], ["erase"]) or argv[3:] == ["reboot"]
+    ] == []
+
+
+def test_factory_reset_stops_before_erase_when_fencing_is_lost():
+    """Worker 在每笔副作用前复核 fencing；占用变更后不得再擦除或重启。"""
+    probe = [{"serial": "ABC", "state": "available"}]
+    fencing_lost = {"value": False}
+
+    def validate_fencing():
+        if fencing_lost["value"]:
+            raise ValueError("device fencing changed during AOA; reconcile required")
+
+    def run_side_effect(argv, **kwargs):
+        if argv == ["fastboot", "devices"]:
+            return CommandResult(stdout="ABC\tfastboot\n")
+        if argv[-1] == "is-userspace":
+            return CommandResult(stdout="is-userspace: yes\n")
+        if argv[3:] == ["reboot", "fastboot"]:
+            # 设备已切到 fastbootd，此时占用被另一个操作接管。
+            fencing_lost["value"] = True
+        return CommandResult(stdout="OKAY\n")
+
+    with patch("worker.device_actions.probe_devices", return_value=probe), patch(
+        "worker.device_actions.run_local_command", side_effect=run_side_effect
+    ) as run, patch("worker.device_actions.time.sleep"), pytest.raises(ValueError, match="fencing"):
+        execute_device_action(
+            "factory_reset", ["worker-246:ABC"], {"_validate_fencing": validate_fencing},
+        )
+
+    argvs = [call.args[0] for call in run.call_args_list]
+    assert ["fastboot", "-s", "ABC", "reboot", "fastboot"] in argvs
+    assert ["fastboot", "-s", "ABC", "format:f2fs", "userdata"] not in argvs
+    assert [argv for argv in argvs if argv[3:4] == ["erase"]] == []
+    assert [argv for argv in argvs if argv[3:] == ["reboot"]] == []
 
 
 def test_device_action_rejects_device_not_attached_to_worker():

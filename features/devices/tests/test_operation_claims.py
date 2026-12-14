@@ -559,6 +559,86 @@ def _patch_bootloader_borrow(manager, repository):
     )
 
 
+def test_lease_token_selection_requires_the_exact_device(tmp_path):
+    """每台设备必须用自己那份占用凭证；不得回退到 tokens[0]。"""
+    from features.devices.operations.api import _lease_token_for_device
+    from foundation.error_model import ApiError
+
+    manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
+    request = authenticated_request("user-alice", "alice")
+    request.state.device_lease_tokens = [{
+        "lease_id": "lease-1",
+        "device_id": "ats-worker-controller:SERIAL-1",
+        "generation": 3,
+        "owner_id": "user-alice",
+    }]
+    request.state.device_claim_source_id = "operation:factory_reset:abc"
+    with patch("features.devices.operations.api.device_lock_manager", manager):
+        assert _lease_token_for_device(request, "SERIAL-1") == (
+            "lease-1", 3, "operation:factory_reset:abc",
+        )
+        with pytest.raises(ApiError) as missing:
+            _lease_token_for_device(request, "SERIAL-2")
+    assert missing.value.status_code == 409
+
+
+def test_factory_reset_borrow_shares_bootloader_target_and_alias_protection(tmp_path):
+    """直连 factory_reset 借用预约：与 bootloader 共用目标/物理别名保护。
+
+    借用时必须把被请求设备及其 USB 端口别名一起提升为到期隔离，
+    否则预约 TTL 过期后正在擦除的设备会被当作空闲设备再次分配。
+    """
+    manager, repository, claim_source = _bootloader_borrow_env(tmp_path)
+    alice = authenticated_request("user-alice", "alice")
+    manager_patch, cluster_patch, worker_patch = _patch_bootloader_borrow(manager, repository)
+    with manager_patch, cluster_patch, worker_patch:
+        source_id, records, conflict = support.acquire_device_operation_claim(
+            alice, ["SERIAL-A"], "factory_reset",
+        )
+        assert conflict is None
+        assert source_id == ""
+        assert [row["source_id"] for row in records] == [claim_source]
+        assert manager.registry.active_claim(
+            "ats-worker-controller:SERIAL-A"
+        )["expiry_risk"] == "confirm_exit"
+        assert manager.registry.active_claim(
+            "ats-worker-controller:@usb:1-3"
+        )["expiry_risk"] == "confirm_exit"
+        assert manager.registry.active_claim(
+            "ats-worker-controller:SERIAL-B"
+        )["expiry_risk"] != "confirm_exit"
+
+    with sqlite3.connect(tmp_path / "claims.sqlite3") as conn:
+        conn.execute("UPDATE device_claims SET expires_at='2000-01-01T00:00:00Z'")
+    assert {
+        row["device_key"]: row["status"]
+        for row in manager.registry.list_active(include_isolated=True)
+    } == {
+        "ats-worker-controller:SERIAL-A": "review_required",
+        "ats-worker-controller:@usb:1-3": "review_required",
+    }
+
+
+def test_factory_reset_borrow_without_alias_lease_is_refused(tmp_path):
+    """别名租约已丢失时整笔拒绝：不授权任何擦除副作用。"""
+    manager, repository, _claim_source = _bootloader_borrow_env(tmp_path)
+    alias = manager.registry.active_claim("ats-worker-controller:@usb:1-3")
+    assert manager.registry.release_lease_if_current(
+        alias["device_key"], alias["id"], alias["generation"], alias["source_id"],
+    )
+    alice = authenticated_request("user-alice", "alice")
+    manager_patch, cluster_patch, worker_patch = _patch_bootloader_borrow(manager, repository)
+    with manager_patch, cluster_patch, worker_patch:
+        source_id, records, conflict = support.acquire_device_operation_claim(
+            alice, ["SERIAL-A"], "factory_reset",
+        )
+    assert source_id == ""
+    assert records == []
+    assert conflict.status_code == 409
+    assert getattr(alice.state, "device_lease_tokens", []) == []
+    assert not getattr(alice.state, "retain_device_lock", False)
+
+
 def test_bootloader_borrow_arms_exit_confirmation_before_expiry(tmp_path):
     """直连 Bootloader 借用预约：目标与物理别名先进入到期隔离。
 

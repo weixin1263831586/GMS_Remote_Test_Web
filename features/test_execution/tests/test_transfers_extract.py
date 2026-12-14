@@ -1244,3 +1244,199 @@ class SuiteTransferAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("execution_generation", body["task"])
             self.assertIn("status", body["task"])
             self.assertNotIn(reclaimed["fence_token"], response.body.decode())
+
+
+class StartExtractRouteContractTests(unittest.IsolatedAsyncioTestCase):
+    """HTTP contract of ``POST /api/test/suites/extract-start``.
+
+    The route keeps only the identity read and the response envelope; the
+    transfer service decides admission. These cases pin the status codes and
+    envelope the route returns so moving the decisions did not change what a
+    client sees, and that a refusal never opens a transfer row.
+    """
+
+    def setUp(self):
+        super().setUp()
+        _bind_suite_store(self)
+
+    def _local_runtime(self, suites_path):
+        class ConfigManager:
+            def load_config(self):
+                return {"suites_path": suites_path}
+
+            def get_ubuntu_user(self, _config):
+                return "tester"
+
+            def is_config_host_local(self, _config):
+                return True
+
+        runtime_instance = transfers_api.runtime.get_runtime()
+        old_config = runtime_instance.config_manager
+        runtime_instance.config_manager = ConfigManager()
+        self.addCleanup(
+            lambda: setattr(
+                transfers_api.runtime.get_runtime(), "config_manager", old_config
+            )
+        )
+
+    def _store(self):
+        return transfers_api.runtime.get_runtime().suite_task_store
+
+    async def _start(self, request_model):
+        from features.test_execution.transfers_api import start_test_suite_extract
+
+        return await start_test_suite_extract(_dev_request(), request_model)
+
+    async def test_escaping_archive_path_is_a_400_without_a_transfer_row(self):
+        from unittest.mock import patch
+
+        from features.test_execution import suite_transfers
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "suites"
+            root.mkdir()
+            self._local_runtime(str(root))
+            outside = Path(tmp) / "escape.zip"
+            outside.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+            with (
+                patch.object(suite_transfers, "is_config_host_local", return_value=True),
+                patch.object(suite_transfers.suite_tasks, "schedule_suite_task") as schedule,
+            ):
+                response = await self._start(SuiteExtractRequest(
+                    archive_path=str(outside),
+                    extract_dir=str(root),
+                    target_dir_name="suite",
+                ))
+
+            self.assertEqual(response.status_code, 400, response.body)
+            payload = json.loads(response.body)
+            self.assertEqual(payload.get("code"), "MALFORMED_REQUEST")
+            self.assertFalse(payload.get("success"))
+            self.assertIn("archive_path must stay inside suites_path", payload.get("error", ""))
+            schedule.assert_not_called()
+            self.assertEqual(self._store().list_active(), [])
+
+    async def test_extract_dir_escaping_the_root_is_a_400(self):
+        from unittest.mock import patch
+
+        from features.test_execution import suite_transfers
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "suites"
+            root.mkdir()
+            self._local_runtime(str(root))
+            archive = root / "suite.zip"
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("payload.txt", "content")
+
+            with patch.object(suite_transfers, "is_config_host_local", return_value=True):
+                response = await self._start(SuiteExtractRequest(
+                    archive_path=str(archive),
+                    extract_dir=str(Path(tmp) / "outside"),
+                    target_dir_name="suite",
+                ))
+
+            self.assertEqual(response.status_code, 400, response.body)
+            payload = json.loads(response.body)
+            self.assertEqual(payload.get("code"), "MALFORMED_REQUEST")
+            self.assertIn("extract_dir must stay inside suites_path", payload.get("error", ""))
+            self.assertEqual(self._store().list_active(), [])
+
+    async def test_missing_archive_is_a_404_and_starts_nothing(self):
+        from unittest.mock import patch
+
+        from features.test_execution import suite_transfers
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "suites"
+            root.mkdir()
+            self._local_runtime(str(root))
+
+            with (
+                patch.object(suite_transfers, "is_config_host_local", return_value=True),
+                patch.object(suite_transfers.suite_tasks, "schedule_suite_task") as schedule,
+            ):
+                response = await self._start(SuiteExtractRequest(
+                    archive_path=str(root / "absent.zip"),
+                    extract_dir=str(root),
+                    target_dir_name="suite",
+                ))
+
+            self.assertEqual(response.status_code, 404, response.body)
+            self.assertEqual(json.loads(response.body).get("code"), "NOT_FOUND")
+            schedule.assert_not_called()
+            self.assertEqual(self._store().list_active(), [])
+
+    async def test_registry_refusal_is_a_503_and_starts_nothing(self):
+        from unittest.mock import patch
+
+        from features.test_execution import suite_transfers
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "suites"
+            root.mkdir()
+            self._local_runtime(str(root))
+            archive = root / "suite.zip"
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("payload.txt", "content")
+
+            with (
+                patch.object(suite_transfers, "is_config_host_local", return_value=True),
+                patch.object(suite_transfers, "bound_task_registry", return_value=None),
+                patch.object(suite_transfers.suite_tasks, "schedule_suite_task") as schedule,
+            ):
+                response = await self._start(SuiteExtractRequest(
+                    archive_path=str(archive),
+                    extract_dir=str(root),
+                    target_dir_name="suite",
+                ))
+
+            self.assertEqual(response.status_code, 503, response.body)
+            self.assertEqual(json.loads(response.body).get("code"), "DEPENDENCY_UNAVAILABLE")
+            schedule.assert_not_called()
+            self.assertEqual(self._store().list_active(), [])
+
+    async def test_accepted_request_keeps_the_response_shape(self):
+        from unittest.mock import patch
+
+        from features.test_execution import suite_transfers
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "suites"
+            root.mkdir()
+            self._local_runtime(str(root))
+            archive = root / "suite.zip"
+            with zipfile.ZipFile(archive, "w") as handle:
+                handle.writestr("payload.txt", "content")
+
+            def close_task(coroutine):
+                coroutine.close()
+
+            with (
+                patch.object(suite_transfers, "is_config_host_local", return_value=True),
+                patch.object(
+                    suite_transfers.suite_tasks,
+                    "schedule_suite_task",
+                    side_effect=close_task,
+                ),
+            ):
+                response = await self._start(SuiteExtractRequest(
+                    archive_path=str(archive),
+                    extract_dir=str(root),
+                    target_dir_name="suite",
+                ))
+
+            self.assertEqual(response.status_code, 200, response.body)
+            payload = json.loads(response.body)
+            self.assertEqual(
+                set(payload),
+                {"success", "task_id", "message", "archive_path", "target_dir_name"},
+            )
+            self.assertTrue(payload["success"])
+            self.assertEqual(payload["message"], "Extraction started")
+            self.assertEqual(payload["archive_path"], str(archive))
+            self.assertEqual(payload["target_dir_name"], "suite")
+            task = self._store().get(payload["task_id"], "owner-1")
+            self.assertEqual(task["kind"], "extract")
+            self.assertEqual(task["status"], "queued")

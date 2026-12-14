@@ -10,17 +10,122 @@ one place means an interruption is reconciled identically for every caller.
 from __future__ import annotations
 
 import logging
+import os
 import time
 import uuid
 from typing import Any
 
+from foundation.archives import (
+    derive_suite_dir_name_from_archive,
+    is_complete_archive_file,
+    sanitize_suite_dir_name,
+)
 from foundation.error_model import ApiError
 from foundation.task_mirror import bound_task_registry
 
-from . import runtime, suite_remote_publish
+from . import runtime, suite_remote_publish, suite_tasks
+from .suites import get_default_suites_path, is_config_host_local
 
 
 logger = logging.getLogger(__name__)
+
+
+def path_within_suite_root(path: str, suite_root: str, label: str) -> str:
+    """Resolve one path and require it to stay inside the configured root.
+
+    Every suite path that the Controller later reads, writes or deletes goes
+    through this one rule: both sides are realpaths, so a symlink cannot move
+    the target out of the root, and an escaping path is rejected instead of
+    being clamped. Callers turn the rejection into a 400.
+    """
+    root = os.path.realpath(os.path.expanduser(str(suite_root or '')))
+    target = os.path.realpath(os.path.expanduser(str(path or '')))
+    if not root or not target or os.path.commonpath([root, target]) != root:
+        raise ValueError(f'{label} must stay inside suites_path')
+    return target
+
+
+# `_path_within_suite_root` stays the name the transfer routes and their tests
+# import; the rule itself lives in exactly one place.
+_path_within_suite_root = path_within_suite_root
+
+
+def start_local_extract(
+    identity,
+    *,
+    config: dict,
+    archive_path: str,
+    extract_dir: str = "",
+    target_dir_name: str = "",
+) -> dict[str, Any]:
+    """Validate a requested local archive and start its extraction.
+
+    Everything that decides whether the work may run happens before the
+    transfer row exists: the archive and destination must resolve inside the
+    suites root, the archive must exist and look like a complete supported
+    archive, and only local-host deployments may extract in the background.
+    The row is then opened with the caller's owner/actor identity and its exact
+    execution generation, so the scheduled task is the only holder allowed to
+    publish or settle the directory. A caller whose row the shared registry
+    cannot address gets no task at all (``open_transfer`` raises).
+
+    Returns the fields the route reports; the route owns the HTTP envelope.
+    """
+    if not archive_path:
+        raise ApiError.malformed_request("Archive path cannot be empty")
+
+    requested_archive = archive_path
+    destination = extract_dir or get_default_suites_path(config)
+    target_name = sanitize_suite_dir_name(
+        target_dir_name, derive_suite_dir_name_from_archive(requested_archive)
+    )
+
+    if not is_config_host_local(config):
+        raise ApiError.malformed_request(
+            "Background extraction only supports local host mode"
+        )
+
+    suites_root = get_default_suites_path(config)
+    try:
+        resolved_archive = path_within_suite_root(
+            requested_archive, suites_root, 'archive_path'
+        )
+        resolved_dir = path_within_suite_root(destination, suites_root, 'extract_dir')
+    except ValueError as exc:
+        raise ApiError.malformed_request(str(exc)) from None
+
+    if not os.path.exists(resolved_archive):
+        raise ApiError.not_found(f"Archive not found: {requested_archive}")
+    if not is_complete_archive_file(resolved_archive):
+        raise ApiError.malformed_request(
+            f"Incomplete or unsupported archive: {requested_archive}"
+        )
+
+    task_id, generation = open_transfer(
+        identity,
+        kind="extract",
+        archive_path=resolved_archive,
+        extract_dir=resolved_dir,
+        target_dir_name=target_name,
+        extracted_count=0,
+        total_count=0,
+        message=f"Preparing extraction: {os.path.basename(requested_archive)}",
+    )
+
+    suite_tasks.schedule_suite_task(
+        suite_tasks.run_suite_extract_task(
+            task_id,
+            resolved_archive,
+            resolved_dir,
+            target_name,
+            generation=generation,
+        )
+    )
+    return {
+        "task_id": task_id,
+        "archive_path": requested_archive,
+        "target_dir_name": target_name,
+    }
 
 
 def open_transfer(identity, **fields: Any) -> tuple[str, int]:

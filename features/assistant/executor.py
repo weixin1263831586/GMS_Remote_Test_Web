@@ -89,6 +89,7 @@ class ActionExecutor:
             "devices_info": self._query_device_info,
             "test_suites": self._query_suites,
             "suite_modules": self._query_suite_modules,
+            "test_parse_args": self._parse_test_args,
             "test_status": self._query_test_status,
             "reports_list": self._query_reports,
             "reports_diagnose": self._diagnose_report,
@@ -571,6 +572,42 @@ class ActionExecutor:
             page="test-suites",
             entities={"suites": [item.get("suite_path", "") for item in searched[:8]]},
             quick_actions=[{"label": "打开测试套件页", "page": "test-suites"}],
+        )
+
+    async def _parse_test_args(self, session, request, params) -> ToolResult:
+        """Parse launch arguments through the same service as the HTTP route."""
+        from features.test_execution import ParseArgsError, parse_test_args
+
+        raw = params.get("params")
+        if isinstance(raw, str):
+            parser_params = [raw]
+        elif isinstance(raw, (list, tuple)):
+            parser_params = [str(item) for item in raw]
+        else:
+            parser_params = []
+
+        try:
+            parsed = await asyncio.to_thread(parse_test_args, parser_params)
+        except ParseArgsError as exc:
+            message = str(exc)
+            return ToolResult(
+                success=False, tool_name="test_parse_args",
+                error=message, formatted_text=message, page="test",
+            )
+
+        fields = {
+            key: value
+            for key, value in vars(parsed).items()
+            if key != "warnings" and value
+        }
+        lines = [f"{key}: {value}" for key, value in fields.items()]
+        if parsed.warnings:
+            lines.append("警告：" + "；".join(parsed.warnings))
+        return ToolResult(
+            success=True, tool_name="test_parse_args",
+            data={"success": True, **vars(parsed)},
+            formatted_text="\n".join(lines) or "未识别到任何参数",
+            page="test",
         )
 
     async def _query_test_status(self, session, request, params) -> ToolResult:

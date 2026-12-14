@@ -32,6 +32,7 @@ from foundation.remote_execution import (
 from foundation.responses import ApiResponse, error_response
 from foundation.security import quote_device_shell_arg, sanitize_device_ids
 from foundation.security_audit import security_audit_logger
+from foundation.tasks import run_owned_task
 
 from .. import reconnect, runtime
 from ..locks import device_lock_manager
@@ -62,14 +63,11 @@ router.include_router(management_router)
 def _lease_token_for_device(request: Request, device_id: str) -> tuple[str, int | None, str]:
     tokens = getattr(request.state, "device_lease_tokens", None) or []
     source_id = str(getattr(request.state, "device_claim_source_id", "") or "")
+    device_key = f"{device_lock_manager.local_worker_id}:{device_id}"
     for token in tokens:
-        token_dev = str(token.get("device_id") or "")
-        if token_dev == device_id or token_dev.endswith(f":{device_id}"):
+        if token.get("device_id") == device_key and token.get("lease_id") and token.get("generation") is not None:
             return str(token.get("lease_id") or ""), token.get("generation"), source_id
-    if tokens:
-        first = tokens[0]
-        return str(first.get("lease_id") or ""), first.get("generation"), source_id
-    return "", None, source_id
+    raise ApiError.conflict(f"设备 {device_id} 缺少当前操作的占用凭证")
 
 
 def _claim_for_device(request: Request, device_id: str) -> dict:
@@ -397,13 +395,28 @@ async def factory_reset_devices(
     )
     if conflict:
         return conflict
-    results = await asyncio.gather(*[
-        asyncio.to_thread(
-            device_manager.factory_reset_device, d, None,
-            _claim_for_device(request, d),
-        )
-        for d in devices
-    ])
+    targets = [(device_id, _claim_for_device(request, device_id)) for device_id in devices]
+    outcomes = await run_owned_task(asyncio.gather(*(
+        asyncio.to_thread(device_manager.factory_reset_device, device_id, None, claim)
+        for device_id, claim in targets
+    ), return_exceptions=True))
+    if all(isinstance(outcome, ApiError) for outcome in outcomes):
+        raise outcomes[0]
+    results = []
+    for (device_id, _), outcome in zip(targets, outcomes, strict=True):
+        if isinstance(outcome, ApiError):
+            results.append({
+                "device": device_id, "success": False, "code": outcome.code, "error": outcome.message,
+            })
+        elif isinstance(outcome, BaseException):
+            request.state.retain_device_lock = True
+            logger.error(
+                "Factory reset execution did not settle",
+                exc_info=(type(outcome), outcome, outcome.__traceback__),
+            )
+            results.append({"device": device_id, "success": False, "error": "恢复出厂执行状态未知"})
+        else:
+            results.append({**outcome, "device": device_id})
     if any(
         item.get("retain_lock") or item.get("remote_confirmation") == "unconfirmed"
         for item in results

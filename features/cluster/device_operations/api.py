@@ -148,7 +148,7 @@ async def _wait_for_command(
                     for key in ("calibration_app_missing", "reconcile_required")
                     if (current.get("result") or {}).get(key)
                 }
-                if action in {"bootloader_lock", "bootloader_unlock"}:
+                if action in {"bootloader_lock", "bootloader_unlock", "factory_reset"}:
                     results = (current.get("result") or {}).get("results")
                     if isinstance(results, list):
                         details["results"] = results
