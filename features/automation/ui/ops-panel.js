@@ -64,14 +64,20 @@ async function readOpsDisk(signal) {
         const data = await api('/api/ops/disk', {signal});
         if (signal.aborted) return;
         const disk = data || {};
-        const candidates = (disk.candidates || []);
+        const candidates = disk.candidates || [];
+        const largest = (disk.largest_dirs || []).slice(0, 3)
+            .map(item => `<span class="muted" title="${esc(item.path)}">data/${esc(item.path)}: ${esc(item.size_gb)} GB</span>`).join('');
         wrap.innerHTML = `
-            <strong>磁盘</strong><span class="muted">剩余 ${disk.disk_free_gb ?? '-'} GB</span>
-            <span class="muted">可清理暂存固件 ${disk.candidate_size_gb ?? 0} GB（${disk.candidate_count ?? 0} 个）</span>
-            <button type="button" data-click="runDiskCleanup" data-a0="false" data-busy-size="long">清理临时文件</button>
-            <button type="button" data-click="runDiskCleanup" data-a0="true" data-busy-size="long">清理含暂存固件（管理员）</button>
-            ${(disk.largest_dirs || []).slice(0, 3).map(item => `<span class="muted">data/${esc(item.path)}: ${item.size_gb} GB</span>`).join('')}
-            ${candidates.length ? `<div class="history-help">最旧候选：${esc(candidates.slice(0, 3).map(item => item.path).join('，'))}</div>` : ''}`;
+            <div class="ats-ops-disk-summary">
+                <span>磁盘剩余 <strong>${esc(disk.disk_free_gb ?? '-')} GB</strong></span>
+                <span class="muted">可清理暂存固件 ${esc(disk.candidate_size_gb ?? 0)} GB（${esc(disk.candidate_count ?? 0)} 个）</span>
+                <div class="ui-toolbar-actions">
+                    <button type="button" data-click="runDiskCleanup" data-a0="false" data-busy-size="long">清理临时文件</button>
+                    <button type="button" data-click="runDiskCleanup" data-a0="true" data-busy-size="long">清理含暂存固件（管理员）</button>
+                </div>
+            </div>
+            ${largest ? `<div class="ats-ops-disk-directories">${largest}</div>` : ''}
+            ${candidates.length ? `<p class="ats-help">最旧候选：${esc(candidates.slice(0, 3).map(item => item.path).join('，'))}</p>` : ''}`;
     } catch { /* disk preview is informational */ }
 }
 
@@ -96,36 +102,40 @@ async function runDiskCleanup(includeStage) {
 }
 
 function renderOpsStatus(data) {
-    const dot = qs('ops-indicator');
-    if (dot) {
-        const paused = Boolean(data.advancement_paused);
-        const alerts = Number(data.open_alerts || 0);
-        dot.className = `worker-dot ${paused || alerts > 0 ? 'down' : 'up'}`;
-        dot.textContent = paused ? '运行暂停' : `运行告警${alerts > 0 ? `(${alerts})` : ''}`;
-        dot.title = paused
-            ? `自动化推进已暂停（${data.flag?.updated_by || '-'}，${compactTime(data.flag?.updated_at)}）`
-            : `运维正常：Worker ${data.worker?.running ? '运行中' : '未运行'}，磁盘剩余 ${data.disk?.available_gb ?? '-'} GB，未确认告警 ${alerts} 条`;
+    const paused = Boolean(data.advancement_paused);
+    const alerts = Math.max(0, Number(data.open_alerts) || 0);
+    const worker = data.worker || {};
+    const age = worker.last_tick_seconds_ago;
+    const alive = Boolean(worker.running && (age == null || age < (worker.interval_seconds || 15) * 4));
+    const tab = qs('ops-indicator');
+    if (tab) {
+        // Navigation identity stays stable; status belongs in the pane.
+        tab.textContent = alerts ? `运行告警（${alerts}）` : '运行告警';
+        tab.title = paused ? `推进已暂停；未确认告警 ${alerts} 条` : `未确认告警 ${alerts} 条`;
     }
     const pane = qs('ops-status-strip');
     if (pane) {
-        const paused = Boolean(data.advancement_paused);
-        const worker = data.worker || {};
-        const alive = worker.running
-            && (worker.last_tick_seconds_ago === null
-                || worker.last_tick_seconds_ago < (worker.interval_seconds || 15) * 4);
+        const status = paused ? '推进已暂停' : alive ? '推进正常' : 'Worker 未运行/停滞';
+        const state = paused ? 'cancelled is-warning' : alive ? 'completed is-success' : 'failed is-danger';
         pane.innerHTML = `
-            <span class="badge ui-status ${paused ? 'failed is-danger' : 'completed is-success'}">${paused ? '推进已暂停' : '推进正常'}</span>
-            <span class="muted">Worker：${alive ? '运行中' : '未运行/停滞'}</span>
-            <span class="muted">磁盘剩余：${data.disk?.available_gb ?? '-'} GB</span>
-            <span class="muted">未确认告警：${Number(data.open_alerts || 0)} 条</span>
-            ${paused && data.flag?.updated_at ? `<span class="muted">暂停于 ${esc(compactTime(data.flag.updated_at))}（${esc(data.flag.updated_by || '-')}）</span>` : ''}`;
+            <span class="badge ui-status ${state}" title="${paused ? esc(data.flag?.updated_by || '人工暂停') : ''}">${status}</span>
+            <span>Worker：<strong>${alive ? '运行中' : '未运行/停滞'}</strong></span>
+            <span>磁盘剩余：<strong>${esc(data.disk?.available_gb ?? '-')} GB</strong></span>
+            <span>未确认告警：<strong>${alerts} 条</strong></span>
+            ${paused && data.flag?.updated_at ? `<span class="muted">暂停于 ${esc(compactTime(data.flag.updated_at))}</span>` : ''}`;
     }
     const button = qs('ops-kill-switch');
     if (button) {
-        const paused = Boolean(data.advancement_paused);
         button.textContent = paused ? '恢复推进' : '暂停推进';
         button.classList.toggle('primary', !paused);
     }
+}
+
+async function refreshOpsPanel() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => refreshOpsPanel());
+    }
+    await Promise.all([loadOpsStatus(), loadOpsEvents(), loadOpsDisk()]);
 }
 
 async function toggleKillSwitch() {
@@ -161,16 +171,35 @@ async function readOpsEvents(signal) {
 }
 
 function renderOpsEvents() {
-    const list = qs('ops-events');
-    if (!list) return;
-    list.innerHTML = opsEventsCache.length ? opsEventsCache.map(event => `
-        <article class="run-card"><div class="run-main">
-        <div class="run-title"><span class="badge ui-status ${event.severity === 'critical' ? 'failed is-danger' : (event.severity === 'warning' ? 'cancelled is-warning' : 'completed is-success')}">${esc(event.severity)}</span><strong>${esc(event.kind)}</strong>${event.subject ? `<span class="test-outcome unknown">${esc(event.subject)}</span>` : ''}</div>
-        <div class="run-value">${esc(event.message)}</div>
-        <div class="muted">${esc(compactTime(event.created_at))} · ${event.status === 'open' ? '未确认' : `已确认 ${esc(event.acknowledged_by || '')}`}</div>
-        </div>
-        <div class="run-actions">${event.status === 'open' ? `<button type="button" data-click="ackOpsEvent" data-a0="${esc(event.id)}" data-busy-size="short">确认</button>` : ''}</div>
-        </article>`).join('') : '<div class="empty-state">暂无运维事件</div>';
+    const host = qs('ops-events');
+    if (!host) return;
+    if (!opsEventsCache.length) {
+        host.innerHTML = '<div class="ui-empty-state">暂无运维事件</div>';
+        return;
+    }
+    const rows = opsEventsCache.map(event => {
+        const severity = event.severity === 'critical' ? 'failed is-danger'
+            : event.severity === 'warning' ? 'cancelled is-warning' : 'completed is-success';
+        const subject = String(event.subject || '-');
+        const message = String(event.message || '-');
+        const kind = String(event.kind || '-');
+        const time = String(compactTime(event.created_at));
+        const status = event.status === 'open' ? '未确认' : '已确认';
+        const ack = event.status === 'open'
+            ? `<button type="button" data-click="ackOpsEvent" data-a0="${esc(event.id)}" data-busy-size="short">确认</button>` : '';
+        return `<tr>
+            <td><span class="badge ui-status ${severity}">${esc(event.severity)}</span></td>
+            <td title="${esc(kind)}">${esc(kind)}</td>
+            <td title="${esc(subject)}">${esc(subject)}</td>
+            <td title="${esc(message)}">${esc(message)}</td>
+            <td title="${esc(time)}">${esc(time)}</td>
+            <td title="${event.status === 'open' ? '未确认' : esc('由 ' + (event.acknowledged_by || '-') + ' 确认')}">${status}</td>
+            <td class="ui-table-cell--compact"><div class="ui-table-actions ui-table-actions--end">${ack}</div></td>
+        </tr>`;
+    }).join('');
+    host.innerHTML = `<table class="ui-table ats-ops-table">
+        <thead><tr><th>级别</th><th>事件类型</th><th>对象</th><th>告警内容</th><th>发生时间</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${rows}</tbody></table>`;
 }
 
 async function ackOpsEvent(eventId) {
