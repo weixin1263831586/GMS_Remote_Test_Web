@@ -162,9 +162,13 @@ class AutomationPlanner:
             return 'missing_retry_context', None
         policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
         # A reused serial does not prove the original firmware is installed.
-        if (plan.get('flash') or {}).get('mode') != 'skip':
-            observed = json_object(run.get('result_json') or '{}').get('post_flash') or {}
+        evidence = json_object(run.get('result_json') or '{}')
+        observed = evidence.get('post_flash') or {}
+        expected = str(plan.get('retry_fingerprint') or '')
+        if (plan.get('flash') or {}).get('mode') != 'skip' or expected:
             if observed.get('verified') is not True or not observed.get('fingerprint'):
+                return 'missing_retry_firmware_identity', None
+            if expected and observed['fingerprint'] != expected:
                 return 'missing_retry_firmware_identity', None
             plan['retry_fingerprint'] = observed['fingerprint']
         plan.update(flash={'mode': 'skip'}, retry_dir=folder, worker_id=run['worker_id'])
@@ -184,7 +188,22 @@ class AutomationPlanner:
                      retry_limit=str(limit), source_type='auto_retry', source_key=f'retry:{root}:{index + 1}',
                      plan_id=run.get('plan_id', ''), plan_batch_id=run.get('plan_batch_id', ''),
                      not_before=utc_text(self.clock() + timedelta(seconds=policy.delay_seconds)),
-                     build_artifact_id=run.get('build_artifact_id', ''))
+                     jenkins_build_number=run.get('jenkins_build_number', ''),
+                     build_artifact_id=run.get('build_artifact_id', ''),
+                     gerrit_change_id=run.get('gerrit_change_id', ''),
+                     gerrit_patchset=run.get('gerrit_patchset', ''),
+                     result_json=json.dumps({'retry_origin': {
+                         'run_id': run['id'],
+                         'cluster_job_id': run.get('cluster_job_id', ''),
+                         'attempt_id': run.get('attempt_id', ''),
+                         'report_id': run['report_id'],
+                         'report_timestamp': run.get('report_timestamp', ''),
+                         'worker_id': run['worker_id'],
+                         'retry_dir': folder,
+                         'build_id': run.get('jenkins_build_number', ''),
+                         'build_artifact_id': run.get('build_artifact_id', ''),
+                         'fingerprint': plan.get('retry_fingerprint', ''),
+                     }}, ensure_ascii=False))
         return 'retried', {'run': child, 'secrets': {}}
 
     def tick(self) -> dict[str, int]:
