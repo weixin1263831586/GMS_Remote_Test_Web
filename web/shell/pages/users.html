@@ -88,8 +88,8 @@
                     </span></div>
                 </div>
 
-                <section class="agent-access-list-section ui-workspace-stack" aria-label="已接入的 Agent">
-                    <div class="agent-access-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter">
+                <section class="agent-access-list-section ui-workspace-panel ui-workspace-toolbar-panel ui-panel-frame ui-workspace-content" aria-label="已接入的 Agent">
+                    <div class="agent-access-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
                         <div class="users-list-filters ui-toolbar-fields ui-toolbar-fields--search">
                             <input id="agent-access-search" class="combo-box ui-toolbar-search--bounded" type="search" placeholder="搜索 Agent、Token ID 或设备" aria-label="搜索 Agent Token" data-input="agentAccessFilterTokens">
                             <select id="agent-access-status-filter" class="combo-box ui-toolbar-select--compact" aria-label="按状态筛选 Agent Token" data-change="agentAccessFilterTokens">
@@ -107,7 +107,7 @@
                             <button id="agent-access-refresh" data-busy-size="short" class="btn-xs" type="button" data-click="agentAccessReload" data-r0="el">刷新</button>
                         </div>
                     </div>
-                    <div class="agent-access-table-wrap ui-workspace-content--intrinsic ui-workspace-panel--scroll">
+                    <div class="agent-access-table-wrap ui-workspace-content--intrinsic ui-workspace-panel--scroll ui-panel-unframed">
                     <table class="agent-access-table agent-token-table">
                         <thead>
                             <tr>
@@ -134,8 +134,8 @@
                         <span class="page-stat-label">全部 SDK 源</span>
                     </span></div>
                 </div>
-                <section class="agent-access-list-section ui-workspace-stack" aria-label="已配置的 SDK 源码源">
-                    <div class="agent-access-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter">
+                <section class="agent-access-list-section ui-workspace-panel ui-workspace-toolbar-panel ui-panel-frame ui-workspace-content" aria-label="已配置的 SDK 源码源">
+                    <div class="agent-access-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
                         <div class="agent-access-list-label ui-toolbar-grow">
                             <h3>已配置的 SDK 源码源</h3>
                             <span id="agent-sdk-sources-count">分析 Redmine 问题时的只读源码取证来源（本机 / 编译服务器 / OpenGrok）。</span>
@@ -145,7 +145,7 @@
                             <button id="agent-sdk-sources-refresh" data-busy-size="short" class="btn-xs" type="button" data-click="sdkConfigLoadSources" data-r0="el">刷新</button>
                         </div>
                     </div>
-                    <div class="agent-access-table-wrap ui-workspace-content--intrinsic ui-workspace-panel--scroll">
+                    <div class="agent-access-table-wrap ui-workspace-content--intrinsic ui-workspace-panel--scroll ui-panel-unframed">
                     <table class="agent-access-table sdk-source-table">
                         <colgroup><col><col><col><col><col><col><col><col></colgroup>
                         <thead>
