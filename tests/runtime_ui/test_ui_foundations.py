@@ -52,6 +52,43 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_data_table_headers_fill_right_edge_without_unused_scrollbar_gutter(self):
+        """A table may scroll when needed but must not reserve an empty gutter."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width in (1912, 1792, 1440):
+                page.set_viewport_size({"width": width, "height": 856})
+                for name, selector in (
+                    ("devices", "#devices-main-view .devices-table-wrap"),
+                    ("users", "#users-main-view .users-table-wrap"),
+                ):
+                    page.evaluate("(pageName) => switchPage(pageName, null)", name)
+                    host = page.locator(selector)
+                    expect(host).to_be_visible()
+                    layout = host.evaluate("""host => {
+                        const table = host.querySelector('table');
+                        const last = table.tHead.rows[0].lastElementChild;
+                        const box = host.getBoundingClientRect();
+                        const style = getComputedStyle(host);
+                        const borderRight = parseFloat(style.borderRightWidth) || 0;
+                        return {
+                            gutter: style.scrollbarGutter,
+                            overflowY: host.scrollHeight > host.clientHeight + 1,
+                            overflowX: host.scrollWidth > host.clientWidth + 1,
+                            headerGap: box.right - borderRight - last.getBoundingClientRect().right,
+                            reserved: host.offsetWidth - host.clientWidth
+                                - (parseFloat(style.borderLeftWidth) || 0) - borderRight,
+                        };
+                    }""")
+                    with self.subTest(page=name, width=width):
+                        self.assertEqual(layout["gutter"], "auto", layout)
+                        if not layout["overflowY"] and not layout["overflowX"]:
+                            self.assertAlmostEqual(layout["reserved"], 0, delta=1, msg=layout)
+                            self.assertAlmostEqual(layout["headerGap"], 0, delta=1.5, msg=layout)
+        finally:
+            page.close()
+
     def test_shell_data_tables_share_header_and_row_geometry(self):
         page = self.new_page()
         try:
