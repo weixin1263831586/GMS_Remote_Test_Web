@@ -459,7 +459,8 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 .settings-field-row > * { min-width: 0; }
 .settings-field-row > label { display: flex; align-items: center; gap: var(--ui-spacing-xs); }
 .settings-field-row > .settings-field-help { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
-.settings-field-row > .settings-action-row { margin: 0; }
+/* Inline field input and action share one non-wrapping row; the input can shrink. */
+.settings-field-row > .settings-action-row { margin: 0; flex-wrap: nowrap; }
 /* Inline field actions share the available field column, not a full toolbar's
    preferred input basis. On narrow layouts the row can still wrap. */
 .settings-field-row > .settings-action-row > :is(input, select, .select-with-add) {

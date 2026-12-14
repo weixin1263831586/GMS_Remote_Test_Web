@@ -20,6 +20,10 @@
 /* Firmware: source and targets across the top; AOA configuration spans the width. */
 .tech-dialog .firmware-preflight-grid { grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); }
 .firmware-preflight-grid .modal-fieldset { margin: 0; }
+/* The target header reserves the same 24px control row as the erase-checkbox header. */
+.tech-dialog--firmware .firmware-preflight-grid > .tech-section > .tech-section-title {
+  min-height: calc(var(--ui-control-height-dense) + var(--ui-spacing-xs) + 1px);
+}
 .firmware-preflight-grid .firmware-recovery-card { grid-column: 1 / -1; }
 .tech-dialog--firmware .firmware-target-card .modal-form-row { display: block; }
 .tech-dialog--firmware .firmware-target-card .modal-form-row > label,
