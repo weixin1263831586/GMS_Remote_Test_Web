@@ -4,6 +4,11 @@ function syncTestPlanSchedule() {
     qs('test-plan-interval-field').hidden = kind !== 'interval';
     qs('test-plan-time-field').hidden = !['daily', 'weekly'].includes(kind);
     qs('test-plan-weekdays').hidden = kind !== 'weekly';
+    qs('test-plan-timezone-field').hidden = kind === 'manual';
+    const batch = !qs('plan-apply-bulk').hidden;
+    const enabled = qs('test-plan-enabled');
+    qs('test-plan-enabled-field').hidden = batch || kind === 'manual';
+    enabled.disabled = batch || kind === 'manual';
 }
 
 function renderTestPlanDraft() {
@@ -165,11 +170,11 @@ async function saveTestPlan() {
     try {
         if (!atsPlanDraft.length && !atsEditingPlan) throw new Error('请先添加测试步骤');
         const body = {
-            name: qs('test-plan-name').value.trim(), enabled: qs('test-plan-enabled').checked,
+            name: qs('test-plan-name').value.trim(), enabled: qs('test-plan-kind').value !== 'manual' && qs('test-plan-enabled').checked,
             labels: qs('test-plan-labels').value.split(',').map(value => value.trim()).filter(Boolean),
             stop_on_failure: qs('test-plan-stop-on-failure').checked,
             schedule: {
-                kind: qs('test-plan-kind').value, timezone: qs('test-plan-timezone').value.trim(),
+                kind: qs('test-plan-kind').value, timezone: qs('test-plan-timezone').value.trim() || 'Asia/Shanghai',
                 time: qs('test-plan-time').value, interval_minutes: Number(qs('test-plan-interval').value),
                 weekdays: Array.from(qs('test-plan-weekdays').querySelectorAll('input:checked')).map(input => Number(input.value)),
             }, version: atsEditingPlan?.version || 0,
@@ -264,5 +269,5 @@ async function bulkTestPlanChanges(changes) {
 
 function bulkPauseTestPlans() { return bulkTestPlanChanges({enabled: false}); }
 function bulkScheduleTestPlans() {
-    return bulkTestPlanChanges({schedule: {kind: qs('test-plan-kind').value, timezone: qs('test-plan-timezone').value.trim(), time: qs('test-plan-time').value, interval_minutes: Number(qs('test-plan-interval').value), weekdays: Array.from(qs('test-plan-weekdays').querySelectorAll('input:checked')).map(input => Number(input.value))}, labels: qs('test-plan-labels').value.split(',').map(value => value.trim()).filter(Boolean)});
+    return bulkTestPlanChanges({schedule: {kind: qs('test-plan-kind').value, timezone: qs('test-plan-timezone').value.trim() || 'Asia/Shanghai', time: qs('test-plan-time').value, interval_minutes: Number(qs('test-plan-interval').value), weekdays: Array.from(qs('test-plan-weekdays').querySelectorAll('input:checked')).map(input => Number(input.value))}, labels: qs('test-plan-labels').value.split(',').map(value => value.trim()).filter(Boolean)});
 }
