@@ -120,7 +120,9 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                         if name in ("users", "security-audit", "notes", "devices"):
                             self.assertTrue(item["segmented"], item)
                             self.assertEqual(item["display"], "flex", item)
-                        if name in ("notes", "devices"):
+                        if name == "notes":
+                            self.assertEqual(item["count"], 3, item)
+                        if name == "devices":
                             self.assertEqual(item["count"], 2, item)
                         if name == "agent":
                             self.assertEqual(item["count"], 3, item)
