@@ -49,11 +49,12 @@ from features.automation.models import (
 )
 from features.automation.repository import AutomationStore
 from features.automation.run_history import report_snapshot
+from features.automation.stage_retry import retry_policy_for
 from foundation.error_model import ApiError
 from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskRegistryError
-from foundation.tasks import next_retry_at
+from foundation.task_retry import BoundedStageRetryPolicy
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -274,7 +275,7 @@ class AutomationOrchestrator:
             if not result.get("success"):
                 if result.get("retry") is True:
                     return self._retry_stage(
-                        run, result, RUN_STATUS_ARTIFACT_MISSING, max_attempts=3, delay=30,
+                        run, result, RUN_STATUS_ARTIFACT_MISSING,
                     )
                 return self._fail(
                     run, RUN_STATUS_ARTIFACT_MISSING,
@@ -345,8 +346,7 @@ class AutomationOrchestrator:
             if not result.get("success"):
                 if result.get("retry") is True:
                     return self._retry_stage(
-                        run, result, RUN_STATUS_JENKINS_FAILED, max_attempts=6, delay=30,
-                        reconcile_on_exhaustion=True,
+                        run, result, RUN_STATUS_JENKINS_FAILED,
                     )
                 return self._fail(run, RUN_STATUS_JENKINS_FAILED, result.get("error", "Firmware build failed"), result)
             if result.get("building"):
@@ -514,8 +514,7 @@ class AutomationOrchestrator:
             result = self.executor.connect_wifi(run)
             if result.get("retry") is True:
                 return self._retry_stage(
-                    run, result, RUN_STATUS_WIFI_FAILED, max_attempts=3, delay=10,
-                    reconcile_on_exhaustion=True,
+                    run, result, RUN_STATUS_WIFI_FAILED,
                 )
             if result.get("running") and result.get("success") is True:
                 return self._stay(run, "Waiting for verified Wi-Fi connection", result,
@@ -566,7 +565,7 @@ class AutomationOrchestrator:
             if not result.get("success"):
                 if result.get("retry") is True:
                     return self._retry_stage(
-                        run, result, RUN_STATUS_TEST_FAILED, max_attempts=60, delay=10,
+                        run, result, RUN_STATUS_TEST_FAILED,
                     )
                 return self._fail(run, RUN_STATUS_TEST_FAILED, result.get("error", "report collection failed"), result)
             return self._transition(
@@ -801,7 +800,8 @@ class AutomationOrchestrator:
 
     def _retry_stage(
         self, run: dict[str, Any], result: dict[str, Any], failure_status: str,
-        *, max_attempts: int, delay: int, reconcile_on_exhaustion: bool = False,
+        *, max_attempts: int | None = None, delay: int | None = None,
+        reconcile_on_exhaustion: bool = False,
     ) -> dict[str, Any]:
         """Pace known-safe retries using a checkpoint under the current fence."""
         previous = self._result_object(run).get("stage_retry") or {}
@@ -810,13 +810,19 @@ class AutomationOrchestrator:
         error = str(result.get("error") or "Stage retry required")
         if device_result_unconfirmed(result):
             return self._fail(run, failure_status, error, {**result, "reconcile_required": True})
-        eligible = next_retry_at(
-            utc_now(), attempts=attempts, max_attempts=max_attempts, delay=delay,
-        )
+        # All safe polling/download/Wi-Fi stages use one shared policy;
+        # post-flash verification preserves its existing device-specific budget.
+        if max_attempts is not None or delay is not None:
+            if max_attempts is None or delay is None:
+                raise ValueError('Stage retry override requires both budget and delay')
+            policy = BoundedStageRetryPolicy(max_attempts, delay, reconcile_on_exhaustion)
+        else:
+            policy = retry_policy_for(run)
+        eligible = policy.next_at(utc_now(), attempts=attempts)
         if eligible is None:
             return self._fail(run, failure_status, error, {
                 **result, "retry_exhausted": True, "attempts": attempts,
-                **({"reconcile_required": True} if reconcile_on_exhaustion else {}),
+                **({"reconcile_required": True} if policy.reconcile_on_exhaustion else {}),
             })
         deadline = utc_iso(eligible, timespec="microseconds")
         checkpoint = {"stage": run["status"], "attempts": attempts, "next_at": deadline}

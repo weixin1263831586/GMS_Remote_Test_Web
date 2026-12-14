@@ -31,6 +31,7 @@ from features.automation.profiles import (
     upsert_profile,
 )
 from features.automation.repository import AutomationStore
+from features.automation.stage_retry import validate_stage_retries
 from foundation.cluster_port import worker_devices, worker_suites
 from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
@@ -173,6 +174,7 @@ class AutomationService:
         if principal is not None and owner_id != principal.resource_owner_id:
             raise ValueError('Automation creator does not match authenticated owner')
         retry_policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
+        validate_stage_retries(plan)
         validate_execution_options(plan)
         build_plan = plan.get('build') if isinstance(plan.get('build'), dict) else {}
         flash_plan = plan.get('flash') if isinstance(plan.get('flash'), dict) else {}
@@ -238,6 +240,7 @@ class AutomationService:
         # 与 create 同一 human-only 边界：预检结果不能比实际创建更宽松。
         require_human_automation_creator(principal)
         RetryPolicy.model_validate(plan.get('retry_policy') or {})
+        validate_stage_retries(plan)
         validate_execution_options(plan)
         # test_mode=skip（纯烧写/纯 AOA）时不要求 test_type，语义同 create。
         if (
