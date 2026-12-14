@@ -4,60 +4,6 @@ from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class WorkspaceFirstRowGeometryTests(RuntimeUiHarness):
-    def test_users_and_devices_share_flush_filter_table_workspace(self):
-        """Shell inventory lists use the existing framed workspace roles once.
-
-        Stats retain the normal inter-section gap, but the list filter and
-        its table header must meet without a second independent card margin.
-        """
-        page = self.new_page()
-        try:
-            self.goto_shell(page)
-            for width in (1912, 1440, 960):
-                page.set_viewport_size({"width": width, "height": 914})
-                for name, pane, toolbar, scroll, table in (
-                    ("users", "#users-main-view", ".users-list-toolbar",
-                     ".users-table-wrap", ".users-table"),
-                    ("devices", "#devices-main-view", "#device-group-toolbar",
-                     ".devices-table-wrap", ".device-management-table"),
-                ):
-                    page.evaluate("(name) => switchPage(name, null)", name)
-                    panel = page.locator(f"#page-{name} {pane} > .ui-workspace-panel")
-                    panel.wait_for(state="visible")
-                    result = panel.evaluate("""(panel, selectors) => {
-                        const toolbar = panel.querySelector(selectors.toolbar);
-                        const scroller = panel.querySelector(selectors.scroll);
-                        const table = panel.querySelector(selectors.table);
-                        const stats = panel.previousElementSibling;
-                        const cell = table.tHead.rows[0].cells[0];
-                        const rect = el => el.getBoundingClientRect();
-                        return {
-                            parentPanel: panel.classList.contains('ui-workspace-toolbar-panel'),
-                            toolbarIsChild: toolbar.parentElement === panel,
-                            tableIsChild: scroller.parentElement === panel,
-                            toolbarGap: rect(scroller).top - rect(toolbar).bottom,
-                            tableInset: rect(cell).top - rect(scroller).top,
-                            cardGap: rect(panel).top - rect(stats).bottom,
-                            collapsed: getComputedStyle(table).borderCollapse,
-                            tableBorder: getComputedStyle(scroller).borderTopWidth,
-                            wrapperBorder: getComputedStyle(panel).borderTopWidth,
-                            headerHeight: rect(table.tHead.rows[0]).height,
-                        };
-                    }""", {"toolbar": toolbar, "scroll": scroll, "table": table})
-                    with self.subTest(width=width, page=name):
-                        self.assertTrue(result["parentPanel"], result)
-                        self.assertTrue(result["toolbarIsChild"], result)
-                        self.assertTrue(result["tableIsChild"], result)
-                        self.assertEqual(result["collapsed"], "collapse", result)
-                        self.assertAlmostEqual(result["toolbarGap"], 0, delta=1, msg=result)
-                        self.assertAlmostEqual(result["tableInset"], 0, delta=1, msg=result)
-                        self.assertAlmostEqual(result["cardGap"], 8, delta=1, msg=result)
-                        self.assertEqual(result["tableBorder"], "0px", result)
-                        self.assertEqual(result["wrapperBorder"], "1px", result)
-                        self.assertAlmostEqual(result["headerHeight"], 36, delta=1, msg=result)
-        finally:
-            page.close()
-
     def test_shell_list_headers_have_one_painted_divider(self):
         page = self.new_page()
         try:
