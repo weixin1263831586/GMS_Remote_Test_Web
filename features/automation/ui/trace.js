@@ -24,8 +24,8 @@ async function readDashboard(signal) {
     stats.innerHTML = [
         card(data.run_total || 0, '运行总数'),
         card(inProgress, '进行中', 'primary'),
-        card(data.completed_total || 0, '已完成', 'ok'),
-        card(failedTotal, '失败', failedTotal ? 'danger' : ''),
+        card(byStatus.completed || 0, '执行完成', 'ok'),
+        card(failedTotal, '执行失败', failedTotal ? 'danger' : ''),
     ].join('');
 
 }
