@@ -1082,7 +1082,10 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if 400 <= code < 500:
                 return {"success": False, "reconcile_required": True,
                         "error": f"Verified Wi-Fi request rejected (HTTP {code})"}
-            return {"success": True, "running": True}
+            # Cluster deduplicates this operation by run and action. The
+            # next attempt first resolves the durable command by correlation.
+            return {"success": True, "running": True, "retry": True,
+                    "error": "Wi-Fi dispatch receipt unavailable; retry correlation"}
         command_id = str((result.get("response") or {}).get("command_id") or result.get("command_id") or "")
         if not result.get("success") or not command_id:
             return {"success": False, "reconcile_required": True,
