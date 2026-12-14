@@ -272,6 +272,10 @@ class AutomationOrchestrator:
             if run["status"] != status or run.get("lease_owner") != claim_owner:
                 return run
             if not result.get("success"):
+                if result.get("retry") is True:
+                    return self._retry_stage(
+                        run, result, RUN_STATUS_ARTIFACT_MISSING, max_attempts=3, delay=30,
+                    )
                 return self._fail(
                     run, RUN_STATUS_ARTIFACT_MISSING,
                     result.get("error", "firmware share unavailable"), result,
