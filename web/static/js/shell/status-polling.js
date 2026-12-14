@@ -158,7 +158,8 @@ function startStatusPolling() {
             // status.running 和 active_jobs 是所有主机的全局状态。
             // 只根据当前选中主机的活跃 job 来决定测试状态，避免 A 主机的
             // 测试导致切换到 B 主机后仍显示"测试中"。
-            const currentWorkerActiveJobs = activeJobs.filter(j => j.worker_id === workspaceWorkerId());
+            const currentWorkerActiveJobs = activeJobs.filter(j =>
+                j.worker_id === workspaceWorkerId() && !j.automation_run_id);
             const currentWorkerRunning = currentWorkerActiveJobs.length > 0;
             const stateChanged = (currentWorkerRunning !== state.testing) ||
                 (status.vpn_connected !== undefined && status.vpn_connected !== state.vpnConnected);
@@ -246,7 +247,9 @@ async function checkInitialTestStatus(signal) {
             }
             signal?.throwIfAborted();
             if (state.clusterJobId !== activeJobAtStart) return;
-            const jobStatus = response?.job?.status;
+            const associatedRun = String(response?.job?.request?.automation_run_id || '');
+            const jobStatus = associatedRun && !associatedRun.startsWith('agent-op:')
+                ? '' : response?.job?.status;
             if (!jobStatus) {
                 window.gmsRemovePrivateStorage('active_cluster_job', true);
                 state.clusterJobId = '';

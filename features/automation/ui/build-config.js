@@ -3,28 +3,13 @@ async function openRunAnalysis(event, runId) {
     event?.stopPropagation?.();
     const run = await resolveReportRun(runId);
     if (!run?.report_timestamp) return;
-    syncAutomationWorkspaceSelection({
-        worker_id: run.worker_id || atsLocalWorkerId,
-        cluster_job_id: run.cluster_job_id || '',
-        attempt_id: run.attempt_id || '',
-        automation_run_id: run.id,
-        report_id: run.report_id || '',
-        report_timestamp: run.report_timestamp,
-        origin_page: 'automation',
-    });
+    const context = atsRunNavigationContext(run);
     if (typeof window.parent?.analyzeReport === 'function') {
+        window.GmsEmbeddedWorkspace?.update(context);
         window.parent.analyzeReport(run.report_timestamp, run.report_id || '');
         return;
     }
-    window.GmsEmbeddedWorkspace?.navigate('report-analysis', {
-        worker_id: run.worker_id || atsLocalWorkerId,
-        cluster_job_id: run.cluster_job_id || '',
-        attempt_id: run.attempt_id || '',
-        automation_run_id: run.id,
-        report_id: run.report_id || '',
-        report_timestamp: run.report_timestamp,
-        origin_page: 'automation',
-    });
+    window.GmsEmbeddedWorkspace?.navigate('report-analysis', context);
 }
 
 function downloadText(filename, content) {

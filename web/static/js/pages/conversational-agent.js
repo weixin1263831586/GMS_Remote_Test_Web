@@ -875,6 +875,10 @@ function renderAgentSteps(session) {
 function openAgentRunInAts(runId) {
     const target = String(runId || '').trim();
     if (!target) return;
+    if (target.startsWith('agent-op:')) {
+        showToast('该历史操作没有对应的 ATS 运行，请从集群任务查看', 'warning');
+        return;
+    }
     window.GmsWorkspace?.navigate('automation', {
         automation_run_id: target,
         origin_page: 'agent',

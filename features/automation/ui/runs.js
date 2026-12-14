@@ -178,23 +178,15 @@ async function changeRunHistoryPage(view, direction) {
 }
 
 // 反向链：从 ATS 运行卡片跳回发起该运行的私人助理 会话页。卡片点击
-// 不经过 loadEvents，先写入目标 run 的上下文再导航，避免 Agent 页续接
-// 上一次查看的 run（act-bridge 只把 data-a0 的 run id 传进来）。
-function jumpToAgentConversation(runId) {
+// Both list and detail use the same exact Run read and navigation payload.
+async function jumpToAgentConversation(runId) {
     const target = String(runId || '').trim();
     if (!target) return;
-    const run = atsRuns.find(item => item.id === target);
-    window.GmsEmbeddedWorkspace?.update({
-        automation_run_id: target,
-        worker_id: run?.worker_id || selectedWorkerId(),
-        cluster_job_id: run?.cluster_job_id || '',
-        attempt_id: run?.attempt_id || '',
-        report_id: run?.report_id || '',
-        report_timestamp: run?.report_timestamp || '',
-        gerrit_change_id: run?.gerrit_change_id || '',
-        gerrit_patchset: run?.gerrit_patchset || '',
+    return withAtsRead('run-navigation', undefined, async signal => {
+        const run = await resolveReportRun(target, {signal});
+        if (!run || signal.aborted || !window.GmsEmbeddedWorkspace.isVisible()) return;
+        window.GmsEmbeddedWorkspace?.navigate('agent', atsRunNavigationContext(run));
     });
-    window.GmsEmbeddedWorkspace?.navigate('agent', {origin_page: 'automation'});
 }
 
 async function retryRun(runId) {

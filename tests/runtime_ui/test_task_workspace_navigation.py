@@ -145,3 +145,33 @@ class TaskWorkspaceNavigationTests(RuntimeUiHarness):
             expect(ats.locator("#workflow-pane-events")).to_be_hidden()
         finally:
             page.close()
+
+    def test_stop_never_uses_implicit_job_and_background_agent_cannot_replace_anchor(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("typeof stopTest === 'function'")
+            page.evaluate("""async () => {
+                await GmsWorkspace.ready;
+                stopTestStatusPolling();
+                state.testing = true;
+                state.testStopping = false;
+                state.clusterJobId = '';
+            }""")
+            stop_requests = []
+            def observe_stop(route):
+                stop_requests.append(route.request.url)
+                route.fulfill(json={"success": True})
+            page.route("**/api/test/stop*", observe_stop)
+            page.route("**/api/cluster/jobs/*/cancel", observe_stop)
+            page.evaluate("stopTest()")
+            self.assertEqual(stop_requests, [])
+            page.evaluate("""() => {
+                GmsWorkspace.navigate('cluster', {cluster_job_id:'job-selected'});
+                GmsWorkspace.update({cluster_job_id:'job-agent-background',
+                    automation_run_id:'ats-other'}, {source:'agent'});
+            }""")
+            self.assertEqual(page.evaluate("GmsWorkspace.get().cluster_job_id"), "job-selected")
+            self.assertEqual(page.evaluate("GmsWorkspace.get().automation_run_id"), "")
+        finally:
+            page.close()

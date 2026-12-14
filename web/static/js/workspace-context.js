@@ -148,6 +148,7 @@
         // A test's private monitoring state is not a navigation intent.
         // Keep polling alive, but never let background recovery overwrite
         // an ATS/Cluster/report object selected in a different workspace.
+        if (activePage !== 'agent' && options.source === 'agent') return snapshot();
         if (activePage !== 'test' && ['test-poll', 'test-complete',
             'test-durable-recovery', 'test-initial-durable-recovery',
             'test-recovery-missing', 'test-recovery-terminal'].includes(options.source)) return snapshot();
