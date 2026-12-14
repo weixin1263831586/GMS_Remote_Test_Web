@@ -385,7 +385,7 @@ textarea { min-height: 76px; resize: vertical;  }
     flex-direction: column;
 }
 .ats-ops-pane { min-width: 0; overflow: hidden; }
-.ats-ops-table-scroll {
+.ats-ops-table-scroll.ui-workspace-scroll {
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
