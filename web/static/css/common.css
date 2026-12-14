@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
-@import url("/static/css/theme.css?v=f73ae7a7827f");
-@import url("/static/css/apk-analysis.css?v=e2efd95c40d8");
-@import url("/static/css/form-controls.css?v=8b6c021c977b");
+@import url("/static/css/theme.css");
+@import url("/static/css/apk-analysis.css");
+@import url("/static/css/form-controls.css");
 
 * {
     margin: 0;

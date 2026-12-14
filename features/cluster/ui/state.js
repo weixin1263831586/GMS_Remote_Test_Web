@@ -16,7 +16,7 @@
         window.renderDashboard && window.renderDashboard();
     };
     var s = document.createElement('script');
-    s.src = '/static/vendor/echarts.min.js?v=42f8329d989b';
+    s.src = '/static/vendor/echarts.min.js';
     s.onload = function () { mark('ready'); };
     s.onerror = function () { mark('failed'); };
     document.head.appendChild(s);

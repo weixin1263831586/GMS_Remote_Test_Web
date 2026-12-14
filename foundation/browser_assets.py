@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 _TAG_ASSET_URL = re.compile(
-    r'(<(?:script|link)\b[^>]*?\b(?:src|href)=")(/static/[a-z0-9/._-]+\.[a-z0-9]+)(\?v=[a-z0-9._-]+)?(")'
+    r'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")(/static/[a-z0-9/._-]+\.[a-z0-9]+)(\?v=[a-z0-9._-]+)?(")'
 )
 # Inline <style> url(...) and stylesheet @import url(...) references.
 _CSS_ASSET_URL = re.compile(
@@ -56,8 +56,16 @@ class StaticAssetVersioner:
             content = _VERSION_TOKEN.sub(b"", path.read_bytes())
             ordered.append(content)
             if path.suffix == ".css":
-                for imported in _CSS_IMPORT.findall(content.decode("utf-8-sig", errors="replace")):
+                css = content.decode("utf-8-sig", errors="replace")
+                imports = _CSS_IMPORT.findall(css)
+                for imported in imports:
                     pending.append(self._path(imported))
+                # Non-import url() dependencies participate when present.
+                # Missing optional images must not disable the stylesheet.
+                for match in _CSS_ASSET_URL.finditer(css):
+                    target = self._path(match.group(2))
+                    if match.group(2) not in imports and target.is_file():
+                        pending.append(target)
         return ordered
 
     def digest(self, url: str) -> str | None:

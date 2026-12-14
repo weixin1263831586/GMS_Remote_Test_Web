@@ -2,6 +2,8 @@
 import re
 from pathlib import Path
 
+from foundation.browser_assets import version_browser_assets
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / 'features/system'
@@ -43,7 +45,7 @@ def test_shared_scan_controller_uses_same_asset_version_in_both_entries():
     pattern = re.compile(r'/static/js/gms-scan-controller\.js\?v=([^"]+)')
     shell = (ROOT / 'web/shell/components/head.html').read_text(encoding='utf-8')
     center = (ROOT / 'features/gms/ui/page.html').read_text(encoding='utf-8')
-    shell_version = pattern.findall(shell)
-    center_version = pattern.findall(center)
+    shell_version = pattern.findall(version_browser_assets(shell))
+    center_version = pattern.findall(version_browser_assets(center))
     assert len(shell_version) == len(center_version) == 1
     assert shell_version == center_version

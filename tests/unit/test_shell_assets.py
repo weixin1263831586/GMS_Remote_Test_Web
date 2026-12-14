@@ -364,3 +364,16 @@ def test_frozen_asset_registry_reuses_digest_until_restart(tmp_path):
     asset.write_text("two")
     assert versioner.digest("/static/js/test.js") == before
     assert StaticAssetVersioner(tmp_path, frozen=True).digest("/static/js/test.js") != before
+
+
+def test_asset_digest_includes_referenced_image(tmp_path):
+    (tmp_path / "css").mkdir()
+    (tmp_path / "icons").mkdir()
+    image = tmp_path / "icons/icon.svg"
+    image.write_text("<svg>one</svg>")
+    (tmp_path / "css/style.css").write_text('a { background: url("/static/icons/icon.svg"); }')
+    versioner = StaticAssetVersioner(tmp_path)
+    before = versioner.digest("/static/css/style.css")
+    image.write_text("<svg>two</svg>")
+    assert versioner.digest("/static/css/style.css") != before
+    assert "/static/icons/icon.svg?v=" in versioner.rewrite('<img src="/static/icons/icon.svg">')

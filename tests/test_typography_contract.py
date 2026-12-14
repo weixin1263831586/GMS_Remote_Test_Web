@@ -4,6 +4,8 @@ import re
 import unittest
 from pathlib import Path
 
+from foundation.browser_assets import version_browser_assets
+
 
 ROOT = Path(__file__).resolve().parents[1]
 STYLE = ROOT / "web/static/css/typography.css"
@@ -83,15 +85,15 @@ class TypographyContractTests(unittest.TestCase):
             "shell-workspaces.css", "shared-diagrams.css",
             "inline-and-exceptions.css",
         )
-        # All UI roots and typography chunks share one cache generation.
+        # Sources declare paths; runtime gives each chunk its own digest.
         imports = re.findall(
             r'@import url\("/static/css/typography/([^"?]+)\?v=([A-Za-z0-9._-]+)"\);',
-            css,
+            version_browser_assets(css),
         )
         self.assertEqual([path for path, _version in imports], list(parts))
         self.assertEqual(css.count("@import url("), len(parts))
-        versions = {version for _, version in imports}
-        self.assertEqual(len(versions), 1)
+        self.assertTrue(all(re.fullmatch(r"[0-9a-f]{12}", version) for _, version in imports))
+        entry_version = version_browser_assets('<link href="/static/css/typography.css">').split("?v=")[1].split('"')[0]
         roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html",
                  "features/devices/deployment/api.py", "features/devices/debug/api.py",
                  "features/system/gms_assistant_proxy.py")
@@ -99,11 +101,11 @@ class TypographyContractTests(unittest.TestCase):
             source = (ROOT / path).read_text(encoding="utf-8")
             refs = re.findall(
                 r'/static/css/typography\.css(?:\?v=([a-zA-Z0-9_.\-]+))?(?=["\'])',
-                source,
+                version_browser_assets(source),
             )
             with self.subTest(path=path):
                 self.assertTrue(refs)
-                self.assertEqual(set(refs), versions)
+                self.assertEqual(set(refs), {entry_version})
         for part in parts:
             with self.subTest(part=part):
                 file = STYLE.parent / "typography" / part

@@ -7,6 +7,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from foundation.browser_assets import version_browser_assets
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CSS = ROOT / "web/static/css"
@@ -273,14 +275,13 @@ class UiSizingContractTests(unittest.TestCase):
                 self.assertEqual(source.count("/static/css/typography.css"), 1)
 
     def test_geometry_cache_version_is_consistent_between_ui_roots(self):
-        # Independent pages are not always served through Shell's asset hasher.
-        # A single shared cache version prevents old CSS from missing new roles.
+        # All local document roots derive the same content version at render time.
         import re
 
         versions = {}
         for path in ENTRYPOINTS:
             source = (ROOT / path).read_text(encoding="utf-8")
-            matches = re.findall(r'/static/css/ui-sizing\.css\?v=([a-zA-Z0-9_-]+)', source)
+            matches = re.findall(r'/static/css/ui-sizing\.css\?v=([a-zA-Z0-9_-]+)', version_browser_assets(source))
             with self.subTest(path=path):
                 self.assertEqual(len(matches), 1)
             versions[path] = matches[0]
@@ -289,9 +290,7 @@ class UiSizingContractTests(unittest.TestCase):
     def test_shared_runtime_cache_generation(self):
         """Shared browser helpers must not serve stale behavior in iframes.
 
-        Cache tags are content digests, so one helper carries one tag in every
-        root (``tools/scripts/maintenance/asset_revisions.py`` keeps the tree in
-        step); roots may not pin an older generation of the same helper.
+        Shared helpers derive their digest from actual content, never source tags.
         """
         roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html")
         names = {
@@ -306,7 +305,7 @@ class UiSizingContractTests(unittest.TestCase):
             source = (ROOT / path).read_text(encoding="utf-8")
             for name, version in re.findall(
                 r'/static/js/([a-zA-Z0-9_/.\-]+\.js)(?:\?v=([a-zA-Z0-9_.\-]+))?(?=["\'])',
-                source,
+                version_browser_assets(source),
             ):
                 if name in names:
                     self.assertTrue(version, (path, name))

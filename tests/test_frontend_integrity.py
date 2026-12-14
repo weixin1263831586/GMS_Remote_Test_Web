@@ -325,8 +325,8 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("scheduleDeferredPagePreload(initialPage)", navigation)
         self.assertIn("const clusterModeReady = initializeClusterMode()", navigation)
         self.assertIn("await Promise.all([clusterModeReady, configReady])", navigation)
-        self.assertRegex(shell, r'/static/js/pages/test-reports\.js\?v=[A-Za-z0-9_-]+')
-        self.assertRegex(shell, r'/static/js/navigation\.js\?v=[A-Za-z0-9_-]+')
+        self.assertRegex(shell, r'/static/js/pages/test-reports\.js')
+        self.assertRegex(shell, r'/static/js/navigation\.js')
         self.assertIn("testTypeLower === 'apts'", navigation)
         self.assertIn("APTS使用GTS测试套件", navigation)
         self.assertIn("testTypeLower === 'gts-interactive'", navigation)
@@ -606,10 +606,10 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("if (signal.aborted || error?.name === 'AbortError')", chunks)
         self.assertIn("const uploadError = error instanceof Error", chunks)
         self.assertIn("formData.append('chunk_size', chunkSize)", chunks)
-        # Cache tags are content digests (tools/scripts/maintenance/asset_revisions.py).
-        self.assertRegex(shell, r'/static/js/chunk-upload\.js\?v=[0-9a-f]{12}"')
+        # Source declares the script path; runtime generates its cache tag.
+        self.assertRegex(shell, r'/static/js/chunk-upload\.js"')
         self.assertNotIn("普通固件烧写需要 ADB 设备", firmware)
-        self.assertRegex(shell, r'/static/js/pages/firmware-burn\.js\?v=[^"\s]+')
+        self.assertRegex(shell, r'/static/js/pages/firmware-burn\.js')
         # 提权过期（403 elevation_required）时：分片不再整块重试，
         # 烧录页弹出管理员提权后续传，elevation 状态检查失败不 fail-open。
         self.assertIn("chunkUploadHttpError", chunks)
@@ -832,7 +832,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         shell = read_shell_bundle()
         notifications = read_text("web/static/js/notifications.js")
 
-        self.assertRegex(shell, r'/static/js/notifications\.js\?v=[\w.-]+"[^>]*\bdefer\b')
+        self.assertRegex(shell, r'/static/js/notifications\.js"[^>]*\bdefer\b')
         self.assertNotIn('onclick="toggleNotificationPanel()"', shell)
         self.assertIn('id="notification-toggle" class="notification-toggle" title="消息通知" disabled', shell)
         self.assertIn(
@@ -1031,7 +1031,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         # 部署拓扑为只读展示：VID:PID 列表以逗号连接渲染，Web 端不提交
         # 去重（saveConfig 只保留 local_server）。
         self.assertIn("config.usbip_vid_pids.join(', ')", controls)
-        self.assertRegex(main_text, r'test-control\.js\?v=[^"\s]+')
+        self.assertRegex(main_text, r'test-control\.js')
 
     def test_unselectable_devices_stay_selected_but_render_unchecked(self):
         navigation = read_text("web/static/js/navigation.js")

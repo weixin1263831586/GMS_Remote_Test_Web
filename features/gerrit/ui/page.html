@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gerrit 看板</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=f73ae7a7827f">
+  <link rel="stylesheet" href="/static/css/theme.css">
   <style>
     :root { color-scheme: dark; --bg:var(--dark-bg); --panel:var(--card-bg); --panel2:var(--light-bg); --border:var(--border-color); --text:var(--text-primary); --muted:var(--text-secondary); --primary:var(--primary-color); --ok:var(--success-color); --warn:var(--warning-color); --bad:var(--danger-color); --surface:var(--light-bg); --accent:var(--lighter-bg); }
     * { box-sizing:border-box; }
@@ -98,17 +98,17 @@
 :where(table) tbody tr:hover { background: var(--ui-row-hover-bg); }
 
 </style>
-<link rel="stylesheet" href="/static/css/loading-orbit.css?v=ed33ae038e2f">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=2e1d79526761">
-<link rel="stylesheet" href="/static/css/modal.css?v=de7cb6219565">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=5366b64b7526">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=8b6c021c977b">
-<script src="/static/js/password-controls.js?v=a21d75b1428d" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=2ea0028a84c8">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=ef6c73be5e40">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=4dc2f9ac62aa">
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=24131ca29057">
-    <link rel="stylesheet" href="/static/css/typography.css?v=ff87fe27799d">
+<link rel="stylesheet" href="/static/css/loading-orbit.css">
+<link rel="stylesheet" href="/static/css/ui-foundations.css">
+<link rel="stylesheet" href="/static/css/modal.css">
+<link rel="stylesheet" href="/static/css/modal-tech.css">
+<link rel="stylesheet" href="/static/css/form-controls.css">
+<script src="/static/js/password-controls.js" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css">
+    <link rel="stylesheet" href="/static/css/typography.css">
 </head>
 <body>
 <header class="workspace-header">
@@ -133,17 +133,17 @@
     </div>
   </div>
   <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧页签；page.js 复用同一结果。 -->
-  <script src="/gerrit-dashboard/tab-boot.js?v=20261204-first-tab-paint"></script>
+  <script src="/gerrit-dashboard/tab-boot.js"></script>
 </header>
 <script src="/static/js/embedded-ui/resource-registry.js"></script>
-<script src="/static/js/workspace-tabs.js?v=36f46a3abca0"></script>
-<script src="/static/js/shell/act-bridge.js?v=84bafd3a1bda"></script>
-<script src="/static/js/embedded-workspace.js?v=74cff9988bec" data-embedded-header></script>
-<script src="/static/js/utils.js?v=d8406a23cd1d"></script>
-<script src="/static/js/toast.js?v=e34988db4f15"></script>
-<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
-<script src="/static/js/dialog-prompts.js?v=d30e54c4b4c9"></script>
-<script src="/static/js/dialog-frame.js?v=75098fde466a"></script>
+<script src="/static/js/workspace-tabs.js"></script>
+<script src="/static/js/shell/act-bridge.js"></script>
+<script src="/static/js/embedded-workspace.js" data-embedded-header></script>
+<script src="/static/js/utils.js"></script>
+<script src="/static/js/toast.js"></script>
+<script src="/static/js/modal-lifecycle.js"></script>
+<script src="/static/js/dialog-prompts.js"></script>
+<script src="/static/js/dialog-frame.js"></script>
 <div id="connBanner" class="conn-banner">
   <div class="conn-msg">
     <div id="connMsg"></div>
@@ -248,9 +248,9 @@
     <div class="modal-body modal-grid" id="routeCheckBody"><div class="muted">正在探测 Gerrit 服务器可达性…</div></div>
   </div>
 </div>
-<script src="/static/js/embedded-ui/modal-controller.js?v=a984388c9a04"></script>
-<script src="/static/js/embedded-ui/calendar-ranges.js?v=d53257ca8316"></script>
-<script src="/gerrit-dashboard/render.js?v=20261207-control-density"></script>
-<script src="/gerrit-dashboard/page.js?v=20261214-content-scroll"></script>
+<script src="/static/js/embedded-ui/modal-controller.js"></script>
+<script src="/static/js/embedded-ui/calendar-ranges.js"></script>
+<script src="/gerrit-dashboard/render.js"></script>
+<script src="/gerrit-dashboard/page.js"></script>
 </body>
 </html>
