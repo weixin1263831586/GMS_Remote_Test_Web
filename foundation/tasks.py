@@ -284,6 +284,21 @@ def _aware(value: datetime) -> datetime:
     return as_utc(value)
 
 
+def next_retry_at(
+    now: datetime, *, attempts: int, max_attempts: int, delay: float,
+) -> datetime | None:
+    """Return the next eligible time after a failed attempt, or None if exhausted.
+
+    Only call for work whose replay is known to be safe. Persist the returned
+    deadline and attempt count with the owning task's state, not in a timer.
+    """
+    if attempts < 1 or max_attempts < 1 or delay < 0:
+        raise ValueError("Invalid retry budget")
+    if attempts >= max_attempts:
+        return None
+    return _aware(now) + timedelta(seconds=delay)
+
+
 class MissedRunPolicy(str, Enum):
     """What a fixed-time trigger does with a tick after its scheduled instant."""
 
