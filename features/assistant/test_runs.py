@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 
 from features.assistant.failure_analysis import (
     _latest_report_for_client,
