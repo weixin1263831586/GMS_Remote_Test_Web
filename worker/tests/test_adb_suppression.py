@@ -137,6 +137,9 @@ def test_per_pid_flags_survive_other_process_session_end(tmp_path, monkeypatch):
     monkeypatch.setenv("GMS_WORKER_AOA_SUPPRESSION_DIR", str(tmp_path))
     pid_holder = {"pid": 100}
     monkeypatch.setattr(os, "getpid", lambda: pid_holder["pid"])
+    stopped_pids = []
+    monkeypatch.setattr(adb_suppression, "_kill_adb_server",
+                        lambda: stopped_pids.append(pid_holder["pid"]))
 
     uid = getattr(os, "getuid", lambda: 0)()
     flag_a = tmp_path / f"gms-aoa-adb-suppression-{uid}-100.flag"
@@ -170,6 +173,7 @@ def test_per_pid_flags_survive_other_process_session_end(tmp_path, monkeypatch):
     session_b.end()
     assert not flag_b.exists()
     assert adb_suppression.adb_daemon_suppressed() is False
+    assert stopped_pids == [100, 200]
 
 
 def test_flag_publishes_serials_under_replay(suppression_env):
