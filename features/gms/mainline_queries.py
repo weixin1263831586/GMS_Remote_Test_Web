@@ -6,8 +6,9 @@ from contextlib import closing
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse
 
+from foundation.browser_assets import business_asset_response
 from features.auth import browser_session_page
 
 from .mainline_records import escape_like
@@ -345,9 +346,4 @@ async def gms_update_center_page(request: Request):
 @router.get('/gms-update-center/page.js')
 def gms_update_center_page_js():
     """页面脚本走静态资源（CSP 收紧后禁止 inline <script>）。"""
-    page_path = Path(__file__).with_name('ui') / 'page.html'
-    js = page_path.parent / 'page.js'
-    return Response(
-        js.read_text(encoding='utf-8'), media_type='application/javascript',
-        headers={'Cache-Control': 'no-cache'},
-    )
+    return business_asset_response("/gms-update-center/page.js", "application/javascript")

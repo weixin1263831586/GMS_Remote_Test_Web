@@ -190,6 +190,25 @@ input:is([type=checkbox],[type=radio]):focus-visible {
 .ui-search-field { position: relative; display: flex; align-items: center; flex: 1 1 180px; min-width: 0; }
 .ui-search-field > .ui-icon { position: absolute; inset-inline-start: calc(var(--ui-field-inset) + 1px); width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); color: var(--text-muted); pointer-events: none; }
 .ui-search-field > :is(input.combo-box, input.entry-field) { width: 100%; min-width: 0; padding-inline-start: calc(var(--ui-field-inset) + var(--ui-control-icon-size) + var(--ui-control-icon-gap)); }
+/* Clearable search fields own their trailing affordance; no separate toolbar action. */
+.ui-search-field--clearable > :is(input.combo-box, input.entry-field) {
+    padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset)));
+    padding-inline-end: var(--ui-control-height-dense);
+}
+.ui-search-field--clearable > .ui-search-clear {
+    position: absolute; inset-inline-end: 1px; inset-block-start: 50%;
+    transform: translateY(-50%); box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center;
+    width: calc(var(--ui-control-height-dense) - 2px);
+    height: calc(var(--ui-control-height-dense) - 2px);
+    min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0;
+    border-radius: var(--ui-radius-control); background: transparent;
+    box-shadow: none; color: var(--text-secondary); cursor: pointer;
+}
+.ui-search-field--clearable > .ui-search-clear:hover { color: var(--text-primary); background: var(--lighter-bg); }
+.ui-search-field--clearable > .ui-search-clear:focus-visible { outline: 1px solid var(--primary-color); outline-offset: -1px; }
+.ui-search-field--clearable > input:is(:placeholder-shown, :disabled) + .ui-search-clear { display: none; }
+
 @media (max-width: 800px) {
     .ui-toolbar-select--regular { flex: 1 1 140px; }
     .ui-toolbar-search--grow { flex-basis: 100%; }
@@ -220,6 +239,15 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     .ui-workspace-toolbar--filter button:is(.danger, .btn-danger, .is-danger) {
         --ui-filter-control-height: var(--ui-touch-target-danger-height);
     }
+    /* Dense icon buttons inside filter rows share the row's touch target so a
+       wrapped narrow row keeps one control height. */
+    .ui-workspace-toolbar--filter button.ui-icon-button--dense {
+        height: var(--ui-filter-control-height);
+        min-height: var(--ui-filter-control-height);
+        max-height: var(--ui-filter-control-height);
+        width: var(--ui-filter-control-height);
+        min-width: var(--ui-filter-control-height);
+    }
 }
 
 /* Do not reserve data-row height for structurally empty placeholder rows.
@@ -227,6 +255,28 @@ input:is([type=checkbox],[type=radio]):focus-visible {
 :is(table.ui-table, table.list-table, table.users-table, table.agent-access-table, table.dept-table, table.dash-resource-table, table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
     > tbody > tr:not(:where(.group-row, [contenteditable], [aria-busy="true"])):not(:has(> :is(td, th):not(:empty))) {
     display: none;
+}
+
+/* Shared data-row interaction contract. The row surface is transparent at rest;
+   selection is explicit, wins over hover, and never changes header or row geometry.
+   Group headings, placeholders and content/form tables are not interactive data rows. */
+:where(table.ui-table, table.list-table, table.users-table, table.agent-access-table,
+    table.dept-table, table.dash-resource-table, table.firmware-share-table,
+    table.table-body-table, table:has(> thead)):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .ui-detail-table, .analysis-doc table, .agent-answer-table table))
+    > tbody > tr:not(:where(.group-row, [aria-disabled="true"], [aria-busy="true"], :has(> td.table-placeholder))):hover {
+    background: var(--ui-row-hover-bg);
+}
+:where(table.ui-table, table.list-table, table.users-table, table.agent-access-table,
+    table.dept-table, table.dash-resource-table, table.firmware-share-table,
+    table.table-body-table, table:has(> thead)):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .ui-detail-table, .analysis-doc table, .agent-answer-table table))
+    > tbody > tr:is(.is-selected, [aria-selected="true"]):not(:where(.group-row, [aria-disabled="true"])) {
+    background: var(--ui-row-selected-bg);
+}
+:where(table.ui-table, table.list-table, table.users-table, table.agent-access-table,
+    table.dept-table, table.dash-resource-table, table.firmware-share-table,
+    table.table-body-table, table:has(> thead)):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .ui-detail-table, .analysis-doc table, .agent-answer-table table)) > tbody > tr[tabindex]:focus-visible {
+    outline: 2px solid var(--primary-light);
+    outline-offset: -2px;
 }
 
 /* Ordinary data tables retain a divider below every data row. */
@@ -254,6 +304,14 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     padding: var(--ui-table-cell-padding-block) var(--ui-table-cell-padding-inline);
     vertical-align: middle;
 }
+/* Scroll-row tables use grid rows, so their cells are blockified grid items.
+   vertical-align applies only to native table cells. Align the block contents
+   instead of the grid item itself: the full-height cell keeps its divider,
+   header background, text ellipsis and native inline/control layout. */
+table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
+    align-content: center;
+}
+
 /* A data row keeps its 36px height whether a cell holds text or a row action;
    the action button uses the dense control role. */
 :is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
@@ -261,10 +319,41 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     > button:not(.ui-icon-button):not(.workspace-tab):not([data-busy-size]) {
     box-sizing: border-box;
     min-height: var(--ui-control-height-dense);
-    padding-block: 0;
+    padding-block: var(--ui-action-content-block-start, 0px) 0;
     padding-inline: var(--ui-button-inset-compact);
 }
-.suite-file-table-head, .suite-file-row { align-items: center; }
+/* A cell-resident field keeps the same dense control height as its row action,
+   and the narrow-screen touch target instead of a page-local height. */
+:is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
+    > tbody > tr > :is(td, th)
+    > :is(select, input:not(:where([type=checkbox], [type=radio], [type=file], [type=hidden], [type=range], [type=color], [type=button], [type=submit], [type=reset], [type=image]))) {
+    box-sizing: border-box;
+    height: var(--ui-control-height-dense);
+    min-height: var(--ui-control-height-dense);
+    vertical-align: middle;
+}
+@media (max-width: 560px) {
+    :is(table.ui-table, table.list-table, table:has(> thead), table.firmware-share-table):not(:where(.md-table, .info-table, .input-table, .aoa-command-table, .analysis-doc table))
+        > tbody > tr > :is(td, th)
+        > :is(select, input:not(:where([type=checkbox], [type=radio], [type=file], [type=hidden], [type=range], [type=color], [type=button], [type=submit], [type=reset], [type=image]))) {
+        height: var(--ui-touch-target-height);
+        min-height: var(--ui-touch-target-height);
+    }
+}
+/* A dialog client table lists many narrow metric columns in one scroll region.
+   That region uses the compact cell inset so its action column stays reachable
+   without horizontal clipping at 1280x720. */
+.vpn-proxy-table-wrap > table > :is(thead, tbody) > tr > :is(th, td) {
+    --ui-table-cell-padding-inline: var(--ui-spacing-xs);
+}
+/* Non-native data lists keep their business grid columns and density;
+   the shared row contract owns the cross-axis alignment. */
+.suite-file-table-head,
+.suite-file-row,
+.aoa-command-list-header,
+.aoa-command-row {
+    align-items: center;
+}
 .suite-file-table-head { min-height: var(--ui-table-header-height); }
 .suite-file-row { min-height: var(--ui-table-row-height); }
 .ui-panel-heading--table { min-height: var(--ui-table-header-height); }
@@ -278,6 +367,17 @@ input:is([type=checkbox],[type=radio]):focus-visible {
 table.ui-detail-table > tbody > tr > :is(th, td) {
     padding: var(--ui-table-cell-padding-block) var(--ui-table-cell-padding-inline);
     vertical-align: top;
+}
+
+/* Bounded standalone/iframe workspaces: the document never owns business
+   scrolling. Each page allocates the remaining height to the existing
+   ui-workspace-scroll role or its dedicated table, terminal or diagram pane.
+   Explicit opt-in leaves modal-only and other document views unchanged. */
+html.ui-workspace-viewport,
+html.ui-workspace-viewport > body {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
 }
 
 /* Shared page perimeter for the Shell template and independent workspaces.
@@ -294,4 +394,91 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
 .ui-embedded-workspace .ui-page-edge {
     padding-inline: 0;
     padding-block-end: 0;
+}
+
+/* The single scrollbar appearance contract for Shell and local iframe
+   documents. Keep geometry roles separate from visual rules. Chromium uses
+   the exact 8px / 4px paint; engines without these pseudos use native thin
+   scrollbars and the same semantic palette. */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+    background: var(--darker-bg);
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+    background: var(--darker-bg);
+}
+::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}
+::-webkit-scrollbar-button {
+    display: none;
+}
+@supports not selector(::-webkit-scrollbar) {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border-color) var(--darker-bg);
+    }
+    .sidebar-nav {
+        scrollbar-color: transparent transparent;
+    }
+    .sidebar-nav:is(:hover, :focus-within) {
+        scrollbar-color: var(--border-color) transparent;
+    }
+}
+/* The narrow Shell navigation intentionally reveals its thumb on interaction.
+   Keyboard navigation must reveal it too. */
+.sidebar-nav::-webkit-scrollbar {
+    width: 4px;
+}
+.sidebar-nav::-webkit-scrollbar,
+.sidebar-nav::-webkit-scrollbar-track,
+.sidebar-nav::-webkit-scrollbar-thumb {
+    background: transparent;
+}
+.sidebar-nav::-webkit-scrollbar-thumb {
+    border-radius: 2px;
+}
+.sidebar-nav:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+}
+/* Compact horizontal navigation remains scrollable without a painted track. */
+:is(.workspace-tabs, .workspace-tabs--files, .page-header-actions, .ui-detail-strip) {
+    scrollbar-width: none;
+}
+:is(.workspace-tabs, .workspace-tabs--files, .page-header-actions, .ui-detail-strip)::-webkit-scrollbar {
+    display: none;
+}
+
+/* Ordinary content uses the browser's automatic gutter. Opt in only when
+   asynchronous content or paired header/footer geometry must keep its width. */
+.ui-scroll--stable {
+    scrollbar-gutter: stable;
+}
+
+/* Native tables retain semantic rows and sticky headings. The vertical
+   lane paints the header color above the data track; no independent thumb,
+   width, radius or hover appearance is defined here. Split tbody/file-list
+   scroll owners already begin below their header and need no track inset. */
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child) {
+    scrollbar-gutter: auto;
+}
+@supports selector(::-webkit-scrollbar) {
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar:vertical {
+    background: linear-gradient(to bottom, var(--ui-table-header-bg) 0 var(--ui-table-header-height), var(--darker-bg) var(--ui-table-header-height));
+}
+:is(.list-table-wrap, .users-table-wrap, .devices-table-wrap, .audit-table-wrap,
+    .agent-access-table-wrap, .ui-workspace-panel--scroll, .ui-workspace-scroll,
+    .table-wrap, .table-scroll, .wrap, .vpn-proxy-table-wrap):has(> table:not(:where(.ui-table--scroll-rows, .md-table, .info-table, .input-table, .aoa-command-table, .table-head-table, .ui-detail-table, .analysis-doc table)) > thead > tr:only-child)::-webkit-scrollbar-track:vertical {
+    margin-top: var(--ui-table-header-height);
+}
 }

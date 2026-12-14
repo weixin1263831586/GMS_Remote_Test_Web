@@ -143,7 +143,7 @@ class OpsPortContractTests(unittest.TestCase):
 
 
 class AutomationPortConfigureSemanticsTests(unittest.TestCase):
-    def test_advancement_gate_preserves_fail_open_contract(self):
+    def test_advancement_gate_fails_closed_when_configured_but_unavailable(self):
         self.addCleanup(
             automation_port.configure_advancement_gate,
             automation_port._advancement_gate,
@@ -156,7 +156,7 @@ class AutomationPortConfigureSemanticsTests(unittest.TestCase):
 
         automation_port.configure_advancement_gate(MagicMock(side_effect=RuntimeError("unavailable")))
         with self.assertLogs("foundation.automation_port", level="ERROR"):
-            self.assertFalse(automation_port.advancement_paused())
+            self.assertTrue(automation_port.advancement_paused())
 
     def test_registered_worker_status_matches_contract(self):
         from features.automation import register_worker_status_port
@@ -232,17 +232,35 @@ class RedmineAgentFactoryConfigureSemanticsTests(unittest.TestCase):
 
 
 class ClusterContractTests(unittest.TestCase):
-    def test_repository_contract_members_exist(self):
-        from features.cluster import ClusterRepository
+    def test_published_capabilities_have_one_implementation(self):
+        """Port 只发布按用途聚合的能力；实现不得回流成仓储方法镜像。"""
+        from features.cluster.capabilities import (
+            DeviceResources,
+            DurableJobs,
+            WorkerInventory,
+        )
 
-        contract = cluster_port.ClusterRepositoryContract
-        methods = {
-            name for name, value in vars(contract).items()
-            if not name.startswith('_') and inspect.isfunction(value)
+        self.assertFalse(hasattr(cluster_port, '_ClusterStorage'))
+        for contract, implementation in (
+            (cluster_port.WorkerInventoryContract, WorkerInventory),
+            (cluster_port.DurableJobsContract, DurableJobs),
+            (cluster_port.DeviceResourcesContract, DeviceResources),
+        ):
+            for name, member in vars(contract).items():
+                if name.startswith('_'):
+                    continue
+                with self.subTest(contract=contract.__name__, name=name):
+                    if inspect.isfunction(member):
+                        self.assertTrue(callable(getattr(implementation, name, None)))
+
+    def test_service_contract_hides_cluster_storage(self):
+        """业务只能经 port 的能力函数访问集群，不得到达 Repository 本体。"""
+        public = {
+            name for name, value in vars(cluster_port.ClusterServiceContract).items()
+            if not name.startswith('_')
         }
-        for name in methods:
-            with self.subTest(name=name):
-                self.assertTrue(callable(getattr(ClusterRepository, name, None)))
+        self.assertNotIn('repository', public)
+        self.assertNotIn('ClusterRepositoryContract', dir(cluster_port))
 
     def test_service_contract_members_exist(self):
         from features.cluster import ClusterService

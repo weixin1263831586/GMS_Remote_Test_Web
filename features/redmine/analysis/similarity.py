@@ -2,15 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import re
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from features.redmine.analysis import _truncate
-from features.redmine.analysis.ai import IssueModelAnalysis
 from features.redmine.client import RedmineClient
 from features.redmine.utils import similarity_level
 
@@ -22,13 +17,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_REFERENCES = 5
-TOP_CANDIDATES_FOR_AI = 8
 
 
 class IssueSimilarity:
-    def __init__(self, db: RedmineAgentDB, model_analysis: IssueModelAnalysis):
+    def __init__(self, db: RedmineAgentDB):
         self.db = db
-        self.model_analysis = model_analysis
 
     async def find_similar_references(
         self, client: RedmineClient, issue_payload: dict[str, Any], failures: list[dict[str, Any]]
@@ -86,24 +79,8 @@ class IssueSimilarity:
                         'updated_on': row.get('updated_on') or '',
                     }
 
-        top_candidates = sorted(candidates.values(), key=lambda item: item['score'], reverse=True)[
-            :TOP_CANDIDATES_FOR_AI
-        ]
-        if top_candidates and failures:
-            semantic_scores = await self._ai_semantic_similarity(issue_payload, top_candidates)
-            for ref in top_candidates:
-                ref_id = ref['issue_id']
-                ai_score = semantic_scores.get(ref_id, 0)
-                if ai_score > 0:
-                    old_score = candidates[ref_id]['score']
-                    # Blend: weighted average of rule-based (80%) + AI semantic (20%)
-                    blended = old_score * 0.8 + ai_score * 20  # ai_score 0-1 → 0-20
-                    candidates[ref_id]['score'] = round(blended, 2)
-                    candidates[ref_id]['match_details']['ai_semantic_score'] = round(ai_score, 3)
-                    candidates[ref_id]['reason'] = (
-                        candidates[ref_id].get('reason') or ''
-                    ) + f' | AI语义相似 {ai_score:.2f}'
-
+        # Ranking is deterministic: order and similarity level come only from
+        # the observed test/error overlap, never from a model score.
         for ref in candidates.values():
             ref['similarity_level'] = similarity_level(ref['score'])
         return sorted(
@@ -230,77 +207,3 @@ class IssueSimilarity:
             reasons.append('标题关键词相似')
 
         return score, '；'.join(dict.fromkeys(reasons))[:500], details
-
-    async def _ai_semantic_similarity(
-        self,
-        issue_payload: dict[str, Any],
-        candidates: list[dict[str, Any]],
-        *,
-        stop: Callable[[], bool] | None = None,
-    ) -> dict[int, float]:
-        """Ask the local model to score semantic similarity between the issue and each candidate.
-
-        Returns {issue_id: score_0_to_1}.
-        """
-        config = self.model_analysis.load_config()
-        if self.model_analysis.ai_analyzer_factory is None:
-            return {}
-        analyzer = self.model_analysis.ai_analyzer_factory(config)
-        provider_name = analyzer.get_primary_provider()
-        if not provider_name:
-            return {}
-        provider = config.get('providers', {}).get(provider_name, {})
-        if not provider.get('base_url') or not provider.get('model'):
-            return {}
-
-        issue_desc = _truncate(issue_payload.get('description') or issue_payload.get('subject') or '', 500)
-        issue_failures = _truncate(
-            '\n'.join(
-                str(f.get('name', '')) + ': ' + str(f.get('reason', ''))[:200]
-                for f in (issue_payload.get('failures_json') or [])[:3]
-            ),
-            500,
-        )
-
-        results: dict[int, float] = {}
-        # Batch candidates into a single prompt to reduce API calls
-        candidate_descriptions = []
-        for i, c in enumerate(candidates[:5]):
-            candidate_descriptions.append(f'[{i}] #{c["issue_id"]} {c.get("subject", "")}')
-
-        prompt = f"""评估以下 Redmine 问题之间的相似度（0-1分）。
-
-当前问题: #{issue_payload.get('issue_id')} {issue_payload.get('subject')}
-描述摘要: {issue_desc}
-关键失败: {issue_failures}
-
-候选参考单:
-{chr(10).join(candidate_descriptions)}
-
-请返回纯JSON（不要markdown标记）:
-{{"scores": [{','.join(f'{{"id": {c["issue_id"]}, "score": 0.XX}}' for c in candidates[:5])}]}}
-
-评分标准:
-- 0.8-1.0: 同模块同失败原因
-- 0.5-0.7: 同模块不同失败或相似问题
-- 0.2-0.4: 同大类问题但不同模块
-- 0.0-0.1: 基本不相关
-"""
-
-        try:
-            resp_text = await asyncio.to_thread(
-                self.model_analysis.call_model_raw,
-                provider_name,
-                provider,
-                prompt,
-                stop=stop,
-            )
-            match = re.search(r'\{.*\}', resp_text, re.S)
-            if match:
-                parsed = json.loads(match.group(0))
-                for item in parsed.get('scores', []):
-                    results[int(item.get('id', 0))] = min(1.0, max(0.0, float(item.get('score', 0))))
-        except Exception as exc:
-            logger.warning('[RedmineAgent] AI semantic similarity failed: %s', exc)
-
-        return results

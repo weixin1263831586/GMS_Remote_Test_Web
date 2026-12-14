@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -15,13 +15,17 @@ from foundation.aoa_hid_mode import profile_hid_options
 from foundation.aoa_profile import commands_digest, parse_profile_commands
 from foundation.aoa_recovery_policy import firmware_compatibility, require_verified_recovery, target_firmware_context
 from foundation.cluster_port import (
-    ClusterRepositoryContract,
     ClusterServiceContract,
     FirmwareRecoveryResult,
     FrozenFirmwareRecovery,
     PreparedFirmwareRecovery,
+    worker_record,
 )
 from foundation.error_model import ApiError
+
+
+if TYPE_CHECKING:  # the repository contract stays cluster-internal
+    from .repository import ClusterRepository
 
 
 logger = logging.getLogger(__name__)
@@ -36,7 +40,7 @@ def preflight_firmware_recovery(
     if not worker_id:
         raise ApiError.dependency_unavailable("本机 Worker 尚未配置，无法核对 AOA 恢复条件")
     if worker_id != cluster.config.local_worker_id:
-        worker = cluster.repository.get_worker(worker_id) or {}
+        worker = worker_record(cluster, worker_id) or {}
         if worker.get("status") not in {"online", "busy", "draining"}:
             raise ApiError.conflict("目标 Worker 不在线，请刷新设备清单后重试")
     try:
@@ -53,7 +57,7 @@ def preflight_firmware_recovery(
 
 
 def freeze_firmware_recovery(
-    request: Request, repository: ClusterRepositoryContract, worker_id: str, devices: list[str],
+    request: Request, repository: ClusterRepository, worker_id: str, devices: list[str],
     profile_id: str, boot_wait_seconds: int | str = 60,
 ) -> FrozenFirmwareRecovery | None:
     if not profile_id:
@@ -221,7 +225,7 @@ def validate_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) 
         validate_local_firmware_identity(prepared["device_id"], prepared["snapshot"]["usb_port_path"])
 
 
-def refresh_post_burn_inventory(repository: ClusterRepositoryContract, worker_id: str) -> None:
+def refresh_post_burn_inventory(repository: ClusterRepository, worker_id: str) -> None:
     """烧写恢复完成后立即把本机设备清单写入库存（best-effort）。
 
     真实 agent 守护进程的下一个周期心跳（默认 15s）之前，库存还停留在

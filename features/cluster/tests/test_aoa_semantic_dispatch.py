@@ -1,7 +1,6 @@
 """Real recover -> model -> ownership -> claim -> durable semantic payload."""
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from features.cluster import _port_device_action_request
@@ -24,7 +23,7 @@ class AoaSemanticDispatchTests(ClusterApiHardeningFixture, unittest.TestCase):
                     "lease_tokens": {serial: "fence"}, "action": "aoa_record_input", "aoa_record": {"action": "verify_direct"}},
                 "result": {"success": True, "direct_reference_evidence": reference(serial)}}
         self.proof = self.store.issue("admin-id", "Synthetic class", ["REF-A", "REF-B"],
-                                     SimpleNamespace(get_command=commands.get))
+                                     commands.get)
         worker = self.repo.get_worker("worker-246")
         self.repo.register_worker({**worker, "worker_id": "worker-246", "capabilities": {
             **worker["capabilities"], "aoa_semantic_v1": True, "aoa_per_command_v1": True}})

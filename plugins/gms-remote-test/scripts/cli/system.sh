@@ -675,14 +675,39 @@ gms-rt-users-list() {
 # server health, device inventory and locally visible test suites. Every
 # section degrades gracefully; hints carry actionable next steps so an agent
 # can recover (e.g. re-enroll) without a human walkthrough.
+#
+# --minimal is opt-in and queries only the authentication and health endpoints,
+# i.e. the readiness signal for evidence-only work. Device inventory, serial
+# console and local suite enumeration are then omitted from the report: the
+# skipped probes issue no requests, contribute no hints and never affect the
+# exit code. The default invocation keeps the full report.
 gms-rt-system-selfcheck() {
+    local minimal=false
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --minimal) minimal=true ;;
+            *)
+                error "Unexpected argument: $1 (usage: gms-rt-system-selfcheck [--minimal])"
+                return "$GMS_RT_EXIT_USAGE"
+                ;;
+        esac
+        shift
+    done
     check_jq || return 1
-    local auth_json health_json devices_json console_json hints_json suites_json
+    # Inventory payloads keep valid JSON defaults: --argjson rejects an empty
+    # string, and --minimal never probes these sources. The keys are removed
+    # from the report afterwards, so a default is never reported as an inventory.
+    local auth_json health_json hints_json suites_json
+    local devices_json='[]' console_json='{}'
     local auth_ok=false health_ok=false devices_ok=false console_ok=false
     local hints=()
 
     if [ "$GMS_RT_OUTPUT" != "json" ]; then
-        echo "🔍 Environment self-check..."
+        if [ "$minimal" = true ]; then
+            echo "🔍 Environment self-check (minimal)..."
+        else
+            echo "🔍 Environment self-check..."
+        fi
     fi
 
     # api_call 失败时输出可能为空；--argjson 对空串直接崩溃，所以每个
@@ -721,31 +746,37 @@ gms-rt-system-selfcheck() {
         hints+=("server ${SERVER_URL} unreachable or unhealthy: verify the web app is running and select its installed profile with GMS_RT_PROFILE=<PROFILE>; otherwise configure GMS_CURL_CA_CERT=/path/to/controller-ca.pem")
     fi
 
-    # --- device inventory (optional scope) --------------------------------------
+    # --- device inventory (optional scope; skipped in --minimal) -----------------
     devices_ok=true
-    devices_json=$(api_call "/devices/list" 2>/dev/null) || devices_ok=false
-    _gms_rt_selfcheck_is_json "$devices_json" || { devices_ok=false; devices_json='[]'; }
-    if [ "$devices_ok" != true ]; then
-        hints+=("device inventory unavailable: the current credential may lack the devices.read scope")
+    if [ "$minimal" != true ]; then
+        devices_json=$(api_call "/devices/list" 2>/dev/null) || devices_ok=false
+        _gms_rt_selfcheck_is_json "$devices_json" || { devices_ok=false; devices_json='[]'; }
+        if [ "$devices_ok" != true ]; then
+            hints+=("device inventory unavailable: the current credential may lack the devices.read scope")
+        fi
     fi
 
-    # --- Controller-local serial evidence ---------------------------------------
+    # --- Controller-local serial evidence (skipped in --minimal) ------------------
     console_ok=true
-    console_json=$(api_call "/devices/console/ports" 2>/dev/null) || console_ok=false
-    _gms_rt_selfcheck_is_json "$console_json" || { console_ok=false; console_json='{}'; }
-    if [ "$console_ok" != true ]; then
-        hints+=("serial console inventory unavailable: verify devices.read scope and Controller pyudev/dialout readiness")
+    if [ "$minimal" != true ]; then
+        console_json=$(api_call "/devices/console/ports" 2>/dev/null) || console_ok=false
+        _gms_rt_selfcheck_is_json "$console_json" || { console_ok=false; console_json='{}'; }
+        if [ "$console_ok" != true ]; then
+            hints+=("serial console inventory unavailable: verify devices.read scope and Controller pyudev/dialout readiness")
+        fi
     fi
 
-    # --- locally visible test suites --------------------------------------------
+    # --- locally visible test suites (skipped in --minimal) -----------------------
     local suite_dirs=() candidate
-    for candidate in \
-        "${GMS_SUITE_DIR:-$HOME/GMS-Suite}" \
-        "$HOME/CTS-Suite" \
-        "$HOME"/android-cts-verifier* \
-        "$HOME"/android-gts-*; do
-        [ -d "$candidate" ] && suite_dirs+=("$candidate")
-    done
+    if [ "$minimal" != true ]; then
+        for candidate in \
+            "${GMS_SUITE_DIR:-$HOME/GMS-Suite}" \
+            "$HOME/CTS-Suite" \
+            "$HOME"/android-cts-verifier* \
+            "$HOME"/android-gts-*; do
+            [ -d "$candidate" ] && suite_dirs+=("$candidate")
+        done
+    fi
 
     # --- TLS trust ----------------------------------------------------------------
     # insecure 模式禁用证书校验，信任链可被 MITM 替换——与 SKILL.md 对
@@ -762,6 +793,7 @@ gms-rt-system-selfcheck() {
 
     # /devices/list 可能返回数组或 {devices: [...]} 包裹对象，两种都接受。
     jq -n \
+        --argjson minimal "$minimal" \
         --arg server "$SERVER_URL" \
         --arg version "$GMS_RT_VERSION" \
         --arg profile "${GMS_RT_PROFILE:-${GMS_AGENT_PROFILE:-}}" \
@@ -800,11 +832,12 @@ gms-rt-system-selfcheck() {
                 else {ok: false} end),
             local_suites: $suites,
             hints: $hints
-        }'
-    local output_status=$?
-    [ "$output_status" -eq 0 ] || return "$GMS_RT_EXIT_OPERATION"
+        } | if $minimal then del(.devices, .serial_console, .local_suites) else . end' \
+        || return "$GMS_RT_EXIT_OPERATION"
+
     [ "$auth_ok" = true ] || return "$GMS_RT_EXIT_AUTH"
     [ "$health_ok" = true ] || return "$GMS_RT_EXIT_NETWORK"
+    [ "$minimal" = true ] && return 0
     [ "$devices_ok" = true ] && [ "$console_ok" = true ] || return "$GMS_RT_EXIT_OPERATION"
     return 0
 }

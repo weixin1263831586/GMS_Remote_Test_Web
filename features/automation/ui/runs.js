@@ -43,13 +43,13 @@ async function readRuns(signal) {
     qs('task-empty-create').hidden = Boolean(filtered || atsRuns.length);
     if (!atsRuns.length) { list.replaceChildren(); return true; }
     const html = atsRuns.map(run => `
-        <tr class="task-row${run.id === selectedRunId ? ' active' : ''}" data-run-key="${esc(run.id)}">
+        <tr class="task-row" aria-selected="${run.id === selectedRunId}" data-run-key="${esc(run.id)}">
             <td title="${esc(`${run.profile_id || '手动任务'} · ${run.id} · 创建者 ${run.created_by_username || run.created_by || '-'}`)}"><strong>${esc(atsProfiles.find(profile => profile.id === run.profile_id)?.name || run.profile_id || '手动任务')}</strong> <span class="muted">${esc(run.id)} · 创建者 ${esc(run.created_by_username || run.created_by || '-')}</span>
             ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}" data-busy-size="plain">私人助理 ↗</button>` : ''}
             ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}" data-busy-size="plain">重跑来源</button>` : ''}
             ${run.plan_batch_id ? `<span class="muted">计划批次 ${esc(run.plan_batch_id)}</span>` : ''}
             </td>
-            <td title="${esc(`${formatDevices(run.devices_json)} · ${run.worker_id || '-'}`)}">${esc(formatDevices(run.devices_json))} <span class="muted">${esc(run.worker_id || '-')}</span></td>
+            <td title="${esc(`${formatDevices(run.devices_json)} · ${run.worker_id || '-'}`)}">${esc(formatDevices(run.devices_json, run.worker_id))} <span class="muted">${esc(run.worker_id || '-')}</span></td>
             <td>${esc([run.test_type, run.test_summary?.suite_version, run.test_module].filter(Boolean).join(' · ') || '-')}</td>
             <td>${esc(statusLabel(run.current_stage || run.status))}${run.status === 'artifact_fetching' ? renderArtifactDownload(run.artifact_download) : ''}</td>
             <td><span class="badge ui-status ${automationStatusTone(run.status)} ${esc(run.status)}">${esc(statusLabel(run.status))}</span>${renderTestOutcome(run)}${run.error && FAILURE_STATUSES.has(run.status) ? `<span class="muted" title="${esc(run.error)}"> · 查看失败原因</span>` : ''}</td>
@@ -61,10 +61,10 @@ async function readRuns(signal) {
                 ${run.permissions?.can_manage !== true
                     ? '<span class="muted" title="仅运行创建者或管理员可操作">只读</span>'
                     : TERMINAL_STATUSES.has(run.status)
-                    ? `<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重新执行整条流水线，包含已配置的构建和烧写" data-busy-size="long">重跑流水线</button>
+                    ? `<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重跑全链路（构建→烧写→测试）；区别于失败用例自动 Retry，这里会重新构建和烧写" data-busy-size="long">重跑流水线</button>
                        ${run.status === 'completed' && run.device_reservation_id && run.resource_cleanup_state !== 'released'
                            ? `<button type="button" class="btn-xs btn-danger" data-click="releaseRunReservation" data-a0="${esc(run.id)}"  title="核对预约归属与设备命令结束状态后，释放这笔已完成运行的遗留预约" data-busy-size="plain">释放预约</button>` : ''}`
-                    : ['flashing', 'aoa_recovering'].includes(run.status)
+                    : ['flashing', 'aoa_recovering', 'wifi_connecting'].includes(run.status)
                     ? '<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止" data-busy-size="long">设备操作中不可取消</button>'
                     : `<button type="button" class="btn-xs danger" data-click="cancelRun" data-a0="${esc(run.id)}"  data-busy-size="short">取消</button>`}
 
@@ -178,23 +178,15 @@ async function changeRunHistoryPage(view, direction) {
 }
 
 // 反向链：从 ATS 运行卡片跳回发起该运行的私人助理 会话页。卡片点击
-// 不经过 loadEvents，先写入目标 run 的上下文再导航，避免 Agent 页续接
-// 上一次查看的 run（act-bridge 只把 data-a0 的 run id 传进来）。
-function jumpToAgentConversation(runId) {
+// Both list and detail use the same exact Run read and navigation payload.
+async function jumpToAgentConversation(runId) {
     const target = String(runId || '').trim();
     if (!target) return;
-    const run = atsRuns.find(item => item.id === target);
-    window.GmsEmbeddedWorkspace?.update({
-        automation_run_id: target,
-        worker_id: run?.worker_id || selectedWorkerId(),
-        cluster_job_id: run?.cluster_job_id || '',
-        attempt_id: run?.attempt_id || '',
-        report_id: run?.report_id || '',
-        report_timestamp: run?.report_timestamp || '',
-        gerrit_change_id: run?.gerrit_change_id || '',
-        gerrit_patchset: run?.gerrit_patchset || '',
+    return withAtsRead('run-navigation', undefined, async signal => {
+        const run = await resolveReportRun(target, {signal});
+        if (!run || signal.aborted || !window.GmsEmbeddedWorkspace.isVisible()) return;
+        window.GmsEmbeddedWorkspace?.navigate('agent', atsRunNavigationContext(run));
     });
-    window.GmsEmbeddedWorkspace?.navigate('agent', {origin_page: 'automation'});
 }
 
 async function retryRun(runId) {

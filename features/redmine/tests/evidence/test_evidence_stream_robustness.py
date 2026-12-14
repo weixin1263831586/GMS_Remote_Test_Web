@@ -238,6 +238,7 @@ async def test_attachment_failure_removes_part_after_pipeline_exits(tmp_path, mo
 
     class Response:
         status = 200
+        headers: dict[str, str] = {}
         content = Content()
 
         async def __aenter__(self):
@@ -256,7 +257,7 @@ async def test_attachment_failure_removes_part_after_pipeline_exits(tmp_path, mo
         monkeypatch.setattr("features.redmine.evidence.fetch.os.fsync", fail_sync)
     task = asyncio.create_task(fetcher._download_attachment(
         Session(), "https://redmine.example", {"id": "123", "filename": "a.bin"},
-        {}, artifact, snapshot_dir,
+        {}, artifact, snapshot_dir, issue_id=1,
     ))
     if failure == "cancel":
         await asyncio.wait_for(reading.wait(), timeout=5)

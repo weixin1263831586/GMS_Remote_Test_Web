@@ -267,3 +267,10 @@ backend 实现之前：
 - [docs/usbip/overview.md](overview.md)
 - [docs/usbip/troubleshooting.md](troubleshooting.md)
 - [docs/deployment/](../deployment/)
+
+### 可选 Flash 擦除（本地 USB）
+
+固件弹框的“擦除 Flash”默认关闭，开启后只允许人工提权的单台本地 USB 设备。
+`erase_flash=true` 与历史 `wipe_data` 不同，表示全存储擦除。现阶段 Agent、USB/IP 源端及集群暂存入口明确拒绝该选项。
+在固件 SFI 预检、设备锁、执行租约及唯一 Loader 检查后，使用 `ld` 确认唯一 LocationID；以 `-s` 绑定原设备位置，进入 MaskROM（`rd 3`），再执行 `ef update.img`。只有确认擦除成功且原 LocationID 恢复后才执行 `uf update.img`。
+支持 `ef <firmware>` 的工具可复用固件内置 Loader（参见 [Firefly 说明](https://wiki.t-firefly.com/en/ROC-RK3506B-CC/upgrade_firmware.html)）。工具不支持、位置歧义或擦除失败时停止，不降级为普通升级。实际工具版本及设备仍需实机验收。

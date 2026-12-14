@@ -52,14 +52,6 @@
     box-shadow: none;
 }
 
-/* Keep keyboard focus visible inside the icon hit area, without crossing
-   the surrounding input border or changing the input's own focus style. */
-.password-input-wrap > button.password-visibility-toggle:focus-visible,
-:is(.auth-gate, .modal, .modal-backdrop) .modal-content .password-input-wrap > button.password-visibility-toggle:focus-visible {
-    outline: 2px solid var(--primary-light);
-    outline-offset: -2px;
-}
-
 /* Column forms must not stretch the password wrapper vertically. */
 .agent-access-field > .password-input-wrap {
     flex: 0 1 auto;
@@ -104,7 +96,7 @@ button:where(
 ):not(:where(
     [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
@@ -112,6 +104,7 @@ button:where(
 )) {
     box-sizing: border-box;
     display: inline-block;
+    align-content: center;
     vertical-align: middle;
     min-height: var(--ui-filter-control-height, var(--ui-control-height-dense));
     height: auto;
@@ -130,12 +123,82 @@ button:where(
     transition: color .15s ease, border-color .15s ease, background-color .15s ease;
     box-shadow: none;
 }
-/* Icon-and-label actions retain alignment without forcing a text-only button
-   into flex layout (which would suppress intentional line breaks). */
-button:not([hidden]):where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-primary,.btn-danger,.primary,.secondary,.ka-btn,[data-busy-size]):has(> svg.ui-icon):not(:where(.ui-icon-button,.ui-sidebar-entry,.ui-segmented button)):not(:has(br)) {
+/* One content layout for ordinary, segmented and pagination actions.
+   Keep explicit line breaks/rich labels in their block formatting context.
+   The gap belongs to the group, never to a leading or trailing icon. */
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)),
+button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    gap: var(--ui-control-icon-gap-compact);
+    line-height: var(--ui-control-line-height);
+    text-align: center;
+}
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)):has(> :is(.ui-icon, .test-action-icon, .reboot-icon)) > :is(.ui-icon, .test-action-icon, .reboot-icon),
+button:where(.ui-segmented .btn-xs, .ui-pagination button):not(:where([hidden], :has(> :not(.ui-icon, .test-action-icon, .reboot-icon)))):has(> :is(.ui-icon, .test-action-icon, .reboot-icon)) > :is(.ui-icon, .test-action-icon, .reboot-icon) {
+    flex: none;
+    margin-inline: 0;
+    vertical-align: middle;
+}
+/* Font fallback may place visible CJK/Latin ink above its centered line box.
+   Reserve one CSS pixel of downward optical compensation without moving the
+   button frame, changing its minimum height or shifting glyph-only controls.
+   Keep the adjustment on the common pure-text action role, not on a dialog. */
+button:where(
+    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
+    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
+    .tech-row-action, .ui-more-dropdown button,
+    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
+    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
+    .modal-content .modal-buttons button, .modal-content .modal-footer button,
+    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
+    .agent-access-form-actions button
+):not(:where(
+    :has(> *), [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
+    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
+    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
+    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
+    .tools-category-name, .btn-act, .modal-window-header-actions button,
+    .ui-multi-select-trigger, select > button
+)) {
+    --ui-action-content-block-start: 2px;
+    padding-block-start: var(--ui-action-content-block-start);
 }
 button:where(
     .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
@@ -149,7 +212,7 @@ button:where(
 ):not(:where(
     [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
@@ -162,14 +225,14 @@ button:where(
 }
 button:is(.btn-primary,.primary),
 :where(.modal-content,.tech-dialog) button[type="submit"]:not(:where(.btn-danger,.danger,.warn)),
-:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.trend-start-btn,.ui-more-dropdown button,.ui-multi-select-trigger,select > button)) {
+:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.ui-more-dropdown button,.ui-multi-select-trigger,select > button)) {
     background: var(--primary-strong);
     border-color: var(--primary-color);
     color: var(--text-on-accent);
 }
 :is(button:is(.btn-primary,.primary),
 :where(.modal-content,.tech-dialog) button[type="submit"]:not(:where(.btn-danger,.danger,.warn)),
-:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.trend-start-btn,.ui-more-dropdown button,.ui-multi-select-trigger,select > button))):hover:not(:disabled) {
+:where(.ui-dashboard,.ui-data-table-controls) button:not(:where(.btn-xxs,.btn-xs,.btn-small,.btn-lg,.btn-danger,.danger,.warn,.secondary,.ka-btn:not(.primary),.ui-icon-button,.password-visibility-toggle,.ui-pagination button,.select-add-btn,.workspace-tab,[role="tab"],.ui-segmented button,.table-detail-link,.critical-text-button,.page-stat-card,.worker-dot,.ui-more-dropdown button,.ui-multi-select-trigger,select > button))):hover:not(:disabled) {
     background: var(--ui-primary-hover-bg);
     border-color: var(--primary-light);
 }
@@ -191,7 +254,7 @@ button:where(
 ):not(:where(
     [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
@@ -201,24 +264,6 @@ button:where(
     cursor: not-allowed;
     transform: none;
 }
-button:where(
-    .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
-    .primary, .secondary, .danger, .warn, .ka-btn, [data-busy-size], .ui-control--dense, .ui-workspace-control,
-    .tech-row-action, .ui-more-dropdown button,
-    .ui-standalone-controls button, .ui-dashboard button, .ui-data-table-controls button,
-    .ui-toolbar button, .page-header-actions button, .workspace-actions button, .ui-table-actions button, .ui-workspace-toolbar button,
-    .modal-content .modal-buttons button, .modal-content .modal-footer button,
-    .modal-content .modal-actions button, .tech-dialog .tech-dialog-footer button,
-    .agent-access-form-actions button
-):not(:where(
-    [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
-    [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
-    .table-detail-link, .critical-text-button, .ui-compact-list-copy,
-    .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
-    .tools-category-name, .btn-act, .modal-window-header-actions button,
-    .ui-multi-select-trigger, select > button
-)):focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
 @media (max-width: 560px) and (pointer: coarse) {
     button:where(
     .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
@@ -232,7 +277,7 @@ button:where(
 ):not(:where(
     [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle, .workspace-tab,
     [role="tab"], .ui-segmented button, .select-add-btn, .ui-pagination button,
-    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button, .trend-start-btn,
+    .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
     .table-detail-link, .critical-text-button, .ui-compact-list-copy,
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
@@ -307,7 +352,7 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
     :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
     .suite-browser-filter, .suite-file-search, .apk-search-input,
     .entry-field, .combo-box, .drop-zone
-):not(:disabled,[aria-disabled="true"]):focus-visible { outline: 1px solid var(--primary-color); outline-offset: -1px; }
+):not(:disabled,[aria-disabled="true"]):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible { outline: 1px solid var(--primary-color); outline-offset: -1px; }
 
 :is(
     :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
@@ -414,7 +459,8 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 .settings-field-row > * { min-width: 0; }
 .settings-field-row > label { display: flex; align-items: center; gap: var(--ui-spacing-xs); }
 .settings-field-row > .settings-field-help { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
-.settings-field-row > .settings-action-row { margin: 0; }
+/* Inline field input and action share one non-wrapping row; the input can shrink. */
+.settings-field-row > .settings-action-row { margin: 0; flex-wrap: nowrap; }
 /* Inline field actions share the available field column, not a full toolbar's
    preferred input basis. On narrow layouts the row can still wrap. */
 .settings-field-row > .settings-action-row > :is(input, select, .select-with-add) {
@@ -463,6 +509,8 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         inline-size: anchor-size(width);
         min-inline-size: 0;
         max-block-size: min(320px, 60dvh);
+        /* Prefer below when the menu fits; retain the UA viewport fallbacks. */
+        position-try-order: normal;
         overflow: auto;
     }
     /* Long-label menus may grow independently of the closed trigger. Ordinary

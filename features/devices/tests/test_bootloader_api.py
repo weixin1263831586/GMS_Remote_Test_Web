@@ -5,8 +5,11 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from features.devices import bootloader_api
+import pytest
+
+from features.devices import bootloader_api, device_lock_manager
 from foundation.command_result import CommandResult
+from foundation.remote_execution import load_remote_execution
 
 
 class _RecordingSSHManager:
@@ -72,12 +75,34 @@ def test_failed_lock_script_records_failure_and_recovers_device(
     )
     _patch_lock_runtime(monkeypatch, tmp_path, manager)
 
-    response = bootloader_api._run_bootloader_lock_block(
-        {},
+    # bootloader_* 属不可逆执行：begin_remote_execution 在 conftest 绑定的
+    # 隔离 DeviceClaimRegistry 上校验活租约，tokens 必须携带真实
+    # acquire 出的 lease id/generation，测试结束再 release。
+    locked, records = device_lock_manager.lock_devices(
         ["RK3562GMS1"],
-        "lock",
-        tokens=[{"device_id": "RK3562GMS1", "lease_id": "lease-1", "generation": 1}],
+        "fixture-owner",
+        "fixture-owner",
+        source_id="bootloader-lock:fixture",
+        source_type="firmware",
     )
+    assert locked, records
+    claim = records[0]
+    try:
+        response = bootloader_api._run_bootloader_lock_block(
+            {},
+            ["RK3562GMS1"],
+            "lock",
+            tokens=[{
+                "device_id": "RK3562GMS1",
+                "lease_id": str(claim["id"]),
+                "generation": int(claim["generation"]),
+            }],
+        )
+    finally:
+        device_lock_manager.registry.release(
+            "bootloader-lock:fixture",
+            device_keys=[f"{device_lock_manager.local_worker_id}:RK3562GMS1"],
+        )
     payload = json.loads(response.body)
 
     assert payload["success"] is False
@@ -90,6 +115,71 @@ def test_failed_lock_script_records_failure_and_recovers_device(
     ), manager.commands
     # 失败后设备被尽力重启回系统，而不是留在 fastboot“无法开机”。
     assert "fastboot -s RK3562GMS1 reboot" in manager.commands
+
+
+def test_unlock_that_leaves_the_device_in_recovery_is_reported_as_applied(
+    monkeypatch, tmp_path,
+) -> None:
+    """端到端：脚本成功、oem 命令成功，但设备始终停在 recovery。
+
+    这正是真实故障现场（RK3588GMS2 解锁后 dm-verity 仍 enforcing，落回
+    recovery）。命令已生效，绝不能报成 unlock failed。
+    """
+    manager = _RecordingSSHManager(
+        script_result=CommandResult(code=0),
+        fastboot_listing="RK3588GMS2\tfastboot\n",
+    )
+    _patch_lock_runtime(monkeypatch, tmp_path, manager)
+    # 设备在 fastboot 阶段；解锁后 adb 一直报 recovery，永远不会变 device。
+    monkeypatch.setattr(
+        manager, "execute_command",
+        lambda _ssh, cmd, timeout=0: (
+            manager.commands.append(cmd),
+            CommandResult(stdout="recovery\n", code=0)
+            if cmd.endswith("get-state")
+            else (
+                CommandResult(stdout=manager.fastboot_listing, code=0)
+                if cmd == "fastboot devices"
+                else CommandResult(code=0)
+            ),
+        )[-1],
+    )
+
+    locked, records = device_lock_manager.lock_devices(
+        ["RK3588GMS2"],
+        "fixture-owner",
+        "fixture-owner",
+        source_id="bootloader-unlock:fixture",
+        source_type="firmware",
+    )
+    assert locked, records
+    claim = records[0]
+    try:
+        response = bootloader_api._run_bootloader_lock_block(
+            {},
+            ["RK3588GMS2"],
+            "unlock",
+            tokens=[{
+                "device_id": "RK3588GMS2",
+                "lease_id": str(claim["id"]),
+                "generation": int(claim["generation"]),
+            }],
+        )
+    finally:
+        device_lock_manager.registry.release(
+            "bootloader-unlock:fixture",
+            device_keys=[f"{device_lock_manager.local_worker_id}:RK3588GMS2"],
+        )
+    payload = json.loads(response.body)
+
+    results = payload["details"]["results"]
+    assert results[0]["applied_pending_boot"] is True
+    assert results[0]["success"] is False
+    assert "已生效" in results[0]["error"]
+    assert "recovery" in results[0]["error"]
+    # 响应语义：已生效 + 设备未启动，而不是命令失败。
+    assert "applied but the device did not reach Android" in payload["error"]
+    assert "unlock failed" not in payload["error"]
 
 
 def test_operation_without_per_device_results_is_not_success() -> None:
@@ -107,6 +197,65 @@ def test_adb_ready_requires_exact_successful_device_state() -> None:
     assert bootloader_api._adb_state_is_ready("device\n", 0)
     assert not bootloader_api._adb_state_is_ready("error: device not found\n", 0)
     assert not bootloader_api._adb_state_is_ready("device\n", 1)
+
+
+def test_registered_adbd_without_a_usable_shell_is_not_ready(
+    monkeypatch, tmp_path,
+) -> None:
+    """get-state=device 但 shell 连接即关闭时不能判定为解锁完成。
+
+    开机过程中 adbd 会先注册、shell 稍后才可用；若只信 get-state 就会把
+    "还在开机"误报成操作成功，掩盖设备其实没起来。
+    """
+    class _ShellClosedManager(_RecordingSSHManager):
+        def execute_command(self, _ssh, cmd, timeout=0):
+            self.commands.append(cmd)
+            if cmd.startswith("bash "):
+                return CommandResult(code=0)
+            if cmd == "fastboot devices":
+                return CommandResult(stdout="RK3588GMS2\tfastboot\n", code=0)
+            if cmd.endswith("get-state"):
+                return CommandResult(stdout="device\n", code=0)
+            if "shell echo ready" in cmd:
+                return CommandResult(stderr="error: closed", code=1)
+            return CommandResult(code=0)
+
+    manager = _ShellClosedManager(
+        script_result=CommandResult(code=0),
+        fastboot_listing="RK3588GMS2\tfastboot\n",
+    )
+    _patch_lock_runtime(monkeypatch, tmp_path, manager)
+
+    locked, records = device_lock_manager.lock_devices(
+        ["RK3588GMS2"],
+        "fixture-owner",
+        "fixture-owner",
+        source_id="bootloader-shell-closed:fixture",
+        source_type="firmware",
+    )
+    assert locked, records
+    claim = records[0]
+    try:
+        response = bootloader_api._run_bootloader_lock_block(
+            {},
+            ["RK3588GMS2"],
+            "unlock",
+            tokens=[{
+                "device_id": "RK3588GMS2",
+                "lease_id": str(claim["id"]),
+                "generation": int(claim["generation"]),
+            }],
+        )
+    finally:
+        device_lock_manager.registry.release(
+            "bootloader-shell-closed:fixture",
+            device_keys=[f"{device_lock_manager.local_worker_id}:RK3588GMS2"],
+        )
+    results = json.loads(response.body)["details"]["results"]
+
+    assert results[0]["success"] is False
+    assert results[0]["applied_pending_boot"] is True
+    assert any("shell echo ready" in cmd for cmd in manager.commands)
 
 
 def test_failed_bootloader_result_is_not_reported_as_success() -> None:
@@ -127,3 +276,265 @@ def test_failed_bootloader_result_is_not_reported_as_success() -> None:
     assert payload["code"] == "UPSTREAM_FAILURE"
     assert payload["details"]["summary"]["failed"] == 1
     assert "Bootloader remains locked" in payload["error"]
+
+
+def test_applied_but_unbooted_result_is_not_reported_as_a_failed_command() -> None:
+    """命令已生效、设备没回 Android 时不能报成 unlock failed。
+
+    设备可能停在 recovery（例如解锁后 dm-verity 仍 enforcing）。报 failed 会
+    让调用方重复下发解锁这一高风险操作，而设备状态早已改变。
+    """
+    response = bootloader_api._bootloader_operation_response(
+        [
+            {
+                "device": "RK3588GMS2",
+                "success": False,
+                "applied_pending_boot": True,
+                "error": "设备操作命令已生效，但设备未在 60 秒内启动到 Android"
+                         "（当前 adb 状态: recovery）",
+            }
+        ],
+        "unlock",
+    )
+    payload = json.loads(response.body)
+
+    assert response.status_code == 502
+    assert payload["success"] is False
+    assert "applied but the device did not reach Android" in payload["error"]
+    # 不允许出现"命令失败"的措辞，否则会诱导重复执行不可逆操作。
+    assert "unlock failed" not in payload["error"]
+    assert "recovery" in payload["error"]
+    actions = " ".join(item["action"] for item in payload["next_actions"])
+    assert "不要重复执行" in actions
+
+
+def test_mixed_failures_keep_the_plain_failed_semantics() -> None:
+    """只有全部失败记录都是"已生效未启动"时才能改变语义。"""
+    response = bootloader_api._bootloader_operation_response(
+        [
+            {
+                "device": "RK3588GMS2",
+                "success": False,
+                "applied_pending_boot": True,
+                "error": "命令已生效但设备未启动到 Android",
+            },
+            {
+                "device": "RK3562GMS1",
+                "success": False,
+                "error": "fastboot: device not found",
+            },
+        ],
+        "unlock",
+    )
+    payload = json.loads(response.body)
+
+    assert "unlock failed" in payload["error"]
+    assert "fastboot: device not found" in payload["error"]
+
+# ==================== 精确租约与退出确认回归 ====================
+
+
+class _ReadyAndroidManager(_RecordingSSHManager):
+    """脚本成功且设备快速回到 Android（get-state/shell 就绪）。"""
+
+    def execute_command(self, _ssh, cmd, timeout=0):
+        self.commands.append(cmd)
+        if cmd.startswith("bash "):
+            return self.script_result
+        if cmd == "fastboot devices":
+            return CommandResult(stdout=self.fastboot_listing, code=0)
+        if cmd.endswith("get-state"):
+            return CommandResult(stdout="device\n", code=0)
+        if "shell echo ready" in cmd:
+            return CommandResult(stdout="ready\n", code=0)
+        return CommandResult(code=0)
+
+
+def _lease_tokens(records):
+    """生产形态的租约 token：device_id 是 device_key（worker:serial）。"""
+    return [
+        {
+            "device_id": row["device_key"],
+            "lease_id": str(row["id"]),
+            "generation": int(row["generation"]),
+        }
+        for row in records
+    ]
+
+
+@contextlib.contextmanager
+def _locked(source, serials):
+    """acquire 后交给用例，退出时按 device_key 精确释放本 source。"""
+    locked, records = device_lock_manager.lock_devices(
+        serials, "fixture-owner", "fixture-owner",
+        source_id=source, source_type="firmware",
+    )
+    assert locked, records
+    try:
+        yield records
+    finally:
+        device_lock_manager.registry.release(
+            source, device_keys=[row["device_key"] for row in records],
+        )
+
+
+def _run_lock_block(manager, monkeypatch, tmp_path, devices, tokens, source):
+    _patch_lock_runtime(monkeypatch, tmp_path, manager)
+    holder: dict = {}
+    response = bootloader_api._run_bootloader_lock_block(
+        {}, devices, "lock", tokens=tokens, source_id=source, result_holder=holder,
+    )
+    return response, holder
+
+
+def _execution_receipt(item, claim):
+    """结果带出的执行收据必须绑定该设备自己的精确租约。"""
+    assert item["claim_id"] == str(claim["id"])
+    assert item["claim_generation"] == int(claim["generation"])
+    execution = load_remote_execution(str(item["execution_id"]))
+    assert execution is not None
+    assert execution.claim_id == str(claim["id"])
+    assert execution.claim_generation == int(claim["generation"])
+    return execution
+
+
+def test_each_device_is_executed_under_its_own_lease(monkeypatch, tmp_path) -> None:
+    """两台设备各自以自己的租约执行并登记，第二台不得沿用第一台的 token。"""
+    manager = _ReadyAndroidManager(
+        script_result=CommandResult(code=0),
+        fastboot_listing="RK3562GMS1\tfastboot\nRK3588GMS2\tfastboot\n",
+    )
+    source = "bootloader-own-lease:fixture"
+    with _locked(source, ["RK3562GMS1", "RK3588GMS2"]) as records:
+        response, _holder = _run_lock_block(
+            manager, monkeypatch, tmp_path,
+            ["RK3562GMS1", "RK3588GMS2"], _lease_tokens(records), source,
+        )
+    payload = json.loads(response.body)
+
+    assert payload["success"] is True, payload
+    by_device = {item["device"]: item for item in payload["data"]["results"]}
+    for row in records:
+        execution = _execution_receipt(by_device[row["serial"]], row)
+        assert execution.exit_confirmed and execution.exit_code == 0
+    assert any(" oem " in cmd and "RK3588GMS2" in cmd for cmd in manager.commands)
+
+
+@pytest.mark.parametrize("mode", ["stale_generation", "forged_device"])
+def test_refused_second_device_token_spares_that_device(
+    monkeypatch, tmp_path, mode,
+) -> None:
+    """第二台 token 失效（旧 generation）或错标他机（携带他机活租约）时：
+    该设备不被触碰、无执行收据、不保留锁；第一台仍按自己的租约完成。"""
+    manager = _ReadyAndroidManager(
+        script_result=CommandResult(code=0),
+        fastboot_listing="RK3562GMS1\tfastboot\nRK3588GMS2\tfastboot\n",
+    )
+    source = "bootloader-refused-token:fixture"
+    with _locked(source, ["RK3562GMS1", "RK3588GMS2"]) as records:
+        first, second = records
+        tokens = _lease_tokens(records)
+        takeover_key = f"{source}:takeover"
+        if mode == "stale_generation":
+            # 模拟接管：第二台以新 source 重新取得，generation 前进，旧 token 失效。
+            device_lock_manager.registry.release(
+                source, device_keys=[second["device_key"]],
+            )
+            relocked, takeover = device_lock_manager.registry.acquire(
+                [{
+                    "device_key": second["device_key"],
+                    "worker_id": second["worker_id"],
+                    "serial": second["serial"],
+                }],
+                owner_id="fixture-owner", username="fixture-owner",
+                source_type="firmware", source_id=takeover_key, ttl_seconds=600,
+            )
+            assert relocked, takeover
+            assert int(takeover[0]["generation"]) > int(second["generation"])
+        else:
+            tokens[1] = {
+                "device_id": f"{device_lock_manager.local_worker_id}:RK9999GMS9",
+                "lease_id": str(first["id"]),
+                "generation": int(first["generation"]),
+            }
+        try:
+            response, holder = _run_lock_block(
+                manager, monkeypatch, tmp_path,
+                ["RK3562GMS1", "RK3588GMS2"], tokens, source,
+            )
+        finally:
+            device_lock_manager.registry.release(
+                takeover_key, device_keys=[second["device_key"]],
+            )
+    payload = json.loads(response.body)
+    results = {item["device"]: item for item in payload["details"]["results"]}
+
+    assert results["RK3562GMS1"]["success"] is True
+    _execution_receipt(results["RK3562GMS1"], first)
+    refused = results["RK3588GMS2"]
+    assert refused["success"] is False
+    assert "设备锁" in refused["error"]
+    assert "execution_id" not in refused
+    assert holder == {}
+    assert not any(
+        "RK3588GMS2" in cmd
+        and (" oem " in cmd or "reboot" in cmd or cmd.startswith("bash "))
+        for cmd in manager.commands
+    ), manager.commands
+    # 混合结果语义：仅对确认未生效的设备单独重试。
+    assert response.status_code == 502
+    assert "RK3588GMS2" in payload["error"]
+    assert any("单独重试" in item["action"] for item in payload["next_actions"])
+
+
+@pytest.mark.parametrize(
+    "stage, expected_kind, pending, bash_count",
+    [
+        ("oem", "bootloader_lock", False, 0),
+        ("script", "bootloader_reboot_script", True, 1),
+    ],
+)
+def test_unconfirmed_exit_retains_lock_and_stops_the_chain(
+    monkeypatch, tmp_path, stage, expected_kind, pending, bash_count,
+) -> None:
+    """退出码 0 但未观察到退出确认：保留锁并停在原地；后续（兜备选 oem、
+    脚本、状态轮询、恢复重启）一律不下发。"""
+    class _UnconfirmedManager(_RecordingSSHManager):
+        def execute_command(self, _ssh, cmd, timeout=0):
+            self.commands.append(cmd)
+            hit = (" oem " in cmd) if stage == "oem" else cmd.startswith("bash ")
+            if hit:
+                return CommandResult(code=0, remote_exit_confirmed=False)
+            if cmd == "fastboot devices":
+                return CommandResult(stdout=self.fastboot_listing, code=0)
+            return CommandResult(code=0)
+
+    manager = _UnconfirmedManager(
+        script_result=CommandResult(code=0),
+        fastboot_listing="RK3562GMS1\tfastboot\n",
+    )
+    source = f"bootloader-unconfirmed-{stage}:fixture"
+    with _locked(source, ["RK3562GMS1"]) as records:
+        claim = records[0]
+        response, holder = _run_lock_block(
+            manager, monkeypatch, tmp_path,
+            ["RK3562GMS1"], _lease_tokens(records), source,
+        )
+    payload = json.loads(response.body)
+    item = payload["details"]["results"][0]
+
+    assert item["retain_lock"] is True
+    assert bool(item.get("applied_pending_boot")) is pending
+    assert item["remote_confirmation"] == "unconfirmed"
+    execution = _execution_receipt(item, claim)
+    assert not execution.exit_confirmed and execution.disconnected
+    assert execution.kind == expected_kind
+    assert holder == {"retain_lock": True}
+    # 链条停止：oem 恰一次（无兜备选）；未确认之后的命令不再下发。
+    assert sum(" oem " in cmd for cmd in manager.commands) == 1
+    assert sum(cmd.startswith("bash ") for cmd in manager.commands) == bash_count
+    assert not any(
+        "get-state" in cmd or "reboot" in cmd for cmd in manager.commands
+    ), manager.commands
+    assert response.status_code == 502
+    assert "remote command exit could not be confirmed" in payload["error"]

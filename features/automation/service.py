@@ -11,16 +11,18 @@ from urllib.parse import urlparse
 
 from features.auth import (
     CurrentUser,
+    auth_service,
     automation_granted_capabilities,
     require_human_automation_creator,
 )
+from features.automation.build_inputs import build_parameters, patchset_request
 from features.automation.executors import (
     HttpAutomationExecutor,
     StubAutomationExecutor,
 )
 from features.automation.models import TERMINAL_STATUSES, AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator
-from features.automation.plan_models import RetryPolicy
+from features.automation.plan_models import RetryPolicy, workflow_wifi_ssid
 from features.automation.profiles import (
     load_profiles,
     match_profiles,
@@ -29,6 +31,7 @@ from features.automation.profiles import (
     upsert_profile,
 )
 from features.automation.repository import AutomationStore
+from features.automation.stage_retry import validate_stage_retries
 from foundation.cluster_port import worker_devices, worker_suites
 from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
@@ -56,12 +59,14 @@ class AutomationService:
         gerrit_query: GerritQuery | None = None,
         device_manager: Any = None,
         cluster_provider: Callable[[], Any] | None = None,
+        account_resolver: Callable[[str], CurrentUser | None] | None = None,
     ):
         self.store = store
         self.profiles_path = profiles_path
         self.gerrit_query = gerrit_query
         self._device_manager = device_manager
         self._cluster_provider = cluster_provider
+        self._account_resolver = account_resolver or auth_service.get_enabled_account
 
     @staticmethod
     def new_run_id() -> str:
@@ -169,6 +174,7 @@ class AutomationService:
         if principal is not None and owner_id != principal.resource_owner_id:
             raise ValueError('Automation creator does not match authenticated owner')
         retry_policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
+        validate_stage_retries(plan)
         validate_execution_options(plan)
         build_plan = plan.get('build') if isinstance(plan.get('build'), dict) else {}
         flash_plan = plan.get('flash') if isinstance(plan.get('flash'), dict) else {}
@@ -184,6 +190,11 @@ class AutomationService:
             raise ValueError(
                 'test_plan.build and test_plan.flash.firmware_share_id are mutually exclusive'
             )
+        self._require_patch_authority(build_plan, principal)
+        if 'gerrit_patch' in build_plan:
+            patch = patchset_request(build_plan['gerrit_patch'])
+            body['gerrit_change_id'] = patch['change_id']
+            body['gerrit_patchset'] = patch['patchset']
         if flash_plan.get('mode') != 'skip' and not (has_build or has_artifact or body.get('jenkins_job')):
             raise ValueError('Firmware artifact or build configuration is required')
         # test_mode=skip 表示纯烧写/纯 AOA 工作流（私人助理 的 flash_only
@@ -205,7 +216,7 @@ class AutomationService:
         from .recovery_executor import freeze_recovery
 
         freeze_recovery(plan, owner_id)
-        self._prepare_cluster_plan(body, plan)
+        self._prepare_cluster_plan(body, plan, owner_id=owner_id)
         create_request = AutomationRunCreateRequest(**body)
         run_data = create_request.to_run_dict(self.new_run_id())
         run_data["created_by"] = owner_id
@@ -229,6 +240,7 @@ class AutomationService:
         # 与 create 同一 human-only 边界：预检结果不能比实际创建更宽松。
         require_human_automation_creator(principal)
         RetryPolicy.model_validate(plan.get('retry_policy') or {})
+        validate_stage_retries(plan)
         validate_execution_options(plan)
         # test_mode=skip（纯烧写/纯 AOA）时不要求 test_type，语义同 create。
         if (
@@ -250,6 +262,7 @@ class AutomationService:
             raise ValueError(
                 'test_plan.build and test_plan.flash.firmware_share_id are mutually exclusive'
             )
+        self._require_patch_authority(build, principal)
         if flash.get('mode') != 'skip' and not (
             has_build or has_artifact or body.get('jenkins_job')
         ):
@@ -261,7 +274,7 @@ class AutomationService:
         from .recovery_executor import freeze_recovery
 
         freeze_recovery(plan, principal.resource_owner_id if principal else "")
-        cluster = self._prepare_cluster_plan(body, plan)
+        cluster = self._prepare_cluster_plan(body, plan, owner_id=principal.resource_owner_id if principal else "")
         return {
             'ready': True,
             'worker_id': plan.get('worker_id', ''),
@@ -276,8 +289,16 @@ class AutomationService:
         }
 
     def _prepare_cluster_plan(
-        self, body: dict[str, Any], plan: dict[str, Any]
+        self, body: dict[str, Any], plan: dict[str, Any], *, owner_id: str = "",
     ) -> dict[str, Any]:
+        wifi_ssid = workflow_wifi_ssid(plan)
+        if wifi_ssid:
+            from foundation.config import config_manager
+
+            config_manager.get_wifi_defaults(strict_ssid=wifi_ssid)
+            selector = plan.get('device_selector') or {}
+            if len(body.get('devices') or []) > 1 or int(selector.get('min_count') or 1) != 1:
+                raise ValueError('Verified Wi-Fi workflow currently requires one device')
         if self._cluster_provider is None:
             return {'runtime_checked': False}
         try:
@@ -293,15 +314,18 @@ class AutomationService:
         build = plan.get('build') if isinstance(plan.get('build'), dict) else {}
         jenkins = plan.get('jenkins') if isinstance(plan.get('jenkins'), dict) else {}
         if build.get('provider') == 'ssh' or build.get('server_id'):
-            from features.build import get_build_service
+            from features.build import BuildExecutionError, BuildNotFoundError, get_build_service
 
-            build_service = get_build_service()
-            server_ids = {item.get('id') for item in build_service.list_servers()}
-            template_ids = {item.get('id') for item in build_service.list_templates()}
-            if not build.get('server_id') or build.get('server_id') not in server_ids:
-                raise ValueError(f"Build server is not configured: {build.get('server_id') or '-'}")
-            if not build.get('template_id') or build.get('template_id') not in template_ids:
-                raise ValueError(f"Build template is not configured: {build.get('template_id') or '-'}")
+            try:
+                get_build_service().validate_definition(
+                    str(build.get('server_id') or ''),
+                    str(build.get('template_id') or 'rk-android-build'),
+                    build_parameters(build),
+                    sdk_source_id=str(build.get('sdk_source_id') or '').strip(),
+                    patch_requested='gerrit_patch' in build,
+                )
+            except (BuildExecutionError, BuildNotFoundError) as exc:
+                raise ValueError(str(exc)) from exc
         if body.get('jenkins_job') and not str(jenkins.get('base_url') or '').strip():
             raise ValueError('test_plan.jenkins.base_url is required for a Jenkins build')
 
@@ -360,7 +384,8 @@ class AutomationService:
         if plan.get('shard_count', 0) > (len(body.get('devices') or []) or minimum):
             raise ValueError('Shard count exceeds the selected or requested device count')
         flash = plan.get('flash') if isinstance(plan.get('flash'), dict) else {}
-        requires_local_usb = flash.get('mode') != 'skip'
+        aoa_enabled = (plan.get('aoa') or {}).get('mode') == 'user_build_recovery'
+        requires_local_usb = flash.get('mode') != 'skip' or aoa_enabled
         full_suite = not (
             plan.get('retry_dir') or plan.get('test_module')
             or plan.get('test_case') or plan.get('modules')
@@ -370,7 +395,7 @@ class AutomationService:
             if full_suite and suite_test_type == 'CTS' else 0
         )
         if requires_local_usb and minimum != 1:
-            raise ValueError('Firmware flashing requires device_selector.min_count = 1')
+            raise ValueError('Firmware flashing and AOA require device_selector.min_count = 1')
 
         all_suites = [
             suite for suite in worker_suites(cluster)
@@ -381,12 +406,12 @@ class AutomationService:
             )
             and (not suite_path or suite.get('tools_path') == suite_path)
         ]
+        # The Cluster directory includes heartbeat freshness and admission
+        # state, unlike a raw inventory record. Read it once for this preflight.
+        worker_directory = {item['id']: item for item in cluster.list_workers() if item.get('id')}
         if test_mode_skip:
             # 纯烧写/纯 AOA run：不要求测试套件，只校验 Worker 可执行性。
-            worker = next(
-                (item for item in cluster.list_workers() if item.get('id') == worker_id),
-                None,
-            )
+            worker = worker_directory.get(worker_id)
             if not worker:
                 raise ValueError(f'Worker {worker_id} is not online')
             if not cluster.has_command_agent(worker_id):
@@ -406,7 +431,7 @@ class AutomationService:
                 constrained = any(selector.get(key) for key in ('product', 'variant', 'build_id', 'android_version', 'board', 'serial_prefix'))
                 advanced = bool(plan.get('preparations') or plan.get('shard_count'))
                 if advanced:
-                    suite_worker = next((item for item in cluster.list_workers() if item.get('id') == suite.get('worker_id')), {})
+                    suite_worker = worker_directory.get(suite.get('worker_id'), {})
                     if not (suite_worker.get('capabilities') or {}).get('execution_options_v1'):
                         last_error = 'No matching Worker supports preparations or explicit sharding; update the Worker Agent'
                         continue
@@ -440,10 +465,7 @@ class AutomationService:
             if not selected:
                 raise ValueError(last_error or 'No Worker has the requested suite and idle devices')
         else:
-            worker = next(
-                (item for item in cluster.list_workers() if item.get('id') == worker_id),
-                None,
-            )
+            worker = worker_directory.get(worker_id)
             if not worker:
                 raise ValueError(f'Worker {worker_id} is not online')
             if (plan.get('preparations') or plan.get('shard_count')) and not (worker.get('capabilities') or {}).get('execution_options_v1'):
@@ -468,10 +490,7 @@ class AutomationService:
                 raise ValueError(f'Test suite {requested} is not available on Worker {worker_id}')
 
         if required_memory and auto_selected:
-            auto_worker = next(
-                (item for item in cluster.list_workers() if item.get('id') == worker_id),
-                {},
-            )
+            auto_worker = worker_directory.get(worker_id, {})
             available_memory = float(auto_worker.get('memory_available_gb') or 0)
             if available_memory and available_memory < required_memory:
                 raise ValueError(
@@ -479,6 +498,10 @@ class AutomationService:
                     f'{required_memory:.1f} GB is required for full CTS'
                 )
 
+        if wifi_ssid and worker_id != cluster.config.local_worker_id:
+            wifi_worker = worker_directory.get(worker_id, {})
+            if (wifi_worker.get('capabilities') or {}).get('wifi_verification_v1') is not True:
+                raise ValueError('Selected Worker does not support verified Wi-Fi; update Worker Agent')
         suite_path = str((selected or {}).get('tools_path') or '')
         plan['worker_id'] = worker_id
         plan['test_suite'] = suite_path
@@ -526,9 +549,8 @@ class AutomationService:
             ]
             if unsupported:
                 raise ValueError(
-                    'ADB Proxy devices cannot be used for ATS firmware flashing '
-                    f'because they have no USB/Fastboot channel: {", ".join(unsupported)}; '
-                    'set flash.mode=skip for test-only runs'
+                    'ADB Proxy devices cannot be used for ATS firmware flashing or AOA '
+                    f'because they have no USB/Fastboot channel: {", ".join(unsupported)}'
                 )
             if len(requested_devices) < minimum:
                 raise ValueError(f'At least {minimum} devices are required')
@@ -560,7 +582,20 @@ class AutomationService:
                     f'Worker {worker_id} has {len(available)} idle devices; {minimum} required'
                 )
         if requires_local_usb and requested_devices and len(requested_devices) != 1:
-            raise ValueError('Firmware flashing requires exactly one device')
+            raise ValueError('Firmware flashing and AOA require exactly one device')
+        if requested_devices and aoa_enabled:
+            from .recovery_executor import RecoveryExecutorMixin
+
+            device_check = RecoveryExecutorMixin()
+            readiness = {'test_plan_json': json.dumps(plan), 'created_by': owner_id}
+            snapshots = device_check.snapshot_devices(
+                lambda _: list(inventory.values()), worker_id,
+                [{'id': device_id} for device_id in requested_devices], readiness,
+            )
+            readiness['devices_json'] = json.dumps(snapshots)
+            error = device_check.recovery_preflash_error(cluster, worker_id, readiness)
+            if error:
+                raise ValueError(error)
         body['devices'] = requested_devices
         return {
             'runtime_checked': True,
@@ -595,6 +630,44 @@ class AutomationService:
         if run is None:
             raise AutomationNotFoundError('Automation run not found')
         return run
+
+    def get_owned_run_by_source_key(
+        self, source_key: str, *, owner_id: str,
+    ) -> dict[str, Any] | None:
+        """Resolve a previously committed Agent submission without a second run.
+
+        Used solely after an idempotency-key collision: owner and source type
+        must match before the caller can attach a recovered conversation.
+        """
+        if not source_key or not owner_id:
+            return None
+        run = self.store.get_run_by_source_key(source_key)
+        if not run or (
+            run.get("created_by") != owner_id
+            or run.get("source_type") != "assistant_chat"
+        ):
+            return None
+        return run
+
+    def get_retry_successor(self, parent_run_id: str) -> dict[str, Any] | None:
+        """Resolve one committed ATS retry child without exposing its repository.
+
+        Follow-up decision and child creation commit in one transaction. The
+        owner, exact parent and retry index must all match; a source key alone
+        is not sufficient evidence for Agent correlation.
+        """
+        parent = self.get_run(parent_run_id)
+        if parent.get("followup_state") != "retried":
+            return None
+        root = parent.get("retry_root_run_id") or parent_run_id
+        index = int(parent.get("retry_index") or 0) + 1
+        child = self.store.get_run_by_source_key(f"retry:{root}:{index}")
+        if not child or (
+            child.get("retry_of_run_id") != parent_run_id
+            or child.get("created_by") != parent.get("created_by")
+        ):
+            raise AutomationNotFoundError("ATS retry successor not found")
+        return child
 
     def list_run_page(self, *, limit: int = 50, **filters: Any):
         return self.store.list_run_page(limit=limit, **filters)
@@ -631,7 +704,16 @@ class AutomationService:
         # 计算能力集合并校验，旧 Run 的能力快照仅作审计参考，不自动成为新
         # Run 的授权依据——否则提权过期或权限收回后仍可通过 Retry 复用
         # 历史高权限快照。
+        checkpoint = json.loads(old.get('result_json') or '{}').get('failure_checkpoint') or {}
+        if checkpoint.get('reconcile_required'):
+            raise ValueError('Previous run execution is not confirmed; reconcile before rerunning')
+        if old.get('device_reservation_id'):
+            from features.automation.orchestrator import cleanup_state
+
+            if cleanup_state(old) in {'pending', 'reconcile_required'}:
+                raise ValueError('Previous run device cleanup is not confirmed; reconcile before rerunning')
         retry_plan = json.loads(old['test_plan_json'])
+        self._require_patch_authority(retry_plan.get('build') or {}, principal)
         granted_capabilities = automation_granted_capabilities(
             principal, retry_plan, elevated=elevated
         )
@@ -703,10 +785,20 @@ class AutomationService:
     @staticmethod
     def _require_actor(principal: CurrentUser | None, declared: str) -> str:
         """Return the acting principal, refusing to borrow the owner's identity."""
-        actor = str(principal.actor_id if principal else declared or "").strip()
+        actor = str(declared or (principal.actor_id if principal else "")).strip()
         if not actor:
             raise ValueError("Automation run requires an explicit acting principal")
         return actor
+
+    @staticmethod
+    def _require_patch_authority(build: dict[str, Any], principal: CurrentUser | None) -> None:
+        if 'gerrit_patch' not in build:
+            return
+        patchset_request(build['gerrit_patch'])
+        if not principal or principal.role != 'admin':
+            raise ValueError('Gerrit 补丁编译需要平台管理员授权')
+        if not build.get('server_id') or not build.get('sdk_source_id'):
+            raise ValueError('Gerrit 补丁编译需要 SSH 编译服务器和已登记 SDK')
 
     def handle_gerrit_webhook(
         self,
@@ -817,6 +909,13 @@ class AutomationService:
             profile.get('reporting'),
             dict,
         ) else {}
+        gerrit = profile.get('gerrit') or {}
+        patch_input = {}
+        if gerrit.get('apply_patchset') is True:
+            patch_input['gerrit_patch'] = {
+                'change_id': event.get('change_id', ''),
+                'patchset': event.get('patchset', ''),
+            }
         return AutomationRunCreateRequest(
             profile_id=profile.get('id', ''),
             source_type=event.get('source_type', 'gerrit_webhook'),
@@ -834,6 +933,7 @@ class AutomationService:
                 'reporting': reporting,
                 'build': {
                     **build,
+                    **patch_input,
                     'parameters': self._format_template_map(
                         build.get('parameters') or {},
                         event,
@@ -902,6 +1002,7 @@ class AutomationService:
         created = []
         existing = []
         rejected = []
+        principal = self._account_resolver(owner_id) if matches else None
         for profile in matches:
             create_request = self._run_request_from_gerrit_event(
                 event,
@@ -911,7 +1012,13 @@ class AutomationService:
                 create_request.source_key
             )
             if old_run:
-                existing.append(old_run)
+                if old_run.get('created_by') == owner_id:
+                    existing.append(old_run)
+                else:
+                    rejected.append({
+                        'profile_id': profile.get('id', ''),
+                        'error': 'Gerrit event was already assigned to another account',
+                    })
                 continue
             jenkins = (
                 profile.get('jenkins')
@@ -921,9 +1028,12 @@ class AutomationService:
             request_data = create_request.model_dump()
             request_data['jenkins_job'] = str(jenkins.get('job') or '')
             try:
+                if principal is None or principal.role not in {'admin', 'device_operator', 'user'}:
+                    raise ValueError('Gerrit trigger owner must be an enabled platform account')
                 run = self.create_run(
                     request_data,
                     created_by=owner_id,
+                    principal=principal,
                     actor_id=GERRIT_TRIGGER_ACTOR,
                 )
             except ValueError as exc:

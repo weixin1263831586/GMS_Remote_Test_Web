@@ -8,6 +8,7 @@ from foundation.remote_execution import (
     RemoteExecution,
     _stored_remote_execution,
     begin_remote_execution,
+    bind_remote_claim_verifier,
     bind_remote_execution_journal,
     observe_remote_execution,
     public_remote_execution,
@@ -25,9 +26,11 @@ CLAIM = {"claim_id": "lease-1", "claim_generation": 3}
 def journal(tmp_path):
     """A device-affecting execution is only startable with a durable journal."""
     bind_remote_execution_journal(tmp_path / "tasks" / "remote_executions.sqlite3")
+    bind_remote_claim_verifier(lambda claim_id, generation: (claim_id, generation) == ("lease-1", 3))
     try:
         yield
     finally:
+        bind_remote_claim_verifier(None)
         bind_remote_execution_journal(None)
 
 
@@ -108,6 +111,29 @@ def test_unbound_journal_refuses_an_irreversible_execution():
     with pytest.raises(ApiError) as refused:
         begin_remote_execution("gsi_burn", **CLAIM)
     assert refused.value.status_code == 503
+
+
+def test_unbound_claim_verifier_refuses_an_irreversible_execution():
+    bind_remote_claim_verifier(None)
+    with pytest.raises(ApiError) as refused:
+        begin_remote_execution("firmware_erase_flash", execution_id="erase-refused", **CLAIM)
+    assert refused.value.status_code == 503
+    assert _stored_remote_execution("erase-refused") is None
+
+
+def test_irreversible_execution_refuses_a_runtime_change_during_verification(tmp_path):
+    replacement = tmp_path / "replacement.sqlite3"
+
+    def verify(claim_id, generation):
+        bind_remote_execution_journal(replacement)
+        return (claim_id, generation) == ("lease-1", 3)
+
+    with pytest.raises(ApiError) as refused:
+        begin_remote_execution(
+            "firmware_erase_flash", execution_id="erase-refused", claim_verifier=verify, **CLAIM,
+        )
+    assert refused.value.status_code == 503
+    assert _stored_remote_execution("erase-refused") is None
 
 
 def test_irreversible_execution_requires_the_device_claim_that_authorised_it():

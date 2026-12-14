@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="zh-CN" data-ui-type-root="update-radar">
+<html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="update-radar">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GMS更新雷达</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
-  <link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
-  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
-  <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <link rel="stylesheet" href="/static/css/form-controls.css">
+  <link rel="stylesheet" href="/static/css/ui-foundations.css">
+  <link rel="stylesheet" href="/static/css/workspace-tabs.css">
   <style>
-    *{box-sizing:border-box}body{margin:0;background:var(--page-background);color:var(--text-primary);}
+    *{box-sizing:border-box}body{margin:0;background:var(--page-background);color:var(--text-primary);display:flex;flex-direction:column;}
     main{min-width:0}h1{margin:0 0 6px}h2{margin:0 0 12px}p{margin:6px 0}.muted{color:var(--text-secondary)}
     .panel{padding:var(--ui-spacing-md);margin-top:var(--ui-spacing-sm)}.scope,.actions{flex-wrap:wrap}.scope span{border:1px solid var(--border-color);background:var(--light-bg);border-radius:var(--ui-radius-control);padding:4px 10px}
     .status{white-space:pre-wrap;color:var(--primary-light)}#message{min-height:24px;white-space:pre-wrap}#message[data-error=true],.error{color:var(--danger-color)}
@@ -22,21 +22,21 @@
   </style>
   <!-- .modal/.modal-content/.modal-header 基础档位在 modal.css（shell 同源）；
        缺它时关闭弹框移除 .show 后元素仍按默认 display 可见。 -->
-  <link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
-  <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=84181d808b91">
-  <link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c">
-  <script src="/static/js/embedded-ui/resource-registry.js?v=956bdf6c55c1" defer></script>
-  <script src="/static/js/utils.js?v=c899c8346ef7" defer></script>
-  <script src="/static/js/modal-lifecycle.js?v=661d0d988030" defer></script>
-  <script src="/static/js/embedded-ui/modal-controller.js?v=a984388c9a04" defer></script>
-  <script src="/static/js/update-radar-settings.js?v=4f2f4d86c91e" defer></script>
-  <script src="/static/js/workspace-tabs.js?v=fe73bbc69f40" defer></script>
-  <script src="/gms-update-radar/page.js?v=20261207-shared-tabs" defer></script>
-<script src="/static/js/dialog-frame.js?v=75098fde466a" defer></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
-    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
+  <link rel="stylesheet" href="/static/css/modal.css">
+  <link rel="stylesheet" href="/static/css/update-radar-settings.css">
+  <link rel="stylesheet" href="/static/css/modal-tech.css">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css">
+  <script src="/static/js/embedded-ui/resource-registry.js" defer></script>
+  <script src="/static/js/utils.js" defer></script>
+  <script src="/static/js/modal-lifecycle.js" defer></script>
+  <script src="/static/js/embedded-ui/modal-controller.js" defer></script>
+  <script src="/static/js/update-radar-settings.js" defer></script>
+  <script src="/static/js/workspace-tabs.js" defer></script>
+  <script src="/gms-update-radar/page.js" defer></script>
+<script src="/static/js/dialog-frame.js" defer></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css">
+    <link rel="stylesheet" href="/static/css/typography.css">
 </head>
 <body class="ui-standalone-controls">
 <header class="workspace-header">
@@ -49,7 +49,7 @@
     <button id="scan" class="primary" type="button" title="全量扫描当前选择的监听任务" disabled data-busy-size="long">立即全量扫描</button>
   </div>
 </header>
-<main class="ui-page-edge">
+<main class="ui-page-edge ui-workspace-scroll">
   <h1>📡 GMS更新雷达</h1>
   <p class="muted">按所选任务扫描GMS更新，保留每次扫描前后的差异，并通过邮件发送汇总。</p>
   <p id="schedule-status" class="status" aria-live="polite">正在读取扫描计划…</p>

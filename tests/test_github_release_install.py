@@ -68,6 +68,80 @@ class GitHubReleaseInstallContracts(unittest.TestCase):
         self.assertIn("sha256sum -c", installer)
         self.assertIn("publisher.asc", installer)
 
+    @unittest.skipUnless(shutil.which("gpg"), "GPG required")
+    def test_publisher_binds_signed_manifest_to_create_only_tag(self):
+        with tempfile.TemporaryDirectory(prefix="gms-publisher-") as directory:
+            root = Path(directory)
+            gnupg = root / "gnupg"
+            gnupg.mkdir(mode=0o700)
+            env = {**os.environ, "GNUPGHOME": str(gnupg)}
+            key = "Release contract <publisher@example.invalid>"
+            created = run(["gpg", "--batch", "--pinentry-mode", "loopback",
+                           "--passphrase", "", "--quick-generate-key",
+                           key, "ed25519", "sign", "1d"], env=env)
+            self.assertEqual(created.returncode, 0, created.stderr)
+            archive = root / ARCHIVE
+            manifest = {"format": "gms-compiled-v1", "version": "1.0.0",
+                        "source_commit": "a" * 40, "build_origin": "source"}
+
+            def sign(metadata):
+                payload = json.dumps(metadata).encode()
+                with tarfile.open(archive, "w:gz") as package:
+                    member = tarfile.TarInfo("gms-web-app/manifest.json")
+                    member.size = len(payload)
+                    package.addfile(member, io.BytesIO(payload))
+                Path(str(archive) + ".sha256").write_text(
+                    hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + ARCHIVE + "\n"
+                )
+                signed = run(["gpg", "--batch", "--yes", "--armor", "--detach-sign",
+                              "--local-user", key, "--output", str(archive) + ".sig",
+                              str(archive)], env=env)
+                self.assertEqual(signed.returncode, 0, signed.stderr)
+
+            mock_bin = root / "bin"
+            mock_bin.mkdir()
+            fake_gh = mock_bin / "gh"
+            fake_gh.write_text("""#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["GMS_TEST_GH_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["release", "view"]:
+    sys.exit(1)
+if sys.argv[1] == "api" and os.environ.get("GMS_TEST_TAG_EXISTS"):
+    sys.exit(1)
+""")
+            fake_gh.chmod(0o755)
+            log = root / "gh.log"
+            env.update(PATH=str(mock_bin) + os.pathsep + os.environ.get("PATH", ""),
+                       GMS_TEST_GH_LOG=str(log), GMS_RELEASE_SIGNING_KEY=key,
+                       GMS_RELEASE_TARGET_REF="")
+            sign(manifest)
+            result = run(["bash", str(PUBLISHER), str(archive)], env=env)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            calls = [json.loads(line) for line in log.read_text().splitlines()]
+            tag_call = next(call for call in calls if call[0] == "api")
+            self.assertIn("ref=refs/tags/gms-v1.0.0", tag_call)
+            self.assertIn("sha=" + "a" * 40, tag_call)
+            publish_call = next(call for call in calls if call[:2] == ["release", "create"])
+            self.assertIn("--verify-tag", publish_call)
+            self.assertNotIn("--target", publish_call)
+
+            log.unlink()
+            result = run(["bash", str(PUBLISHER), str(archive)],
+                         env={**env, "GMS_TEST_TAG_EXISTS": "1"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('"release", "create"', log.read_text())
+            log.unlink()
+            sign({**manifest, "source_commit": "main"})
+            result = run(["bash", str(PUBLISHER), str(archive)], env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(log.exists(), "invalid signed manifest reached GitHub CLI")
+            sign(manifest)
+            Path(str(archive) + ".sha256").write_text("0" * 64 + "  other.tar.gz\n")
+            result = run(["bash", str(PUBLISHER), str(archive)], env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(log.exists(), "unbound checksum reached GitHub CLI")
+
     @unittest.skipUnless(shutil.which("gpg") and shutil.which("tar"), "GPG/tar required")
     def test_mocked_github_release_installer_passes_only_with_valid_signer(self):
         with tempfile.TemporaryDirectory(prefix="gms-installer-") as temp:

@@ -11,7 +11,12 @@ import pytest
 
 from features.build.executor import BuildExecutionError
 from features.build.repository import BuildStore
-from features.build.service import BuildNotFoundError, BuildService
+from features.build.service import (
+    BuildArtifactConflictError,
+    BuildNotFoundError,
+    BuildService,
+)
+from foundation.database import open_write_sqlite
 
 
 def test_local_build_job_completes_and_discovers_artifact(tmp_path: Path):
@@ -350,3 +355,149 @@ def test_open_build_artifact_enforces_completion_ownership_and_allowlist(tmp_pat
 
     with pytest.raises(BuildNotFoundError), service.open_build_artifact("build_missing", artifact_path):
         pass
+
+
+def _mutate_stored_job(service: BuildService, sql: str, params: tuple) -> None:
+    """Change a stored job the way another Controller process could mid-read."""
+    connection = open_write_sqlite(service.store.db_path)
+    try:
+        connection.execute(sql, params)
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_open_build_artifact_requires_the_exact_run_binding(tmp_path: Path):
+    """An ATS request never opens a build no run owns; None stays internal."""
+    service, job = _completed_local_job(tmp_path)
+    artifact_path = job["artifacts"][0]["path"]
+
+    with pytest.raises(
+        BuildExecutionError, match="not bound to an automation run"
+    ), service.open_build_artifact(
+        job["id"], artifact_path, automation_run_id="ats_run_1"
+    ):
+        pass
+
+    # The unbound build is still the internal, non-ATS opening.
+    with service.open_build_artifact(job["id"], artifact_path) as (stream, size):
+        assert stream.read() == b"firmware\n"
+        assert size == len(b"firmware\n")
+
+
+def test_open_build_artifact_verifies_the_registered_size(tmp_path: Path):
+    """A file that grew or shrank after completion is not the built artifact."""
+    service, job = _completed_local_job(tmp_path, automation_run_id="ats_run_1")
+    artifact_path = Path(job["artifacts"][0]["path"])
+    assert job["artifacts"][0]["size"] == len(b"firmware\n")
+
+    artifact_path.write_bytes(b"firmware\nextra\n")
+    with pytest.raises(BuildArtifactConflictError, match="recorded 9, found 15"), service.open_build_artifact(
+        job["id"], str(artifact_path), automation_run_id="ats_run_1"
+    ):
+        pass
+
+    artifact_path.write_bytes(b"fw")
+    with pytest.raises(BuildArtifactConflictError, match="recorded"), service.open_build_artifact(
+        job["id"], str(artifact_path), automation_run_id="ats_run_1"
+    ):
+        pass
+
+
+def test_open_build_artifact_reads_a_record_without_a_registered_size(tmp_path: Path):
+    """A record written before sizes were kept is read at its present size."""
+    service, job = _completed_local_job(tmp_path, automation_run_id="ats_run_1")
+    artifact_path = job["artifacts"][0]["path"]
+    _mutate_stored_job(
+        service,
+        "UPDATE build_jobs SET artifact_json = ? WHERE id = ?",
+        (json.dumps([{"path": artifact_path}]), job["id"]),
+    )
+
+    with service.open_build_artifact(
+        job["id"], artifact_path, automation_run_id="ats_run_1"
+    ) as (stream, size):
+        assert stream.read() == b"firmware\n"
+        assert size == len(b"firmware\n")
+
+
+@pytest.mark.parametrize(
+    ("sql", "match"),
+    [
+        (
+            "UPDATE build_jobs SET attempt_generation = attempt_generation + 1 WHERE id = ?",
+            "attempt generation",
+        ),
+        (
+            "UPDATE build_jobs SET status = 'failed' WHERE id = ?",
+            "left the completed state",
+        ),
+        (
+            "UPDATE build_jobs SET automation_run_id = 'ats_other' WHERE id = ?",
+            "automation run binding",
+        ),
+        (
+            "UPDATE build_jobs SET artifact_json = '[]' WHERE id = ?",
+            "artifact record",
+        ),
+    ],
+)
+def test_open_build_artifact_rejects_a_context_change_during_the_read(
+    tmp_path: Path, sql: str, match: str
+):
+    """Bytes are only handed on while the authorizing job is unchanged."""
+    service, job = _completed_local_job(tmp_path, automation_run_id="ats_run_1")
+    artifact_path = job["artifacts"][0]["path"]
+
+    with pytest.raises(BuildArtifactConflictError, match=match), service.open_build_artifact(
+        job["id"], artifact_path, automation_run_id="ats_run_1"
+    ) as (stream, _size):
+        assert stream.read() == b"firmware\n"
+        _mutate_stored_job(service, sql, (job["id"],))
+
+
+def test_open_build_artifact_does_not_invent_a_generation_for_a_legacy_job(
+    tmp_path: Path,
+):
+    """A job stored without a recorded generation still reads, and still fences."""
+    service, job = _completed_local_job(tmp_path, automation_run_id="ats_run_1")
+    artifact_path = job["artifacts"][0]["path"]
+    # A record written before generations were kept reads as the stored value,
+    # never as a generation invented in this read.
+    _mutate_stored_job(
+        service,
+        "UPDATE build_jobs SET attempt_generation = 0 WHERE id = ?",
+        (job["id"],),
+    )
+
+    with service.open_build_artifact(
+        job["id"], artifact_path, automation_run_id="ats_run_1"
+    ) as (stream, size):
+        assert stream.read() == b"firmware\n"
+        assert size == len(b"firmware\n")
+
+    with pytest.raises(BuildArtifactConflictError, match="attempt generation"), service.open_build_artifact(
+        job["id"], artifact_path, automation_run_id="ats_run_1"
+    ) as (stream, _size):
+        assert stream.read() == b"firmware\n"
+        _mutate_stored_job(
+            service,
+            "UPDATE build_jobs SET attempt_generation = 1 WHERE id = ?",
+            (job["id"],),
+        )
+
+
+def test_open_build_artifact_keeps_a_reader_error_as_its_own(tmp_path: Path):
+    """A reader that fails gets its own exception, not a revalidation verdict."""
+    service, job = _completed_local_job(tmp_path, automation_run_id="ats_run_1")
+    artifact_path = job["artifacts"][0]["path"]
+
+    with pytest.raises(RuntimeError, match="reader stopped"), service.open_build_artifact(
+        job["id"], artifact_path, automation_run_id="ats_run_1"
+    ) as (_stream, _size):
+        _mutate_stored_job(
+            service,
+            "UPDATE build_jobs SET status = 'failed' WHERE id = ?",
+            (job["id"],),
+        )
+        raise RuntimeError("reader stopped")

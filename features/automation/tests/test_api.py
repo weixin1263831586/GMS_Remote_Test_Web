@@ -18,6 +18,7 @@ from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
 from features.automation.tests.run_seed import seed_run
 from tests.contract.snapshot_tools import read_page_bundle, read_shell_bundle
+from tests.support.cluster_doubles import service_double
 
 
 @contextmanager
@@ -57,12 +58,13 @@ def build_service(
         store=AutomationStore(base / 'automation.sqlite3'),
         profiles_path=profiles_path,
         gerrit_query=gerrit_query,
+        account_resolver=lambda account_id: CurrentUser(id=account_id, username=account_id, role='admin'),
     )
 
 
 def online_worker_cluster(repository, **extra) -> SimpleNamespace:
     """预检用在线 worker 集群桩（三处 preflight 测试共享）。"""
-    return SimpleNamespace(
+    return service_double(
         effective_enabled=True,
         repository=repository,
         has_command_agent=lambda _worker_id: True,
@@ -330,7 +332,7 @@ class AutomationApiTests(unittest.TestCase):
             }])
             with patch.object(automation_api, 'automation_service', service), patch.object(
                 automation_api, 'get_cluster_service',
-                return_value=SimpleNamespace(repository=repository),
+                return_value=service_double(repository=repository),
             ):
                 timeline = asyncio.run(
                     automation_api.get_automation_run_timeline(
@@ -614,6 +616,10 @@ class AutomationApiTests(unittest.TestCase):
                 first['data']['created'][0]['created_by'],
                 'service-automation',
             )
+            run = first['data']['created'][0]
+            self.assertEqual(run['actor_id'], 'automation:gerrit')
+            self.assertIn('firmware.stage', run['granted_capabilities'].split(','))
+            self.assertIn('tests.execute', run['granted_capabilities'].split(','))
 
     def test_gerrit_poll_creates_runs_from_query_results(self):
         profiles = [
@@ -938,16 +944,19 @@ class HumanOnlyRunSurfaceTests(unittest.TestCase):
         request.state.current_user = CurrentUser(
             id='id-alice', username='alice', role='user'
         )
+        from foundation.error_model import ApiError
+
         with TemporaryDirectory() as tmp:
             service = build_service(tmp)
-            with patch.object(automation_api, 'automation_service', service):
-                response = asyncio.run(
+            with patch.object(automation_api, 'automation_service', service), self.assertRaises(ApiError) as denied:
+                asyncio.run(
                     automation_api.create_automation_run(
                         self._run_payload(), request
                     )
                 )
-            self.assertEqual(response.status_code, 400)
-            self.assertIn('devices.lease', response.body.decode())
+            self.assertEqual(denied.exception.status_code, 403)
+            self.assertTrue(denied.exception.details['elevation_required'])
+            self.assertIn('devices.lease', denied.exception.details['missing_capabilities'])
 
     def test_service_layer_rejects_non_human_creators(self):
         """服务层 human-only 边界（私人助理 直连 service 的路径）。

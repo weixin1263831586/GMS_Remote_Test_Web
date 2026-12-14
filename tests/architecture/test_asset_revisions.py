@@ -1,11 +1,4 @@
-"""Architecture rule: static cache tags are asset content digests.
-
-``?v=`` tokens used to be hand-written date labels, so one forgotten bump left a
-root loading an older generation of a shared stylesheet than every other root.
-``tools/scripts/maintenance/asset_revisions.py`` derives every token from the
-asset (and its ``@import`` closure); this gate fails when the tree drifts from
-those digests or references a first-party asset that does not exist.
-"""
+"""Architecture rule: first-party source declares asset paths, never cache tokens."""
 
 from __future__ import annotations
 
@@ -20,7 +13,7 @@ SCRIPT = ROOT / "tools/scripts/maintenance/asset_revisions.py"
 
 
 class AssetRevisionTests(unittest.TestCase):
-    def test_every_cache_tag_matches_the_asset_digest(self):
+    def test_source_does_not_pin_browser_asset_cache_tokens(self):
         completed = subprocess.run(
             [sys.executable, str(SCRIPT), "--check"],
             cwd=ROOT, capture_output=True, text=True, check=False,

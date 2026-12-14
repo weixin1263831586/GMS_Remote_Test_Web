@@ -12,6 +12,14 @@ from foundation.remote_execution import (
     finalize_device_execution,
 )
 
+from ..operation_guards import release_current_operation_claim
+from ..operation_guards import (
+    release_source_for_owner as release_source_for_owner,
+)
+from ..operation_guards import (
+    require_same_request as require_same_request,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +43,8 @@ def device_action_claim_payload(
         if claim.get("source_type") == "cluster-reservation"
         or str(claim.get("source_id") or "").startswith("reservation:")
     }
-    records = [owned[key] for key in device_ids if key in owned]
+    borrowed = [owned[key] for key in device_ids if key in owned]
+    records = list(borrowed)
     missing = [key for key in device_ids if key not in owned]
     if missing:
         try:
@@ -50,13 +59,21 @@ def device_action_claim_payload(
                 next_actions=({"action": "Wait for the active device claim to finish or review-release it"},),
             ) from exc
     tokens = repository.claim_fencing_tokens(records, operation_id, device_ids=set(device_ids))
-    return {
+    payload = {
         "owner_id": owner_id,
         "claim_source_id": source_id,
         "release_claim_on_terminal": bool(missing),
         "lease_tokens": tokens,
         "release_lease_tokens": [token for token in tokens if token["device_id"] in missing],
     }
+    try:
+        if borrowed:
+            repository.protect_borrowed_claims(worker_id, borrowed)
+    except Exception:
+        if missing:
+            release_current_operation_claim(repository, payload, status="failed")
+        raise
+    return payload
 
 
 def operation_claim_payload(
@@ -80,6 +97,7 @@ def operation_claim_payload(
         if not claim or claim.get("source_id") != expected_source:
             raise ApiError.conflict("device reservation claim is missing or expired")
         records = [claim]
+        repository.protect_borrowed_claims(worker_id, records)
         claim_source = expected_source
         release_on_terminal = False
     else:
@@ -114,15 +132,13 @@ def request_digest(worker_id: str, devices: list[str], payload: dict, owner_id: 
     canonical = json.dumps({"worker_id": worker_id, "devices": devices,
                             "payload": payload, "owner_id": owner_id},
                            sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    if payload.get("verify_wifi"):
+        import hmac
+
+        from foundation.secrets import derive_application_key
+
+        return hmac.new(derive_application_key("wifi-operation-digest-v1"), canonical.encode(), hashlib.sha256).hexdigest()
     return hashlib.sha256(canonical.encode()).hexdigest()
-
-
-def require_same_request(command: dict, owner_id: str, digest: str) -> None:
-    payload = command.get("payload") or {}
-    if payload.get("owner_id") != owner_id:
-        raise ApiError.not_found("device action operation not found")
-    if payload.get("request_sha256") != digest:
-        raise ApiError.conflict("operation key is already bound to a different request")
 
 
 def fenced_local_payload(repository, payload: dict) -> dict:
@@ -174,78 +190,6 @@ def _local_aoa_progress_reporter(repository, command: dict):
         report_event({"phase": "completed", "index": index, "total": total, "command": text})
 
     return report, report_event
-
-
-def release_source_for_owner(repository, source_id: str, owner_id: str, *, status: str) -> bool:
-    """Release this source only while the recorded owner's leases are still current.
-
-    A later claim that reused the source under another owner stays. An empty
-    snapshot does not fall back to releasing every active row of the source.
-    """
-    if not source_id or not owner_id:
-        return False
-    leases = []
-    for item in repository.claims.list_by_source(source_id):
-        if str(item.get("owner_id") or "") != owner_id:
-            continue
-        device_key = str(item.get("device_key") or "")
-        lease_id = str(item.get("id") or "")
-        generation = item.get("generation")
-        if not device_key or not lease_id or generation is None:
-            continue
-        leases.append((device_key, lease_id, int(generation)))
-    if not leases:
-        return False
-    return bool(repository.claims.release_source_if_current(source_id, leases, status=status))
-
-
-def release_current_operation_claim(
-    repository, payload: dict, *, status: str = "released", whole_source: bool = False,
-) -> None:
-    """Release this operation only while every fenced lease is still current.
-
-    A later operation that reused the source id keeps its claim. A payload
-    that never recorded lease tokens does not release by source. A job
-    source spans workers, so ``whole_source`` releases every matching row.
-    A single-worker operation still releases only that worker's aliases.
-    """
-    source = str(payload.get("claim_source_id") or "")
-    if not source:
-        return
-    release_tokens = payload.get("release_lease_tokens", payload.get("lease_tokens"))
-    tokens = [token for token in (release_tokens or []) if isinstance(token, dict)]
-    if not tokens:
-        return
-    matched: list[tuple[str, str, int]] = []
-    for token in tokens:
-        lease_id = str(token.get("lease_id") or "")
-        device_id = str(token.get("device_id") or "")
-        generation = token.get("generation")
-        if not lease_id or not device_id or generation is None:
-            return
-        current = repository.claims.active_claim(device_id)
-        if (
-            not current
-            or current.get("id") != lease_id
-            or int(current.get("generation") or 0) != int(generation)
-        ):
-            return
-        current_source = str(current.get("source_id") or source)
-        if current_source != source:
-            # Commands queued before release tokens were recorded can carry
-            # reservation tokens alongside their own operation tokens.
-            if "release_lease_tokens" not in payload and current_source.startswith("reservation:"):
-                continue
-            return
-        matched.append((device_id, lease_id, int(generation)))
-    if not matched:
-        return
-    if whole_source:
-        repository.claims.release_source_if_current(source, matched, status=status)
-        return
-    device_id, lease_id, generation = matched[0]
-    other_leases = {"other_leases": tuple(matched[1:])} if len(matched) > 1 else {}
-    repository.claims.release_operation_if_current(device_id, lease_id, generation, source, status=status, **other_leases)
 
 
 def execute_local_device_action(repository, operation_id: str, action: str,

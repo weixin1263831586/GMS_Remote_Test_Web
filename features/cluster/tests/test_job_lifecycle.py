@@ -512,6 +512,37 @@ class ClusterJobLifecycleTests(unittest.TestCase):
         ]
         assert transitions == [("assigned", "worker_lost"), ("worker_lost", "failed")]
 
+    def test_unconfirmed_worker_exit_keeps_tradefed_claim_for_review(self):
+        self.register()
+        self.repo.heartbeat("worker-246", {
+            "running_jobs": [], "devices": [{"serial": "ABC", "state": "available"}],
+        })
+        job = self.repo.create_job_with_leases({
+            "worker_id": "worker-246", "owner_id": "tester", "actor_id": "tester",
+            "devices": ["worker-246:ABC"], "suite_key": "CTS:17_r1",
+        })
+        command = self.repo.create_command({
+            "worker_id": "worker-246", "job_id": job["id"], "attempt_id": job["current_attempt_id"],
+            "actor_id": "tester", "command_type": "start_test", "payload": {},
+        })
+        self.assertEqual(self.repo.poll_commands("worker-246")[0]["id"], command["id"])
+        acknowledged = self.repo.ack_command("worker-246", command["id"], {
+            "status": "failed", "result": {"remote_exit_confirmed": False},
+        })
+        with patch.object(commands_api, "service", return_value=ClusterService(self.repo)), patch(
+            "features.cluster.report_index.update_cluster_report_status",
+        ) as publish_report:
+            commands_api.synchronize_command(acknowledged)
+        publish_report.assert_not_called()
+        self.assertEqual(self.repo.get_job(job["id"])["status"], "worker_lost")
+        self.assertIsNotNone(self.repo.claims.active_claim("worker-246:ABC"))
+
+        self.assertEqual(self.repo.fail_abandoned_worker_lost_jobs(0), [job["id"]])
+        device, = self.repo.list_devices("worker-246")
+        self.assertTrue(device["claimed"])
+        self.assertEqual(device["claim_status"], "review_required")
+        self.assertEqual(self.repo.get_job(job["id"])["status"], "failed")
+
     def test_running_attempt_is_revoked_when_unified_claim_was_lost(self):
         self.register()
         self.repo.heartbeat("worker-246", {

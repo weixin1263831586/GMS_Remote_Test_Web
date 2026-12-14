@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from foundation.timestamps import utc_iso
 
-from ..device_operations.execution import release_source_for_owner
+from ..operation_guards import release_source_for_owner
 
 
 class ClusterReconciliationRepositoryMixin:

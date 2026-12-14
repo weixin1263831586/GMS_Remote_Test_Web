@@ -9,6 +9,7 @@ from unittest import mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from features.cluster import api as cluster_api
 from features.cluster import commands_api
 from features.cluster.repository import ClusterRepository
 from foundation import task_mirror
@@ -202,40 +203,29 @@ class CommandOutboxTests(unittest.TestCase):
 
 
 class CommandAccessOwnerTests(unittest.TestCase):
-    def test_job_owner_is_authoritative_even_when_payload_spoofs_other_owner(self):
+    def test_command_and_event_access_share_authoritative_owner(self):
         repository = mock.Mock()
-        repository.get_job.return_value = {"owner_id": "owner-A"}
+        repository.command_owner.return_value = "owner-A"
         fake_service = SimpleNamespace(repository=repository)
-        command = {"job_id": "job-one", "payload": {"owner_id": "owner-B"}}
         browser = SimpleNamespace(role="user", resource_owner_id="owner-B")
         request = object()
 
-        with mock.patch.object(commands_api, "get_authenticated_user", return_value=browser), \
-             mock.patch.object(commands_api, "is_elevated", return_value=False), \
-             mock.patch.object(commands_api, "service", return_value=fake_service):
+        with mock.patch.object(cluster_api, "get_authenticated_user", return_value=browser), \
+             mock.patch.object(cluster_api, "is_elevated", return_value=False), \
+             mock.patch.object(cluster_api, "service", return_value=fake_service):
             with self.assertRaises(ApiError) as rejected:
-                commands_api._require_command_access(request, command)
+                commands_api.require_command_access(request, "cmd-one")
             self.assertEqual(rejected.exception.status_code, 404)
-            repository.get_job.assert_called_with("job-one")
+            repository.command_owner.assert_called_with("cmd-one")
 
             browser.resource_owner_id = "owner-A"
-            commands_api._require_command_access(request, command)
+            commands_api.require_command_access(request, "cmd-one")
+            self.assertIs(commands_api.require_command_access, cluster_api.require_command_access)
 
-            # A deleted or inaccessible job cannot delegate access to its
-            # stale command payload.
-            repository.get_job.return_value = None
+            repository.command_owner.return_value = ""
             with self.assertRaises(ApiError) as missing:
-                commands_api._require_command_access(request, command)
+                commands_api.require_command_access(request, "cmd-one")
             self.assertEqual(missing.exception.status_code, 404)
-
-    def test_jobless_command_still_uses_payload_owner(self):
-        command = {"job_id": "", "payload": {"owner_id": "owner-A"}}
-        browser = SimpleNamespace(role="user", resource_owner_id="owner-A")
-        with mock.patch.object(commands_api, "get_authenticated_user", return_value=browser), \
-             mock.patch.object(commands_api, "is_elevated", return_value=False), \
-             mock.patch.object(commands_api, "service") as service_mock:
-            commands_api._require_command_access(object(), command)
-            service_mock.assert_not_called()
 
 
 class CommandEventsApiTests(unittest.TestCase):
@@ -339,7 +329,7 @@ class CommandEventsApiTests(unittest.TestCase):
     def test_command_events_repository_level(self):
         """repository 层幂等/归属校验已由上面用例覆盖；这里验证 GET 端点集成。
 
-        GET /commands/{id}/events 需要 _require_command_access（走真实 auth），
+        GET /commands/{id}/events 需要 require_command_access（走真实 auth），
         单元层以 e2e 覆盖；此处直接验证响应结构（mock 掉权限）。
         """
         with tempfile.TemporaryDirectory() as tmp:
@@ -349,7 +339,7 @@ class CommandEventsApiTests(unittest.TestCase):
                 {"sequence": 1, "message": "line-1"},
             ])
             patches = [
-                mock.patch.object(commands_api, "_require_command_access", return_value=None),
+                mock.patch.object(commands_api, "require_command_access", return_value=None),
             ]
             client = self._client(repo, patches)
             response = client.get("/api/cluster/commands/cmd-1/events?after=0")

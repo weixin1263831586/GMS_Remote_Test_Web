@@ -34,6 +34,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
+from foundation.error_model import API_ERROR_CODES, ApiError
 from foundation.processes import run_checked_command
 from foundation.runtime_env import env_get
 
@@ -64,6 +65,13 @@ class SourceProviderError(Exception):
     def __init__(self, message: str, *, status_code: int = 400):
         super().__init__(message)
         self.status_code = status_code
+
+    def as_api_error(self) -> ApiError:
+        """Publish a classified failure without exposing unexpected provider diagnostics."""
+        if self.status_code != 500 and self.status_code in API_ERROR_CODES.values():
+            return ApiError.from_status(str(self), self.status_code)
+        logger.error("Unexpected SDK provider error", exc_info=self)
+        return ApiError.internal("SDK 源码服务发生内部错误")
 
 
 def _git(repo_root: str, *args: str, timeout: int = GIT_TIMEOUT_SECONDS) -> str:

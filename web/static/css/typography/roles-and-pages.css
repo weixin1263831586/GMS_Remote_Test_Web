@@ -37,7 +37,7 @@ html[data-ui-type-root="shell"] #page-test .section-title {
 }
 
 .page-content :is(.pane-title, .suite-browser-title, .report-section-head,
-  .audit-panel-heading strong, .audit-side-heading strong,
+  .audit-side-heading strong,
   .analysis-upload-title) {
   font-size: var(--ui-type-size-card);
   font-weight: var(--ui-type-weight-semibold);
@@ -100,8 +100,6 @@ html[data-ui-type-root="automation"] .panel-description { font-size: var(--ui-ty
 html[data-ui-type-root="automation"] label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="automation"] .field-hint,
 html[data-ui-type-root="automation"] .field-status { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="automation"] .build-config-heading { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="automation"] .build-config-heading span { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] .build-command-field select { font-family: var(--ui-type-font-mono); }
 html[data-ui-type-root="automation"] .device-field-title { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] textarea { font-family: var(--ui-type-font-mono); }

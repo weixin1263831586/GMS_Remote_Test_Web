@@ -12,19 +12,22 @@
     const actions = {install: '覆盖安装同包名、同签名 APK', launch: '启动应用', stop: '停止应用',
         tap: '应用内点击', swipe: '应用内滑动', text: '应用内输入文本', keyevent: '应用内导航按键', database_read: '读取此应用数据库（敏感数据）'};
     let busy = false;
-    let timer;
     let failures = 0;
-    let stopped = false;
+    let actionMessage = '';
+    let actionEpoch = 0;
     const reviewAccount = window.DeviceReviewLogin.consumeSuccessfulLogin();
+    // Single scheduling owner: transport recovery wakes the poll, ticks are
+    // serialized by the poller, and pagehide aborts the in-flight read.
+    const poll = window.gmsStartPolling(refresh, {
+        interval: () => Math.min(30000, 3000 * 2 ** failures), immediate: true});
 
     async function request(method, path) {
         try {
             return await window.GmsApi.requestJson(path, {method, credentials: 'same-origin',
-                headers: {'Accept': 'application/json'}});
+                headers: {'Accept': 'application/json'}, signal: poll.signal});
         } catch (error) {
             if ([401, 403].includes(error.status)) {
-                stopped = true;
-                clearTimeout(timer);
+                poll.stop();
                 details.replaceChildren();
                 history.replaceChildren();
                 const reason = '登录已失效或权限不足，请重新登录发起申请的 Agent 所属平台账号。';
@@ -32,8 +35,7 @@
                 throw new Error(reason);
             }
             if (error.status === 404) {
-                stopped = true;
-                clearTimeout(timer);
+                poll.stop();
                 details.replaceChildren();
                 history.replaceChildren();
                 const reason = reviewAccount
@@ -46,12 +48,15 @@
         }
     }
 
-    async function refresh() {
-        clearTimeout(timer);
-        if (stopped) return;
-        let poll = true;
+    async function refresh(signal) {
+        if (poll.signal.aborted || busy) return;
+        const epoch = actionEpoch;
+        let pollAgain = true;
         try {
             const {session: s, operations} = await request('GET', endpoint);
+            // A read that raced a user action is stale: the action's
+            // follow-up read decides the rendered state.
+            if (signal.aborted || epoch !== actionEpoch) return;
             const entries = [['Agent', s.actor_id], ['Worker', s.worker_id], ['设备', s.serial], ['应用', s.package],
                 ['签名 SHA256', s.signers.join(', ')],
                 [s.baseline_source === 'installed' ? '已安装 APK SHA256' : '首次 APK SHA256', s.baseline_sha256],
@@ -62,6 +67,10 @@
             status.textContent = labels[s.status] || s.status;
             if (s.blocked_reason) status.textContent += '，暂不可执行：' + s.blocked_reason;
             if (s.busy) status.textContent += '，正在执行操作';
+            if (actionMessage) {
+                status.textContent = actionMessage;
+                actionMessage = '';
+            }
             approve.disabled = busy || s.status !== 'pending';
             revoke.disabled = busy || !['pending', 'approving', 'active'].includes(s.status);
             history.replaceChildren();
@@ -72,14 +81,15 @@
                 history.append(item);
             }
             failures = 0;
-            poll = ['pending', 'approving', 'active'].includes(s.status);
+            pollAgain = ['pending', 'approving', 'active'].includes(s.status);
         } catch (error) {
+            if (error?.name === 'AbortError' || epoch !== actionEpoch) return;
             status.textContent = error.message;
             approve.disabled = true;
             revoke.disabled = true;
             failures += 1;
         } finally {
-            if (poll && !stopped) timer = setTimeout(refresh, Math.min(30000, 3000 * 2 ** failures));
+            if (!pollAgain) poll.stop();
         }
     }
 
@@ -87,14 +97,18 @@
         button.addEventListener('click', async () => {
             if (busy) return;
             busy = true;
+            actionEpoch += 1;
             approve.disabled = true;
             revoke.disabled = true;
-            let message = '';
             try { await request('POST', endpoint + '/' + action); }
-            catch (error) { message = error.message; }
-            finally { busy = false; await refresh(); if (message) status.textContent = message; }
+            catch (error) {
+                actionMessage = error.message;
+                status.textContent = error.message;
+            }
+            finally {
+                busy = false;
+                poll.wake();
+            }
         });
     }
-    window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); }, {once: true});
-    refresh();
 })();

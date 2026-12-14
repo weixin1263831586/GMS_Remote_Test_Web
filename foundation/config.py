@@ -22,7 +22,7 @@ from foundation.config_paths import (
     user_tools_path,
 )
 from foundation.networking import is_local_host
-from foundation.private_config import write_private_json
+from foundation.private_config import config_file_stamp, write_private_json
 from foundation.runtime_config_store import RuntimeConfigStore
 from foundation.runtime_env import env_get
 from foundation.runtime_settings import RuntimeSettings
@@ -114,8 +114,7 @@ class ConfigManager:
         self._cache_lock: threading.Lock = threading.Lock()
         self._runtime_write_lock = threading.RLock()
 
-        self._static_mtime: float = 0
-        self._runtime_mtime: float = 0
+        self._file_stamps = None
         self._section_normalizers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
         self._section_denormalizers: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {}
 
@@ -142,43 +141,18 @@ class ConfigManager:
             return False
 
         try:
-            static_path = (
-                self.config_path
-                if os.path.isfile(self.config_path)
-                else getattr(self, 'config_fallback_path', self.config_path)
-            )
-            static_mtime = os.path.getmtime(static_path)
-            try:
-                runtime_mtime = self._runtime_stamp()
-            except OSError:
-                runtime_mtime = 0
-
-            if (
-                static_mtime != self._static_mtime
-                or runtime_mtime != self._runtime_mtime
-            ):
-                return False
-
-        except Exception as e:
-            logger.warning(f"Error checking file mtime: {e}")
+            return self._file_stamps is not None and self._file_stamps == self._config_stamps()
+        except OSError as e:
+            logger.warning("Error checking config file identity: %s", e)
             return False
-
-        return True
 
     def _load_and_merge_config(self) -> dict[str, Any]:
         """Load static config and overlay runtime overrides, returning the merged dict."""
         try:
-            self._static_mtime = os.path.getmtime(
-                self.config_path
-                if os.path.isfile(self.config_path)
-                else getattr(self, 'config_fallback_path', self.config_path)
-            )
-            try:
-                self._runtime_mtime = self._runtime_stamp()
-            except OSError:
-                self._runtime_mtime = 0
-        except Exception as e:
-            logger.warning(f"Error updating file mtime: {e}")
+            self._file_stamps = self._config_stamps()
+        except OSError as e:
+            self._file_stamps = None
+            logger.warning("Error checking config file identity: %s", e)
 
         config = self._load_static_config()
 
@@ -404,10 +378,15 @@ class ConfigManager:
     def _uses_runtime_store(self) -> bool:
         return Path(self.runtime_config_path) == self._runtime_store.paths['preferences']
 
-    def _runtime_stamp(self):
-        if self._uses_runtime_store():
-            return self._runtime_store.stamp()
-        return os.path.getmtime(self.runtime_config_path)
+    def _config_stamps(self):
+        static = config_file_stamp(self.config_path)
+        if static is None:
+            static = config_file_stamp(self.config_fallback_path)
+        runtime = (
+            self._runtime_store.stamp() if self._uses_runtime_store()
+            else config_file_stamp(self.runtime_config_path)
+        )
+        return static, runtime
 
     def save_config(self, config: dict[str, Any]) -> bool:
         return self._write_config_json(self.config_path, config, 'config')
@@ -597,11 +576,13 @@ class ConfigManager:
             config = self.load_config()
         return config.get('ubuntu_user') or get_ubuntu_user()
 
-    def get_wifi_defaults(self, config: dict[str, Any] = None) -> dict[str, str]:
+    def get_wifi_defaults(self, config: dict[str, Any] = None, *, strict_ssid: str | None = None) -> dict[str, str]:
         """Read Wi-Fi settings from the plaintext config, with an env override."""
         if config is None:
             config = self.load_config()
         wifi_cfg = config.get("wifi") or {}
+        if strict_ssid is not None and (not strict_ssid or wifi_cfg.get("ssid") != strict_ssid):
+            raise ValueError("Requested Wi-Fi SSID does not match the configured network")
         password = env_get("GMS_WIFI_PASSWORD", "")
         if not password:
             # 优先读取明文 password，缺失时读取 encrypted_password。
@@ -613,10 +594,12 @@ class ConfigManager:
             try:
                 password = decrypt_secret(encrypted_password)
             except RuntimeError:
+                if strict_ssid is not None:
+                    raise ValueError("Configured Wi-Fi credential is unavailable") from None
                 logger.warning("Stored Wi-Fi credential cannot be decrypted; rotate it")
         return {
             "ssid": str(wifi_cfg.get("ssid") or DEFAULT_WIFI_SSID),
-            "password": password or DEFAULT_WIFI_PASSWORD,
+            "password": password if strict_ssid is not None else password or DEFAULT_WIFI_PASSWORD,
         }
 
     def get_ubuntu_host(self, config: dict[str, Any] = None) -> str:

@@ -96,8 +96,13 @@ class SSHExecutor:
         get_pty: bool = False,
         should_cancel: Callable[[], bool] | None = None,
         input_text: str | None = None,
+        *,
+        stdout_sink: Callable[[bytes], object] | None = None,
     ) -> CommandResult:
         """Blocking execution on an established SSH client.
+
+        When a stdout sink is supplied, deliver bytes without retaining them
+        in memory. Callers discard the sink if execution fails.
 
         ``input_text``：命令启动后写入 stdin 的数据（如 ``sudo -S`` 的密
         码行）。写入后立即关闭 stdin 送 EOF，避免远端继续等待输入。
@@ -151,7 +156,9 @@ class SSHExecutor:
                 made_progress = False
                 if channel.recv_ready():
                     data = channel.recv(_READ_CHUNK)
-                    if data:
+                    if data and stdout_sink is not None:
+                        stdout_sink(data)
+                    elif data:
                         room = max_captured - stdout_bytes
                         if room > 0:
                             piece = data[:room]
@@ -206,6 +213,8 @@ class SSHExecutor:
                             "closing channel anyway",
                             self._exit_tail_drain_seconds,
                         )
+                        if stdout_sink is not None:
+                            raise RuntimeError("SSH byte stream did not finish draining")
                         break
                 else:
                     exit_seen_at = None

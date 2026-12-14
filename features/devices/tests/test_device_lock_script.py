@@ -43,7 +43,10 @@ fi
         check=False,
     )
 
-    assert result.returncode == 0, result.stderr
+    # transition 失败必须以非零退出中止（set -e）：不会下发 wait_for_fastbootd
+    # 或最终 reboot；失败后的恢复重启决策统一在 Python 侧
+    # （bootloader_fastboot_reboot 执行标识 + retain_lock），脚本不得自行续跑。
+    assert result.returncode != 0, result.stdout
     assert command_log.read_text().splitlines() == [
         "-s RK3572GMS1 oem board:unlock",
         "-s RK3572GMS1 reboot fastboot",

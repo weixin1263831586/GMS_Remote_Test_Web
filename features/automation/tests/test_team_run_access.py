@@ -14,6 +14,7 @@ from features.automation.models import AutomationRunCreateRequest
 from features.automation.repository import AutomationStore
 from features.automation.service import AutomationService
 from foundation.error_model import ApiError
+from tests.support.cluster_doubles import service_double
 
 
 def request_for(owner='alice', *, role='user', actor='', method='session'):
@@ -40,7 +41,7 @@ def team(tmp_path, monkeypatch):
         store.append_event(run['id'], 'completed', 'info', 'Finished',
                            {'password': 'event-credential'})
     monkeypatch.setattr(api, 'automation_service', service)
-    cluster = SimpleNamespace(repository=SimpleNamespace(
+    cluster = service_double(repository=SimpleNamespace(
         list_timeline=lambda **kwargs: [{'id': 100, 'payload': {'dispatch_token': 'timeline-credential'}}],
         get_job=lambda job_id: {'id': job_id, 'dispatch_token': 'trace-credential'},
     ))

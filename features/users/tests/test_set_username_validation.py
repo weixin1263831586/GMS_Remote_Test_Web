@@ -64,3 +64,14 @@ def test_valid_username_still_saved(monkeypatch):
     assert response.status_code == 200, response.text
     assert saved['username'] == 'alice-dev_01'
     assert users_api.client_manager.client_hosts.get(saved['ip']) == 'alice-dev_01'
+
+
+def test_empty_or_unknown_username_rejected_with_shared_envelope():
+    with TestClient(_app()) as client:
+        for username in (None, 'unknown'):
+            response = client.post('/api/users/set-username', json={'username': username})
+            assert response.status_code == 400, username
+            payload = response.json()
+            assert payload['success'] is False
+            assert payload['code'] == 'MALFORMED_REQUEST'
+            assert payload['error']

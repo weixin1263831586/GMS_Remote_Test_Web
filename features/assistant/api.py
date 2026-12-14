@@ -12,6 +12,10 @@ from pydantic import BaseModel, Field
 from features.assistant.context import record_user_message, update_context
 from features.assistant.executor import executor
 from features.assistant.knowledge_turn import is_read_only_knowledge, run_knowledge_turn
+from features.assistant.plain_test_submission import (
+    execute_plain_test_plan as _execute_plain_test_plan,
+)
+from features.assistant.plan_submission import submit_pending_plan_once
 from features.assistant.policy_turn import (
     append_policy_reply,
     comparison_target,
@@ -69,11 +73,7 @@ from features.assistant.session_registry import (
 from features.assistant.session_registry import (
     restore_session as _restore_session,
 )
-from features.assistant.test_runs import (
-    _execute_plan,
-    _monitor_agent_run,
-    submit_pending_plan_once,
-)
+from features.assistant.test_runs import _monitor_agent_run
 from features.assistant.tools import registry
 from features.assistant.workflow_draft import (
     build_workflow_draft,
@@ -141,6 +141,34 @@ def _finish_agent_chat(session):
         outcome = "completed"
     release_assistant_turn(str(session.get("session_id") or ""), outcome, owner="request")
     return success_response({"session": _session_payload(session)}, "Agent updated")
+
+
+def _queue_plain_test_plan(
+    session: dict[str, Any], params: dict[str, Any], workspace: dict[str, Any],
+    message: str,
+) -> None:
+    """Build one confirmed ATS-backed test plan for chat or explicit actions."""
+    from features.assistant.plan_context import (
+        _select_devices,
+        _select_suite,
+        build_test_plan,
+        summarize_test_plan,
+    )
+
+    intent = dict(params or {})
+    intent["device_count"] = len(intent.get("devices") or []) or _extract_device_count(message)
+    selection = dict(workspace)
+    if intent.get("worker_id"):
+        selection["worker_id"] = intent["worker_id"]
+    if intent.get("test_suite"):
+        selection["suite_path"] = intent["test_suite"]
+    devices, details = _select_devices(intent, selection)
+    suite = _select_suite(intent, selection)
+    plan = build_test_plan(intent, devices, details, suite, selection)
+    session["pending_plan"] = plan
+    session["status"] = "planning"
+    _append_step(session, "生成测试计划", "done", "已根据设备与测试套件生成 ATS 执行计划", {"plan": plan})
+    _append_message(session, "assistant", summarize_test_plan(plan), kind="plan", data={"plan": plan})
 
 
 class AgentChatRequest(BaseModel):
@@ -295,7 +323,7 @@ async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict
             # 确认提交状态机在 test_runs：同一计划只提交一次。
             result, repeat_hint = await submit_pending_plan_once(
                 pending_plan,
-                lambda _plan: _execute_plan(session, request, pending_plan))
+                lambda _plan: _execute_plain_test_plan(session, request, _plan))
             if result is None:
                 _append_message(session, "assistant", repeat_hint)
             elif not result.get("success"):
@@ -422,6 +450,11 @@ async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict
         return _finish_agent_chat(session)
 
     if req.action:
+        # Legacy clients may submit test_start as an explicit action. They
+        # receive the same confirmation plan; never dispatch the HTTP route.
+        if req.action == "test_start":
+            _queue_plain_test_plan(session, _jsonable(req.params or {}), workspace, message)
+            return _finish_agent_chat(session)
         tool = registry.get(req.action)
         if not tool:
             _append_message(session, "assistant", f"未知操作：{req.action}")
@@ -526,32 +559,9 @@ async def _run_agent_chat(request: Request, req: AgentChatRequest, session: dict
         session["pending_plan"] = None
         return _finish_agent_chat(session)
 
-    # --- 2d. Run test: generate an explicit test-execution plan ---
+    # --- 2d. Run test: only a confirmed ATS plan may start execution ---
     if intent.is_run_test:
-        # 计划资源选择/构建已拆至 plan_context.py（file-size baseline）；
-        # 仅此一处使用，函数内 import 避免顶部兼容别名。
-        from features.assistant.plan_context import (
-            _select_devices,
-            _select_suite,
-        )
-        from features.assistant.plan_context import (
-            build_test_plan as _build_plan,
-        )
-        from features.assistant.plan_context import (
-            summarize_test_plan as _summarize_plan,
-        )
-
-        test_intent = dict(intent.params)
-        test_intent["device_count"] = (len(test_intent.get("devices") or []) or _extract_device_count(message))
-        selected_devices, device_details = _select_devices(test_intent, workspace)
-        suite = _select_suite(test_intent, workspace)
-        plan = _build_plan(
-            test_intent, selected_devices, device_details, suite, workspace
-        )
-        session["pending_plan"] = plan
-        session["status"] = "planning"
-        _append_step(session, "生成测试计划", "done", "已根据自然语言匹配设备和测试套件", {"plan": plan})
-        _append_message(session, "assistant", _summarize_plan(plan), kind="plan", data={"plan": plan})
+        _queue_plain_test_plan(session, intent.params, workspace, message)
         return _finish_agent_chat(session)
 
     tool_params = _apply_workspace_tool_params(

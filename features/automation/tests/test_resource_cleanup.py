@@ -12,7 +12,8 @@ from features.automation.models import AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator, cleanup_state
 from features.automation.repository import RUN_COLUMNS, AutomationStore
 from features.automation.tests.run_seed import seed_run
-from features.cluster import ClusterRepository
+from features.cluster.repository import ClusterRepository
+from tests.support.cluster_doubles import service_double
 
 
 @pytest.fixture
@@ -29,7 +30,7 @@ def context(tmp_path, monkeypatch):
                worker_id='ats-worker-controller', device_reservation_id=reservation['id'],
                result_json=json.dumps({'post_flash': {'verified': True}}))
     store.create_run(run)
-    monkeypatch.setattr('features.cluster.get_cluster_service', lambda: SimpleNamespace(repository=repository))
+    monkeypatch.setattr('features.cluster.get_cluster_service', lambda: service_double(repository=repository))
     executor = StubAutomationExecutor()
     release = Mock(side_effect=HttpAutomationExecutor.release_resources)
     executor.release_resources = release
@@ -84,6 +85,22 @@ def test_mismatched_reservation_source_is_never_released(context, status):
     outcome = HttpAutomationExecutor.release_resources({**run, 'id': 'another-run', 'status': status})
     assert outcome['success'] is False
     assert context.repository.get_reservation(context.reservation['id'])['status'] == 'active'
+
+
+def test_worker_timeout_in_a_terminal_receipt_preserves_the_reservation(context):
+    repository = context.repository
+    command = repository.create_command({
+        'worker_id': 'ats-worker-controller', 'command_type': 'device_action',
+        'actor_id': 'alice', 'initial_status': 'running', 'payload': {'owner_id': 'alice'},
+    })
+    repository.ack_command('ats-worker-controller', command['id'], {
+        'status': 'failed', 'result': {'remote_exit_confirmed': False},
+    })
+    run = {**context.store.get_run('run'), 'aoa_command_id': command['id']}
+    outcome = HttpAutomationExecutor.release_resources(run)
+    assert outcome['success'] is False
+    assert repository.get_reservation(context.reservation['id'])['status'] == 'active'
+    assert repository.claims.active_claim('ats-worker-controller:ABC')
 
 
 def test_claim_release_retries_after_the_reservation_commit_was_interrupted(context, monkeypatch):
@@ -165,3 +182,37 @@ def test_pending_cleanup_is_not_hidden_by_recent_history(context):
             [[row[column] for column in RUN_COLUMNS] for row in rows],
         )
     assert context.store.completed_cleanup_candidates() == ['run']
+
+
+def test_uncertain_flash_receipt_preserves_stage_and_device_claim(context):
+    seed_run(context.store, 'run', status='flashing', current_stage='flashing')
+    context.executor.flash = Mock(return_value={
+        'success': False, 'error': 'missing command receipt',
+        'stage_id': 'stage-1', 'reconcile_required': True,
+    })
+    result = context.orchestrator.advance_run('run')
+    assert result['status'] == 'flash_failed'
+    assert result['flash_stage_id'] == 'stage-1'
+    assert cleanup_state(result) == 'reconcile_required'
+    assert json.loads(result['result_json'])['failure_checkpoint']['reconcile_required'] is True
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'active'
+    assert context.repository.claims.active_claim('ats-worker-controller:ABC')
+    context.release.assert_not_called()
+    context.orchestrator.advance_run('run')
+    assert context.executor.flash.call_count == 1
+
+
+def test_confirmed_failure_cleanup_retries_without_replaying_operation(context):
+    seed_run(context.store, 'run', status='flashing', current_stage='flashing')
+    context.executor.flash = Mock(return_value={'success': False, 'error': 'confirmed failure'})
+    context.release.side_effect = RuntimeError('dependency unavailable')
+    result = context.orchestrator.advance_run('run')
+    assert result['status'] == 'flash_failed'
+    assert cleanup_state(result) == 'pending'
+    assert context.store.completed_cleanup_candidates() == ['run']
+    context.release.side_effect = HttpAutomationExecutor.release_resources
+    result = context.orchestrator.release_completed_resources('run')
+    assert result['status'] == 'flash_failed'
+    assert cleanup_state(result) == 'released'
+    assert context.store.completed_cleanup_candidates() == []
+    assert context.executor.flash.call_count == 1

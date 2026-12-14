@@ -18,6 +18,14 @@ async function applyClusterWorkspace(next,navigate=false) {
    selectClusterDashboardTab('management');
    // History is paginated: fetch Job by ID, not via the current list.
    if(clusterWorkspace.cluster_job_id)await showJob(clusterWorkspace.cluster_job_id,false);
+   else {
+    const detail=document.querySelector('#detail');
+    ModalLifecycle.invalidateRequests(detail);
+    detail.hidden=true;
+    selectedClusterJob=null;
+    selectedClusterReport=null;
+    selectedClusterJobNavigation={kind:'unresolved',runId:''};
+   }
   }
  } finally {applyingClusterWorkspace=false}
 }
@@ -97,25 +105,80 @@ function displayJobData(job){
  };
  return convert(job);
 }
-function clusterReportContext(job,artifactId=''){
- const attemptId=job.current_attempt_id||'';
- return {scope_mode:'cluster',worker_id:job.assigned_worker_id,cluster_job_id:job.id,attempt_id:attemptId,report_id:attemptId?`cluster:${job.id}:${attemptId}`:'',report_timestamp:`cluster-${job.id}`,artifact_id:artifactId,origin_page:terminalJob(job.status)?'reports':'cluster'};
+// The request field is also used as an Agent idempotency key. It is not
+// evidence of an ATS Run until the readable Run points back to this Job.
+async function resolveClusterJobNavigation(job){
+ const candidate=String(job?.request?.automation_run_id||'').trim();
+ if(candidate&&!candidate.startsWith('agent-op:')){
+  try{
+   const payload=await window.GmsApi.requestJson(`/api/automation/runs/${encodeURIComponent(candidate)}`,{cache:'no-store',silentToast:true});
+   const run=payload?.data||payload;
+   if(run?.id===candidate&&run.cluster_job_id===job.id)return {kind:'ats',runId:candidate};
+  }catch(_){/* Missing, inaccessible or temporarily unavailable: fail closed. */}
+  return {kind:'unresolved',runId:''};
+ }
+ const historicalAgent=String(job?.request?.idempotency_key||'').startsWith('agent-op:')||candidate.startsWith('agent-op:');
+ return {kind:job?.source_type==='test-ui'||historicalAgent?'test':'unresolved',runId:''};
 }
-function openClusterJobReport(job=selectedClusterJob,artifactId=''){
+let selectedClusterJobNavigation={kind:'unresolved',runId:''};
+function matchesClusterJobReport(job,report){
+ return Boolean(report?.report_id&&report?.timestamp&&report.cluster_job_id===job.id
+  &&(!job.current_attempt_id||report.attempt_id===job.current_attempt_id));
+}
+function renderClusterJobNavigation(job,navigation,report){
+ document.querySelector('#job-open-test').hidden=navigation.kind!=='test';
+ document.querySelector('#job-open-ats').hidden=navigation.kind!=='ats';
+ document.querySelector('#job-open-report').hidden=!matchesClusterJobReport(job,report);
+}
+function clusterJobWorkspace(job,navigation=selectedClusterJobNavigation){
+ return {scope_mode:'cluster',worker_id:job.assigned_worker_id,
+  device_ids:(job.leases||[]).map(x=>x.device_id),suite_key:job.suite_key||'',
+  suite_path:job.suite_path||'',cluster_job_id:job.id,attempt_id:job.current_attempt_id||'',
+  automation_run_id:navigation.runId||'',report_id:'',report_timestamp:'',artifact_id:'',
+  gerrit_change_id:job.request?.gerrit_change_id||'',gerrit_patchset:job.request?.gerrit_patchset||'',
+  redmine_issue_id:job.request?.redmine_issue_id||'',origin_page:'cluster'};
+}
+function clusterReportContext(job,artifactId=''){
+ const report=matchesClusterJobReport(job,selectedClusterReport)?selectedClusterReport:null;
+ return {...clusterJobWorkspace(job),report_id:report?.report_id||'',
+  report_timestamp:report?.timestamp||'',artifact_id:artifactId};
+}
+function openClusterJobTest(){
+ const job=selectedClusterJob;
+ if(!job||selectedClusterJobNavigation.kind!=='test')return;
+ window.GmsEmbeddedWorkspace?.navigate('test',clusterJobWorkspace(job));
+}
+async function openClusterJobAts(){
+ const job=selectedClusterJob;
+ if(!job||selectedClusterJobNavigation.kind!=='ats')return;
+ const navigation=await resolveClusterJobNavigation(job);
+ if(selectedClusterJob!==job||document.querySelector('#detail').hidden)return;
+ selectedClusterJobNavigation=navigation;
+ renderClusterJobNavigation(job,navigation,selectedClusterReport);
+ if(navigation.kind!=='ats'){toast('关联 ATS 任务不存在、不可访问或暂不可用');return}
+ window.GmsEmbeddedWorkspace?.navigate('automation',clusterJobWorkspace(job,navigation));
+}
+async function openClusterJobReport(job=selectedClusterJob,artifactId=''){
  if(!job)return;
- const context=clusterReportContext(job,artifactId);
- syncClusterWorkspace(context);
- if(typeof window.parent?.analyzeReport==='function')window.parent.analyzeReport(context.report_timestamp,context.report_id);
- else window.GmsEmbeddedWorkspace?.navigate('reports',context);
+ try{
+  const report=await getClusterJobReport(job);
+  if(selectedClusterJob!==job||document.querySelector('#detail').hidden)return;
+  if(!report){renderClusterJobNavigation(job,selectedClusterJobNavigation,null);toast('尚未找到该任务对应的测试报告');return}
+  const context=clusterReportWorkspace(job,report,artifactId);
+  syncClusterWorkspace(context);
+  if(typeof window.parent?.analyzeReport==='function')window.parent.analyzeReport(context.report_timestamp,context.report_id);
+  else window.GmsEmbeddedWorkspace?.navigate('reports',context);
+ }catch(error){toast(`打开测试报告失败：${error.message}`)}
 }
 async function getClusterJobReport(job=selectedClusterJob){
  if(!job)return null;
- if(selectedClusterReport?.cluster_job_id===job.id&&(!job.current_attempt_id||selectedClusterReport.attempt_id===job.current_attempt_id))return selectedClusterReport;
+ if(matchesClusterJobReport(job,selectedClusterReport))return selectedClusterReport;
  const params=new URLSearchParams({cluster_job_id:job.id});
  if(job.current_attempt_id)params.set('attempt_id',job.current_attempt_id);
  const data=await api(`/api/reports/list?${params.toString()}`);
- selectedClusterReport=(data.reports||[])[0]||null;
- return selectedClusterReport;
+ const report=(data.reports||[]).find(item=>matchesClusterJobReport(job,item))||null;
+ if(selectedClusterJob===job)selectedClusterReport=report;
+ return report;
 }
 function clusterReportWorkspace(job,report,artifactId=''){
  return {...clusterReportContext(job,artifactId),report_id:report.report_id||'',report_timestamp:report.timestamp||'',source_timestamp:report.source_timestamp||'',report_name:report.report_name||'',suite_path:report.suite_path||job.suite_path||'',artifact_id:artifactId};
@@ -163,19 +226,30 @@ function renderJobArtifacts(job,artifacts,report=null){
 async function showJob(id,scroll=true){
  const detail=document.querySelector('#detail');
  const token=ModalLifecycle.beginRequest(detail);
+ // Remove the previous object's actions immediately while the new detail is
+ // being authorized and resolved. A failed read cannot leave stale buttons.
+ detail.hidden=true;
+ selectedClusterJob=null;
+ selectedClusterReport=null;
+ selectedClusterJobNavigation={kind:'unresolved',runId:''};
  try{
   const reportParams=new URLSearchParams({cluster_job_id:id});
   const [j,e,a,r]=await Promise.all([api(`/api/cluster/jobs/${id}`),api(`/api/cluster/jobs/${id}/events`),api(`/api/cluster/jobs/${id}/artifacts`),api(`/api/reports/list?${reportParams.toString()}`).catch(()=>({reports:[]}))]);
   if(!ModalLifecycle.isCurrentRequest(detail,token))return;
+  if(j.job?.id!==id)throw new Error('返回的任务与目标不匹配');
+  const navigation=await resolveClusterJobNavigation(j.job);
+  if(!ModalLifecycle.isCurrentRequest(detail,token))return;
   selectedClusterJob=j.job;
-  selectedClusterReport=(r.reports||[]).find(item=>!j.job.current_attempt_id||item.attempt_id===j.job.current_attempt_id)||(r.reports||[])[0]||null;
+  selectedClusterJobNavigation=navigation;
+  selectedClusterReport=(r.reports||[]).find(item=>matchesClusterJobReport(j.job,item))||null;
+  renderClusterJobNavigation(j.job,navigation,selectedClusterReport);
   detail.hidden=false;
   document.querySelector('#job-summary').innerHTML=`<span>任务 ${esc(j.job.id)}</span><span>客户端 ${esc(j.job.client_display_id||'-')}</span><span>Worker ${esc(j.job.assigned_worker_id)}</span><span>状态 ${badge(j.job.status)}</span><span>设备 ${esc((j.job.leases||[]).map(x=>x.serial).join(', ')||'-')}</span><span>套件 ${esc(j.job.suite_key||'-')}</span>`;
   document.querySelector('#job-detail').textContent=JSON.stringify(displayJobData(j.job),null,2);
   document.querySelector('#job-logs').textContent=e.events.map(x=>`[${x.source}] ${x.message}`).join('\n')||'暂无日志';
   document.querySelector('#artifacts').innerHTML=renderJobArtifacts(j.job,a.artifacts,selectedClusterReport);
   const reportArtifact=(a.artifacts||[]).find(item=>String(item.artifact_type||'').startsWith('report'));
-  syncClusterWorkspace({...clusterReportContext(j.job,reportArtifact?.id||a.artifacts[0]?.id||''),device_ids:(j.job.leases||[]).map(x=>x.device_id),suite_key:j.job.suite_key||''});
+  syncClusterWorkspace(clusterReportContext(j.job,reportArtifact?.id||a.artifacts[0]?.id||''));
   // The detail panel overlays the inventory instead of extending page height.
   // Focusing it must not move the outer viewport.
   detail.scrollTop=0;

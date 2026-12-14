@@ -27,18 +27,22 @@ from .jobs.requests import request_fingerprint
 from .local_bridge import start_local_bridge, stop_local_bridge
 from .models import ClusterDeviceAction
 from .report_index import index_cluster_report
-from .repository import ClusterRepository
 from .service import ClusterService
 from .worker_auth import authenticate_worker, worker_tokens
 
 
 async def run_worker_command(
     worker_id: str, command_type: str, payload: dict[str, Any], timeout: float = 10,
+    *, actor_id: str = "",
 ) -> dict[str, Any]:
     """Execute through the configured Cluster command boundary."""
     from .api import _run_worker_command
 
-    return await _run_worker_command(worker_id, command_type, payload, timeout=timeout)
+    if not actor_id:
+        return await _run_worker_command(worker_id, command_type, payload, timeout=timeout)
+    return await _run_worker_command(
+        worker_id, command_type, payload, timeout=timeout, actor_id=actor_id
+    )
 
 
 def require_cluster_enabled(remote: bool = False) -> None:
@@ -138,7 +142,6 @@ def register_cluster_port() -> None:
 __all__ = [
     "ClusterConfig",
     "ClusterDeviceAction",
-    "ClusterRepository",
     "ClusterService",
     "authenticate_worker",
     "build_argv_from_spec",

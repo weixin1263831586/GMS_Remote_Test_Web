@@ -11,7 +11,7 @@
             <div class="apk-intake-row analysis-intake">
             <div class="analysis-upload-frame">
                 <input type="file" id="apk-file-input" accept=".apk,.jar" style="display: none;" />
-                <div id="apk-upload-zone" class="apk-upload-zone analysis-upload-surface upload-empty" data-click="_actClickById" data-a0="apk-file-input">
+                <div id="apk-upload-zone" class="apk-upload-zone analysis-upload-surface ui-panel-frame upload-empty" data-click="_actClickById" data-a0="apk-file-input">
                     <div class="apk-upload-content analysis-upload-row">
                         <div class="apk-upload-mark analysis-upload-symbol" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg></div>
                         <div class="analysis-upload-copy">
@@ -32,14 +32,14 @@
 
             <!-- 分析状态 -->
             <div id="apk-analysis-status" style="display: none;">
-                <div class="apk-status-card analysis-status-card">
+                <div class="apk-status-card analysis-status-card ui-panel-frame">
                     <div class="apk-status-row analysis-status-row">
                         <div class="apk-status-main analysis-status-main">
                             <span class="apk-active-artifact-icon analysis-upload-symbol" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="/static/icons/ui.svg#package"></use></svg></span>
                             <div id="apk-file-name" class="analysis-status-name">-</div>
                             <div id="apk-analysis-state" class="analysis-status-text" aria-live="polite">准备分析...</div>
                         </div>
-                        <div class="apk-status-actions ui-action-group">
+                        <div class="analysis-status-actions ui-action-group">
                             <button class="btn-xs" data-busy-size="plain" id="apk-btn-analyze" data-click="startApkAnalysis" style="display: none;">开始分析</button>
                             <button class="btn-xs" id="apk-btn-download" data-click="downloadApkSource" style="display: none;" data-busy-size="plain">下载源码</button>
                             <button class="btn-xs" data-click="resetApkAnalysis" data-busy-size="short">关闭</button>

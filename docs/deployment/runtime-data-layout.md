@@ -40,7 +40,9 @@
 | `devices_console/logs/` | 设备串口日志 | 活跃串口写入触发保留期清理 |
 | `config_explorer_cache/` | 配置浏览缓存 | 缓存管理 |
 | `security_audit*.json` | 安全审计日志及轮换文件 | 日志轮换，须保持审计完整性 |
-| `settings/` | 运行时偏好（`preferences.json`、`user_tools.json`） | 业务配置 |
+| `settings/` | 运行时偏好（`preferences.json`、`user_tools.json`）及 Agent 发布身份账本（`agent-publications.sqlite3`） | 业务配置及持久发布元数据，不按年龄清理 |
+
+Agent 发布身份账本记录版本与首次发布 SHA-256 的不可变绑定，独立于历史 ZIP 产物。服务重启、源码/编译版部署切换及历史包清理均不得删除或重建账本；升级和数据根迁移必须保留它。首次部署只能从当时可信的包建立绑定；若已有历史发布，须保留并核对原发布摘要，不能凭新包推断旧摘要。账本损坏时拒绝发布，使用可信备份恢复。
 
 ## 需要人工清理的位置
 

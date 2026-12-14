@@ -234,24 +234,10 @@ def create_suite_export(
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
     identity = require_identity_context(request)
-    transfer = service().repository.create_transfer(
-        worker_id,
-        owner_id=identity.owner_id,
-        metadata={"suite_path": suite_path, "path": path, "directory": directory},
+    transfer, command_id = service().enqueue_suite_export(
+        worker_id, suite_path, path, directory=directory, owner_id=identity.owner_id, actor_id=identity.actor_id,
     )
-    command = service().repository.create_command({
-        "worker_id": worker_id,
-        "command_type": "suite_export",
-        "actor_id": identity.actor_id,
-        "payload": {
-            "transfer_id": transfer["id"],
-            "owner_id": identity.owner_id,
-            "suite_path": suite_path,
-            "path": path,
-            "directory": directory,
-        },
-    })
-    return {"success": True, "transfer": transfer, "command_id": command["id"]}
+    return {"success": True, "transfer": transfer, "command_id": command_id}
 
 
 @router.post("/suites/report-copies")

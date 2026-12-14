@@ -54,6 +54,26 @@ def _discard_backup(path: str, *, directory: bool) -> None:
         os.remove(path)
 
 
+def _sync_path(path: str, *, directory: bool = False) -> None:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
+    fd = os.open(path, flags)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _sync_staged(path: str, *, directory: bool) -> None:
+    if directory:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    _sync_staged(entry.path, directory=True)
+                elif entry.is_file(follow_symlinks=False):
+                    _sync_path(entry.path)
+    _sync_path(path, directory=directory)
+
+
 def _publish_artifact(
     staged: str,
     target: str,
@@ -61,6 +81,7 @@ def _publish_artifact(
     commit: Callable[[], bool],
     committed: Callable[[], bool | None],
     directory: bool,
+    authorize: Callable[[], bool] | None,
 ) -> bool:
     """Swap ``staged`` into ``target`` and run the durable ``commit``.
 
@@ -75,6 +96,10 @@ def _publish_artifact(
     pending = pending_path(staged)
     if os.path.lexists(backup) or os.path.lexists(pending):
         raise OSError('Unreconciled artifact backup')
+    _sync_staged(staged, directory=directory)
+    parents = tuple(dict.fromkeys(os.path.dirname(os.path.abspath(path)) for path in (staged, target)))
+    if authorize is not None and not authorize():
+        return False
     previous = os.path.lexists(target)
     if previous:
         os.rename(target, backup)
@@ -84,8 +109,14 @@ def _publish_artifact(
         os.mkdir(pending, 0o700)
     published = False
     try:
+        # Persist recovery evidence before exposing a new artifact.
+        for parent in parents:
+            _sync_path(parent, directory=True)
         os.rename(staged, target)
         published = True
+        # The database receipt may outlive this process and the filesystem cache.
+        for parent in parents:
+            _sync_path(parent, directory=True)
         if not commit():
             raise ValueError('Artifact commit was rejected')
     except Exception:
@@ -120,10 +151,11 @@ def publish_directory(
     *,
     commit: Callable[[], bool],
     committed: Callable[[], bool | None],
+    authorize: Callable[[], bool] | None = None,
 ) -> bool:
     """Publish a staged directory. A rejected commit restores the previous tree."""
     return _publish_artifact(
-        staged, target, commit=commit, committed=committed, directory=True,
+        staged, target, commit=commit, committed=committed, directory=True, authorize=authorize,
     )
 
 
@@ -133,6 +165,7 @@ def publish_file(
     *,
     commit: Callable[[], bool],
     committed: Callable[[], bool | None],
+    authorize: Callable[[], bool] | None = None,
 ) -> bool:
     """Publish one staged file. A rejected commit restores the previous file."""
     if os.path.islink(staged) or not os.path.isfile(staged):
@@ -140,7 +173,7 @@ def publish_file(
     if os.path.lexists(target) and (os.path.islink(target) or not os.path.isfile(target)):
         raise OSError('Invalid artifact publication path')
     return _publish_artifact(
-        staged, target, commit=commit, committed=committed, directory=False,
+        staged, target, commit=commit, committed=committed, directory=False, authorize=authorize,
     )
 
 

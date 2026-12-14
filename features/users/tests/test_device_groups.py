@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import tempfile
@@ -5,9 +6,11 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from features.users import device_groups
 from foundation.error_model import ApiError
+from tests.support.cluster_doubles import service_double
 
 
 class DeviceGroupPersistenceTests(unittest.TestCase):
@@ -159,7 +162,7 @@ class DeviceGroupPersistenceTests(unittest.TestCase):
                 },
             ]
         )
-        service = SimpleNamespace(
+        service = service_double(
             effective_enabled=True,
             config=SimpleNamespace(local_worker_id='ats-worker-controller'),
             repository=repository,
@@ -312,6 +315,82 @@ class DeviceGroupPersistenceTests(unittest.TestCase):
 
         groups = device_groups.load_device_groups('alice')
         self.assertEqual(groups[0]['device_ids'], ['worker-a:ABC'])
+
+
+class MutateErrorEnvelopeContractTests(unittest.TestCase):
+    """Pin every mutation error exit to the shared ApiError envelope and status."""
+
+    def setUp(self):
+        self.previous_data_root = device_groups.runtime.data_root
+        self.runtime_dir = tempfile.TemporaryDirectory()
+        device_groups.runtime.get_runtime().data_root = Path(self.runtime_dir.name)
+
+    def tearDown(self):
+        device_groups.runtime.get_runtime().data_root = self.previous_data_root
+        self.runtime_dir.cleanup()
+
+    def assert_error_envelope(self, response, status_code, code):
+        self.assertEqual(response.status_code, status_code)
+        payload = json.loads(response.body)
+        self.assertFalse(payload['success'])
+        self.assertEqual(payload['code'], code)
+        self.assertTrue(payload['error'])
+        return payload
+
+    def test_error_exits_share_the_api_error_envelope(self):
+        device_groups.save_device_groups('alice', [
+            {'id': 'lab', 'name': 'Lab', 'device_ids': [], 'followed': False},
+        ])
+        cases = [
+            ({'action': 'create', 'name': '   '}, 400, 'MALFORMED_REQUEST'),
+            ({'action': 'update', 'id': 'missing', 'name': 'X'}, 404, 'NOT_FOUND'),
+            ({'action': 'update', 'id': 'lab', 'name': '  '}, 400, 'MALFORMED_REQUEST'),
+            (
+                {'action': 'assign', 'id': 'missing', 'mode': 'remove', 'device_ids': []},
+                404,
+                'NOT_FOUND',
+            ),
+            (
+                {'action': 'assign', 'id': 'lab', 'mode': 'merge', 'device_ids': []},
+                400,
+                'MALFORMED_REQUEST',
+            ),
+        ]
+        for request, status_code, code in cases:
+            with self.subTest(request=request):
+                response = device_groups._mutate_device_groups(
+                    'alice', request, request['action'],
+                )
+                self.assert_error_envelope(response, status_code, code)
+        # Failed mutations leave the persisted layout untouched.
+        self.assertEqual(
+            [group['id'] for group in device_groups.load_device_groups('alice')],
+            ['lab'],
+        )
+
+    def test_route_rejects_unknown_action_with_shared_envelope(self):
+        # Identity resolution happens after action validation, so no Request
+        # stub is needed for this rejection path.
+        response = asyncio.run(
+            device_groups.mutate_device_groups(object(), {'action': 'rename'})
+        )
+        self.assert_error_envelope(response, 400, 'MALFORMED_REQUEST')
+
+    def test_save_failure_maps_to_dependency_unavailable(self):
+        device_groups.save_device_groups('alice', [
+            {'id': 'lab', 'name': 'Lab', 'device_ids': [], 'followed': False},
+        ])
+        with mock.patch.object(
+            device_groups, 'atomic_write_json', side_effect=OSError('disk full'),
+        ):
+            response = device_groups._mutate_device_groups(
+                'alice', {'action': 'create', 'name': 'New'}, 'create',
+            )
+        self.assert_error_envelope(response, 503, 'DEPENDENCY_UNAVAILABLE')
+        self.assertEqual(
+            [group['id'] for group in device_groups.load_device_groups('alice')],
+            ['lab'],
+        )
 
 
 if __name__ == '__main__':

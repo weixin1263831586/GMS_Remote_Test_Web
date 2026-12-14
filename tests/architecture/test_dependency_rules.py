@@ -73,6 +73,10 @@ class DependencyRuleTests(unittest.TestCase):
     def test_features_never_import_other_feature_internals(self):
         offenders = []
         for path in (ROOT / 'features').rglob('*.py'):
+            # Internal test fixtures may construct another feature's repository;
+            # production modules must still respect the typed port boundary.
+            if 'tests' in path.relative_to(ROOT / 'features').parts:
+                continue
             feature = path.relative_to(ROOT / 'features').parts[0]
             for name in imports(path):
                 if not name.startswith('features.'):
@@ -183,6 +187,102 @@ class DependencyRuleTests(unittest.TestCase):
         self.assertNotIn('repository.db_path', text)
         self.assertNotIn('repository.claims', text)
         self.assertNotIn('def db_path', text)
+
+    def test_cluster_port_exposes_no_public_repository_contract(self):
+        """Port 只发布能力函数；Repository 契约本体会强迫业务依赖存储细节。"""
+        text = (ROOT / 'foundation' / 'cluster_port.py').read_text(encoding='utf-8')
+        tree = ast.parse(text)
+        public_names = {
+            node.name for node in tree.body
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and not node.name.startswith('_')
+        }
+        leaked = sorted(name for name in public_names if 'Repository' in name)
+        self.assertEqual(leaked, [], f'cluster_port leaked storage contracts: {leaked}')
+        contract_path = ROOT / 'foundation' / 'cluster_contracts.py'
+        contract_tree = ast.parse(contract_path.read_text(encoding='utf-8'))
+        self.assertIn(
+            ('foundation.cluster_contracts', 'ClusterServiceContract'),
+            imported_symbols(ROOT / 'foundation' / 'cluster_port.py'),
+        )
+        service_contract = next(
+            node for node in contract_tree.body
+            if isinstance(node, ast.ClassDef) and node.name == 'ClusterServiceContract'
+        )
+        attributes = {
+            node.name for node in service_contract.body
+            if isinstance(node, ast.FunctionDef) and any(
+                isinstance(decorator, ast.Name) and decorator.id == 'property'
+                for decorator in node.decorator_list
+            )
+        }
+        self.assertNotIn('repository', attributes)
+        # ``claims`` publishes ``foundation.device_claims.DeviceClaimRegistry``,
+        # a foundation contract rather than cluster storage, so it stays.
+        claims_property = next(
+            node for node in service_contract.body
+            if isinstance(node, ast.FunctionDef) and node.name == 'claims'
+        )
+        self.assertIsInstance(claims_property.returns, ast.Name)
+        self.assertEqual(claims_property.returns.id, 'DeviceClaimRegistry')
+
+    def test_cluster_repository_is_not_exported_as_public_feature_api(self):
+        """Business consumers must not obtain Cluster storage from the package."""
+        path = ROOT / 'features' / 'cluster' / '__init__.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        imports_from_storage = [
+            node for node in tree.body
+            if isinstance(node, ast.ImportFrom)
+            and node.level == 1 and node.module == 'repository'
+        ]
+        self.assertEqual(imports_from_storage, [])
+        exports = [
+            item.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Name) and target.id == '__all__'
+            and isinstance(node.value, (ast.List, ast.Tuple))
+            for item in node.value.elts
+            if isinstance(item, ast.Constant) and isinstance(item.value, str)
+        ]
+        self.assertNotIn('ClusterRepository', exports)
+
+    def test_cluster_repository_never_imports_device_executor(self):
+        """Repository recovery and claim rollback must not depend on execution."""
+        offenders = []
+        for path in (ROOT / 'features' / 'cluster' / 'repository').rglob('*.py'):
+            for module in imports(path):
+                if module == 'features.cluster.device_operations' or module.startswith(
+                    'features.cluster.device_operations.'
+                ):
+                    offenders.append((str(path.relative_to(ROOT)), module))
+        self.assertEqual(offenders, [], f'Cluster repository imported executor: {offenders}')
+
+    def test_business_features_do_not_reach_cluster_repository(self):
+        """跨业务访问集群存储只能经 foundation.cluster_port 的能力函数。
+
+        门禁用 AST 而非字符串搜索：注释和文档里提到 ``repository`` 是允许的，
+        真正的属性读取 ``<expr>.repository`` 才是越界依赖。
+        """
+        offenders = []
+        for base in ('features', 'foundation', 'worker'):
+            for path in (ROOT / base).rglob('*.py'):
+                relative = path.relative_to(ROOT).as_posix()
+                if '/tests/' in relative or '__pycache__' in relative:
+                    continue
+                if relative.startswith('features/cluster/') or relative == 'foundation/cluster_port.py':
+                    continue
+                for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                    if (
+                        isinstance(node, ast.Attribute)
+                        and node.attr in {'repository', 'claims'}
+                        and isinstance(node.value, ast.Call)
+                        and isinstance(node.value.func, ast.Name)
+                        and node.value.func.id in {'get_cluster_service', 'service'}
+                    ):
+                        offenders.append((relative, node.lineno, node.attr))
+        self.assertEqual(offenders, [], f'business code reached cluster storage: {offenders}')
 
     def test_knowledge_storage_never_imports_upload_progress_runtime(self):
         storage_path = ROOT / 'features' / 'knowledge' / 'storage.py'

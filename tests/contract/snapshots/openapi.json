@@ -639,6 +639,17 @@
             "title": "Devices",
             "type": "string"
           },
+          "erase_flash": {
+            "default": false,
+            "title": "Erase Flash",
+            "type": "boolean"
+          },
+          "expected_sha256": {
+            "default": "",
+            "pattern": "^(?:[a-f0-9]{64})?$",
+            "title": "Expected Sha256",
+            "type": "string"
+          },
           "firmware_file": {
             "contentMediaType": "application/octet-stream",
             "title": "Firmware File",
@@ -1249,6 +1260,11 @@
             "title": "Aoa Record",
             "type": "object"
           },
+          "aoa_run_when_adb_online": {
+            "default": false,
+            "title": "Aoa Run When Adb Online",
+            "type": "boolean"
+          },
           "aoa_semantic_plan": {
             "anyOf": [
               {
@@ -1364,6 +1380,11 @@
             "pattern": "^(?:[0-9]+-[0-9]+(?:\\.[0-9]+)*)?$",
             "title": "Usb Port Path",
             "type": "string"
+          },
+          "verify_wifi": {
+            "default": false,
+            "title": "Verify Wifi",
+            "type": "boolean"
           },
           "wait_adb_seconds": {
             "default": 0,
@@ -5137,11 +5158,45 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 400,
-              "maximum": 4000,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 262144,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unit",
+            "required": false,
+            "schema": {
+              "default": "lines",
+              "maxLength": 16,
+              "title": "Unit",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Sha256"
             }
           }
         ],
@@ -6066,6 +6121,43 @@
           }
         },
         "summary": "Automation Dashboard"
+      }
+    },
+    "/api/automation/gerrit/patchset/resolve": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Req",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Automation Patchset"
       }
     },
     "/api/automation/gerrit/poll": {
@@ -7565,8 +7657,132 @@
         "summary": "Cancel Build Job"
       }
     },
+    "/api/build/jobs/{job_id}/device-binding": {
+      "post": {
+        "description": "比较调用方提交的指纹与封存的构建指纹，返回比较结果。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Req",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bind Build Device Version"
+      }
+    },
+    "/api/build/jobs/{job_id}/evidence": {
+      "get": {
+        "description": "编译事件、产物摘要与工作区 manifest 固定版本（只读证据）。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Build Evidence"
+      }
+    },
+    "/api/build/jobs/{job_id}/evidence/seal": {
+      "post": {
+        "description": "封存已完成任务的产物摘要与最终日志摘要（幂等重试入口）。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Seal Build Evidence"
+      }
+    },
     "/api/build/jobs/{job_id}/log": {
       "get": {
+        "description": "Tail the build log, or read one exact byte page when ``byte_offset`` is given.\n\n``byte_offset`` opts into the byte-page contract (base64 content plus a\ncoverage window a follower resumes from); omitting it keeps the line-tail\nresponse unchanged. ``expected_generation``, ``include_digest`` and\n``expected_sha256`` select the byte-page response. A supplied SHA-256\nrequires a final log with the same content digest.",
         "parameters": [
           {
             "in": "path",
@@ -7587,6 +7803,79 @@
               "minimum": 1,
               "title": "Lines",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "byte_offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Byte Offset"
+            }
+          },
+          {
+            "in": "query",
+            "name": "byte_limit",
+            "required": false,
+            "schema": {
+              "default": 262144,
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Byte Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_generation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Generation"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_digest",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Digest",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-fA-F0-9]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Sha256"
             }
           }
         ],
@@ -7805,6 +8094,59 @@
           }
         },
         "summary": "Burn Firmware"
+      }
+    },
+    "/api/burn/firmware/async": {
+      "post": {
+        "description": "Accept a firmware burn and return before the transfer/flash completes.\n\nThe synchronous endpoint holds the HTTP connection for the whole copy and\nflash. A client that caps one tool call (60s) therefore could not use it,\nand the previous workaround kept a detached CLI process with its own\ntask lifecycle beside the platform's. This endpoint registers the burn in\nthe shared task registry first, then runs the same workflow in-process, so\nstatus, ownership, lease fencing and restart recovery are the platform's.\n\nOnly inputs that outlive the request are accepted: a Worker/Controller\n``firmware_path`` or a staged chunk upload (``finalize_upload``). A\nmultipart ``firmware_file`` stream is closed when this response returns, so\nit stays on the synchronous endpoint and is rejected here.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Burn Firmware Async"
+      }
+    },
+    "/api/burn/firmware/{operation_id}": {
+      "get": {
+        "description": "Read one accepted burn by its operation id, scoped to its owner.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "title": "Operation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Burn Firmware Status"
       }
     },
     "/api/burn/gsi": {
@@ -16495,6 +16837,67 @@
         "summary": "Add Gerrit Department Owner"
       }
     },
+    "/api/gerrit-dashboard/patchset-source": {
+      "get": {
+        "description": "Resolve a patch set to its immutable commit and optionally check a claim.\n\nRead-only: it uses the same configured transport (pinned REST, then SSH) as\nthe dashboard. An unresolvable patch set is an error, never a partial\nidentity; a claimed commit that disagrees is a conflict.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Change Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "patchset",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 9,
+              "title": "Patchset",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "commit",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Commit",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Gerrit Patchset Source"
+      }
+    },
     "/api/gerrit-dashboard/personal-profiles": {
       "post": {
         "responses": {
@@ -18669,6 +19072,35 @@
               "title": "Revision",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "byte_offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Byte Offset"
+            }
+          },
+          {
+            "in": "query",
+            "name": "byte_limit",
+            "required": false,
+            "schema": {
+              "default": 65536,
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Byte Limit",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -20411,6 +20843,7 @@
     },
     "/api/redmine-agent/artifacts/{artifact_id}/download": {
       "get": {
+        "description": "Download original evidence, with Range and If-Range for authorized callers.",
         "parameters": [
           {
             "in": "path",
@@ -20456,6 +20889,29 @@
             "schema": {
               "title": "Artifact Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],
@@ -24358,7 +24814,7 @@
     },
     "/api/reports/download": {
       "get": {
-        "description": "Unified report interface: list files, download ZIP, or view file content.",
+        "description": "Unified report interface: list files, download ZIP, or read file content.\n\nWithout ``raw`` or ``byte_offset`` a selected ``file`` returns the bounded\nJSON text preview and no ``file`` returns the file listing. ``raw`` serves\nthe member as exact bytes; ``byte_offset`` pages it as base64 over the\nopened member. Directory listing can be paged with ``directory_offset``;\nits metadata digest does not substitute for each member's content digest.\nThe read, directory and ZIP modes are mutually exclusive.",
         "parameters": [
           {
             "in": "query",
@@ -24395,6 +24851,120 @@
             "schema": {
               "title": "File",
               "type": "string"
+            }
+          },
+          {
+            "description": "Serve the member selected by file= as exact retained bytes (attachment with Range/If-Range) instead of the JSON preview",
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Serve the member selected by file= as exact retained bytes (attachment with Range/If-Range) instead of the JSON preview",
+              "title": "Raw",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Read the member selected by file= as a base64 byte page starting at this offset (JSON data with sha256 and coverage) instead of the text preview",
+            "in": "query",
+            "name": "byte_offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Read the member selected by file= as a base64 byte page starting at this offset (JSON data with sha256 and coverage) instead of the text preview",
+              "title": "Byte Offset"
+            }
+          },
+          {
+            "description": "Byte page size for byte_offset (default and maximum 256 KiB)",
+            "in": "query",
+            "name": "byte_limit",
+            "required": false,
+            "schema": {
+              "default": 262144,
+              "description": "Byte page size for byte_offset (default and maximum 256 KiB)",
+              "maximum": 262144,
+              "minimum": 1,
+              "title": "Byte Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "64 hex digits (either case) the member must digest to; a byte page whose member digests differently is refused with 409",
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "64 hex digits (either case) the member must digest to; a byte page whose member digests differently is refused with 409",
+              "title": "Expected Sha256"
+            }
+          },
+          {
+            "description": "List report member metadata from this offset instead of the legacy bounded directory preview",
+            "in": "query",
+            "name": "directory_offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "List report member metadata from this offset instead of the legacy bounded directory preview",
+              "title": "Directory Offset"
+            }
+          },
+          {
+            "description": "Maximum number of report members per directory page",
+            "in": "query",
+            "name": "directory_limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Maximum number of report members per directory page",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Directory Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Directory metadata SHA-256 from the first page; required for nonzero directory_offset",
+            "in": "query",
+            "name": "expected_directory_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Directory metadata SHA-256 from the first page; required for nonzero directory_offset",
+              "title": "Expected Directory Sha256"
             }
           }
         ],
@@ -25159,6 +25729,106 @@
         "summary": "Update Sdk Source"
       }
     },
+    "/api/sdk/manifest": {
+      "get": {
+        "description": "固定配置工作区的 manifest 版本，返回不含路径的不可变证据。\n\n``repo`` 工作区返回 ``.repo/manifests`` 的 commit 与 ``default.xml`` blob；\n单仓工作区返回 commit 与其 tree。返回值携带签名 ``manifest_id``，供\n构建/设备证据绑定与后续复核；无法固定的工作区一律 fail closed。",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Revision",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sdk Workspace Manifest"
+      }
+    },
+    "/api/sdk/manifest/verify": {
+      "get": {
+        "description": "按签名 ``manifest_id`` 复核工作区，不一致返回 409。",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "maxLength": 2048,
+              "minLength": 8,
+              "title": "Manifest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Revision",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sdk Verify Workspace Manifest"
+      }
+    },
     "/api/sdk/read": {
       "get": {
         "description": "通过自包含 opaque result_id 分段读取；不接受自由 path/commit。",
@@ -25190,11 +25860,42 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 400,
-              "maximum": 4000,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 262144,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unit",
+            "required": false,
+            "schema": {
+              "default": "lines",
+              "enum": [
+                "lines",
+                "bytes"
+              ],
+              "title": "Unit",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "default": "",
+              "pattern": "^(?:[0-9a-f]{64})?$",
+              "title": "Expected Sha256",
+              "type": "string"
             }
           }
         ],
@@ -25243,6 +25944,17 @@
               "default": "",
               "maxLength": 256,
               "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repo_scope",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Repo Scope",
               "type": "string"
             }
           }

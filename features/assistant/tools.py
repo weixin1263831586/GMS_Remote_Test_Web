@@ -219,7 +219,6 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
     "/api/system/docs": "features.system.api:get_api_docs",
     "/api/system/help": "features.system.api:get_api_help",
     # --- 补充：报告 ---
-    "/api/reports/diagnose": "features.reports.api:diagnose_report_failure",
     "/api/reports/analyze-url": "features.reports.api:analyze_report_from_url",
     "/api/reports/extract-redmine-attachment": "features.reports.api:extract_redmine_attachment",
     # --- 补充：知识库 ---
@@ -259,7 +258,6 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
     "/api/apk/analyze/{task_id}": "features.apk.api:analyze_apk",
     "/api/apk/tasks": "features.apk.api:list_apk_tasks",
     # --- 补充：测试套件 ---
-    "/api/test/parse-args": "features.test_execution.api:parse_test_args",
     "/api/test/suites/files": "features.test_execution.api:list_suite_files",
     "/api/test/suites/download": "features.test_execution.api:download_suite_file",
     "/api/test/suites/extract": "features.test_execution.api:extract_test_suite_archive",
@@ -275,6 +273,7 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
 }
 
 _AGENT_UNSUPPORTED_DIRECT_PATHS = {
+    "/api/reports/diagnose",  # ActionExecutor uses the report service directly.
     "/",
     "/api/test/logs/stream",
     "/api/system/websocket/{client_id}",
@@ -689,7 +688,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
             is_readonly=True,
             is_dangerous=False,
             requires_confirm=False,
-            executor_ref="features.reports.api:diagnose_report_failure",
+            executor_ref="",
             response_type="detail",
         ),
         AgentTool(
@@ -823,7 +822,9 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
             is_readonly=True,
             is_dangerous=False,
             requires_confirm=False,
-            executor_ref="features.test_execution.api:parse_test_args",
+            # 解析逻辑与 HTTP 路由共用 features.test_execution.parse_service，
+            # 由 ActionExecutor._parse_test_args 直接产出 ToolResult。
+            executor_ref="",
             response_type="detail",
         ),
         AgentTool(

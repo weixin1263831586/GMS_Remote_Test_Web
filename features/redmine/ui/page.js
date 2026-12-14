@@ -1,8 +1,9 @@
 // Redmine page; loaded by page.html in dependency order.
 var redmineAnalysisOnly = new URLSearchParams(window.location.search).get('analysis_view') === '1';
 
-async function openLinkedRedmineAnalysis(runId, issueId) {
-  var payload = await api('/api/redmine-agent/daily-brief/runs/' + encodeURIComponent(runId)) || {};
+async function openLinkedRedmineAnalysis(runId, issueId, signal) {
+  var payload = await api('/api/redmine-agent/daily-brief/runs/' + encodeURIComponent(runId), {signal}) || {};
+  if (signal.aborted) return;
   var run = payload.run || {};
   var issue = (payload.issues || []).find(function(item) { return Number(item.issue_id) === issueId; });
   if (String(run.run_id) !== runId || !issue) {
@@ -20,46 +21,35 @@ async function initializeRedmineAnalysisView() {
   var runId = query.get('analysis_run_id');
   var issueId = Number(query.get('analysis_issue_id'));
   var loading = document.getElementById('redmine-analysis-loading');
-  var closed = false;
+  var scope = window.GmsResources.scope('redmine-analysis-view');
+  scope.onDispose(stopAnalysisTimelinePolling);
   function closeView() {
-    if (closed) return;
-    closed = true;
-    stopAnalysisTimelinePolling();
+    if (scope.disposed) return;
+    scope.dispose();
     if (window.parent !== window) {
       window.parent.postMessage({type: 'redmine-analysis-view-close'}, window.location.origin);
     }
   }
-  // Closing a nested session/report switch must not close the whole viewer.
-  var observer = window.GmsResources.document.mutationObserver(function() {
-    if (!document.querySelector('.modal.show') && !loading?.isConnected) {
-      observer?.disconnect();
-      closeView();
-    }
-  });
-  window.GmsResources.listen(document, 'keydown', function(event) {
+  scope.listen(document, 'keydown', function(event) {
     if (event.key === 'Escape' && loading?.isConnected) closeView();
   });
-  window.GmsResources.listen(window, 'pagehide', function() {
-    observer?.disconnect();
-    stopAnalysisTimelinePolling();
-  }, {once: true});
   try {
     if (!runId || !Number.isSafeInteger(issueId) || issueId <= 0) throw new Error('分析任务标识无效。');
-    await openLinkedRedmineAnalysis(runId, issueId);
-    if (closed) {
-      var reader = ModalLifecycle.findGroup('redmine-analysis-reader');
-      if (reader) removeDynamicModal(reader.id);
-      return;
-    }
+    await openLinkedRedmineAnalysis(runId, issueId, scope.signal);
+    if (scope.disposed) return;
     loading?.remove();
-    observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
+    // Nested session/report switches may replace the reader without closing the view.
+    scope.mutationObserver(function() {
+      if (!document.querySelector('.modal.show')) closeView();
+    }, document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
     // Reveal only after the original modal is laid out.
     requestAnimationFrame(function() {
-      if (!closed && document.querySelector('.daily-brief-analysis-overlay.show') && window.parent !== window) {
+      if (!scope.disposed && document.querySelector('.daily-brief-analysis-overlay.show') && window.parent !== window) {
         window.parent.postMessage({type: 'redmine-analysis-view-ready'}, window.location.origin);
       }
     });
   } catch (error) {
+    if (scope.disposed) return;
     notifyUser('无法打开分析', error.message || '请刷新后重试。', 'warning');
     closeView();
   }
@@ -150,7 +140,4 @@ if (!redmineAnalysisOnly) {
   window.GmsResources.listen(window, 'gms:embedded-visibility', syncRedmineStatusRefresh);
   syncRedmineStatusRefresh();
 }
-// 窄屏页头（tabs+筛选行）换行变高后，晨报工具栏吸附点需要重算。
-window.GmsResources.listen(window, 'resize', function () {
-  if (currentTab === 'daily-brief') syncDailyBriefStickyTop();
-});
+

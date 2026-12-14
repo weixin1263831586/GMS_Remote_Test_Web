@@ -5,9 +5,8 @@ function startStatusPolling() {
     const maxPollInterval = 30000;
     let pollRequested = false;
     let stopped = false;
-    // 服务重启/断网时轮询会连续失败；用一次提示告知用户，恢复后清除，
-    // 而不是把每次 fetch 失败都当作程序错误打到控制台。
-    let networkOutage = false;
+    const eventPageSize = 250;
+    let terminalObservedJob = '';
 
     const pollStatus = async documentSignal => {
         if (stopped || documentSignal.aborted) return;
@@ -24,7 +23,7 @@ function startStatusPolling() {
                 const jobCursor = state.clusterEventSequenceByJob[state.clusterJobId] ?? -1;
                 const [jobResponse, eventResponse] = await Promise.all([
                     apiCall(`/api/cluster/jobs/${jobId}`, 'GET', null, {background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true}),
-                    apiCall(`/api/cluster/jobs/${jobId}/events?after=${encodeURIComponent(String(jobCursor))}&limit=1000`, 'GET', null, {background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true})
+                    apiCall(`/api/cluster/jobs/${jobId}/events?after=${encodeURIComponent(String(jobCursor))}&limit=${eventPageSize}`, 'GET', null, {background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true})
                 ]);
                 // Stale-response guard: if the user switched jobs (or stopped
                 // polling) while these requests were in flight, drop them.
@@ -34,6 +33,7 @@ function startStatusPolling() {
                     return;
                 }
                 const job = jobResponse.job;
+                const terminalAlreadyObserved = terminalObservedJob === polledJobId;
                 // 轮询只更新 job/attempt 元数据，不覆盖用户手动选择的 worker。
                 // 否则正在运行的旧任务会反复把 worker_id 刷回它分配的主机，
                 // 导致用户切换主机后立刻被还原。
@@ -42,7 +42,8 @@ function startStatusPolling() {
                     attempt_id: job.current_attempt_id || ''
                 }, {source: 'test-poll'});
                 const currentSequence = jobCursor;
-                const events = (eventResponse.events || []).filter(
+                const receivedEvents = eventResponse.events || [];
+                const events = receivedEvents.filter(
                     event => Number(event.sequence) > currentSequence
                 );
                 const eventWorkerId = job.assigned_worker_id || workspaceWorkerId();
@@ -71,7 +72,17 @@ function startStatusPolling() {
                     state.testing = active;
                     updateTestToggleButton(active);
                 }
+                if (active) terminalObservedJob = '';
+                // Drain full pages before detaching the job. The first terminal
+                // observation also requires a subsequent event read: the parallel
+                // event response may have preceded the terminal state commit.
+                if (!active) terminalObservedJob = polledJobId;
+                if (receivedEvents.length >= eventPageSize || (!active && !terminalAlreadyObserved)) {
+                    pollRequested = true;
+                    return;
+                }
                 if (!active) {
+                    terminalObservedJob = '';
                     const level = job.status === 'completed' ? 'success' : 'error';
                     addWorkerLog(
                         eventWorkerId || job.assigned_worker_id || workspaceWorkerId(),
@@ -95,16 +106,13 @@ function startStatusPolling() {
                 pollInterval = active ? 1000 : 3000;
                 return;
             }
+            terminalObservedJob = '';
+            const workerAtPoll = workspaceWorkerId();
             const status = await apiCall('/api/test/status?logs=false', 'GET', null, {
                 background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true
             });
-            if (stopped || documentSignal.aborted) return;
-            if (networkOutage) {
-                // 轮询恢复：清除断连提示并立刻回到正常间隔。
-                networkOutage = false;
-                debugLog('[StatusPolling] Controller reachable again; resuming normal polling');
-                pollInterval = 2000;
-            }
+            if (stopped || documentSignal.aborted || state.clusterJobId || state.testStarting ||
+                state.testStopping || workerAtPoll !== workspaceWorkerId()) return;
 
             // Durable jobs survive a Controller restart and do not depend on
             // sessionStorage.  Recover the newest active job for the selected
@@ -112,7 +120,7 @@ function startStatusPolling() {
             const activeJobs = Array.isArray(status.active_jobs) ? status.active_jobs : [];
             if (!state.clusterJobId && activeJobs.length) {
                 // 只恢复属于当前选中主机的活跃任务，不把用户切到别的 worker。
-                const recoveredJob = activeJobs.find(job => job.worker_id === workspaceWorkerId());
+                const recoveredJob = activeJobs.find(job => job.worker_id === workspaceWorkerId() && !job.automation_run_id);
                 if (recoveredJob) {
                     state.clusterJobId = recoveredJob.id;
                     resetClusterEventCursor();
@@ -150,8 +158,11 @@ function startStatusPolling() {
             // status.running 和 active_jobs 是所有主机的全局状态。
             // 只根据当前选中主机的活跃 job 来决定测试状态，避免 A 主机的
             // 测试导致切换到 B 主机后仍显示"测试中"。
-            const currentWorkerActiveJobs = activeJobs.filter(j => j.worker_id === workspaceWorkerId());
+            const currentWorkerActiveJobs = activeJobs.filter(j =>
+                j.worker_id === workspaceWorkerId() && !j.automation_run_id);
             const currentWorkerRunning = currentWorkerActiveJobs.length > 0;
+            const stateChanged = (currentWorkerRunning !== state.testing) ||
+                (status.vpn_connected !== undefined && status.vpn_connected !== state.vpnConnected);
             if (currentWorkerRunning && !state.testing) {
                 state.testing = true;
                 updateTestToggleButton(true);
@@ -168,8 +179,6 @@ function startStatusPolling() {
             if (currentWorkerRunning) {
                 pollInterval = 2000;
             } else {
-                const stateChanged = (currentWorkerRunning !== state.testing) ||
-                                     (status.vpn_connected !== undefined && status.vpn_connected !== state.vpnConnected);
                 if (stateChanged) {
                     pollInterval = 2000;
                 } else {
@@ -179,15 +188,10 @@ function startStatusPolling() {
 
         } catch (error) {
             if (stopped || isApiRequestCancelled(error, documentSignal)) return;
-            // Report a transport or dependency outage once while polling backs off.
+            // Controller reachability is owned by the shared HTTP runtime.
+            // A dependency timeout only slows this poll; it does not suspend
+            // unrelated business modules.
             if (window.GmsApi.isTemporarilyUnavailable(error)) {
-                if (!networkOutage) {
-                    networkOutage = true;
-                    debugLog('[StatusPolling] Controller unreachable; backing off until it returns');
-                    if (typeof addLogEntry === 'function') {
-                        addLogEntry('⚠️ 无法连接到服务端，正在等待服务恢复…（服务重启或网络中断时属正常现象）', 'warning');
-                    }
-                }
                 pollInterval = Math.min(Math.max(pollInterval, 2000) * 1.5, maxPollInterval);
                 return;
             }
@@ -230,7 +234,8 @@ async function checkInitialTestStatus(signal) {
     try {
         const workspace = await (window.GmsWorkspace?.ready || Promise.resolve({}));
         signal?.throwIfAborted();
-        const savedClusterJob = window.gmsReadPrivateStorage('active_cluster_job', true) || workspace.cluster_job_id || '';
+        const savedClusterJob = window.gmsReadPrivateStorage('active_cluster_job', true)
+            || (workspace.origin_page === 'test' && !workspace.automation_run_id ? workspace.cluster_job_id : '') || '';
         const requestOptions = {background: true, signal, timeoutMs: 10000, silentToast: true};
         if (savedClusterJob) {
             const activeJobAtStart = state.clusterJobId;
@@ -242,7 +247,9 @@ async function checkInitialTestStatus(signal) {
             }
             signal?.throwIfAborted();
             if (state.clusterJobId !== activeJobAtStart) return;
-            const jobStatus = response?.job?.status;
+            const associatedRun = String(response?.job?.request?.automation_run_id || '');
+            const jobStatus = associatedRun && !associatedRun.startsWith('agent-op:')
+                ? '' : response?.job?.status;
             if (!jobStatus) {
                 window.gmsRemovePrivateStorage('active_cluster_job', true);
                 state.clusterJobId = '';
@@ -291,7 +298,7 @@ async function checkInitialTestStatus(signal) {
         signal?.throwIfAborted();
         if (workerAtStart !== workspaceWorkerId() || state.clusterJobId || state.testStarting || state.testStopping) return;
         const activeJobs = Array.isArray(status.active_jobs) ? status.active_jobs : [];
-        const recoveredJob = activeJobs.find(job => job.worker_id === workerAtStart);
+        const recoveredJob = activeJobs.find(job => job.worker_id === workerAtStart && !job.automation_run_id);
         state.testing = Boolean(recoveredJob);
         state.testStopping = recoveredJob?.status === 'stopping';
         if (recoveredJob) {

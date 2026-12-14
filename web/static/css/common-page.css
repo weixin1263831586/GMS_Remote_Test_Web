@@ -337,13 +337,6 @@
     text-align: center;
 }
 
-.users-table tbody tr {
-    transition: background 0.12s ease;
-}
-
-.users-table tbody tr:hover {
-    background: var(--ui-row-hover-bg);
-}
 
 .users-col-identity { width: 200px; }
 .users-col-ip { width: 150px; }
@@ -596,9 +589,7 @@
     }
 
     .test-btn-frame,
-    .log-frame-header,
-    .suite-browser-header,
-    .suite-search-bar {
+    .log-frame-header {
         flex-wrap: wrap;
     }
 
@@ -609,11 +600,6 @@
     }
 
 
-    .suite-browser-header > div {
-        min-width: 0;
-        max-width: 100%;
-        flex-wrap: wrap;
-    }
 
     .users-stats.page-stat-row,
     .audit-stats.page-stat-row {

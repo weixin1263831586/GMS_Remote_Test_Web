@@ -175,11 +175,6 @@
     }
 }
 
-/* 覆写全局滚动条：仅宽度不同（hover/track/thumb 颜色同全局） */
-#emoji-picker::-webkit-scrollbar {
-    width: 6px;
-}
-
 #emoji-picker button {
     background: transparent;
     border: none;
@@ -299,6 +294,7 @@
     color: var(--text-secondary);
     cursor: pointer;
     transition: var(--transition-fast);
+    transition-property: background-color, border-color, color, opacity;
     white-space: nowrap;
 }
 /* Text actions take the remaining space; icon actions keep the shared
@@ -403,11 +399,6 @@
 .suite-browser-layout {
     overflow: hidden;
 }
-.suite-browser-header { justify-content: space-between; }
-.suite-browser-path {
-    color: var(--text-secondary);
-
-}
 .suite-file-list {
     flex: 1 1 auto;
     overflow-y: auto;
@@ -415,7 +406,6 @@
 }
 .suite-file-row {
     display: flex;
-    align-items: center;
     gap: 8px;
     border-bottom: 1px solid var(--border-color);
 }
@@ -450,13 +440,6 @@
     white-space: nowrap;
 }
 .suite-suite-path { color: var(--text-secondary); }
-.suite-browser-breadcrumb {
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border-color);
-    color: var(--text-secondary);
-
-    word-break: break-all;
-}
 .suite-search-results {
     display: none;
     max-height: 160px;

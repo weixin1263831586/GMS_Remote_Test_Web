@@ -277,7 +277,7 @@ function setActionButtonBusy(button, busy, label) {
             actionButtonStates.set(button, state);
         }
         const icons = state.nodes.filter(node => node.nodeType === 1 &&
-            node.matches('svg.ui-icon, .test-action-icon'));
+            node.matches('.ui-icon, .test-action-icon'));
         button.replaceChildren(...icons, document.createTextNode((icons.length ? ' ' : '') + label));
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');

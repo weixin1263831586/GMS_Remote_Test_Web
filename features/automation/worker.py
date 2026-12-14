@@ -91,14 +91,14 @@ def enforce_extra_timeouts(service, cfg: dict) -> int:
             if age is not None and age > options['queue_timeout_seconds']:
                 reason = 'Run queue timeout exceeded'
         elif run['status'] == 'test_running' and options['output_idle_timeout_seconds'] and run.get('cluster_job_id'):
-            from features.cluster import get_cluster_service
+            from foundation import cluster_port
 
             try:
-                repo = get_cluster_service().repository
-                job = repo.get_job(run['cluster_job_id'])
+                cluster = cluster_port.get_cluster_service()
+                job = cluster_port.job_record(cluster, run['cluster_job_id'])
                 if not job or job.get('current_attempt_id') != run.get('attempt_id') or job.get('owner_id') != run.get('created_by'):
                     continue
-                last = repo.job_last_output_at(job['id'], run['attempt_id'])
+                last = cluster_port.job_last_output_at(cluster, job['id'], run['attempt_id'])
                 if not last:
                     # Start measuring at test acceptance, rather than firmware/build time.
                     last = next((event['created_at'] for event in service.list_events(run['id'])
@@ -324,6 +324,18 @@ def run_maintenance_sync(
         except Exception:
             logger.warning("Completed Run cleanup scan will retry", exc_info=True)
 
+    # 过期且注册表已不再确认的 claim 必须回收，否则该 run 永久停在
+    # 不可续租的租约上；回收按凭据精确匹配，不会动当前胜者。
+    try:
+        orchestrator = auto_svc.orchestrator(cfg["executor"]) if hasattr(auto_svc, "orchestrator") else None
+        caller = getattr(orchestrator, "release_orphaned_claims", None)
+        if callable(caller):
+            released = caller()
+            if released:
+                logger.warning("[AutomationWorker] released %s orphaned claim(s)", len(released))
+    except Exception:
+        logger.warning("[AutomationWorker] orphaned claim reconciliation will retry", exc_info=True)
+
     global _stale_swept
     if not _stale_swept:
         try:
@@ -410,7 +422,8 @@ def advance_runs_sync(
         if advancement_paused():
             return {"advanced_runs": 0, "paused_by_kill_switch": 1}
     except Exception:
-        logger.exception("[AutomationWorker] kill-switch check failed; advancing")
+        logger.exception("[AutomationWorker] kill-switch check failed; withholding new work")
+        return {"advanced_runs": 0, "paused_by_kill_switch": 1, "gate_error": 1}
 
     auto_svc = automation_service or _resolve_services()[0]
     if auto_svc is None:
@@ -435,7 +448,8 @@ def advance_runs_sync(
             if advancement_paused():
                 break
         except Exception:
-            logger.exception("[AutomationWorker] kill-switch recheck failed; advancing")
+            logger.exception("[AutomationWorker] kill-switch recheck failed; stopping new claims")
+            break
         try:
             advanced = auto_svc.worker_tick(cfg["executor"])
         except Exception:

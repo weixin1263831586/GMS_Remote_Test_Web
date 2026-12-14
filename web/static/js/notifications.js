@@ -248,9 +248,11 @@ function notificationDestination(item) {
         || ((category === 'report' || category === 'reports') ? text('timestamp') : '');
     const attemptId = text('attempt_id');
     const workerId = text('worker_id');
-    const automationRunId = text('automation_run_id') || (
+    const runCandidate = text('automation_run_id') || (
         category === 'automation' ? text('run_id') : ''
     );
+    // Agent idempotency keys are not ATS Run IDs.
+    const automationRunId = runCandidate.startsWith('agent-op:') ? '' : runCandidate;
     const taskId = text('task_id');
     const issues = text('redmine_issue_id') || text('issue_id');
     const anchor = {
@@ -268,13 +270,13 @@ function notificationDestination(item) {
     }
     if (category === 'report-analysis') return {kind: 'page', page: 'report-analysis'};
     if (category === 'report-download') return {kind: 'page', page: 'reports'};
-    if (automationRunId) return {kind: 'workspace', page: 'automation', context: {
+    if (automationRunId && (category === 'automation' || !jobId)) return {kind: 'workspace', page: 'automation', context: {
         automation_run_id: automationRunId, worker_id: workerId,
-        scope_mode: 'cluster'
+        cluster_job_id: jobId, attempt_id: attemptId, scope_mode: 'cluster'
     }};
     if (category === 'apk' && taskId) return {kind: 'apk', taskId};
     if (jobId) return {kind: 'workspace', page: 'cluster', context: {
-        scope_mode: 'cluster', worker_id: workerId, cluster_job_id: jobId
+        scope_mode: 'cluster', worker_id: workerId, cluster_job_id: jobId, attempt_id: attemptId
     }};
     if (issues) return {kind: 'workspace', page: 'redmine-agent', context: {
         redmine_issue_id: issues

@@ -129,3 +129,61 @@ def test_stale_quarantine_cannot_isolate_new_generation():
     ) == 0
     assert registry.held_claim(device["device_key"])["id"] == new[0]["id"]
     assert registry.held_claim(device["device_key"])["status"] == "active"
+
+
+def test_expired_lease_cannot_release_a_side_effecting_claim():
+    registry = DeviceClaimRegistry(None)
+    device = _device()
+    acquired, (claim,) = registry.acquire(
+        [device], owner_id="alice", username="alice",
+        source_type="firmware", source_id="burn-1", ttl_seconds=60,
+    )
+    assert acquired
+    _expire(registry, claim["id"])
+    token = (device["device_key"], claim["id"], claim["generation"])
+
+    assert not registry.release_lease_if_current(*token, "burn-1")
+    assert not registry.release_source_if_current("burn-1", [token])
+    assert registry.held_claim(device["device_key"])["status"] == "review_required"
+
+
+def test_source_release_only_releases_recorded_leases():
+    registry = DeviceClaimRegistry(None)
+    device = _device()
+    later_device = {"device_key": "remote:XYZ", "worker_id": "remote", "serial": "XYZ"}
+    acquired, (original,) = registry.acquire(
+        [device], owner_id="alice", username="alice",
+        source_type="firmware", source_id="burn-1", ttl_seconds=60,
+    )
+    assert acquired
+    acquired, (later,) = registry.acquire(
+        [later_device], owner_id="bob", username="bob",
+        source_type="firmware", source_id="burn-1", ttl_seconds=60,
+    )
+    assert acquired
+
+    token = (device["device_key"], original["id"], original["generation"])
+    assert registry.release_source_if_current("burn-1", [token])
+    assert registry.active_claim(device["device_key"]) is None
+    assert registry.active_claim(later_device["device_key"])["id"] == later["id"]
+
+
+def test_rejected_batch_persists_expiry_without_claiming_free_devices():
+    registry = DeviceClaimRegistry(None)
+    device = _device()
+    free_device = {"device_key": "local:FREE", "worker_id": "local", "serial": "FREE"}
+    acquired, (claim,) = registry.acquire(
+        [device], owner_id="alice", username="alice",
+        source_type="firmware", source_id="burn-1", ttl_seconds=60,
+    )
+    assert acquired
+    _expire(registry, claim["id"])
+
+    acquired, conflicts = registry.acquire(
+        [free_device, device], owner_id="bob", username="bob",
+        source_type="firmware", source_id="burn-2", ttl_seconds=60,
+    )
+    assert not acquired
+    assert [(item["id"], item["status"]) for item in conflicts] == [(claim["id"], "review_required")]
+    rows = registry._connect().execute("SELECT id, status FROM device_claims").fetchall()
+    assert [tuple(row) for row in rows] == [(claim["id"], "review_required")]

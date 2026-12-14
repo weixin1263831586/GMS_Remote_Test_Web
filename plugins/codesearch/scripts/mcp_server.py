@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +19,21 @@ from typing import Any
 
 
 SERVER_NAME = "codesearch"
-SERVER_VERSION = "0.8.2"
+
+
+def read_package_version(manifest: Path) -> str:
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid CodeSearch package identity")
+    version = metadata.get("version")
+    if metadata.get("name") != SERVER_NAME or not isinstance(version, str) or not re.fullmatch(
+        r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", version
+    ):
+        raise ValueError("invalid CodeSearch package identity")
+    return version
+
+
+SERVER_VERSION = read_package_version(Path(__file__).resolve().parents[1] / "kk.plugin.json")
 DEFAULT_TIMEOUT_SECONDS = 75
 MAX_OUTPUT_BYTES = 1024 * 1024
 

@@ -869,3 +869,76 @@ def test_unfenced_status_write_cannot_complete_a_claimed_build_or_project_it(tmp
         assert record.status == "completed"
     finally:
         task_mirror.bind_task_registry(None)
+
+
+@pytest.mark.parametrize(
+    ("probe_code", "probe_error", "marker_after_probe", "expected_status"),
+    [
+        (1, "can't find session: gms_build_ghost", "__RUNNING__", "lost"),
+        (1, "no server running on /tmp/tmux/default", "__DONE__\n0", "completed"),
+        (1, "error connecting to /tmp/tmux/default (Permission denied)", "__RUNNING__", "running"),
+        (255, "connection reset", "__RUNNING__", "running"),
+    ],
+)
+def test_poll_requires_session_absence_and_a_missing_marker(
+    probe_code, probe_error, marker_after_probe, expected_status, monkeypatch,
+):
+    backend = SshTmuxBuildBackend()
+    status_reads = iter(["__RUNNING__", marker_after_probe])
+
+    def fake_run(_server, command, timeout=10):
+        if "has-session" in command:
+            assert "-t =gms_build_ghost" in command
+            return probe_code, "", probe_error
+        return 0, next(status_reads), ""
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+    result = backend.poll(
+        server={},
+        job={"id": "ghost", "remote_log_path": "/srv/ghost.log", "remote_session": "gms_build_ghost"},
+        artifact_patterns=[],
+    )
+    assert result["status"] == expected_status
+
+
+@pytest.mark.parametrize(("cancel_requested", "expected_status"), [(False, "failed"), (True, "cancelled")])
+def test_lost_build_session_reaches_a_terminal_state(tmp_path, monkeypatch, cancel_requested, expected_status):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    make_job(store, {
+        "id": "ghost", "server_id": "s1", "template_id": "t1",
+        "status": "running", "remote_session": "gms_build_ghost", "remote_log_path": "/srv/ghost.log",
+    })
+    if cancel_requested:
+        store.mark_cancel_requested("ghost")
+    backend = SshTmuxBuildBackend()
+
+    def fake_run(_server, command, timeout=10):
+        if "has-session" in command:
+            return 1, "", "can't find session: gms_build_ghost"
+        return 0, "__RUNNING__", ""
+
+    monkeypatch.setattr(backend, "_run", fake_run)
+    monkeypatch.setattr(service, "_get_server", lambda _sid: {"id": "s1", "backend": "ssh"})
+    monkeypatch.setattr(service, "_get_template", lambda _tid: {"artifact_patterns": []})
+    monkeypatch.setattr(service, "_backend", lambda _server: backend)
+    job = service.poll_job("ghost")
+    assert job["status"] == expected_status
+    assert "tmux session gone" in job["error"]
+
+
+def test_capacity_error_shows_only_the_requesting_owners_jobs(tmp_path):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    for job_id, owner in [("my-running-job", "owner-a"), ("other-running-job", "owner-b")]:
+        make_job(store, {
+            "id": job_id, "server_id": "target-server", "template_id": "t",
+            "status": "running", "owner": owner,
+        })
+    with pytest.raises(BuildExecutionError) as raised:
+        service._maybe_defer_for_capacity(
+            {"id": "target-server", "max_concurrent_jobs": 1, "auth": {"type": "password"}},
+            True, owner="owner-a",
+        )
+    assert "my-running-job" in str(raised.value)
+    assert "other-running-job" not in str(raised.value)

@@ -7,16 +7,6 @@
 body.workspace-scope-single #page-terminal.page-ui-rework .host-workspace-single-bar {
     display: none;
 }
-#page-terminal.page-ui-rework .host-terminal-status {
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 180px;
-}
-
-#page-terminal.page-ui-rework .host-terminal-status::before {
-    flex: 0 0 6px;
-}
-
 /* Return is a shared ordinary action; this surface owns only placement. */
 #page-terminal.page-ui-rework .host-terminal-return-button:not([style*="none"]) {
     display: inline-flex;
@@ -30,11 +20,3 @@ body.workspace-scope-single #page-terminal.page-ui-rework .host-workspace-single
    xterm itself remains untouched and gets the complete body dimensions. */
 #page-terminal.page-ui-rework .host-terminal-placeholder { width: 100%; height: 100%; }
 #page-terminal.host-workspace-surface { --host-placeholder-icon-size: 54px; --host-placeholder-glyph-size: 27px; }
-@media (max-width: 960px) {
-    #page-terminal.page-ui-rework .host-terminal-status {
-        max-width: 120px;
-    }
-}
-@media (max-width: 760px) {
-    #page-terminal.page-ui-rework .host-terminal-status { max-width: 90px; }
-    }

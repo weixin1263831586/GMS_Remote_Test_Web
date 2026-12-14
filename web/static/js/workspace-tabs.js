@@ -29,23 +29,11 @@
             && !event.shiftKey && !event.isComposing && !hasModal()
             && !event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="separator"], [inert]');
     }
-    function step(key, candidates, activate, {fallbackToActive = false, beforeActivate, preferActive = false} = {}) {
-        if (!isTabNavigationKey(key)) return false;
-        const tabs = Array.from(candidates).filter(available);
-        if (!tabs.length) return false;
-        let index = preferActive ? -1 : tabs.indexOf(document.activeElement);
-        if (index < 0 && fallbackToActive) index = tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true' || tab.classList.contains('active'));
-        if (index < 0) return false;
+    function move(key, tabs, index, activate) {
         const next = tabs[key === 'Home' ? 0 : key === 'End' ? tabs.length - 1 : (index + (key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
-        beforeActivate?.();
         next.focus({preventScroll: true});
         const replacement = activate(next);
         if (replacement instanceof HTMLElement && replacement.isConnected) replacement.focus({preventScroll: true});
-        return true;
-    }
-    function navigate(event, candidates, activate, {fallbackToActive = false} = {}) {
-        if (!navigationEvent(event)) return false;
-        return step(event.key, candidates, activate, {fallbackToActive, beforeActivate: () => event.preventDefault()});
     }
 
     function primaryTarget(target, row = primaryRow()) {
@@ -63,9 +51,11 @@
         if (!externalFocus && !primaryTarget(focused, row)) return false;
         const focusedTab = focused?.parentElement === row && focused.matches('[role="tab"]');
         if ((key === 'Home' || key === 'End') && !focusedTab) return false;
-        const tabs = row.querySelectorAll(':scope > [role="tab"]');
-        if (Array.from(tabs).filter(available).length < 2) return false;
-        return step(key, tabs, tab => tab.click(), {fallbackToActive: true, preferActive: externalFocus});
+        const tabs = Array.from(row.querySelectorAll(':scope > [role="tab"]')).filter(available);
+        const index = tabs.indexOf(externalFocus || !focusedTab ? activePrimaryTab() : focused);
+        if (tabs.length < 2 || index < 0) return false;
+        move(key, tabs, index, tab => tab.click());
+        return true;
     }
     function handlePrimaryKeydown(event, onSidebarArrow) {
         if (!navigationEvent(event) || !primaryTarget(event.target)) return false;
@@ -103,7 +93,14 @@
     function bind(row, activate = tab => tab.click()) {
         if (!row || row.dataset.workspaceKeyboardBound === 'true') return;
         row.dataset.workspaceKeyboardBound = 'true';
-        row.addEventListener('keydown', event => navigate(event, row.querySelectorAll(':scope > [role="tab"]'), activate));
+        row.addEventListener('keydown', event => {
+            if (!isTabNavigationKey(event.key) || !navigationEvent(event)) return;
+            const tabs = Array.from(row.querySelectorAll(':scope > [role="tab"]')).filter(available);
+            const index = tabs.indexOf(document.activeElement);
+            if (index < 0) return;
+            event.preventDefault();
+            move(event.key, tabs, index, activate);
+        });
     }
     window.GmsResources.listen(document, 'focusin', event => {
         const tab = event.target.closest('.workspace-tabs > .workspace-tab');
@@ -177,6 +174,6 @@
     document.querySelectorAll('[data-collection-state-key]').forEach(group => {
         initialCollections.set(group, restoreCollection(group));
     });
-    window.GmsWorkspaceTabs = Object.freeze({navigate, bind, appendClosable, navigatePrimary, handlePrimaryKeydown, activePrimaryTab, reconcileSelection, hasModal,
+    window.GmsWorkspaceTabs = Object.freeze({bind, appendClosable, navigatePrimary, handlePrimaryKeydown, activePrimaryTab, reconcileSelection, hasModal,
         initialCollection: group => initialCollections.get(group)});
 })();

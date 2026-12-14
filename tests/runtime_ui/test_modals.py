@@ -8,6 +8,153 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 class RuntimeModalsTests(RuntimeUiHarness):
 
+    def test_vpn_proxy_bandwidth_and_control_capability_follow_snapshot(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            snapshot = {
+                "installed": True,
+                "services": {"proxy": "active", "firewall": "active"},
+                "control_available": {"start": True, "stop": True},
+                "clients": {"sources": {"connections": True},
+                            "connected": [{"connections": 3}, {"connections": 5}],
+                            "bandwidth": {"state": "ready", "interface": "ppp0", "sample_seconds": 5,
+                                          "rx_bps": 80000000, "tx_bps": 12000000,
+                                          "download_capacity_mbps": 100, "upload_capacity_mbps": 20,
+                                          "utilization_percent": 80}},
+            }
+            page.route("**/api/tools/vpn-proxy/status", lambda route:
+                       route.fulfill(json={"success": True, "data": snapshot}))
+            page.evaluate("openVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-rx")).to_have_text("80.00 Mbps")
+            expect(page.locator("#vpn-proxy-tx")).to_have_text("12.00 Mbps")
+            expect(page.locator("#vpn-proxy-load")).to_have_text("80.0%")
+            expect(page.locator("#vpn-proxy-load")).to_have_attribute("data-service-state", "activating")
+            expect(page.locator("#vpn-proxy-connections")).to_have_text("8")
+            expect(page.locator("#vpn-proxy-stop")).to_be_enabled()
+            snapshot["clients"]["bandwidth"]["utilization_percent"] = None
+            page.evaluate("refreshVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-load")).to_have_text("—")
+            snapshot["clients"] = None
+            snapshot.pop("control_available")
+            page.evaluate("refreshVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-rx")).to_have_text("—")
+            expect(page.locator("#vpn-proxy-connections")).to_have_text("—")
+            expect(page.locator("#vpn-proxy-stop")).to_be_disabled()
+        finally:
+            page.close()
+
+    def test_vpn_proxy_policy_editor_and_history_preserve_edits(self):
+        page = self.new_page()
+        posted = []
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            snapshot = {
+                "installed": True,
+                "services": {"proxy": "active", "firewall": "active"},
+                "control_available": {"start": True, "stop": True},
+                "bandwidth_control": {"available": True, "client_available": True,
+                                      "download_capacity_mbps": 100, "upload_capacity_mbps": 20,
+                                      "firewall_active": True, "protection_state": "enforced",
+                                      "policy": {"reserve_percent": 20, "client_down_mbps": 30,
+                                                 "client_up_mbps": 10, "max_connections": 128,
+                                                 "clients": {}}},
+                "clients": {"time": 300, "proxy_resources": {"cpu_percent": 23.5, "memory_bytes": 1048576},
+                            "proxy_health": {"state": "ready", "latency_ms": 123}, "bandwidth_history": [
+                    {"time": 290, "rx_bps": 1000000, "tx_bps": 200000},
+                    {"time": 295, "rx_bps": None, "tx_bps": None},
+                    {"time": 300, "rx_bps": 2000000, "tx_bps": 400000}]},
+                "config": {"allowed_clients": ["10.0.0.2/32", "10.1.0.0/24"]},
+                "client_access": {"available": True, "allowlist_available": True},
+                "client_rows": [{"client": "10.0.0.2", "kind": "ip", "can_toggle": True,
+                                 "rule": "10.0.0.2/32", "networks": ["10.0.0.2/32"],
+                                 "access": "allowed", "down_bps": 12000000, "up_bps": 1000000,
+                                 "connections": 33, "requests": 141, "bytes": 731750,
+                                 "errors": 4, "last_seen": 1797044631}],
+            }
+            page.route("**/api/tools/vpn-proxy/status", lambda route:
+                       route.fulfill(json={"success": True, "data": snapshot}))
+            def control(route):
+                posted.append(route.request.post_data_json)
+                route.fulfill(json={"success": True})
+            page.route("**/api/tools/vpn-proxy/bandwidth-control", control)
+            page.evaluate("openVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-policy-state")).to_contain_text("内核策略已验证")
+            expect(page.locator("#vpn-proxy-clients")).to_contain_text("12.00")
+            expect(page.locator("#vpn-proxy-clients")).to_contain_text("100.0%")
+            # Exercise the widest action group and real populated data, not an empty table.
+            client_row = page.locator("#vpn-proxy-clients tr")
+            expect(client_row.get_by_role("button")).to_have_count(3)
+            table_wrap = page.locator("#vpn-proxy-modal .vpn-proxy-table-wrap")
+            original_viewport = page.viewport_size
+            for width, height in ((1920, 1080), (1280, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.assertTrue(table_wrap.evaluate(
+                    "(el) => el.scrollWidth <= el.clientWidth + 1"
+                ), f"VPN client list overflows at {width}x{height}")
+                self.assertTrue(table_wrap.evaluate("""el => {
+                    const bounds = el.getBoundingClientRect();
+                    return [...el.querySelectorAll('tbody button')].every(button => {
+                        const rect = button.getBoundingClientRect();
+                        return rect.width > 0 && rect.left >= bounds.left - 1 &&
+                            rect.right <= bounds.left + el.clientWidth + 1;
+                    });
+                }"""), "Client action buttons must fit without horizontal scrolling")
+            if original_viewport:
+                page.set_viewport_size(original_viewport)
+            expect(page.locator("#vpn-proxy-cpu")).to_have_text("23.5%")
+            expect(page.locator("#vpn-proxy-probe")).to_have_text("123 ms")
+            expect(page.locator("#vpn-proxy-budget")).to_have_text("80.0 / 16.0 Mbps")
+            self.assertEqual(page.locator("#vpn-proxy-trend-down").get_attribute("d").count("M"), 2)
+            chart = page.locator("#vpn-proxy-bandwidth-trend")
+            for width, height in ((1920, 1080), (1280, 720), (640, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_function("""() => {
+                    const chart = document.getElementById('vpn-proxy-bandwidth-trend');
+                    return Math.abs(chart.viewBox.baseVal.width - chart.clientWidth) <= 1 &&
+                        Math.abs(chart.viewBox.baseVal.height - chart.clientHeight) <= 1;
+                }""")
+                self.assertGreaterEqual(chart.locator("#vpn-proxy-trend-grid text").count(), 8)
+                self.assertEqual(chart.locator("#vpn-proxy-trend-down").get_attribute("d").count("M"), 2)
+            if original_viewport:
+                page.set_viewport_size(original_viewport)
+            expect(page.locator("#vpn-proxy-trend-readout")).to_contain_text("2.00 Mbps")
+            # Two isolated points per series, without fabricated fill across missing data.
+            expect(chart.locator("#vpn-proxy-trend-points circle")).to_have_count(4)
+            expect(chart.locator("#vpn-proxy-trend-areas path")).to_have_count(0)
+            chart.hover(position={"x": 100, "y": 30})
+            expect(chart.locator("#vpn-proxy-trend-cursor")).to_have_attribute("visibility", "visible")
+            page.locator("#vpn-proxy-policy-details summary").hover()
+            expect(chart.locator("#vpn-proxy-trend-cursor")).to_have_attribute("visibility", "hidden")
+            page.locator("#vpn-proxy-policy-details summary").click()
+            field = page.locator("#vpn-proxy-policy-reserve")
+            field.fill("25")
+            page.evaluate("refreshVpnProxyPanel()")
+            expect(field).to_have_value("25")
+            page.locator("#vpn-proxy-policy-save").click()
+            page.locator("#confirm-ok-btn").click()
+            page.wait_for_function("!vpnProxyBusy")
+            self.assertEqual(posted[-1]["reserve_percent"], 25)
+            page.locator("#vpn-proxy-clients").get_by_role("button", name="限速").click()
+            page.locator("#vpn-proxy-limit-down").fill("5")
+            page.locator("#vpn-proxy-limit-up").fill("2")
+            page.locator("#vpn-proxy-limit-save").click()
+            page.locator("#confirm-ok-btn").click()
+            page.wait_for_function("!vpnProxyBusy")
+            self.assertEqual(posted[-1], {"action": "client-limit", "client": "10.0.0.2",
+                                         "download_mbps": 5, "upload_mbps": 2})
+            snapshot["bandwidth_control"]["available"] = False
+            snapshot["bandwidth_control"]["client_available"] = False
+            snapshot["bandwidth_control"]["protection_state"] = "unverified"
+            page.evaluate("refreshVpnProxyPanel()")
+            expect(page.locator("#vpn-proxy-policy-save")).to_be_disabled()
+            expect(page.locator("#vpn-proxy-policy-state")).to_contain_text("内核策略未确认")
+            expect(page.locator("#vpn-proxy-clients").get_by_role("button", name="限速")).to_be_disabled()
+        finally:
+            page.close()
+
     def test_vpn_proxy_unified_clients_and_exact_row_actions(self):
         page = self.new_page()
         posted = []
@@ -808,6 +955,86 @@ class RuntimeModalsTests(RuntimeUiHarness):
                     )
                     page.evaluate("id => ModalManager.close(id)", modal_id)
             self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+    def test_dialog_physical_button_roles_share_inset_focus_indicator(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    page.evaluate("ModalManager.open('wifi-modal')")
+                    expect(page.locator('#wifi-ssid')).to_be_focused()
+                    page.keyboard.press('Tab')
+                    for selector in ('.modal-close', '.password-visibility-toggle',
+                                     '.modal-buttons button[data-click="closeWifiModal"]', 'button[type="submit"]'):
+                        button = page.locator('#wifi-modal ' + selector)
+                        expect(button).to_be_visible()
+                        before = button.bounding_box()
+                        button.focus()
+                        expect(button).to_be_focused()
+                        focus = button.evaluate("""node => {
+                            const css = getComputedStyle(node);
+                            return {visible: node.matches(':focus-visible'), style: css.outlineStyle,
+                                    width: parseFloat(css.outlineWidth), offset: parseFloat(css.outlineOffset)};
+                        }""")
+                        self.assertEqual(focus, {'visible': True, 'style': 'solid', 'width': 2, 'offset': -2})
+                        after = button.bounding_box()
+                        self.assertAlmostEqual(before['width'], after['width'], delta=.1)
+                        self.assertAlmostEqual(before['height'], after['height'], delta=.1)
+                    page.keyboard.press('Escape')
+                    expect(page.locator('#wifi-modal')).to_be_hidden()
+        finally:
+            page.close()
+
+    def test_wifi_trigger_focus_ring_stays_inside_public_button_perimeter(self):
+        """Dialog focus restoration must not draw a second border over adjacent actions."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            trigger = page.locator('#page-test button[data-click="connectWifi"]')
+            previous = page.locator('#page-test button[data-click="factoryResetDevices"]')
+            for width, height in ((1792, 856), (1280, 720)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    previous.focus()
+                    page.keyboard.press('Tab')
+                    expect(trigger).to_be_focused()
+                    before = trigger.evaluate("""button => {
+                        const rect = button.getBoundingClientRect();
+                        const css = getComputedStyle(button);
+                        return {width: rect.width, height: rect.height,
+                                outline: parseFloat(css.outlineWidth),
+                                offset: parseFloat(css.outlineOffset),
+                                visible: button.matches(':focus-visible')};
+                    }""")
+                    self.assertTrue(before['visible'], before)
+                    self.assertGreaterEqual(before['outline'], 2, before)
+                    self.assertLessEqual(before['offset'] + before['outline'], 0, before)
+                    # Use the actual trigger and shared dialog lifecycle, without
+                    # sending a Wi-Fi command to a device or requiring credentials.
+                    trigger.evaluate("""button => button.addEventListener('click', event => {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        ModalManager.open('wifi-modal');
+                    }, {capture: true, once: true})""")
+                    page.keyboard.press('Enter')
+                    expect(page.locator('#wifi-modal')).to_be_visible()
+                    expect(page.locator('#wifi-ssid')).to_be_focused()
+                    page.keyboard.press('Escape')
+                    expect(page.locator('#wifi-modal')).to_be_hidden()
+                    expect(trigger).to_be_focused()
+                    after = trigger.evaluate("""button => {
+                        const rect = button.getBoundingClientRect();
+                        const css = getComputedStyle(button);
+                        return {width: rect.width, height: rect.height,
+                                outline: parseFloat(css.outlineWidth),
+                                offset: parseFloat(css.outlineOffset),
+                                visible: button.matches(':focus-visible')};
+                    }""")
+                    self.assertEqual(after, before)
         finally:
             page.close()
 

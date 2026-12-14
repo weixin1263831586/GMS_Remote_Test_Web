@@ -77,6 +77,28 @@ class AoaOperationsTests(ClusterApiHardeningFixture, unittest.TestCase):
         assert load_remote_execution(result["execution_id"]).disconnected
         assert self.repo.claims.active_claim("worker-246:ABC") is not None
 
+    def test_worker_restart_receipt_keeps_the_claim_and_exit_unconfirmed(self):
+        response = self.client.post("/api/cluster/devices/actions", json={
+            "worker_id": "worker-246", "devices": ["ABC"], "action": "aoa_sequence",
+            "aoa_commands": ["home"],
+        })
+        assert response.status_code == 200, response.text
+        command_id = response.json()["command_id"]
+        payload = self.repo.get_command(command_id)["payload"]
+        assert payload["release_claim_on_terminal"] is True
+        assert self.repo.poll_commands("worker-246")[0]["id"] == command_id
+
+        # Older Workers only reported reconcile_required after a restart.
+        response = self.client.post(
+            f"/api/cluster/workers/worker-246/commands/{command_id}/ack",
+            headers=self.worker_headers(),
+            json={"status": "failed", "result": {"success": False, "reconcile_required": True}},
+        )
+        assert response.status_code == 200, response.text
+        execution = load_remote_execution(payload["remote_execution_id"])
+        assert execution is not None and execution.disconnected and not execution.exit_confirmed
+        assert self.repo.claims.active_claim("worker-246:ABC") is not None
+
     def test_worker_without_per_command_support_is_rejected(self):
         response = self.client.post("/api/cluster/devices/actions", json={
             "worker_id": "worker-246", "devices": ["ABC"], "action": "aoa_sequence",

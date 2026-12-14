@@ -32,9 +32,59 @@
                 </div>
                 <p class="vpn-proxy-hint"><span id="vpn-proxy-endpoint">代理地址：检测中…</span> ｜ 启停需管理员二次验证及服务器授权，停止代理后防火墙仍运行。</p>
             </section>
+            <section class="vpn-proxy-panel-section" aria-label="VPN 网络负载">
+                <div class="vpn-proxy-panel-heading"><strong>VPN 网络负载</strong><span class="vpn-proxy-hint" id="vpn-proxy-bandwidth-note">等待采集…</span></div>
+                <div class="vpn-proxy-status-grid">
+                    <div class="vpn-proxy-stat"><span>实时下载</span><strong id="vpn-proxy-rx">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>实时上传</span><strong id="vpn-proxy-tx">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>出口负载</span><strong id="vpn-proxy-load">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>TCP 连接总数</span><strong id="vpn-proxy-connections">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>代理 CPU（单核 100%）</span><strong id="vpn-proxy-cpu">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>代理内存</span><strong id="vpn-proxy-memory">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>HTTPS 探测耗时</span><strong id="vpn-proxy-probe">—</strong></div>
+                    <div class="vpn-proxy-stat"><span>全局预算 下行 / 上行</span><strong id="vpn-proxy-budget">—</strong></div>
+                </div>
+                <div class="vpn-proxy-panel-heading vpn-proxy-trend-heading">
+                    <strong>最近 5 分钟带宽趋势</strong>
+                    <div class="vpn-proxy-trend-legend vpn-proxy-hint"><span class="vpn-proxy-trend-down">━ 下载</span><span class="vpn-proxy-trend-up">━ 上传</span><span>Mbps</span></div>
+                </div>
+                <svg id="vpn-proxy-bandwidth-trend" class="vpn-proxy-bandwidth-trend" viewBox="0 0 600 140" role="img" aria-label="VPN 网卡带宽历史">
+                    <g id="vpn-proxy-trend-grid" aria-hidden="true"></g>
+                    <g id="vpn-proxy-trend-areas" aria-hidden="true"></g>
+                    <path id="vpn-proxy-trend-down" class="vpn-proxy-trend-down" fill="none" stroke-width="1.8"/>
+                    <path id="vpn-proxy-trend-up" class="vpn-proxy-trend-up" fill="none" stroke-width="1.8"/>
+                    <g id="vpn-proxy-trend-points" aria-hidden="true"></g>
+                    <g id="vpn-proxy-trend-reference" aria-hidden="true"></g>
+                    <line id="vpn-proxy-trend-cursor" class="vpn-proxy-trend-cursor" visibility="hidden"/>
+                </svg>
+                <p class="vpn-proxy-hint vpn-proxy-trend-readout" id="vpn-proxy-trend-readout">等待有效采样…</p>
+                <p class="vpn-proxy-hint">网卡总流量含非代理流量，客户端 TCP 实时速率为估算下限，采样占比仅针对已测得客户端流量。彩色虚线仅表示可见范围内已验证的代理预算参考，不是网卡流量上限。</p>
+                <details id="vpn-proxy-policy-details">
+                    <summary>带宽保护配置：<span id="vpn-proxy-policy-state">等待确认</span></summary>
+                    <div class="vpn-proxy-policy-grid">
+                        <label>实测下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-down" min="1" max="1000000" step="1" placeholder="未设置"></label>
+                        <label>实测上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-up" min="1" max="1000000" step="1" placeholder="未设置"></label>
+                        <label>系统保留 %<input class="entry-field" type="number" id="vpn-proxy-policy-reserve" min="10" max="90" step="1" value="20"></label>
+                        <label>单客户端下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-client-down" min="1" step="1" value="30"></label>
+                        <label>单客户端上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-policy-client-up" min="1" step="1" value="10"></label>
+                        <label>单 IP 并发上限<input class="entry-field" type="number" id="vpn-proxy-policy-connections" min="1" max="4096" step="1" value="128"></label>
+                    </div>
+                    <div class="vpn-proxy-panel-heading"><span class="vpn-proxy-hint">保存需管理员二次验证；运行中的代理会短暂中断。保护采用内核限速，非绝对带宽保证。</span><button class="btn-xxs btn-primary" type="button" id="vpn-proxy-policy-save" data-click="saveVpnProxyBandwidth" disabled>保存策略</button></div>
+                </details>
+            </section>
             <section class="vpn-proxy-panel-section" aria-label="客户端列表">
                 <div class="vpn-proxy-panel-heading"><strong>客户端列表</strong><span class="vpn-proxy-hint" id="vpn-proxy-client-note">等待统计服务…</span></div>
-                <div class="vpn-proxy-table-wrap"><table aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th>TCP 连接</th><th>匹配网段</th><th>访问状态</th><th>请求数</th><th>流量</th><th>错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="9">检测中…</td></tr></tbody></table></div>
+                <div class="vpn-proxy-table-wrap"><table aria-label="客户端与授权网段"><thead><tr><th>客户端 IP / 网段</th><th>TCP 连接</th><th>匹配网段</th><th>访问状态</th><th>下载 Mbps</th><th>上传 Mbps</th><th>采样占比</th><th>请求数</th><th>近期流量</th><th>错误</th><th>最后活跃</th><th>操作</th></tr></thead><tbody id="vpn-proxy-clients"><tr><td colspan="12">检测中…</td></tr></tbody></table></div>
+                <div id="vpn-proxy-client-limit" hidden>
+                    <div class="vpn-proxy-panel-heading"><strong>客户端限速：<span id="vpn-proxy-limit-target"></span></strong></div>
+                    <div class="vpn-proxy-policy-grid">
+                        <label>下载 Mbps<input class="entry-field" type="number" id="vpn-proxy-limit-down" min="0" step="1"></label>
+                        <label>上传 Mbps<input class="entry-field" type="number" id="vpn-proxy-limit-up" min="0" step="1"></label>
+                        <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-limit-save" data-click="saveVpnProxyClientLimit" disabled>保存限速</button>
+                        <button type="button" class="btn-xxs" data-click="closeVpnProxyClientLimit">取消</button>
+                    </div>
+                    <p class="vpn-proxy-hint">两个上限均为 0 时恢复默认；实际上限还受全局预算约束。</p>
+                </div>
                 <div class="vpn-proxy-allow-form input-with-btn">
                     <label for="vpn-proxy-allow-input">新增授权</label>
                     <input type="text" id="vpn-proxy-allow-input" placeholder="客户端 IP 或内网网段" autocomplete="off" />
@@ -42,23 +92,50 @@
                 </div>
                 <p class="vpn-proxy-hint" id="vpn-proxy-allow-note">移除仅删除对应授权规则；共享网段单独成行。修改授权将重启防火墙和代理，短暂中断现有连接。</p>
             </section>
+            <section class="vpn-proxy-panel-section" aria-label="客户端网络分流">
+                <div class="vpn-proxy-panel-heading"><strong>客户端网络分流（Mihomo）</strong><span id="vpn-proxy-routing-state" class="vpn-proxy-hint">等待确认</span></div>
+                <div class="vpn-proxy-install-list">
+                    <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-routing-mode">分流模式</label>
+                        <select id="vpn-proxy-routing-mode" class="entry-field" disabled>
+                            <option value="smart">智能分流</option><option value="specified">指定域名代理</option>
+                            <option value="global">应用层全局代理（内网绕过）</option><option value="direct">全部直连</option>
+                        </select>
+                        <button type="button" class="btn-xxs btn-primary" id="vpn-proxy-routing-save" data-click="saveVpnProxyRouting" disabled>发布策略</button>
+                    </div>
+                    <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-routing-action">策略操作</label>
+                        <select id="vpn-proxy-routing-action" class="entry-field" disabled><option value="mode">发布模式</option><option value="routing-domain-add" disabled>添加代理域名</option><option value="routing-domain-remove" disabled>移除代理域名</option></select>
+                    </div>
+                    <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-routing-domain">域名后缀</label>
+                        <input id="vpn-proxy-routing-domain" type="text" maxlength="253" placeholder="example.com" disabled />
+                    </div>
+                    <p class="vpn-proxy-hint" id="vpn-proxy-routing-domains">代理域名待确认</p>
+                    <p class="vpn-proxy-hint" id="vpn-proxy-routing-history">发布历史待确认</p>
+                    <div class="vpn-proxy-install-row">
+                        <label for="vpn-proxy-signed-policy-url">签名策略地址</label>
+                        <input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="签名策略未发布或未确认" />
+                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxySignedPolicy" data-busy-size="short">复制</button>
+                    </div>
+                </div>
+                <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">签名客户端需从可信渠道取得运行时和公钥，首次注册后由公共运行时自动同步策略，应用代理指向 127.0.0.1:17890。发布不代表客户端实际生效；新版客户端必须校验签名。</p>
+            </section>
             <section class="vpn-proxy-panel-section vpn-proxy-install-section" aria-label="新客户端接入">
                 <div class="vpn-proxy-panel-heading"><strong>新客户端部署</strong><span class="vpn-proxy-hint">复制完整安装命令到目标设备运行</span></div>
                 <div class="vpn-proxy-install-list">
                     <div class="vpn-proxy-install-row">
-                        <span class="vpn-proxy-install-glyph" aria-hidden="true">🐧</span>
-                        <label for="vpn-proxy-linux-command">Ubuntu</label>
+                        <label for="vpn-proxy-linux-command"><span class="vpn-proxy-install-glyph" aria-hidden="true">🐧</span>Ubuntu</label>
                         <input type="text" id="vpn-proxy-linux-command" readonly placeholder="安装服务不可用" title="单行完整部署命令" />
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyLinux" data-busy-size="short">复制</button>
                     </div>
                     <div class="vpn-proxy-install-row">
-                        <span class="vpn-proxy-install-glyph" aria-hidden="true"><svg class="tech-brand-icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3 6.5 14.1 5v10H3zM16 4.7 29 3v12H16zM3 17h11.1v10L3 25.5zM16 17h13v12l-13-1.7z"/></svg></span>
-                        <label for="vpn-proxy-windows-command">Windows</label>
+                        <label for="vpn-proxy-windows-command"><span class="vpn-proxy-install-glyph" aria-hidden="true"><svg class="tech-brand-icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3 6.5 14.1 5v10H3zM16 4.7 29 3v12H16zM3 17h11.1v10L3 25.5zM16 17h13v12l-13-1.7z"/></svg></span>Windows</label>
                         <input type="text" id="vpn-proxy-windows-command" readonly placeholder="安装服务不可用" title="单行完整部署命令" />
                         <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyWindows" data-busy-size="short">复制</button>
                     </div>
                 </div>
-                <p class="vpn-proxy-hint">安装命令会复制完整脚本；服务端尚未提供自动注册时，未授权设备不会自动获准使用代理。</p>
+                <p class="vpn-proxy-hint">仅在可信签名策略已发布时提供公共客户端安装命令。先通过可信渠道准备完整客户端代码及 trusted-public.pem，在其目录运行。旧部署请先升级并发布签名策略；不再生成远程脚本执行命令。</p>
             </section>
         </div>
         <div class="modal-buttons tech-dialog-actions">

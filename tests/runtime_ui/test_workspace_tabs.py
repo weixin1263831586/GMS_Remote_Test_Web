@@ -35,7 +35,229 @@ GEOMETRY = """list => {
 }"""
 
 
+BUTTON_FOCUS_GEOMETRY = """selector => {
+    const root = selector ? document.querySelector(selector) : document.body;
+    const candidates = Array.from(root.querySelectorAll(
+        'button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image])'
+    )).filter(node => node.tabIndex >= 0 && !node.disabled
+        && node.getAttribute('aria-disabled') !== 'true'
+        && !node.closest('[hidden], [inert], [aria-hidden="true"]')
+        && !node.matches('.workspace-tabs > .workspace-tab')
+        && node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
+    const probe = document.createElement('button');
+    probe.type = 'button';
+    probe.textContent = 'Focus probe';
+    root.appendChild(probe);
+    const measure = node => {
+        const before = node.getBoundingClientRect();
+        node.focus({preventScroll: true});
+        const after = node.getBoundingClientRect();
+        const css = getComputedStyle(node);
+        return {label: node.id || node.getAttribute('aria-label') || node.textContent.trim().slice(0, 60),
+            focused: document.activeElement === node && node.matches(':focus-visible'),
+            outline: css.outlineStyle, width: parseFloat(css.outlineWidth),
+            offset: parseFloat(css.outlineOffset),
+            stable: Math.abs(before.width - after.width) < .1 && Math.abs(before.height - after.height) < .1};
+    };
+    try {
+        const measured = candidates.map(measure);
+        return {count: measured.length, probe: measure(probe), measured};
+    } finally { probe.remove(); }
+}"""
+
+
 class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
+    def test_scrollbar_visual_contract_across_local_documents(self):
+        """Use the styles loaded by each real document, not injected test CSS."""
+        page = self.new_page()
+        probe = r"""() => {
+            const host = document.createElement('div');
+            host.className = 'ui-workspace-scroll';
+            Object.assign(host.style, {
+                position: 'fixed', left: '12px', top: '100px',
+                width: '120px', height: '120px', padding: '0',
+                border: '0', boxSizing: 'border-box', overflow: 'auto', zIndex: '2147483647'
+            });
+            const child = document.createElement('div');
+            Object.assign(child.style, {width: '20px', height: '20px'});
+            host.append(child);
+            document.body.append(host);
+            const lane = () => ({
+                x: host.offsetWidth - host.clientWidth,
+                y: host.offsetHeight - host.clientHeight
+            });
+            const color = token => {
+                child.style.backgroundColor = 'var(' + token + ')';
+                return getComputedStyle(child).backgroundColor;
+            };
+            try {
+                const short = lane();
+                const gutter = getComputedStyle(host).scrollbarGutter;
+                host.classList.add('ui-scroll--stable');
+                const stable = getComputedStyle(host).scrollbarGutter;
+                const stableLane = lane();
+                host.classList.remove('ui-scroll--stable');
+                Object.assign(child.style, {width: '300px', height: '300px'});
+                const long = lane();
+                const bar = getComputedStyle(host, '::-webkit-scrollbar');
+                const thumb = getComputedStyle(host, '::-webkit-scrollbar-thumb');
+                const track = getComputedStyle(host, '::-webkit-scrollbar-track');
+                host.scrollTop = 60;
+                host.scrollLeft = 60;
+                const normal = {
+                    short, long, gutter, stable, stableLane,
+                    width: bar.width, height: bar.height,
+                    thumb: thumb.backgroundColor, radius: thumb.borderTopLeftRadius,
+                    track: track.backgroundColor,
+                    expectedThumb: color('--border-color'),
+                    expectedTrack: color('--darker-bg'),
+                    scrollTop: host.scrollTop, scrollLeft: host.scrollLeft
+                };
+                host.classList.add('sidebar-nav');
+                const sidebar = {
+                    width: getComputedStyle(host, '::-webkit-scrollbar').width,
+                    radius: getComputedStyle(host, '::-webkit-scrollbar-thumb').borderTopLeftRadius
+                };
+                host.classList.remove('sidebar-nav');
+                host.classList.add('workspace-tabs');
+                host.scrollLeft = 40;
+                return {...normal, sidebar, hiddenTab: {
+                    display: getComputedStyle(host, '::-webkit-scrollbar').display,
+                    scrollable: getComputedStyle(host).overflowX === 'auto'
+                }};
+            } finally { host.remove(); }
+        }"""
+        standalone = ("/gms-update-center", "/gms-update-radar", "/redmine-agent?settings=1")
+        try:
+            for width, height in ((1792, 856), (1280, 720), (800, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                self.goto_shell(page)
+                self._assert_scrollbar_probe(page.evaluate(probe), "shell")
+                for name, frame_id in WORKSPACES:
+                    with self.subTest(width=width, workspace=name):
+                        page.evaluate("name => switchPage(name, null)", name)
+                        child = self.frame_for(page, '#' + frame_id)
+                        child.wait_for_function("""() => {
+                            const link = document.querySelector('link[href*="/static/css/ui-sizing.css"]');
+                            return document.body && link && link.sheet;
+                        }""")
+                        self._assert_scrollbar_probe(child.evaluate(probe), name)
+                for route in standalone:
+                    with self.subTest(width=width, workspace=route):
+                        page.goto(self.base_url + route, wait_until="domcontentloaded")
+                        page.wait_for_function("""() => {
+                            const link = document.querySelector('link[href*="/static/css/ui-sizing.css"]');
+                            return document.body && link && link.sheet;
+                        }""")
+                        self._assert_scrollbar_probe(page.evaluate(probe), route)
+        finally:
+            page.close()
+
+    def _assert_scrollbar_probe(self, actual, workspace):
+        evidence = {"workspace": workspace, **actual}
+        self.assertEqual(actual["width"], "8px", evidence)
+        self.assertEqual(actual["height"], "8px", evidence)
+        self.assertEqual(actual["radius"], "4px", evidence)
+        self.assertEqual(actual["thumb"], actual["expectedThumb"], evidence)
+        self.assertEqual(actual["track"], actual["expectedTrack"], evidence)
+        self.assertEqual(actual["gutter"], "auto", evidence)
+        self.assertEqual(actual["stable"], "stable", evidence)
+        self.assertEqual(actual["short"], {"x": 0, "y": 0}, evidence)
+        self.assertIn(actual["stableLane"]["x"], (0, 8), evidence)
+        self.assertEqual(actual["sidebar"], {"width": "4px", "radius": "2px"}, evidence)
+        self.assertEqual(actual["hiddenTab"], {"display": "none", "scrollable": True}, evidence)
+        # Chromium may use overlay scrollbars, but a classic scrollbar must
+        # occupy exactly the shared 8px lane rather than a UA-dependent width.
+        self.assertIn(actual["long"]["x"], (0, 8), evidence)
+        self.assertIn(actual["long"]["y"], (0, 8), evidence)
+        self.assertGreater(actual["scrollTop"], 0, evidence)
+        self.assertGreater(actual["scrollLeft"], 0, evidence)
+
+    def test_embedded_workspace_headers_are_outside_document_scroll(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1792, 856), (1024, 720), (800, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                for name, frame_id in WORKSPACES:
+                    with self.subTest(page=name, width=width):
+                        page.evaluate("name => switchPage(name, null)", name)
+                        child = self.frame_for(page, '#' + frame_id)
+                        child.wait_for_function("document.documentElement.classList.contains('ui-workspace-viewport')")
+                        result = child.evaluate("""() => {
+                            const header = document.querySelector('.workspace-header, body > header');
+                            const root = document.documentElement;
+                            const body = document.body;
+                            const before = header.getBoundingClientRect();
+                            const scrollOwners = [...body.querySelectorAll('main, section, div')]
+                                .filter(el => el.getClientRects().length && !el.closest('[hidden], .modal, .modal-backdrop')
+                                    && !el.contains(header) && !header.contains(el)
+                                    && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY)
+                                    && el.scrollHeight > el.clientHeight + 1);
+                            for (const host of scrollOwners) host.scrollTop = host.scrollHeight;
+                            const after = header.getBoundingClientRect();
+                            return {
+                                rootOverflow: getComputedStyle(root).overflowY,
+                                bodyOverflow: getComputedStyle(body).overflowY,
+                                rootScroll: root.scrollHeight - root.clientHeight,
+                                bodyScroll: body.scrollHeight - body.clientHeight,
+                                headerTop: after.top,
+                                headerDelta: after.top - before.top,
+                                headerWidth: after.width,
+                                viewportWidth: root.clientWidth,
+                                windowScroll: window.scrollY,
+                            };
+                        }""")
+                        self.assertEqual(result["rootOverflow"], "hidden", result)
+                        self.assertEqual(result["bodyOverflow"], "hidden", result)
+                        self.assertLessEqual(result["rootScroll"], 1, result)
+                        self.assertLessEqual(result["bodyScroll"], 1, result)
+                        self.assertAlmostEqual(result["headerTop"], 0, delta=1, msg=str(result))
+                        self.assertAlmostEqual(result["headerDelta"], 0, delta=1, msg=str(result))
+                        self.assertAlmostEqual(result["headerWidth"], result["viewportWidth"], delta=1, msg=str(result))
+                        self.assertEqual(result["windowScroll"], 0, result)
+        finally:
+            page.close()
+
+    def test_shared_physical_button_focus_geometry_across_shell_and_embedded_pages(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.show_all_sidebar_pages(page)
+            page.evaluate("""async () => {
+                await GmsWorkspace.ready;
+                state.elevated = true;
+                state.elevatedUntil = Date.now() + 120000;
+            }""")
+            embedded = dict(WORKSPACES)
+            names = self.visible_sidebar_pages(page)
+            self.assertEqual(len(set(names)), 22)
+            for width, height in ((1920, 1080), (1280, 720)):
+                page.set_viewport_size({'width': width, 'height': height})
+                for name in names:
+                    with self.subTest(width=width, workspace=name):
+                        page.locator('#sidebar-nav [data-page="' + name + '"]').click()
+                        root = page.locator('#page-' + name)
+                        expect(root).to_be_visible()
+                        if name in embedded:
+                            document = self.frame_for(page, '#' + embedded[name])
+                            document.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                            selector = None
+                        else:
+                            document = page
+                            selector = '#page-' + name
+                        # Establish keyboard modality without executing any action.
+                        page.keyboard.press('Tab')
+                        samples = document.evaluate(BUTTON_FOCUS_GEOMETRY, selector)
+                        for item in [samples['probe'], *samples['measured']]:
+                            self.assertTrue(item['focused'], item)
+                            self.assertEqual(item['outline'], 'solid', item)
+                            self.assertEqual(item['width'], 2, item)
+                            self.assertEqual(item['offset'], -2, item)
+                            self.assertTrue(item['stable'], item)
+        finally:
+            page.close()
+
     def test_six_tab_bars_share_geometry_after_resize_and_navigation(self):
         page = self.new_page()
         try:

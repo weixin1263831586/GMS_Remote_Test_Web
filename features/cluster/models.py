@@ -161,6 +161,7 @@ class ClusterDeviceAction(BaseModel):
     y: int | None = Field(default=None, ge=0, le=10000)
     ssid: str = Field(default="", max_length=256)
     password: str = Field(default="", max_length=256)
+    verify_wifi: bool = False
     package: str = Field(default="android", max_length=255)
     name_filter: str = Field(default="", max_length=255)
     type_filter: str = Field(default="", max_length=64)
@@ -195,6 +196,7 @@ class ClusterDeviceAction(BaseModel):
     # USB 调试开关点击。空值保持每请求一条新命令的既有语义；该字段
     # 只参与 Controller 侧去重，不进入 Worker 执行 payload。
     automation_run_id: str = Field(default="", max_length=128)
+    aoa_run_when_adb_online: bool = False
     usb_port_path: str = Field(default="", max_length=128, pattern=r"^(?:[0-9]+-[0-9]+(?:\.[0-9]+)*)?$")
     # aoa_sequence 回放过程控制句柄（前端生成的一次性 id）：随命令下发，
     # 运行中经 /devices/aoa/playback/{id}/control 暂停/继续/终止。

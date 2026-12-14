@@ -204,10 +204,6 @@
     background: var(--lighter-bg);
 }
 
-.modal-close:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: 2px;
-}
 
 .modal-body {
     padding: var(--ui-spacing-lg) var(--ui-spacing-lg) var(--ui-spacing-md);
@@ -438,9 +434,22 @@ body.modal-open {
     box-shadow: var(--shadow-md);
 }
 
-.modal-minimized-chip > button { flex: 0 0 auto; }
+/* Reserve dense action widths; max-content had expanded a 92px action to ~103px. */
+.modal-minimized-chip > button[data-busy-size] {
+    flex: 0 0 var(--ui-action-reserved-width);
+    box-sizing: border-box;
+    width: var(--ui-action-reserved-width);
+    min-width: var(--ui-action-reserved-width);
+    max-width: var(--ui-action-reserved-width);
+    padding-inline: 1px;
+    gap: 2px;
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
 .modal-minimized-chip > .btn-primary > .ui-icon {
     margin: 0;
+    width: 14px;
+    height: 14px;
 }
 .modal-minimized-title {
     flex: 1 1 0;

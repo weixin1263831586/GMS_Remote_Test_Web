@@ -29,9 +29,12 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from foundation.diagnosis_evidence import build_evidence_reference, evidence_coverage
+
 
 #: 读模型 schema 版本（形状变更时递增；消费方按版本窄化）。
-DIAGNOSIS_READ_MODEL_SCHEMA_VERSION = 1
+#: v2 起 evidence 条目携带公共引用字段，并新增 evidence_coverage 聚合节。
+DIAGNOSIS_READ_MODEL_SCHEMA_VERSION = 2
 
 #: 根因置信度封闭词表（与 Redmine ``root_cause_type`` 同源）。
 CONCLUSION_STATUSES = ("confirmed", "likely", "possible", "unknown")
@@ -80,11 +83,18 @@ def normalize_recommended_actions(items: Any) -> list[dict[str, Any]]:
 
 
 def normalize_evidence_entries(items: Any) -> list[dict[str, Any]]:
-    """归一化证据条目：{kind, source, reference, fact}。
+    """归一化证据条目：{kind, source, reference, fact, 公共引用字段}。
 
     生产方证据形状各异（Redmine ``Evidence{source,reference,fact}``、
     reports 的 root_cause_evidence / 源码锚点 / Mainline 豁免），统一为
     四键；未知键丢弃，字符串条目整体视为 fact。
+
+    四个公共引用字段（``source_type`` / ``content_sha256`` /
+    ``source_version`` / ``completeness``）来自
+    :mod:`foundation.diagnosis_evidence` 的 canonical 引用：只有生产方
+    明确声明的来源类型、摘要与版本才会出现，缺省是 ``unknown`` 与空串。
+    消费方据此判断「这条引用能否复现、读全了没有」，而不是从 ``kind``
+    反推可信度。
     """
     entries: list[dict[str, Any]] = []
     for item in _section_items(items):
@@ -97,14 +107,49 @@ def normalize_evidence_entries(items: Any) -> list[dict[str, Any]]:
             }
             if not entry["fact"] and not entry["reference"]:
                 continue
+            citation = build_evidence_reference(
+                source_type=item.get("source_type") or item.get("source") or "unknown",
+                source_locator=entry["reference"],
+                content_sha256=item.get("content_sha256") or item.get("sha256") or "",
+                source_version=(
+                    item.get("source_version") or item.get("commit") or item.get("revision")
+                    or item.get("evidence_revision") or ""
+                ),
+                owner=item.get("owner") or "",
+                access_scope=item.get("access_scope") or "",
+                completeness=item.get("completeness") or "",
+                covered_ranges=item.get("covered_ranges") or (),
+            )
+            entry.update({
+                "source_type": citation["source_type"],
+                "content_sha256": citation["content_sha256"],
+                "source_version": citation["source_version"],
+                "completeness": citation["completeness"],
+                "covered_ranges": citation["covered_ranges"],
+            })
         elif isinstance(item, str):
             entry = {"kind": "", "source": "", "reference": "", "fact": _clean_str(item)}
             if not entry["fact"]:
                 continue
+            entry.update({
+                "source_type": "unknown", "content_sha256": "",
+                "source_version": "", "completeness": "unknown", "covered_ranges": [],
+            })
         else:
             continue
         entries.append(entry)
     return entries
+
+
+def evidence_coverage_section(entries: Any) -> dict[str, Any]:
+    """证据覆盖摘要：产物读全了没有、来自哪些来源类。
+
+    ``coverage_complete`` 只有在**存在证据且每条**引用都声明 ``complete``
+    时才为真：没有证据、没声明覆盖范围（``unknown``）与只读了窗口
+    （``partial``）都不能算覆盖完整，这正是「读了首窗」与「读完原件」的
+    区分点。
+    """
+    return evidence_coverage(entries)
 
 
 def _aggregate_anchor_status(item: dict[str, Any]) -> str:
@@ -306,12 +351,14 @@ def build_diagnosis_read_model(
     ``redmine.issue_analysis``）；``subject`` 携带主体标识
     （issue_id / test_name / module 等），由适配器决定字段。
     """
+    normalized_evidence = normalize_evidence_entries(evidence)
     return {
         "schema_version": DIAGNOSIS_READ_MODEL_SCHEMA_VERSION,
         "producer": _clean_str(producer, 64),
         "subject": subject or {},
         "failure_identity": failure_identity or None,
-        "evidence": normalize_evidence_entries(evidence),
+        "evidence": normalized_evidence,
+        "evidence_coverage": evidence_coverage_section(normalized_evidence),
         "background": normalize_background_entries(background),
         "similar_cases": normalize_similar_cases(similar_cases),
         "failure_cluster": failure_cluster,
@@ -350,4 +397,10 @@ def validate_diagnosis_read_model(model: Any) -> list[str]:
     identity = model.get("failure_identity")
     if identity is not None and not isinstance(identity, dict):
         problems.append("failure_identity must be a dict or None")
+    coverage = model.get("evidence_coverage")
+    if not isinstance(coverage, dict):
+        problems.append("evidence_coverage must be a dict")
+    elif coverage.get("coverage_complete") and coverage.get("completeness", {}).get("unknown"):
+        # A summary may not claim completeness while references are unstated.
+        problems.append("evidence_coverage claims completeness with unknown references")
     return problems

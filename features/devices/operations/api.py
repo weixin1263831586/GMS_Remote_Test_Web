@@ -12,9 +12,15 @@ from features.auth import (
     require_elevated_admin,
     require_elevated_admin_when_auth_required,
 )
+from foundation import cluster_port
 from foundation.cluster_port import get_cluster_service
 from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
+from foundation.device_action_spec import (
+    WAKE_SCREEN_SHELL_COMMAND,
+    WIFI_ENABLE_SHELL_COMMAND,
+    wake_screen_result,
+    wifi_connect_shell_command,
+)
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
 from foundation.remote_execution import (
@@ -26,6 +32,7 @@ from foundation.remote_execution import (
 from foundation.responses import ApiResponse, error_response
 from foundation.security import quote_device_shell_arg, sanitize_device_ids
 from foundation.security_audit import security_audit_logger
+from foundation.tasks import run_owned_task
 
 from .. import reconnect, runtime
 from ..locks import device_lock_manager
@@ -56,14 +63,11 @@ router.include_router(management_router)
 def _lease_token_for_device(request: Request, device_id: str) -> tuple[str, int | None, str]:
     tokens = getattr(request.state, "device_lease_tokens", None) or []
     source_id = str(getattr(request.state, "device_claim_source_id", "") or "")
+    device_key = f"{device_lock_manager.local_worker_id}:{device_id}"
     for token in tokens:
-        token_dev = str(token.get("device_id") or "")
-        if token_dev == device_id or token_dev.endswith(f":{device_id}"):
+        if token.get("device_id") == device_key and token.get("lease_id") and token.get("generation") is not None:
             return str(token.get("lease_id") or ""), token.get("generation"), source_id
-    if tokens:
-        first = tokens[0]
-        return str(first.get("lease_id") or ""), first.get("generation"), source_id
-    return "", None, source_id
+    raise ApiError.conflict(f"设备 {device_id} 缺少当前操作的占用凭证")
 
 
 def _claim_for_device(request: Request, device_id: str) -> dict:
@@ -93,7 +97,7 @@ def force_release_device_lock(device_id: str) -> tuple[bool, str | None]:
             return False, "回放服务暂不可用，请恢复服务后再释放"
         if cluster.config.local_worker_id != worker_id:
             return False, "本机 Worker 配置已变化，请刷新后重试"
-        return cluster.repository.force_release_local_aoa_operation(key, worker_id)
+        return cluster_port.force_release_local_aoa_operation(cluster, key, worker_id)
     return device_lock_manager.force_unlock_device(serial)
 
 
@@ -391,13 +395,28 @@ async def factory_reset_devices(
     )
     if conflict:
         return conflict
-    results = await asyncio.gather(*[
-        asyncio.to_thread(
-            device_manager.factory_reset_device, d, None,
-            _claim_for_device(request, d),
-        )
-        for d in devices
-    ])
+    targets = [(device_id, _claim_for_device(request, device_id)) for device_id in devices]
+    outcomes = await run_owned_task(asyncio.gather(*(
+        asyncio.to_thread(device_manager.factory_reset_device, device_id, None, claim)
+        for device_id, claim in targets
+    ), return_exceptions=True))
+    if all(isinstance(outcome, ApiError) for outcome in outcomes):
+        raise outcomes[0]
+    results = []
+    for (device_id, _), outcome in zip(targets, outcomes, strict=True):
+        if isinstance(outcome, ApiError):
+            results.append({
+                "device": device_id, "success": False, "code": outcome.code, "error": outcome.message,
+            })
+        elif isinstance(outcome, BaseException):
+            request.state.retain_device_lock = True
+            logger.error(
+                "Factory reset execution did not settle",
+                exc_info=(type(outcome), outcome, outcome.__traceback__),
+            )
+            results.append({"device": device_id, "success": False, "error": "恢复出厂执行状态未知"})
+        else:
+            results.append({**outcome, "device": device_id})
     if any(
         item.get("retain_lock") or item.get("remote_confirmation") == "unconfirmed"
         for item in results
@@ -545,10 +564,7 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
         wifi_defaults = runtime.config_manager.get_wifi_defaults(config)
         ssid = req.ssid or wifi_defaults["ssid"]
         password = req.password or wifi_defaults["password"]
-        # adb 会把 shell 后的参数拼成一行交设备端 shell 二次解析，WiFi 参数
-        # 必须按设备端语法转义（foundation/security.py::quote_device_shell_arg）。
-        ssid_q = quote_device_shell_arg(ssid)
-        password_q = quote_device_shell_arg(password)
+        device_command = wifi_connect_shell_command(ssid, password)
         async with runtime.ssh_manager.async_optional_connection(config) as ssh:
             if not ssh:
                 return ApiError.upstream_failure(
@@ -565,10 +581,8 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
                     task_generation=None,
                     source_id=source_id,
                 )
-                enable_cmd = f"adb -s {device_id} shell cmd wifi set-wifi-enabled enabled"
-                connect_cmd = (
-                    f"adb -s {device_id} shell cmd wifi connect-network {ssid_q} wpa2 {password_q}"
-                )
+                enable_cmd = f"adb -s {device_id} shell {WIFI_ENABLE_SHELL_COMMAND}"
+                connect_cmd = f"adb -s {device_id} shell {quote_device_shell_arg(device_command)}"
                 full_cmd = f"{enable_cmd} && sleep 2 && {connect_cmd}"
                 _result = runtime.ssh_manager.execute_command(ssh, full_cmd)
                 if _is_unconfirmed_ssh(_result):

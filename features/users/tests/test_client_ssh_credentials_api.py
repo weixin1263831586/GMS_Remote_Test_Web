@@ -54,6 +54,13 @@ class ClientSshCredentialsApiTests(unittest.TestCase):
     def _restore(self, config_api):
         config_api.config_manager = self._old
 
+    def assert_malformed(self, response):
+        payload = json.loads(response.body.decode("utf-8"))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(payload["code"], "MALFORMED_REQUEST")
+        self.assertFalse(payload["success"])
+        self.assertTrue(payload["error"])
+
     def test_get_masks_password_and_keeps_has_password_flag(self):
         runtime = {"client_ssh_credentials": [
             {"device_host": "hcq@172.16.14.66", "username": "hcq", "host": "172.16.14.66", "password": "secret"},
@@ -82,13 +89,13 @@ class ClientSshCredentialsApiTests(unittest.TestCase):
         try:
             # 格式错误被拒
             bad = asyncio.run(api.upsert_client_ssh_credential({"device_host": "noatsign", "password": "p"}))
-            self.assertEqual(json.loads(bad.body.decode("utf-8"))["success"], False)
+            self.assert_malformed(bad)
             # HTML/inline handler 片段不能进入持久化配置
             xss = asyncio.run(api.upsert_client_ssh_credential({"device_host": "gms@<img src=x onerror=alert(1)>", "password": "p"}))
-            self.assertEqual(json.loads(xss.body.decode("utf-8"))["success"], False)
+            self.assert_malformed(xss)
             # 空密码被拒
             empty = asyncio.run(api.upsert_client_ssh_credential({"device_host": "gms@1.2.3.4", "password": ""}))
-            self.assertEqual(json.loads(empty.body.decode("utf-8"))["success"], False)
+            self.assert_malformed(empty)
             # 正常 upsert
             ok = asyncio.run(api.upsert_client_ssh_credential({"device_host": "gms@1.2.3.4", "password": "pw"}))
             self.assertEqual(json.loads(ok.body.decode("utf-8"))["success"], True)

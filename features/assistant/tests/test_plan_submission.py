@@ -2,11 +2,11 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
-from features.assistant.test_runs import submit_pending_plan_once
+from features.assistant.plan_submission import submit_pending_plan_once
 
 
 @pytest.mark.asyncio
@@ -53,52 +53,90 @@ async def test_legacy_plan_gets_one_operation_id_before_first_submission():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stage", ["_run_pre_actions", "_start_test_with_plan"])
-@pytest.mark.parametrize("cancelled", [False, True])
-async def test_start_exception_clears_run_and_anchor(monkeypatch, stage, cancelled):
-    from features.assistant import api, session_store, test_runs
+async def test_submission_error_preserves_operation_id_and_reconfirmation():
+    plan = {"operation_id": "op-persistent", "submit_state": "pending"}
 
-    session = {"session_id": "s-start-error", "owner_id": "alice", "active_run": None}
-    plan = {"request": {"devices": ["ABC"], "test_suite": "cts", "worker_id": "w1"}}
-    request = SimpleNamespace(headers={}, cookies={}, client=None)
-    failure = asyncio.CancelledError() if cancelled else RuntimeError("start failed")
-    monkeypatch.setattr(test_runs, "owner_id_from_request", lambda _: "alice")
-    monkeypatch.setattr(test_runs, "_latest_report_for_client", lambda _: None)
-    monkeypatch.setattr(test_runs, "_run_pre_actions", AsyncMock(return_value={"success": True}))
-    monkeypatch.setattr(test_runs, stage, AsyncMock(side_effect=failure))
+    async def broken(_plan):
+        raise RuntimeError("ATS submission unavailable")
 
-    with pytest.raises(type(failure)):
-        await api._execute_plan(session, request, plan)
-    assert session["active_run"] is None
-    assert session["status"] == ("cancelled" if cancelled else "error")
-    assert "s-start-error" not in session_store.load_anchors()
-    assert plan["operation_id"]
+    with pytest.raises(RuntimeError):
+        await submit_pending_plan_once(plan, broken)
+    assert plan["operation_id"] == "op-persistent"
+    assert plan["submit_state"] == "failed"
 
 
 @pytest.mark.asyncio
-async def test_old_monitor_finishing_analysis_keeps_new_run(monkeypatch):
+async def test_legacy_monitor_recovery_remains_read_only_and_cannot_clobber_new_run(monkeypatch):
     from features.assistant import api, session_registry, test_runs
 
     session = {
         "session_id": "s-analysis", "client_id": "alice", "owner_id": "alice",
         "active_run": {
-            "plan": {"policy": {"analyze_on_failure": True}}, "monitor_token": "old",
+            "plan": {"policy": {"analyze_on_failure": True, "retry_count": 2}},
+            "monitor_token": "old",
         },
         "messages": [], "steps": [],
     }
     replacement = {"monitor_token": "new", "cluster_job_id": "new-job"}
 
-    async def finish_analysis(*_args):
+    def observe_failed(_report):
+        # A new run supersedes this historical reader during report analysis.
         session["active_run"] = replacement
         session["status"] = "monitoring"
+        return True
+
+    async def no_wait(_delay):
+        return None
 
     monkeypatch.setitem(api._agent_sessions, session["session_id"], session)
     monkeypatch.setattr(test_runs, "_latest_report_for_client", lambda *_a, **_kw: {"timestamp": "r1"})
-    monkeypatch.setattr(test_runs, "_report_failed", lambda _: True)
-    monkeypatch.setattr(test_runs, "_run_failure_analysis_pipeline", finish_analysis)
+    monkeypatch.setattr(test_runs, "_report_failed", observe_failed)
+    monkeypatch.setattr(test_runs.asyncio, "sleep", no_wait)
+    assert not hasattr(test_runs, "_start_test_with_plan")
     clear_anchor = Mock()
     monkeypatch.setattr(session_registry, "clear_session_anchor", clear_anchor)
     await api._monitor_agent_run(session["session_id"], SimpleNamespace(), "old")
     assert session["active_run"] is replacement
     assert session["status"] == "monitoring"
     clear_anchor.assert_not_called()
+
+
+def test_historical_monitor_has_no_execute_retry_or_analysis_calls():
+    import inspect
+
+    from features.assistant.test_runs import _monitor_agent_run
+
+    source = inspect.getsource(_monitor_agent_run)
+    assert "_start_test_with_plan(" not in source
+    assert "_run_failure_analysis_pipeline(" not in source
+    assert "_run_pre_actions(" not in source
+
+
+@pytest.mark.parametrize("invalid_plan", [
+    {"pre_actions": [{"type": "flash", "firmware_path": "/tmp/image.img"}]},
+    {"pre_actions": [{"type": "aoa_recovery", "profile": "fixture"}]},
+    {"pre_actions": [{"type": "connect_wifi", "ssid": ""}]},
+    {"pre_actions": "connect_wifi"},
+    {"flash": {"mode": "firmware", "firmware_share_id": "fixture"}},
+    {"aoa": {"mode": "user_build_recovery"}},
+    {"type": "workflow_draft"},
+])
+def test_plain_agent_test_cannot_bypass_ats_workflow_validation(invalid_plan):
+    from features.assistant.plan_submission import validate_plain_test_plan
+
+    plan = {
+        "type": "test_execution",
+        "request": {"devices": ["ABC"], "test_suite": "cts"},
+        **invalid_plan,
+    }
+    assert validate_plain_test_plan(plan)
+
+
+def test_plain_agent_plan_accepts_single_wifi_stage_for_ats_conversion():
+    from features.assistant.plan_submission import validate_plain_test_plan
+
+    assert validate_plain_test_plan({"type": "test_execution", "pre_actions": []}) == ""
+    assert validate_plain_test_plan({
+        "type": "test_execution",
+        "pre_actions": [{"type": "connect_wifi", "ssid": "lab-wifi", "password": "secret"}],
+    }) == ""

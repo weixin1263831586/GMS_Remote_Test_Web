@@ -3,71 +3,208 @@
 # Device Commands
 # ==============================================================================
 
-gms-rt-devices-bootloader-lock() {
-    local devices="$*"
-    [ -z "$devices" ] && { error "设备ID必填. 用法: gms-rt-devices-bootloader-lock DEVICE1 [DEVICE2 ...]"; return 1; }
-    check_jq
-    devices=$(_resolve_devices "$devices")
-    echo "🔒 锁定Bootloader..."
+# Lock and unlock answer with the same two shapes: the Controller success
+# envelope with per-device records (`.data.results`), or an ApiError envelope
+# that carries the very same records under `.details` as soon as one device did
+# not settle. Both commands therefore share one classifier and one report so a
+# batch is never collapsed into a single verdict.
+#
+# Per-device categories:
+#   ok           success=true
+#   pending      applied_pending_boot=true — the bootloader command took effect
+#                but the device did not come back to Android; replaying it would
+#                repeat a high-risk bootloader mutation
+#   unconfirmed  retain_lock=true — the remote exit could not be confirmed, so
+#                the device claim stays held for reconciliation
+#   failed       any other non-success record
 
-    local data=$(build_devices_json_data "$devices")
+# stdin: raw Controller response. stdout: one "device<TAB>category<TAB>detail"
+# row per device record. Non-zero exit means the body is not parseable JSON.
+_gms_rt_bootloader_records() {
+    jq -r '
+        def records:
+            if (.data.results? | type) == "array" then .data.results
+            elif (.details.results? | type) == "array" then .details.results
+            else [] end;
+        records | .[] | [
+            (.device // .device_id // "unknown"),
+            (if .success == true then "ok"
+             elif .applied_pending_boot == true then "pending"
+             elif .retain_lock == true then "unconfirmed"
+             else "failed" end),
+            ((.error // .output // .message // "") | tostring | gsub("\n"; " "))
+        ] | @tsv
+    ' 2>/dev/null
+}
 
-    local response=$(api_call "/devices/bootloader-lock" "POST" "$data")
-    if echo "$response" | jq -e '.success' > /dev/null; then
-        success "Bootloader锁定成功"
+# Report one bootloader batch and return its outcome: 0 when every device
+# settled, GMS_RT_EXIT_PARTIAL when some did and some did not, and
+# GMS_RT_EXIT_OPERATION when none did. Human mode prints one line per device;
+# JSON mode prints a single object so the dispatcher's envelope carries the
+# same per-device outcome instead of a text blob.
+#
+# Exit-code precedence:
+#   1. No per-device records: keep the transport/API status when it is already
+#      an authentication, permission, conflict or network failure; a 2xx that
+#      carries no records is a failed operation, never success.
+#   2. Records are the authoritative evidence: all settled exits 0, a partly
+#      settled batch exits GMS_RT_EXIT_PARTIAL, and nothing settled keeps the
+#      transport status (or the operation failure when the transport said 2xx).
+#   3. A top-level failure envelope whose records all claim success is
+#      contradictory: it keeps a non-zero status instead of flattening to 0.
+# Every non-zero branch records its status so the JSON envelope agrees.
+_gms_rt_bootloader_report() {
+    local action="$1" response="$2" transport_status="${3:-0}" rows lines="" outcome
+    local ok=0 pending=0 unconfirmed=0 failed=0 envelope_failed=0 fallback_status
+    local device category detail
+    rows=$(_gms_rt_bootloader_records <<< "$response") || {
+        error "$action: Controller 响应无法解析"
+        return "$GMS_RT_EXIT_OPERATION"
+    }
+    while IFS=$'\t' read -r device category detail; do
+        [ -n "$device" ] || continue
+        case "$category" in
+            ok)
+                ok=$((ok + 1))
+                lines+="✅ $device: ${detail:-完成}"$'\n' ;;
+            pending)
+                pending=$((pending + 1))
+                lines+="⏳ $device: 命令已生效，设备未回到 Android — ${detail:-未确认启动}"$'\n' ;;
+            unconfirmed)
+                unconfirmed=$((unconfirmed + 1))
+                lines+="⚠️  $device: 远端退出未确认，设备占用锁保留 — ${detail:-未确认退出}"$'\n' ;;
+            *)
+                failed=$((failed + 1))
+                lines+="❌ $device: ${detail:-失败}"$'\n' ;;
+        esac
+    done < <(printf '%s\n' "$rows")
 
-        local count=$(echo "$response" | jq -r '.data.summary.total // 0')
-        local success=$(echo "$response" | jq -r '.data.summary.success // 0')
-        local failed=$(echo "$response" | jq -r '.data.summary.failed // 0')
+    # A non-zero transport status is never discarded in favor of a derived
+    # verdict; a 2xx with no usable evidence becomes an operation failure.
+    fallback_status="$transport_status"
+    [ "$fallback_status" -ne 0 ] || fallback_status="$GMS_RT_EXIT_OPERATION"
 
-        echo "📊 操作统计: 成功 $success 台, 失败 $failed 台"
-        echo ""
-
-        echo "$response" | jq -r '.data.results[]? | "📱 \(.device // .device_id): \(.output // .message // "完成")"' 2>/dev/null || echo "$response" | jq '.'
-    else
-        error "Bootloader锁定失败"
-        echo "$response" | jq '.'
+    if [ $((ok + pending + unconfirmed + failed)) -eq 0 ]; then
+        error "$action: Controller 未返回逐设备结果"
+        _record_api_exit_code "$fallback_status"
+        return "$fallback_status"
     fi
+
+    if printf '%s' "$response" | jq -e \
+        '(.success == false) or ((.error? // "") != "") or ((.code? // "") != "")' \
+        >/dev/null 2>&1; then
+        envelope_failed=1
+    fi
+
+    if [ $((pending + unconfirmed + failed)) -eq 0 ]; then
+        # Every device settled, but a failure envelope must not become success.
+        if [ "$envelope_failed" -eq 1 ]; then
+            outcome=failed
+        else
+            outcome=completed
+        fi
+    elif [ "$ok" -gt 0 ]; then
+        outcome=partial
+    else
+        outcome=failed
+    fi
+
+    if [ "$GMS_RT_OUTPUT" = "json" ]; then
+        printf '%s\n' "$rows" | jq -Rn \
+            --arg action "$action" --arg outcome "$outcome" \
+            --argjson ok "$ok" --argjson pending "$pending" \
+            --argjson unconfirmed "$unconfirmed" --argjson failed "$failed" \
+            --argjson response "$response" '
+            [inputs | select(length > 0) | split("\t") |
+             {device: .[0], outcome: .[1], detail: .[2]}] as $results |
+            {
+                action: $action,
+                outcome: $outcome,
+                summary: {
+                    total: ($ok + $pending + $unconfirmed + $failed),
+                    success: $ok,
+                    applied_pending_boot: $pending,
+                    unconfirmed: $unconfirmed,
+                    failed: $failed
+                },
+                results: $results
+            }
+            + (if ($response.error? // "") != "" then {error: $response.error} else {} end)
+            + (if ($response.code? // "") != "" then {code: $response.code} else {} end)
+            + (if ($response.next_actions? | type) == "array"
+               then {next_actions: $response.next_actions} else {} end)'
+    else
+        printf '%s' "$lines"
+        printf '📊 %s: 成功 %s 台, 已生效待开机 %s 台, 退出未确认 %s 台, 失败 %s 台\n' \
+            "$action" "$ok" "$pending" "$unconfirmed" "$failed"
+        case "$outcome" in
+            completed) success "$action 完成" ;;
+            partial) warning "$action: 仅部分设备完成，只对确认未生效的设备单独重试" ;;
+            *)
+                if [ "$envelope_failed" -eq 1 ] && [ $((pending + unconfirmed + failed)) -eq 0 ]; then
+                    error "$action: Controller 报告失败，但逐设备记录均为成功 — $(printf '%s' "$response" | jq -r '.error // .code // "无详情"')"
+                else
+                    error "$action: 所有设备均未完成；已生效或退出未确认的设备不要重复执行"
+                fi ;;
+        esac
+    fi
+
+    case "$outcome" in
+        completed)
+            _record_api_exit_code 0
+            return 0 ;;
+        partial)
+            _record_api_exit_code "$GMS_RT_EXIT_PARTIAL"
+            return "$GMS_RT_EXIT_PARTIAL" ;;
+        *)
+            _record_api_exit_code "$fallback_status"
+            return "$fallback_status" ;;
+    esac
+}
+
+# Shared body of the lock/unlock commands: identical request shape, identical
+# transport propagation (api_call records the HTTP-derived status that the
+# dispatcher exports) and identical per-device reporting.
+_gms_rt_bootloader_batch() {
+    local action="$1" endpoint="$2" banner="$3" usage="$4"
+    shift 4
+    local devices="$*" verb response rc
+    if [ -z "$devices" ]; then
+        error "设备ID必填. 用法: $usage DEVICE1 [DEVICE2 ...]"
+        return "$GMS_RT_EXIT_USAGE"
+    fi
+    check_jq || return "$GMS_RT_EXIT_OPERATION"
+    verb=$([ "$action" = unlock ] && printf '解锁' || printf '锁定')
+    devices=$(_resolve_devices "$devices")
+    echo "$banner"
+    response=$(api_call "$endpoint" "POST" "$(build_devices_json_data "$devices")")
+    rc=$?
+    # A batch that did not fully settle arrives as an error envelope (HTTP 5xx)
+    # whose per-device records are still the authoritative evidence, so classify
+    # them instead of reporting a bare batch failure. `rc` only matters when the
+    # envelope carries no per-device records (401/403/409, Worker failure).
+    if [ -n "$response" ] && printf '%s' "$response" | jq -e 'type == "object"' >/dev/null 2>&1; then
+        _gms_rt_bootloader_report "Bootloader$verb" "$response" "$rc"
+        return $?
+    fi
+    # No parseable body: keep the transport/API status as the only evidence.
+    [ -z "$response" ] || printf '%s\n' "$response"
+    if [ "$rc" -eq 0 ]; then
+        error "Bootloader${verb}失败: Controller 响应不可解析"
+        return "$GMS_RT_EXIT_OPERATION"
+    fi
+    error "Bootloader${verb}失败: 未取得可解析的 Controller 响应"
+    return "$rc"
+}
+
+gms-rt-devices-bootloader-lock() {
+    _gms_rt_bootloader_batch \
+        lock /devices/bootloader-lock "🔒 锁定Bootloader..." gms-rt-devices-bootloader-lock "$@"
 }
 
 gms-rt-devices-bootloader-unlock() {
-    local devices="$*"
-    [ -z "$devices" ] && { error "设备ID必填. 用法: gms-rt-devices-bootloader-unlock DEVICE1 [DEVICE2 ...]"; return 1; }
-    check_jq
-    devices=$(_resolve_devices "$devices")
-    echo "🔓 解锁Bootloader..."
-
-    local data=$(build_devices_json_data "$devices")
-    local response=$(api_call "/devices/bootloader-unlock" "POST" "$data")
-
-    if [ -z "$response" ]; then
-        error "API 无响应"
-        return 1
-    fi
-
-    if echo "$response" | jq -e '.' > /dev/null 2>&1; then
-        if echo "$response" | jq -e '.success' > /dev/null; then
-            success "Bootloader解锁成功"
-
-            local count=$(echo "$response" | jq -r '.data.summary.total // 0')
-            local success_count=$(echo "$response" | jq -r '.data.summary.success // 0')
-            local failed=$(echo "$response" | jq -r '.data.summary.failed // 0')
-
-            echo "📊 操作统计: 成功 $success_count 台, 失败 $failed 台"
-            echo ""
-
-            echo "$response" | jq -r '.data.results[]? | "📱 \(.device // .device_id): \(.output // .message // "完成")"' 2>/dev/null || echo "$response" | jq '.'
-        else
-            local error_msg=$(echo "$response" | jq -r '.error // .message // .detail // "未知错误"')
-            error "Bootloader解锁失败: $error_msg"
-            echo "📋 响应详情:"
-            echo "$response" | jq '.' 2>/dev/null || echo "$response"
-        fi
-    else
-        error "Bootloader解锁失败: 无效的JSON响应"
-        echo "📋 原始响应:"
-        echo "$response"
-    fi
+    _gms_rt_bootloader_batch \
+        unlock /devices/bootloader-unlock "🔓 解锁Bootloader..." gms-rt-devices-bootloader-unlock "$@"
 }
 
 gms-rt-devices-bootloader-status() {

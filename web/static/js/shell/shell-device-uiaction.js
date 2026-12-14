@@ -127,6 +127,16 @@
             ModalManager.close('ui-control-modal');
         }
 
+        // 已受理但结果未定（等待超时/页面切换取消）：带 acceptedCommandId
+        // 抛出，调用方按"已受理待核对"提示，不算操作失败。
+        function acceptedButUnverified(message, commandId, name = 'Error') {
+            const error = name === 'AbortError'
+                ? new DOMException(message, 'AbortError')
+                : new Error(message);
+            error.acceptedCommandId = commandId;
+            return error;
+        }
+
         // 远端 device action 统一等待：Controller 等待窗口超时返回
         // accepted + command_id 时继续轮询命令终态，避免把 accepted
         // 误当最终数据（截图/布局/包列表显示为空）。
@@ -137,25 +147,51 @@
             const deadline = Date.now() + 200000;
             while (Date.now() < deadline) {
                 if (pollContext && !pollContext()) {
-                    throw new Error('操作已取消（页面已切换）');
+                    throw acceptedButUnverified('操作已取消（页面已切换）', commandId);
                 }
                 await new Promise(resolve => setTimeout(resolve, 2000));
-                options.signal?.throwIfAborted();
-                if (pollContext && !pollContext()) {
-                    throw new DOMException('操作已取消（页面已切换）', 'AbortError');
+                if (options.signal?.aborted) {
+                    // signal 抛出的是原始 abort reason；已拿到命令 ID 的取消
+                    // 同样按"已受理待核对"标注，供调用方区分于真实失败。
+                    throw acceptedButUnverified(
+                        options.signal.reason?.message || '操作已取消', commandId, 'AbortError'
+                    );
                 }
-                const status = await apiCall(
-                    `/api/cluster/commands/${encodeURIComponent(commandId)}`, 'GET', null, options
-                );
+                if (pollContext && !pollContext()) {
+                    throw acceptedButUnverified('操作已取消（页面已切换）', commandId, 'AbortError');
+                }
+                let status;
+                try {
+                    status = await apiCall(
+                        `/api/cluster/commands/${encodeURIComponent(commandId)}`, 'GET', null, options
+                    );
+                } catch (pollError) {
+                    // 断网/取消属于"结果未知"：命令已受理，带 acceptedCommandId
+                    // 抛出；5xx 等真实失败保持原始错误语义不变。
+                    if (isApiRequestCancelled(pollError, options.signal) || pollError?.network === true) {
+                        throw acceptedButUnverified(
+                            pollError.message || '命令状态查询中断',
+                            commandId,
+                            isApiRequestCancelled(pollError, options.signal) ? 'AbortError' : 'Error'
+                        );
+                    }
+                    throw pollError;
+                }
                 const command = status.command || {};
                 if (command.status === 'completed') {
                     return command.result || {};
                 }
                 if (['failed', 'cancelled'].includes(command.status)) {
-                    throw new Error(command.error || '远端设备操作失败');
+                    const error = new Error(command.error || '远端设备操作失败');
+                    // 终态 failed/cancelled 仍可能携带 command.result 的逐设备
+                    // 详情（bootloader 等操作要区分已生效/未确认退出）：挂在
+                    // 错误上供调用方分类，message 语义不变。
+                    error.command = command;
+                    throw error;
                 }
             }
-            throw new Error('远端设备操作超时');
+            // 超时不是失败：命令已受理（accepted），结果待核对。
+            throw acceptedButUnverified('远端设备操作超时', commandId);
         }
 
         async function refreshUiControl() {

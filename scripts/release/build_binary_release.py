@@ -35,6 +35,7 @@ if str(ROOT) not in sys.path:
 
 from foundation.native_tools import compiled_worker_members, write_compiled_worker_manifest  # noqa: E402
 from scripts.release.compiled_entry import REQUIRED_SOFTWARE_ASSETS  # noqa: E402
+from scripts.release.release_identity import archive_name, source_commit  # noqa: E402
 
 
 RESOURCE_FILES = (
@@ -191,12 +192,9 @@ def _write_agent_module(directory: Path) -> Path:
     """Embed the canonical public Agent package without shipping backend sources."""
     # The archive builder itself is stdlib-only. Load that implementation
     # without executing features.system's runtime initialization on the build host.
-    build_package_bytes = runpy.run_path(str(ROOT / "features/system/agent_package/builder.py"))["build_package_bytes"]
-    declaration = (ROOT / "agent/gms-remote-test/package.yaml").read_text(encoding="utf-8")
-    match = re.search(r"^version: (\d+\.\d+\.\d+)\s*$", declaration, re.M)
-    if match is None:
-        raise RuntimeError("Agent package declaration missing a valid version")
-    archive = build_package_bytes(ROOT / "plugins/gms-remote-test", match[1])
+    builder = runpy.run_path(str(ROOT / "features/system/agent_package/builder.py"))
+    version = builder["read_declared_version"](ROOT / "agent/gms-remote-test/package.yaml")
+    archive = builder["build_package_bytes"](ROOT / "plugins/gms-remote-test", version)
     bootstrap = (ROOT / "agent/gms-remote-test/runtime/gms-agent").read_text(encoding="utf-8")
     if not bootstrap or "__GMS_AGENT_DEFAULT_SERVER__" not in bootstrap:
         raise RuntimeError("Agent bootstrap missing server placeholder")
@@ -204,7 +202,7 @@ def _write_agent_module(directory: Path) -> Path:
     module = directory / "_gms_bundled_agent.py"
     module.write_text(
         "import base64\n"
-        f"VERSION = {match[1]!r}\n"
+        f"VERSION = {version!r}\n"
         f"ARCHIVE = base64.b64decode({base64.b64encode(archive)!r})\n"
         f"BOOTSTRAP = {bootstrap!r}\n",
         encoding="utf-8",
@@ -250,7 +248,7 @@ def _smoke_compiled_runtime(runtime: Path, temp_root: Path) -> None:
          cwd=remote_root, env=worker_env)
 
 
-def _write_manifest(stage: Path, version: str) -> None:
+def _write_manifest(stage: Path, version: str, commit: str, origin: str) -> None:
     files = {}
     for path in sorted(stage.rglob("*")):
         if path.is_file() and not path.is_symlink():
@@ -259,6 +257,7 @@ def _write_manifest(stage: Path, version: str) -> None:
                 files[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     (stage / "manifest.json").write_text(
         json.dumps({"format": "gms-compiled-v1", "version": version,
+                    "source_commit": commit, "build_origin": origin,
                     "os": "linux", "arch": "x86_64", "files": files},
                    ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8")
@@ -278,6 +277,7 @@ def build(args: argparse.Namespace) -> Path:
         raise RuntimeError("GMS_RELEASE_SIGNING_KEY required: unsigned release forbidden")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", args.version or ""):
         raise RuntimeError("version must start with an ASCII letter or digit and contain at most 63 ASCII letters, digits, dots, '-' or '_'")
+    commit = source_commit(ROOT)
     dest = args.dist_dir.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gms-compiled-build-") as temp:
@@ -305,8 +305,10 @@ def build(args: argparse.Namespace) -> Path:
         findings = inspect(stage)
         if findings:
             raise RuntimeError("release tree changed unexpectedly:\n" + "\n".join(findings[:50]))
-        _write_manifest(stage, args.version)
-        archive = dest / f"gms-web-app-{args.version}-ubuntu22.04-x86_64.tar.gz"
+        if source_commit(ROOT) != commit:
+            raise RuntimeError("source changed during compiled release build")
+        _write_manifest(stage, args.version, commit, "prebuilt" if args.compiled_dist else "source")
+        archive = dest / archive_name(args.version)
         with tarfile.open(archive, "w:gz") as package:
             package.add(stage, arcname="gms-web-app", recursive=True)
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()

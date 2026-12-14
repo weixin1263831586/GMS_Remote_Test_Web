@@ -36,44 +36,54 @@ function setDiskAuditRefreshState(loading, message) {
     if (text && message) text.textContent = message;
 }
 
-function selectDiskArtifact(id) {
+function selectDiskArtifact(id, explicit = true) {
     const item = diskArtifactAuditState.items.find(entry => entry.id === id);
     const detail = $('audit-disk-detail');
     if (!item || !detail) return;
-    diskArtifactAuditState.selectedId = id;
+    // Default detail preview is not an explicit selection. Activating the
+    // selected row again clears selection while keeping its detail readable.
+    if (explicit) {
+        diskArtifactAuditState.selectedId = diskArtifactAuditState.selectedId === id ? '' : id;
+    }
     document.querySelectorAll('#audit-disk-table-body tr[data-artifact-id]').forEach(row => {
-        row.classList.toggle('selected', row.dataset.artifactId === id);
-        row.setAttribute('aria-selected', String(row.dataset.artifactId === id));
+        row.setAttribute('aria-selected', String(row.dataset.artifactId === diskArtifactAuditState.selectedId));
     });
-    const fields = [
+    // Long values occupy a full row; short independent metrics share a row.
+    const basicFacts = [
         ['产物类型', item.name],
         ['扫描范围', item.scope],
-        ['已统计大小', formatDiskArtifactBytes(item.bytes)],
+        ['审计状态', diskAuditStatusText(item)],
+        ['清理机制', item.cleanup],
+        ['参考阈值', Number(item.age_days || 0) + ' 天'],
+    ];
+    const usageFacts = [
+        ['已统计大小', formatDiskArtifactBytes(item.bytes), true],
+        ['文件 / 目录', Number(item.files || 0).toLocaleString('zh-CN') + ' / ' +
+            Number(item.directories || 0).toLocaleString('zh-CN'), true],
         ['超龄参考', formatDiskArtifactBytes(item.aged_bytes) + ' / ' +
             Number(item.aged_files || 0).toLocaleString('zh-CN') + ' 个文件'],
         ['7 / 30 / 90 天未修改', [item.older_7d_bytes, item.older_30d_bytes,
             item.older_90d_bytes].map(formatDiskArtifactBytes).join(' / ')],
-        ['文件 / 目录', Number(item.files || 0).toLocaleString('zh-CN') + ' / ' +
-            Number(item.directories || 0).toLocaleString('zh-CN')],
-        ['清理机制', item.cleanup],
-        ['参考阈值', Number(item.age_days || 0) + ' 天'],
-        ['审计状态', diskAuditStatusText(item)],
     ];
-    const facts = fields.map(([label, value]) =>
-        '<div><span>' + escapeHtml(label) + '</span><strong title="' +
-        escapeJsAttr(value) + '">' + escapeHtml(value) + '</strong></div>'
-    ).join('');
-
+    const factHtml = ([label, value, half = false]) =>
+        (half ? '<div class="audit-disk-fact-half">' : '<div>') +
+        '<span>' + escapeHtml(label) + '</span><strong title="' +
+        escapeJsAttr(value) + '">' + escapeHtml(value) + '</strong></div>';
+    const sectionHtml = title =>
+        '<p class="audit-disk-section-title">' + escapeHtml(title) + '</p>';
     const breakdown = Array.isArray(item.breakdown) ? item.breakdown : [];
     const fileTypeFacts = breakdown.length ?
-        '<div class="audit-disk-breakdown-title">文件类型占用（前 6 项）</div>' +
-        breakdown.slice(0, 6).map(entry => '<div><span>' +
-            escapeHtml(entry.type) + ' · ' + Number(entry.files || 0).toLocaleString('zh-CN') +
-            ' 个</span><strong>' + escapeHtml(formatDiskArtifactBytes(entry.bytes)) +
-            '</strong></div>').join('') : '';
-    detail.innerHTML = facts + fileTypeFacts +
-        '<p class="audit-disk-description">' + escapeHtml(item.description || '') +
-        (item.note ? '<span> · ' + escapeHtml(item.note) + '</span>' : '') + '</p>';
+        sectionHtml('文件类型占用（前 6 项）') +
+        '<div class="audit-disk-breakdown-grid">' +
+        breakdown.slice(0, 6).map(entry => factHtml([
+            entry.type + ' · ' + Number(entry.files || 0).toLocaleString('zh-CN') + ' 个',
+            formatDiskArtifactBytes(entry.bytes),
+        ])).join('') + '</div>' : '';
+    const description = escapeHtml(item.description || '') +
+        (item.note ? '<span> · ' + escapeHtml(item.note) + '</span>' : '');
+    detail.innerHTML = basicFacts.map(factHtml).join('') +
+        sectionHtml('占用统计') + usageFacts.map(factHtml).join('') + fileTypeFacts +
+        (description ? '<p class="audit-disk-description">' + description + '</p>' : '');
 }
 
 function showDiskArtifactAuditGate(tbody) {
@@ -173,6 +183,7 @@ function filterDiskArtifacts() {
     if (count) count.textContent = filtered.length + ' / ' +
         diskArtifactAuditState.items.length + ' 类';
     if (!filtered.length) {
+        diskArtifactAuditState.selectedId = '';
         tbody.innerHTML = '<tr><td colspan="6" class="table-placeholder">当前筛选条件下没有匹配的产物分类</td></tr>';
         $('audit-disk-detail').innerHTML = '<div><span>提示</span><strong>无匹配分类</strong></div>';
         return;
@@ -204,14 +215,18 @@ function filterDiskArtifacts() {
         const select = () => selectDiskArtifact(row.dataset.artifactId);
         row.addEventListener('click', select);
         row.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
+            if (event.key === 'Escape' && diskArtifactAuditState.selectedId === row.dataset.artifactId) {
+                event.preventDefault();
+                select();
+            } else if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 select();
             }
         });
     });
     const selected = filtered.find(item => item.id === diskArtifactAuditState.selectedId);
-    selectDiskArtifact((selected || filtered[0]).id);
+    if (!selected) diskArtifactAuditState.selectedId = '';
+    selectDiskArtifact((selected || filtered[0]).id, false);
 }
 
 async function loadDiskArtifactAudit(force = false) {

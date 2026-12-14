@@ -527,3 +527,50 @@ def test_committed_first_publication_drops_its_marker(tmp_path):
     reconcile_published_directory(
         str(staged), str(target), committed=True, readable=lambda _p: True,
     )
+
+
+def test_publication_sync_failure_preserves_previous_tree(tmp_path, monkeypatch):
+    staged = tmp_path / 'new' / 'staged'
+    target = tmp_path / 'visible' / 'out'
+    _write_java(staged, 'New.java', 'class New {}')
+    _write_java(target, 'Old.java', 'class Old {}')
+    sync = os.fsync
+    synced = []
+
+    def fail_after_install(fd):
+        path = os.readlink(f'/proc/self/fd/{fd}')
+        synced.append(path)
+        if path == str(target.parent) and (target / 'sources' / 'New.java').exists():
+            raise OSError(errno.EIO, 'directory sync failed')
+        sync(fd)
+
+    def commit():
+        pytest.fail('failed filesystem sync must prevent the durable receipt')
+
+    monkeypatch.setattr(os, 'fsync', fail_after_install)
+    with pytest.raises(OSError, match='directory sync failed'):
+        publish_directory(str(staged), str(target), commit=commit, committed=lambda: False)
+    assert synced[:3] == [str(staged / 'sources' / 'New.java'), str(staged / 'sources'), str(staged)]
+    assert (target / 'sources' / 'Old.java').is_file()
+    assert (staged / 'sources' / 'New.java').is_file()
+
+
+def test_apk_registry_takeover_blocks_old_domain_write_before_domain_catches_up(tmp_path, monkeypatch):
+    from foundation.task_lifecycle import idempotency_key
+    from foundation.task_mirror import bound_task_registry
+
+    uploads, store, state = _setup_runtime(tmp_path, monkeypatch)
+    task_id = str(uuid.uuid4())
+    _, _, previous = _seed_task(uploads, store, state, task_id)
+    assert previous is not None
+    registry = bound_task_registry()
+    registry.issue_domain_fence(
+        idempotency_key('apk_analysis', task_id, owner_id='alice'),
+        owner_id='alice', actor_id='actor-alice', expected_generation=previous.generation + 1,
+    )
+
+    row = store.get(task_id)
+    assert apk.apk_execution(task_id, row) == previous
+    with pytest.raises(ValueError, match='no longer current'):
+        store.upsert(task_id, {**row, 'status': 'completed'}, expected_execution=previous)
+    assert store.get(task_id)['status'] == 'analyzing'

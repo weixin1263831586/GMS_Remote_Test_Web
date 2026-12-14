@@ -17,11 +17,16 @@ SDK 仓库位于远端编译服务器时的只读检索 provider：经 ADR 0004 
 
 与 local_git 的语义差异（如实声明，evidence gate 依赖此契约）：
 
-- ``reproducible`` 仍为 True：revision 解析为 commit、read 走
-  ``git show <commit>:<path>``，与 local_git 相同的 blob 语义；
-- ``blob_sha256`` 基于 SSH 传输解码后的 UTF-8 文本再编码，而非原始字节：
-  非 UTF-8 文本会被 ``errors="replace"`` 改写（``grep -I`` 已跳过二进制，
-  受影响面仅极少数非 UTF-8 文本文件）；
+- ``reproducible`` 仍为 True：revision 解析为 commit，read 走
+  ``git cat-file blob <commit>:<path>``，与 local_git 相同的 blob 语义；
+- 行视图与字节视图共用同一条经执行器字节汇的传输路径
+  （:meth:`SSHGitProvider._write_blob`），``blob_sha256`` 是原始字节的
+  SHA-256：非 UTF-8 内容不会被 ``errors="replace"`` 改写后再摘要，两种
+  视图对同一 blob 给出相同校验和。行视图只做显示层 UTF-8 解码；
+- 行视图保留原有 8MB 上限：超过 ``MAX_BLOB_BYTES`` 的 blob 按「文件不存在
+  或超过读取上限」返回 404，**不**截取前缀——前缀配上整块 blob 的
+  ``blob_sha256``/``total_lines``/``reproducible`` 会把部分证据标成完整
+  证据。这类大文件仍可用字节视图无损分页读取；
 - 全树 grep 输出超过执行器 8MB 捕获上限时按截断处理（``limited=True``），
   不报错——与 local_git 的 deadline 截断语义一致。
 """
@@ -32,17 +37,18 @@ import contextvars
 import copy
 import json
 import shlex
+import tempfile
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from typing import Any
+from typing import Any, BinaryIO
 
 from foundation.command_result import CommandResult
 
 # 与执行器共用同一截断标记（单一来源）；ssh_git 输出内出现该标记意味着
 # 远端输出超过执行器捕获上限，搜索结果必须如实上报 limited=True。
-from foundation.ssh_executor import _TRUNCATION_MARKER
+from foundation.ssh_executor import _TRUNCATION_MARKER, ssh_executor
 
 from .source_local_git import LocalGitProvider
 from .source_provider_contract import (
@@ -89,7 +95,7 @@ _SEARCH_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
 )
 
 # 唯一放行的远端 git 子命令（只读）；其他子命令一律编程错误。
-_READONLY_GIT_SUBCOMMANDS = frozenset({"rev-parse", "log", "grep", "show"})
+_READONLY_GIT_SUBCOMMANDS = frozenset({"rev-parse", "log", "grep", "show", "cat-file"})
 
 # 多仓输出协议（固定标记，不来自用户输入）：
 #   @@GMS_SDK_REPO@@<repo>\t<commit>   —— 仓库切换头（commit 可为 HEAD 占位）
@@ -439,7 +445,7 @@ class SSHGitProvider(LocalGitProvider):
                 key, threading.BoundedSemaphore(SSH_GIT_SERVER_CONCURRENCY)
             )
 
-    def _run_remote(self, command: str, timeout: int) -> CommandResult:
+    def _run_remote(self, command: str, timeout: int, *, output: BinaryIO | None = None) -> CommandResult:
         """Execute via the shared host limiter, including SSH connection setup."""
         deadline = _SEARCH_DEADLINE.get()
         if deadline is not None:
@@ -457,6 +463,8 @@ class SSHGitProvider(LocalGitProvider):
             if timeout <= 0:
                 return CommandResult(code=-1, timed_out=True)
             with self._ssh.connection(self._connection_config()) as ssh:
+                if output is not None:
+                    return ssh_executor.run(ssh, command, timeout=timeout, stdout_sink=output.write)
                 return self._ssh.execute_command(ssh, command, timeout=timeout)
         except RuntimeError as exc:
             raise SourceProviderError(
@@ -618,6 +626,26 @@ class SSHGitProvider(LocalGitProvider):
             )
         return heads
 
+    # --------------------------------------------------- workspace manifest
+
+    def _manifest_git(self, repo: str, args: tuple[str, ...]) -> str:
+        """Read one manifest Git object on the remote host (read-only)."""
+        return self._run_command_checked(
+            self._git_command(*args, repo=repo),
+            f"git {args[0]}（工作区 manifest）",
+            SSH_GIT_DEFAULT_TIMEOUT_SECONDS,
+            error_status=422,
+        )
+
+    def _manifest_is_dir(self, path: str) -> bool:
+        result = self._run_remote(
+            f"test -d {shlex.quote(path)} && echo {shlex.quote('__GMS_MANIFEST_DIR__')}",
+            SSH_GIT_DEFAULT_TIMEOUT_SECONDS,
+        )
+        if result.code == -1:
+            raise SourceProviderError("远端 SDK 工作区探测失败", status_code=502)
+        return "__GMS_MANIFEST_DIR__" in str(result.stdout or "")
+
     # ------------------------------------------------------ revision helpers
 
     def _verify_repo(self) -> None:
@@ -660,8 +688,36 @@ class SSHGitProvider(LocalGitProvider):
             raise SourceProviderError("revision 无法解析为 commit", status_code=422)
         return commit
 
-    def revision_metadata(self, revision: str = "") -> dict[str, Any]:
+    def revision_metadata(self, revision: str = "", *, repo_scope: str = "") -> dict[str, Any]:
         self._verify_repo()
+        if repo_scope:
+            if not self._multi:
+                raise SourceProviderError("repo_scope requires a multi-repository SDK source", status_code=422)
+            scope = _safe_repo_path(repo_scope)
+            repo = self._resolve_repo_scope(scope)
+            label = str(revision or "").strip() or self.config.default_revision
+            pinned = bool(_COMMIT_RE.fullmatch(label))
+            if not pinned and not _is_head_label(label, self.config.default_revision):
+                raise SourceProviderError("repo_scope accepts HEAD or a full commit SHA", status_code=422)
+            target = label if pinned else "HEAD"
+            commit = self._run_command_checked(
+                self._git_command("rev-parse", "--verify", f"{target}^{{commit}}", repo=repo),
+                "SDK repository revision", SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=422,
+            ).strip()
+            if not _COMMIT_RE.fullmatch(commit):
+                raise SourceProviderError("SDK repository did not return a commit SHA", status_code=502)
+            if pinned and commit.lower() != label.lower():
+                raise SourceProviderError("SDK repository resolved a different commit", status_code=409)
+            return {
+                "source_id": self.config.source_id,
+                "revision": label,
+                "repo_scope": scope,
+                "commit": commit,
+                "reproducible": True,
+                "coverage_complete": True,
+                "global_coverage_complete": False,
+                "multi_repo": True,
+            }
         if self._multi:
             label = str(revision or "").strip() or self.config.default_revision
             # 多仓模式没有可绑定的单一 revision：HEAD 以外的显式 revision
@@ -1098,8 +1154,81 @@ class SSHGitProvider(LocalGitProvider):
 
     # ---------------------------------------------------------------- read
 
+    def _resolve_repo_scope(self, scope: str) -> str:
+        if not scope:
+            raise SourceProviderError("repo_scope 必须指向 Git 子仓根目录", status_code=422)
+        if not self.config.discover_repos:
+            repos = {self._repo_rel(repo): repo for repo in self._repos}
+            if scope not in repos:
+                raise SourceProviderError("repo_scope 未配置为有效子仓，请选择已注册子仓的完整路径", status_code=422)
+            candidate = repos[scope]
+        else:
+            candidate = self.config.repo_root.rstrip("/") + "/" + scope
+            root = self._run_command_checked(
+                self._git_command("rev-parse", "--show-toplevel", repo=candidate),
+                "repo_scope 子仓校验", SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=422,
+            ).strip()
+            if root.rstrip("/") != candidate.rstrip("/"):
+                raise SourceProviderError("repo_scope 必须精确指向 Git 子仓根目录", status_code=422)
+        with self._search_lock:
+            self._scoped_repos[scope] = candidate
+        return candidate
+
+    def _blob_location(self, path: str) -> tuple[str, str]:
+        if not self._multi:
+            return self.config.repo_root, path
+        repo_rel = self._owning_repo_rel(path)
+        if repo_rel is None or path == repo_rel:
+            raise SourceProviderError("SDK blob repository unavailable", status_code=404)
+        root = self.config.repo_root.rstrip("/")
+        repo = repo_rel if repo_rel.startswith("/") or not root else root + "/" + repo_rel
+        return repo, path[len(repo_rel) + 1:]
+
+    def _write_blob(self, commit: str, path: str, output: BinaryIO) -> None:
+        repo, rel_path = self._blob_location(path)
+        command = self._git_command("cat-file", "blob", f"{commit}:{rel_path}", repo=repo)
+        result = self._run_remote(command, SSH_GIT_DEFAULT_TIMEOUT_SECONDS, output=output)
+        if not self._blob_transfer_completed(result):
+            # The spool may already hold a prefix of the object; a partial
+            # transfer must never be previewed, digested or cached as content.
+            self._discard_partial_blob(output)
+            if result.timed_out:
+                raise SourceProviderError("Remote SDK blob read timed out", status_code=504)
+            raise SourceProviderError("Remote SDK blob read did not complete", status_code=502)
+        if result.code != 0:
+            self._discard_partial_blob(output)
+            raise SourceProviderError("Git blob unavailable at the requested commit", status_code=404)
+
+    @staticmethod
+    def _discard_partial_blob(output: BinaryIO) -> None:
+        try:
+            output.seek(0)
+            output.truncate(0)
+        except (OSError, ValueError):
+            pass
+
+    @staticmethod
+    def _blob_transfer_completed(result: CommandResult) -> bool:
+        """Executor completion contract for a sunk byte stream.
+
+        ``-1`` is the executor's "no real remote exit status" code and
+        ``truncated``/``remote_exit_confirmed=False`` mean the stream was cut,
+        so none of them proves the whole object arrived.
+        """
+        if result.timed_out or result.code == -1:
+            return False
+        return bool(result.remote_exit_confirmed) and not result.truncated
+
     def _blob(self, commit: str, path: str) -> bytes | None:
-        """远端 ``git show <commit>:<path>``，返回 UTF-8 再编码的 blob 字节。"""
+        """Raw blob bytes at ``commit``, or ``None`` when unreadable/over cap.
+
+        Uses the same audited ``_write_blob`` transfer as byte reads, so line
+        and byte views digest exactly the object Git stored. A blob larger than
+        ``MAX_BLOB_BYTES`` is refused (``None`` → legacy line-mode 404): a
+        leading window labelled with the whole-blob contract would report
+        partial evidence as complete. Such files stay readable through the
+        lossless byte view, which pages the full object.
+        """
         try:
             safe_path = _safe_repo_path(path)
         except SourceProviderError:
@@ -1109,41 +1238,20 @@ class SSHGitProvider(LocalGitProvider):
             cached = self._blob_cache.get(cache_key)
         if cached is not None:
             return cached
-        if self._multi:
-            repo_rel = self._owning_repo_rel(safe_path)
-            if repo_rel is None:
-                return None
-            rel_path = safe_path[len(repo_rel) + 1:] if safe_path != repo_rel else ""
-            if not rel_path:
-                return None
-            root = self.config.repo_root.rstrip("/")
-            repo_abs = repo_rel if repo_rel.startswith("/") else (
-                root + "/" + repo_rel if root else repo_rel
-            )
-            try:
-                stdout = self._run_command_checked(
-                    self._git_command("show", f"{commit}:{rel_path}", repo=repo_abs),
-                    "git show", SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=404,
-                )
-            except SourceProviderError as exc:
-                if exc.status_code == 404:
+        try:
+            with tempfile.TemporaryFile() as output:
+                self._write_blob(commit, safe_path, output)
+                size = output.tell()
+                if size > MAX_BLOB_BYTES:
                     return None
-                raise
-        else:
-            try:
-                stdout = self._run_remote_checked(
-                    "show", f"{commit}:{safe_path}",
-                    timeout=SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=404,
-                )
-            except SourceProviderError as exc:
-                if exc.status_code == 404:
-                    return None
-                raise
-        if _TRUNCATION_MARKER in stdout:
-            return None
-        blob = stdout.encode("utf-8")
-        if len(blob) > MAX_BLOB_BYTES:
-            return None
+                output.seek(0)
+                blob = output.read(size)
+        except SourceProviderError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+        except OSError as exc:
+            raise SourceProviderError("SDK evidence storage unavailable", status_code=503) from exc
         with self._search_lock:
             if len(self._blob_cache) >= 256:
                 self._blob_cache.pop(next(iter(self._blob_cache)))
@@ -1156,29 +1264,7 @@ def search_scoped(
     *, exact_path: bool,
 ) -> dict[str, Any]:
     """Search exactly one verified child repo; never imply global absence."""
-    root = provider.config.repo_root.rstrip("/")
-    candidate = root + "/" + scope
-    if not provider.config.discover_repos:
-        allowed = {provider._repo_rel(r): r for r in provider._repos}
-        if scope not in allowed:
-            raise SourceProviderError(
-                "repo_scope 未配置为有效子仓，请从已注册子仓中选择完整路径",
-                status_code=422,
-            )
-        candidate = allowed[scope]
-    else:
-        # Direct validation avoids a cold 180-second full SDK discovery scan.
-        stdout = provider._run_command_checked(
-            provider._git_command("rev-parse", "--show-toplevel", repo=candidate),
-            "repo_scope 子仓校验", SSH_GIT_DEFAULT_TIMEOUT_SECONDS,
-            error_status=422,
-        ).strip()
-        if stdout.rstrip("/") != candidate.rstrip("/"):
-            raise SourceProviderError(
-                "repo_scope 必须精确指向 Git 子仓根目录", status_code=422
-            )
-    with provider._search_lock:
-        provider._scoped_repos[scope] = candidate
+    candidate = provider._resolve_repo_scope(scope)
     pinned = bool(_COMMIT_RE.fullmatch(revision))
     if not pinned and not _is_head_label(revision, provider.config.default_revision):
         raise SourceProviderError(

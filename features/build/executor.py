@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import posixpath
 import re
 import shlex
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
@@ -21,6 +23,155 @@ _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 class BuildExecutionError(RuntimeError):
     pass
+
+
+class BuildFileMissingError(BuildExecutionError):
+    """The authorized build file does not exist for this job attempt.
+
+    Kept as a ``BuildExecutionError`` so existing artifact callers keep their
+    transport-failure mapping, while build-log readers can tell "this attempt
+    never produced a file" apart from "the server is unreachable".
+    """
+
+
+@dataclass(frozen=True)
+class BuildFileVersion:
+    """Identity a build log must keep for a page to stay resumable.
+
+    ``size`` is what the open handle can read, ``path_size`` is what the
+    authorized path currently holds; they differ when the file is replaced
+    under an open handle, which a follower must never stitch across. ``inode``,
+    ``device``, ``mtime_ns`` and ``ctime_ns`` are the same fields
+    ``foundation.files`` uses for evidence versioning: locally they catch a
+    same-size rewrite in place, not only a size change.
+
+    A zero field means the transport cannot report it and comparisons skip it.
+    SFTP ``stat`` has no inode and no ctime, and its mtime granularity is the
+    server's (commonly one second), so a remote same-size rewrite within the
+    same timestamp tick is not detectable and is not claimed. Callers that need
+    bytes matching a digest on such a transport read the page and the digest
+    from one pass instead of relying on identity.
+    """
+
+    size: int = 0
+    path_size: int = 0
+    device: int = 0
+    inode: int = 0
+    mtime_ns: int = 0
+    ctime_ns: int = 0
+    path_matches_handle: bool | None = None
+
+
+@dataclass
+class BuildLogHandle:
+    """An open build log plus the checks a page read must still pass.
+
+    ``revalidate`` re-stats the authorized path through the same session and
+    reports the unknown version for a vanished path instead of raising, so a
+    page can prove the file did not shrink or get replaced while it was read.
+    ``is_closed`` reports the launcher's completion marker, which it writes
+    only after the log redirect closed.
+    """
+
+    stream: Any
+    version: BuildFileVersion
+    revalidate: Callable[[], BuildFileVersion]
+    is_closed: Callable[[], bool]
+    local_identity: bool = False
+
+
+def local_build_file_version(path: str, stream: Any) -> BuildFileVersion:
+    """Version of a Controller-local build log: open handle plus path identity.
+
+    An unreadable handle or path reports the unknown version instead of raising,
+    so a best-effort identity probe never replaces the real error of a read.
+    ``mtime_ns``/``ctime_ns`` come from the open handle, which is what catches a
+    same-size rewrite in place; the path only contributes its size and inode.
+    """
+    try:
+        info = os.fstat(stream.fileno())
+    except (AttributeError, OSError, ValueError):
+        return BuildFileVersion()
+    try:
+        path_info = os.stat(path)
+    except OSError:
+        # The authorized path is gone; the handle still reports its own size.
+        return BuildFileVersion(
+            size=int(info.st_size or 0),
+            mtime_ns=int(info.st_mtime_ns or 0),
+            ctime_ns=int(info.st_ctime_ns or 0),
+            path_matches_handle=False,
+        )
+    return BuildFileVersion(
+        size=int(info.st_size or 0),
+        path_size=int(path_info.st_size or 0),
+        device=int(path_info.st_dev or 0),
+        inode=int(path_info.st_ino or 0),
+        mtime_ns=int(info.st_mtime_ns or 0),
+        ctime_ns=int(info.st_ctime_ns or 0),
+        path_matches_handle=(
+            (info.st_dev, info.st_ino) == (path_info.st_dev, path_info.st_ino)
+        ),
+    )
+
+
+def sftp_build_file_version(sftp: Any, path: str) -> BuildFileVersion | None:
+    """Version of a remote build file from one SFTP ``stat``; ``None`` if absent.
+
+    One call serves both the initial probe and the post-read ``revalidate``, so
+    a page never needs a second SSH connection to prove the log is unchanged.
+    ``mtime`` is reported when the server provides it, at the server's
+    granularity (commonly whole seconds); there is no ctime and usually no
+    usable inode, so remote identity is weaker than a local ``fstat``.
+    """
+    try:
+        attributes = sftp.stat(path)
+    except FileNotFoundError:
+        return None
+    size = int(getattr(attributes, "st_size", 0) or 0)
+    return BuildFileVersion(
+        size=size,
+        path_size=size,
+        inode=int(getattr(attributes, "st_ino", 0) or 0),
+        mtime_ns=int(float(getattr(attributes, "st_mtime", 0) or 0) * 1_000_000_000),
+    )
+
+
+def _sftp_probe(sftp: Any, path: str) -> BuildFileVersion | None:
+    """Best-effort identity probe that never raises.
+
+    ``None`` means the path is absent, the unknown version means the transport
+    could not report it. Callers must treat "unknown" conservatively instead of
+    asserting an identity the transport did not provide.
+    """
+    try:
+        return sftp_build_file_version(sftp, path)
+    except Exception:
+        # A probe on a half-dead channel must not turn into the page's error.
+        return BuildFileVersion()
+
+
+def build_log_markers(job_id: str, log_path: str) -> tuple[str, str]:
+    """Return the ``(rc, done)`` markers the launcher writes beside a job log.
+
+    The launcher records ``.done`` only after the log redirect has closed, so
+    the marker is durable proof that the log can no longer grow.
+    """
+    log_dir = str(PurePosixPath(str(log_path)).parent)
+    name = safe_id(job_id)
+    return f"{log_dir}/{name}.rc", f"{log_dir}/{name}.done"
+
+
+def _close_quietly(*channels: Any) -> None:
+    """Release transport channels without masking the caller's error."""
+    for channel in channels:
+        if channel is None:
+            continue
+        try:
+            channel.close()
+        except Exception:
+            # Closing a dead channel must never replace the real error.
+            pass
 
 
 @dataclass
@@ -245,8 +396,8 @@ class SshTmuxBuildBackend:
         commands = [
             "#!/usr/bin/env bash",
             "set -o pipefail",
-            f"cd {shlex.quote(prepared.workspace)}",
-            *[str(cmd) for cmd in init_commands or []],
+            f"cd {shlex.quote(prepared.workspace)} || exit $?",
+            *["{\n" + str(cmd) + "\n} || exit $?" for cmd in init_commands or [] if str(cmd).strip()],
             prepared.command,
         ]
         script = "\n".join(commands) + "\n"
@@ -274,7 +425,7 @@ class SshTmuxBuildBackend:
             f"rm -f {shlex.quote(log_path)} {shlex.quote(rc_path)} {shlex.quote(done_path)} && "
             f"printf %s {shlex.quote(script_b64)} | base64 -d > {shlex.quote(script_path)} && "
             f"chmod +x {shlex.quote(script_path)} && "
-            f"tmux kill-session -t {shlex.quote(session)} 2>/dev/null || true; "
+            f"(tmux kill-session -t {shlex.quote(session)} 2>/dev/null || true) && "
             f"{tmux_command}"
         )
         code, out, err = self._run(server, remote, timeout=30)
@@ -296,33 +447,65 @@ class SshTmuxBuildBackend:
 
     def poll(self, *, server: dict[str, Any], job: dict[str, Any], artifact_patterns: list[str]) -> dict[str, Any]:
         log_path = job.get("remote_log_path", "")
-        log_dir = str(PurePosixPath(log_path).parent)
-        rc_path = f"{log_dir}/{safe_id(job['id'])}.rc"
-        done_path = f"{log_dir}/{safe_id(job['id'])}.done"
+        rc_path, done_path = build_log_markers(job['id'], log_path)
         command = (
             f"if test -f {shlex.quote(done_path)}; then "
             f"echo __DONE__; cat {shlex.quote(rc_path)} 2>/dev/null || echo 1; "
             f"else echo __RUNNING__; fi"
         )
-        code, out, _err = self._run(server, command, timeout=10)
-        if code != 0:
-            raise BuildExecutionError("查询构建状态失败") from OSError(
-                "build status probe failed"
-            )
-        lines = [line.strip() for line in out.splitlines() if line.strip()]
-        if "__RUNNING__" in lines:
-            return {"status": "running"}
+
+        def read_markers() -> list[str]:
+            code, out, _err = self._run(server, command, timeout=10)
+            if code != 0:
+                raise BuildExecutionError("查询构建状态失败") from OSError("build status probe failed")
+            return [line.strip() for line in out.splitlines() if line.strip()]
+
+        lines = read_markers()
         if "__DONE__" not in lines:
-            return {"status": "running"}
+            session = str(job.get("remote_session") or "")
+            if not session or not self._session_gone(server, session):
+                return {"status": "running"}
+            # A normal exit can write the marker between the two probes.
+            lines = read_markers()
+            if "__DONE__" not in lines:
+                return {"status": "lost" if "__RUNNING__" in lines else "running"}
         rc = 1
         for line in lines:
             if line.isdigit():
                 rc = int(line)
                 break
-        artifacts = self.discover_artifacts(server=server, workspace=job.get("remote_workspace", ""), patterns=artifact_patterns)
+        workspace = job.get("remote_workspace", "")
+        patch = json.loads(job.get("manifest_json") or "{}").get("gerrit_patch")
+        if patch:
+            if rc:
+                return {"status": "failed", "error": "补丁准备或固件编译失败，请查看构建日志"}
+            from .gerrit_workspace import GERRIT_BUILD_MARKER, patch_source_receipt
+
+            marker = str(PurePosixPath(workspace) / GERRIT_BUILD_MARKER)
+            code, evidence, _ = self._run(
+                server, shlex.join(["head", "-c", "512", "--", marker]), timeout=10,
+            )
+            receipt = patch_source_receipt(evidence, patch) if code == 0 else None
+            if not receipt:
+                return {"status": "failed", "error": "缺少已应用 Gerrit Patchset 的构建回执"}
+            artifacts = self.discover_artifacts(
+                server=server, workspace=workspace, patterns=artifact_patterns, newer_than=marker,
+            )
+            return {"status": "completed", "artifacts": artifacts, "applied_gerrit_patch": receipt}
+        artifacts = self.discover_artifacts(server=server, workspace=workspace, patterns=artifact_patterns)
         if rc == 0:
             return {"status": "completed", "artifacts": artifacts}
         return {"status": "failed", "error": f"build exited with code {rc}", "artifacts": artifacts}
+
+    def _session_gone(self, server: dict[str, Any], session: str) -> bool:
+        """Identify an absent exact session or tmux server from its diagnostic."""
+        code, _out, error = self._run(
+            server, f"LC_ALL=C tmux has-session -t {shlex.quote('=' + session)}", timeout=10,
+        )
+        return code == 1 and (
+            error.startswith(("can't find session:", "no server running on "))
+            or (error.startswith("error connecting to ") and "(No such file or directory)" in error)
+        )
 
     def tail_log(self, *, server: dict[str, Any], log_path: str, lines: int = 200) -> str:
         code, out, err = self._run(server, f"tail -n {int(lines)} {shlex.quote(log_path)} 2>/dev/null || true", timeout=10)
@@ -348,8 +531,16 @@ class SshTmuxBuildBackend:
         )
 
     @contextmanager
-    def open_artifact(self, *, server: dict[str, Any], path: str):
-        """Stream one build artifact over SFTP as ``(binary stream, size)``."""
+    def open_binary_file(
+        self, *, server: dict[str, Any], path: str, require_content: bool,
+    ):
+        """Stream one authorized remote file over SFTP as ``(binary stream, size)``.
+
+        The first size probe is the transport's view of the file when the page
+        read starts; readers compare it with ``build_file_version`` afterwards.
+        Emptiness is the caller's requirement (``require_content`` for build
+        artifacts), because build logs legitimately start empty and grow.
+        """
         import paramiko
 
         ssh = None
@@ -357,8 +548,11 @@ class SshTmuxBuildBackend:
             ssh = open_ssh_connection(**self._connect_kwargs(server))
             sftp = open_sftp_channel(ssh)
             try:
-                size = int(sftp.stat(path).st_size or 0)
-                if size <= 0:
+                try:
+                    size = int(sftp.stat(path).st_size or 0)
+                except FileNotFoundError as exc:
+                    raise BuildFileMissingError("构建文件不存在") from exc
+                if require_content and size <= 0:
                     raise BuildExecutionError("构建产物文件为空")
                 with sftp.open(path, "rb") as stream:
                     yield stream, size
@@ -371,15 +565,84 @@ class SshTmuxBuildBackend:
         except paramiko.PasswordRequiredException as exc:
             raise BuildExecutionError("连接构建服务器失败：SSH 私钥需要密码") from exc
         except (paramiko.SSHException, OSError, TimeoutError) as exc:
-            raise BuildExecutionError(f"读取构建产物失败：{exc}") from exc
+            raise BuildExecutionError(f"读取远端构建文件失败：{exc}") from exc
         finally:
             if ssh is not None:
                 ssh.close()
 
-    def discover_artifacts(self, *, server: dict[str, Any], workspace: str, patterns: list[str]) -> list[dict[str, Any]]:
+    @contextmanager
+    def open_artifact(self, *, server: dict[str, Any], path: str):
+        """Stream one build artifact over SFTP as ``(binary stream, size)``."""
+        with self.open_binary_file(
+            server=server, path=path, require_content=True,
+        ) as artifact:
+            yield artifact
+
+    @contextmanager
+    def open_log(self, *, server: dict[str, Any], path: str, done_path: str = ""):
+        """Stream the job's build log over SFTP as a ``BuildLogHandle``.
+
+        The log is append-only evidence, so an empty or still-growing file is
+        valid. Both the file and the launcher's ``done_path`` marker are stat'ed
+        on the same channel, so a page read needs neither a second connection
+        nor a shell command to learn the log's identity and whether it closed.
+
+        Only the connect/stat phase is translated into build errors: failures
+        raised while the caller reads the stream keep their own type, so a log
+        reader can still tell "the file changed under me" from "the server went
+        away" instead of seeing one generic transport error.
+        """
+        import paramiko
+
+        ssh = None
+        sftp = None
+        stream = None
+        try:
+            ssh = open_ssh_connection(**self._connect_kwargs(server))
+            sftp = open_sftp_channel(ssh)
+            version = sftp_build_file_version(sftp, path)
+            if version is None:
+                raise BuildFileMissingError("构建文件不存在")
+            stream = sftp.open(path, "rb")
+        except BuildExecutionError:
+            _close_quietly(sftp, ssh)
+            raise
+        except paramiko.AuthenticationException as exc:
+            _close_quietly(sftp, ssh)
+            raise BuildExecutionError("连接构建服务器失败：SSH 用户名或密码错误") from exc
+        except paramiko.PasswordRequiredException as exc:
+            _close_quietly(sftp, ssh)
+            raise BuildExecutionError("连接构建服务器失败：SSH 私钥需要密码") from exc
+        except (paramiko.SSHException, OSError, TimeoutError) as exc:
+            _close_quietly(sftp, ssh)
+            raise BuildExecutionError(f"读取远端构建文件失败：{exc}") from exc
+        def marker_present() -> bool:
+            if not done_path:
+                return False
+            try:
+                return sftp_build_file_version(sftp, done_path) is not None
+            except Exception:
+                # An unknown transport state is not proof of a completed log.
+                return False
+
+        try:
+            with stream:
+                yield BuildLogHandle(
+                    stream=stream,
+                    version=version,
+                    revalidate=lambda: _sftp_probe(sftp, path) or BuildFileVersion(),
+                    is_closed=marker_present,
+                )
+        finally:
+            _close_quietly(sftp, ssh)
+
+    def discover_artifacts(
+        self, *, server: dict[str, Any], workspace: str, patterns: list[str], newer_than: str = "",
+    ) -> list[dict[str, Any]]:
         if not patterns:
             return []
         find_parts = []
+        freshness = f"-newer {shlex.quote(newer_than)} " if newer_than else ""
         for pattern in patterns[:20]:
             relative = PurePosixPath(str(pattern))
             parts = relative.parts
@@ -395,7 +658,7 @@ class SshTmuxBuildBackend:
             full_pattern = PurePosixPath(workspace) / relative
             find_parts.append(
                 f"find {shlex.quote(str(search_root))} -maxdepth {remaining_depth} "
-                f"-path {shlex.quote(str(full_pattern))} -type f "
+                f"-path {shlex.quote(str(full_pattern))} -type f {freshness}"
                 "-printf '%p\\t%s\\t%TY-%Tm-%TdT%TH:%TM:%TSZ\\n' 2>/dev/null || true"
             )
         command = " ; ".join(find_parts)
@@ -425,13 +688,43 @@ class LocalBuildBackend(SshTmuxBuildBackend):
         return result.code, result.stdout, result.stderr
 
     @contextmanager
-    def open_artifact(self, *, server: dict[str, Any], path: str):
-        """Stream a Controller-local build artifact as ``(binary stream, size)``."""
+    def open_binary_file(
+        self, *, server: dict[str, Any], path: str, require_content: bool,
+    ):
+        """Stream a Controller-local build file as ``(binary stream, size)``."""
         try:
             with open(path, "rb") as stream:
                 size = os.fstat(stream.fileno()).st_size
-                if size <= 0:
+                if require_content and size <= 0:
                     raise BuildExecutionError("构建产物文件为空")
                 yield stream, size
+        except FileNotFoundError as exc:
+            raise BuildFileMissingError("构建文件不存在") from exc
         except OSError as exc:
-            raise BuildExecutionError(f"读取构建产物失败：{exc}") from exc
+            raise BuildExecutionError(f"读取本地构建文件失败：{exc}") from exc
+
+    @contextmanager
+    def open_log(self, *, server: dict[str, Any], path: str, done_path: str = ""):
+        """Stream a Controller-local build log as a ``BuildLogHandle``.
+
+        ``revalidate`` re-stats the same authorized path and ``is_closed``
+        checks the launcher's completion marker, so a page can prove the log
+        was neither truncated nor replaced and whether it already closed. Only
+        opening the path is translated into build errors; a read failure keeps
+        its own type for the log reader to classify.
+        """
+        with ExitStack() as stack:
+            try:
+                stream = stack.enter_context(open(path, "rb"))
+                version = local_build_file_version(path, stream)
+            except FileNotFoundError as exc:
+                raise BuildFileMissingError("构建文件不存在") from exc
+            except OSError as exc:
+                raise BuildExecutionError(f"读取本地构建文件失败：{exc}") from exc
+            yield BuildLogHandle(
+                stream=stream,
+                version=version,
+                revalidate=lambda: local_build_file_version(path, stream),
+                is_closed=lambda: bool(done_path) and os.path.exists(done_path),
+                local_identity=True,
+            )

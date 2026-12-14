@@ -16,6 +16,74 @@ from scripts.release.build_binary_release import _write_agent_module
 
 
 class AgentPackageRegistryErrorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.ledger = Path(directory.name) / "settings" / "agent-publications.sqlite3"
+        ledger_patch = patch.object(registry, "_publication_ledger_path", return_value=self.ledger)
+        ledger_patch.start()
+        self.addCleanup(ledger_patch.stop)
+
+    async def test_publication_binding_survives_process_cache_reset_and_payload_removal(self):
+        with TemporaryDirectory() as tmp:
+            payload = Path(tmp) / "scripts/runtime.sh"
+            payload.parent.mkdir()
+            payload.write_text("original")
+            with (
+                patch.object(registry, "_bundled_agent", None),
+                patch.object(registry, "AGENT_PACKAGE_DIR", Path(tmp)),
+                patch.object(registry, "_IMMUTABLE_CACHE", {}),
+                patch.object(registry, "_SOURCE_STAMPS", {}),
+                patch.object(registry, "build_package_bytes", side_effect=[b"original", b"changed", b"original"]),
+            ):
+                self.assertEqual(registry._immutable_archive("1.2.3"), b"original")
+                payload.unlink()
+                registry._IMMUTABLE_CACHE.clear()
+                registry._SOURCE_STAMPS.clear()
+                payload.write_text("changed")
+                with self.assertRaises(registry.DriftedVersionError):
+                    registry._immutable_archive("1.2.3")
+                payload.write_text("original")
+                self.assertEqual(registry._immutable_archive("1.2.3"), b"original")
+
+    async def test_hot_archive_cache_cannot_bypass_ledger_conflict(self):
+        with TemporaryDirectory() as tmp:
+            payload = Path(tmp) / "scripts/runtime.sh"
+            payload.parent.mkdir()
+            payload.write_text("original")
+            digest = hashlib.sha256(b"different").hexdigest()
+            registry._pin_publication("1.2.3", digest)
+            with (
+                patch.object(registry, "_bundled_agent", None),
+                patch.object(registry, "AGENT_PACKAGE_DIR", Path(tmp)),
+                patch.object(registry, "_IMMUTABLE_CACHE", {
+                    "1.2.3": (hashlib.sha256(b"original").hexdigest(), b"original"),
+                }),
+            ):
+                with self.assertRaises(registry.DriftedVersionError):
+                    registry._immutable_archive("1.2.3")
+
+    async def test_compiled_publication_cannot_rebind_source_version(self):
+        registry._pin_publication("1.2.3", hashlib.sha256(b"source").hexdigest())
+        bundled = ModuleType("_gms_bundled_agent")
+        bundled.VERSION = "1.2.3"
+        bundled.ARCHIVE = b"different"
+        with patch.object(registry, "_bundled_agent", bundled):
+            with self.assertRaises(registry.DriftedVersionError):
+                registry._immutable_archive("1.2.3")
+
+    async def test_corrupt_publication_ledger_fails_closed(self):
+        self.ledger.parent.mkdir(parents=True)
+        self.ledger.write_bytes(b"not a database")
+        bundled = ModuleType("_gms_bundled_agent")
+        bundled.VERSION = "1.2.3"
+        bundled.ARCHIVE = b"archive"
+        with patch.object(registry, "_bundled_agent", bundled):
+            response = await registry.agent_package_manifest(Mock())
+            self.assertEqual(response.status_code, 500)
+            response = await registry.agent_package_download("1.2.3", Mock())
+            self.assertEqual(response.status_code, 500)
+
     async def test_compiled_registry_serves_manifest_archive_and_bootstrap_without_source_tree(self):
         with TemporaryDirectory() as directory:
             path = _write_agent_module(Path(directory) / "build-input")

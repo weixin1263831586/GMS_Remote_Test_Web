@@ -1,18 +1,5 @@
 /* Architecture scenes: high-fidelity node / connector visual language.
    Shared workspace-tabs.css owns all tab height/selected/hover states. */
-/* Capture the canonical role tokens before the canvas locally compensates for
-   its geometry zoom. The legend and bottom tables keep the unscaled tokens. */
-.architecture-v2{
-  --scene-base-title:var(--ui-type-size-section);
-  --scene-base-compact:var(--ui-type-size-compact);
-  --scene-base-body:var(--ui-type-size-body);
-}
-.architecture-v2 .arch-scene-canvas{
-  --ui-type-size-section:calc(var(--scene-base-title) * var(--scene-text-ratio,1));
-  --ui-type-size-page:var(--ui-type-size-section);
-  --ui-type-size-compact:calc(var(--scene-base-compact) * var(--scene-text-ratio,1));
-  --ui-type-size-body:calc(var(--scene-base-body) * var(--scene-text-ratio,1));
-}
 .architecture-v2 .arch-scene-panel{
   border:1px solid color-mix(in srgb,var(--primary-color) 28%,var(--border-color));
   background:radial-gradient(ellipse at 48% 0%,color-mix(in srgb,var(--primary-color) 12%,transparent),transparent 60%),
@@ -28,7 +15,6 @@
   overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;
   border-radius:11px;border:1px solid color-mix(in srgb,var(--primary-color) 22%,var(--border-color));
   background:radial-gradient(ellipse at 50% 80%,color-mix(in srgb,var(--primary-color) 11%,transparent),transparent 64%),var(--darker-bg);
-  scrollbar-color:var(--border-light) var(--dark-bg);scrollbar-width:thin;
 }
 .architecture-v2 .arch-scene-scroll:focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 .architecture-v2 .arch-scene-canvas{
@@ -200,8 +186,7 @@
   color:var(--card-accent);width:17px;height:17px;
 }
 .architecture-v2 .arch-scene-tablewrap{
-  overflow:auto;max-height:295px;scrollbar-width:thin;
-  scrollbar-color:var(--border-light) transparent;
+  overflow:auto;max-height:295px;
 }
 .architecture-v2 .arch-scene-bottom-card table{
   min-width:0;width:100%;table-layout:fixed;border-collapse:collapse;

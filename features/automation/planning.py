@@ -123,7 +123,8 @@ class AutomationPlanner:
         principal = self._authorize(base)
         body = {key: base[key] for key in AutomationRunCreateRequest.model_fields if key in base}
         body.update(test_plan=json_object(base['test_plan_json']), devices=json.loads(base['devices_json']))
-        self.service._prepare_cluster_plan(body, body['test_plan'])
+        self.service._require_patch_authority(body['test_plan'].get('build') or {}, principal)
+        self.service._prepare_cluster_plan(body, body['test_plan'], owner_id=principal.resource_owner_id)
         run = AutomationRunCreateRequest(**body).to_run_dict(self.service.new_run_id())
         run.update(created_by=base['created_by'], actor_id=principal.actor_id,
                    created_by_username=base['created_by_username'],
@@ -161,11 +162,42 @@ class AutomationPlanner:
         if not plan.get('test_suite'):
             return 'missing_retry_context', None
         policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
+        # A reused serial does not prove the original firmware is installed.
+        evidence = json_object(run.get('result_json') or '{}')
+        # Retrying a failed test without re-flashing is safe only when the
+        # parent's exact staged bytes and completed flash receipt agree.
+        flashed = (plan.get('flash') or {}).get('mode') != 'skip'
+        if flashed:
+            staging = evidence.get('flash_staging') or {}
+            receipt = evidence.get('flash_receipt') or {}
+            build = evidence.get('build_receipt') or {}
+            digest = str(receipt.get('firmware_sha256') or '').lower()
+            staged_digest = str(staging.get('firmware_sha256') or '').lower()
+            build_digest = str(build.get('artifact_sha256') or '').lower()
+            if (not re.fullmatch(r'[0-9a-f]{64}', digest)
+                    or (staged_digest and staged_digest != digest)
+                    or (build_digest and build_digest != digest)
+                    or not str(receipt.get('command_id') or '')):
+                return 'missing_retry_artifact_identity', None
+        observed = evidence.get('post_flash') or {}
+        expected = str(plan.get('retry_fingerprint') or '')
+        if (plan.get('flash') or {}).get('mode') != 'skip' or expected:
+            if observed.get('verified') is not True or not observed.get('fingerprint'):
+                return 'missing_retry_firmware_identity', None
+            if expected and observed['fingerprint'] != expected:
+                return 'missing_retry_firmware_identity', None
+            plan['retry_fingerprint'] = observed['fingerprint']
         plan.update(flash={'mode': 'skip'}, retry_dir=folder, worker_id=run['worker_id'])
-        for key in ('build', 'jenkins', 'test_module', 'test_case', 'modules'):
+        for key in ('build', 'jenkins', 'aoa', 'test_module', 'test_case', 'modules'):
             plan.pop(key, None)
         principal = self._authorize({**run, 'test_plan_json': json.dumps(plan)})
         retry_capabilities = automation_granted_capabilities(principal, plan)
+        origin = evidence.get('retry_origin') or {}
+        patch_receipt = (evidence.get('build_receipt') or {}).get('applied_gerrit_patch')
+        firmware_sha256 = (evidence.get('flash_receipt') or {}).get('firmware_sha256')
+        if expected and origin.get('fingerprint') == expected:
+            patch_receipt = patch_receipt or origin.get('applied_gerrit_patch')
+            firmware_sha256 = firmware_sha256 or origin.get('firmware_sha256')
         child = AutomationRunCreateRequest(
             profile_id=run['profile_id'], project=run['project'], branch=run['branch'],
             artifact_path=run['artifact_path'], devices=json.loads(run['devices_json']), test_plan=plan,
@@ -178,12 +210,33 @@ class AutomationPlanner:
                      retry_limit=str(limit), source_type='auto_retry', source_key=f'retry:{root}:{index + 1}',
                      plan_id=run.get('plan_id', ''), plan_batch_id=run.get('plan_batch_id', ''),
                      not_before=utc_text(self.clock() + timedelta(seconds=policy.delay_seconds)),
-                     build_artifact_id=run.get('build_artifact_id', ''))
+                     jenkins_build_number=run.get('jenkins_build_number', ''),
+                     build_artifact_id=run.get('build_artifact_id', ''),
+                     gerrit_change_id=run.get('gerrit_change_id', ''),
+                     gerrit_patchset=run.get('gerrit_patchset', ''),
+                     result_json=json.dumps({'retry_origin': {
+                         'run_id': run['id'],
+                         'cluster_job_id': run.get('cluster_job_id', ''),
+                         'attempt_id': run.get('attempt_id', ''),
+                         'report_id': run['report_id'],
+                         'report_timestamp': run.get('report_timestamp', ''),
+                         'worker_id': run['worker_id'],
+                         'retry_dir': folder,
+                         'build_id': run.get('jenkins_build_number', ''),
+                         'build_artifact_id': run.get('build_artifact_id', ''),
+                         'fingerprint': plan.get('retry_fingerprint', ''),
+                         'applied_gerrit_patch': patch_receipt,
+                         'firmware_sha256': firmware_sha256,
+                     }}, ensure_ascii=False))
         return 'retried', {'run': child, 'secrets': {}}
 
     def tick(self) -> dict[str, int]:
         counts = {'automatic_retries': 0, 'scheduled_batches': 0, 'advanced_batches': 0}
+        from features.automation.orchestrator import cleanup_state
+
         for run in self.store.terminal_followups():
+            if cleanup_state(run) in {'pending', 'reconcile_required'}:
+                continue
             try:
                 decision, child = self._retry(run)
             except (ValueError, LookupError):
@@ -195,7 +248,10 @@ class AutomationPlanner:
                 continue
             if run['followup_state'] in ('', 'retried'):
                 continue
-            failed = run['status'] != 'completed' or json_object(run['test_summary_json']).get('outcome') != 'passed'
+            if cleanup_state(run) in {'pending', 'reconcile_required'}:
+                continue
+            no_test = json_object(run['test_plan_json']).get('test_mode') == 'skip'
+            failed = run['status'] != 'completed' or (not no_test and json_object(run['test_summary_json']).get('outcome') != 'passed')
             if batch['status'] == 'stopping' or run['status'] == 'cancelled':
                 counts['advanced_batches'] += self.store.advance_batch(batch, None, status='cancelled')
             elif failed and batch['stop_on_failure']:

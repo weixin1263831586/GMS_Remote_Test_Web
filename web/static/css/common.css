@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
-@import url("/static/css/theme.css?v=dcba4205c7cc");
-@import url("/static/css/apk-analysis.css?v=289319a8bde4");
-@import url("/static/css/form-controls.css?v=702b3e0a4e12");
+@import url("/static/css/theme.css");
+@import url("/static/css/apk-analysis.css");
+@import url("/static/css/form-controls.css");
 
 * {
     margin: 0;
@@ -9,7 +9,7 @@
     box-sizing: border-box;
 }
 
-:where(button, a[href], input, select, textarea, [tabindex]):focus-visible {
+:where(a[href], input, select, textarea, [tabindex]):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible {
     outline: 2px solid var(--primary-light);
     outline-offset: 2px;
 }
@@ -19,7 +19,7 @@
    交互元素：必须抑制它的焦点外圈——容器右缘紧贴侧栏，2px outline 会
    在侧栏/内容分界处形成一条全高「蓝线」（当前位置已有 sidebar-item
    .active 高亮指示，容器级外圈纯属视觉噪音）。容器内的真实交互元素
-   仍保留各自的 :focus-visible 外圈，键盘可达性不受影响。 */
+   仍保留公共焦点提示，键盘可达性不受影响。 */
 .page-content:focus,
 .page-content:focus-visible {
     outline: none;
@@ -321,33 +321,6 @@ body {
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    /* 侧栏很窄且滚动条紧贴导航/内容分界线，全局 8px thumb 在非交互
-       状态下常被误认为一条彩色 UI 线（颜色还随系统主题变化）。非 hover
-       时隐藏 thumb，hover 时才显示 4px 细滚动条；保留 auto 滚动能力，
-       小分辨率/浏览器缩放/菜单增删后仍可滚动访问全部菜单项。 */
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
-}
-
-.sidebar-nav:hover {
-    scrollbar-color: var(--border-color) transparent;
-}
-
-.sidebar-nav::-webkit-scrollbar {
-    width: 4px;
-}
-
-.sidebar-nav::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.sidebar-nav::-webkit-scrollbar-thumb {
-    background: transparent;
-    border-radius: 2px;
-}
-
-.sidebar-nav:hover::-webkit-scrollbar-thumb {
-    background: var(--border-color);
 }
 
 /* 拖拽手柄 */
@@ -505,7 +478,6 @@ body {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    scrollbar-gutter: stable;
 }
 
 .embedded-frame-shell {
@@ -700,15 +672,6 @@ body {
     padding: 0;
 }
 
-/* Match the native scrollbar lane in both rows; overlay scrollbars take no
-   space. The footer remains fixed while the category stack scrolls. */
-.tools-scroll,
-.tools-footer {
-    scrollbar-gutter: stable;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-color) var(--dark-bg);
-}
-
 .tools-footer {
     flex: 0 0 auto;
     overflow: hidden;
@@ -818,7 +781,6 @@ body {
     margin-inline-start: auto;
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: none;
 }
 .page-header-actions > * { flex-shrink: 0; }
 /* 拉丁混排标题（Gerrit/Redmine）保持输入原样，不吃基类 uppercase。 */
@@ -886,12 +848,6 @@ body {
     text-align: center;
 }
 .list-table th[data-click] { cursor: pointer; }
-.list-table tbody tr {
-    transition: background 0.12s ease;
-}
-.list-table tbody tr:hover {
-    background: var(--ui-row-hover-bg);
-}
 .table-load-more {
     padding: 12px;
     text-align: center;
@@ -1058,20 +1014,6 @@ body {
     margin-bottom: 0;
 }
 
-/* 覆写全局滚动条：宽度 6px，thumb 高亮色（track/圆角近全局） */
-.device-column::-webkit-scrollbar {
-    width: 6px;
-}
-
-.device-column::-webkit-scrollbar-thumb {
-    background: var(--border-light);
-    border-radius: 3px;
-}
-
-.device-column::-webkit-scrollbar-thumb:hover {
-    background: var(--primary-light);
-}
-
 /* 主页 ADB 区"只看关注"激活态 */
 #btn-follow-filter.active {
     background: var(--warning-color);
@@ -1127,12 +1069,6 @@ body {
     border-radius: 10px;
     padding: 1px 8px;
     flex-shrink: 0;
-}
-
-.device-group-header .btn-xxs {
-    padding: 2px 5px;
-
-    line-height: 1;
 }
 
 /* 分组弹框设备勾选列表 */
@@ -1265,7 +1201,6 @@ body {
 
 .adb-button-frame .btn-xxs:hover:not(:disabled),
 .vnc-button-frame .btn-xxs:hover:not(:disabled) {
-    transform: translateY(-1px);
     box-shadow: var(--shadow-md);
 }
 

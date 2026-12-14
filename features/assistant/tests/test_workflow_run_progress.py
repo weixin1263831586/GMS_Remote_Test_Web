@@ -14,6 +14,7 @@ import pytest
 
 from features.assistant import api
 from features.assistant import workflow_execution as we
+from tests.support.cluster_doubles import service_double
 
 
 def _seed_session(run_id: str) -> dict:
@@ -173,7 +174,7 @@ async def _fake_sleep(_seconds):
 
 
 def _fake_cluster(rows):
-    return SimpleNamespace(
+    return service_double(
         repository=SimpleNamespace(list_devices=lambda worker_id=None: rows))
 
 

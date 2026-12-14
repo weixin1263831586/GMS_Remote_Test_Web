@@ -20,23 +20,26 @@ def test_only_predeclared_control_actions_are_accepted():
         mod.ProxyControlRequest(action="start; reboot")
 
 
-def test_installer_commands_from_deployed_config_and_no_injection():
-    cfg = {"advertise_host": "proxy.internal", "installer_port": 8089,
-           "installer_enabled": True}
-    result = mod._install_scripts(cfg)
-    assert "http://proxy.internal:8089/install.sh" in result["linux"]
-    assert "http://proxy.internal:8089/install.ps1" in result["windows"]
-    assert "\\n" not in result["linux"]
-    assert "\\n" not in result["windows"]
-    assert 'source "$_rk_file"' in result["linux"]
-    assert 'rm -f -- "$_rk_file"' in result["linux"]
-    assert 'Installer download failed' in result["windows"]
-    assert mod._install_scripts({**cfg, "advertise_host": "evil; reboot"}) == {
-        "linux": "", "windows": ""
-    }
-    assert mod._install_scripts({**cfg, "installer_enabled": False}) == {
-        "linux": "", "windows": ""
-    }
+def test_installer_commands_require_signed_deployment_and_trusted_local_runtime():
+    cfg = {'advertise_host': 'proxy.internal', 'installer_port': 8089,
+           'installer_enabled': True, 'routing_policy': {'mode': 'smart'}}
+    routing = {'policy_version': '7', 'available': True, 'revision': 'a' * 64,
+               'signed_policy_url': 'http://proxy.internal:8089/policy.json'}
+    result = mod._install_scripts(cfg, routing)
+    for command in result.values():
+        assert 'http://proxy.internal:8089/policy.json' in command
+        assert 'client/mihomo-client.py service-install' in command
+        assert '--public-key trusted-public.pem' in command
+        assert 'curl' not in command
+        assert '\n' not in command
+    empty = {'linux': '', 'windows': ''}
+    assert mod._install_scripts(cfg) == empty
+    for override in ({'signed_policy_url': 'http://other.invalid/policy.json'},
+                     {'policy_version': '0'}, {'revision': ''}, {'available': False}):
+        assert mod._install_scripts(cfg, {**routing, **override}) == empty
+    assert mod._install_scripts({**cfg, 'routing_policy': None}, routing) == empty
+    assert mod._install_scripts({**cfg, 'advertise_host': 'evil; reboot'}, routing) == empty
+    assert mod._install_scripts({**cfg, 'installer_enabled': False}, routing) == empty
 
 
 def test_state_is_read_from_deployed_config_only():
@@ -105,6 +108,61 @@ def test_deployed_control_socket_handles_stop_without_sudo(reply, expected_statu
             assert mod.proxy_control(body, _admin=MagicMock())["data"]["state"] == "inactive"
     connection.connect.assert_called_once_with(str(mod.CONTROL_SOCKET))
     connection.sendall.assert_called_once_with(b"stop\n")
+
+
+@pytest.mark.parametrize("code, status", [("busy", 409), ("helper_failed", 503), ("operation_failed", 503)])
+def test_structured_handler_failure_is_not_success_or_retried(code, status):
+    factory = MagicMock()
+    connection = factory.return_value.__enter__.return_value
+    connection.makefile.return_value.__enter__.return_value.readline.return_value = (
+        json.dumps({"ok": False, "action": "stop", "error_code": code, "detail": "private host detail"}) + "\n"
+    ).encode()
+    with patch.object(mod, "_deployed_config", return_value={"advertise_host": "proxy.internal"}), patch.object(
+        mod.socket, "socket", factory
+    ):
+        response = mod.proxy_control(mod.ProxyControlRequest(action="stop"), _admin=MagicMock())
+    assert response.status_code == status
+    assert "private host detail" not in response.body.decode()
+    connection.sendall.assert_called_once_with(b"stop\n")
+
+
+def test_control_transport_reset_is_not_retried(caplog):
+    factory = MagicMock()
+    connection = factory.return_value.__enter__.return_value
+    connection.makefile.return_value.__enter__.return_value.readline.side_effect = ConnectionResetError(
+        104, "private host detail")
+    with patch.object(mod.socket, "socket", factory), pytest.raises(mod.ApiError):
+        mod._run_proxy_socket("allow-add", "172.16.14.129/32")
+    connection.sendall.assert_called_once_with(b"allow-add 172.16.14.129/32\n")
+    assert "action=allow-add phase=receive" in caplog.text
+    assert "private host detail" not in caplog.text
+
+
+def test_control_socket_accept_limit_allows_concurrent_probes():
+    root = Path(__file__).resolve().parents[3]
+    installer = (root / "scripts/deployment/install_vpn_proxy_control.sh").read_text()
+    restart = (root / "restart_services.sh").read_text()
+    assert "MaxConnections=16" in installer
+    assert "SocketMode=0600" in installer
+    assert "NoNewPrivileges=true" in installer
+    assert "MaxConnections=16" in restart
+    assert "--property=MaxConnections" in restart
+
+
+def test_control_unit_grants_native_firewall_locks():
+    root = Path(__file__).resolve().parents[3]
+    installer = (root / "scripts/deployment/install_vpn_proxy_control.sh").read_text()
+    restart = (root / "restart_services.sh").read_text()
+    # The helper runs ufw and iptables inside the unit sandbox, so their native
+    # lock files must be writable; otherwise every allowlist change fails with a
+    # read-only file system error while the UI only reports a generic 503.
+    for lock in ("/run/ufw.lock", "/run/xtables.lock"):
+        assert lock in installer
+        assert lock in restart
+    # The drift check derives the required paths from the running unit instead
+    # of pinning its text, which would reinstall the unit on every start once
+    # that list changes.
+    assert "ReadWritePaths=/etc/rk-vpn-proxy" not in restart
 
 
 def test_control_refuses_missing_deployment():
@@ -235,34 +293,27 @@ def test_disabled_client_state_is_read_from_installed_file_not_stats():
             assert error
 
 
-def test_client_access_uses_only_fixed_root_helper_and_rechecks_reply():
+def test_client_access_uses_only_socket_and_rechecks_reply():
     body = mod.ProxyClientAccessRequest(
         action="disable", client="172.16.14.66"
     )
-    response = MagicMock(code=0, stdout=json.dumps({
-        "action": "disable", "client": "172.16.14.66", "disabled": True,
-    }))
+    response = {"action": "disable", "client": "172.16.14.66", "disabled": True}
     with patch.object(mod, "_deployed_config", return_value={
         "allowed_clients": ["172.16.14.0/24"],
     }), patch.object(mod, "_client_control_available", return_value=True), patch.object(
         mod, "_disabled_client_state", return_value=([], None)
-    ), patch.object(mod, "run_checked_command", return_value=response) as run:
+    ), patch.object(mod, "_run_proxy_socket", return_value=response) as run:
         actual = mod.proxy_client_control(body, _admin=MagicMock())
     assert actual["data"]["disabled"] is True
-    assert run.call_args.args[0] == [
-        "sudo", "-n", str(mod.CLIENT_CONTROL_HELPER),
-        "disable", "172.16.14.66",
-    ]
+    run.assert_called_once_with("disable", "172.16.14.66")
 
     # No success status from a process that reports a conflicting result.
-    response.stdout = json.dumps({
-        "action": "disable", "client": "172.16.14.66", "disabled": False,
-    })
+    response["disabled"] = False
     with patch.object(mod, "_deployed_config", return_value={
         "allowed_clients": ["172.16.14.0/24"],
     }), patch.object(mod, "_client_control_available", return_value=True), patch.object(
         mod, "_disabled_client_state", return_value=([], None)
-    ), patch.object(mod, "run_checked_command", return_value=response):
+    ), patch.object(mod, "_run_proxy_socket", return_value=response):
         reply = mod.proxy_client_control(body, _admin=MagicMock())
     assert reply.status_code == 503
     assert json.loads(reply.body)["code"] == "DEPENDENCY_UNAVAILABLE"
@@ -291,15 +342,15 @@ def test_client_access_timeout_is_504_and_hides_the_os_error():
         with patch.object(mod, "_deployed_config", return_value=deployed), patch.object(
             mod, "_client_control_available", return_value=True
         ), patch.object(mod, "_disabled_client_state", return_value=([], None)), patch.object(
-            mod, "run_checked_command", side_effect=error
+            mod, "_run_proxy_socket", side_effect=error
         ):
             response = mod.proxy_client_control(body, _admin=MagicMock())
         return response.status_code, json.loads(response.body)
 
-    status, timed_out = invoke(mod.subprocess.TimeoutExpired(cmd=["sudo"], timeout=25))
+    status, timed_out = invoke(mod.ApiError.dependency_timeout("执行结果未知"))
     assert timed_out["code"] == "DEPENDENCY_TIMEOUT"
     assert status == 504
-    status, unavailable = invoke(OSError("socket down"))
+    status, unavailable = invoke(mod.ApiError.dependency_unavailable("控制不可用"))
     assert unavailable["code"] == "DEPENDENCY_UNAVAILABLE"
     assert status == 503
     assert "socket down" not in unavailable["error"]
@@ -361,15 +412,15 @@ def test_missing_statistics_remain_unknown_without_losing_authorized_rules():
 
 def test_allowlist_remove_calls_fixed_helper_with_exact_rule():
     config = {"allowed_clients": ["10.1.1.2/32", "10.1.1.3/32"]}
-    reply = MagicMock(code=0, stdout=json.dumps({"action": "allow-remove", "client": "10.1.1.2/32", "allowed_clients": ["10.1.1.3/32"]}))
+    reply = {"action": "allow-remove", "client": "10.1.1.2/32", "allowed_clients": ["10.1.1.3/32"]}
     with patch.object(mod, "_deployed_config", return_value=config), patch.object(
         mod, "_allowlist_control_available", return_value=True
     ), patch.object(mod, "_client_control_available", return_value=True), patch.object(
         mod, "_disabled_client_state", return_value=([], None)
-    ), patch.object(mod, "run_checked_command", return_value=reply) as run:
+    ), patch.object(mod, "_run_proxy_socket", return_value=reply) as run:
         result = mod.proxy_client_control(mod.ProxyClientAccessRequest(action="allow-remove", client="10.1.1.2"), _admin=MagicMock())
     assert result["success"]
-    assert run.call_args.args[0] == ["sudo", "-n", str(mod.CLIENT_CONTROL_HELPER), "allow-remove", "10.1.1.2/32"]
+    run.assert_called_once_with("allow-remove", "10.1.1.2/32")
 
 
 def test_allowlist_cannot_remove_last_rule_or_accept_default_route():
@@ -384,3 +435,168 @@ def test_allowlist_cannot_remove_last_rule_or_accept_default_route():
         result = mod.proxy_client_control(mod.ProxyClientAccessRequest(action="allow-add", client="0.0.0.0/0"), _admin=MagicMock())
         assert result.status_code == 400
         run.assert_not_called()
+
+
+def test_socket_capability_and_client_frame():
+    factory = MagicMock()
+    connection = factory.return_value.__enter__.return_value
+    reply = connection.makefile.return_value.__enter__.return_value
+    reply.readline.return_value = b'{"version":2,"actions":["enable","disable","start","stop","unknown"]}\n'
+    with patch.object(mod.socket, "socket", factory):
+        assert mod._control_capabilities() == {"start", "stop", "enable", "disable"}
+        connection.sendall.assert_called_with(b"capabilities\n")
+        reply.readline.return_value = b'{"action":"disable","client":"10.0.0.2","disabled":true}\n'
+        assert mod._run_proxy_socket("disable", "10.0.0.2")["disabled"]
+        connection.sendall.assert_called_with(b"disable 10.0.0.2\n")
+        reply.readline.return_value = b""
+        assert not mod._control_capabilities()
+
+
+def test_status_preserves_bandwidth_and_unknown_capacity():
+    snapshot = {"bandwidth": {"state": "ready", "rx_bps": 123, "tx_bps": 456,
+                              "utilization_percent": None}, "connected": [], "recent": [],
+                "sources": {"connections": True, "access_log": True}}
+    with patch.object(mod, "_deployed_config", return_value={"advertise_host": "proxy.internal"}), \
+            patch.object(mod, "_stats", return_value=(snapshot, None)), \
+            patch.object(mod, "_service_state", return_value="active"), \
+            patch.object(mod, "_control_capabilities", return_value=frozenset({"start", "stop"})):
+        data = mod.proxy_status(_user=None)["data"]
+        assert data["clients"]["bandwidth"] == snapshot["bandwidth"]
+        assert data["control_available"] == {"start": True, "stop": True}
+        assert not data["client_access"]["available"]
+
+
+def test_bandwidth_control_uses_only_socket_and_verifies_result():
+    request = mod.ProxyBandwidthRequest(action="bandwidth-set", download_mbps=100, upload_mbps=20)
+    # default client upload 10 <= measured 20
+    policy = {"reserve_percent": 20, "client_down_mbps": 30, "client_up_mbps": 10,
+              "max_connections": 128, "clients": {}}
+    reply = {"action": "bandwidth-set", "client": "100 20 20 30 10 128",
+             "policy": policy, "download_capacity_mbps": 100, "upload_capacity_mbps": 20}
+    with patch.object(mod, "_deployed_config", return_value={"allowed_clients": ["10.0.0.0/24"]}), \
+            patch.object(mod, "_control_capabilities", return_value={"bandwidth-set"}), \
+            patch.object(mod, "_run_proxy_socket", return_value=reply) as socket_call:
+        assert mod.proxy_bandwidth_control(request, _admin=MagicMock())["success"]
+        socket_call.assert_called_once_with("bandwidth-set", "100 20 20 30 10 128")
+        reply["policy"] = {}
+        assert mod.proxy_bandwidth_control(request, _admin=MagicMock()).status_code == 503
+
+
+def test_bandwidth_control_rejects_unauthorized_client_and_invalid_capacities():
+    cfg = {"vpn_download_mbps": 100, "vpn_upload_mbps": 20,
+           "allowed_clients": ["10.0.0.0/24"], "bandwidth_policy": {"reserve_percent": 20}}
+    with patch.object(mod, "_deployed_config", return_value=cfg), \
+            patch.object(mod, "_control_capabilities", return_value={"client-limit", "bandwidth-set"}), \
+            patch.object(mod, "_run_proxy_socket") as socket_call:
+        request = mod.ProxyBandwidthRequest(action="client-limit", client="172.16.0.2",
+                                            download_mbps=5, upload_mbps=2)
+        assert mod.proxy_bandwidth_control(request, _admin=MagicMock()).status_code == 400
+        request = mod.ProxyBandwidthRequest(action="bandwidth-set", download_mbps=0, upload_mbps=20)
+        assert mod.proxy_bandwidth_control(request, _admin=MagicMock()).status_code == 400
+        socket_call.assert_not_called()
+
+
+def test_policy_mutations_use_common_security_audit():
+    from features.system.security_audit_utils import should_audit_request
+    assert should_audit_request('/api/tools/vpn-proxy/bandwidth-control', 'web', 'POST')
+
+
+def test_routing_status_does_not_claim_remote_application():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart", "geodata": False}}
+    assert not mod._routing_status(cfg, set())["available"]
+    state = mod._routing_status(cfg, {"routing-set"})
+    assert state["available"]
+    assert state["signed_policy_url"] == ""
+    assert "profile_url" not in state
+    assert state["client_applied"] is None
+
+
+def test_routing_control_uses_fixed_socket_and_verifies_publication():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    request = mod.ProxyRoutingRequest(mode="specified")
+    reply = {"action": "routing-set", "client": "specified",
+             "policy": {"mode": "specified"}, "revision": "a" * 64}
+    with patch.object(mod, "_deployed_config", return_value=cfg), \
+            patch.object(mod, "_control_capabilities", return_value={"routing-set"}), \
+            patch.object(mod, "_run_proxy_socket", return_value=reply) as run:
+        assert mod.proxy_routing_control(request, _admin=MagicMock())["success"]
+        run.assert_called_once_with("routing-set", "specified")
+        reply["revision"] = ""
+        assert mod.proxy_routing_control(request, _admin=MagicMock()).status_code == 503
+
+
+def test_routing_mutation_uses_common_security_audit():
+    from features.system.security_audit_utils import should_audit_request
+    assert should_audit_request('/api/tools/vpn-proxy/routing-control', 'web', 'POST')
+
+
+def test_routing_revision_comes_from_privileged_publisher():
+    cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart"}}
+    reported = {"action": "routing-get", "client": None,
+                "policy": {"mode": "smart"}, "revision": "a" * 64}
+    with patch.object(mod, "_run_proxy_socket", return_value=reported) as run:
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["revision"] == "a" * 64
+        run.assert_called_once_with("routing-get")
+        reported["policy"]["mode"] = "global"
+        assert mod._routing_status(cfg, {"routing-get", "routing-set"})["revision"] is None
+
+
+def test_bandwidth_protection_requires_fresh_matching_guard_attestation():
+    import time
+    policy = {"reserve_percent": 20}
+    config = {"bandwidth_policy": policy, "vpn_download_mbps": 100,
+              "vpn_upload_mbps": 20, "vpn_interface": "ppp0"}
+    stats = {"bandwidth_policy": policy,
+             "bandwidth": {"download_capacity_mbps": 100, "upload_capacity_mbps": 20, "interface": "ppp0"},
+             "bandwidth_protection": {"state": "enforced", "revision": "a" * 64, "time": time.time()}}
+    assert mod._bandwidth_protection(config, stats, True) == "enforced"
+    assert mod._bandwidth_protection(config, stats, False) == "unverified"
+    assert mod._bandwidth_protection(config, None, True) == "unverified"
+    assert mod._bandwidth_protection({**config, "vpn_download_mbps": 90}, stats, True) == "unverified"
+    assert mod._bandwidth_protection({}, stats, True) == "unconfigured"
+    stats["bandwidth_protection"]["time"] -= 30
+    assert mod._bandwidth_protection(config, stats, True) == "unverified"
+
+
+def test_routing_status_pairs_published_policy_with_revision():
+    cfg = {"server_ip": "proxy.internal", "installer_enabled": True,
+           "routing_policy": {"mode": "smart", "geodata": False}}
+    published_policy = {"mode": "smart", "geodata": True, "proxy_domains": ["example.com"]}
+    reported = {"action": "routing-get", "policy": published_policy, "revision": "b" * 64}
+    with patch.object(mod, "_host", return_value="proxy.internal"), \
+            patch.object(mod, "_run_proxy_socket", return_value=reported):
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["revision"] == "b" * 64
+        assert state["policy"] == published_policy
+        assert state["client_applied"] is None
+        reported["revision"] = ""
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["revision"] is None
+        assert state["policy"] == cfg["routing_policy"]
+        assert state["client_applied"] is None
+
+
+def test_signed_policy_version_requires_publisher_revision():
+    cfg = {"installer_enabled": True, "routing_policy": {"mode": "smart"}}
+    published = {"action": "routing-get", "policy": {"mode": "smart"},
+                 "revision": "a" * 64, "policy_version": "9007199254740993"}
+    with patch.object(mod, "_host", return_value="proxy.internal"), \
+            patch.object(mod, "_run_proxy_socket", return_value=published):
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["policy_version"] == "9007199254740993"
+        assert state["signed_policy_url"] == "http://proxy.internal:8089/policy.json"
+        assert state["client_applied"] is None
+        for bad in (True, 1, "0", "9223372036854775808", "1e3"):
+            published["policy_version"] = bad
+            state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+            assert state["policy_version"] is None
+            assert not state["signed_policy_url"]
+        published["policy_version"] = "1"
+        published["revision"] = ""
+        state = mod._routing_status(cfg, {"routing-get", "routing-set"})
+        assert state["policy_version"] is None
+        assert not state["signed_policy_url"]

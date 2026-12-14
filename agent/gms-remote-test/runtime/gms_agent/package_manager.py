@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from gms_agent import profile_store
+from gms_agent.version import CLI_SOURCE_LINE, render_cli, render_manifest, version_in
 from gms_agent.http_transport import open_request
 from gms_agent.installation_health import (
     _controller_url_valid,
@@ -80,19 +81,8 @@ def detect_clients() -> list[str]:
 # ---------------------------------------------------------------------------
 
 def cli_version_in(root: Path) -> str | None:
-    """Read GMS_RT_VERSION from a package root.
-
-    Both layouts carry gms-remote-test.sh one level below the root:
-      distribution/generated layout: <root>/scripts/gms-remote-test.sh
-      source layout:                 <root>/runtime/gms-remote-test.sh
-    """
-    for scripts_dir in ("scripts", "runtime"):
-        marker = root / scripts_dir / "gms-remote-test.sh"
-        if marker.is_file():
-            for line in marker.read_text(encoding="utf-8").splitlines():
-                if line.startswith("GMS_RT_VERSION="):
-                    return line.split("=", 1)[1].strip().strip('"') or None
-    return None
+    """Read source/generated metadata; accept legacy installed CLI markers."""
+    return version_in(root)
 
 
 def local_package_root(arg_package: str, script_dir: Path | None = None) -> Path | None:
@@ -133,6 +123,10 @@ def package_tree_sha256(root: Path) -> str:
     normalized = normalize_package_tree(root)
     try:
         digest_root = normalized
+        # Versioned metadata identifies the new package layout. Keep the
+        # historical digest algorithm for existing legacy installs; only the
+        # new format ignores generated-root documentation scaffolding.
+        canonical_layout = (digest_root / "scripts/VERSION").is_file()
         digest = hashlib.sha256()
         for path in sorted(digest_root.rglob("*")):
             rel_path = path.relative_to(digest_root)
@@ -142,6 +136,10 @@ def package_tree_sha256(root: Path) -> str:
             if path.name == "install_local.sh":
                 continue
             if (parts and parts[0] in {"docs", "tests"}) or rel_path.as_posix() == "package.yaml":
+                continue
+            if canonical_layout and parts[0] not in {
+                "scripts", "skills", ".codex-plugin", "kk.plugin.json", "kimi.plugin.json",
+            }:
                 continue
             rel = rel_path.as_posix()
             digest.update(rel.encode("utf-8"))
@@ -550,6 +548,25 @@ def normalize_package_tree(source_root: Path) -> Path:
             target_dir = staging / ".codex-plugin"
             target_dir.mkdir()
             shutil.copy2(manifests / "codex.plugin.json", target_dir / "plugin.json")
+    # New source checkouts and generated packages must have identical bytes.
+    # Older source layouts retain their already-materialized version markers.
+    source_cli = source_root / "runtime" / "gms-remote-test.sh"
+    if CLI_SOURCE_LINE in source_cli.read_text(encoding="utf-8"):
+        version = version_in(source_root)
+        if version is None:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise RuntimeError("invalid source package version")
+        try:
+            cli = staging / "scripts/gms-remote-test.sh"
+            cli.write_bytes(render_cli(source_cli.read_bytes(), version))
+            (staging / "scripts/VERSION").write_text(version + "\n", encoding="utf-8")
+            for relative in ("kk.plugin.json", "kimi.plugin.json", ".codex-plugin/plugin.json"):
+                manifest = staging / relative
+                if manifest.is_file():
+                    manifest.write_bytes(render_manifest(manifest.read_bytes(), version))
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     # Deliberately NOT copied: docs/, tests/, package.yaml, GENERATED.md —
     # the canonical distribution tree (agent_package builder layout) carries
     # only scripts/ + skills/ + tests/ + root manifests, and keeping the

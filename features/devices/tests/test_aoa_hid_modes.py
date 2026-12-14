@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.aoa_fixtures import verified_mapping
+from tests.support.cluster_doubles import service_double
 
 from .test_aoa_profiles import environment as environment
 
@@ -14,7 +15,7 @@ def target_inventory(monkeypatch):
     repository = SimpleNamespace(resolve_worker_device=lambda worker, device: (
         {"properties": {"aoa_context": context}} if worker == "w" and device == "ABC" else None))
     monkeypatch.setattr("features.devices.aoa.mapping_service.get_cluster_service",
-                        lambda: SimpleNamespace(repository=repository))
+                        lambda: service_double(repository=repository))
 
 
 @pytest.mark.parametrize("metadata,mode,settle", [({}, "pointer", 2),

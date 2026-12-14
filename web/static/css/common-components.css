@@ -103,6 +103,7 @@ select option {
     background: var(--darker-bg);
     color: var(--text-secondary);
     transition: var(--transition-normal);
+    transition-property: background-color, border-color, color, transform;
     cursor: pointer;
     display: flex;
     flex-direction: column;
@@ -253,10 +254,6 @@ select option {
     background: var(--ui-filter-selected-bg);
     border-color: var(--primary-color);
     color: var(--primary-light);
-}
-.btn-xs.ui-filter-button:focus-visible {
-    outline: 2px solid var(--primary-light);
-    outline-offset: -2px;
 }
 
 .btn-tone-info, .btn-tone-info:hover:not(:disabled) { background: var(--info-color); color: var(--darker-bg); }
@@ -615,7 +612,6 @@ select option {
 }
 #device-config-modal .dcfg-action-column { width: var(--dcfg-action-column-width); }
 #device-config-modal #dcfg-results table:has(th:nth-child(7)) { min-width: 960px; }
-#device-config-modal .dcfg-tab table tr:hover td { background: var(--ui-row-hover-bg); }
 
 #device-config-modal .dcfg-tab table td .dcell {
 
@@ -812,7 +808,6 @@ select option {
 .config-section-accent-routes { --accent: var(--ui-icon-cyan); }
 
 /* 烧写弹框：目标设备回显 */
-#firmware-modal .modal-body { scrollbar-gutter: stable; }
 #firmware-modal #firmware-aoa-hint { max-height: 6em; overflow: auto; }
 #firmware-modal #firmware-aoa-hint[data-state="error"] { color: var(--warning-color); }
 
@@ -1076,12 +1071,8 @@ select option {
 .notification-item:hover {
     background: var(--light-bg);
 }
-.notification-item:focus-visible {
-    outline: 2px solid var(--primary-color);
-    outline-offset: -2px;
-}
 #reports-table-body tr.notification-report-target {
-    background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+    background: var(--ui-row-selected-bg);
     box-shadow: inset 3px 0 var(--primary-color);
 }
 .notification-report-focus-label {
@@ -1129,25 +1120,6 @@ select option {
     color: var(--text-muted);
 }
 
-
-/* ==================== Scrollbar ==================== */
-::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-}
-
-::-webkit-scrollbar-track {
-    background: var(--darker-bg);
-}
-
-::-webkit-scrollbar-thumb {
-    background: var(--border-color);
-    border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: var(--text-muted);
-}
 
 /* ==================== Responsive ==================== */
 @media (max-width: 1024px) {

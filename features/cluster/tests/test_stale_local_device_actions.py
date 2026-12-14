@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from features.cluster import ClusterRepository
+from features.cluster.repository import ClusterRepository
 
 
 WORKER_ID = "ats-worker-controller"

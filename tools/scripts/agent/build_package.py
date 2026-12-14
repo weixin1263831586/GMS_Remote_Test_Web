@@ -55,7 +55,7 @@ PLUGIN_DIR = REPO_ROOT / "plugins" / "gms-remote-test"
 PACKAGE_YAML = REPO_ROOT / "agent" / "gms-remote-test" / "package.yaml"
 
 sys.path.insert(0, str(REPO_ROOT))
-from features.system.agent_package.builder import CLIENT_MANIFESTS, build_package_bytes  # noqa: E402
+from features.system.agent_package.builder import CLIENT_MANIFESTS, build_package_bytes, read_declared_version  # noqa: E402
 
 
 # The canonical generated plugin payload (synced from
@@ -64,10 +64,7 @@ from features.system.agent_package.builder import CLIENT_MANIFESTS, build_packag
 
 
 def read_version() -> str:
-    for line in PACKAGE_YAML.read_text(encoding="utf-8").splitlines():
-        if line.startswith("version: "):
-            return line.split(":", 1)[1].strip()
-    raise SystemExit(f"Error: no version in {PACKAGE_YAML}")
+    return read_declared_version(PACKAGE_YAML)
 
 
 # Old release archives are rebuildable from the generated plugin payload, so
@@ -172,6 +169,17 @@ def build_packages(out_base: Path, version: str, keep: int) -> dict[str, object]
                 "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
             }
         manifest["artifacts"] = artifacts
+        if _completed_version(out_root):
+            previous = json.loads((out_root / "manifest.json").read_text(encoding="utf-8"))
+            def identity(data):
+                return {client: (value["sha256"], value["size"])
+                        for client, value in data["artifacts"].items()}
+            if identity(previous) != identity(manifest):
+                raise ValueError(f"Agent release {version} already exists with different content; bump the version")
+            # Idempotent builds retain the original published bytes.
+            for name in _prune_old_versions_locked(out_base, version, keep):
+                print(f"Pruned old version dir: {out_base / name}", file=sys.stderr)
+            return previous
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for client in artifacts:
             (out_root / client).mkdir(parents=True, exist_ok=True)
@@ -198,9 +206,9 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    version = read_version()
     out_base = (REPO_ROOT / args.out / "gms-remote-test").resolve()
     try:
+        version = read_version()
         manifest = build_packages(out_base, version, args.keep)
     except (OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)

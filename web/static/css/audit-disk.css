@@ -1,7 +1,100 @@
-/* Disk audit inherits audit-log/mail cards, header, filters and table-row sizing. */
-/* Disk audit contains three variable-height info cards. Let this column scroll
-   independently of the artifact table instead of shrinking/clipping cards. */
-#page-security-audit #audit-disk-panel .ui-aside-stack { scrollbar-gutter: stable; }
+/* Compact key/value groups within the shared audit sidebar cards. */
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ui-spacing-xs) calc(2 * var(--ui-spacing-sm));
+    padding: var(--ui-spacing-sm) var(--ui-spacing-md);
+    align-items: start;
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact > .audit-disk-fact-half {
+    grid-column: auto;
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact > div,
+#page-security-audit #audit-disk-panel .audit-disk-breakdown-grid > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--ui-spacing-xs);
+    line-height: 1.4;
+    min-width: 0;
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact div > :is(span, strong) {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact div > strong {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+/* A paired metric has its own label/value stack rather than four
+   adjacent inline strings. Ordinary category/status facts stay full-width. */
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact > .audit-disk-fact-half {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+    align-items: start;
+    gap: 0;
+    line-height: 1.3;
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact > .audit-disk-fact-half > strong {
+    text-align: start;
+    justify-self: start;
+}
+#page-security-audit #audit-disk-panel .audit-disk-section-title {
+    margin: 0;
+    color: var(--text-primary);
+    line-height: 1.4;
+}
+#page-security-audit #audit-disk-panel .audit-disk-section-title:not(:first-child) {
+    border-top: 1px solid var(--border-color);
+    padding-top: var(--ui-spacing-xs);
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts--compact > .audit-disk-breakdown-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ui-spacing-xs) var(--ui-spacing-sm);
+}
+#page-security-audit #audit-disk-panel .audit-disk-description {
+    margin: 0;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+#page-security-audit #audit-disk-panel .audit-side-footnote {
+    padding: var(--ui-spacing-xs) var(--ui-spacing-md);
+    line-height: 1.45;
+}
+#page-security-audit #audit-disk-panel .audit-notes-list {
+    padding: var(--ui-spacing-sm) var(--ui-spacing-md) var(--ui-spacing-sm) calc(2 * var(--ui-spacing-sm) + var(--ui-spacing-md));
+}
+#page-security-audit #audit-disk-panel .audit-notes-list li {
+    padding: 0;
+    line-height: 1.45;
+}
+#page-security-audit #audit-disk-panel .audit-notes-list li + li {
+    margin-top: var(--ui-spacing-xs);
+}
+@media (max-width: 800px) {
+    #page-security-audit #audit-disk-panel .audit-mail-facts--compact,
+    #page-security-audit #audit-disk-panel .audit-mail-facts--compact > .audit-disk-breakdown-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    #page-security-audit #audit-disk-panel .audit-mail-facts--compact > .audit-disk-fact-half {
+        grid-column: 1 / -1;
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: var(--ui-spacing-xs);
+    }
+    #page-security-audit #audit-disk-panel .audit-mail-facts--compact > .audit-disk-fact-half > strong {
+        text-align: end;
+    }
+}
 #page-security-audit .audit-disk-table { min-width: 1010px; table-layout: fixed; }
 #page-security-audit .audit-disk-table thead th {
     position: sticky; top: 0; z-index: 2;
@@ -14,8 +107,6 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #page-security-audit .audit-disk-row { cursor: pointer; }
-#page-security-audit .audit-disk-row.selected { background: color-mix(in srgb, var(--primary-color) 10%, var(--card-bg)); }
-#page-security-audit .audit-disk-row:focus-visible { outline: 2px solid var(--primary-light); outline-offset: -2px; }
 #page-security-audit .audit-disk-location { color: var(--text-secondary); }
 #page-security-audit .audit-disk-number { font-variant-numeric: tabular-nums; }
 #page-security-audit .audit-disk-priority {
@@ -24,10 +115,6 @@
 }
 #page-security-audit .audit-disk-priority.high { color: var(--danger-color); }
 #page-security-audit .audit-disk-priority.medium { color: var(--warning-color); }
-#page-security-audit .audit-disk-description {
-    margin: 0; padding: 2px 14px 14px; line-height: 1.6;
-    color: var(--text-secondary); overflow-wrap: anywhere;
-}
 
 
 /* Loading state is visible immediately, including when refreshed totals match. */
@@ -37,10 +124,6 @@
 #page-security-audit #audit-disk-refresh-btn:disabled {
     cursor: progress;
     opacity: 0.72;
-}
-#page-security-audit .audit-disk-breakdown-title {
-    padding: 9px 12px 5px;
-    border-top: 1px solid var(--border-color);
 }
 #page-security-audit #audit-disk-scanned-at {
     white-space: nowrap;
@@ -56,9 +139,6 @@
     border-color: var(--audit-accent);
     box-shadow: inset 0 0 0 1px var(--audit-accent);
 }
-#page-security-audit.page-ui-rework .audit-disk-stat-action:focus-visible {
-    outline: 2px solid var(--audit-accent); outline-offset: 2px;
-}
 /* Table header uses the existing typography; only its sort affordance changes. */
 #page-security-audit .audit-disk-sort-button {
     display: inline-flex; justify-content: center; align-items: center; gap: 6px;
@@ -68,9 +148,6 @@
 #page-security-audit .audit-disk-sort-button:hover,
 #page-security-audit .audit-disk-sort-button:focus-visible {
     color: var(--primary-light);
-}
-#page-security-audit .audit-disk-sort-button:focus-visible {
-    outline: 2px solid var(--primary-color); outline-offset: 3px;
 }
 #page-security-audit #audit-disk-sort-indicator {
     display: inline-block; min-width: 11px; color: var(--primary-light);

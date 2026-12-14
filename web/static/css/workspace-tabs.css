@@ -43,9 +43,7 @@
     background: transparent;
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: none;
 }
-.workspace-tabs::-webkit-scrollbar { display: none; }
 /* Keep complete tabs on desktop; long session lists still leave room for actions. */
 .workspace-header:has(> .workspace-actions:not([hidden])) > .workspace-tabs {
     max-width: calc(100% - 256px);
@@ -134,7 +132,6 @@
     overflow-x: auto;
     overflow-y: hidden;
     box-shadow: inset 0 -1px var(--border-color);
-    scrollbar-width: none;
 }
 .workspace-tabs--files > .workspace-tab {
     flex: 0 0 auto;

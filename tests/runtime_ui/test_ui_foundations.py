@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
+from tests.runtime_ui.table_geometry import assert_table_content_centered
 
 
 class RuntimeUiFoundationsTests(RuntimeUiHarness):
@@ -49,6 +50,168 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertEqual(result['file'], expected[:16])
                     self.assertIn('**生成时间**：' + expected, result['report'])
                     self.assertEqual(result['source'], '2026-12-01T23:59:58Z')
+        finally:
+            page.close()
+
+    def test_data_table_headers_fill_right_edge_without_unused_scrollbar_gutter(self):
+        """A table may scroll when needed but must not reserve an empty gutter."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width in (1912, 1792, 1440):
+                page.set_viewport_size({"width": width, "height": 856})
+                for name, selector in (
+                    ("devices", "#devices-main-view .devices-table-wrap"),
+                    ("users", "#users-main-view .users-table-wrap"),
+                ):
+                    page.evaluate("(pageName) => switchPage(pageName, null)", name)
+                    host = page.locator(selector)
+                    expect(host).to_be_visible()
+                    layout = host.evaluate("""host => {
+                        const table = host.querySelector('table');
+                        const last = table.tHead.rows[0].lastElementChild;
+                        const box = host.getBoundingClientRect();
+                        const style = getComputedStyle(host);
+                        const borderRight = parseFloat(style.borderRightWidth) || 0;
+                        return {
+                            gutter: style.scrollbarGutter,
+                            overflowY: host.scrollHeight > host.clientHeight + 1,
+                            overflowX: host.scrollWidth > host.clientWidth + 1,
+                            headerGap: box.right - borderRight - last.getBoundingClientRect().right,
+                            reserved: host.offsetWidth - host.clientWidth
+                                - (parseFloat(style.borderLeftWidth) || 0) - borderRight,
+                        };
+                    }""")
+                    with self.subTest(page=name, width=width):
+                        self.assertEqual(layout["gutter"], "auto", layout)
+                        if not layout["overflowY"] and not layout["overflowX"]:
+                            self.assertAlmostEqual(layout["reserved"], 0, delta=1, msg=layout)
+                            self.assertAlmostEqual(layout["headerGap"], 0, delta=1.5, msg=layout)
+                        if width == 1912:
+                            # Removing the permanent gutter must not disable
+                            # native scrolling when the table genuinely overflows.
+                            overflow = host.evaluate("""host => {
+                                const old = {height: host.style.height, minHeight: host.style.minHeight,
+                                             flex: host.style.flex, top: host.scrollTop};
+                                host.style.minHeight = '0px';
+                                host.style.height = '48px';
+                                host.style.flex = '0 0 48px';
+                                host.scrollTop = host.scrollHeight;
+                                const result = {
+                                    canScroll: host.scrollHeight > host.clientHeight + 1,
+                                    moved: host.scrollTop > 0,
+                                    gutter: getComputedStyle(host).scrollbarGutter,
+                                };
+                                Object.assign(host.style, {
+                                    height: old.height, minHeight: old.minHeight, flex: old.flex
+                                });
+                                host.scrollTop = old.top;
+                                return result;
+                            }""")
+                            self.assertTrue(overflow["canScroll"], overflow)
+                            self.assertTrue(overflow["moved"], overflow)
+                            self.assertEqual(overflow["gutter"], "auto", overflow)
+        finally:
+            page.close()
+
+    def test_native_table_scrollbar_track_starts_below_header_without_changing_cells(self):
+        """Check native table geometry and the actual painted scrollbar lane."""
+        from io import BytesIO
+
+        from PIL import Image
+
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({"width": 1440, "height": 900})
+            for name, selector in (
+                ("api-docs", ".api-docs-table"),
+                ("security-audit", ".audit-log-table"),
+                ("devices", ".device-management-table"),
+                ("users", ".users-table"),
+            ):
+                with self.subTest(workspace=name):
+                    page.evaluate("(name) => switchPage(name, null)", name)
+                    table = page.locator(f"#page-{name} {selector}")
+                    expect(table).to_be_visible()
+                    table.evaluate("""table => {
+                        const host = table.parentElement.cloneNode(false);
+                        host.id = 'native-table-track-fixture';
+                        host.style.cssText = 'position:fixed;left:140px;top:150px;'
+                            + 'width:1100px;height:260px;min-height:0;max-height:260px;'
+                            + 'overflow:auto;z-index:99999;border:0;padding:0;';
+                        const sample = table.cloneNode(false);
+                        sample.removeAttribute('id');
+                        sample.style.width = '100%';
+                        const colgroup = table.querySelector(':scope > colgroup');
+                        if (colgroup) sample.append(colgroup.cloneNode(true));
+                        sample.append(table.tHead.cloneNode(true));
+                        sample.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+                        const body = sample.createTBody();
+                        for (let i = 0; i < 50; i++) {
+                            const row = body.insertRow();
+                            for (let c = 0; c < sample.tHead.rows[0].cells.length; c++)
+                                row.insertCell().textContent = 'Record ' + i + ' / ' + c;
+                        }
+                        const group = body.insertRow().insertCell();
+                        group.colSpan = sample.tHead.rows[0].cells.length;
+                        group.textContent = 'Full width record';
+                        host.append(sample);
+                        table.parentElement.parentElement.append(host);
+                    }""")
+                    host = page.locator("#native-table-track-fixture")
+                    try:
+                        result = host.evaluate("""host => {
+                            const table = host.querySelector('table');
+                            const head = table.tHead;
+                            const row = table.tBodies[0].rows[0];
+                            const box = element => element.getBoundingClientRect();
+                            const h = box(head);
+                            return {
+                                display: getComputedStyle(table).display,
+                                cellDisplay: getComputedStyle(row.cells[0]).display,
+                                gutter: getComputedStyle(host).scrollbarGutter,
+                                headerHeight: h.height,
+                                headerTop: h.top - box(host).top,
+                                columnError: Math.max(...Array.from(head.rows[0].cells,
+                                    (cell, i) => Math.abs(box(cell).width - box(row.cells[i]).width))),
+                                spanWidth: box(table.tBodies[0].rows[50].cells[0]).width,
+                                tableWidth: box(table).width,
+                                scrollbarWidth: host.offsetWidth - host.clientWidth,
+                                overflow: host.scrollHeight > host.clientHeight + 1,
+                                headerColor: getComputedStyle(head.rows[0].cells[0]).backgroundColor,
+                            };
+                        }""")
+                        self.assertEqual(result["display"], "table", result)
+                        self.assertEqual(result["cellDisplay"], "table-cell", result)
+                        self.assertEqual(result["gutter"], "auto", result)
+                        self.assertTrue(result["overflow"], result)
+                        self.assertAlmostEqual(result["headerHeight"], 36, delta=1, msg=result)
+                        self.assertLessEqual(result["columnError"], 1, result)
+                        self.assertAlmostEqual(result["spanWidth"], result["tableWidth"], delta=2, msg=result)
+                        # Overlay-scrollbar/headless environments need not reserve a
+                        # lane. For classic scrollbars, inspect the rendered pixels
+                        # instead of treating a CSS declaration as visual proof.
+                        if result["scrollbarWidth"] >= 4:
+                            page.mouse.move(0, 0)
+                            image = Image.open(BytesIO(host.screenshot(scale="css"))).convert("RGB")
+                            rgb = tuple(int(part.strip()) for part in
+                                        result["headerColor"][4:-1].split(","))
+                            x = image.width - result["scrollbarWidth"] // 2
+                            for y in (8, 16, 24):
+                                self.assertEqual(image.getpixel((x, y)), rgb,
+                                                 (name, result, x, y))
+                        scroll = host.evaluate("""host => {
+                            const head = host.querySelector('thead');
+                            const top = head.getBoundingClientRect().top;
+                            host.scrollTop = 180;
+                            return {moved: host.scrollTop,
+                                headDelta: head.getBoundingClientRect().top - top};
+                        }""")
+                        self.assertGreater(scroll["moved"], 0, scroll)
+                        self.assertAlmostEqual(scroll["headDelta"], 0, delta=1, msg=scroll)
+                    finally:
+                        host.evaluate("host => host.remove()")
         finally:
             page.close()
 
@@ -119,7 +282,16 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                                     cell.innerHTML = '<div class="device-group-header">Worker</div>';
                                     groupHeight = group.getBoundingClientRect().height;
                                 }
+                                const centerOffset = cell => {
+                                    const bounds = cell.getBoundingClientRect();
+                                    const button = cell.querySelector('button');
+                                    const range = document.createRange();
+                                    range.selectNodeContents(cell);
+                                    const content = button ? button.getBoundingClientRect() : range.getBoundingClientRect();
+                                    return content.height ? (content.top + content.bottom - bounds.top - bounds.bottom) / 2 : 0;
+                                };
                                 results.push({
+                                    centerOffsets: [...head.rows[0].cells, ...row.cells].map(centerOffset),
                                     headerTheme: [...head.rows[0].cells].every(cell => {
                                         const style = getComputedStyle(cell);
                                         return style.backgroundColor === 'rgb(43, 38, 55)' && style.color === 'rgb(255, 255, 255)' && style.backgroundImage === 'none';
@@ -177,10 +349,86 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         self.assertTrue(item['middle'], item)
                         self.assertTrue(item['padding'], item)
                         self.assertTrue(item['headerTheme'], item)
+                        for offset in item.get('centerOffsets', []):
+                            self.assertLessEqual(abs(offset), 3, item)
                         if item['name'] == 'suite-file-table':
                             self.assertEqual(item['actionHeading'], 'center', item)
                         if item.get('groupHeight') is not None:
                             self.assertAlmostEqual(item['groupHeight'], 36, delta=1, msg=str(item))
+        finally:
+            page.close()
+
+    def test_cluster_native_scrollbar_activates_shared_base_and_insets_vertical_track(self):
+        """Standalone Cluster must not rely on Shell's global scrollbar styles."""
+        from io import BytesIO
+
+        from PIL import Image
+
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.goto(self.base_url + "/cluster", wait_until="domcontentloaded")
+            for body_id in ("devices", "jobs", "library", "suites"):
+                with self.subTest(table=body_id):
+                    page.evaluate("""bodyId => {
+                        const original = document.getElementById(bodyId).closest('table');
+                        const host = original.parentElement.cloneNode(false);
+                        host.id = 'cluster-scrollbar-fixture';
+                        host.style.cssText = 'position:fixed;left:20px;top:20px;width:640px;'
+                            + 'height:240px;overflow:auto;z-index:99999;border:0;'
+                            + 'padding:0;max-height:none;';
+                        const table = original.cloneNode(false);
+                        table.removeAttribute('id');
+                        table.style.minWidth = '900px';
+                        table.append(original.tHead.cloneNode(true));
+                        const body = table.createTBody();
+                        for (let i = 0; i < 60; i++) {
+                            const row = body.insertRow();
+                            for (let c = 0; c < table.tHead.rows[0].cells.length; c++)
+                                row.insertCell().textContent = 'Record ' + i + ' / ' + c;
+                        }
+                        host.append(table);
+                        document.body.append(host);
+                    }""", body_id)
+                    host = page.locator("#cluster-scrollbar-fixture")
+                    try:
+                        result = host.evaluate("""host => {
+                            const table = host.querySelector('table');
+                            return {
+                                baseWidth: getComputedStyle(host, '::-webkit-scrollbar').width,
+                                baseHeight: getComputedStyle(host, '::-webkit-scrollbar').height,
+                                width: host.offsetWidth - host.clientWidth,
+                                height: host.offsetHeight - host.clientHeight,
+                                tableDisplay: getComputedStyle(table).display,
+                                cellDisplay: getComputedStyle(table.tBodies[0].rows[0].cells[0]).display,
+                                headerColor: getComputedStyle(table.tHead.rows[0].cells[0]).backgroundColor,
+                                verticalOverflow: host.scrollHeight > host.clientHeight,
+                                horizontalOverflow: host.scrollWidth > host.clientWidth,
+                            };
+                        }""")
+                        self.assertEqual(result["baseWidth"], "8px", result)
+                        self.assertEqual(result["baseHeight"], "8px", result)
+                        self.assertEqual(result["tableDisplay"], "table", result)
+                        self.assertEqual(result["cellDisplay"], "table-cell", result)
+                        self.assertTrue(result["verticalOverflow"], result)
+                        self.assertTrue(result["horizontalOverflow"], result)
+                        if result["width"] >= 4:
+                            page.mouse.move(0, 0)
+                            image = Image.open(BytesIO(host.screenshot(scale="css"))).convert("RGB")
+                            rgb = tuple(int(part.strip()) for part in
+                                        result["headerColor"][4:-1].split(","))
+                            x = image.width - result["width"] // 2
+                            for y in (8, 16, 24):
+                                self.assertEqual(image.getpixel((x, y)), rgb,
+                                                 (body_id, result, x, y))
+                        moved = host.evaluate("""host => {
+                            host.scrollTop = 100;
+                            host.scrollLeft = 100;
+                            return [host.scrollTop, host.scrollLeft];
+                        }""")
+                        self.assertTrue(all(value > 0 for value in moved), moved)
+                    finally:
+                        host.evaluate("host => host.remove()")
         finally:
             page.close()
 
@@ -190,36 +438,37 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             self.goto_shell(page)
             for route in ('/gerrit-dashboard', '/redmine-agent', '/cluster',
                           '/automation', '/gms-update-center'):
-                with self.subTest(route=route):
-                    page.goto(self.base_url + route, wait_until='domcontentloaded')
-                    result = page.evaluate("""route => {
-                        const table = document.createElement('table');
-                        if (route === '/redmine-agent' || route === '/gerrit-dashboard') {
-                            table.className = 'dept-table';
-                        }
-                        table.innerHTML = '<thead><tr><th>名称</th><th>操作</th></tr></thead>'
-                            + '<tbody><tr><td>数据</td><td><button>编辑</button></td></tr></tbody>';
-                        table.style.width = '600px';
-                        document.body.append(table);
-                        try {
-                            return {
-                                header: table.tHead.rows[0].getBoundingClientRect().height,
-                                row: table.tBodies[0].rows[0].getBoundingClientRect().height,
-                                align: getComputedStyle(table.tBodies[0].rows[0].cells[0]).verticalAlign,
+                page.goto(self.base_url + route, wait_until='domcontentloaded')
+                for width, height in ((1792, 856), (1280, 720), (800, 720)):
+                    with self.subTest(route=route, width=width):
+                        page.set_viewport_size({'width': width, 'height': height})
+                        page.evaluate("""route => {
+                            const table = document.createElement('table');
+                            table.id = 'standalone-table-alignment';
+                            table.className = route === '/redmine-agent' || route === '/gerrit-dashboard'
+                                ? 'dept-table' : 'ui-table';
+                            table.innerHTML = '<thead><tr><th>名称</th><th>状态</th><th>选择</th><th>操作</th></tr></thead>'
+                                + '<tbody><tr><td>数据</td><td><span class="ui-status">正常</span></td>'
+                                + '<td><input type="checkbox"></td><td><button class="btn-xs">编辑</button></td></tr></tbody>';
+                            table.style.cssText = 'position:fixed;top:100px;left:0;width:600px';
+                            document.body.append(table);
+                        }""", route)
+                        table = page.locator('#standalone-table-alignment')
+                        try:
+                            samples = assert_table_content_centered(self, table, min_cells=8)
+                            self.assertTrue(all(abs(cell["rowHeight"] - 36) <= 1 for cell in samples), samples)
+                            result = table.evaluate("""table => ({
                                 headerAlignment: [...table.tHead.rows[0].cells].map(cell => getComputedStyle(cell).textAlign),
                                 headerTheme: [...table.tHead.rows[0].cells].every(cell => {
                                     const style = getComputedStyle(cell);
                                     return style.backgroundColor === 'rgb(43, 38, 55)' && style.color === 'rgb(255, 255, 255)' && style.backgroundImage === 'none';
-                                }),
-                            };
-                        } finally { table.remove(); }
-                    }""", route)
-                    self.assertAlmostEqual(result['header'], 36, delta=1, msg=str(result))
-                    self.assertAlmostEqual(result['row'], 36, delta=1, msg=str(result))
-                    self.assertEqual(result['align'], 'middle')
-                    self.assertTrue(result['headerTheme'], result)
-                    if route in ('/redmine-agent', '/gerrit-dashboard'):
-                        self.assertEqual(result['headerAlignment'], ['left', 'left'])
+                                })
+                            })""")
+                            self.assertTrue(result['headerTheme'], result)
+                            if route in ('/redmine-agent', '/gerrit-dashboard'):
+                                self.assertEqual(result['headerAlignment'], ['left'] * 4, result)
+                        finally:
+                            table.evaluate('table => table.remove()')
         finally:
             page.close()
 
@@ -323,12 +572,12 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                             [icon, '刷新中', 86], [long, '同步中', 96]]) {
                         const markup = button.innerHTML;
                         const before = button.getBoundingClientRect();
-                        const iconNode = button.querySelector('svg');
+                        const iconNode = button.querySelector('.ui-icon');
                         setActionButtonBusy(button, true, label);
                         const during = button.getBoundingClientRect();
                         const busy = button.disabled && button.getAttribute('aria-busy') === 'true';
-                        const matches = button.textContent.trim() === label;
-                        const preserved = button.querySelector('svg') === iconNode;
+                        const matches = button.textContent.trim() === (iconNode ? '🔄 ' : '') + label;
+                        const preserved = button.querySelector('.ui-icon') === iconNode && (!iconNode || iconNode.textContent === '🔄');
                         const fits = button.scrollWidth <= button.clientWidth + 1;
                         setActionButtonBusy(button, false);
                         const after = button.getBoundingClientRect();
@@ -348,7 +597,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     const overlapping = icon.disabled && icon.getAttribute('aria-busy') === 'true';
                     finishSecond();
                     await second;
-                    const settled = !icon.disabled && icon.textContent.trim() === '刷新';
+                    const settled = !icon.disabled && icon.textContent.trim() === '🔄 刷新';
                     try {
                         await withActionButtonBusy(plain, '查询中', async () => { throw new Error('failed'); });
                     } catch (_) {}
@@ -362,6 +611,46 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             self.assertTrue(result['overlapping'], result)
             self.assertTrue(result['settled'], result)
             self.assertTrue(result['failureRestored'], result)
+        finally:
+            page.close()
+
+    def test_refresh_emoji_in_static_and_dynamic_workspaces(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const selectors = [
+                    '#refresh-devices-btn',
+                    '#page-desktop .host-workspace-refresh-btn',
+                    '#page-terminal .host-workspace-refresh-btn',
+                    '[data-click="refreshCurrentDirectory"]',
+                ];
+                const staticIcons = selectors.map(selector => {
+                    const button = document.querySelector(selector);
+                    const icon = button?.querySelector('.ui-icon--emoji, .test-action-icon');
+                    return icon?.textContent === '🔄' && icon.getAttribute('aria-hidden') === 'true'
+                        && !button.querySelector('svg use[href$="#refresh"]');
+                });
+                const root = document.createElement('div');
+                root.className = 'host-workspace-surface';
+                root.innerHTML = hostWorkspaceEmptyView(0) + hostTerminalEmptyView(0)
+                    + hostTerminalEmptyView(0, 'adb');
+                document.body.append(root);
+                try {
+                    const busy = [...root.querySelectorAll('.host-pane-placeholder-busy .ui-icon--emoji')];
+                    return {staticIcons, busy: busy.map(icon => ({
+                        glyph: icon.textContent,
+                        animation: getComputedStyle(icon).animationName,
+                        font: getComputedStyle(icon).fontFamily,
+                    }))};
+                } finally { root.remove(); }
+            }""")
+            self.assertEqual(result['staticIcons'], [True] * 4)
+            self.assertEqual(len(result['busy']), 3)
+            for icon in result['busy']:
+                self.assertEqual(icon['glyph'], '🔄')
+                self.assertEqual(icon['animation'], 'host-pane-rotate')
+                self.assertIn('Emoji', icon['font'])
         finally:
             page.close()
 
@@ -447,7 +736,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 'Remount': '⚡',
                 '连接WiFi': '🛜', '锁定设备': '🔒', '解锁设备': '🔓',
                 '烧写固件': '🔥', '烧写 GSI': '🔥', '启动 VNC': '🚀',
-                '设备亮屏': '📲', '设备投屏': '📺', 'ADB 接入': '🔌', 'USB/IP': '📱',
+                '亮屏解锁': '📲', '设备投屏': '📺', 'ADB 接入': '🔌', 'USB/IP': '📱',
             }.items():
                 self.assertEqual(icons[label]['emoji'], glyph, (label, data))
             self.assertIsNone(icons['Remount']['symbol'])

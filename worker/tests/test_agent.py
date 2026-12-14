@@ -13,6 +13,7 @@ import pytest
 
 from foundation.command_result import CommandResult
 from foundation.log_setup import request_correlation
+from foundation.remote_execution import begin_remote_execution, load_remote_execution
 from worker.app import WorkerAgent, manage_local_vnc, restart_local_vnc
 from worker.client import ControllerClient
 from worker.config import WorkerConfig
@@ -592,7 +593,34 @@ def test_restart_fails_interrupted_background_command_but_preserves_managed_job(
     assert [item["id"] for item in interrupted] == ["cmd-flash"]
     assert runtime.previous_command("cmd-flash")["status"] == "failed"
     assert runtime.previous_command("cmd-flash")["result"]["reconcile_required"] is True
+    assert runtime.previous_command("cmd-flash")["result"]["remote_confirmation"] == "unconfirmed"
     assert runtime.previous_command("cmd-test")["status"] == "running"
+
+
+def test_restart_reports_the_device_execution_without_confirming_exit(tmp_path):
+    config = worker_config(tmp_path)
+    agent = WorkerAgent(config)
+    agent.client = MagicMock()
+    command = {
+        "id": "cmd-aoa",
+        "command_type": "device_action",
+        "payload": {"action": "aoa_sequence", "remote_execution_id": "aoa-exec"},
+    }
+    with patch("worker.app.threading.Thread"), patch("worker.app.execute_device_action") as execute:
+        agent.handle(command)
+        execute.assert_not_called()
+    assert agent.runtime.previous_command("cmd-aoa")["result"] == {"execution_id": "aoa-exec"}
+    begin_remote_execution("aoa_remote", execution_id="aoa-exec", task_id="cmd-aoa")
+
+    restarted = WorkerAgent(config)
+    interrupted, = restarted.runtime.fail_interrupted_commands()
+    assert interrupted["result"] == {
+        "success": False, "reconcile_required": True,
+        "remote_confirmation": "unconfirmed", "execution_id": "aoa-exec",
+    }
+    assert restarted.runtime.unsynced_commands() == [interrupted]
+    execution = load_remote_execution("aoa-exec")
+    assert execution is not None and execution.disconnected and not execution.exit_confirmed
 
 
 def test_unsynced_command_result_survives_restart_until_controller_accepts_it(tmp_path):
@@ -1175,11 +1203,13 @@ def test_recoverable_jobs_finalizes_missing_stopping_process(tmp_path):
     assert "restarting" in row["error"]
 
 
-def test_finish_recovered_stopping_job_stays_cancelled(tmp_path):
+@pytest.mark.parametrize("exit_marker", ["0", None])
+def test_finish_recovered_stopping_job_requires_exit_evidence(tmp_path, exit_marker):
     runtime = WorkerRuntime(worker_config(tmp_path))
     work_dir = runtime.config.data_root / "jobs" / "job-1" / "attempt-1"
     work_dir.mkdir(parents=True)
-    (work_dir / "exit_code").write_text("0", encoding="utf-8")
+    if exit_marker is not None:
+        (work_dir / "exit_code").write_text(exit_marker, encoding="utf-8")
     with runtime.connect() as conn:
         conn.execute(
             """INSERT INTO jobs
@@ -1190,10 +1220,16 @@ def test_finish_recovered_stopping_job_stays_cancelled(tmp_path):
             (str(work_dir),),
         )
 
-    recovered = runtime.recoverable_jobs()
+    with patch.object(runtime, "pid_alive", return_value=exit_marker is None):
+        recovered = runtime.recoverable_jobs()
     assert [job["worker_job_id"] for job in recovered] == ["wj-stop"]
     result = runtime.finish_recovered_job("wj-stop")
-
+    if exit_marker is None:
+        assert result["status"] == "failed"
+        assert result["exit_code"] is None
+        assert result["remote_exit_confirmed"] is False
+        return
+    assert result["remote_exit_confirmed"] is True
     assert result["status"] == "cancelled"
 
 

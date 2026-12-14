@@ -1,24 +1,24 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-ui-type-root="automation" data-refresh-workspace="automation" data-refresh-query="tab run">
+<html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="automation" data-refresh-workspace="automation" data-refresh-query="tab run">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GMS ATS</title>
-    <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
+    <link rel="stylesheet" href="/static/css/theme.css">
     <style>
 {{AUTOMATION_CSS}}
     </style>
-<link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
-<script src="/static/js/password-controls.js?v=a21d75b1428d" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c">
-<link rel="stylesheet" href="/static/css/loading-orbit.css?v=c50b08f4d157">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
-    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
+<link rel="stylesheet" href="/static/css/modal.css">
+<link rel="stylesheet" href="/static/css/modal-tech.css">
+<link rel="stylesheet" href="/static/css/form-controls.css">
+<script src="/static/js/password-controls.js" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css">
+<link rel="stylesheet" href="/static/css/loading-orbit.css">
+<link rel="stylesheet" href="/static/css/ui-foundations.css">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css">
+    <link rel="stylesheet" href="/static/css/typography.css">
 </head>
 <body class="ui-standalone-controls">
     <main class="ats-shell">
@@ -26,10 +26,10 @@
     <nav class="workflow-tabs workspace-tabs" role="tablist" aria-label="GMS ATS workflow">
         <button type="button" role="tab" aria-selected="true" class="workflow-tab active workspace-tab" data-workflow="runs" data-click="switchWorkflowPane" data-a0="runs">自动化任务</button>
         <button type="button" role="tab" aria-selected="false" class="workflow-tab workspace-tab" data-workflow="plans" data-click="switchWorkflowPane" data-a0="plans">定时计划</button>
+        <button id="ops-indicator" type="button" role="tab" aria-selected="false" class="workflow-tab workspace-tab" data-workflow="ops" data-click="switchWorkflowPane" data-a0="ops" title="查看自动化运行告警">运行告警</button>
     </nav>
     <div class="ats-actions workspace-actions">
         <span id="worker-indicator" class="worker-dot down" title="Worker 状态">Worker</span>
-        <button id="ops-indicator" type="button" class="worker-dot down" data-click="switchWorkflowPane" data-a0="ops" title="运行告警">运行告警</button>
         <button type="button" data-click="loadAll" data-busy-size="short">刷新</button>
         <button type="button" class="primary" data-workflow="create" data-click="switchWorkflowPane" data-a0="create">新建任务</button>
         <button type="button" id="ats-new-plan" class="primary" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button>
@@ -38,33 +38,33 @@
             <div class="ats-more-dropdown ui-more-dropdown">
                 <div id="ats-plan-menu" hidden><button type="button" data-click="openPlanImport">导入计划</button><button type="button" id="plan-export-selected" data-click="exportSelectedPlan" disabled>导出所选模板</button><button type="button" id="plan-bulk-pause" data-click="bulkPauseTestPlans" disabled>批量暂停所选</button><button type="button" id="plan-bulk-edit" data-click="openPlanBatchEditor" disabled>批量设置调度</button></div>
                 <button type="button" data-click="switchWorkflowPane" data-a0="build">独立构建任务</button>
-                <button type="button" data-click="pollGerrit">轮询 Gerrit</button>
+                <button type="button" data-click="pollGerrit" title="立即拉取 Gerrit 并按运行模板创建新任务；这是真实操作，不是试运行">轮询 Gerrit（创建新运行）</button>
                 <button type="button" data-click="tickWorker" data-a0="http">推进队列</button>
             </div>
         </details>
     </div>
   <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧面板；state.js 复用同一结果。 -->
-  <script src="/automation/tab-boot.js?v=20261204-first-tab-paint"></script>
+  <script src="/automation/tab-boot.js"></script>
 </header>
 <script src="/static/js/embedded-ui/resource-registry.js"></script>
-<script src="/static/js/workspace-tabs.js?v=fe73bbc69f40"></script>
-<script src="/static/js/embedded-workspace.js?v=51f19fe7e869" data-embedded-header></script>
-<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
-<script src="/static/js/dialog-prompts.js?v=d30e54c4b4c9"></script>
-<script src="/static/js/dialog-frame.js?v=75098fde466a"></script>
+<script src="/static/js/workspace-tabs.js"></script>
+<script src="/static/js/embedded-workspace.js" data-embedded-header></script>
+<script src="/static/js/modal-lifecycle.js"></script>
+<script src="/static/js/dialog-prompts.js"></script>
+<script src="/static/js/dialog-frame.js"></script>
 
 <section class="workflow-surface ui-page-edge">
     <section id="workflow-pane-plans" class="workflow-pane" aria-hidden="true">
         <div class="task-main-layout ui-workspace-stack">
-            <section class="panel stage-panel ui-panel-frame">
+            <section class="panel stage-panel ui-workspace-panel ui-panel-unframed">
                 <div class="stage-pane">
-                    <form class="ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="定时计划筛选" data-submit="applyPlanFilters" data-prevent>
+                    <form class="ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="定时计划筛选" data-submit="applyPlanFilters" data-prevent>
                         <input id="test-plan-label-filter" class="ui-toolbar-search--grow" type="search" maxlength="100" aria-label="搜索计划名称或标签" placeholder="搜索计划名称 / 标签">
-                        <select class="ui-toolbar-select--regular" id="test-plan-status-filter" aria-label="计划状态" data-change="applyPlanFilters"><option value="">全部状态</option><option value="enabled">已启用</option><option value="paused">已暂停</option></select>
+                        <select class="ui-toolbar-select--regular" id="test-plan-status-filter" aria-label="计划状态" data-change="applyPlanFilters"><option value="">全部状态</option><option value="manual">手动执行</option><option value="enabled">已启用</option><option value="paused">已暂停</option></select>
                         <button type="submit">筛选</button><button type="button" data-click="resetPlanFilters" data-busy-size="plain">重置筛选</button>
                         <span id="plan-selection-count" class="muted" aria-live="polite">已选 0 项</span>
                     </form>
-                    <div class="list-table-wrap task-table-scroll ui-workspace-scroll"><table class="ui-table list-table ats-plan-table"><thead><tr><th><input type="checkbox" id="plan-select-page" aria-label="选择本页计划" data-change="selectVisiblePlans"></th><th>计划名称 / 标签</th><th>测试步骤</th><th>执行周期</th><th>下次执行</th><th>上次执行</th><th>状态</th><th>操作</th></tr></thead><tbody id="test-plan-list"></tbody></table><div id="plan-list-empty" class="ui-empty-state"><span id="plan-list-empty-message">正在加载定时计划…</span><button type="button" id="plan-empty-create" aria-label="从空列表新建计划" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button></div></div>
+                    <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table ats-plan-table"><thead><tr><th><input type="checkbox" id="plan-select-page" aria-label="选择本页计划" data-change="selectVisiblePlans"></th><th>计划名称 / 标签</th><th>测试步骤</th><th>执行周期</th><th>下次执行</th><th>上次执行</th><th>状态</th><th>操作</th></tr></thead><tbody id="test-plan-list"></tbody></table><div id="plan-list-empty" class="ui-empty-state"><span id="plan-list-empty-message">正在加载定时计划…</span><button type="button" id="plan-empty-create" aria-label="从空列表新建计划" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button></div></div>
                     <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="定时计划分页"><span id="plan-page-label" aria-live="polite">共 0 项</span><label>每页<select id="plan-page-limit" data-change="applyPlanFilters"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label><button type="button" id="plan-page-prev" data-click="changePlanPage" data-a0="-1" disabled>上一页</button><button type="button" id="plan-page-next" data-click="changePlanPage" data-a0="1" disabled>下一页</button></nav>
                 </div>
             </section>
@@ -72,10 +72,10 @@
     </section>
 
     <section id="workflow-pane-runs" class="workflow-pane active" aria-hidden="false"><div class="task-main-layout ui-workspace-stack"><div id="dashboard-stats" class="dashboard-stats"></div>
-        <section class="panel stage-panel ui-panel-frame">
+        <section class="panel stage-panel ui-workspace-panel ui-panel-unframed">
             <div id="runs-blocker-banner"></div>
             <div class="stage-pane">
-                <form class="ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="自动化任务筛选" data-submit="applyRunHistoryFilters" data-a0="runs" data-prevent>
+                <form class="ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar" aria-label="自动化任务筛选" data-submit="applyRunHistoryFilters" data-a0="runs" data-prevent>
                     <input id="history-query-runs" class="ui-toolbar-search--grow" type="search" maxlength="256" aria-label="搜索任务" placeholder="搜索任务 / 设备 / 运行 ID">
                     <select class="ui-toolbar-select--regular" id="history-status-runs" aria-label="运行状态" data-change="applyRunHistoryFilters" data-a0="runs"><option value="">全部状态</option><option value="queued">排队中</option><option value="running">进行中</option><option value="testing">测试中</option><option value="completed">已完成</option><option value="failed">执行失败</option><option value="cancelled">已取消</option></select>
                     <select class="ui-toolbar-select--regular" id="history-profile_id-runs" aria-label="运行模板"><option value="">全部模板</option></select>
@@ -84,7 +84,7 @@
                     <label class="history-report-filter ui-choice-row"><input id="history-reports-only-runs" type="checkbox" data-change="applyRunHistoryFilters" data-a0="runs">仅已生成报告</label><div class="ui-toolbar-actions"><button type="submit" class="primary" data-busy-size="short">筛选</button><button type="button" data-click="clearRunHistoryFilters" data-a0="runs" data-busy-size="plain">重置筛选</button></div>
                 </form>
 
-                <div class="list-table-wrap task-table-scroll ui-workspace-scroll"><table class="ui-table list-table task-table"><thead><tr><th>任务 / 运行 ID</th><th>设备 / 主机</th><th>测试范围</th><th>当前阶段</th><th title="执行完成不代表用例全部通过；无可靠统计的记录显示结果待确认">执行状态 / 结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="automation-runs"></tbody></table><div id="task-list-empty" class="ui-empty-state"><span id="task-list-empty-message">正在加载自动化任务…</span><button type="button" id="task-empty-create" aria-label="从空列表新建任务" data-click="switchWorkflowPane" data-a0="create" hidden>新建任务</button></div></div>
+                <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table task-table"><thead><tr><th>任务 / 运行 ID</th><th>设备 / 主机</th><th>测试范围</th><th>当前阶段</th><th title="执行完成不代表用例全部通过；无可靠统计的记录显示结果待确认">执行状态 / 结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="automation-runs"></tbody></table><div id="task-list-empty" class="ui-empty-state"><span id="task-list-empty-message">正在加载自动化任务…</span><button type="button" id="task-empty-create" aria-label="从空列表新建任务" data-click="switchWorkflowPane" data-a0="create" hidden>新建任务</button></div></div>
                 <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="运行记录分页">
                     <span id="history-page-runs" aria-live="polite">第 1 页</span>
                     <label>每页<select id="history-limit-runs" data-change="applyRunHistoryFilters" data-a0="runs"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label>
@@ -124,7 +124,7 @@
                             <button type="button" data-click="refreshSelectedBuildLog" data-busy-size="plain">刷新日志</button>
                         </div>
                     </div>
-                    <pre id="build-log" class="log-view ui-log-content">选择构建任务查看日志。</pre>
+                    <pre id="build-log" class="log-view ui-log-content ui-scroll--stable">选择构建任务查看日志。</pre>
                 </div>
             </div>
         </section>
@@ -132,22 +132,15 @@
 
     <section id="workflow-pane-ops" class="workflow-pane" aria-hidden="true">
         <section class="panel stage-panel">
-            <div class="panel-header ui-panel-heading stage-header">
-                <div class="stage-title-block">
-                    <span class="stage-nav-label">运维</span>
-                    <span class="panel-description">全局停机开关与运维事件台账（无人值守告警）</span>
-                </div>
-                <div class="log-actions">
-                    <button type="button" data-click="switchWorkflowPane" data-a0="runs">任务监控</button>
-                    <button type="button" data-click="loadOpsStatus" data-busy-size="plain">刷新状态</button>
+            <div class="ui-panel-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" role="toolbar" aria-label="运行告警操作">
+                <strong>运行告警</strong>
+                <div class="ui-toolbar-actions">
+                    <button type="button" data-click="refreshOpsPanel" data-busy-size="plain">刷新</button>
                     <button type="button" id="ops-kill-switch" data-click="toggleKillSwitch" data-busy-size="plain">暂停推进</button>
                 </div>
             </div>
-            <div class="stage-pane">
-                <div id="ops-status-strip" class="run-value muted"></div>
-                <p class="history-help">暂停推进（kill-switch）只停止新的自动化运行认领与计划调度；正在执行的步骤完成后停止，超时清理、磁盘卫生与告警照常运行。恢复后队列自动继续。</p>
-                <div id="ops-disk" class="run-value muted"></div>
-                <div id="ops-events" class="run-list"></div>
+            <div class="stage-pane ats-ops-pane">
+                <div id="ops-events" class="ats-ops-table-scroll ui-workspace-scroll" aria-label="运行告警记录"></div>
             </div>
         </section>
     </section>
@@ -163,14 +156,14 @@
                         <div class="tech-field-card tech-field-stack" data-plan-single><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#edit"></use></svg></span><label for="test-plan-name">计划名称</label><input id="test-plan-name" maxlength="100" required placeholder="例如 RK3576 每夜兼容性回归"></div>
                         <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#grid"></use></svg></span><label for="test-plan-labels">计划标签（逗号分隔）</label><input id="test-plan-labels" maxlength="1000" placeholder="rk3576, Android15, nightly"></div>
                         <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg></span><label for="test-plan-kind">执行方式</label><select id="test-plan-kind" data-change="syncTestPlanSchedule"><option value="manual">手动执行</option><option value="interval">固定间隔</option><option value="daily">每日</option><option value="weekly">每周</option></select></div>
-                        <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#globe"></use></svg></span><label for="test-plan-timezone">时区</label><input id="test-plan-timezone" value="Asia/Shanghai" maxlength="64" required></div>
+                        <div class="tech-field-card tech-field-stack" id="test-plan-timezone-field" hidden><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#globe"></use></svg></span><label for="test-plan-timezone">时区</label><input id="test-plan-timezone" value="Asia/Shanghai" maxlength="64" required></div>
                         <div class="tech-field-card tech-field-stack" id="test-plan-interval-field" hidden><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><label for="test-plan-interval">间隔（分钟）</label><input id="test-plan-interval" type="number" min="5" max="10080" value="1440"></div>
                         <div class="tech-field-card tech-field-stack" id="test-plan-time-field" hidden><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><label for="test-plan-time">当地时间</label><input id="test-plan-time" type="time" value="02:00"></div>
                     </div>
                     <div id="test-plan-weekdays" class="plan-weekdays" hidden>
                         <span>星期</span><label><input type="checkbox" value="0" checked>一</label><label><input type="checkbox" value="1">二</label><label><input type="checkbox" value="2">三</label><label><input type="checkbox" value="3">四</label><label><input type="checkbox" value="4">五</label><label><input type="checkbox" value="5">六</label><label><input type="checkbox" value="6">日</label>
                     </div>
-                    <div class="plan-options"><label data-plan-single><input id="test-plan-enabled" type="checkbox">启用自动调度</label><label data-plan-single><input id="test-plan-stop-on-failure" type="checkbox" checked>失败或结果待确认时停止后续步骤</label></div>
+                    <div class="plan-options"><label data-plan-single id="test-plan-enabled-field" hidden><input id="test-plan-enabled" type="checkbox">启用自动调度</label><label data-plan-single><input id="test-plan-stop-on-failure" type="checkbox" checked>失败或结果待确认时停止后续步骤</label></div>
                     <section data-plan-single class="ui-panel-frame ats-plan-steps"><div class="ui-panel-heading"><strong>测试步骤</strong><div class="ui-toolbar-actions"><button data-plan-single type="button" data-click="switchWorkflowPane" data-a0="create">添加测试步骤</button></div></div><p id="test-plan-draft-description" class="field-hint ats-help">添加测试步骤后保存；保存前不会启动任务。</p><ol id="test-plan-draft" class="plan-draft"></ol></section>
 
                     <p class="field-hint ats-help">同一计划不重叠执行。服务恢复后只处理一次到期执行，不补跑全部漏掉的周期；每步执行前重新检查权限与资源。</p>
@@ -189,7 +182,7 @@
   <div class="modal-content modal-xl tech-dialog modal-pin">
     <svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-create-title">新建自动化任务</h2></div><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body ats-modal-body"><nav class="ui-segmented task-wizard-steps" aria-label="任务创建步骤"><button type="button" class="btn-xs active" aria-current="step" data-click="setTaskWizardStep" data-a0="1">1 任务类型</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="2">2 测试配置</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="3" disabled>3 执行确认</button></nav><section class="task-wizard" data-wizard-step="1">
+    <div class="modal-body ats-modal-body"><nav class="ui-segmented task-wizard-steps" aria-label="任务创建步骤"><button type="button" class="btn-xs active" aria-current="step" data-click="setTaskWizardStep" data-a0="1">1 任务来源</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="2">2 执行环境</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="3" disabled>3 测试策略</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="4" disabled>4 确认执行</button></nav><section class="task-wizard" data-wizard-step="1">
         <div class="create-layout">
             <div class="create-fields">
             <section class="panel profile-panel" data-task-step="1">
@@ -216,14 +209,16 @@
                         <span id="automation-profile-summary" class="field-hint">模板自动回填参数，可在本次任务中调整</span>
                     </label></div>
                     <details class="profile-dryrun">
-                        <summary>Gerrit 匹配调试（可选）</summary>
+                        <summary>Gerrit 匹配调试（只匹配，不触发构建）</summary>
                         <div class="compact-stack">
-                            <input id="dryrun-project" placeholder="project（如 rk3576_android16）">
-                            <input id="dryrun-branch" placeholder="branch（如 master）">
-                            <input id="dryrun-change-id" placeholder="Change-Id / change number">
-                            <input id="dryrun-patchset" placeholder="patchset（如 7）">
-                            <button type="button" data-click="dryRunProfile" data-busy-size="plain">试运行</button>
-                            <div id="dryrun-result" class="muted"></div>
+                            <div class="ui-form-grid ui-form-grid--wide">
+                                <label>项目<input id="dryrun-project" placeholder="如 rk3576_android16"></label>
+                                <label>分支<input id="dryrun-branch" placeholder="如 master"></label>
+                                <label>Change-Id<input id="dryrun-change-id" placeholder="Change-Id / change number"></label>
+                                <label>Patchset<input id="dryrun-patchset" placeholder="如 7"></label>
+                            </div>
+                            <p class="field-hint">这里只按运行模板的 Gerrit 规则试算是否匹配，不访问 Gerrit、不创建运行；真实触发由「轮询 Gerrit」或后端 Webhook 完成。</p>
+                            <div class="ats-dryrun-actions"><div id="dryrun-result" class="muted" aria-live="polite"></div><button type="button" data-click="dryRunProfile" data-busy-size="plain">匹配试运行</button></div>
                         </div>
                     </details>
                 </div>
@@ -248,12 +243,8 @@
                             <span id="artifact-mode-hint" class="field-hint">输入已有固件路径或受支持的下载 URL</span>
                         </label>
                     </div>
-                    <div id="build-config-section" class="build-config-section ui-panel-frame">
-                    <div class="build-config-heading ui-panel-heading">
-                        <strong>源码编译参数</strong>
-                        <span>复用 SDK 配置 · 保留构建权限校验</span>
-                    </div>
-                    <div id="automation-build-fields" class="build-config-fields ui-aside-body">
+                    <div id="build-config-section" class="build-config-section">
+                    <div id="automation-build-fields" class="build-config-fields">
                         <div class="form-row ui-form-grid ui-form-grid--wide build-source-row">
                             <label>编译服务器
                                 <select id="build-server"></select>
@@ -264,7 +255,16 @@
                                 <span id="build-template-hint" class="field-hint">模板限定初始化、编译超时和产物规则</span>
                             </label>
                         </div>
-                        <div class="form-row ui-form-grid ui-form-grid--wide build-target-row">
+                        <div class="form-row ui-form-grid ui-form-grid--wide build-sdk-row">
+                            <label>SDK 来源
+                                <select id="build-sdk-source"></select>
+                                <span id="build-sdk-source-status" class="field-status">不绑定 SDK 来源；仍按源码目录与 Lunch Target 执行</span>
+                            </label>
+                            <label>SDK Revision
+                                <input id="build-sdk-revision" maxlength="128" placeholder="留空使用来源默认 Revision" data-input="invalidateRunPreflight">
+                            </label>
+                        </div>
+                        <div class="compact-stack build-target-row">
                             <label>源码目录
                                 <div class="inline-field">
                                     <select id="build-workspace"></select>
@@ -280,14 +280,27 @@
                                 <span id="build-lunch-status" class="field-status">选择源码目录后自动读取该目录的 Lunch Target</span>
                             </label>
                         </div>
+                        <div id="gerrit-patch-section" class="compact-stack gerrit-patch-section" hidden>
+                            <label class="ui-choice-row"><input type="checkbox" id="build-gerrit-enabled" data-change="toggleGerritPatchInputs"> 应用 Gerrit 补丁（编译前检出指定 Change / Patchset）</label>
+                            <div id="gerrit-patch-fields" class="form-row ui-form-grid ui-form-grid--wide" hidden>
+                                <label>Change（必填数字）<input id="build-gerrit-change" inputmode="numeric" maxlength="16" placeholder="Gerrit change 编号" data-input="invalidateRunPreflight"></label>
+                                <label>Patchset（必填数字）<input id="build-gerrit-patchset" inputmode="numeric" maxlength="8" placeholder="补丁集编号" data-input="invalidateRunPreflight"></label>
+                                <div class="inline-field">
+                                    <button type="button" data-click="resolveGerritPatchset" data-busy-size="short">查询补丁</button>
+                                    <span id="build-gerrit-patch-info" class="field-status" aria-live="polite"></span>
+                                </div>
+                            </div>
+                            <p class="field-hint">仅提交数字 Change 与 Patchset；commit 由构建服务在编译前解析校验，客户端不提交 SHA。自动触发仍由服务端配置管理。</p>
+                        </div>
                         <label class="build-command-field">编译命令
-                            <select id="build-command" title="./build.sh -UCKApu -J 8">
-                                <option value="./build.sh -UCKApu -J 8">./build.sh -UCKApu -J 8</option>
-                                <option value="./build.sh -UACKu -J 8">./build.sh -UACKu -J 8</option>
-                                <option value="./build.sh -UCKApu">./build.sh -UCKApu</option>
-                                <option value="./build.sh -UACKu">./build.sh -UACKu</option>
-                            </select>
-                            <span class="field-hint">命令在源码目录与 Lunch Target 确认后执行，选项由编译模板提供</span>
+                            <input id="build-command" type="text" list="ats-build-command-suggestions" value="./build.sh -UCKApu -J 8" autocomplete="off" spellcheck="false">
+                            <datalist id="ats-build-command-suggestions">
+                                <option value="./build.sh -UCKApu -J 8"></option>
+                                <option value="./build.sh -UACKu -J 8"></option>
+                                <option value="./build.sh -UCKApu"></option>
+                                <option value="./build.sh -UACKu"></option>
+                            </datalist>
+                            <span class="field-hint">可直接输入或选择常用命令；仍由构建模板校验，禁止越过命令安全规则</span>
                         </label>
                     </div>
                     </div>
@@ -295,10 +308,10 @@
             </section>
             <section class="panel test-panel" data-task-step="2">
                 <div class="panel-header ui-panel-heading guided-header">
-                    <span class="step-index" id="step-3">3</span>
+                    <span class="step-index" id="step-3">2</span>
                     <div class="guided-copy">
-                        <div>设备与测试</div>
-                        <div class="panel-description">选择执行主机、设备和 GMS 测试范围</div>
+                        <div>设备与连接</div>
+                        <div class="panel-description">选择执行主机与设备，按需配置恢复及网络</div>
                     </div>
                 </div>
                 <div class="panel-body compact-stack">
@@ -315,9 +328,47 @@
                             </div>
                             <button type="button" data-click="loadDevices" data-a0="true" data-busy-size="short">刷新</button>
                         </div>
-                        <div id="automation-device-list" class="checkbox-list device-checkbox-grid"></div>
+                        <div id="automation-device-list" class="checkbox-list device-checkbox-grid ui-scroll--stable"></div>
                     </fieldset>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
+                        <label><span id="automation-aoa-caption">AOA 恢复（可选）</span>
+                            <select id="automation-aoa-profile" data-change="onAoaProfileChange">
+                                <option value="">沿用任务模板</option>
+                                <option value="off">不执行 AOA</option>
+                            </select>
+                        </label>
+                        <label>ADB 恢复等待（秒，0 沿用配置）
+                            <input id="automation-aoa-wait" type="number" min="0" max="600" value="0" data-input="invalidateRunPreflight">
+                        </label>
+                    </div>
+                    <label id="automation-aoa-replay-field" class="ui-choice-row"><input id="automation-aoa-replay" type="checkbox" data-change="onAoaReplayChange"> 烧写后必须回放（默认仅在 ADB 不可用时恢复）</label>
+                    <p class="field-hint">AOA 配置从当前账号的 AOA 工作台读取；烧写后仅在设备 ADB 不可用时触发恢复，由服务器冻结并校验配置、固件兼容声明及 USB 物理身份。</p>
+                    <label for="automation-wifi-ssid">连接并验证 Wi-Fi（可选）</label>
+                    <div class="inline-field">
+                        <input id="automation-wifi-ssid" maxlength="32" data-input="invalidateRunPreflight" placeholder="留空跳过 Wi-Fi">
+                        <button type="button" data-click="useDefaultWorkflowWifi" data-busy-size="long">使用默认 Wi-Fi</button>
+                    </div>
+                    <p class="field-hint ats-help">复用测试界面保存的 SSID 和密码；仅保存 SSID，执行时由服务端读取凭据。仅支持单设备，验证失败不会启动测试。</p>
+                </div>
+            </section>
+            <section class="panel test-panel" data-task-step="3">
+                <div class="panel-header ui-panel-heading guided-header">
+                    <span class="step-index">3</span>
+                    <div class="guided-copy">
+                        <div>测试配置</div>
+                        <div class="panel-description">测试范围、失败 Retry 与高级参数</div>
+                    </div>
+                </div>
+                <div class="panel-body compact-stack">
+                    <div class="form-row ui-form-grid ui-form-grid--wide">
+                        <label>测试执行方式
+                            <select id="automation-test-mode" data-change="onAutomationTestModeChange">
+                                <option value="">沿用模板（模板含历史报告时按 Retry 执行）</option>
+                                <option value="normal">正常测试（重跑选定的测试范围）</option>
+                                <option value="retry">指定历史报告 Retry（只重跑报告内失败用例）</option>
+                                <option value="skip">不执行测试（仅固件准备）</option>
+                            </select>
+                        </label>
                         <label>测试类型
                             <select id="automation-test-type" data-change="onTestTypeChange">
                                 <option value="CTS">CTS</option>
@@ -330,20 +381,31 @@
                                 <option value="APTS">APTS</option>
                             </select>
                         </label>
-                        <label>测试套件
+                    </div>
+                    <label>测试套件
                             <select id="automation-test-suite" data-change="onTestSuiteChange">
                                 <option value="">自动匹配最新套件</option>
                             </select>
-                        </label>
-                    </div>
+                    </label>
                     <label>测试模块
                         <input id="automation-test-module" data-input="invalidateRunPreflight">
                     </label>
+                    <div class="compact-stack" id="automation-retry-fields" hidden>
+                        <label for="automation-retry-dir">历史报告目录（原始结果目录名）</label>
+                        <div class="inline-field">
+                            <input id="automation-retry-dir" maxlength="256" readonly placeholder="通过「选择报告」挑选历史报告目录" aria-describedby="automation-retry-summary">
+                            <button type="button" data-click="browseRetryReports" data-busy-size="long"><span aria-hidden="true">📁</span> 选择报告</button>
+                        </div>
+                        <select id="automation-retry-report-options" aria-label="选择原始报告文件夹" data-change="selectRetryReport" hidden></select>
+                        <input id="automation-retry-source" type="hidden">
+                        <p id="automation-retry-summary" class="field-hint" aria-live="polite">选择历史报告后，使用当前测试主机与套件重跑其中的失败用例；不重新构建或烧写。</p>
+                    </div>
+                    <div class="ui-panel-heading"><strong>失败用例自动 Retry</strong></div>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>失败用例自动重试上限<input id="automation-max-retries" type="number" min="0" max="5" value="0" data-input="invalidateRunPreflight"></label>
                         <label>重试间隔（秒）<input id="automation-retry-delay" type="number" min="10" max="3600" value="60" data-input="invalidateRunPreflight"></label>
                     </div>
-                    <p class="field-hint ats-help">0 表示关闭。仅重试已归档的失败用例，沿用主机及套件；不重复构建或烧写。执行异常、未知结果及取消不重试。</p>
+                    <p class="field-hint ats-help">0 表示关闭。失败用例自动 Retry 仅针对本次任务归档的失败用例，沿用主机及套件，不重复构建或烧写；执行异常、未知结果及取消不重试。需要按历史报告重跑失败用例时，请在上方选择「指定历史报告 Retry」。</p>
                     <details class="advanced-test-options">
                         <summary>高级测试参数（可选）</summary>
                         <div class="plan-options" id="automation-preparations">
@@ -375,7 +437,7 @@
                 </div>
             </section>
             </div>
-            <section class="panel launch-panel" data-task-step="3">
+            <section class="panel launch-panel" data-task-step="4">
                 <div class="panel-header ui-panel-heading guided-header launch-panel-header">
                     <span class="step-index" id="step-4">4</span>
                     <div class="guided-copy">
@@ -384,7 +446,8 @@
                     </div>
                 </div>
                 <div class="panel-body launch-body">
-                    <dl class="task-review" id="task-review" aria-live="polite"></dl>
+                    <p class="field-hint" id="task-review-flow" aria-live="polite"></p>
+                    <div class="task-review" id="task-review" aria-live="polite"></div>
                     <div id="automation-preflight" class="preflight-result idle">
                         <strong>等待预检</strong>
                         <span>启动前会检查执行主机、命令 Agent、磁盘/内存、套件、设备通道和固件来源。</span>
@@ -394,7 +457,7 @@
             </section>
         </div>
     </section></div>
-    <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" data-click="closeAtsDialog" data-busy-size="short">取消</button><button type="button" id="task-wizard-back" data-click="moveTaskWizardStep" data-a0="-1" disabled data-busy-size="plain">上一步</button><button type="button" id="task-wizard-next" class="primary" data-click="moveTaskWizardStep" data-a0="1" data-busy-size="plain">下一步</button><button type="button" data-task-final hidden id="automation-preflight-run" data-click="preflightRunOnly" data-busy-size="plain">运行预检</button><button type="button" data-task-final hidden data-click="addCurrentRunToPlan" data-busy-size="long">加入定时计划</button><button type="button" data-task-final hidden id="automation-create-run" class="primary create-run-button" data-click="createRun" data-busy-size="long">预检并启动</button></div>
+    <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" data-click="closeAtsDialog" data-busy-size="short">取消</button><button type="button" id="task-wizard-back" data-click="moveTaskWizardStep" data-a0="-1" disabled data-busy-size="plain">上一步</button><button type="button" id="task-wizard-next" class="primary" data-click="moveTaskWizardStep" data-a0="1" data-busy-size="plain">下一步</button><button type="button" data-task-final hidden id="automation-preflight-run" data-click="preflightRunOnly" data-busy-size="plain">运行预检</button><button type="button" id="automation-add-plan-step" data-task-final hidden data-click="addCurrentRunToPlan" data-busy-size="long">加入定时计划</button><button type="button" data-task-final hidden id="automation-create-run" class="primary create-run-button" data-click="createRun" data-busy-size="long">预检并启动</button></div>
   </div>
 </div>
 <div id="workflow-pane-events" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="workflow-pane-events-title">
@@ -437,7 +500,7 @@
                     </div>
                 </div>
                 <details class="live-progress" open><summary>模块与准备进度（日志观测，最终结果以归档报告为准）</summary><div id="automation-live-progress" aria-live="polite">尚无模块进度</div></details>
-                <div id="automation-events" class="events log-console muted">选择一条运行查看 Controller、Worker 与 Cluster Job 时间线。</div>
+                <div id="automation-events" class="events log-console muted ui-scroll--stable">选择一条运行查看 Controller、Worker 与 Cluster Job 时间线。</div>
             </div>
         </section>
     </section></div>
@@ -474,20 +537,20 @@
         </div>
     </aside>
 
-    <script src="/static/js/utils.js?v=c899c8346ef7"></script>
-    <script src="/static/js/shell/act-bridge.js?v=84bafd3a1bda"></script>
-    <script src="/automation/state.js?v=20261204-first-tab-paint"></script>
-    <script src="/automation/patch-utils.js?v=20261204-lifecycle-retry"></script>
+    <script src="/static/js/utils.js"></script>
+    <script src="/static/js/shell/act-bridge.js"></script>
+    <script src="/automation/state.js"></script>
+    <script src="/automation/patch-utils.js"></script>
     <script src="/automation/view-restore.js"></script>
-    <script src="/automation/build-config.js?v=86aa580ea853"></script>
-    <script src="/automation/devices.js?v=20261204-lifecycle-retry"></script>
-    <script src="/automation/runs.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/events.js?v=20261203"></script>
-    <script src="/automation/build-jobs.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/run-launch.js?v=20261125-run-consolidation"></script>
-    <script src="/automation/plans.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/ops-panel.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/trace.js?v=20261202-modal-final"></script>
-    <script src="/automation/page.js?v=20261207-shared-tabs"></script>
+    <script src="/automation/build-config.js"></script>
+    <script src="/automation/devices.js"></script>
+    <script src="/automation/runs.js"></script>
+    <script src="/automation/events.js"></script>
+    <script src="/automation/build-jobs.js"></script>
+    <script src="/automation/run-launch.js"></script>
+    <script src="/automation/plans.js"></script>
+    <script src="/automation/ops-panel.js"></script>
+    <script src="/automation/trace.js"></script>
+    <script src="/automation/page.js"></script>
 </body>
 </html>

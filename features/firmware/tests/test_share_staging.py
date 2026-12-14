@@ -48,6 +48,19 @@ def test_interrupted_download_preserves_previous_image_and_removes_partial(tmp_p
     assert list(tmp_path.rglob("*.part")) == []
 
 
+def test_transient_timeout_is_retryable_without_publishing_partial_image(tmp_path, share_source):
+    def interrupted(*args, **kwargs):
+        yield b"fi"
+        raise TimeoutError("source timed out")
+
+    share_source.side_effect = interrupted
+    result = api.resolve_firmware_share_record("share-1", run_id="ats_one")
+    assert not result["ok"]
+    assert result["retry"] is True
+    assert list(tmp_path.rglob("*.img")) == []
+    assert list(tmp_path.rglob("*.part")) == []
+
+
 @pytest.mark.parametrize("payload", [b"fi", b"extra"])
 def test_invalid_download_length_never_publishes_an_image(tmp_path, share_source, payload):
     share_source.side_effect = lambda *args, **kwargs: iter([payload])

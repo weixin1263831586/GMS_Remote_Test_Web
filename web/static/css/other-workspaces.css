@@ -25,9 +25,6 @@
 .page-ui-rework :is(.list-table, .users-table, .agent-access-table) tbody td {
     border-bottom: 1px solid var(--border-color);
 }
-.page-ui-rework :is(.list-table, .users-table, .agent-access-table) tbody tr:hover {
-    background: var(--ui-row-hover-bg);
-}
 /* 测试工作台：保留三列配置、设备/操作两列、双日志 Tab 与所有按钮。 */
 #page-test.page-ui-rework :is(.input-container, .adb-frame, .control-frame, .log-frame) {
     background: var(--card-bg); border: 1px solid var(--border-color);
@@ -97,7 +94,7 @@
 /* ADB/VNC 动作按钮的宽度、内距与间距统一在 ui-foundations.css 定义，
    这里不再覆盖它们的 .btn-xxs，避免后加载的规则把两行宽度拆散。 */
 #page-test.page-ui-rework .vpn-btn-frame .btn-xxs {
-    min-width: 0; min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
+    min-width: 0; min-height: var(--ui-control-height-dense); padding-inline: var(--ui-button-inset-compact);
 }
 #page-test.page-ui-rework .test-btn-frame {
     display: flex; flex-wrap: wrap; align-items: center;
@@ -208,9 +205,6 @@
     --audit-web: var(--info-color); --audit-cli: var(--primary-color); --audit-other: var(--text-muted);
     --audit-edge: color-mix(in srgb, var(--primary-color) 15%, var(--border-color));
 }
-#page-security-audit .audit-integrity-check:focus-visible {
-    outline:2px solid var(--primary-light); outline-offset:2px;
-}
 #page-security-audit .audit-stats.page-stat-row {
     display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
 }
@@ -233,10 +227,6 @@
     background: var(--card-bg); overflow: hidden;
 }
 #page-security-audit .audit-log-panel { display:flex; flex-direction:column; min-height:0; height:100%; }
-#page-security-audit .audit-panel-heading { display: flex; align-items: center; gap: var(--ui-spacing-sm); min-width: 0; }
-#page-security-audit .audit-panel-caption {
-    margin-left: auto;  color: var(--text-muted); white-space: nowrap;
-}
 #page-security-audit .audit-log-panel .audit-table-wrap {
     flex:1 1 auto; min-height:0; height:0; max-height:none;
     overflow:auto;
@@ -316,7 +306,9 @@
     color:var(--text-muted);  white-space:nowrap;
 }
 #page-security-audit .audit-mail-count {
-    padding:3px var(--ui-spacing-sm); border-radius:var(--ui-radius-control); min-width:var(--ui-action-width-short); text-align:center;
+    box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center;
+    height:var(--ui-control-height-dense); padding:0 var(--ui-spacing-sm); border-radius:var(--ui-radius-control);
+    min-width:var(--ui-action-width-short); text-align:center;
     background:color-mix(in srgb,var(--primary-color) 13%,var(--card-bg));
     border:1px solid color-mix(in srgb,var(--primary-color) 25%,var(--border-color));
     color:var(--text-primary);
@@ -354,7 +346,6 @@
 
 @media (max-width: 1150px) {
     #page-security-audit .audit-stats.page-stat-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
-    #page-security-audit .audit-panel-caption { display: none; }
 }
 @media (max-width: 560px) {
     #page-security-audit .audit-mail-scope { display:none; }
@@ -365,8 +356,8 @@
 #page-test-suites.page-ui-rework {
     --suite-action-width: calc(2 * var(--ui-action-width-short) + 2 * var(--ui-action-width-plain) + 3 * var(--ui-spacing-xs));
     --suite-row-gap: var(--ui-spacing-md);
-    --suite-table-cols: minmax(195px, 2fr) minmax(130px, 1.15fr) 65px 75px minmax(var(--suite-action-width), 1.4fr);
-    --suite-table-min-width: calc(465px + var(--suite-action-width) + 4 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
+    --suite-table-cols: minmax(195px, 2fr) minmax(130px, 1.15fr) 100px 80px minmax(var(--suite-action-width), 1.4fr);
+    --suite-table-min-width: calc(505px + var(--suite-action-width) + 4 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
 }
 #page-test-suites .suite-download-label {
     flex: 0 0 116px; display: flex; align-items: center; gap: 8px;
@@ -392,67 +383,48 @@
 }
 
 #page-test-suites .suite-browser-main { container-type: inline-size; container-name: suite-panel; }
-#page-test-suites.page-ui-rework .suite-browser-header { flex-wrap: nowrap; }
-#page-test-suites .suite-browser-identity {
-    display: flex; align-items: center; gap: 10px;
-    flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap;
+/* Shared file navigation roles: content supplies identity and actions, not geometry. */
+.ui-file-toolbar { justify-content: flex-start; flex-wrap: wrap; }
+.ui-file-toolbar-identity {
+    display: flex; align-items: center; gap: var(--ui-spacing-sm);
+    flex: 0 1 auto; min-width: 0; max-width: 240px; white-space: nowrap;
 }
-#page-test-suites .suite-header-type[hidden] { display: none; }
-#page-test-suites .suite-browser-title {
-     flex-shrink: 0; white-space: nowrap;
+.ui-file-toolbar-identity > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ui-file-toolbar-identity > .ui-status { flex: none; }
+.ui-file-toolbar-identity > [hidden] { display: none; }
+.ui-file-toolbar-fixed {
+    display: flex; align-items: center; gap: var(--ui-spacing-sm);
+    flex: 0 0 auto; max-width: 100%; margin-inline-start: auto; flex-wrap: wrap;
 }
-#page-test-suites .suite-browser-path {
-    min-width: 0; max-width: 100%; margin: 0;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-     color: var(--text-muted);
+.ui-file-toolbar-search { flex: 0 1 240px; width: 240px; min-width: min(180px, 100%); max-width: min(240px, 100%); }
+.ui-file-toolbar-actions { flex: 0 0 auto; max-width: 100%; white-space: nowrap; }
+.ui-file-toolbar-context { flex: 0 1 auto; max-width: 100%; }
+.ui-file-toolbar-context:has(> :empty) { display: none; }
+.ui-breadcrumb {
+    display: flex; align-items: center; gap: var(--ui-spacing-xs);
+    flex: 1 1 160px; min-width: min(160px, 100%); min-height: var(--ui-control-height-dense);
+    margin: 0; padding: 0; white-space: nowrap;
 }
-#page-test-suites .suite-browser-actions { flex: 0 0 auto; flex-wrap: nowrap; white-space: nowrap; }
-/* Keep breadcrumbs, bounded search, and contextual actions in independent
-   zones. A run action is never a breadcrumb button. */
-#page-test-suites .suite-search-bar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(330px, 480px) max-content;
-    align-items: center; column-gap: 9px; row-gap: 6px;
-    background: color-mix(in srgb, var(--card-bg) 80%, var(--light-bg));
+.ui-breadcrumb:empty { display: none; }
+.ui-breadcrumb-item { display: flex; align-items: center; gap: var(--ui-spacing-xs); flex: none; min-width: 0; }
+.ui-breadcrumb-item:not(:first-child)::before { content: "/"; color: var(--text-secondary); }
+.ui-breadcrumb-item > button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-breadcrumb-item[hidden], .ui-breadcrumb-more[hidden] { display: none; }
+.ui-breadcrumb--fit > .ui-breadcrumb-current { flex: 0 1 auto; }
+.ui-breadcrumb-current > button { flex: 1 1 auto; }
+.ui-breadcrumb-more { flex: none; }
+.ui-breadcrumb-menu {
+    position: fixed; inset: auto; margin: 0; padding: var(--ui-spacing-xs);
+    max-width: min(420px, calc(100vw - 16px)); max-height: min(320px, 60vh);
+    overflow: auto; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card);
+    background: var(--card-bg); color: var(--text-primary);
 }
-/* Explicit placement keeps search on the right even when no suite is
-   selected and the breadcrumb has no content. */
-#page-test-suites .suite-browser-breadcrumb {
-    grid-column: 1; grid-row: 1;
-    display: flex; align-items: center; gap: 3px;
-    min-width: 0; min-height: var(--ui-control-height-dense); margin: 0; padding: 0 9px 0 0;
-    border: 0; border-right: 1px solid var(--border-color);
-    background: transparent; white-space: nowrap;
-    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
-}
-#page-test-suites .suite-browser-breadcrumb::-webkit-scrollbar { display: none; }
-#page-test-suites .suite-browser-breadcrumb > button {
-    flex: 0 0 auto; max-width: 210px; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis;
-    padding-inline: var(--ui-button-inset-compact);
-}
-#page-test-suites .suite-browser-breadcrumb:empty { display: none; }
-#page-test-suites .suite-search-field {
-    grid-column: 2; grid-row: 1;
-    display: flex; align-items: center; gap: 6px;
-    width: 100%; min-width: 0;
-}
-#page-test-suites .suite-file-search {
-    display: block; flex: 1 1 auto; min-width: 0; width: 100%;
-}
-#page-test-suites .suite-search-field > .btn-xs {
-    flex: 0 0 auto; white-space: nowrap;
-}
-#page-test-suites .suite-context-actions,
-#page-test-suites .suite-run-actions {
-    flex-wrap: nowrap; min-width: 0; white-space: nowrap;
-}
-#page-test-suites .suite-context-actions {
-    grid-column: 3; grid-row: 1; justify-content: flex-end;
-}
-/* No selected run means there are no contextual buttons or empty action row. */
-#page-test-suites .suite-context-actions:has(.suite-run-actions:empty) { display: none; }
-#page-test-suites .suite-run-actions:empty { display: none; }
+.ui-breadcrumb-menu > button { display: block; width: 100%; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui-file-path { display: flex; align-items: center; gap: var(--ui-spacing-xs); min-width: 0; }
+.ui-file-path-text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ui-file-path-copy { flex: none; }
+.ui-file-path-copy > .ui-icon { pointer-events: none; }
+#page-test-suites .suite-run-actions { flex-wrap: wrap; min-width: 0; white-space: nowrap; }
 #page-test-suites .suite-run-action {
     flex: 0 0 auto; padding-inline: var(--ui-button-inset-compact);
 }
@@ -463,23 +435,29 @@
 }
 #page-test-suites .suite-file-table {
     display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1 1 auto;
-    overflow: auto;
+    /* The shared file table owns horizontal scrolling; only its rowgroup
+       scrolls vertically, leaving the column headings fixed and unscrolled. */
+    overflow-x: auto;
+    overflow-y: hidden;
 }
 #page-test-suites .suite-file-table > :is(.suite-file-table-head, .suite-file-list) {
-    box-sizing: border-box; min-width: var(--suite-table-min-width);
+    min-width: var(--suite-table-min-width);
 }
 #page-test-suites .suite-file-table-head,
 #page-test-suites.page-ui-rework .suite-file-row {
     display: grid; grid-template-columns: var(--suite-table-cols);
-    align-items: center; column-gap: var(--suite-row-gap);
+    column-gap: var(--suite-row-gap);
 }
 #page-test-suites .suite-file-table-head {
-    flex: 0 0 auto; position: sticky; top: 0; z-index: 1;
+    flex: 0 0 auto;
     background: var(--ui-table-header-bg); border-bottom: 1px solid var(--border-color);
 
 }
 #page-test-suites .suite-file-table-head > :last-child { text-align: center; }
-#page-test-suites .suite-file-list { min-height: 0; flex: 0 0 auto; overflow: visible; }
+#page-test-suites .suite-file-list {
+    min-height: 0; flex: 1 1 auto; overflow-y: auto; overflow-x: hidden;
+    overscroll-behavior-y: contain;
+}
 #page-test-suites.page-ui-rework .suite-file-row {
     border-radius: 0;
     border: 0; border-bottom: 1px solid var(--border-color);
@@ -510,25 +488,10 @@
 }
 #page-test-suites .suite-file-type.ui-status {
     --status-color: var(--primary-light);
-    justify-self: start; justify-content: center; min-width: 39px;
+    justify-self: start; text-align: center; min-width: min(39px, 100%);
 }
 #page-test-suites .suite-file-type[data-type="directory"] {
     --status-color: var(--ui-icon-blue);
-}
-@container suite-panel (max-width: 960px) {
-    #page-test-suites.page-ui-rework .suite-browser-header {
-        flex-wrap: wrap; gap: 6px;
-    }
-    #page-test-suites .suite-browser-identity { flex-basis: 100%; }
-    #page-test-suites .suite-browser-actions { margin-left: auto; }
-}
-@container suite-panel (max-width: 1020px) {
-    #page-test-suites .suite-search-bar {
-        grid-template-columns: minmax(0, 1fr) minmax(330px, 440px);
-    }
-    #page-test-suites .suite-context-actions {
-        grid-column: 1 / -1; grid-row: 2; justify-content: flex-end;
-    }
 }
 @container suite-panel (max-width: 800px) {
     #page-test-suites .suite-file-table {
@@ -547,13 +510,8 @@
     #page-test-suites .suite-browser-sidebar { max-height: 280px; }
 }
 @container suite-panel (max-width: 640px) {
-    #page-test-suites .suite-search-bar { grid-template-columns: minmax(0, 1fr); }
-    #page-test-suites .suite-browser-breadcrumb,
-    #page-test-suites .suite-search-field,
-    #page-test-suites .suite-context-actions {
-        grid-column: 1; grid-row: auto;
-    }
-    #page-test-suites .suite-context-actions { justify-content: flex-start; flex-wrap: wrap; }
+    .ui-file-toolbar > .ui-breadcrumb { flex-basis: 100%; }
+    .ui-file-toolbar-fixed { margin-inline-start: 0; }
 }
 @media (max-width: 600px) {
 
@@ -614,16 +572,8 @@
 /* Color emoji retain the old test-console visual hierarchy while native SVG
    stays available for actions whose symbol is more semantically precise. */
 #page-test .test-action-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 1.25em;
   height: 1.25em;
-  margin-right: 4px;
-  vertical-align: -0.16em;
-
-  line-height: 1;
-
 }
 #page-test button:disabled > .test-action-icon { opacity: .55; }
 /* Device reboot uses the danger color beside the other power actions. */
@@ -651,13 +601,10 @@
      control role and the glyph sits inside it without growing the line box. */
   height: var(--ui-control-height-dense);
   min-height: var(--ui-control-height-dense);
-  padding: 0 3px;
+  padding-inline: var(--ui-control-icon-gap-compact);
+  /* The compact console retains its deliberate two-pixel icon gap. */
   gap: 2px;
-  line-height: 1;
   white-space: nowrap;
-}
-#page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .btn-xxs > :is(.test-action-icon, .reboot-icon, svg.ui-icon) {
-  margin-right: 0;
 }
 #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
   width: 1.15em;
@@ -668,7 +615,7 @@
   height: 1.08em;
   padding: 1px;
 }
-@media (min-width: 1200px) and (max-width: 1799.98px) {
+@media (max-width: 1799.98px) {
     #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
         width: 1em;
         height: 1em;

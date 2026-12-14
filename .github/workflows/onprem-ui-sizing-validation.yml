@@ -100,6 +100,7 @@ jobs:
             tests/architecture/test_timestamp_ownership.py \
             tests/test_timestamp_contract.py \
             tests/test_ui_sizing_contract.py \
+            tests/architecture/test_scrollbar_contract.py \
             tests/test_typography_contract.py \
             tests/architecture/test_ui_icon_semantics.py \
             features/reports/tests/test_analysis_agent.py \
@@ -130,6 +131,8 @@ jobs:
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_cancelled_step_rejects_late_poll_snapshot \
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_agent_prose_timestamps_render_and_export_in_browser_timezone \
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_timestamped_summary_and_raw_evidence_in_multiple_timezones \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_shell_data_tables_share_header_and_row_geometry \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_independent_workspaces_use_shared_table_geometry \
             tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_aoa_profile_and_file_browser_times_use_local_timezone \
             tests/runtime_ui/test_device_review_login.py::ReviewLoginBrowserTests::test_review_timestamps_follow_browser_timezone \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_sdk_first_load_keeps_toolbar_and_table_stationary \
@@ -165,9 +168,11 @@ jobs:
             tests/runtime_ui/test_report_workbench.py \
             tests/runtime_ui/test_api_catalog.py \
             tests/runtime_ui/test_device_inventory.py::RuntimeDeviceInventoryTests::test_pagination_footer_only_reserves_space_when_needed \
+            tests/runtime_ui/test_device_inventory.py::RuntimeDeviceInventoryTests::test_inventory_fixed_columns_fit_status_badges_and_selection \
             tests/runtime_ui/test_system_settings.py \
             tests/runtime_ui/test_outbox_detail_races.py \
             tests/runtime_ui/test_disk_audit_refresh.py \
+            tests/runtime_ui/test_browser_deployment.py \
             tests/runtime_ui/test_suite_browser_search_race.py \
             --junitxml="$GMS_UI_PREVIEW_DIR/junit.xml"
       - name: Complete modal inventory and lifecycle regression on lab Chromium

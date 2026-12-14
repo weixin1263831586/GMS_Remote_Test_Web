@@ -60,6 +60,35 @@ class DeviceLockManagerTests(unittest.TestCase):
             self.assertEqual(locks.unlock_all('alice'), 0)
             self.assertIsNotNone(locks.get_lock_status('CLUSTER'))
 
+    def test_force_unlock_rejects_active_bootloader_but_allows_manual_lock(self):
+        """活动 local-bootloader-{lock,unlock} 不可强制释放；手工被动占用仍可以。
+
+        强制释放活动 Bootloader 操作会与未确认退出的远端命令重叠；
+        退出未确认的占用必须等待 review_required 审核释放。
+        """
+        from features.devices.locks import DeviceLockManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            locks = DeviceLockManager(Path(directory) / 'claims.sqlite3')
+            ok, _ = locks.lock_device('MANUAL', 'alice', 'Alice')
+            self.assertTrue(ok)
+            released, _ = locks.force_unlock_device('MANUAL')
+            self.assertTrue(released)
+
+            for serial, source_type in (
+                ('BOOT-LOCK', 'local-bootloader-lock'),
+                ('BOOT-UNLOCK', 'local-bootloader-unlock'),
+            ):
+                with self.subTest(source_type=source_type):
+                    ok, _ = locks.lock_device(
+                        serial, 'alice', 'Alice', source_type=source_type,
+                    )
+                    self.assertTrue(ok)
+                    released, message = locks.force_unlock_device(serial)
+                    self.assertFalse(released)
+                    self.assertIn('Bootloader', message)
+                    self.assertIsNotNone(locks.get_lock_status(serial))
+
     def test_refresh_locks_only_renews_devices_owned_by_client(self):
         from features.devices.locks import DeviceLockManager
 
@@ -169,6 +198,23 @@ class DeviceLockManagerTests(unittest.TestCase):
             active = locks.registry.active_claim(device_key)
             self.assertIsNotNone(active)
             self.assertEqual(active["id"], successor_id)
+
+    def test_force_unlock_rejects_active_local_factory_reset(self):
+        """活动 local-factory_reset 不可强制释放：与 bootloader 同一保护。"""
+        from features.devices.locks import DeviceLockManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            locks = DeviceLockManager(Path(directory) / 'claims.sqlite3')
+            ok, _ = locks.lock_device(
+                'RESET', 'alice', 'Alice', source_type='local-factory_reset',
+            )
+            self.assertTrue(ok)
+            released, message = locks.force_unlock_device('RESET')
+            self.assertFalse(released)
+            self.assertIn('恢复出厂', message)
+            self.assertEqual(
+                locks.get_lock_status('RESET')['source_type'], 'local-factory_reset',
+            )
 
     def test_force_unlock_cannot_release_successor_or_transferred_claim(self):
         from features.devices.locks import DeviceLockManager

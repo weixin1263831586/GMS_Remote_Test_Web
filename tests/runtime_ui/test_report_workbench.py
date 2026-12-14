@@ -108,7 +108,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
             expect(page.locator("#report-summary")).to_contain_text("88.24%")
             expect(page.locator(".report-overview-heading")).to_have_count(0)
             expect(page.get_by_role("button", name="发送邮件")).to_be_visible()
-            expect(page.get_by_role("button", name="清除")).to_be_visible()
+            expect(page.locator("#report-active-file").get_by_role("button", name="关闭")).to_be_visible()
             self.assertEqual(page.locator(".report-overview-line").count(), 1)
             expect(page.locator("#report-failure-list .report-failure-card")).to_have_count(2)
             expect(page.locator("#report-failure-list .report-failure-preview")).to_have_count(0)
@@ -179,7 +179,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                         const detail = rect('#report-failure-detail');
                         return {
                             control: getComputedStyle(
-                                document.querySelector('#report-analysis-result [data-click="sendReportAnalysisEmail"]')
+                                document.querySelector('#report-active-file [data-click="sendReportAnalysisEmail"]')
                             ).height,
                             summaryHeight: rect('.report-overview-line').height,
                             overviewHeight: rect('.report-overview').height,
@@ -218,7 +218,8 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                             reportNameWrap: getComputedStyle(document.querySelector(
                                 '#report-summary .report-summary-report'
                             )).whiteSpace,
-                            actionTop: rect('.report-overview-actions > button').top,
+                            actionCenter: (() => { const b = rect('#report-active-file [data-click="sendReportAnalysisEmail"]'); return b.top + b.height / 2; })(),
+                            statusCenter: (() => { const b = rect('#report-active-file .analysis-status-row'); return b.top + b.height / 2; })(),
                             summaryWidth: rect('#report-summary').width,
                             summaryContentRight: rect('#report-summary .report-summary-report').right,
                             summaryRight: rect('#report-summary').right,
@@ -282,7 +283,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                         - min(item["top"] for item in metrics["summaryItems"]), 0, metrics
                     )
                     self.assertLessEqual(
-                        abs(metrics["summaryItems"][0]["top"] - metrics["actionTop"]), 0, metrics
+                        abs(metrics["statusCenter"] - metrics["actionCenter"]), 1, metrics
                     )
                     self.assertLessEqual(metrics["uploadSameRow"], 2, metrics)
                     self.assertGreater(metrics["summaryWidth"], 550, metrics)
@@ -472,7 +473,28 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     const c = card.getBoundingClientRect();
                     const rect = el => el.getBoundingClientRect();
                     const style = getComputedStyle(zone);
+                    const cardStyle = getComputedStyle(card);
+                    const tokens = getComputedStyle(document.documentElement);
+                    const token = name => parseFloat(tokens.getPropertyValue(name));
+                    const title = card.querySelector('.analysis-status-name');
+                    const track = card.querySelector('.analysis-status-track');
+                    const status = card.querySelector('.analysis-status-text');
+                    const main = card.querySelector('.analysis-status-main');
                     return {
+                        sharedFrame: zone.classList.contains('ui-panel-frame') && card.classList.contains('ui-panel-frame'),
+                        iconWidth: rect(symbol.querySelector('.ui-icon')).width,
+                        iconToken: token('--ui-control-icon-size'),
+                        iconContainerToken: token('--ui-workspace-toolbar-height'),
+                        uploadPadding: [parseFloat(style.paddingTop), parseFloat(style.paddingLeft)],
+                        cardPadding: [parseFloat(cardStyle.paddingTop), parseFloat(cardStyle.paddingLeft)],
+                        spacing: [token('--ui-spacing-sm'), token('--ui-spacing-md')],
+                        titleLine: parseFloat(getComputedStyle(title).lineHeight),
+                        expectedTitleLine: parseFloat(getComputedStyle(title).fontSize) * token('--ui-type-line-heading'),
+                        statusLine: parseFloat(getComputedStyle(status).lineHeight),
+                        expectedStatusLine: parseFloat(getComputedStyle(status).fontSize) * token('--ui-type-line-body'),
+                        gridGap: [parseFloat(getComputedStyle(main).rowGap), parseFloat(getComputedStyle(main).columnGap)],
+                        expectedGridGap: [token('--ui-spacing-xs'), token('--ui-spacing-sm')],
+                        progressAlignment: active ? Math.abs(rect(track).left - rect(title).left) : null,
                         height: z.height, width: z.width,
                         centerX: Math.abs((z.left + z.right - r.left - r.right) / 2),
                         centerY: Math.abs((z.top + z.bottom - r.top - r.bottom) / 2),
@@ -511,10 +533,20 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                 active[name] = measure(name, True)
 
             for geometry in empty.values():
+                self.assertEqual(geometry["height"], 250, geometry)
                 self.assertLessEqual(geometry["centerX"], 1, geometry)
                 self.assertLessEqual(geometry["centerY"], 1, geometry)
                 self.assertTrue(geometry["instructionsVisible"], geometry)
             for geometry in active.values():
+                self.assertTrue(geometry["sharedFrame"], geometry)
+                self.assertEqual(geometry["iconWidth"], geometry["iconToken"], geometry)
+                self.assertEqual(geometry["statusIcon"], geometry["iconContainerToken"], geometry)
+                self.assertEqual(geometry["uploadPadding"], geometry["spacing"], geometry)
+                self.assertEqual(geometry["cardPadding"], geometry["spacing"], geometry)
+                self.assertEqual(geometry["gridGap"], geometry["expectedGridGap"], geometry)
+                self.assertAlmostEqual(geometry["titleLine"], geometry["expectedTitleLine"], delta=0.1, msg=geometry)
+                self.assertAlmostEqual(geometry["statusLine"], geometry["expectedStatusLine"], delta=0.1, msg=geometry)
+                self.assertLessEqual(geometry["progressAlignment"], 1, geometry)
                 self.assertEqual(geometry["height"], 80, msg=geometry)
                 self.assertEqual(geometry["statusHeight"], geometry["height"], msg=geometry)
                 self.assertEqual(geometry["statusTopDelta"], 0, geometry)
@@ -553,5 +585,122 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
             expect(page.locator("#report-failure-header-actions .report-failure-action")).to_have_count(0)
             expect(page.locator("#report-failure-list .report-failure-card")).to_have_count(0)
             expect(page.locator("#report-active-name")).to_contain_text("passing.xml")
+        finally:
+            page.close()
+
+    def test_analysis_processing_and_completed_share_task_card_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            measure = """prefix => {
+                const root = document.getElementById('page-' + prefix + '-analysis');
+                const card = root.querySelector('.analysis-status-card');
+                const lane = root.querySelector('.analysis-intake');
+                const upload = lane.querySelector('.analysis-upload-surface');
+                const box = card.getBoundingClientRect();
+                const relative = selector => {
+                    const node = card.querySelector(selector);
+                    const r = node.getBoundingClientRect();
+                    return [r.left - box.left, r.top - box.top, r.width, r.height];
+                };
+                return {height: box.height, uploadHeight: upload.getBoundingClientRect().height,
+                    cardWidth: box.width,
+                    uploadWidth: upload.getBoundingClientRect().width,
+                    columns: getComputedStyle(lane).gridTemplateColumns.split(' ').length,
+                    icon: relative('.analysis-status-main > .analysis-upload-symbol'),
+                    name: relative('.analysis-status-name'),
+                    titleFont: getComputedStyle(card.querySelector('.analysis-status-name')).fontSize,
+                    titleLineHeight: getComputedStyle(card.querySelector('.analysis-status-name')).lineHeight,
+                    status: relative('.analysis-status-text:not([hidden])' + (prefix === 'report' ? (card.dataset.phase === 'completed' ? ':not(.analysis-status-activity)' : '.analysis-status-activity') : '')),
+                    buttons: [...card.querySelectorAll('.analysis-status-actions > button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(); return [r.top - box.top, r.height, r.right - box.right]; }),
+                    track: relative('.analysis-status-track'),
+                    actions: relative('.analysis-status-actions'),
+                    overflow: document.documentElement.scrollWidth - innerWidth};
+            }"""
+            for width, height in ((1920, 1080), (1280, 720), (1024, 720), (390, 844)):
+                with self.subTest(viewport=(width, height)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.evaluate("""() => {
+                        switchPage('apk-analysis', null);
+                        setApkUploadEmpty(false);
+                        $('apk-analysis-status').style.display = 'block';
+                        $('apk-file-name').textContent = 'sample.apk';
+                        $('apk-analysis-state').textContent = '正在反编译... (10%)';
+                        $('apk-analysis-progress-container').style.display = 'block';
+                        $('apk-analysis-progress-bar').style.width = '10%';
+                        $('apk-btn-analyze').style.display = 'inline-flex';
+                        $('apk-btn-analyze').disabled = true;
+                        $('apk-btn-download').style.display = 'none';
+                    }""")
+                    apk = page.evaluate(measure, "apk")
+                    page.evaluate("""() => {
+                        switchPage('report-analysis', null);
+                        window.reportGeometryToken = beginReportAnalysisActivity(
+                            '正在获取报告附件', '正在验证下载地址', 'sample.zip');
+                    }""")
+                    expect(page.locator("#report-active-file")).to_be_visible()
+                    expect(page.locator("#report-upload-zone .analysis-upload-row")).to_be_visible()
+                    expect(page.locator("#report-active-file .analysis-status-track--indeterminate")).to_be_visible()
+                    expect(page.locator("#report-active-file [data-click='sendReportAnalysisEmail']")).to_be_hidden()
+                    expect(page.locator("#report-active-file .report-analysis-cancel")).to_be_visible()
+                    report = page.evaluate(measure, "report")
+                    for geometry in (apk, report):
+                        if width > 850:
+                            self.assertEqual(geometry["columns"], 2, geometry)
+                            total = geometry["uploadWidth"] + geometry["cardWidth"]
+                            expected = 0.3 if width > 1100 else 0.4
+                            self.assertAlmostEqual(geometry["uploadWidth"], total * expected,
+                                                   delta=1, msg=geometry)
+                        else:
+                            self.assertEqual(geometry["columns"], 1, geometry)
+                            self.assertAlmostEqual(geometry["uploadWidth"], geometry["cardWidth"],
+                                                   delta=1, msg=geometry)
+                    for key in ("height", "uploadHeight", "cardWidth"):
+                        self.assertAlmostEqual(apk[key], report[key], delta=1, msg=(key, apk, report))
+                    for key in ("icon", "track"):
+                        for x, y in zip(apk[key], report[key]):
+                            self.assertAlmostEqual(x, y, delta=1, msg=(key, apk, report))
+                    for key in ("titleFont", "titleLineHeight"):
+                        self.assertEqual(apk[key], report[key], (key, apk, report))
+                    self.assertEqual(report["titleFont"], "14px", report)
+                    for key in ("name", "status"):
+                        for index in (0, 1, 3):
+                            self.assertAlmostEqual(apk[key][index], report[key][index], delta=1, msg=(key, apk, report))
+                    self.assertEqual(len(apk["buttons"]), len(report["buttons"]))
+                    for x, y in zip(apk["buttons"][-1], report["buttons"][-1]):
+                        self.assertAlmostEqual(x, y, delta=1, msg=(apk, report))
+                    self.assertLessEqual(report["overflow"], 1, report)
+                    page.evaluate("""() => {
+                        setReportAnalysisActivityPhase(window.reportGeometryToken, '正在上传 60%', '实际传输', 60);
+                    }""")
+                    self.assertEqual(page.locator("#report-active-file .analysis-status-fill").evaluate(
+                        "el => el.style.width"), "60%")
+                    page.evaluate("""() => {
+                        displayReportAnalysis({report_name: 'sample.zip',
+                            summary: {total: 1, pass: 1, fail: 0, pass_rate: '100%'}, failures: []});
+                        finishReportAnalysisActivity(window.reportGeometryToken);
+                    }""")
+                    expect(page.locator("#report-analysis-result")).to_be_visible()
+                    expect(page.locator("#report-active-file [data-click='sendReportAnalysisEmail']")).to_be_visible()
+                    expect(page.locator("#report-active-file .report-analysis-cancel")).to_be_hidden()
+                    done = page.evaluate(measure, "report")
+                    for key in ("height", "uploadHeight", "cardWidth"):
+                        self.assertAlmostEqual(report[key], done[key], delta=1, msg=(key, report, done))
+                    for key in ("icon", "track"):
+                        for x, y in zip(report[key], done[key]):
+                            self.assertAlmostEqual(x, y, delta=1, msg=(key, report, done))
+                    self.assertEqual(report["titleFont"], done["titleFont"], (report, done))
+                    for key in ("name", "status"):
+                        for index in (0, 1, 3):
+                            self.assertAlmostEqual(report[key][index], done[key][index], delta=1, msg=(key, report, done))
+                    for x, y in zip(report["buttons"][-1], done["buttons"][-1]):
+                        self.assertAlmostEqual(x, y, delta=1, msg=(report, done))
+                    self.assertEqual(page.locator("#report-active-file .analysis-status-fill").evaluate(
+                        "el => el.style.width"), "100%")
+                    page.evaluate("resetReportAnalysis()")
+                    expect(page.locator("#report-active-file")).to_be_hidden()
+                    expect(page.locator("#report-upload-zone.upload-empty")).to_be_visible()
+                    self.assertAlmostEqual(page.locator("#report-upload-zone").bounding_box()["height"],
+                                           250, delta=1)
         finally:
             page.close()

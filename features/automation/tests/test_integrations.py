@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 from dataclasses import replace
@@ -5,6 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from tests.support.cluster_doubles import service_double
 
 
 class FakeResponse:
@@ -109,6 +112,30 @@ class JenkinsClientTests(unittest.TestCase):
         self.assertEqual(build["result"], "SUCCESS")
         self.assertEqual(artifact["url"], "http://jenkins/job/GMS_JOB/12/artifact/out/update.img")
 
+    def test_build_poll_classifies_transient_status_without_following_redirects(self):
+        from features.automation.jenkins_client import JenkinsClient
+
+        for status, retry in ((503, True), (504, True), (403, False), (302, False)):
+            with self.subTest(status=status):
+                session = FakeSession()
+                session.queue(FakeResponse(status_code=status))
+                client = JenkinsClient({"base_url": "http://jenkins"}, session=session)
+                result = client.get_build("GMS_JOB", "12")
+                self.assertFalse(result["success"])
+                self.assertEqual(result.get("retry", False), retry)
+                self.assertFalse(session.calls[0][2]["allow_redirects"])
+
+    def test_build_submission_requires_same_origin_queue_receipt(self):
+        from features.automation.jenkins_client import JenkinsClient
+
+        for location in ("", "http://elsewhere/queue/item/9/"):
+            with self.subTest(location=location):
+                session = FakeSession()
+                session.queue(FakeResponse(status_code=201, headers={"Location": location}))
+                client = JenkinsClient({"base_url": "http://jenkins", "crumb": False}, session=session)
+                self.assertFalse(client.trigger_build("GMS_JOB")["success"])
+                self.assertFalse(session.calls[0][2]["allow_redirects"])
+
     def test_cancel_queue_item_and_running_build(self):
         from features.automation.jenkins_client import JenkinsClient
 
@@ -180,7 +207,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
             def reserve_devices(*_args, **_kwargs):
                 raise AssertionError("ADB Proxy device must not be reserved for flashing")
 
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             repository=Repository(),
             has_command_agent=lambda _worker_id: True,
@@ -213,7 +240,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
 
             session = FakeSession()
             session.queue(FakeResponse(json_data={
-                "success": True, "stage_id": "fw-1", "command_id": "cmd-1"
+                "success": True, "stage_id": "fw-1", "command_id": "cmd-1", "sha256": hashlib.sha256(image.read_bytes()).hexdigest()
             }))
             executor = StagingExecutor(base_url="http://127.0.0.1:5001", session=session)
             run = {
@@ -225,8 +252,11 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 "devices_json": '[{"serial":"worker-246:ABC123"}]',
                 "test_plan_json": '{"worker_id":"worker-246","jenkins":{"base_url":"http://jenkins"}}',
             }
-            cluster = SimpleNamespace(
-                repository=SimpleNamespace(renew_reservation=lambda _reservation_id: True)
+            cluster = service_double(
+                repository=SimpleNamespace(
+                    renew_reservation=lambda _reservation_id: True,
+                    find_correlated_command=lambda *a: None,
+                )
             )
             with patch("features.cluster.get_cluster_service", return_value=cluster), patch(
                 "foundation.config.config_manager.load_config",
@@ -440,7 +470,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
             image = Path(tmp) / "update.img"
             image.write_bytes(b"firmware")
             session.queue(FakeResponse(json_data={
-                "success": True, "stage_id": "fw-1", "command_id": "cmd-flash"
+                "success": True, "stage_id": "fw-1", "command_id": "cmd-flash", "sha256": hashlib.sha256(image.read_bytes()).hexdigest()
             }))
             session.queue(FakeResponse(json_data={"success": True, "data": {
                 "cluster_job_id": "job-1", "attempt_id": "attempt-1",
@@ -459,8 +489,11 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 "devices_json": '[{"serial":"worker-246:ABC123"}]',
                 "test_plan_json": '{"worker_id":"worker-246","test_type":"CTS","test_module":"CtsAppSecurityHostTestCases","test_suite":"/tmp/android-cts/tools","flash":{"mode":"firmware"}}',
             }
-            cluster = SimpleNamespace(
-                repository=SimpleNamespace(renew_reservation=lambda _reservation_id: True)
+            cluster = service_double(
+                repository=SimpleNamespace(
+                    renew_reservation=lambda _reservation_id: True,
+                    find_correlated_command=lambda *a: None,
+                )
             )
             with patch("features.cluster.get_cluster_service", return_value=cluster), patch(
                 "foundation.config.config_manager.load_config",
@@ -523,6 +556,46 @@ class HttpAutomationExecutorTests(unittest.TestCase):
         self.assertTrue(result["retry"])
         self.assertEqual(session.calls[0][2]["params"]["cluster_job_id"], "job-1")
         self.assertEqual(session.calls[0][2]["params"]["automation_run_id"], "ats-1")
+
+    def test_report_collection_persists_only_verified_firmware_provenance(self):
+        from features.automation.executors import HttpAutomationExecutor
+
+        digest = "a" * 64
+        run = {
+            "id": "ats-1", "cluster_job_id": "job-1", "attempt_id": "attempt-1",
+            "worker_id": "worker-1", "flash_command_id": "cmd-1",
+            "test_plan_json": '{"flash":{"mode":"firmware"}}',
+            "result_json": json.dumps({
+                "flash_staging": {"command_id": "cmd-1", "firmware_sha256": digest},
+                "flash_receipt": {"command_id": "cmd-1", "firmware_sha256": digest},
+                "post_flash": {"verified": True, "fingerprint": "verified/device/build"},
+            }),
+        }
+        report = {
+            "timestamp": "report-1", "report_id": "report-1",
+            "automation_run_id": "ats-1", "cluster_job_id": "job-1",
+            "attempt_id": "attempt-1", "worker_id": "worker-1",
+        }
+
+        first = FakeSession()
+        first.queue(FakeResponse(json_data={"reports": [report]}))
+        result = HttpAutomationExecutor(base_url="http://controller", session=first).collect_report(run)
+        self.assertTrue(result["success"])
+        self.assertEqual(result["provenance"]["firmware_sha256"], digest)
+        self.assertEqual(result["provenance"]["device_fingerprint"], "verified/device/build")
+
+        # An ambiguous failed/restarted flash may still have a report. A
+        # matching job ID alone must not authorize it as trusted provenance.
+        changed = dict(run)
+        state = json.loads(run["result_json"])
+        state["post_flash"] = {"verified": False, "fingerprint": ""}
+        changed["result_json"] = json.dumps(state)
+        second = FakeSession()
+        second.queue(FakeResponse(json_data={"reports": [report]}))
+        rejected = HttpAutomationExecutor(base_url="http://controller", session=second).collect_report(changed)
+        self.assertFalse(rejected["success"])
+        self.assertTrue(rejected["reconcile_required"])
+        self.assertIn("provenance", rejected["error"])
 
     def test_cancel_without_a_correlated_cluster_job_preserves_other_tests(self):
         from features.automation.executors import HttpAutomationExecutor
@@ -624,9 +697,10 @@ class HttpAutomationExecutorTests(unittest.TestCase):
                 "devices_json": '[{"serial":"worker-246:ABC123"}]',
                 "test_plan_json": '{"worker_id":"worker-246","flash":{"mode":"firmware"}}',
             }
-            cluster = SimpleNamespace(
+            cluster = service_double(
                 repository=SimpleNamespace(
-                    renew_reservation=lambda _reservation_id: True
+                    renew_reservation=lambda _reservation_id: True,
+                    find_correlated_command=lambda *a: None,
                 )
             )
             with patch(
@@ -714,6 +788,123 @@ class HttpAutomationExecutorTests(unittest.TestCase):
 
         self.assertFalse(result["success"])
         self.assertIn("exceeds the ATS size limit", result["error"])
+
+    def test_stage_ssh_build_artifact_publishes_only_after_the_build_source_confirms(self):
+        """The staged file appears when the build context already revalidated on exit."""
+        from contextlib import contextmanager
+        from io import BytesIO
+
+        from features.automation.build_artifact_transfer import _artifact_stage_target
+        from features.automation.executors import HttpAutomationExecutor
+        from foundation.config import settings
+
+        payload = b"firmware-image-bytes"
+        observed = {}
+
+        with TemporaryDirectory() as tmp:
+            with patch("foundation.config.settings", replace(settings, data_root=Path(tmp))):
+                target = _artifact_stage_target("run_ssh", "update.img")
+
+                @contextmanager
+                def fake_open(_job_id, _path, *, automation_run_id=None):
+                    yield BytesIO(payload), len(payload)
+                    # This exit is the build source confirming the read, so the
+                    # publication that follows it must still be pending here.
+                    observed["published_at_source_exit"] = target.is_file()
+                    observed["entries_at_source_exit"] = sorted(
+                        entry.name for entry in target.parent.iterdir()
+                    )
+
+                with patch("features.build.open_build_artifact", fake_open):
+                    result = HttpAutomationExecutor()._stage_ssh_build_artifact(
+                        {"id": "run_ssh", "jenkins_build_number": "12"},
+                        "out/update.img",
+                    )
+
+                self.assertTrue(result["success"])
+                self.assertEqual(Path(result["firmware_path"]), target)
+                self.assertEqual(result["size_bytes"], len(payload))
+            self.assertFalse(observed["published_at_source_exit"])
+            # Only the private temporary file exists while the source is open.
+            self.assertEqual(len(observed["entries_at_source_exit"]), 1)
+            self.assertTrue(observed["entries_at_source_exit"][0].endswith(".tmp"))
+
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(
+                sorted(entry.name for entry in target.parent.iterdir()), ["update.img"]
+            )
+
+    def test_stage_ssh_build_artifact_leaves_no_target_when_the_source_fails_late(self):
+        """A late build-source failure discards the transfer and keeps old bytes."""
+        from contextlib import contextmanager
+        from io import BytesIO
+
+        from features.automation.build_artifact_transfer import _artifact_stage_target
+        from features.automation.executors import HttpAutomationExecutor
+        from features.build import BuildArtifactConflictError
+        from foundation.config import settings
+
+        with TemporaryDirectory() as tmp, patch(
+            "foundation.config.settings", replace(settings, data_root=Path(tmp))
+        ):
+            target = _artifact_stage_target("run_ssh", "update.img")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"previous-image")
+
+            @contextmanager
+            def fake_open(_job_id, _path, *, automation_run_id=None):
+                try:
+                    yield BytesIO(b"new-image-bytes"), len(b"new-image-bytes")
+                finally:
+                    # What open_build_artifact does when the job context moved
+                    # during the transfer.
+                    raise BuildArtifactConflictError(
+                        "Build job left the completed state while its artifact was being read"
+                    )
+
+            with patch("features.build.open_build_artifact", fake_open):
+                result = HttpAutomationExecutor()._stage_ssh_build_artifact(
+                    {"id": "run_ssh", "jenkins_build_number": "12"}, "out/update.img"
+                )
+
+            self.assertFalse(result["success"])
+            self.assertIn("left the completed state", result["error"])
+            self.assertEqual(target.read_bytes(), b"previous-image")
+            self.assertEqual(
+                sorted(entry.name for entry in target.parent.iterdir()), ["update.img"]
+            )
+
+    def test_stage_ssh_build_artifact_rejection_never_publishes_an_empty_file(self):
+        """A rejected size publishes nothing, so an older staged file survives."""
+        from contextlib import contextmanager
+        from io import BytesIO
+
+        from features.automation.build_artifact_transfer import _artifact_stage_target
+        from features.automation.executors import HttpAutomationExecutor
+        from foundation.config import settings
+
+        with TemporaryDirectory() as tmp, patch(
+            "foundation.config.settings", replace(settings, data_root=Path(tmp))
+        ):
+            target = _artifact_stage_target("run_ssh", "update.img")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"previous-image")
+
+            @contextmanager
+            def empty_open(_job_id, _path, *, automation_run_id=None):
+                yield BytesIO(b""), 0
+
+            with patch("features.build.open_build_artifact", empty_open):
+                result = HttpAutomationExecutor()._stage_ssh_build_artifact(
+                    {"id": "run_ssh", "jenkins_build_number": "12"}, "out/update.img"
+                )
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "SSH build artifact is empty")
+            self.assertEqual(target.read_bytes(), b"previous-image")
+            self.assertEqual(
+                sorted(entry.name for entry in target.parent.iterdir()), ["update.img"]
+            )
 
     def test_http_executor_adopts_cluster_tls_endpoint_and_pins_ca(self):
         import json

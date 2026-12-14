@@ -787,7 +787,7 @@ def test_suppression_gate_overrides_static_bool_at_arm_time(monkeypatch):
 
     begins = []
     monkeypatch.setattr(aoa_actions, "_begin_adb_suppression",
-                        lambda: begins.append(1) or FakeSession("s"))
+                        lambda serial: begins.append(serial) or FakeSession("s"))
 
     gate_results = iter([True])
     result = aoa_actions.run_aoa_sequence(
@@ -796,7 +796,8 @@ def test_suppression_gate_overrides_static_bool_at_arm_time(monkeypatch):
         suppress_adb_daemon_gate=lambda: next(gate_results),
     )
     assert result["success"] is True
-    assert len(begins) == 1 and sessions == ["s"]
+    # 抑制会话必须带上正在回放的 serial：清单消费者据此只降级该设备。
+    assert begins == ["gate-device"] and sessions == ["s"]
 
     begins.clear()
     result = aoa_actions.run_aoa_sequence(

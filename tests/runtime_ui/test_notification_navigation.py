@@ -137,3 +137,20 @@ class NotificationNavigationTests(RuntimeUiHarness):
                              "2026.11.18_14.55.10.142_9114")
         finally:
             page.close()
+
+    def test_agent_operation_id_is_not_an_ats_run(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            target = page.evaluate("""() => notificationDestination({
+                category: 'cluster', data: {
+                    cluster_job_id: 'job-agent', attempt_id: 'attempt-2',
+                    automation_run_id: 'agent-op:operation-1', status: 'running'
+                }
+            })""")
+            self.assertEqual(target["page"], "cluster")
+            self.assertEqual(target["context"]["cluster_job_id"], "job-agent")
+            self.assertEqual(target["context"]["attempt_id"], "attempt-2")
+            self.assertNotIn("automation_run_id", target["context"])
+        finally:
+            page.close()

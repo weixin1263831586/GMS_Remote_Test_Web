@@ -361,7 +361,7 @@ class WorkerRuntime:
             cursor = conn.execute(
                 """DELETE FROM device_fences
                    WHERE attempt_id NOT IN (
-                       SELECT attempt_id FROM jobs WHERE status='running'
+                       SELECT attempt_id FROM jobs WHERE status IN ('running','stopping')
                    )"""
             )
         return cursor.rowcount
@@ -402,15 +402,15 @@ class WorkerRuntime:
         """Fail non-recoverable background commands left running by a restart.
 
         Managed Tradefed commands are recovered through the jobs table. A
-        firmware/suite/export thread cannot be resumed safely, so acknowledge
-        it as failed instead of leaving the Controller and its reservation
-        stuck forever.
+        background thread cannot be resumed safely. Report the failed command
+        with an unconfirmed exit so the Controller can retain its device claim.
         """
         error = (
             "Worker Agent restarted while the command was running; "
             "the operation was not resumed and device state must be verified"
         )
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 """SELECT * FROM commands WHERE status='running'
                    AND id NOT IN (
@@ -418,18 +418,21 @@ class WorkerRuntime:
                        WHERE status IN ('running','stopping') AND command_id!=''
                    )"""
             ).fetchall()
+            interrupted = []
+            for row in rows:
+                previous = self._command_result(row["result_json"])
+                result = {"success": False, "reconcile_required": True, "remote_confirmation": "unconfirmed"}
+                if isinstance(previous, dict) and previous.get("execution_id"):
+                    result["execution_id"] = previous["execution_id"]
+                interrupted.append({"id": row["id"], "status": "failed", "result": result, "error": error})
             conn.executemany(
                 """UPDATE commands SET status='failed',error=?,
-                   result_json='{"success":false,"reconcile_required":true}',
+                   result_json=?,
                    controller_synced=0,updated_at=CURRENT_TIMESTAMP
                    WHERE id=? AND status='running'""",
-                [(error, row["id"]) for row in rows],
+                [(error, json.dumps(item["result"]), item["id"]) for item in interrupted],
             )
-        return [
-            {"id": row["id"], "status": "failed",
-             "result": {"success": False, "reconcile_required": True}, "error": error}
-            for row in rows
-        ]
+        return interrupted
 
     def running_jobs(self) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -751,6 +754,7 @@ class WorkerRuntime:
                     "worker_job_id": worker_job_id,
                     "status": row["status"],
                     "exit_code": row["exit_code"],
+                    "remote_exit_confirmed": row["exit_code"] is not None,
                     "work_dir": row["work_dir"] or "",
                 }
             raise ValueError("worker process is not attached to this agent instance")
@@ -769,6 +773,7 @@ class WorkerRuntime:
         return {
             "worker_job_id": worker_job_id, "status": row["status"],
             "exit_code": row["exit_code"], "work_dir": row["work_dir"] or "",
+            "remote_exit_confirmed": row["exit_code"] is not None,
         }
 
     def process_poll(self, worker_job_id: str) -> int | None:
@@ -825,17 +830,21 @@ class WorkerRuntime:
         if not row:
             raise ValueError("worker job not found")
         exit_path = Path(row["work_dir"]) / "exit_code"
-        exit_code = int(exit_path.read_text().strip()) if exit_path.exists() else -1
-        status = (
-            "cancelled" if row["status"] == "stopping"
-            else ("completed" if exit_code == 0 else "failed")
-        )
+        try:
+            exit_code = int(exit_path.read_text().strip())
+        except (OSError, ValueError):
+            exit_code = None
+        if exit_code is None:
+            status = "failed"
+            error = "recovered process exit could not be confirmed"
+        else:
+            status = "cancelled" if row["status"] == "stopping" else ("completed" if exit_code == 0 else "failed")
+            error = "recovered process failed" if status == "failed" else ""
         with self.connect() as conn:
             conn.execute("UPDATE jobs SET status=?,exit_code=?,error=? WHERE worker_job_id=?",
-                         (status, exit_code,
-                          "" if status in {"completed", "cancelled"}
-                          else "recovered process failed", worker_job_id))
+                         (status, exit_code, error, worker_job_id))
         return {"worker_job_id": worker_job_id, "status": status, "exit_code": exit_code,
+                "remote_exit_confirmed": exit_code is not None, "error": error,
                 "work_dir": row["work_dir"], "command_id": row["command_id"],
                 "job_id": row["job_id"], "attempt_id": row["attempt_id"]}
 

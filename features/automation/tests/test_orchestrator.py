@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
 
+from features.automation.execution_fence import issue_fence
 from features.automation.tests.run_seed import seed_run
 
 
@@ -64,6 +65,7 @@ class AutomationOrchestratorTests(unittest.TestCase):
                 orchestrator.advance_run("run_active")
             self.assertEqual(len(claims), 2)
             self.assertNotEqual(claims[0], claims[1])
+            # Every attempt writes under a distinct registry-issued fence.
 
     def test_unconfirmed_remote_stop_stays_active_until_the_exit_is_confirmed(self):
         from features.automation.executors import StubAutomationExecutor
@@ -86,7 +88,9 @@ class AutomationOrchestratorTests(unittest.TestCase):
                         "stop_requested": True,
                         "remote_confirmation": "unconfirmed",
                     }
-                return {"success": True, "cancelled": True}
+                if calls["cancel"] == 2:
+                    return {"success": True, "remote_exit_confirmed": False}
+                return {"success": True, "stop_requested": True, "remote_confirmation": "stop_confirmed"}
 
             executor.cancel = cancel
             with patch.object(executor, "release_resources", create=True) as release:
@@ -99,11 +103,14 @@ class AutomationOrchestratorTests(unittest.TestCase):
                 self.assertEqual(pending["remote_confirmation"], "unconfirmed")
                 release.assert_not_called()
 
+                waiting = orchestrator.advance_run("run_stop")
+                self.assertEqual(waiting["status"], "testing")
+                self.assertEqual(json.loads(waiting["result_json"])["remote_confirmation"], "unconfirmed")
                 confirmed = orchestrator.advance_run("run_stop")
 
             self.assertEqual(confirmed["status"], "cancelled")
             self.assertEqual(store.get_run("run_stop")["status"], "cancelled")
-            self.assertEqual(calls["cancel"], 2)
+            self.assertEqual(calls["cancel"], 3)
 
     def test_expired_claim_cannot_execute_failure_side_effects_before_takeover(self):
         from features.automation.executors import StubAutomationExecutor
@@ -116,9 +123,9 @@ class AutomationOrchestratorTests(unittest.TestCase):
             store.create_run(AutomationRunCreateRequest().to_run_dict("run_expired"))
             executor = StubAutomationExecutor()
             orchestrator = AutomationOrchestrator(store, executor)
-            claim = orchestrator._new_claim_owner()
-            self.assertTrue(store.claim_run("run_expired", claim))
+            self.assertTrue(store.claim_run("run_expired", issue_fence))
             stale = store.get_run("run_expired")
+            stale_token = stale["lease_owner"]
             seed_run(store, "run_expired", lease_expires_at="2000-01-01T00:00:00Z")
             with patch.object(executor, "release_resources", create=True) as release, patch.object(
                 executor, "report_result",
@@ -126,12 +133,14 @@ class AutomationOrchestratorTests(unittest.TestCase):
                 self.assertEqual(orchestrator._fail(stale, "failed", "late failure")["status"], "queued")
                 release.assert_not_called()
                 report.assert_not_called()
-            self.assertFalse(store.claim_run("run_expired", claim))
-            self.assertIsNone(store.claim_next_active(claim))
-            successor = orchestrator._new_claim_owner()
-            self.assertTrue(store.claim_run("run_expired", successor))
-            store.release_claim("run_expired", claim)
-            self.assertEqual(store.get_run("run_expired")["lease_owner"], successor)
+            # A live-but-expired lease cannot be extended, and the run stays
+            # unclaimed until the expired lease is actually recoverable.
+            self.assertFalse(store.renew_claim("run_expired", stale_token))
+            self.assertTrue(store.claim_run("run_expired", issue_fence))
+            successor_token = store.get_run("run_expired")["lease_owner"]
+            self.assertNotEqual(successor_token, stale_token)
+            store.release_claim("run_expired", stale_token)
+            self.assertEqual(store.get_run("run_expired")["lease_owner"], successor_token)
 
     def test_advance_next_schedules_least_recently_advanced_run(self):
         from features.automation.executors import StubAutomationExecutor
@@ -210,13 +219,12 @@ class AutomationOrchestratorTests(unittest.TestCase):
             store = AutomationStore(Path(tmp) / "automation.sqlite3")
             store.create_run(AutomationRunCreateRequest().to_run_dict("run_handoff"))
             stale_owner = AutomationOrchestrator(store, StubAutomationExecutor())
-            new_owner = AutomationOrchestrator(store, StubAutomationExecutor())
 
-            self.assertTrue(store.claim_run("run_handoff", stale_owner.claim_owner))
+            self.assertTrue(store.claim_run("run_handoff", issue_fence))
             stale = store.get_run("run_handoff")
             # Simulate a long-running worker missing its lease renewals.
             seed_run(store, "run_handoff", lease_expires_at="2000-01-01T00:00:00Z")
-            self.assertTrue(store.claim_run("run_handoff", new_owner.claim_owner))
+            self.assertTrue(store.claim_run("run_handoff", issue_fence))
             recovered = store.get_run("run_handoff")
 
             self.assertEqual(
@@ -229,7 +237,7 @@ class AutomationOrchestratorTests(unittest.TestCase):
             self.assertEqual(current["status"], "queued")
             self.assertEqual(current["state_version"], recovered["state_version"])
             self.assertEqual(current["updated_at"], recovered["updated_at"])
-            self.assertEqual(current["lease_owner"], new_owner.claim_owner)
+            self.assertEqual(current["lease_owner"], recovered["lease_owner"])
 
     def test_real_style_test_start_waits_for_poll_before_collecting_report(self):
         from features.automation.executors import StubAutomationExecutor
@@ -488,11 +496,13 @@ class AutomationOrchestratorTests(unittest.TestCase):
             stuck.advance_run("run_aoa")
             self.assertEqual(store.get_run("run_aoa")["status"], RUN_STATUS_AOA_FAILED)
 
-            seed_run(store, "run_aoa", status=RUN_STATUS_AOA_RECOVERING,
-                             current_stage=RUN_STATUS_AOA_RECOVERING)
+            # A terminal run cannot be rewound, so the successful path is a
+            # separate run at the same stage.
+            healthy_data = dict(data, id="run_aoa_ok", trace_id="run_aoa_ok")
+            store.create_run(healthy_data)
             healthy = AutomationOrchestrator(store, AoaStateExecutor("device"))
             self.assertEqual(
-                healthy.advance_run("run_aoa")["status"], "post_flash_verifying")
+                healthy.advance_run("run_aoa_ok")["status"], "post_flash_verifying")
 
     def test_aoa_recovery_skipped_without_plan_config(self):
         from features.automation.executors import StubAutomationExecutor
@@ -512,3 +522,167 @@ class AutomationOrchestratorTests(unittest.TestCase):
             result = AutomationOrchestrator(store, StubAutomationExecutor()).advance_run("run_plain")
 
             self.assertEqual(result["status"], "post_flash_verifying")
+
+
+    def test_wifi_stage_blocks_testing_until_verified_and_resumes_receipt(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class WifiExecutor(StubAutomationExecutor):
+            def connect_wifi(self, run):
+                checkpoint = json.loads(run["result_json"]).get("wifi_connection", {})
+                if not checkpoint:
+                    return {"success": True, "running": True, "command_id": "cmd-wifi-1"}
+                assert checkpoint["command_id"] == "cmd-wifi-1"
+                return {"success": True, "verified": True, "command_id": "cmd-wifi-1"}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest(
+                devices=["ABC123"], test_plan={"test_type": "CTS", "wifi": {"ssid": "Lab"}},
+            ).to_run_dict("run_wifi")
+            run["status"] = run["current_stage"] = "flash_verified"
+            run["result_json"] = '{"post_flash":{"verified":true}}'
+            store.create_run(run)
+            first = AutomationOrchestrator(store, WifiExecutor())
+            self.assertEqual(first.advance_run("run_wifi")["status"], "wifi_connecting")
+            self.assertEqual(first.advance_run("run_wifi")["status"], "wifi_connecting")
+            resumed = AutomationOrchestrator(store, WifiExecutor())
+            self.assertEqual(resumed.advance_run("run_wifi")["status"], "testing")
+            self.assertTrue(json.loads(store.get_run("run_wifi")["result_json"])["wifi_connection"]["verified"])
+
+            failed = dict(run, id="run_wifi_failed", trace_id="run_wifi_failed",
+                          status="wifi_connecting", current_stage="wifi_connecting")
+            store.create_run(failed)
+            self.assertEqual(AutomationOrchestrator(store, StubAutomationExecutor("connect_wifi"))
+                             .advance_run("run_wifi_failed")["status"], "wifi_failed")
+
+
+    def test_failed_first_flash_receipt_is_preserved_and_uncertain_exit_retains_claim(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class FailedFlash(StubAutomationExecutor):
+            def flash(self, run):
+                return {"success": False, "command_id": "cmd-flash",
+                        "reconcile_required": True, "error": "Worker disconnected"}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest(devices=["ABC"], test_plan={"test_type": "CTS"}).to_run_dict("run_uncertain")
+            run.update(status="flashing", current_stage="flashing", device_reservation_id="reservation")
+            store.create_run(run)
+            executor = FailedFlash()
+            with patch.object(executor, "release_resources") as release:
+                result = AutomationOrchestrator(store, executor).advance_run(run["id"])
+            release.assert_not_called()
+            self.assertEqual(result["status"], "flash_failed")
+            self.assertEqual(result["flash_command_id"], "cmd-flash")
+            snapshot = json.loads(result["result_json"])
+            self.assertEqual(snapshot["resource_cleanup"]["state"], "reconcile_required")
+
+    def test_post_flash_retry_is_paced_persisted_and_exhausted_after_restart(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class Probe(StubAutomationExecutor):
+            calls = 0
+
+            def verify_post_flash(self, run):
+                self.calls += 1
+                return {"success": True, "running": True, "retry": True,
+                        "error": "Device still booting"}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest(test_plan={
+                "flash": {"verify": {"retries": 2, "retry_delay": 10}},
+            }).to_run_dict("run_retry_budget")
+            run.update(status="post_flash_verifying", current_stage="post_flash_verifying")
+            store.create_run(run)
+            executor = Probe()
+            first = AutomationOrchestrator(store, executor).advance_run(run["id"])
+            self.assertEqual(first["status"], "post_flash_verifying")
+            self.assertEqual(json.loads(first["result_json"])["stage_retry"]["attempts"], 1)
+            self.assertTrue(first["not_before"])
+            reopened = AutomationOrchestrator(store, executor)
+            reopened.advance_run(run["id"])
+            self.assertEqual(executor.calls, 1)
+            seed_run(store, run["id"], not_before="2000-01-01T00:00:00.000000Z")
+            last = reopened.advance_run(run["id"])
+            self.assertEqual(last["status"], "flash_failed")
+            self.assertEqual(executor.calls, 2)
+            self.assertEqual(last["not_before"], "")
+
+    def test_delayed_stage_can_still_be_cancelled_without_waiting(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest().to_run_dict("run_delayed_cancel")
+            run.update(status="report_collecting", current_stage="report_collecting",
+                       not_before="2099-01-01T00:00:00.000000Z")
+            store.create_run(run)
+            executor = StubAutomationExecutor()
+            orchestrator = AutomationOrchestrator(store, executor)
+            self.assertEqual(orchestrator.advance_run(run["id"])["status"], "report_collecting")
+            result = orchestrator.cancel_run(run["id"])
+            self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(result["not_before"], "")
+
+    def test_recovered_jenkins_intent_does_not_submit_second_build(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest(jenkins_job="build").to_run_dict("run_build_uncertain")
+            run.update(status="jenkins_queued", current_stage="jenkins_queued",
+                       result_json=json.dumps({"build_dispatch": {"provider": "jenkins"}}))
+            store.create_run(run)
+            executor = StubAutomationExecutor()
+            with patch.object(executor, "trigger_build") as trigger:
+                result = AutomationOrchestrator(store, executor).advance_run(run["id"])
+            trigger.assert_not_called()
+            self.assertEqual(result["status"], "jenkins_failed")
+            self.assertTrue(json.loads(result["result_json"])["failure_checkpoint"]["reconcile_required"])
+
+    def test_wifi_receipt_retry_exhaustion_keeps_device_reservation(self):
+        from features.automation.executors import StubAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+
+        class WifiProbe(StubAutomationExecutor):
+            def connect_wifi(self, run):
+                return {"success": True, "running": True, "retry": True}
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run = AutomationRunCreateRequest().to_run_dict("run_wifi_uncertain")
+            run.update(status="wifi_connecting", current_stage="wifi_connecting",
+                       device_reservation_id="reservation")
+            store.create_run(run)
+            executor = WifiProbe()
+            with patch.object(executor, "release_resources") as release:
+                for _ in range(2):
+                    result = AutomationOrchestrator(store, executor).advance_run(run["id"])
+                    self.assertEqual(result["status"], "wifi_connecting")
+                    self.assertTrue(result["not_before"])
+                    seed_run(store, run["id"], not_before="2000-01-01T00:00:00.000000Z")
+                result = AutomationOrchestrator(store, executor).advance_run(run["id"])
+            release.assert_not_called()
+            self.assertEqual(result["status"], "wifi_failed")
+            self.assertTrue(json.loads(result["result_json"])["failure_checkpoint"]["reconcile_required"])
+

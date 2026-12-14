@@ -10,7 +10,7 @@ fields may evolve.
 |---|---|---|
 | Agent package/version/manifests | `agent/gms-remote-test/` | `tools/scripts/agent/release.py --check` |
 | CLI command contract | `agent/gms-remote-test/runtime/gms-remote-test.sh` | `features/system/tests/test_skill_cli.py` |
-| MCP adapter and tool schemas | `agent/gms-remote-test/runtime/mcp_server.py` | `agent/gms-remote-test/tests/test_mcp_server.py` |
+| MCP adapter and capability registry | `agent/gms-remote-test/runtime/mcp_server.py`, `runtime/cli/command-registry.json`, `runtime/cli/mcp-tool-schemas.json` | `agent/gms-remote-test/tests/test_mcp_server.py`, `test_capability_registry.py` |
 | Installer/profile lifecycle | `agent/gms-remote-test/runtime/gms-agent`, `runtime/gms_agent/package_manager.py`, `runtime/mcp_launcher.py` | `agent/gms-remote-test/tests/test_installer_lifecycle.py` |
 | Generated plugin payload | `plugins/gms-remote-test/` | generate with `tools/scripts/agent/sync_package.py`; never hand-edit |
 | Authentication/authorization | `features/auth/` | matching `features/auth/tests` and caller-domain tests |

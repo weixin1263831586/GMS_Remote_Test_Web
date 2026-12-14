@@ -141,6 +141,10 @@ def test_stop_future_work_keeps_active_guard_and_never_cancels_running_job(conte
 def test_auto_retry_is_failure_only_bounded_delayed_and_keeps_worker(context):
     planner, service, owner, _, _ = context
     root = service.create_run(step(retries=2), created_by=owner.id, principal=owner)
+    # Historical completed runs may carry a frozen AOA recovery snapshot.
+    plan = json.loads(root['test_plan_json'])
+    plan['aoa'] = {'mode': 'user_build_recovery', 'commands': ['wake', 'home']}
+    seed_run(service.store, root['id'], test_plan_json=json.dumps(plan))
     finish(service, root['id'], failed=2)
     with ThreadPoolExecutor(max_workers=4) as pool:
         result = list(pool.map(lambda _: planner.tick(), range(4)))
@@ -154,6 +158,7 @@ def test_auto_retry_is_failure_only_bounded_delayed_and_keeps_worker(context):
     assert config['retry_dir'] == '2026.10.31_10.00.00'
     assert 'test_module' not in config
     assert 'build' not in config
+    assert 'aoa' not in config
     assert 'firmware.stage' not in child['granted_capabilities']
     assert 'build.execute' not in child['granted_capabilities']
     assert service.store.claim_next_active('worker') is None
@@ -165,6 +170,42 @@ def test_auto_retry_is_failure_only_bounded_delayed_and_keeps_worker(context):
     planner.tick()
     assert len(service.list_runs()) == 3
     assert service.store.get_run(last['id'])['followup_state'] == 'retry_limit_reached'
+
+
+def test_retry_preserves_parent_build_and_report_lineage_without_inheriting_execution(context):
+    planner, service, owner, _, _ = context
+    root = service.create_run(step(retries=2), created_by=owner.id, principal=owner)
+    finish(service, root['id'], failed=1)
+    seed_run(service.store, root['id'], jenkins_build_number='build-1',
+             build_artifact_id='artifact-1', cluster_job_id='job-1',
+             attempt_id='attempt-1', report_timestamp='timestamp-1',
+             gerrit_change_id='123', gerrit_patchset='7')
+    planner.tick()
+    child = next(run for run in service.list_runs() if run['id'] != root['id'])
+    assert child['jenkins_build_number'] == 'build-1'
+    assert child['build_artifact_id'] == 'artifact-1'
+    assert child['gerrit_change_id'] == '123'
+    assert child['gerrit_patchset'] == '7'
+    assert child['cluster_job_id'] == child['attempt_id'] == child['report_id'] == ''
+    detail = service.store.get_run(child['id'])
+    result = json.loads(detail['result_json'])
+    assert result['retry_origin']['cluster_job_id'] == 'job-1'
+    assert result['retry_origin']['attempt_id'] == 'attempt-1'
+    assert result['retry_origin']['report_id'] == 'report-' + root['id']
+    assert 'post_flash' not in result
+
+
+def test_retry_with_inherited_fingerprint_requires_fresh_matching_observation(context):
+    planner, service, owner, _, _ = context
+    root = service.create_run(step(retries=2), created_by=owner.id, principal=owner)
+    plan = json.loads(root['test_plan_json'])
+    plan['retry_fingerprint'] = 'expected'
+    finish(service, root['id'], failed=1)
+    seed_run(service.store, root['id'], test_plan_json=json.dumps(plan),
+             result_json=json.dumps({'post_flash': {'verified': True, 'fingerprint': 'other'}}))
+    planner.tick()
+    assert len(service.list_runs()) == 1
+    assert service.store.get_run(root['id'])['followup_state'] == 'missing_retry_firmware_identity'
 
 
 @pytest.mark.parametrize(('status', 'folder'), [
@@ -289,3 +330,50 @@ def test_retry_limits_are_validated_by_both_create_and_preflight(context, policy
         service.create_run(request, created_by=owner.id, principal=owner)
     with pytest.raises(ValueError):
         service.preflight(request, principal=owner)
+
+
+def test_completed_flash_only_step_does_not_require_test_report(context):
+    planner, service, owner, _, _ = context
+    body = step()
+    body['test_plan']['test_mode'] = 'skip'
+    plan = planner.save(PlanRequest(name='Preparation only', runs=[body]), owner)
+    planner.start(plan['id'], owner)
+    run = service.list_runs()[0]
+    seed_run(service.store, run['id'], status='completed', test_summary_json='{}')
+    planner.tick()
+    assert planner.store.batches(plan['id'])[0]['status'] == 'completed'
+
+@pytest.mark.parametrize("digest,staged,build,allowed", [
+    ("", "", "", False),
+    ("a" * 64, "b" * 64, "", False),
+    ("a" * 64, "a" * 64, "b" * 64, False),
+    ("a" * 64, "a" * 64, "a" * 64, True),
+])
+def test_flash_parent_retry_requires_complete_artifact_chain(
+    context, digest, staged, build, allowed,
+):
+    planner, service, owner, _, _ = context
+    root = service.create_run(step(retries=1), created_by=owner.id, principal=owner)
+    finish(service, root['id'], failed=1)
+    plan = json.loads(service.store.get_run(root['id'])['test_plan_json'])
+    plan['flash'] = {'mode': 'firmware'}
+    evidence = {
+        'post_flash': {'verified': True, 'fingerprint': 'device/build/product:14/id:userdebug/test-keys'},
+        'flash_receipt': {'command_id': 'cmd-verified', 'firmware_sha256': digest},
+        'flash_staging': {'command_id': 'cmd-verified', 'firmware_sha256': staged},
+        'build_receipt': {'artifact_sha256': build},
+    }
+    seed_run(service.store, root['id'], test_plan_json=json.dumps(plan),
+             result_json=json.dumps(evidence))
+    planner.tick()
+    children = [run for run in service.list_runs() if run['id'] != root['id']]
+    assert bool(children) is allowed
+    if allowed:
+        child = children[0]
+        origin = json.loads(service.store.get_run(child['id'])['result_json'])['retry_origin']
+        assert origin['firmware_sha256'] == digest
+        assert origin['fingerprint'] == evidence['post_flash']['fingerprint']
+        assert origin['report_id'] == 'report-' + root['id']
+    else:
+        assert service.store.get_run(root['id'])['followup_state'] == 'missing_retry_artifact_identity'
+

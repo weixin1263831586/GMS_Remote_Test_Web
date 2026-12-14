@@ -116,8 +116,7 @@
     border-color: var(--tech-modal-border);
     background: color-mix(in srgb, var(--tech-modal-accent) 14%, var(--tech-modal-surface));
 }
-:is(.modal, .modal-backdrop) .modal-content .modal-close:focus-visible,
-:is(.modal, .modal-backdrop) .modal-content :is(a, input:is([type=checkbox],[type=radio],[type=file],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])):focus-visible {
+:is(.modal, .modal-backdrop) .modal-content :is(a, input:is([type=checkbox],[type=radio],[type=file],[type=range],[type=color])):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible {
     outline: 2px solid var(--tech-modal-highlight);
     outline-offset: 2px;
 }

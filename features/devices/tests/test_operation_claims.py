@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,9 +9,12 @@ import pytest
 from starlette.requests import Request
 
 from features.auth import CurrentUser
+from features.cluster.capabilities import DeviceResources
+from features.cluster.repository import ClusterRepository
 from features.devices import support
 from features.devices.locks import DeviceLockManager
 from features.devices.operations import claims as operation_claims
+from tests.support.cluster_doubles import service_double
 
 
 def authenticated_request(
@@ -217,6 +221,7 @@ def test_operation_claim_borrows_existing_claim_for_same_owner():
             )
 
 
+
 def _request_with_owner(actor_id: str, owner_id: str) -> Request:
     """ATS machine principal: actor != resource owner (ADR 0010/0012)."""
     request = Request({
@@ -333,7 +338,7 @@ def test_machine_principal_cannot_borrow_another_run_reservation():
         )
         machine = _request_with_owner("automation:run-2", "user-alice")
         machine.state.auth_method = "machine_authority"
-        cluster = Mock()
+        cluster = service_double(Mock())
         cluster.repository.get_reservation_by_source.return_value = None
         with patch.object(operation_claims, "device_lock_manager", manager), patch.object(
             operation_claims, "get_cluster_service", return_value=cluster
@@ -378,7 +383,7 @@ def test_machine_principal_borrows_only_its_run_reservation():
             "worker_id": "ats-worker-controller",
             "devices": [{"id": "ats-worker-controller:SERIAL-1"}],
         }
-        cluster = Mock()
+        cluster = service_double(Mock())
         cluster.repository.get_reservation_by_source.return_value = reservation
         with patch.object(operation_claims, "device_lock_manager", manager), patch.object(
             operation_claims, "get_cluster_service", return_value=cluster
@@ -515,3 +520,196 @@ def test_mutation_guard_does_not_run_handler_when_no_device_resolves():
         assert response.status_code == 400
         assert response.body
     assert called == []
+
+
+def _bootloader_borrow_env(tmp_path):
+    """隔离 ClusterRepository 与设备锁注册表同库：真实 DeviceResources。
+
+    Worker 在册设备 SERIAL-A(usb 1-3)/SERIAL-B(usb 1-4) 由同一 owner 的
+    预约 run-1 持有；直连 Bootloader 操作应只借用被请求的设备并连同
+    物理端口别名一起预启用到期隔离。
+    """
+    claims_path = tmp_path / "claims.sqlite3"
+    manager = DeviceLockManager(claims_path, local_worker_id="ats-worker-controller")
+    repository = ClusterRepository(tmp_path / "cluster.sqlite3", claim_db_path=claims_path)
+    repository.register_worker({
+        "worker_id": "ats-worker-controller",
+        "name": "controller",
+        "hostname": "controller",
+    })
+    repository.heartbeat("ats-worker-controller", {"devices": [
+        {"serial": "SERIAL-A", "state": "available", "properties": {"usb": "1-3"}},
+        {"serial": "SERIAL-B", "state": "available", "properties": {"usb": "1-4"}},
+    ]})
+    repository.reserve_devices(
+        "ats-worker-controller", ["SERIAL-A", "SERIAL-B"],
+        owner_id="user-alice", source_id="run-1",
+    )
+    reservation = repository.get_reservation_by_source("run-1")
+    claim_source = f"reservation:{reservation['id']}"
+    return manager, repository, claim_source
+
+
+def _patch_bootloader_borrow(manager, repository):
+    cluster = SimpleNamespace(devices=DeviceResources(repository))
+    return patch.object(operation_claims, "device_lock_manager", manager), patch.object(
+        operation_claims, "get_cluster_service", return_value=cluster,
+    ), patch.object(
+        operation_claims, "get_local_worker_id", return_value="ats-worker-controller",
+    )
+
+
+def test_lease_token_selection_requires_the_exact_device(tmp_path):
+    """每台设备必须用自己那份占用凭证；不得回退到 tokens[0]。"""
+    from features.devices.operations.api import _lease_token_for_device
+    from foundation.error_model import ApiError
+
+    manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
+    request = authenticated_request("user-alice", "alice")
+    request.state.device_lease_tokens = [{
+        "lease_id": "lease-1",
+        "device_id": "ats-worker-controller:SERIAL-1",
+        "generation": 3,
+        "owner_id": "user-alice",
+    }]
+    request.state.device_claim_source_id = "operation:factory_reset:abc"
+    with patch("features.devices.operations.api.device_lock_manager", manager):
+        assert _lease_token_for_device(request, "SERIAL-1") == (
+            "lease-1", 3, "operation:factory_reset:abc",
+        )
+        with pytest.raises(ApiError) as missing:
+            _lease_token_for_device(request, "SERIAL-2")
+    assert missing.value.status_code == 409
+
+
+def test_factory_reset_borrow_shares_bootloader_target_and_alias_protection(tmp_path):
+    """直连 factory_reset 借用预约：与 bootloader 共用目标/物理别名保护。
+
+    借用时必须把被请求设备及其 USB 端口别名一起提升为到期隔离，
+    否则预约 TTL 过期后正在擦除的设备会被当作空闲设备再次分配。
+    """
+    manager, repository, claim_source = _bootloader_borrow_env(tmp_path)
+    alice = authenticated_request("user-alice", "alice")
+    manager_patch, cluster_patch, worker_patch = _patch_bootloader_borrow(manager, repository)
+    with manager_patch, cluster_patch, worker_patch:
+        source_id, records, conflict = support.acquire_device_operation_claim(
+            alice, ["SERIAL-A"], "factory_reset",
+        )
+        assert conflict is None
+        assert source_id == ""
+        assert [row["source_id"] for row in records] == [claim_source]
+        assert manager.registry.active_claim(
+            "ats-worker-controller:SERIAL-A"
+        )["expiry_risk"] == "confirm_exit"
+        assert manager.registry.active_claim(
+            "ats-worker-controller:@usb:1-3"
+        )["expiry_risk"] == "confirm_exit"
+        assert manager.registry.active_claim(
+            "ats-worker-controller:SERIAL-B"
+        )["expiry_risk"] != "confirm_exit"
+
+    with sqlite3.connect(tmp_path / "claims.sqlite3") as conn:
+        conn.execute("UPDATE device_claims SET expires_at='2000-01-01T00:00:00Z'")
+    assert {
+        row["device_key"]: row["status"]
+        for row in manager.registry.list_active(include_isolated=True)
+    } == {
+        "ats-worker-controller:SERIAL-A": "review_required",
+        "ats-worker-controller:@usb:1-3": "review_required",
+    }
+
+
+def test_factory_reset_borrow_without_alias_lease_is_refused(tmp_path):
+    """别名租约已丢失时整笔拒绝：不授权任何擦除副作用。"""
+    manager, repository, _claim_source = _bootloader_borrow_env(tmp_path)
+    alias = manager.registry.active_claim("ats-worker-controller:@usb:1-3")
+    assert manager.registry.release_lease_if_current(
+        alias["device_key"], alias["id"], alias["generation"], alias["source_id"],
+    )
+    alice = authenticated_request("user-alice", "alice")
+    manager_patch, cluster_patch, worker_patch = _patch_bootloader_borrow(manager, repository)
+    with manager_patch, cluster_patch, worker_patch:
+        source_id, records, conflict = support.acquire_device_operation_claim(
+            alice, ["SERIAL-A"], "factory_reset",
+        )
+    assert source_id == ""
+    assert records == []
+    assert conflict.status_code == 409
+    assert getattr(alice.state, "device_lease_tokens", []) == []
+    assert not getattr(alice.state, "retain_device_lock", False)
+
+
+def test_bootloader_borrow_arms_exit_confirmation_before_expiry(tmp_path):
+    """直连 Bootloader 借用预约：目标与物理别名先进入到期隔离。
+
+    预约 TTL 过期后，只有被借用的目标（SERIAL-A）及其物理端口别名
+    进入 review_required；未被请求的 SERIAL-B 按普通预约安全过期。
+    """
+    manager, repository, claim_source = _bootloader_borrow_env(tmp_path)
+    alice = authenticated_request("user-alice", "alice")
+    manager_patch, cluster_patch, worker_patch = _patch_bootloader_borrow(manager, repository)
+    with manager_patch, cluster_patch, worker_patch:
+        source_id, records, conflict = support.acquire_device_operation_claim(
+            alice, ["SERIAL-A"], "bootloader-lock",
+        )
+        assert conflict is None
+        # 纯借用：不产生本次操作的新占用，token 只携带预约租约。
+        assert source_id == ""
+        assert [row["source_id"] for row in records] == [claim_source]
+        assert alice.state.device_lease_tokens == [{
+            "lease_id": records[0]["id"],
+            "device_id": "ats-worker-controller:SERIAL-A",
+            "generation": records[0]["generation"],
+            "owner_id": "user-alice",
+        }]
+        # 目标与物理别名已预启用退出确认（到期隔离），B 未被提升。
+        assert manager.registry.active_claim(
+            "ats-worker-controller:SERIAL-A"
+        )["expiry_risk"] == "confirm_exit"
+        assert manager.registry.active_claim(
+            "ats-worker-controller:@usb:1-3"
+        )["expiry_risk"] == "confirm_exit"
+        assert manager.registry.active_claim(
+            "ats-worker-controller:SERIAL-B"
+        )["expiry_risk"] != "confirm_exit"
+
+    with sqlite3.connect(tmp_path / "claims.sqlite3") as conn:
+        conn.execute("UPDATE device_claims SET expires_at='2000-01-01T00:00:00Z'")
+    isolated = manager.registry.list_active(include_isolated=True)
+    assert {row["device_key"]: row["status"] for row in isolated} == {
+        "ats-worker-controller:SERIAL-A": "review_required",
+        "ats-worker-controller:@usb:1-3": "review_required",
+    }
+    # 未借用的 B 按预约安全过期，设备回到空闲。
+    assert manager.registry.active_claim("ats-worker-controller:SERIAL-B") is None
+
+
+def test_bootloader_protect_failure_releases_only_the_new_occupation(tmp_path):
+    """保护失败（别名租约已丢失）：只释放本次请求的新占用，预约保留。"""
+    manager, repository, claim_source = _bootloader_borrow_env(tmp_path)
+    # 模拟别名已被并发操作或接管释放：保护入口必须拒绝整笔请求。
+    alias = manager.registry.active_claim("ats-worker-controller:@usb:1-3")
+    assert manager.registry.release_lease_if_current(
+        alias["device_key"], alias["id"], alias["generation"], alias["source_id"],
+    )
+    alice = authenticated_request("user-alice", "alice")
+    manager_patch, cluster_patch, worker_patch = _patch_bootloader_borrow(manager, repository)
+    with manager_patch, cluster_patch, worker_patch:
+        source_id, records, conflict = support.acquire_device_operation_claim(
+            alice, ["SERIAL-A", "SERIAL-C"], "bootloader-lock",
+        )
+    # 请求整体失败：无来源、无 token、无保留锁标记。
+    assert source_id == ""
+    assert records == []
+    assert conflict.status_code == 409
+    assert getattr(alice.state, "device_lease_tokens", []) == []
+    assert not getattr(alice.state, "retain_device_lock", False)
+    # 本次在空闲设备上的新占用已回滚。
+    assert manager.registry.active_claim("ats-worker-controller:SERIAL-C") is None
+    # 预约本体未被触碰：A/B 仍由 run-1 持有。
+    assert manager.registry.active_claim(
+        "ats-worker-controller:SERIAL-A"
+    )["source_id"] == claim_source
+    assert manager.registry.active_claim(
+        "ats-worker-controller:SERIAL-B"
+    )["source_id"] == claim_source

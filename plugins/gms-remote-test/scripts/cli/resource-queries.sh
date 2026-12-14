@@ -22,8 +22,29 @@ gms-rt-knowledge-documents() {
     api_call "/knowledge/docs?space_id=$(_urlencode "${1:-}")&limit=$limit"
 }
 gms-rt-knowledge-read() {
-    [ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -n "$1" ] || return "$GMS_RT_EXIT_USAGE"
-    api_call "/knowledge/docs/$(_urlencode "$1")?revision=$(_urlencode "${2:-}")"
+    [ -n "${1:-}" ] || return "$GMS_RT_EXIT_USAGE"
+    local doc_id="$1" revision="" offset="" limit="" option
+    shift
+    if [ "$#" -ne 0 ] && [[ "$1" != --* ]]; then
+        revision="$1"
+        shift
+    fi
+    while [ "$#" -gt 0 ]; do
+        option="$1"
+        shift
+        [ "$#" -gt 0 ] || return "$GMS_RT_EXIT_USAGE"
+        case "$option" in
+            --byte-offset) offset="$1" ;;
+            --byte-limit) limit="$1" ;;
+            *) return "$GMS_RT_EXIT_USAGE" ;;
+        esac
+        shift
+    done
+    local url="/knowledge/docs/$(_urlencode "$doc_id")?revision=$(_urlencode "$revision")"
+    if [ -n "$offset$limit" ]; then
+        url+="&byte_offset=$(_urlencode "${offset:-0}")&byte_limit=$(_urlencode "${limit:-65536}")"
+    fi
+    api_call "$url"
 }
 gms-rt-knowledge-versions() {
     [ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -n "$1" ] || return "$GMS_RT_EXIT_USAGE"
@@ -120,8 +141,20 @@ gms-rt-firmware-info() {
 }
 
 gms-rt-sdk-revision() {
-    [ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -n "$1" ] || return "$GMS_RT_EXIT_USAGE"
-    api_call "/sdk/revision?source=$(_urlencode "$1")&revision=$(_urlencode "${2:-}")"
+    [ -n "${1:-}" ] || return "$GMS_RT_EXIT_USAGE"
+    local source="$1" revision="" scope=""
+    shift
+    if [ "$#" -ne 0 ] && [[ "$1" != --* ]]; then
+        revision="$1"
+        shift
+    fi
+    if [ "$#" -ne 0 ]; then
+        [ "$#" -eq 2 ] && [ "$1" = "--repo-scope" ] && [ -n "$2" ] || return "$GMS_RT_EXIT_USAGE"
+        scope="$2"
+    fi
+    local url="/sdk/revision?source=$(_urlencode "$source")&revision=$(_urlencode "$revision")"
+    [ -z "$scope" ] || url+="&repo_scope=$(_urlencode "$scope")"
+    api_call "$url"
 }
 
 gms-rt-knowledge-ask() {

@@ -256,3 +256,50 @@ def test_mcp_fast_path_rejects_denied_commands():
     # Denied commands never reach the SDK fast path.
     assert "gms-rt-terminal-open" in mcp._DENIED_COMMANDS
     assert "gms-rt-terminal-open" not in mcp._SDK_CLI_ROUTES
+
+
+def test_burn_status_keeps_one_capability_without_weakening_the_sdk_gate():
+    """能力同源核对：CLI 命令、MCP 工具、SDK 方法读同一个 Controller 记录。
+
+    这条命令带提权门禁（与烧写本体同一道门），因此 CLI 注册表里明确没有
+    ``sdk_route``：MCP 适配层的 SDK 快路径只翻译只读且无提权的命令，读状态
+    不能绕过提权。SDK 侧由 ``gms_agent.api.FirmwareApi.burn_status`` 承载，
+    走同一个 GET 端点语义。
+    """
+    registry = json.loads((SCRIPTS / "cli" / "command-registry.json").read_text(encoding="utf-8"))
+    entry = next(item for item in registry if item["name"] == "gms-rt-burn-status")
+    assert entry["mode"] == "read_only"
+    assert entry["requires_elevation"] is True
+    assert "sdk_route" not in entry
+    assert entry["mcp_tools"] == ["gms_rt_burn_status"]
+
+    from gms_agent.api import FirmwareApi
+
+    captured: dict = {}
+
+    class FakeClient:
+        def request(self, method, endpoint, params=None):
+            captured.update({"method": method, "endpoint": endpoint, "params": params})
+            return {"ok": True, "data": {"status": "flashing"}}
+
+    payload = FirmwareApi(FakeClient()).burn_status("d" * 32)
+    assert payload == {"status": "flashing"}
+    assert captured["method"] == "GET"
+    assert captured["endpoint"] == "/burn/firmware/" + "d" * 32
+    assert captured["params"] is None
+
+
+def test_burn_status_sdk_method_encodes_the_operation_id():
+    """操作号只作为编码后的路径段传递，绝不拼进查询串。"""
+    from gms_agent.api import FirmwareApi
+
+    captured: dict = {}
+
+    class FakeClient:
+        def request(self, method, endpoint, params=None):
+            captured.update({"endpoint": endpoint, "params": params})
+            return {"ok": True, "data": {}}
+
+    FirmwareApi(FakeClient()).burn_status("../etc/passwd")
+    assert captured["endpoint"] == "/burn/firmware/..%2Fetc%2Fpasswd"
+    assert captured["params"] is None

@@ -141,7 +141,9 @@ class DailyBriefWorkerTests(unittest.TestCase):
             entered.set()
             await asyncio.Event().wait()
 
-        fake_service = SimpleNamespace(execute_run=execute_run)
+        fake_service = SimpleNamespace(
+            actor_id=SCHEDULER_ACTOR, execute_run=execute_run
+        )
 
         async def scenario():
             stop = asyncio.Event()
@@ -153,9 +155,9 @@ class DailyBriefWorkerTests(unittest.TestCase):
                 lease_seconds=30,
                 service_factory=lambda _owner: fake_service,
             ))
-            await entered.wait()
+            await asyncio.wait_for(entered.wait(), timeout=5)
             stop.set()
-            return await task
+            return await asyncio.wait_for(task, timeout=5)
 
         self.assertFalse(asyncio.run(scenario()))
         self.assertEqual(self.repository.get_job(job["job_id"])["status"], "queued")
@@ -215,6 +217,7 @@ class DailyBriefWorkerTests(unittest.TestCase):
         ))
         job = self._claim(kind="issue", issue_id=101)
         fake_service = SimpleNamespace(
+            actor_id=SCHEDULER_ACTOR,
             repository=self.repository,
             reanalyze_issue=AsyncMock(return_value={"error": "agent unavailable"}),
         )
@@ -301,7 +304,9 @@ class DailyBriefWorkerTests(unittest.TestCase):
             self.repository.update_run(run)
             raise RuntimeError("stale worker failed after handoff")
 
-        fake_service = SimpleNamespace(execute_run=execute_run)
+        fake_service = SimpleNamespace(
+            actor_id=SCHEDULER_ACTOR, execute_run=execute_run
+        )
         self.assertTrue(asyncio.run(run_claimed_job(
             self.repository,
             job,

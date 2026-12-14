@@ -2,11 +2,10 @@
 set -o pipefail
 # ==============================================================================
 # GMS Remote Test API Helper Script (FastAPI Port 5001)
-# Version is declared once in agent/gms-remote-test/package.yaml and
-# propagated here (GMS_RT_VERSION) by tools/scripts/agent/release.py.
+# Source runs read package.yaml through the common version module.
+# Generated packages carry a build-derived marker for older installers.
 # ==============================================================================
 
-GMS_RT_VERSION="0.22.105"
 GMS_RT_OUTPUT="${GMS_RT_OUTPUT:-human}"
 GMS_RT_QUIET="${GMS_RT_QUIET:-0}"
 GMS_RT_NON_INTERACTIVE="${GMS_RT_NON_INTERACTIVE:-0}"
@@ -33,6 +32,7 @@ GMS_WEB_APP_DIR="${GMS_WEB_APP_DIR:-${HOME}/GMS_Remote_Test/web_app}"
 GMS_PORT="${GMS_PORT:-5001}"
 SERVER_URL="${GMS_REMOTE_TEST_SERVER:-}"
 _gms_runtime_dir=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+GMS_RT_VERSION="0.22.117"
 _gms_requested_profile="${GMS_RT_PROFILE:-}"
 _gms_direct_invocation=0
 if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then

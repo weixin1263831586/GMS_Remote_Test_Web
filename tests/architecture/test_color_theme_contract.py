@@ -69,7 +69,6 @@ RUNTIME_INJECTED_VARS = frozenset({
     "--agent-image-ratio",
     "--bar-color",
     "--daily-brief-modal-top",
-    "--daily-brief-sticky-top",
     "--dot",
     "--kb-indent",
     "--line-color",

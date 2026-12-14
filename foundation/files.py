@@ -1,16 +1,39 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import logging
 import os
+import re
 import shutil
+import stat
 import zipfile
 from math import ceil
 from typing import Any, BinaryIO
 
+from foundation.cache import TTLCache
+
 
 logger = logging.getLogger(__name__)
+_evidence_digests = TTLCache(ttl_seconds=300, max_entries=512)
+
+
+class EvidenceFileChangedError(OSError):
+    """The selected evidence changed during an authorized read."""
+
+
+class EvidenceDigestMismatchError(EvidenceFileChangedError):
+    """The selected evidence no longer matches the digest it was bound to."""
+
+    def __init__(self, expected: str, actual: str):
+        super().__init__("Evidence digest does not match the digest it was bound to")
+        self.expected_sha256 = expected
+        self.actual_sha256 = actual
+
+    @property
+    def details(self) -> dict[str, str]:
+        return {"expected_sha256": self.expected_sha256, "actual_sha256": self.actual_sha256}
 
 
 def sha256_stream(source: BinaryIO) -> str:
@@ -24,6 +47,110 @@ def sha256_stream(source: BinaryIO) -> str:
 def sha256_file(path: str | os.PathLike[str]) -> str:
     with open(path, "rb") as source:
         return sha256_stream(source)
+
+
+def evidence_download_headers(sha256: str | None) -> dict[str, str]:
+    """Keep an authenticated artifact private and bind HTTP ranges to known content."""
+    checksum = (sha256 or "").strip().lower()
+    headers = {"Cache-Control": "private, no-store", "X-Evidence-SHA256": ""}
+    if re.fullmatch(r"[a-f0-9]{64}", checksum):
+        headers.update({"ETag": f'"{checksum}"', "X-Evidence-SHA256": checksum})
+    return headers
+
+
+def open_regular_file(path: str | os.PathLike[str]) -> BinaryIO:
+    """Open one resolved path as a regular file for an authorized read.
+
+    The caller has already resolved containment. ``O_NOFOLLOW``/``O_NONBLOCK``
+    keep a member swapped for a link or a FIFO between resolution and open from
+    redirecting or stalling the read. The caller owns and closes the handle.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    source = os.fdopen(os.open(path, flags), "rb")
+    try:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise IsADirectoryError(path)
+        # The member is a regular file: blocking reads are safe from here on.
+        os.set_blocking(source.fileno(), True)
+    except BaseException:
+        source.close()
+        raise
+    return source
+
+
+def evidence_file_version(source: BinaryIO) -> tuple[int, int, int, int, int]:
+    info = os.fstat(source.fileno())
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def evidence_file_sha256(source: BinaryIO, *, owner_id: str) -> str:
+    """Reuse a checksum for the same file version within the authorized owner."""
+    version = evidence_file_version(source)
+
+    def load() -> str:
+        source.seek(0)
+        digest = sha256_stream(source)
+        if evidence_file_version(source) != version:
+            raise EvidenceFileChangedError("Evidence file changed while hashing")
+        return digest
+
+    digest = _evidence_digests.get_or_load((owner_id, version), load)
+    if evidence_file_version(source) != version:
+        raise EvidenceFileChangedError("Evidence file changed while retrieving its checksum")
+    return digest
+
+
+def evidence_byte_page(
+    source: BinaryIO, *, offset: int, limit: int, sha256: str | None,
+    source_complete: bool = True,
+) -> dict[str, Any]:
+    """Read a byte range from an authorized seekable file."""
+    source.seek(0, os.SEEK_END)
+    total = source.tell()
+    start = min(offset, total)
+    source.seek(start)
+    size = min(limit, total - start)
+    content = source.read(size)
+    if len(content) != size:
+        raise OSError("Evidence file changed while reading")
+    end = start + len(content)
+    next_offset = end if end < total or not source_complete else None
+    return {
+        "sha256": sha256,
+        "encoding": "base64",
+        "content": base64.b64encode(content).decode("ascii"),
+        "coverage": {
+            "unit": "bytes",
+            "start": start,
+            "end": end,
+            "total": total,
+            "source_complete": source_complete,
+            "response_complete": source_complete and start == 0 and end == total,
+            "next_offset": next_offset,
+        },
+    }
+
+
+def verified_evidence_file_page(
+    source: BinaryIO, *, owner_id: str, offset: int, limit: int,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Page an authorized local file, binding the bytes to its verified digest.
+
+    The caller owns path containment and authorization. Digest reuse requires
+    the exact open-descriptor identity within the owner's cache namespace.
+    A rewrite during hashing or paging must not label bytes with a stale hash.
+    Remote streams without a reliable local file identity must instead page
+    their own immutable or single-pass hashed snapshot.
+    """
+    before = evidence_file_version(source)
+    digest = evidence_file_sha256(source, owner_id=owner_id)
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise EvidenceDigestMismatchError(expected_sha256, digest)
+    page = evidence_byte_page(source, offset=offset, limit=limit, sha256=digest)
+    if evidence_file_version(source) != before:
+        raise EvidenceFileChangedError("Evidence file changed while paging")
+    return page
 
 
 def disk_metrics(path: os.PathLike[str]) -> dict[str, float | None]:
@@ -132,7 +259,7 @@ def create_zip_from_multiple_directories(
 
 def list_directory_files(
     directory: str,
-    max_files: int = 100,
+    max_files: int | None = 100,
     relative_to: str | None = None,
 ) -> list[dict]:
     if not os.path.exists(directory):
@@ -152,7 +279,7 @@ def list_directory_files(
                     'size': os.path.getsize(path),
                 }
             )
-            if len(result) >= max_files:
+            if max_files is not None and len(result) >= max_files:
                 return result
     return result
 
@@ -164,7 +291,7 @@ class FileUtils:
     @staticmethod
     def list_directory_files(
         directory: str,
-        max_files: int = 100,
+        max_files: int | None = 100,
         relative_to: str | None = None,
     ) -> list[dict[str, Any]]:
         return list_directory_files(directory, max_files=max_files, relative_to=relative_to)

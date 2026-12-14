@@ -118,7 +118,7 @@
             };
             if (Number.isInteger(options.quality)) payload.quality = options.quality;
             if (Number.isInteger(options.compression)) payload.compression = options.compression;
-            const result = await apiCall('/api/desktop/novnc/access', 'POST', payload);
+            const result = await apiCall('/api/desktop/novnc/access', 'POST', payload, options.requestOptions || {});
             if (!result.success || !result.url) {
                 throw new Error(result.error || result.detail || '无法获取桌面访问授权');
             }

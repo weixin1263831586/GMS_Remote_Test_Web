@@ -53,7 +53,7 @@ human user in their own shell.
 | Reports | `gms-rt-reports-list`, `gms-rt-reports-analyze`, `gms-rt-reports-download`, `gms-rt-reports-delete` |
 | APK analysis | `gms-rt-apk-resolve`, `gms-rt-apk-analyze`, `gms-rt-apk-status`, `gms-rt-apk-manifest`, `gms-rt-apk-source`, `gms-rt-apk-search`, `gms-rt-apk-download`, `gms-rt-apk-analyze-attachment`, `gms-rt-apk-source-read` |
 | Desktop and terminal | `gms-rt-desktop-validate`, `gms-rt-desktop-vnc-start`, `gms-rt-desktop-vnc-status`, `gms-rt-desktop-vnc-stop`, `gms-rt-terminal-open`, `gms-rt-terminal-push` |
-| Firmware | `gms-rt-burn-firmware`, `gms-rt-burn-gsi` |
+| Firmware | `gms-rt-burn-firmware`, `gms-rt-burn-status`, `gms-rt-burn-gsi` |
 | Connectivity | `gms-rt-ssh-ping`, `gms-rt-ssh-route`, `gms-rt-ssh-sshd`, `gms-rt-vpn-connect`, `gms-rt-vpn-disconnect`, `gms-rt-vpn-status`, `gms-rt-usbip-install`, `gms-rt-usbip-connect`, `gms-rt-usbip-disconnect`, `gms-rt-usbip-status`, `gms-rt-adb-forward-status`, `gms-rt-adb-forward-start`, `gms-rt-adb-forward-stop` |
 | Users | `gms-rt-users-current`, `gms-rt-users-list` |
 | Durable jobs | `gms-rt-jobs-list`, `gms-rt-jobs-status`, `gms-rt-jobs-events`, `gms-rt-jobs-follow`, `gms-rt-jobs-wait`, `gms-rt-jobs-cancel` |
@@ -203,12 +203,17 @@ gms-rt-apk-source-read TASK com/example/Test.java --offset 0 --limit 400 --json 
 #    codesearch 检索（commit 绑定、可引用），必须看文件树时把 path 收窄
 #    到具体子系统目录（如 frameworks/base/services）再 Glob。
 gms-rt-sdk-sources --json --non-interactive
+# Resolve one child repository revision without scanning the entire workspace.
+gms-rt-sdk-revision SRC HEAD --repo-scope frameworks/base --json --non-interactive
 #    Omitting --revision resolves the source's default_revision automatically:
 gms-rt-sdk-search --source SRC --query SYMBOL --json --non-interactive
 gms-rt-sdk-search --source SRC --revision REV --query SYMBOL --json --non-interactive
 gms-rt-sdk-search --source SRC --revision REV --query SYMBOL \
   --repo-scope frameworks/base --path frameworks/base/core/java/Example.java --exact-path --json --non-interactive
 gms-rt-sdk-read --result-id RID --json --non-interactive
+#    For byte-exact Git evidence, continue at data.coverage.next_offset and
+#    pass the first page's blob_sha256 on subsequent reads.
+gms-rt-sdk-read RID --unit bytes --limit 65536 --json --non-interactive
 
 # 9. Search ALL historical issues (local archive + Redmine site search) for
 #    same/similar problems and reusable fixes before writing a new analysis
@@ -326,6 +331,8 @@ error when the reference is ambiguous or unknown.
 gms-rt-test-suites-result android-cts-17_r1
 gms-rt-test-start RK3572 CTS CtsPermissionTestCases /path/to/android-cts/tools --wait --max-wait 3600
 gms-rt-burn-firmware firmware.zip RK3572 --wait-online
+gms-rt-burn-firmware firmware.zip RK3572 --async   # accepted + operation_id; no --wait-online
+gms-rt-burn-status <operation_id>
 gms-rt-burn-gsi system.img RK3572 --wait-online=900
 ```
 

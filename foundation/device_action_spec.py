@@ -17,8 +17,12 @@
 
 from __future__ import annotations
 
+import ipaddress
+import re
 from dataclasses import dataclass
 from enum import Enum
+
+from foundation.security import has_control_chars, quote_device_shell_arg
 
 
 @dataclass(frozen=True)
@@ -60,7 +64,17 @@ WAKE_SCREEN_SHELL_COMMAND = (
     "then keyguard=locked; "
     "elif echo \"$policy\" | grep -Eq 'mKeyguardShowing=false|^[[:space:]]*showing=false'; "
     "then keyguard=unlocked; break; else keyguard=unknown; fi; sleep 1; done; "
-    "echo GMS_KEYGUARD=$keyguard"
+    "echo GMS_KEYGUARD=$keyguard; "
+    # 亮屏解锁后维持设备可用状态：屏幕超时设为 Never（0x7FFFFFFF，与
+    # Settings -> Display -> Screen timeout 的 None 同值），并在任意供电
+    # 方式下保持屏幕常亮。自动化测试期间设备一旦进入 suspend，adb 连接
+    # 中断会让安装/卸载请求落在休眠窗口内，表现为安装失败且设备端不返回
+    # 错误原因。这两项属于加固，失败不影响亮屏解锁本身的结论，因此把实际
+    # 写入值回显出来供调用方核对。
+    "settings put system screen_off_timeout 2147483647 >/dev/null 2>&1; "
+    "settings put global stay_on_while_plugged_in 7 >/dev/null 2>&1; "
+    "echo GMS_SCREEN_TIMEOUT=$(settings get system screen_off_timeout 2>/dev/null); "
+    "echo GMS_STAY_ON=$(settings get global stay_on_while_plugged_in 2>/dev/null)"
 )
 
 
@@ -70,13 +84,83 @@ def wake_screen_result(device: str, ok: bool, output: str) -> dict:
     screen = "on" if "GMS_SCREEN=on" in lines else "unknown"
     keyguard = ("unlocked" if "GMS_KEYGUARD=unlocked" in lines else
                 "locked" if "GMS_KEYGUARD=locked" in lines else "unknown")
+
+    def setting(prefix: str) -> str:
+        for line in lines:
+            if line.startswith(prefix):
+                return line[len(prefix):].strip()
+        return ""
+
+    # 唤醒时同步写入的屏幕保持设置；回显实际值，让调用方能确认设备端
+    # 真的接受了 Never/常亮，而不是只相信命令退出码。
     return {
         "device": device,
         "success": ok and screen == "on" and keyguard == "unlocked",
         "screen": screen,
         "keyguard": keyguard,
+        "screen_timeout": setting("GMS_SCREEN_TIMEOUT="),
+        "stay_on": setting("GMS_STAY_ON="),
         "output": output.strip(),
     }
+
+
+WIFI_ENABLE_SHELL_COMMAND = "cmd wifi set-wifi-enabled enabled"
+
+
+def wifi_connect_shell_command(ssid: str, password: str) -> str:
+    """One Android-shell command for both SSH and Worker device operations."""
+    if not ssid:
+        raise ValueError("wifi action requires an SSID")
+    if has_control_chars(ssid) or has_control_chars(password):
+        raise ValueError("wifi ssid/password must not contain control characters")
+    command = "cmd wifi connect-network " + quote_device_shell_arg(ssid)
+    return command + (" wpa2 " + quote_device_shell_arg(password) if password else " open")
+
+
+def wifi_connection_verified(ssid: str, wifi_status: str, connectivity: str) -> bool:
+    """Require association, a usable IP and validation on the matching Wi-Fi network.
+
+    Accept known quoted/unquoted Android status headings and IPv4/IPv6 link
+    addresses. Do not interpret a different transport, a captive portal, or
+    the string VALIDATED inside an SSID as network validation.
+    """
+    if not any(line.strip() in {f'Wifi is connected to "{ssid}"', f'Wifi is connected to {ssid}'}
+               for line in wifi_status.splitlines()):
+        return False
+    addresses = set()
+    for match in re.finditer(r"\bIP:\s*/?([0-9a-fA-F:.]+)", wifi_status):
+        try:
+            address = ipaddress.ip_address(match.group(1))
+        except ValueError:
+            continue
+        if not (address.is_unspecified or address.is_loopback or address.is_link_local):
+            addresses.add(address)
+    if not addresses:
+        return False
+    # A NetworkAgentInfo record may wrap onto subsequent lines in dumpsys.
+    # Restrict matching to one record; never join separate Wi-Fi/cellular records.
+    records = re.split(r"(?=NetworkAgentInfo(?:\{|\s*\[))", connectivity)
+    for record in records:
+        if not record.startswith("NetworkAgentInfo"):
+            continue
+        network = re.search(r"\bTransports:\s*WIFI\s+Capabilities:\s*([A-Z0-9_]+(?:\s*&\s*[A-Z0-9_]+)*)", record)
+        if not network or "VALIDATED" not in {item.strip() for item in network.group(1).split("&")}:
+            continue
+        names = re.findall(r'\bSSID:\s*"([^"\r\n]*)"', record)
+        if names:
+            if set(names) == {ssid}:
+                return True
+            continue
+        links = re.search(r"\bLinkAddresses:\s*\[([^\]]*)\]", record)
+        if not links:
+            continue
+        for match in re.finditer(r"([0-9a-fA-F:.]+)/\d+", links.group(1)):
+            try:
+                if ipaddress.ip_address(match.group(1)) in addresses:
+                    return True
+            except ValueError:
+                continue
+    return False
 
 
 _DEVICE_ACTION_SPECS: tuple[DeviceActionSpec, ...] = (

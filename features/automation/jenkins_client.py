@@ -6,7 +6,10 @@ import re
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
+from requests.exceptions import ConnectionError, RequestException, SSLError, Timeout
+
 from foundation.outbound import create_http_session, same_http_origin
+from foundation.transport_policy import SERVICE_REST, transport_error_from_exception
 
 
 class JenkinsClient:
@@ -55,12 +58,18 @@ class JenkinsClient:
         suffix = "buildWithParameters" if parameters else "build"
         url = self._job_url(job_name, suffix)
         headers = self._crumb_headers()
-        response = self.session.post(url, data=parameters, headers=headers, timeout=20)
+        response = self.session.post(url, data=parameters, headers=headers, timeout=20, allow_redirects=False)
         response.raise_for_status()
+        if not 200 <= response.status_code < 300:
+            return {"success": False, "error": "Jenkins build submission returned no confirmed receipt"}
+        try:
+            queue_url, _ = self._queue_target(response.headers.get("Location", ""))
+        except ValueError:
+            return {"success": False, "error": "Jenkins build submission returned no valid queue receipt"}
         return {
             "success": True,
             "job": job_name,
-            "queue_url": response.headers.get("Location", ""),
+            "queue_url": queue_url,
             "status_code": response.status_code,
         }
 
@@ -76,6 +85,32 @@ class JenkinsClient:
             raise ValueError("Jenkins queue URL is outside the configured queue endpoint")
         return queue_url, match.group(1)
 
+    def _poll_json(self, url: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """Read a build receipt without following redirects or replaying a mutation."""
+        try:
+            response = self.session.get(url, timeout=20, allow_redirects=False)
+        except RequestException as exc:
+            failure = transport_error_from_exception(exc, service="Jenkins")
+            retryable = not isinstance(exc, SSLError) and (
+                isinstance(exc, (Timeout, ConnectionError))
+            )
+            return None, {"success": False, "error": str(failure), "retry": retryable}
+        status = response.status_code
+        if 300 <= status < 400:
+            return None, {"success": False, "error": "Jenkins status polling redirect is not allowed"}
+        if not 200 <= status < 300:
+            return None, {
+                "success": False, "error": f"Jenkins status query failed (HTTP {status})",
+                "retry": SERVICE_REST.is_retryable_status(status),
+            }
+        try:
+            data = response.json()
+        except ValueError:
+            return None, {"success": False, "error": "Invalid Jenkins status response"}
+        if not isinstance(data, dict):
+            return None, {"success": False, "error": "Invalid Jenkins status response"}
+        return data, {}
+
     def get_queue_item(self, queue_url: str) -> dict[str, Any]:
         try:
             queue_url, _ = self._queue_target(queue_url)
@@ -83,11 +118,9 @@ class JenkinsClient:
             return {"success": False, "error": "Invalid Jenkins queue URL or outside the configured queue endpoint"}
         # Jenkins Location is response data. Never send this session's API
         # credentials to another origin or follow redirects while polling it.
-        response = self.session.get(queue_url.rstrip('/') + '/api/json', timeout=20, allow_redirects=False)
-        if 300 <= response.status_code < 400:
-            return {"success": False, "error": "Jenkins queue polling redirect is not allowed"}
-        response.raise_for_status()
-        data = response.json()
+        data, error = self._poll_json(queue_url.rstrip('/') + '/api/json')
+        if data is None:
+            return error
         executable = data.get("executable") or {}
         return {
             "success": True,
@@ -99,9 +132,13 @@ class JenkinsClient:
         }
 
     def get_build(self, job_name: str, build_number: str | int) -> dict[str, Any]:
-        response = self.session.get(self._job_url(job_name, f"{build_number}/api/json"), timeout=20)
-        response.raise_for_status()
-        data = response.json()
+        if not str(build_number).isdigit():
+            return {"success": False, "error": "Invalid Jenkins build number"}
+        data, error = self._poll_json(self._job_url(job_name, f"{build_number}/api/json"))
+        if data is None:
+            return error
+        if not isinstance(data.get("building"), bool) or (not data["building"] and not data.get("result")):
+            return {"success": False, "error": "Jenkins build state is not confirmed", "retry": True}
         return {
             "success": True,
             "job": job_name,

@@ -12,174 +12,53 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from pathlib import Path
-from typing import Any, Protocol, TypedDict
+from typing import Any
 
 from starlette.requests import Request
-from typing_extensions import Unpack
 
+from foundation.cluster_contracts import (
+    AoaPlaybackControl,
+    AuthenticateWorker,
+    CancelJob,
+    ClusterServiceContract,
+    ClusterServiceProvider,
+    DeviceActionRequest,
+    FirmwareRecoveryCheck,
+    FirmwareRecoveryResult,
+    PreparedFirmwareRecovery,
+    PrepareFirmwareRecovery,
+    RequireClusterEnabled,
+    RequireWorkerSession,
+    RunFirmwareRecovery,
+    RunWorkerCommand,
+    WorkerTokens,
+)
+from foundation.cluster_contracts import (
+    ClusterConfigContract as ClusterConfigContract,
+)
+from foundation.cluster_contracts import (
+    DeviceResourcesContract as DeviceResourcesContract,
+)
+from foundation.cluster_contracts import (
+    DurableJobsContract as DurableJobsContract,
+)
+from foundation.cluster_contracts import (
+    FrozenFirmwareRecovery as FrozenFirmwareRecovery,
+)
+from foundation.cluster_contracts import (
+    WorkerInventoryContract as WorkerInventoryContract,
+)
 from foundation.device_claims import DeviceClaimRegistry
 
 
-class ClusterConfigContract(Protocol):
-    @property
-    def local_worker_id(self) -> str: ...
-
-    @property
-    def remote_dispatch_enabled(self) -> bool: ...
+# Default lifetime of a device reservation: a run that stops renewing for six
+# hours returns its devices to the pool.
+RESERVATION_TTL_SECONDS = 6 * 60 * 60
 
 
-class TransferUpdate(TypedDict, total=False):
-    status: str
-    filename: str
-    relative_path: str
-    size_bytes: int
-    sha256: str
-    error: str
-    completed_at: str
-    owner_id: str
-    metadata_json: str
-
-
-class ClusterRepositoryContract(Protocol):
-    """Query capabilities consumed through the cluster port.
-
-    Database paths and the claim table stay inside the cluster service.
-    """
-
-    def get_worker(self, worker_id: str) -> dict[str, Any] | None: ...
-    def list_devices(self, worker_id: str = '') -> list[dict[str, Any]]: ...
-    def refresh_worker_devices(self, worker_id: str, devices: list[dict[str, Any]]) -> None: ...
-    def upsert_seen_device(self, worker_id: str, serial: str) -> None: ...
-    def resolve_worker_device(self, worker_id: str, value: str) -> dict[str, Any] | None: ...
-    def get_job(self, job_id: str) -> dict[str, Any] | None: ...
-    def list_jobs(
-        self, limit: int = 100, owner_id: str = '', include_active: bool = False,
-    ) -> list[dict[str, Any]]: ...
-    def list_active_jobs_for_owner(self, owner_id: str) -> list[dict[str, Any]]: ...
-    def list_events(self, job_id: str, after: int = -1, limit: int = 500) -> list[dict[str, Any]]: ...
-    def test_log_snapshot(
-        self, job_id: str, *, offset: int = 0, limit: int = 1000, tail: bool = False,
-    ) -> tuple[int, list[dict[str, Any]]]: ...
-    def get_reservation_by_source(self, source_id: str) -> dict[str, Any] | None: ...
-    def acquire_device_operation_claim(
-        self, worker_id: str, devices: list[str], *, owner_id: str,
-        source_type: str, source_id: str, ttl_seconds: int = 3600, username: str = '',
-    ) -> list[dict[str, Any]]: ...
-    def claim_fencing_tokens(
-        self, records: list[dict[str, Any]], attempt_id: str, *,
-        device_ids: set[str] | None = None,
-    ) -> list[dict[str, Any]]: ...
-    def force_release_local_aoa_operation(self, device_key: str, local_worker_id: str) -> tuple[bool, str]: ...
-    def create_command(self, data: dict[str, Any], *, attach_to_job: bool = False) -> dict[str, Any]: ...
-    def get_command(self, command_id: str) -> dict[str, Any] | None: ...
-    def find_correlated_command(
-        self, worker_id: str, command_type: str, key: str, value: str,
-    ) -> dict[str, Any] | None: ...
-    def create_transfer(
-        self, worker_id: str, transfer_type: str = 'suite_export', owner_id: str = '',
-        metadata: dict[str, Any] | None = None,
-    ) -> dict[str, Any]: ...
-    def get_transfer(self, transfer_id: str) -> dict[str, Any] | None: ...
-    def update_transfer(self, transfer_id: str, **values: Unpack[TransferUpdate]) -> dict[str, Any] | None: ...
-
-
-class ClusterServiceContract(Protocol):
-    @property
-    def config(self) -> ClusterConfigContract: ...
-
-    @property
-    def repository(self) -> ClusterRepositoryContract: ...
-
-    @property
-    def data_root(self) -> Path: ...
-
-    @property
-    def claims(self) -> DeviceClaimRegistry: ...
-
-    @property
-    def effective_enabled(self) -> bool: ...
-
-    @property
-    def offline_seconds(self) -> int: ...
-
-    def list_workers(self) -> list[dict[str, Any]]: ...
-    def has_command_agent(self, worker_id: str) -> bool: ...
-
-
-class FrozenFirmwareRecovery(TypedDict):
-    profile_id: str
-    profile_name: str
-    profile_revision: str
-    commands: list[str]
-    commands_sha256: str
-    metadata: dict[str, Any]
-    wait_adb_seconds: int
-    boot_wait_seconds: int
-    usb_port_path: str
-    target_context: dict[str, Any]
-    firmware_compatibility: dict[str, Any] | None
-    mapping_options: dict[str, Any]
-    touch_mapping: dict[str, Any] | None
-
-
-class PreparedFirmwareRecovery(TypedDict):
-    worker_id: str
-    device_id: str
-    snapshot: FrozenFirmwareRecovery
-    owner_id: str
-    actor_id: str
-    claim_source_id: str
-    extra_claim_source_id: str
-    lease_tokens: list[dict[str, Any]]
-    operation_id: str
-
-
-class _FirmwareRecoveryOutcome(TypedDict):
-    success: bool
-    error: str
-    replay_completed: bool
-    reconcile_required: bool
-
-
-class FirmwareRecoveryResult(_FirmwareRecoveryOutcome, total=False):
-    command_id: str
-    result: dict[str, Any]
-
-
-ClusterServiceProvider = Callable[[], ClusterServiceContract]
-WorkerTokens = Callable[[], dict[str, str]]
-CancelJob = Callable[[str, Request], dict[str, Any]]
-AuthenticateWorker = Callable[[str, str | None], None]
-DeviceActionRequest = Callable[[Request, dict[str, Any]], Awaitable[dict[str, Any]]]
-AoaPlaybackControl = Callable[[str, str, str, str], Awaitable[dict[str, Any]]]
-FirmwareRecoveryCheck = Callable[[PreparedFirmwareRecovery | None], None]
-
-
-class RunWorkerCommand(Protocol):
-    def __call__(
-        self, worker_id: str, command_type: str, payload: dict[str, Any], timeout: float = 10,
-    ) -> Awaitable[dict[str, Any]]: ...
-
-
-class RequireWorkerSession(Protocol):
-    def __call__(self, worker_id: str, session_id: str = "", generation: int = 0) -> None: ...
-
-
-class RequireClusterEnabled(Protocol):
-    def __call__(self, remote: bool = False) -> None: ...
-
-
-class PrepareFirmwareRecovery(Protocol):
-    def __call__(
-        self, request: Request, client_id: str, devices: list[str],
-        profile_id: str, boot_wait_seconds: int | str = 60,
-    ) -> PreparedFirmwareRecovery | None: ...
-
-
-class RunFirmwareRecovery(Protocol):
-    def __call__(
-        self, prepared: PreparedFirmwareRecovery, on_event: Callable[[dict[str, Any]], None] | None = None,
-    ) -> Awaitable[FirmwareRecoveryResult]: ...
+# This facade only owns capability registration and delegation. Contracts are
+# deliberately separated from runtime state and remain re-exported so existing
+# production callers do not have to learn a second public entrypoint.
 
 # Single source of truth for the Controller host's Worker ID. The literal
 # must appear only here (the default), in fixtures/examples/tests/docs, and
@@ -309,36 +188,177 @@ def get_local_worker_id() -> str:
 
 # Capability helpers below take the already-resolved service. Call sites keep
 # their own service lookup (and therefore their own stub seam) while the
-# repository's storage layout stays a cluster-internal decision.
+# cluster decides how each capability is implemented: these functions delegate
+# to the purpose-scoped components (Worker inventory, durable jobs, device
+# resources) and never to the repository behind them.
+
+# Mutable inventory snapshot: `apply_snapshot` reports staleness so callers can
+# skip follow-up work instead of assuming the write landed.
 
 
 def worker_record(service: ClusterServiceContract, worker_id: str) -> dict[str, Any] | None:
     """Return one registered Worker, or None when it is unknown."""
-    return service.repository.get_worker(worker_id)
+    return service.workers.record(worker_id)
 
 
 def worker_devices(service: ClusterServiceContract, worker_id: str = '') -> list[dict[str, Any]]:
     """Return devices reported by one Worker, or all devices when unnamed."""
-    if worker_id:
-        return service.repository.list_devices(worker_id)
-    return service.repository.list_devices()
+    return service.workers.devices(worker_id)
 
 
 def resolve_worker_device(service: ClusterServiceContract, worker_id: str, value: str) -> dict[str, Any] | None:
-    """Resolve a serial or device id inside one Worker's inventory."""
-    return service.repository.resolve_worker_device(worker_id, value)
+    """Resolve a serial or device id to exactly one device of that Worker."""
+    return service.workers.resolve(worker_id, value)
 
 
 def remember_seen_device(service: ClusterServiceContract, worker_id: str, serial: str) -> None:
     """Record that one Worker has reported this serial at least once."""
-    service.repository.upsert_seen_device(worker_id, serial)
+    service.workers.remember(worker_id, serial)
+
+
+def refresh_worker_devices(
+    service: ClusterServiceContract, worker_id: str, devices: list[dict[str, Any]],
+    *, expected_generation: int | None = None,
+) -> bool:
+    """Apply a Worker device snapshot; False when it no longer matches the session."""
+    return service.workers.apply_snapshot(
+        worker_id, devices, expected_generation=expected_generation,
+    )
 
 
 def worker_suites(service: ClusterServiceContract, worker_id: str = '') -> list[dict[str, Any]]:
     """Return the test suites a Worker advertises, or every Worker's when unnamed."""
-    if worker_id:
-        return service.repository.list_suites(worker_id)
-    return service.repository.list_suites()
+    return service.workers.suites(worker_id)
+
+
+def job_record(service: ClusterServiceContract, job_id: str) -> dict[str, Any] | None:
+    """Return one durable job, or None when it is unknown."""
+    return service.jobs.record(job_id)
+
+
+def jobs(
+    service: ClusterServiceContract, *, limit: int = 100, owner_id: str = '', include_active: bool = False,
+) -> list[dict[str, Any]]:
+    """Return durable jobs visible to the caller, newest first."""
+    return service.jobs.listing(limit=limit, owner_id=owner_id, include_active=include_active)
+
+
+def active_jobs(service: ClusterServiceContract, owner_id: str) -> list[dict[str, Any]]:
+    """Return the caller's jobs that have not reached a terminal status."""
+    return service.jobs.active(owner_id)
+
+
+def job_events(service: ClusterServiceContract, job_id: str, *, after: int = -1, limit: int = 500) -> list[dict[str, Any]]:
+    """Return one job's attempt events after a cursor."""
+    return service.jobs.events(job_id, after=after, limit=limit)
+
+
+def job_timeline(service: ClusterServiceContract, job_id: str, *, limit: int = 500) -> list[dict[str, Any]]:
+    """Return the merged cross-domain timeline entries recorded for one job."""
+    return service.jobs.timeline(job_id, limit=limit)
+
+
+def job_progress_events(
+    service: ClusterServiceContract, job_id: str, attempt_id: str,
+) -> list[dict[str, Any]]:
+    """Return the Tradefed output events of one attempt."""
+    return service.jobs.progress(job_id, attempt_id)
+
+
+def job_last_output_at(service: ClusterServiceContract, job_id: str, attempt_id: str) -> str:
+    """Return when one attempt last produced test output, or an empty string."""
+    return service.jobs.last_output_at(job_id, attempt_id)
+
+
+def job_log_snapshot(
+    service: ClusterServiceContract, job_id: str, *, offset: int = 0, limit: int = 1000, tail: bool = False,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Return one window of a job's test log plus its total size."""
+    return service.jobs.log_window(job_id, offset=offset, limit=limit, tail=tail)
+
+
+def correlated_command(
+    service: ClusterServiceContract, worker_id: str, command_type: str, key: str, value: str,
+) -> dict[str, Any] | None:
+    """Return the command one operation already dispatched to a Worker."""
+    return service.jobs.correlated_command(worker_id, command_type, key, value)
+
+
+def command_record(service: ClusterServiceContract, command_id: str) -> dict[str, Any] | None:
+    """Return one Worker command and its result, or None when unknown."""
+    return service.jobs.command(command_id)
+
+
+def reservation_record(service: ClusterServiceContract, reservation_id: str) -> dict[str, Any] | None:
+    """Return one device reservation, or None when it is unknown."""
+    return service.devices.reservation(reservation_id=reservation_id)
+
+
+def reservation_by_source(service: ClusterServiceContract, source_id: str) -> dict[str, Any] | None:
+    """Return the device reservation created for one automation run or transfer."""
+    return service.devices.reservation(source_id=source_id)
+
+
+def reserve_devices(
+    service: ClusterServiceContract, worker_id: str, devices: list[str], *,
+    owner_id: str, source_id: str,
+    ttl_seconds: int = RESERVATION_TTL_SECONDS, username: str = '',
+) -> dict[str, Any]:
+    """Reserve devices for one operation under the cluster's atomic rules."""
+    return service.devices.reserve(
+        worker_id, devices, owner_id=owner_id, source_id=source_id,
+        ttl_seconds=ttl_seconds, username=username,
+    )
+
+
+def renew_reservation(
+    service: ClusterServiceContract, reservation_id: str,
+) -> bool:
+    """Extend a reservation that is still held by the caller."""
+    return service.devices.renew(reservation_id)
+
+
+def release_reservation(
+    service: ClusterServiceContract, reservation_id: str, status: str = 'released', *, expected_source_id: str = '',
+) -> bool:
+    """Release a reservation after its device work confirmed an exit."""
+    return service.devices.release(
+        reservation_id, status, expected_source_id=expected_source_id,
+    )
+
+
+def acquire_operation_claim(
+    service: ClusterServiceContract, worker_id: str, device_keys: list[str], *,
+    owner_id: str, source_type: str, source_id: str,
+    ttl_seconds: int = 3600, username: str = '',
+) -> list[dict[str, Any]]:
+    """Claim devices for one operation under the cluster's atomic reservation rules."""
+    return service.devices.acquire(
+        worker_id, device_keys, owner_id=owner_id, source_type=source_type,
+        source_id=source_id, ttl_seconds=ttl_seconds, username=username,
+    )
+
+
+def claim_fencing_tokens(
+    service: ClusterServiceContract, records: list[dict[str, Any]], attempt_id: str, *,
+    device_ids: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Mint the tokens that bind an operation to its exact device claim."""
+    return service.devices.fencing_tokens(records, attempt_id, device_ids=device_ids)
+
+
+def protect_borrowed_claims(
+    service: ClusterServiceContract, worker_id: str, records: list[dict[str, Any]],
+) -> None:
+    """Keep a borrowed reservation and its aliases fenced until exit confirmation."""
+    service.devices.protect_borrowed_claims(worker_id, records)
+
+
+def force_release_local_aoa_operation(
+    service: ClusterServiceContract, device_key: str, local_worker_id: str,
+) -> tuple[bool, str]:
+    """Release a local AOA operation the Controller host never confirmed."""
+    return service.devices.release_local_aoa(device_key, local_worker_id)
 
 
 def cluster_data_root(service: ClusterServiceContract) -> Path:
@@ -349,20 +369,6 @@ def cluster_data_root(service: ClusterServiceContract) -> Path:
 def device_claims(service: ClusterServiceContract) -> DeviceClaimRegistry:
     """The device ownership registry published by the cluster service."""
     return service.claims
-
-
-def acquire_operation_claim(
-    service: ClusterServiceContract, worker_id: str, device_keys: list[str], **claim: Any,
-) -> list[dict[str, Any]]:
-    """Claim devices for one operation under the cluster's atomic reservation rules."""
-    return service.repository.acquire_device_operation_claim(worker_id, device_keys, **claim)
-
-
-def claim_fencing_tokens(
-    service: ClusterServiceContract, records: list[dict[str, Any]], attempt_id: str,
-) -> list[dict[str, Any]]:
-    """Mint the tokens that bind an operation to its exact device claim."""
-    return service.repository.claim_fencing_tokens(records, attempt_id)
 
 
 def cancel_durable_job(job_id: str, request: Request) -> dict[str, Any]:
@@ -379,11 +385,23 @@ def worker_tokens() -> dict[str, str]:
     return _worker_tokens()
 
 
-def run_worker_command(worker_id: str, command_type: str, payload: dict[str, Any], timeout: float = 10) -> Awaitable[dict[str, Any]]:
-    """Execute a Worker command via the registered callable."""
+def run_worker_command(
+    worker_id: str, command_type: str, payload: dict[str, Any], timeout: float = 10,
+    *, actor_id: str = "",
+) -> Awaitable[dict[str, Any]]:
+    """Execute a Worker command via the registered callable.
+
+    ``actor_id`` attributes a command that reads account-owned Worker data to
+    the acting principal; commands whose payload carries an owner and an actor
+    are accepted by the queue's audit identity rule.
+    """
     if _run_worker_command is None:
         raise RuntimeError("cluster worker commands are not configured")
-    return _run_worker_command(worker_id, command_type, payload, timeout=timeout)
+    if not actor_id:
+        return _run_worker_command(worker_id, command_type, payload, timeout=timeout)
+    return _run_worker_command(
+        worker_id, command_type, payload, timeout=timeout, actor_id=actor_id
+    )
 
 
 def require_worker_session(worker_id: str, session_id: str = '', generation: int = 0) -> None:

@@ -55,13 +55,24 @@ class OpsApiTests(unittest.TestCase):
     def test_automation_page_registers_ops_assets(self):
         ui_dir = Path(__file__).resolve().parents[1].parent / "automation" / "ui"
         html = (ui_dir / "page.html").read_text(encoding="utf-8")
-        # 五段旅程重构后 ops 不再是顶栏 Tab，但 pane 仍注册且可经页首
-        # 互链（运维 →）进入：入口与资产都不可丢失。
+        # 运维与运行记录是独立同级 Tab，告警操作不应经任务监控往返。
+        # 保留唯一的告警导航入口及底层 ops pane。
         self.assertIn('id="workflow-pane-ops"', html)
         self.assertIn('data-a0="ops"', html)
+        self.assertIn('data-workflow="ops"', html)
+        self.assertIn('class="ats-ops-table-scroll ui-workspace-scroll"', html)
+        self.assertNotIn('id="ops-indicator" type="button" class="worker-dot', html)
+        self.assertIn('data-click="refreshOpsPanel"', html)
         self.assertIn('/automation/ops-panel.js', html)
         self.assertIn('id="ops-kill-switch"', html)
         self.assertIn('id="ops-events"', html)
+        self.assertNotIn('id="ops-status-strip"', html)
+        self.assertNotIn('id="ops-disk"', html)
+        self.assertNotIn('class="ats-ops-maintenance"', html)
+        ops_script = (ui_dir / "ops-panel.js").read_text(encoding="utf-8")
+        self.assertNotIn("loadOpsDisk", ops_script)
+        self.assertNotIn("runDiskCleanup", ops_script)
+        self.assertNotIn("tab.textContent =", ops_script)
         state = (ui_dir / "state.js").read_text(encoding="utf-8")
         self.assertIn("'ops'", state)
         from features.automation import automation_ui_asset

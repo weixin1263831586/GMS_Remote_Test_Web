@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from tests.runtime_ui.button_geometry import ButtonGeometryMixin
 from tests.runtime_ui.choice_geometry import ChoiceGeometryMixin
 from tests.runtime_ui.harness import RuntimeUiHarness
 from tests.runtime_ui.table_geometry import TableGeometryMixin
@@ -30,7 +31,7 @@ def add_typography(page, css=CSS_ROOT):
         page.add_style_tag(content=chunk.read_text(encoding="utf-8"))
 
 
-class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableGeometryMixin, RuntimeUiHarness):
+class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceInventoryMixin, TableGeometryMixin, RuntimeUiHarness):
     def test_editable_placeholder_hides_on_focus_and_returns_when_empty(self):
         page = self.new_page()
         try:
@@ -55,69 +56,6 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                 field.evaluate("el => el.blur()")
                 self.assertEqual(field.evaluate("el => getComputedStyle(el, '::placeholder').opacity"), initial)
                 self.assertEqual(field.get_attribute("placeholder"), hint)
-        finally:
-            page.close()
-
-    def test_ordinary_actions_keep_full_labels_and_explicit_line_breaks(self):
-        page = self.new_page()
-        try:
-            page.set_content("""
-                <style>button { font: 12px/1.4 sans-serif; } .narrow { width: 112px; }</style>
-                <div id="page">
-                  <button class="btn-xs" data-busy-size="short">
-                    取消
-                  </button>
-                  <button class="btn-xs" data-busy-size="plain">开始测试</button>
-                  <button class="btn-xs" data-busy-size="icon">刷新设备</button>
-                  <button class="btn-xs" data-busy-size="long">生成配对码</button>
-                </div>
-                <div class="modal-content"><div class="modal-buttons">
-                  <button data-busy-size="short">取消</button>
-                  <button class="btn-primary" data-busy-size="plain">开始测试</button>
-                </div></div>
-                <div class="narrow">
-                  <button id="long-label" class="btn-xs" data-busy-size="long">查看所选 AOA 配置并补齐固件声明</button>
-                  <button id="two-lines" class="btn-xs" data-busy-size="short">第一行<br>第二行</button>
-                  <button id="hidden-action" class="btn-xs" hidden>隐藏</button>
-                </div>
-                <div id="narrow-actions" class="narrow ui-action-group">
-                  <button class="btn-xs" data-busy-size="plain">恢复推荐</button>
-                  <button class="btn-xs" data-busy-size="short">全选</button>
-                  <button class="btn-xs" data-busy-size="short">清空</button>
-                </div>
-            """)
-            for filename in ("theme.css", "form-controls.css", "modal.css", "common-components.css",
-                             "ui-foundations.css", "modal-tech.css", "modal-tech-dialogs.css", "ui-sizing.css"):
-                page.add_style_tag(content=(CSS_ROOT / filename).read_text(encoding="utf-8"))
-            self.assertEqual(page.locator("#page button").evaluate_all(
-                "nodes => nodes.map(node => [node.offsetWidth, node.offsetHeight])"),
-                [[56, 24], [72, 24], [82, 24], [92, 24]])
-            self.assertEqual(page.locator(".modal-buttons button").evaluate_all(
-                "nodes => nodes.map(node => [node.offsetWidth, node.offsetHeight])"),
-                [[56, 24], [72, 24]])
-            for selector in ("#long-label", "#two-lines"):
-                measured = page.locator(selector).evaluate("""node => ({
-                    width: node.offsetWidth, height: node.offsetHeight,
-                    clipped: node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight
-                })""")
-                self.assertLessEqual(measured["width"], 112, measured)
-                self.assertGreater(measured["height"], 24, measured)
-                self.assertFalse(measured["clipped"], measured)
-            self.assertFalse(page.locator("#hidden-action").is_visible())
-            group = page.locator("#narrow-actions")
-            self.assertTrue(group.evaluate("""group => {
-                const bounds = group.getBoundingClientRect();
-                return [...group.querySelectorAll("button")].every(button => {
-                    const b = button.getBoundingClientRect();
-                    return b.left >= bounds.left - 1 && b.right <= bounds.right + 1
-                        && b.bottom <= bounds.bottom + 1
-                        && button.scrollWidth <= button.clientWidth + 1
-                        && button.scrollHeight <= button.clientHeight + 1;
-                });
-            }"""))
-            action = page.locator("#page button").nth(1)
-            action.evaluate("node => { node.textContent = '启动中'; node.disabled = true; }")
-            self.assertEqual(action.evaluate("node => [node.offsetWidth, node.offsetHeight]"), [72, 24])
         finally:
             page.close()
 
@@ -1752,7 +1690,10 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                     page.set_viewport_size({"width": width, "height": height})
                     geometry = grid.evaluate("""grid => [...grid.querySelectorAll('.trend-panel')].map(panel => {
                         const body = panel.querySelector('.trend-body');
-                        const button = panel.querySelector('.trend-start-btn');
+                        const button = panel.querySelector('button[data-click="setTrendStartDate"]');
+                        const buttonStyle = getComputedStyle(button);
+                        const icon = button.querySelector('svg.ui-icon');
+                        const iconStyle = getComputedStyle(icon);
                         body.scrollTop = 0;
                         const rect = body.getBoundingClientRect();
                         const rows = [...body.querySelectorAll('.bar-row')];
@@ -1769,6 +1710,17 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                             panelHeight: panel.getBoundingClientRect().height,
                             headingHeight: panel.querySelector('.trend-title-row').getBoundingClientRect().height,
                             sharedHeading: panel.querySelector('.trend-title-row').classList.contains('ui-panel-heading'),
+                            sharedButton: ['ui-icon-button', 'ui-icon-button--dense', 'ui-icon-button--quiet'].every(role => button.classList.contains(role)),
+                            buttonBorder: buttonStyle.borderTopColor,
+                            buttonBorderWidth: buttonStyle.borderTopWidth,
+                            buttonBackground: buttonStyle.backgroundColor,
+                            buttonRadius: buttonStyle.borderTopLeftRadius,
+                            buttonColor: buttonStyle.color,
+                            iconColor: iconStyle.color,
+                            iconWidth: icon.getBoundingClientRect().width,
+                            iconHeight: icon.getBoundingClientRect().height,
+                            iconHref: icon.querySelector('use').getAttribute('href'),
+                            accessibleName: button.getAttribute('aria-label'),
                             buttonWidth: button.getBoundingClientRect().width,
                             buttonHeight: button.getBoundingClientRect().height};
                     })""")
@@ -1789,12 +1741,33 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                                 self.assertEqual(item["headingHeight"], 36, item)
                             else:
                                 self.assertGreaterEqual(item["headingHeight"], size, item)
+                            self.assertTrue(item["sharedButton"], item)
+                            self.assertEqual(item["buttonBorder"], "rgba(0, 0, 0, 0)", item)
+                            self.assertEqual(item["buttonBorderWidth"], "1px", item)
+                            self.assertEqual(item["buttonBackground"], "rgba(0, 0, 0, 0)", item)
+                            self.assertEqual(item["buttonRadius"], "6px", item)
+                            self.assertEqual(item["iconColor"], item["buttonColor"], item)
+                            self.assertEqual(item["iconWidth"], 16, item)
+                            self.assertEqual(item["iconHeight"], 16, item)
+                            self.assertEqual(item["iconHref"], "/static/icons/ui.svg#settings", item)
+                            self.assertTrue(item["accessibleName"], item)
                             self.assertEqual(item["buttonWidth"], size)
                             self.assertEqual(item["buttonHeight"], size)
                             self.assertAlmostEqual(item["panelHeight"], geometry[0]["panelHeight"], delta=0.5)
+                page.set_viewport_size({"width": 1792, "height": 856})
+                button = grid.locator('button[data-click="setTrendStartDate"]').first
+                button.hover()
+                self.assertNotEqual(button.evaluate("el => getComputedStyle(el).backgroundColor"), "rgba(0, 0, 0, 0)")
+                self.assertEqual(button.evaluate("el => getComputedStyle(el).borderTopColor"), "rgba(0, 0, 0, 0)")
+                page.keyboard.press("Tab")
+                button.focus()
+                self.assertTrue(button.evaluate("el => el.matches(':focus-visible')"))
+                self.assertEqual(button.evaluate("el => getComputedStyle(el).outlineOffset"), "-2px")
+                self.assertEqual(button.evaluate("el => getComputedStyle(el).outlineWidth"), "2px")
+                button.evaluate("el => el.blur()")
+                page.mouse.move(0, 0)
                 target = os.getenv("GMS_UI_PREVIEW_DIR")
                 if target:
-                    page.set_viewport_size({"width": 1792, "height": 856})
                     out = Path(target)
                     out.mkdir(parents=True, exist_ok=True)
                     grid.screenshot(path=str(out / f"dashboard-trends-{module}-{tab}.png"))
@@ -1803,36 +1776,6 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
                 (Path(target) / "computed-dashboard-trend-geometry.json").write_text(
                     json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8",
                 )
-        finally:
-            page.close()
-
-    def test_common_pagination_geometry(self):
-        page = self.new_page()
-        try:
-            self.goto_shell(page)
-            for width in (1440, 390):
-                page.set_viewport_size({"width": width, "height": 900})
-                geometry = page.evaluate("""() => {
-                    const host = document.createElement('div');
-                    host.className = 'ui-pagination-footer';
-                    host.style.cssText = 'position:fixed;left:0;top:0;z-index:-1';
-                    host.innerHTML = '<div class="ui-pagination"><button>上一页</button>'
-                      + '<button class="active" disabled>1</button></div>'
-                      + '<select><option>20</option></select>';
-                    document.body.appendChild(host);
-                    try {
-                        return Array.from(host.querySelectorAll('button,select')).map(el => ({
-                            height: el.getBoundingClientRect().height,
-                            radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
-                        }));
-                    } finally {
-                        host.remove();
-                    }
-                }""")
-                expected = 24 if width > 560 else 40
-                for item in geometry:
-                    self.assertEqual(item["height"], expected)
-                    self.assertEqual(item["radius"], 6)
         finally:
             page.close()
 

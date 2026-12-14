@@ -1,21 +1,21 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-ui-type-root="devices" data-refresh-workspace="devices-console">
+<html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="devices" data-refresh-workspace="devices-console">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>设备串口</title>
     <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
-    <link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
-    <link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
+    <link rel="stylesheet" href="/static/css/theme.css">
+    <link rel="stylesheet" href="/static/css/form-controls.css">
     <style>{{CONSOLE_CSS}}</style>
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
-<link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
-    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
+<link rel="stylesheet" href="/static/css/ui-foundations.css">
+<link rel="stylesheet" href="/static/css/modal.css">
+<link rel="stylesheet" href="/static/css/modal-tech.css">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css">
+    <link rel="stylesheet" href="/static/css/typography.css">
 </head>
 <body class="ui-standalone-controls">
 <main class="page-shell">
@@ -51,11 +51,11 @@
     <section id="console-section" class="view-panel console-panel ui-page-edge" data-collection-view="console" hidden><div id="console-restore-status" class="empty ui-empty-state" role="status">正在恢复控制台…</div></section>
 </main>
 <script src="/static/js/embedded-ui/resource-registry.js"></script>
-<script src="/static/js/workspace-tabs.js?v=fe73bbc69f40"></script>
-<script src="/static/js/embedded-workspace.js?v=51f19fe7e869" data-embedded-header></script>
-<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
-<script src="/static/js/dialog-prompts.js?v=d30e54c4b4c9"></script>
-<script src="/static/js/dialog-frame.js?v=75098fde466a"></script>
+<script src="/static/js/workspace-tabs.js"></script>
+<script src="/static/js/embedded-workspace.js" data-embedded-header></script>
+<script src="/static/js/modal-lifecycle.js"></script>
+<script src="/static/js/dialog-prompts.js"></script>
+<script src="/static/js/dialog-frame.js"></script>
 
 <div id="binding-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="binding-title">
     <form id="binding-form" class="modal-content modal-s tech-dialog tech-dialog--serial-binding" autocomplete="off"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
@@ -70,20 +70,20 @@
         <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#terminal"></use></svg></span><label for="binding-newline">回车发送</label><select id="binding-newline"><option value="cr">CR (\r)</option><option value="lf">LF (\n)</option><option value="crlf">CRLF</option><option value="none">不追加</option></select></div></div>
         <label class="switch-row"><input id="binding-capture" type="checkbox"><span>开启常驻日志采集</span></label>
         </div>
-        <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
+        <div class="modal-actions tech-dialog-actions">
             <button id="delete-binding" class="danger btn-danger" type="button" data-busy-size="plain">删除绑定</button>
-            <span class="spacer"></span>
+            <span class="tech-footer-decoration" aria-hidden="true"></span>
             <button id="cancel-binding" type="button">取消</button>
             <button class="primary" type="submit" data-busy-size="short">保存</button>
         </div>
     </form>
 </div>
 
-<script src="/static/js/shell/ui-primitives.js?v=2c1370e00712"></script>
+<script src="/static/js/shell/ui-primitives.js"></script>
 <script src="/static/vendor/xterm/xterm.min.js"></script>
 <script src="/static/vendor/xterm/xterm-addon-fit.min.js"></script>
-<script src="/static/js/utils.js?v=c899c8346ef7"></script>
-<script src="/static/js/terminal-runtime.js?v=3881639f6257"></script>
-<script src="/devices-console/page.js?v=809f553a35c4"></script>
+<script src="/static/js/utils.js"></script>
+<script src="/static/js/terminal-runtime.js"></script>
+<script src="/devices-console/page.js"></script>
 </body>
 </html>

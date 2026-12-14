@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import io
 import json
 import logging
 import os
+import re
 import secrets
 from pathlib import Path
 from typing import Any
@@ -21,14 +23,17 @@ from foundation.private_config import write_atomic_bytes
 from foundation.timestamps import utc_iso
 
 from ..users import sanitize_owner_id
+from . import refresh as _refresh
 from . import service as _evidence
 from .archives import extract_system_archive_text, extract_zip_derived_text
+from .derivation_reuse import DERIVED_KINDS, reuse_derivation
 from .images import extract_image_ocr_text
 from .service import (
     ANALYZABLE_KINDS,
     ATTACHMENT_CONNECT_TIMEOUT_SECONDS,
     ATTACHMENT_READ_TIMEOUT_SECONDS,
     DERIVE_CONCURRENCY,
+    DERIVED_TEXT_MAX_CHARS,
     DOWNLOAD_POLICIES,
     MAX_ATTACHMENT_BYTES,
     MAX_REDIRECTS,
@@ -63,13 +68,18 @@ async def _settle_tasks(*tasks: asyncio.Future) -> None:
         raise asyncio.CancelledError
 
 
-async def _disk_operation(operation, *args) -> None:
-    """Finish an in-flight thread operation before its file can be closed."""
-    # An executor Future is not independently cancelled by shutdown's
-    # all_tasks() sweep. Shield it until the real thread operation finishes.
+async def _disk_operation(operation, *args):
+    """Finish an in-flight thread operation before its file can be closed.
+
+    Returns the operation's result. An executor Future is not independently
+    cancelled by shutdown's all_tasks() sweep, so the call is shielded until
+    the real thread operation finishes; a caller that is cancelled still waits
+    for the worker to settle and only then sees ``CancelledError``, which keeps
+    a background thread from publishing or deleting files behind its back.
+    """
     task = asyncio.get_running_loop().run_in_executor(None, call_in_context(operation, *args))
     try:
-        await asyncio.shield(task)
+        return await asyncio.shield(task)
     except asyncio.CancelledError:
         await _settle_tasks(task)
         raise
@@ -111,6 +121,17 @@ class EvidenceFetcher:
             raise EvidenceError("Redmine 返回了非 JSON 响应", status_code=502) from exc
         if not isinstance(issue, dict) or int(issue.get("id") or 0) != int(issue_id):
             raise EvidenceError("Redmine 响应缺少匹配的 issue.id", status_code=502)
+
+    async def snapshot_matches_source(self, snapshot: dict[str, Any], base_url: str) -> bool:
+        """Verify the retained snapshot against the current Redmine identity."""
+        source = (snapshot.get("manifest") or {}).get("redmine_source")
+        if source != hashlib.sha256(base_url.encode()).hexdigest():
+            return False
+        credentials = _evidence.load_owner_credentials(self.owner_id)
+        if not credentials.headers():
+            raise EvidenceAuthError("当前 owner 账号未配置 Redmine 凭据")
+        raw, _ = await self._fetch_issue_json(base_url, int(snapshot["issue_id"]), credentials)
+        return hashlib.sha256(raw).hexdigest() == snapshot.get("content_sha256")
 
     async def run(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         issue_id = int(snapshot["issue_id"])
@@ -174,6 +195,7 @@ class EvidenceFetcher:
             raise EvidenceError("Redmine 响应缺少匹配的 issue.id", status_code=502)
 
         manifest = self._build_manifest(issue_id, document, detected_type)
+        manifest["redmine_source"] = hashlib.sha256(base_url.encode()).hexdigest()
         journals = manifest["journals"]
         attachments = manifest["attachments"]
         if manifest.get("content_type_warning"):
@@ -226,6 +248,7 @@ class EvidenceFetcher:
                         _spent, inline_derive_error = await self._download_attachment(
                             session, base_url, attachment,
                             credentials_headers, artifact, snapshot_dir,
+                            issue_id=issue_id,
                         )
                     except EvidenceError as exc:
                         self.store.update_artifact(
@@ -332,11 +355,18 @@ class EvidenceFetcher:
         headers: dict[str, str],
         artifact: dict[str, Any],
         snapshot_dir: Path,
+        *,
+        issue_id: int,
     ) -> tuple[int, str]:
         """下载附件原件并登记派生作业；返回 ``(字节数, 内联派生错误)``。
 
         原件字节完整落盘即 ready；image/archive 的文本派生延迟到
         ``_run_derivation`` 并发执行，text/log 的转码很轻、仍内联完成。
+
+        同一 owner 的同一 issue 已有完整快照时，本快照仍会写入自己独立的
+        原件副本，但可以只做条件请求：仅当服务器对这一 URL 明确返回 304
+        （针对已存强校验器）才复用本地字节，且复用前后都按 SHA-256 与字节
+        数核对；其余情况一律重新下载，绝不拿旧字节顶替。
         """
         artifact_id = str(artifact["artifact_id"])
         evidence_root = self.store.evidence_dir.resolve()
@@ -364,6 +394,34 @@ class EvidenceFetcher:
             raise EvidenceError(
                 f"附件声明 {declared} 字节，超出 {MAX_ATTACHMENT_BYTES} 字节预算，未下载"
             )
+        try:
+            # 候选筛选只读 sidecar 与列元数据。阻塞 I/O 仍放进工作线程，
+            # 与下载路径上的其它磁盘操作保持一致。
+            retained = await asyncio.to_thread(
+                self._retained_original,
+                issue_id=issue_id,
+                snapshot_id=str(artifact.get("snapshot_id") or ""),
+                attachment=attachment,
+                url=url,
+                base_url=base_url,
+            )
+        except Exception as exc:  # 复用记账不得阻断下载
+            logger.warning(
+                "Retained attachment lookup failed for %s: %s",
+                attachment.get("id"), type(exc).__name__,
+            )
+            retained = None
+        digest = hashlib.sha256()
+        size = 0
+        header = b""
+        etag = ""
+        retained_sha256 = ""
+        # 条件复用只对发起请求的那个 URL 成立：重定向改写目标后，保留字节
+        # 不再对应该 URL，必须回到无条件完整下载。同理，304 缺少同一个强
+        # 校验器回执、或本地原件未通过核验时，只允许一次无条件重试；服务器
+        # 仍答 304 就报错，绝不回退到旧字节。
+        conditional = retained is not None
+        retried = False
         while True:
             parsed = urlparse(url)
             if parsed.scheme not in {"http", "https"}:
@@ -373,8 +431,13 @@ class EvidenceFetcher:
             if not _attachment_path_ok(url):
                 raise EvidenceError("附件 URL 路径不是 Redmine attachment/download")
             self.store.update_artifact(artifact_id, status="downloading")
+            # 条件头只在这一 URL 已通过同源/路径校验后附加：校验器是从这个
+            # 确切 URI 的字节里学到的，不能在别的目标上重放。
+            request_headers = headers
+            if conditional and retained is not None:
+                request_headers = {**headers, "If-None-Match": str(retained["etag"])}
             async with session.get(
-                url, headers=headers, allow_redirects=False
+                url, headers=request_headers, allow_redirects=False
             ) as response:
                 if response.status in (301, 302, 303, 307, 308):
                     location = response.headers.get("Location") or ""
@@ -384,6 +447,28 @@ class EvidenceFetcher:
                     redirects += 1
                     if redirects > MAX_REDIRECTS:
                         raise EvidenceError("附件重定向次数超限")
+                    conditional = False
+                    continue
+                if response.status == 304:
+                    # If-None-Match 按弱比较求值，304 本身不证明服务器匹配的
+                    # 是哪个表示：只有回执中同一个强校验器才允许跳过响应体。
+                    if conditional and retained is not None and _refresh.confirms_not_modified(
+                        retained["etag"], response.headers.get("ETag")
+                    ):
+                        materialized = await self._materialize_retained(
+                            retained, absolute
+                        )
+                        if materialized is not None:
+                            size, header, retained_sha256 = materialized
+                            etag = str(retained["etag"])
+                            break
+                    if retried:
+                        raise EvidenceError(
+                            "附件下载返回 304，但本地原件不可用；请确认 Redmine 站点配置"
+                        )
+                    # 本地原件缺失/损坏/已被保留策略回收：无条件重试一次。
+                    conditional = False
+                    retried = True
                     continue
                 if response.status in (401,):
                     raise EvidenceAuthError("附件下载被拒 (401)")
@@ -391,7 +476,16 @@ class EvidenceFetcher:
                     raise EvidenceNotFoundError("附件不存在 (404)")
                 if response.status >= 400:
                     raise EvidenceError(f"附件下载 HTTP {response.status}")
+                if response.status != 200 or response.headers.get("Content-Range"):
+                    # 完整附件只接受 200 全量响应。本链路从不发送 Range，因此
+                    # 206/Content-Range（历史升级或中间代理遗留的分段应答）
+                    # 携带的是部分字节：把它登记为 ready 原件等于把截断证据
+                    # 冒充完整证据，直接拒绝而不是保存。
+                    raise EvidenceError(
+                        f"附件下载返回不完整响应 (HTTP {response.status})，拒绝保存"
+                    )
                 declared = int(attachment.get("filesize") or 0)
+                etag = str(response.headers.get("ETag") or "")
                 # 流式落盘：256MiB 级附件不再整包驻留内存，边收边写临时
                 # 文件并滚动 SHA-256，完成后原子重命名；任何失败（含取消）
                 # 都删除半成品，绝不留下截断的原件。
@@ -399,9 +493,6 @@ class EvidenceFetcher:
                 # 不得进事件循环——慢盘会让其它用户的请求卡住）：
                 # 网络块经内存队列喂给写盘线程，主协程只做
                 # 网络读与背压等待。
-                digest = hashlib.sha256()
-                size = 0
-                header = b""
                 absolute.parent.mkdir(parents=True, exist_ok=True)
                 temporary = absolute.with_name(
                     f".{absolute.name}.{secrets.token_hex(8)}.part"
@@ -428,11 +519,30 @@ class EvidenceFetcher:
         elif header[:4] == b"%PDF":
             detected_type = "application/pdf"
 
+        sha256 = retained_sha256 or digest.hexdigest()
         derived_rel = ""
         derived_error = ""
         derived_status = ""
+        derived_budget = 0
         kind = str(artifact.get("kind") or "unknown")
-        if kind in {"text", "log"}:
+        # 派生是原件字节的纯函数：同一 owner 的其它终态快照已按这个摘要
+        # 派生出文本时，本快照发布自己的独立副本，不再重复转码/OCR/解包。
+        # 复用只按内容寻址，跨快照读一次即停止，源快照被回收后副本仍可用。
+        reused = None
+        if kind in DERIVED_KINDS:
+            reused = await asyncio.to_thread(
+                reuse_derivation,
+                self.store,
+                artifact_id=artifact_id,
+                snapshot_rel=snapshot_rel,
+                issue_id=issue_id,
+                attachment_id=str(attachment.get("id") or ""),
+                sha256=sha256,
+                exclude_snapshot_id=str(artifact.get("snapshot_id") or ""),
+            )
+        if reused is not None:
+            derived_rel, derived_status, derived_error, derived_budget = reused
+        elif kind in {"text", "log"}:
             derived_rel, derived_error = await asyncio.to_thread(
                 derive_text_file, self.store, artifact_id, snapshot_rel, absolute,
             )
@@ -468,18 +578,146 @@ class EvidenceFetcher:
             artifact_id,
             status="ready",
             size_bytes=size,
-            sha256=digest.hexdigest(),
+            sha256=sha256,
             stored_path=target_rel,
             derived_text_path=derived_rel,
             derived_status=derived_status,
+            derived_budget=derived_budget,
             detected_content_type=detected_type,
             error="; ".join(part for part in (size_note, derived_error) if part),
+        )
+        await asyncio.to_thread(
+            self._record_validator, snapshot_dir, artifact_id, url, etag, sha256, size,
         )
         if size_note:
             logger.info(
                 "Redmine attachment %s 大小不一致: %s", attachment.get("id"), size_note
             )
         return size, derived_error
+
+    # --------------------------------------------------- incremental refresh
+
+    @staticmethod
+    def _record_validator(
+        snapshot_dir: Path,
+        artifact_id: str,
+        url: str,
+        etag: str,
+        sha256: str,
+        size: int,
+    ) -> None:
+        """Persist (or clear) the revalidation sidecar for a stored original.
+
+        A body without a strong validator leaves no sidecar: a stale record
+        from an earlier fetch would otherwise describe bytes this request just
+        replaced.
+        """
+        path = _refresh.validator_path(snapshot_dir, artifact_id)
+        if _refresh.write_validator(
+            path, url=url, etag=etag, sha256=sha256, size_bytes=size,
+        ):
+            return
+        _refresh.clear_validator(path)
+
+    def _retained_original(
+        self,
+        *,
+        issue_id: int,
+        snapshot_id: str,
+        attachment: dict[str, Any],
+        url: str,
+        base_url: str,
+    ) -> dict[str, Any] | None:
+        """Pick a retained original that may answer a conditional request.
+
+        Reuse is confined to the same owner's store (the store itself is
+        per-owner), the same issue and the configured Redmine origin. The
+        candidate must be a terminal, complete snapshot whose ready original
+        carries a matching attachment identity, a sidecar bound to this exact
+        effective request URI and digest, and a stored original that still
+        exists at its recorded path. Eligibility here is metadata-only: the
+        bytes are verified once, by the streamed copy that runs after a 304.
+        Anything else leaves the caller with a normal full download.
+        """
+        source_fingerprint = hashlib.sha256(base_url.encode()).hexdigest()
+        candidates = self.store.prior_ready_artifacts(
+            issue_id=issue_id,
+            attachment_id=str(attachment.get("id") or ""),
+            exclude_snapshot_id=snapshot_id,
+        )
+        for candidate in candidates:
+            if str(candidate.get("redmine_source") or "") != source_fingerprint:
+                continue
+            if not _refresh.identity_matches(candidate, attachment):
+                continue
+            stored_path = str(candidate.get("stored_path") or "")
+            sha256 = str(candidate.get("sha256") or "")
+            size_bytes = int(candidate.get("size_bytes") or 0)
+            if not stored_path or not sha256 or size_bytes <= 0:
+                continue
+            try:
+                source = self.store.resolve_internal(stored_path)
+                record = _refresh.read_validator(
+                    _refresh.validator_path(
+                        self.store.snapshot_dir(candidate),
+                        str(candidate.get("artifact_id") or ""),
+                    )
+                )
+            except ValueError:
+                continue
+            if not _refresh.validator_allows_reuse(
+                record, url=url, sha256=sha256, size_bytes=size_bytes,
+            ):
+                continue
+            # 这里只做元数据与校验器资格判断，不预先整文件哈希：真正的字节
+            # 核验在 304 之后的一次流式复制里完成，缺失/损坏的原件在那里
+            # 触发无条件重试，重复读盘没有额外安全收益。
+            return {
+                "path": source,
+                "etag": str(record["etag"]),
+                "sha256": sha256,
+                "size_bytes": size_bytes,
+            }
+        return None
+
+    async def _materialize_retained(
+        self, retained: dict[str, Any], absolute: Path,
+    ) -> tuple[int, bytes, str] | None:
+        """Write this snapshot's own copy of the revalidated original.
+
+        The copy is streamed into a temporary file next to the target and
+        atomically published only after SHA-256 and byte count match the
+        retained identity, so a truncated or corrupted source can never become
+        the snapshot's evidence. Returns ``None`` when the retained bytes no
+        longer verify, letting the caller re-request the body once.
+
+        Both disk stages run shielded through ``_disk_operation``: a cancelled
+        fetch waits for the copy worker to settle and removes the ``.part``, so
+        no background thread can publish the revalidated copy after the request
+        it belongs to is gone.
+        """
+        absolute.parent.mkdir(parents=True, exist_ok=True)
+        temporary = absolute.with_name(f".{absolute.name}.{secrets.token_hex(8)}.part")
+        try:
+            size, header, sha256 = await _disk_operation(
+                functools.partial(
+                    _refresh.copy_verified,
+                    retained["path"],
+                    temporary,
+                    expected_size=int(retained["size_bytes"]),
+                    expected_sha256=str(retained["sha256"]),
+                    max_bytes=MAX_ATTACHMENT_BYTES,
+                )
+            )
+            await _disk_operation(temporary.replace, absolute)
+        except (OSError, ValueError) as exc:
+            await _disk_operation(temporary.unlink, True)
+            logger.info("Retained attachment could not be reused: %s", exc)
+            return None
+        except BaseException:
+            await _disk_operation(temporary.unlink, True)
+            raise
+        return size, header, sha256
 
     async def _run_derivation(self) -> list[dict[str, str]]:
         """并发执行下载阶段登记的派生作业，返回 derive 阶段错误列表。
@@ -522,20 +760,21 @@ class EvidenceFetcher:
                         )
                 except Exception as exc:  # 派生器未捕获的异常也只记派生状态
                     derived_rel, note = "", f"派生异常: {type(exc).__name__}"
-                if derived_rel:
-                    derived_status = "partial" if note else "ready"
-                else:
-                    derived_status = "missing" if note else "empty"
                 existing = self.store.get_artifact(job["artifact_id"]) or {}
+                retained_error = str(existing.get("error") or "")
+                derived_status = _derivation_status(
+                    derived_rel, note, retained_error, empty_status="empty",
+                )
                 merged_error = "; ".join(
                     part
-                    for part in (str(existing.get("error") or ""), str(note or ""))
+                    for part in (retained_error, str(note or ""))
                     if part
                 )
                 self.store.update_artifact(
                     job["artifact_id"],
                     derived_text_path=derived_rel,
                     derived_status=derived_status,
+                    derived_budget=DERIVED_TEXT_MAX_CHARS,
                     error=merged_error,
                 )
                 if derived_status in {"missing", "partial"}:
@@ -723,23 +962,96 @@ class EvidenceFetcher:
         write_atomic_bytes(path, data)
 
 
+_COVERAGE_GAP_MARKERS = ("未提取", "未计入索引", "索引不完整", "未覆盖")
+# 旧部署/旧语义里"字符预算不足导致索引不全"的告警词：重建会用当前预算重跑
+# 同一份字节并给出自己的结论，因此这些片段由新结论取代。
+_BUDGET_VERDICT_MARKERS = ("超阈值", "上限", "超过阈值", "派生预算")
+_BUDGET_NUMBER_RE = re.compile(r"(\d+)\s*字符(?:派生)?预算")
+
+
+def _budget_note_is_superseded(part: str, current_budget: int) -> bool:
+    """Whether one error part is a budget verdict the current rebuild re-decides.
+
+    Only notes in the budget vocabulary (``超阈值``/``上限``/``超过阈值``/
+    ``派生预算``) can be superseded, and only when they do not quote the
+    current budget: a part that names today's budget describes today's own
+    outcome, so keeping it is the honest reading even if the rerun reported
+    nothing new. Every other note (a read-side member limit, an unsupported
+    format, an unreadable member) states a gap this rebuild did not
+    re-examine and is always retained.
+    """
+    if not any(marker in part for marker in _BUDGET_VERDICT_MARKERS):
+        return False
+    match = _BUDGET_NUMBER_RE.search(part)
+    if match and int(match.group(1)) == int(current_budget):
+        return False
+    return True
+
+
+def _retains_coverage_gap(error: str) -> bool:
+    """Whether an error field still reports evidence the index does not cover.
+
+    A derivation status is not decided by the newest run alone: a retained
+    note about a skipped/unreadable member keeps the artifact out of ``ready``
+    because nothing in a later run proves that gap closed. Completeness is only
+    claimed when the text exists *and* no coverage gap remains recorded.
+    """
+    return any(
+        marker in part
+        for part in str(error or "").split("; ")
+        if part
+        for marker in _COVERAGE_GAP_MARKERS
+    )
+
+
+def _derivation_status(
+    derived: str, note: str, retained_error: str, *, empty_status: str,
+) -> str:
+    """Status for one finished derivation from text, new note and retained gaps.
+
+    ``empty_status`` is what the owning call site records when a derivation ran
+    and produced no text (``empty`` for OCR/archives, "" for original UTF-8
+    text that needs no derived copy).
+    """
+    if derived:
+        return "partial" if note or _retains_coverage_gap(retained_error) else "ready"
+    if note or _retains_coverage_gap(retained_error):
+        return "missing"
+    return empty_status
+
+
 def repair_budget_indexes(store, snapshot):
+    """Rebuild indexes whose recorded derivation predates the current budget.
+
+    Older deployments capped the derived text at a much smaller character
+    budget; rows derived under such a cap keep ``derived_status`` of
+    ``partial``/``missing`` with a budget note. The rebuild is gated by the
+    budget actually recorded on the row (``derived_budget``), not by the error
+    text alone: search runs this on every query, so re-deriving a row that is
+    already current would repeat the same full parse and reach no new state.
+    A recorded ``0`` marks a pre-migration row and is rebuilt once.
+    """
     repaired = False
-    for artifact in store.list_artifacts(snapshot["snapshot_id"]):
+    snapshot_id = snapshot["snapshot_id"]
+    artifacts = store.list_artifacts(snapshot_id)
+    # 内部路径同样用一次快照级读取，不逐附件开库；候选筛选只看
+    # status/derived_status 与该行记录的实际派生预算。
+    internal_paths = store._internal_artifact_paths(snapshot_id)
+    for artifact in artifacts:
         error = str(artifact.get("error") or "")
         if (artifact.get("status") != "ready"
-                or artifact.get("derived_status") not in {"partial", "missing"}
-                or not any(marker in error for marker in ("超阈值", "上限", "超过阈值", "派生预算"))):
+                or artifact.get("derived_status") not in {"partial", "missing"}):
             continue
-        with store._connect() as connection:
-            row = connection.execute(
-                "SELECT stored_path FROM redmine_evidence_artifacts WHERE artifact_id = ?",
-                (artifact["artifact_id"],),
-            ).fetchone()
-        if not row or not row["stored_path"]:
+        internals = internal_paths.get(str(artifact["artifact_id"])) or {}
+        recorded_budget = int(internals.get("derived_budget") or 0)
+        if recorded_budget == DERIVED_TEXT_MAX_CHARS:
+            # 当前预算下已经得出结论：无论索引是否完整，重复解析都不会改变它。
+            continue
+        stored_path = str(internals.get("stored_path") or "")
+        if not stored_path:
             continue
         try:
-            source = store.resolve_internal(row["stored_path"])
+            source = store.resolve_internal(stored_path)
             # Stored paths are evidence-root-relative; resolve_internal does
             # not expose or permit files belonging to a different owner.
             relative = source.parent.parent.parent.relative_to(store.evidence_dir).as_posix()
@@ -755,24 +1067,27 @@ def repair_budget_indexes(store, snapshot):
         except (OSError, ValueError):
             continue
         preserved = [part for part in error.split("; ")
-                     if not any(marker in part for marker in ("超阈值", "上限", "超过阈值"))]
-        status = "ready" if derived else ("empty" if artifact["kind"] == "archive" else "")
-        if note:
-            status = "partial" if derived else "missing"
+                     if part and not _budget_note_is_superseded(part, DERIVED_TEXT_MAX_CHARS)]
+        kept_error = "; ".join(preserved)
+        status = _derivation_status(
+            derived, note, kept_error,
+            empty_status="empty" if artifact["kind"] == "archive" else "",
+        )
         store.update_artifact(
             artifact["artifact_id"], derived_text_path=derived, derived_status=status,
+            derived_budget=DERIVED_TEXT_MAX_CHARS,
             error="; ".join([*preserved, *([note] if note else [])]),
         )
         repaired = True
     if repaired:
-        current = store.get_snapshot(snapshot["snapshot_id"]) or snapshot
+        current = store.get_snapshot(snapshot_id) or snapshot
         errors = [item for item in current.get("errors", []) if item.get("stage") != "derive"]
         errors.extend(
             {"stage": "derive", "message": f"attachment {item['attachment_id']}: {item.get('error') or '文本未完整提取'}"}
-            for item in store.list_artifacts(snapshot["snapshot_id"])
+            for item in store.list_artifacts(snapshot_id)
             if item.get("derived_status") in {"partial", "missing"}
         )
-        store.update_snapshot(snapshot["snapshot_id"], error_json=errors)
+        store.update_snapshot(snapshot_id, error_json=errors)
 
 
 _BACKGROUND_TASKS: set[asyncio.Task] = set()

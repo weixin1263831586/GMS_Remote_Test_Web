@@ -13,6 +13,7 @@ from features.auth import CurrentUser
 from features.cluster import api as cluster_api
 from features.reports import TestReportDB as ReportRepository
 from features.reports import files_api
+from tests.support.cluster_doubles import service_double
 from worker.config import WorkerConfig
 from worker.suite_actions import execute_suite_action
 from worker.tests.test_report_summaries import make_result
@@ -27,7 +28,7 @@ def native_environment(tmp_path, monkeypatch):
     tools.mkdir(parents=True)
     run = make_result(tools.parent, "2026.11.13_14.22.45.723_8397")
     suites = [{"worker_id": "worker-1", "suite_type": "gts", "suite_version": "14_r4", "tools_path": str(tools)}]
-    service = SimpleNamespace(config=SimpleNamespace(local_worker_id="worker-1"),
+    service = service_double(config=SimpleNamespace(local_worker_id="worker-1"),
                               repository=SimpleNamespace(list_suites=lambda worker: suites if not worker or worker == "worker-1" else []))
     monkeypatch.setattr(cluster_api, "service", lambda: service)
     monkeypatch.setattr(cluster_api, "_require_cluster_enabled", lambda **kwargs: None)

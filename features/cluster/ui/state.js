@@ -16,9 +16,9 @@
         window.renderDashboard && window.renderDashboard();
     };
     var s = document.createElement('script');
-    s.src = '/static/vendor/echarts.min.js?v=42f8329d989b';
+    s.src = window.gmsDeploymentAssetUrl('/static/vendor/echarts.min.js');
     s.onload = function () { mark('ready'); };
-    s.onerror = function () { mark('failed'); };
+    s.onerror = function () { window.GmsService?.suspect(); mark('failed'); };
     document.head.appendChild(s);
 })();
 

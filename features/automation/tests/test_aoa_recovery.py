@@ -10,6 +10,7 @@ from features.automation.models import AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator
 from features.automation.recovery_executor import freeze_recovery
 from features.automation.repository import AutomationStore
+from tests.support.cluster_doubles import service_double
 
 from .test_integrations import FakeResponse, FakeSession
 
@@ -30,15 +31,36 @@ def test_incomplete_recovery_receipt_never_starts_tests(tmp_path, receipt):
     assert AutomationOrchestrator(store, Executor()).advance_run("run")["status"] == "aoa_failed"
 
 
+@pytest.mark.parametrize("required, status", [(False, "post_flash_verifying"), (True, "aoa_failed")])
+def test_adb_online_skip_requires_optional_recovery(tmp_path, required, status):
+    class Executor(StubAutomationExecutor):
+        def aoa_recover(self, run):
+            return {"success": True, "aoa_result": {
+                "skipped": True, "success": True, "adb_recovered": True, "adb_state": "device",
+            }}
+
+    store = AutomationStore(tmp_path / "runs.sqlite3")
+    run = AutomationRunCreateRequest(
+        test_plan={"aoa": {"run_when_adb_online": required}},
+    ).to_run_dict("run")
+    run["status"] = run["current_stage"] = "aoa_recovering"
+    store.create_run(run)
+    advanced = AutomationOrchestrator(store, Executor()).advance_run("run")
+    assert advanced["status"] == status
+
+
 def test_flash_receipt_does_not_probe_adb(tmp_path, monkeypatch):
     session = FakeSession()
-    session.queue(FakeResponse(json_data={"command": {"status": "completed", "result": {"success": True}}}))
+    session.queue(FakeResponse(json_data={"command": {"status": "completed",
+        "payload": {"sha256": "a" * 64}, "result": {"success": True}}}))
     executor = HttpAutomationExecutor(session=session)
     executor._verify_cluster_post_flash = Mock(side_effect=AssertionError("ADB must wait for recovery"))
-    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: SimpleNamespace(
-        repository=SimpleNamespace(renew_reservation=lambda _: True)))
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: service_double(
+        repository=SimpleNamespace(
+            renew_reservation=lambda _: True, find_correlated_command=lambda *a: None)))
     result = executor.flash({"id": "run", "devices_json": '[{"serial":"w:ABC"}]',
-        "device_reservation_id": "r", "worker_id": "w", "flash_command_id": "cmd"})
+        "device_reservation_id": "r", "worker_id": "w", "flash_command_id": "cmd",
+        "result_json": json.dumps({"flash_staging": {"command_id": "cmd", "firmware_sha256": "a" * 64}})})
     assert result["success"] is True and result["running"] is False
     executor._verify_cluster_post_flash.assert_not_called()
 
@@ -196,9 +218,12 @@ def test_dispatch_timeout_preserves_operation_for_idempotent_followup():
 def test_flash_checks_recovery_capability_before_staging(capabilities, monkeypatch):
     session = FakeSession()
     executor = HttpAutomationExecutor(session=session)
-    repository = SimpleNamespace(renew_reservation=lambda _: True,
-        get_worker=lambda _: {"capabilities": capabilities}, find_correlated_command=lambda *_: None)
-    cluster = SimpleNamespace(repository=repository, config=SimpleNamespace(local_worker_id="local"))
+    repository = SimpleNamespace(
+        renew_reservation=lambda _: True,
+        get_worker=lambda _: {"capabilities": capabilities},
+        find_correlated_command=lambda *_: None,
+    )
+    cluster = service_double(repository=repository, config=SimpleNamespace(local_worker_id="local"))
     monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
     result = executor.flash({"id": "run", "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
         "device_reservation_id": "r", "worker_id": "w", "artifact_path": "/tmp/update.img",
@@ -230,3 +255,87 @@ def test_explicit_dispatch_rejection_does_not_retry_for_entire_budget(status_cod
 def test_invalid_recovery_configuration_is_rejected_before_run_creation(recovery):
     with pytest.raises(ValueError):
         freeze_recovery({"aoa": recovery}, "owner")
+
+@pytest.mark.parametrize("fingerprints,verified", [
+    (["expected"], True),
+    (["expected", "expected"], True),
+    (["other", "expected"], False),
+    (["expected", "other"], False),
+    ([], False),
+])
+def test_post_flash_verification_never_accepts_conflicting_fingerprints(fingerprints, verified):
+    session = FakeSession()
+    rows = [{"name": "sys.boot_completed", "value": "1"}]
+    rows.extend({"name": "ro.build.fingerprint", "value": value} for value in fingerprints)
+    session.queue(FakeResponse(json_data={"success": True, "rows": rows}))
+    executor = HttpAutomationExecutor(session=session)
+    result = executor._verify_cluster_post_flash(
+        {"id": "run", "devices_json": '[{"serial":"w:ABC"}]'},
+        "w", ["w:ABC"], {"fingerprint": "expected"},
+    )
+    assert result["success"] is verified
+    assert bool(result.get("verified")) is verified
+    if not verified:
+        assert result["retry"] is True
+    assert [call[0] for call in session.calls] == ["POST"]
+
+
+def test_select_devices_fails_fast_when_registered_device_has_no_usb_port(monkeypatch):
+    """已登记设备缺永久 USB 端口绑定是配置错误：预约前明确失败。"""
+    run = {"id": "run", "worker_id": "w",
+           "test_plan_json": json.dumps({
+               "flash": {"mode": "firmware"},
+               "aoa": {"mode": "user_build_recovery", "commands": ["home"]}})}
+    repository = SimpleNamespace(
+        list_devices=lambda _: [{"id": "w:ABC", "state": "available",
+                                 "transport": "usb", "properties": {}}],
+        get_worker=lambda _: {"capabilities": {"aoa_identity_fencing_v1": True}},
+        get_reservation_by_source=lambda _: None,
+        reserve_devices=Mock(side_effect=AssertionError("reservation must not be attempted")),
+    )
+    cluster = service_double(repository=repository,
+                             config=SimpleNamespace(local_worker_id="w"),
+                             has_command_agent=lambda _: True)
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
+    result = HttpAutomationExecutor().select_devices(run)
+    assert result["success"] is False
+    assert "retry" not in result
+    assert "persistent USB port binding" in result["error"]
+
+
+def test_recovered_reservation_fails_fast_without_usb_port_binding(monkeypatch):
+    """恢复既有预约时同样先校验端口绑定，不动执行权威。"""
+    run = {"id": "run", "worker_id": "w",
+           "test_plan_json": json.dumps({
+               "flash": {"mode": "firmware"},
+               "aoa": {"mode": "user_build_recovery", "commands": ["home"]}})}
+    repository = SimpleNamespace(
+        list_devices=lambda _: [{"id": "w:ABC", "transport": "usb", "properties": {}}],
+        get_reservation_by_source=lambda _: {"id": "r1", "worker_id": "w", "devices": [{"id": "w:ABC"}]},
+        renew_reservation=Mock(return_value=True),
+    )
+    cluster = service_double(repository=repository, config=SimpleNamespace(local_worker_id="w"))
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
+    result = HttpAutomationExecutor().select_devices(run)
+    assert result["success"] is False
+    assert "retry" not in result
+    assert "persistent USB port binding" in result["error"]
+    repository.renew_reservation.assert_not_called()
+
+
+def test_select_devices_keeps_limited_retry_for_offline_or_busy_devices(monkeypatch):
+    """忙/离线设备不在清单中：不当作配置错误，保留既有有限重试。"""
+    run = {"id": "run", "worker_id": "w",
+           "test_plan_json": json.dumps({"flash": {"mode": "firmware"}})}
+    repository = SimpleNamespace(
+        list_devices=lambda _: [],
+        get_reservation_by_source=lambda _: None,
+    )
+    cluster = service_double(repository=repository, config=SimpleNamespace(local_worker_id="w"),
+                             has_command_agent=lambda _: True)
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
+    result = HttpAutomationExecutor().select_devices(run)
+    assert result["success"] is False
+    assert result["retry"] is True
+    assert "not enough idle devices" in result["error"]
+

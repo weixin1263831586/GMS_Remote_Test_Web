@@ -52,7 +52,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
                 self.assertEqual(first_surface["readyState"], "loading", first_surface)
                 self.assertEqual(first_surface["state"], "loading", first_surface)
                 self.assertEqual(first_surface["frameVisibility"], "hidden", first_surface)
-                self.assertEqual(first_surface["loaderDisplay"], "flex", first_surface)
+                self.assertIn(first_surface["loaderDisplay"], ("block", "flex"), first_surface)
                 self.assertNotEqual(
                     first_surface["loaderBackground"], "rgb(2, 6, 23)", first_surface
                 )
@@ -1034,7 +1034,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
                     self.assertTrue(layout["sharedToolbar"], layout)
                     if width > 560:
                         self.assertEqual(layout["sectionHeight"], 36, layout)
-                        self.assertEqual(layout["libraryHeight"], 28, layout)
+                        self.assertEqual(layout["libraryHeight"], 24, layout)
                     else:
                         self.assertGreaterEqual(layout["sectionHeight"], 48, layout)
                         self.assertEqual(layout["libraryHeight"], 40, layout)

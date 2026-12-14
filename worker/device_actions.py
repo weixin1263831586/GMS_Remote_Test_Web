@@ -20,13 +20,26 @@ from typing import Any
 
 from foundation.cache import TTLCache
 from foundation.command_result import CommandResult, remote_work_unconfirmed
-from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
-from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
+from foundation.device_action_spec import (
+    WAKE_SCREEN_SHELL_COMMAND,
+    WIFI_ENABLE_SHELL_COMMAND,
+    wake_screen_result,
+    wifi_connect_shell_command,
+    wifi_connection_verified,
+)
+from foundation.fastboot_workflow import (
+    FastbootPreparationError,
+    FastbootPreparer,
+    factory_reset_with_runner,
+    fastboot_failure_detail,
+    fastboot_lists_serial,
+    subprocess_runner,
+    vendor_partition,
+)
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
 from foundation.processes import run_checked_command, run_local_command, run_local_stream, start_detached_process
 from foundation.runtime_env import env_get
-from foundation.security import has_control_chars, quote_device_shell_arg
 from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_external_transport
 
@@ -309,6 +322,47 @@ def _probe_usb_only_devices(
     return discovered
 
 
+# 抑制窗口内的“上一次成功 ADB 枚举”快照。AOA 会话期间主机 adb daemon 被
+# 压制，枚举必然为空；若据此把整机清单当成 ADB 关闭（usb_only），Web 会把
+# 所有设备一起降级成「USB-HID / AOA（待验证）」并禁用选机——只有真正在
+# 回放的那台才该变状态。抑制窗口内沿用这份观测，回放目标由
+# ``active_replay_serials`` 显式排除（它确实已不在 ADB 上）。
+_LAST_ADB_PROBES: dict[str, dict[str, Any]] = {}
+_LAST_ADB_PROBES_LOCK = threading.Lock()
+
+
+def _remember_adb_probes(devices: list[dict[str, Any]]) -> None:
+    with _LAST_ADB_PROBES_LOCK:
+        _LAST_ADB_PROBES.clear()
+        for item in devices:
+            if item.get("transport") == "adb_proxy" or item.get("state") in {
+                "available", "offline", "unauthorized", "unresponsive",
+            }:
+                _LAST_ADB_PROBES[str(item["serial"])] = {
+                    "serial": item["serial"],
+                    "transport": item.get("transport") or "local_usb",
+                    "state": item.get("state") or "available",
+                    "properties": dict(item.get("properties") or {}),
+                }
+
+
+def _remembered_adb_probes() -> list[dict[str, Any]]:
+    with _LAST_ADB_PROBES_LOCK:
+        return [dict(item) for item in _LAST_ADB_PROBES.values()]
+
+
+def _replay_serials() -> set[str]:
+    """Serials held in accessory mode right now (cross-process)."""
+    try:
+        from .adb_suppression import active_replay_serials
+    except ImportError:  # pragma: no cover - defensive bundle boundary
+        return set()
+    try:
+        return active_replay_serials()
+    except (OSError, RuntimeError, ValueError):
+        return set()
+
+
 def probe_devices(
     include_details: bool = False,
     adb_server_socket: str | None = None,
@@ -328,7 +382,8 @@ def probe_devices(
     # AOA 会话独占主机 adb 守护进程（见 adb_suppression）：此窗口内跳过
     # adb 枚举，fastboot / usb_only 清单照常探测——否则 adb daemon 会与
     # accessory 模式下的 pyusb 抢设备（reset 风暴打死回放中的设备）。
-    if adb_suppressed and not adb_server_socket:
+    suppressed = adb_suppressed and not adb_server_socket
+    if suppressed:
         lines: list[str] = []
     else:
         lines = _run(
@@ -384,6 +439,26 @@ def probe_devices(
             "state": "available" if adb_state == "device" else adb_state,
             "properties": properties,
         })
+    # 正在 accessory 模式回放的 serial：它确实已不在 ADB 上，必须由下面的
+    # usb_only 探测按真实枚举上报，不得沿用旧 ADB 观测，也不得占位 known。
+    replay: set[str] = _replay_serials() if suppressed else set()
+    if suppressed:
+        # 抑制窗口沿用抑制前最后一次 ADB 观测：其余设备的 ADB 状态并没有
+        # 变化，把它们降级成 usb_only 只会让整机清单在 Web 上一起「待验证」
+        # 并禁用选机。
+        for remembered in _remembered_adb_probes():
+            serial = remembered["serial"]
+            if serial in replay:
+                continue
+            properties = dict(remembered.get("properties") or {})
+            properties.pop("aoa_context", None)
+            properties["adb_observation"] = "last_known"
+            devices.append({
+                "serial": serial,
+                "transport": remembered.get("transport") or "local_usb",
+                "state": remembered.get("state") or "available",
+                "properties": properties,
+            })
     # Fastboot-only devices must remain visible to the controller.
     known = {item["serial"] for item in devices}
     for line in _run(["fastboot", "devices"]).splitlines():
@@ -394,7 +469,11 @@ def probe_devices(
             known.add(serial)
     # USB 调试关闭的 Android 设备不会出现在 ``adb devices``，但必须继续
     # 出现在 Worker 心跳里，才能从 Web 选择它并发起无 ADB 的 AOA 回放。
-    devices.extend(_probe_usb_only_devices(known))
+    # ``known`` 已含抑制窗口沿用的观测，同 serial 不会被重复列成 usb_only；
+    # 回放目标反过来必须让出 known，否则它会从整份清单里消失。
+    devices.extend(_probe_usb_only_devices(known - replay))
+    if not suppressed:
+        _remember_adb_probes(devices)
     return devices
 
 
@@ -445,109 +524,130 @@ def aoa_capabilities() -> dict[str, Any]:
             "aoa_affine_mapping_v2": True, "aoa_calibration_focus_v1": True, "aoa_semantic_v1": True}
 
 
-# 恢复出厂（fastboot 路径）专用超时：等设备进 bootloader / fastbootd
-# 各可达数分钟；format userdata 视分区大小可达数分钟，必须比通用 30s 长。
-FACTORY_RESET_FASTBOOT_WAIT_SECONDS = 120
-FACTORY_RESET_FASTBOOTD_WAIT_SECONDS = 90
-FACTORY_RESET_FORMAT_TIMEOUT_SECONDS = 420
-
-
-def _fastboot_lists_serial(listing: CommandResult, serial: str) -> bool:
-    """Match a fastboot devices row, not a substring of another serial or the word fastboot."""
-    if not listing.ok:
-        return False
-    for line in (listing.stdout or "").splitlines():
-        tokens = line.split()
-        if tokens and tokens[0] == serial:
-            return True
-    return False
-
-
-def _wait_fastboot_serial(serial: str, wait_seconds: int) -> bool:
-    """轮询 fastboot devices 直到目标序列号出现（bootloader/fastbootd 通用）。"""
-    deadline = time.monotonic() + wait_seconds
-    while time.monotonic() < deadline:
-        listing = run_local_command(["fastboot", "devices"], timeout=10)
-        if _fastboot_lists_serial(listing, serial):
-            return True
-        time.sleep(2)
-    return False
-
-
-def _wait_fastbootd(serial: str, wait_seconds: int) -> bool:
-    """轮询 getvar is-userspace 确认已进入 userspace fastboot（fastbootd）。
-
-    RK 等厂商的 bootloader fastboot 对 erase/format 是静默 no-op（实测
-    OKAY 但分区原封不动），真正擦除必须进 fastbootd。
-    """
-    deadline = time.monotonic() + wait_seconds
-    while time.monotonic() < deadline:
-        completed = run_local_command(["fastboot", "-s", serial, "getvar", "is-userspace"], timeout=10)
-        if completed.ok and "is-userspace: yes" in completed.output:
-            return True
-        time.sleep(2)
-    return False
-
-
-def _factory_reset_via_fastboot(serial: str) -> dict[str, Any]:
-    """擦除 userdata 恢复出厂（fastbootd format 路径）。
-
-    实测两条死路：user build 静默丢弃 MASTER_CLEAR 广播；RK bootloader
-    fastboot 的 erase/format OKAY 但不落盘。唯一可靠序列：reboot
-    bootloader → reboot fastboot（fastbootd）→ format:f2fs userdata
-    （format 失败按 ext4 → erase 兜底，非 RK 平台 erase 本身有效）→
-    fastboot reboot 并复验离开 fastboot（bootloader 可能吞掉首次 reboot，
-    最多重发 3 次）。
-    """
-    output: list[str] = []
-
-    def run(argv: list[str], timeout: int) -> tuple[bool, str]:
-        completed = run_local_command(argv, timeout=timeout)
-        text = (completed.stdout or completed.stderr).strip()
-        output.append(text)
-        return completed.ok, text
-
-    def fail(reason: str) -> dict[str, Any]:
-        output.append(reason)
-        return {"device": serial, "success": False, "output": "\n".join(output)}
-
-    if not run(["adb", "-s", serial, "reboot", "bootloader"], 30)[0]:
-        return fail("进入 bootloader 失败")
-    if not _wait_fastboot_serial(serial, FACTORY_RESET_FASTBOOT_WAIT_SECONDS):
-        return fail("设备未进入 fastboot 模式，无法执行擦除")
-    # 切入 fastbootd：bootloader 模式的擦除命令不落盘（RK 实测）。
-    run(["fastboot", "-s", serial, "reboot", "fastboot"], 60)
-    if not _wait_fastbootd(serial, FACTORY_RESET_FASTBOOTD_WAIT_SECONDS):
-        return fail("设备未进入 fastbootd（userspace fastboot），无法可靠擦除")
-    wiped = False
-    for fs_args in (["format:f2fs", "userdata"], ["format:ext4", "userdata"],
-                    ["erase", "userdata"]):
-        ok, _ = run(["fastboot", "-s", serial, *fs_args],
-                    FACTORY_RESET_FORMAT_TIMEOUT_SECONDS)
-        if ok:
-            wiped = True
-            break
-    if not wiped:
-        return fail("userdata 擦除失败（format/erase 均被设备拒绝）")
-    # cache 可能不存在（super 动态分区板型），失败不阻断。
-    run(["fastboot", "-s", serial, "erase", "cache"], 120)
-    # RK bootloader 可能吞掉 fastboot reboot：复验离开 fastboot，最多重发 3 次。
-    for _ in range(3):
-        run(["fastboot", "-s", serial, "reboot"], 30)
-        for _ in range(6):
-            listing = run_local_command(["fastboot", "devices"], timeout=10)
-            # 命令失败或超时不能当成“设备已经离开 fastboot”。
-            if listing.ok and not _fastboot_lists_serial(listing, serial):
-                return {"device": serial, "success": True,
-                        "output": "\n".join(output)}
-            time.sleep(3)
-    return fail("擦除完成，但设备多次 reboot 请求后仍停留在 fastboot，请手动重启")
-
-
 def _unconfirmed_exit(*commands: CommandResult) -> dict[str, bool]:
     if any(remote_work_unconfirmed(command) for command in commands):
         return {"remote_exit_confirmed": False, "timed_out": any(command.timed_out for command in commands)}
     return {}
+
+
+# Bootloader 锁定/解锁：进入 bootloader Fastboot 复用 FastbootPreparer
+# 默认预算（120s）；OEM/flashing/reboot 各 30s；OEM 生效后等 Android
+# 恢复 ADB 的窗口——fastboot 消失不能证明 Android 已启动。
+BOOTLOADER_ANDROID_WAIT_SECONDS = 90
+BOOTLOADER_ANDROID_POLL_SECONDS = 3
+
+
+class _BootloaderFlowStoppedError(RuntimeError):
+    """本地流程终止信号：一条命令退出未确认，禁止一切后续命令。
+
+    在 FastbootPreparer 看到不可信结果之前抛出，不参与成功或兜底判定。
+    """
+
+    def __init__(self, result: CommandResult, stage: str):
+        super().__init__(f"{stage} 退出未确认，停止后续命令")
+        self.result = result
+        self.stage = stage
+
+
+def _rockchip_bootloader_identity(identity: str) -> bool:
+    """可观测信号（serial/board/product）判定 Rockchip：RKxxxx / rockchip。"""
+    return bool(re.search(r"rk\d{4}|rockchip", identity or "", re.IGNORECASE))
+
+
+def _bootloader_side_effect_argv(argv: list[str]) -> bool:
+    """副作用命令：fastboot oem/flashing/reboot 与 adb reboot bootloader。"""
+    return (
+        (len(argv) >= 4 and argv[3] in {"oem", "flashing", "reboot"})
+        or (argv[0] == "adb" and argv[3:] == ["reboot", "bootloader"])
+    )
+
+
+def _bootloader_lock_unlock_via_fastboot(
+    serial: str,
+    verb: str,
+    validate_fencing: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """锁定/解锁 bootloader：进入 bootloader Fastboot 后按平台下发命令。
+
+    复用 ``FastbootPreparer`` 的模式切换、OEM 命令选择与 uboot 拒绝处理
+    （仅明确 unrecognized 才按 profile 换备选命令）。identity（serial +
+    ro.board.platform + getvar product）观测到 RKxxxx/rockchip → ``oem``
+    命令后单次 reboot 回系统；其他平台保留标准 ``fastboot flashing``。
+
+    安全约束（副作用不可逆）：副作用命令执行前立即 revalidate fencing；
+    任何一条命令退出未确认（超时/通道关闭，即使 code=0、即使输出含
+    unrecognized）就地截断——不重发、不兜底、不重启，结果带
+    ``remote_exit_confirmed: False`` 与 ``retain_lock`` 上报（OEM 已生效
+    时附 ``applied_pending_boot``）；OEM 生效但未确认重启回 Android 同样
+    按 ``applied_pending_boot`` 报告，绝不重发 reboot。
+    """
+    output: list[str] = []
+
+    def runner(argv: list[str], timeout: int) -> CommandResult:
+        # 探测与副作用共用同一 wrapper：副作用执行前 revalidate；
+        # 退出未确认就在 FastbootPreparer 看到之前截断。
+        if _bootloader_side_effect_argv(argv) and callable(validate_fencing):
+            validate_fencing()
+        result = subprocess_runner(argv, timeout)
+        if remote_work_unconfirmed(result):
+            raise _BootloaderFlowStoppedError(result, " ".join(argv[3:]) or argv[0])
+        return result
+
+    def failure_item(**fields: Any) -> dict[str, Any]:
+        return {"device": serial, "success": False,
+                "output": "\n".join(part for part in output if part), **fields}
+
+    def stopped_item(exc: _BootloaderFlowStoppedError, *, applied: bool = False) -> dict[str, Any]:
+        output.append(str(exc))
+        return failure_item(**_unconfirmed_exit(exc.result), retain_lock=True,
+                            **({"applied_pending_boot": True} if applied else {}))
+
+    def wait_android_started() -> dict[str, Any]:
+        """fastboot 消失不能证明 Android 已启动：get-state + shell 可用确认。"""
+        deadline = time.monotonic() + BOOTLOADER_ANDROID_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            state = run_local_command(["adb", "-s", serial, "get-state"], timeout=5)
+            if state.ok and state.stdout.strip() == "device" and _adb_transport_alive(serial):
+                output.append("OEM 命令已生效，设备已重启并恢复 ADB")
+                return {"device": serial, "success": True,
+                        "output": "\n".join(part for part in output if part)}
+            time.sleep(BOOTLOADER_ANDROID_POLL_SECONDS)
+        output.append("OEM 命令已生效，但未观察到设备重启恢复 ADB（Android 未起来）")
+        return failure_item(applied_pending_boot=True)
+
+    preparer = FastbootPreparer(runner)
+    try:
+        prepared = preparer.prepare_bootloader(serial)
+        if not _rockchip_bootloader_identity(prepared.identity):
+            # 非识别平台保留标准 flashing；设备自行完成后续流程，不附加重启。
+            completed = runner(["fastboot", "-s", serial, "flashing", verb], 30)
+            output.append(completed.output)
+            if fastboot_failure_detail(completed) is not None:
+                return failure_item()
+            return {"device": serial, "success": True,
+                    "output": "\n".join(part for part in output if part)}
+        output.append(preparer.apply_oem_action(prepared, verb))
+    except _BootloaderFlowStoppedError as exc:
+        return stopped_item(exc)
+    except FastbootPreparationError as exc:
+        # uboot 明确拒绝（unrecognized 兜底已尝试）、进入失败或传输类失败：
+        # 按干净失败上报，设备由人工处置。
+        output.append(str(exc))
+        return failure_item()
+    # OEM 已生效：单次 reboot 回系统（uboot 解锁擦除后常自行重启，先探测；
+    # listing 退出未确认即截断停止，不视作自行重启）。
+    try:
+        listing = runner(["fastboot", "devices"], 10)
+        if listing.ok and not fastboot_lists_serial(listing, serial):
+            return wait_android_started()
+        reboot = runner(["fastboot", "-s", serial, "reboot"], 30)
+    except _BootloaderFlowStoppedError as exc:
+        return stopped_item(exc, applied=True)
+    output.append(reboot.output)
+    if fastboot_failure_detail(reboot) is not None:
+        output.append("重启请求被设备拒绝；OEM 命令已生效，设备仍在 fastboot")
+        return failure_item(applied_pending_boot=True)
+    return wait_android_started()
 
 
 def execute_device_action(
@@ -740,7 +840,7 @@ def execute_device_action(
 
         try:
             with bind_usb(expected_port or str((attached[serials[0]].get("properties") or {}).get("usb") or ""),
-                          options.get("_validate_fencing")):
+                          options.get("_validate_fencing"), serial=serials[0]):
                 if action == "aoa_probe":
                     return probe_aoa(serials[0])
                 if action == "aoa_record":
@@ -822,24 +922,43 @@ def execute_device_action(
     if action == "wifi":
         ssid = str(options.get("ssid") or "")
         password = str(options.get("password") or "")
-        if not ssid:
-            raise ValueError("wifi action requires an SSID")
-        if has_control_chars(ssid) or has_control_chars(password):
-            raise ValueError("wifi ssid/password must not contain control characters")
+        remote_cmd = wifi_connect_shell_command(ssid, password)
+        verified_mode = options.get("verify_wifi") is True
+        if verified_mode and len(serials) != 1:
+            raise ValueError("Verified Wi-Fi requires one target device")
+        validate_fencing = options.get("_validate_fencing")
+        if verified_mode and not callable(validate_fencing):
+            raise ValueError("Verified Wi-Fi requires active device fencing")
         results = []
         for serial in serials:
+            if callable(validate_fencing):
+                validate_fencing()
             enabled = run_local_command(
-                ["adb", "-s", serial, "shell", "cmd", "wifi", "set-wifi-enabled", "enabled"], timeout=20)
-            # `adb shell` 会把后续参数拼成一行交给设备端 shell 二次解析，
-            # 因此对 SSID/密码逐个单引号包裹，杜绝元字符注入设备 shell。
-            remote_cmd = "cmd wifi connect-network " + quote_device_shell_arg(ssid)
-            if password:
-                remote_cmd += " wpa2 " + quote_device_shell_arg(password)
-            else:
-                remote_cmd += " open"
+                ["adb", "-s", serial, "shell", *WIFI_ENABLE_SHELL_COMMAND.split()], timeout=20)
+            if callable(validate_fencing):
+                validate_fencing()
+            if verified_mode and (not enabled.ok or remote_work_unconfirmed(enabled)):
+                results.append({"device": serial, "success": False, "verified": False,
+                                **_unconfirmed_exit(enabled)})
+                continue
             connected = run_local_command(
                 ["adb", "-s", serial, "shell"], input_text=remote_cmd + "\n", timeout=30,
             )
+            if verified_mode:
+                verified = False
+                if connected.ok and not remote_work_unconfirmed(connected):
+                    deadline = time.monotonic() + 45
+                    while time.monotonic() < deadline:
+                        validate_fencing()
+                        observed = run_local_command(["adb", "-s", serial, "shell", "cmd", "wifi", "status"], timeout=5)
+                        connectivity = run_local_command(["adb", "-s", serial, "shell", "dumpsys", "connectivity"], timeout=5)
+                        if observed.ok and connectivity.ok and wifi_connection_verified(ssid, observed.stdout, connectivity.stdout):
+                            verified = True
+                            break
+                        time.sleep(2)
+                results.append({"device": serial, "success": verified, "verified": verified,
+                                "ssid": ssid, **_unconfirmed_exit(enabled, connected)})
+                continue
             results.append({"device": serial,
                 "success": enabled.ok and connected.ok,
                 "output": "\n".join(filter(None, [enabled.stdout, enabled.stderr,
@@ -849,7 +968,34 @@ def execute_device_action(
                 "success": sum(bool(item["success"]) for item in results),
                 "failed": sum(not item["success"] for item in results)}}
     if action == "factory_reset":
-        results = [_factory_reset_via_fastboot(serial) for serial in serials]
+        validate_fencing = options.get("_validate_fencing")
+
+        def run_reset_command(argv: list[str], timeout: int) -> CommandResult:
+            return run_local_command(argv, timeout=timeout)
+
+        results = []
+        for serial in serials:
+            reset = factory_reset_with_runner(
+                serial, run_reset_command,
+                validate_fencing=validate_fencing if callable(validate_fencing) else None,
+            )
+            results.append({
+                "device": serial, "success": reset.success, "output": reset.output,
+                **({"retain_lock": True, "remote_exit_confirmed": False,
+                    "timed_out": reset.timed_out} if reset.unconfirmed else {}),
+            })
+        return {"results": results, "summary": {"total": len(results),
+                "success": sum(bool(item["success"]) for item in results),
+                "failed": sum(not item["success"] for item in results)}}
+    if action in {"bootloader_lock", "bootloader_unlock"}:
+        # 手动锁定/解锁走完整 FastbootPreparer 流程（进入等待、平台 OEM
+        # 路由、退出未确认即停），不再盲目直发 flashing 命令。
+        verb = "lock" if action == "bootloader_lock" else "unlock"
+        results = [
+            _bootloader_lock_unlock_via_fastboot(
+                serial, verb, options.get("_validate_fencing"))
+            for serial in serials
+        ]
         return {"results": results, "summary": {"total": len(results),
                 "success": sum(bool(item["success"]) for item in results),
                 "failed": sum(not item["success"] for item in results)}}
@@ -873,16 +1019,6 @@ def execute_device_action(
             commands = [["adb", "-s", serial, "shell", "getprop"]]
         elif action == "bootloader_status":
             commands = [["adb", "-s", serial, "shell", "getprop", "ro.boot.verifiedbootstate"]]
-        elif action in {"bootloader_lock", "bootloader_unlock"}:
-            # ADB 到 Fastboot 的整个过程始终锁定指定序列号。
-            if attached[serial].get("state") != "fastboot":
-                reboot = run_local_command(["adb", "-s", serial, "reboot", "bootloader"], timeout=30)
-                if not reboot.ok:
-                    results.append({"device": serial, "success": False, "output": reboot.output,
-                                    **_unconfirmed_exit(reboot)})
-                    continue
-            verb = "lock" if action == "bootloader_lock" else "unlock"
-            commands = [["fastboot", "-s", serial, "flashing", verb]]
         else:
             raise ValueError(f"unsupported device action: {action}")
         output = []

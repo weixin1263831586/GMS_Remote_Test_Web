@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from features.automation.worker import enforce_extra_timeouts, run_options
+from tests.support.cluster_doubles import service_double
 
 
 def service_for(run):
@@ -35,7 +36,7 @@ def test_idle_budget_is_owner_and_attempt_bound(monkeypatch, owner, attempt, exp
            'test_plan_json': json.dumps({'output_idle_timeout_seconds': 60})}
     repo = SimpleNamespace(get_job=lambda _: {'id': 'job', 'owner_id': owner, 'current_attempt_id': attempt},
                            job_last_output_at=lambda *_: '')
-    monkeypatch.setattr('features.cluster.get_cluster_service', lambda: SimpleNamespace(repository=repo))
+    monkeypatch.setattr('features.cluster.get_cluster_service', lambda: service_double(repository=repo))
     monkeypatch.setattr('features.automation.worker.elapsed_seconds', lambda value: 61 if value == 'accepted' else 0)
     service, cancel = service_for(run)
     assert enforce_extra_timeouts(service, {'executor': 'cluster'}) == expected

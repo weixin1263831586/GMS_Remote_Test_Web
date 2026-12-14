@@ -25,7 +25,7 @@ from foundation.task_mirror import (
 )
 from foundation.task_registry import TaskExecution
 
-from .service import APK_ANALYSIS, apk_execution
+from .service import APK_ANALYSIS, apk_execution, apk_fence_current
 
 
 logger = logging.getLogger(__name__)
@@ -54,20 +54,6 @@ def _recorded_claim_bridge(task: dict[str, Any], current: str, target: str) -> s
         return "analyzing"
     return None
 
-
-def _require_issued_fence(task_id: str, owner_id: str, execution: TaskExecution) -> None:
-    """A generation step is valid only when the registry issued that token."""
-    registry = bound_task_registry()
-    if registry is None:
-        raise ValueError("APK execution fence requires the task registry")
-    registry_id = idempotency_key(APK_ANALYSIS.kind, task_id, owner_id=owner_id)
-    if not registry.domain_fence_matches(
-        registry_id,
-        owner_id=owner_id,
-        generation=execution.generation,
-        token=execution.token,
-    ):
-        raise ValueError("APK execution fence was not issued by the task registry")
 
 # 上传中断对账冷却期：目录 mtime 距今不足该值时跳过——分块上传可能
 # 持续较久，冷却期内绝不删除，宁可让孤儿目录多活一个周期。
@@ -155,10 +141,10 @@ class ApkTaskStore:
                     or payload["status"] != "analyzing"
                 ):
                     raise ValueError("APK execution generation transition is invalid")
-                if next_execution != current_execution:
-                    _require_issued_fence(task_id, owner_id, next_execution)
-            elif apk_execution(task_id, payload).generation != 0:
-                _require_issued_fence(task_id, owner_id, apk_execution(task_id, payload))
+            else:
+                next_execution = apk_execution(task_id, payload)
+            if next_execution.generation != 0 and not apk_fence_current(owner_id, next_execution):
+                raise ValueError("APK execution fence was not issued by the task registry or is no longer current")
             actor_id = str(payload.get("actor_id") or "").strip()
             if prior is not None and actor_id != str(prior.get("actor_id") or "").strip():
                 actor_id = str(prior.get("actor_id") or "").strip()

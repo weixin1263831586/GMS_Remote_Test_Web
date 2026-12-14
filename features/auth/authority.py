@@ -76,6 +76,15 @@ class MachineAuthorityError(ValueError):
     """Raised when a machine capability token is malformed or stale."""
 
 
+class AutomationCapabilityError(MachineAuthorityError):
+    def __init__(self, missing: list[str]):
+        self.missing = sorted(missing)
+        super().__init__(
+            "Automation plan requires capabilities the caller does not hold: "
+            + ", ".join(self.missing)
+        )
+
+
 def automation_required_capabilities(test_plan: dict[str, Any] | None) -> list[str]:
     """Compile the stage → capability union a plan needs (principal-independent).
 
@@ -157,10 +166,7 @@ def automation_granted_capabilities(
         if not principal.has_permission(name)
     ]
     if missing:
-        raise MachineAuthorityError(
-            "Automation plan requires capabilities the caller does not hold: "
-            + ", ".join(sorted(set(missing)))
-        )
+        raise AutomationCapabilityError(missing)
     return granted
 
 

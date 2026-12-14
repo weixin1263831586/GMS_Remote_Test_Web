@@ -17,11 +17,12 @@ import logging
 import re
 import sqlite3
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from features.auth import principal_actor_id, require_agent_scope
 from features.redmine.evidence.fetch import EvidenceFetcher, start_evidence_fetch
@@ -34,8 +35,19 @@ from features.redmine.evidence.service import (
 )
 from features.redmine.evidence.store import owner_evidence_store
 from features.users import owner_id_from_request
+from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.evidence_delivery import (
+    pinned_evidence_handoff,
+    pinned_evidence_response,
+)
+from foundation.files import (
+    EvidenceDigestMismatchError,
+    EvidenceFileChangedError,
+    evidence_file_sha256,
+    open_regular_file,
+)
 from foundation.responses import error_response
 from foundation.timestamps import elapsed_seconds
 
@@ -142,31 +154,17 @@ async def create_evidence_snapshot(
     except EvidenceError as exc:
         return _error_response(exc)
 
-    store = owner_evidence_store(owner_id)
-    if not refresh:
-        # refresh=false 只允许复用短 TTL 内的 ready 快照；
-        # partial/failed 一律重新抓取。
-        existing = store.latest_snapshot_for_issue(numeric_id)
-        if (
-            existing
-            and str(existing.get("status")) == "ready"
-            and _snapshot_fresh(existing, EVIDENCE_CACHE_TTL_SECONDS)
-            and snapshot_completeness(existing)["derived_text"]
-        ):
-            return {
-                "success": True,
-                "data": _snapshot_payload(existing, cache_hit=True),
-            }
-
     # 快照 pre-flight：凭据/地址缺失时在建快照之前
     # 快速失败，不再留 failed 垃圾快照（evidence_fetch.run 内仍保留同一
     # 校验作为后台任务兜底）。
     try:
-        preflight_owner_fetch(owner_id)
+        base_url = preflight_owner_fetch(owner_id)
     except EvidenceError as exc:
         return _error_response(exc)
 
-    fetcher = EvidenceFetcher(owner_id, store=store, actor_id=principal_actor_id(request))
+    store = owner_evidence_store(owner_id)
+    actor_id = principal_actor_id(request)
+    fetcher = EvidenceFetcher(owner_id, store=store, actor_id=actor_id)
     if bool(body.get("dry_run", False)):
         try:
             await fetcher.probe_issue(numeric_id)
@@ -185,8 +183,23 @@ async def create_evidence_snapshot(
             },
         }
 
+    if not refresh:
+        existing = store.latest_snapshot_for_issue(numeric_id)
+        if (
+            existing
+            and str(existing.get("status")) == "ready"
+            and existing.get("download_policy") in DOWNLOAD_POLICIES[DOWNLOAD_POLICIES.index(download):]
+            and _snapshot_fresh(existing, EVIDENCE_CACHE_TTL_SECONDS)
+            and all(snapshot_completeness(existing).values())
+        ):
+            try:
+                if await fetcher.snapshot_matches_source(existing, base_url):
+                    return {"success": True, "data": _snapshot_payload(existing, cache_hit=True)}
+            except EvidenceError as exc:
+                return _error_response(exc)
+
     snapshot = fetcher.create_snapshot(numeric_id, download=download)
-    start_evidence_fetch(owner_id, snapshot, actor_id=principal_actor_id(request))
+    start_evidence_fetch(owner_id, snapshot, actor_id=actor_id)
     return JSONResponse(
         status_code=202,
         content={
@@ -512,6 +525,7 @@ def _artifact_file(owner_id: str, artifact_id: str, *, derived: bool = False) ->
 @router.get("/artifacts/{artifact_id}/download")
 @handle_api_errors
 async def download_evidence_artifact(artifact_id: str, request: Request):
+    """Download original evidence, with Range and If-Range for authorized callers."""
     require = require_agent_scope("artifacts.read_own")
     require(request)
     try:
@@ -521,22 +535,50 @@ async def download_evidence_artifact(artifact_id: str, request: Request):
 
     from features.redmine.utils import attachment_content_disposition
 
-    def iterfile():
-        with open(path, "rb") as handle:
-            while True:
-                chunk = handle.read(256 * 1024)
-                if not chunk:
-                    break
-                yield chunk
-
-    return StreamingResponse(
-        iterfile(),
+    # The artifact is copied and hashed before the response starts, and the copy
+    # must digest to the checksum recorded for the artifact; otherwise nothing is
+    # served. The ETag therefore always describes the delivered bytes.
+    try:
+        pinned = await pinned_evidence_handoff(
+            partial(open_regular_file, path),
+            expected_sha256=artifact.get("sha256"),
+            name=path.name,
+        )
+    except OSError as exc:
+        raise _artifact_delivery_error(exc) from exc
+    return pinned_evidence_response(
+        pinned,
         media_type=str(artifact.get("content_type") or "application/octet-stream"),
         headers={
-            "Content-Disposition": attachment_content_disposition(artifact.get("original_filename")),
-            "X-Evidence-SHA256": str(artifact.get("sha256") or ""),
+            "Content-Disposition": attachment_content_disposition(
+                artifact.get("original_filename")
+            )
         },
     )
+
+
+def _artifact_delivery_error(exc: OSError) -> ApiError:
+    """Map a failed artifact copy to its typed envelope without host paths.
+
+    A digest that disagrees with the record and a file that changed while it was
+    copied are both version conflicts (409): nothing is served, and the caller
+    should read the artifact again. A missing file is 404 and an unreadable one
+    is a dependency failure; neither carries evidence bytes or host paths.
+    """
+    if isinstance(exc, EvidenceDigestMismatchError):
+        return ApiError.conflict(
+            "artifact 文件与记录的校验和不一致；请刷新证据快照后重试",
+            details=exc.details,
+        )
+    if isinstance(exc, EvidenceFileChangedError):
+        # Not a digest verdict: no expected/actual checksum is reported.
+        return ApiError.conflict("artifact 文件在读取期间发生变化；请重新下载")
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError, IsADirectoryError)):
+        return ApiError.not_found("artifact 文件缺失")
+    logger.warning(
+        "[EVIDENCE] artifact 文件不可读: %s", type(exc).__name__
+    )
+    return ApiError.dependency_unavailable("证据文件暂不可读")
 
 
 # 文本窗口流式读取的块大小：逐块增量解码并只保留目标窗口，避免把
@@ -658,8 +700,9 @@ def _zip_index_for(path: Path) -> dict[str, Any] | None:
 # 失败用例表（test_result.xml / 汇总 HTML → 结构化行）
 # ------------------------------------------------------------------
 
-_FAILURES_MAX_ROWS = 50
+_FAILURES_PAGE_SIZE = 50
 _FAILURES_MAX_MESSAGE_CHARS = 800
+_failure_rows_cache = TTLCache(ttl_seconds=300, max_entries=16)
 
 
 def _failure_first_stack(reason: str) -> str:
@@ -693,11 +736,13 @@ def _failures_from_test_result_xml(text: str, source: str) -> list[dict[str, Any
                     if child.tag in {"Failure", "Error", "StackTrace"}:
                         message = "".join(child.itertext())
                         break
+                excerpt = message.strip()
                 rows.append({
                     "module": str(node.get("module") or module or module_hint),
                     "test": str(node.get("name") or ""),
                     "result": result,
-                    "failure_message": message.strip()[:_FAILURES_MAX_MESSAGE_CHARS],
+                    "failure_message": excerpt[:_FAILURES_MAX_MESSAGE_CHARS],
+                    "failure_message_truncated": len(excerpt) > _FAILURES_MAX_MESSAGE_CHARS,
                     "first_stack_line": _failure_first_stack(message),
                     "source": source,
                 })
@@ -705,7 +750,7 @@ def _failures_from_test_result_xml(text: str, source: str) -> list[dict[str, Any
             _visit(child, module or module_hint)
 
     _visit(root)
-    return rows[:_FAILURES_MAX_ROWS]
+    return rows
 
 
 def _failures_from_summary_html(text: str, source: str) -> list[dict[str, Any]]:
@@ -739,11 +784,10 @@ def _failures_from_summary_html(text: str, source: str) -> list[dict[str, Any]]:
             "test": match.group("test"),
             "result": match.group("result").lower(),
             "failure_message": stripped[:_FAILURES_MAX_MESSAGE_CHARS],
+            "failure_message_truncated": len(stripped) > _FAILURES_MAX_MESSAGE_CHARS,
             "first_stack_line": stripped[:200],
             "source": source,
         })
-        if len(rows) >= _FAILURES_MAX_ROWS:
-            break
     return rows
 
 
@@ -797,6 +841,31 @@ def _extract_failure_rows(artifact: dict[str, Any], path: Path) -> tuple[list[di
             return [], "zip"
         return [], "zip"
     return [], "skip"
+
+
+def _retained_failure_rows(owner_id: str, artifact: dict[str, Any], path: Path):
+    def version():
+        info = path.stat()
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    before = version()
+
+    def load():
+        with path.open("rb") as raw:
+            checksum = evidence_file_sha256(raw, owner_id=owner_id)
+        recorded = artifact.get("sha256")
+        if recorded and checksum != recorded:
+            raise ApiError.conflict("报告附件校验值与证据快照不一致")
+        rows, parser = _extract_failure_rows(artifact, path)
+        if version() != before:
+            raise ApiError.conflict("报告附件在解析期间发生变化，请重新读取")
+        return rows, parser, checksum
+
+    key = (owner_id, artifact.get("artifact_id"), artifact.get("sha256"), before)
+    result = _failure_rows_cache.get_or_load(key, load)
+    if version() != before:
+        raise ApiError.conflict("报告附件在读取期间发生变化，请重新读取")
+    return result
 
 
 @router.get("/artifacts/{artifact_id}/text")
@@ -879,7 +948,10 @@ async def read_evidence_artifact_text(
 
 @router.get("/artifacts/{artifact_id}/failures")
 @handle_api_errors
-async def extract_artifact_failures(artifact_id: str, request: Request):
+async def extract_artifact_failures(
+    artifact_id: str, request: Request, offset: int = Query(0, ge=0),
+    limit: int = Query(_FAILURES_PAGE_SIZE, ge=1, le=200),
+):
     """解析测试报告附件为结构化失败用例表（服务端一次，所有 agent 受益）。
 
     支持 test_result.xml（含 zip 内成员）、STS/GTS 汇总 HTML、zip 内
@@ -888,12 +960,20 @@ async def extract_artifact_failures(artifact_id: str, request: Request):
     """
     require = require_agent_scope("artifacts.read_own")
     require(request)
+    owner_id = _owner(request)
     try:
-        artifact, path = _artifact_file(_owner(request), artifact_id)
+        artifact, path = _artifact_file(owner_id, artifact_id)
     except EvidenceError as exc:
         return _error_response(exc)
-    rows, parser = _extract_failure_rows(artifact, path)
+    try:
+        rows, parser, checksum = await asyncio.to_thread(_retained_failure_rows, owner_id, artifact, path)
+    except EvidenceFileChangedError:
+        return ApiError.conflict("报告附件在读取期间发生变化，请重新读取").to_response()
+    except OSError:
+        return ApiError.dependency_unavailable("报告附件暂不可读").to_response()
     if rows:
+        page = rows[offset:offset + limit]
+        next_offset = offset + len(page) if offset + len(page) < len(rows) else None
         return {
             "success": True,
             "data": {
@@ -901,8 +981,14 @@ async def extract_artifact_failures(artifact_id: str, request: Request):
                 "filename": artifact.get("filename"),
                 "parser": parser,
                 "total": len(rows),
-                "truncated": len(rows) >= _FAILURES_MAX_ROWS,
-                "failures": rows,
+                "offset": offset,
+                "returned": len(page),
+                "next_offset": next_offset,
+                "truncated": next_offset is not None,
+                "sha256": checksum,
+                "snapshot_id": artifact.get("snapshot_id"),
+                "original_download_url": f"/api/redmine-agent/artifacts/{artifact['artifact_id']}/download",
+                "failures": page,
             },
         }
     kind = str(artifact.get("kind") or "")

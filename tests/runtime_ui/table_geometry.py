@@ -3,7 +3,114 @@
 
 
 
+# Measure the rendered content, not just a CSS declaration. Keep the helper
+# shared by fixture and real business renderer regressions.
+TABLE_CONTENT_ALIGNMENT = r"""async table => {
+    await document.fonts.ready;
+    const rect = node => node.getBoundingClientRect();
+    const center = r => (r.top + r.bottom) / 2;
+    const visible = node => node.getClientRects().length
+        && getComputedStyle(node).visibility === 'visible';
+    const controls = 'button, input:not([type=hidden]), select, textarea, .ui-status';
+    return [...table.querySelectorAll(':scope > thead > tr, :scope > tbody > tr')]
+        .filter(row => visible(row) && !row.matches('.group-row, .device-group-row'))
+        .flatMap(row => [...row.cells].filter(cell => visible(cell) && cell.rowSpan === 1)
+        .flatMap(cell => {
+            const c = rect(cell);
+            const r = rect(row);
+            const elements = [...cell.querySelectorAll(controls)].filter(visible);
+            const boxes = elements.map(el => rect(el));
+            const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (!node.textContent.trim() || node.parentElement.closest(controls)
+                    || !visible(node.parentElement)) continue;
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                boxes.push(...[...range.getClientRects()].filter(b => b.height && b.width));
+            }
+            if (!boxes.length) return [];
+            const top = Math.min(...boxes.map(b => b.top));
+            const bottom = Math.max(...boxes.map(b => b.bottom));
+            const delta = (top + bottom) / 2 - center(c);
+            return [{
+                text: cell.textContent.trim().slice(0, 70),
+                rowHeight: r.height, cellHeight: c.height,
+                delta, contained: top >= c.top - 1 && bottom <= c.bottom + 1,
+                cellDelta: center(c) - center(r),
+                mode: getComputedStyle(cell).display,
+                vertical: getComputedStyle(cell).verticalAlign,
+                blockAlign: getComputedStyle(cell).alignContent,
+                controls: elements.length,
+            }];
+        }));
+}"""
+
+
+def assert_table_content_centered(test, table, *, min_cells=1):
+    samples = table.evaluate(TABLE_CONTENT_ALIGNMENT)
+    test.assertGreaterEqual(len(samples), min_cells, samples)
+    for cell in samples:
+        test.assertLessEqual(abs(cell["cellDelta"]), 1, cell)
+        # Text ranges include font ascent/descent rather than visible ink.
+        # The same 3px tolerance is used by the existing ATS row regression.
+        test.assertLessEqual(abs(cell["delta"]), 3, cell)
+        test.assertTrue(cell["contained"], cell)
+        if cell["mode"] == "table-cell":
+            test.assertEqual(cell["vertical"], "middle", cell)
+        elif cell["mode"] == "block":
+            test.assertEqual(cell["blockAlign"], "center", cell)
+    return samples
+
+
 class TableGeometryMixin:
+    def test_shared_scroll_rows_center_content_without_changing_cell_layout(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1792, 856), (1440, 900), (1280, 720), (800, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                for mode in ("native", "grid"):
+                    with self.subTest(width=width, mode=mode):
+                        page.evaluate("""mode => {
+                            const host = document.createElement('div');
+                            host.id = 'table-alignment-fixture';
+                            host.style.cssText = 'position:fixed;top:0;left:0;width:1100px;height:200px';
+                            const table = document.createElement('table');
+                            table.className = 'ui-table' + (mode === 'grid' ? ' ui-table--scroll-rows' : '');
+                            table.style.setProperty('--ui-scroll-table-columns', 'repeat(8, minmax(0, 1fr))');
+                            table.innerHTML = '<thead><tr>' + ['名称', '状态', '选择', '单选',
+                                '输入', '下拉', '说明', '操作'].map(label => '<th>' + label + '</th>').join('')
+                                + '</tr></thead><tbody><tr><td>普通文本</td>'
+                                + '<td><span class="ui-status">正常</span></td>'
+                                + '<td><input type="checkbox" checked></td><td><input type="radio"></td>'
+                                + '<td><input class="ui-control ui-control--dense" value="输入"></td>'
+                                + '<td><select class="ui-control ui-control--dense"><option>选项</option></select></td>'
+                                + '<td>多行说明<br>第二行</td>'
+                                + '<td><div class="ui-table-actions"><button class="btn-xs">确认</button></div></td>'
+                                + '</tr></tbody>';
+                            host.append(table);
+                            document.body.append(host);
+                        }""", mode)
+                        fixture = page.locator('#table-alignment-fixture')
+                        try:
+                            table = fixture.locator('table')
+                            samples = assert_table_content_centered(self, table, min_cells=16)
+                            self.assertTrue(all(cell["rowHeight"] >= 35 for cell in samples), samples)
+                            self.assertTrue(all(abs(cell["rowHeight"] - 36) <= 1
+                                                for cell in samples[:8]), samples)
+                            self.assertGreaterEqual(sum(cell["controls"] for cell in samples), 6, samples)
+                            table.evaluate("""table => {
+                                const body = table.tBodies[0];
+                                const replacement = body.rows[0].cloneNode(true);
+                                replacement.cells[0].textContent = '刷新后的内容';
+                                body.replaceChildren(replacement);
+                            }""")
+                            assert_table_content_centered(self, table, min_cells=16)
+                        finally:
+                            fixture.evaluate("host => host.remove()")
+        finally:
+            page.close()
+
     def test_data_table_empty_rows_and_action_heading(self):
         page = self.new_page()
         try:
@@ -237,6 +344,9 @@ class TableGeometryMixin:
             self.assertEqual([item["action"] for item in result["actions"]],
                              ["analyze", "retry", "results", "logs", "download", "delete"])
             self.assertFalse(any(item["inline"] for item in result["actions"]))
+            for width, height in ((1792, 856), (1440, 900), (1280, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                assert_table_content_centered(self, page.locator('#page-reports .list-table'), min_cells=10)
         finally:
             page.close()
 

@@ -2,6 +2,9 @@
 // 会话失效（401/4401）或服务端不可达时按指数退避重连：固定 5 秒重试
 // 会让未登录的后台标签页无限空转，持续消耗本机连接资源。
 let wsReconnectAttempts = 0;
+let wsIdentityPending = false;
+let wsRecoveryWake = false;
+let wsRecoveryPending = false;
 
 // RKDevTool 将 "Download Image... (N%)" 当作普通 stdout 逐行发送。
 // 这是高频进度事件，不应污染日志；复用上传区域的进度条以呈现烧写进度。
@@ -47,7 +50,7 @@ function scheduleConnectedDeviceCatchup(expectedSerials, delays) {
 }
 
 function scheduleWebSocketReconnect() {
-    if (!window.gmsSocketSessionActive() || state.websocketReconnectTimer) return;
+    if (!window.gmsSocketSessionActive() || state.websocketReconnectTimer || !window.GmsService.available()) return;
     const delay = Math.min(5000 * 2 ** Math.min(wsReconnectAttempts, 4), 60000);
     wsReconnectAttempts += 1;
     state.websocketReconnectTimer = window.gmsScheduleSocketReconnect(() => {
@@ -58,7 +61,7 @@ function scheduleWebSocketReconnect() {
 }
 
 function initWebSocket() {
-    if (!window.gmsSocketSessionActive()) return;
+    if (!window.gmsSocketSessionActive() || wsIdentityPending || !window.GmsService.available()) return;
     if (state.websocket && (
         state.websocket.readyState === WebSocket.OPEN
         || state.websocket.readyState === WebSocket.CONNECTING
@@ -71,7 +74,11 @@ function initWebSocket() {
     }
 
     // 获取客户端ID（后台链路：401 不弹登录层，尊重用户手动关闭）
-    apiCall('/api/users/current', 'GET', null, {background: true}).then(data => {
+    wsIdentityPending = true;
+    const recoveredByService = wsRecoveryWake;
+    wsRecoveryWake = false;
+    apiCall('/api/users/current', 'GET', null, {background: true, silentToast: true, timeoutMs: 10000}).then(data => {
+        if (!window.gmsSocketSessionActive() || !window.GmsService.available()) return;
         const clientId = data.client_id || 'unknown';
         state.clientId = clientId;
         state.clientDisplayId = data.display_client_id || clientId;
@@ -84,17 +91,19 @@ function initWebSocket() {
         state.websocket = websocket;
         window.GmsResources.document.socket(websocket);
 
+        let established = false;
         websocket.onopen = () => {
             if (state.websocket !== websocket) {
                 return;
             }
+            established = true;
             wsReconnectAttempts = 0;
             debugLog('[WebSocket] Connected');
             updateConnectionStatus(true);
             // 显示可读的 username@ip，而非平台用户安全边界（裸 ID）。
             const displayId = data.display_client_id || clientId;
             addLogEntry(`WebSocket已连接 (${displayId})`, 'success');
-            wakeTestStatusPolling();
+            if (!recoveredByService) wakeTestStatusPolling();
         };
 
         websocket.onclose = event => {
@@ -105,9 +114,12 @@ function initWebSocket() {
             state.websocket = null;
             updateConnectionStatus(false);
             addLogEntry('WebSocket连接已断开', 'warning');
-            wakeTestStatusPolling();
-            // 指数退避重连：5s → 10s → 20s → 40s → 60s（上限），成功后归零。
-            if (window.gmsSocketCanReconnect(event.code)) scheduleWebSocketReconnect();
+            if (window.gmsSocketCanReconnect(event.code)) {
+                // Only an established Controller event socket is a reachability
+                // hint; failed handshake attempts keep their normal backoff.
+                if (established) window.GmsService.suspect();
+                scheduleWebSocketReconnect();
+            }
         };
 
         websocket.onerror = (error) => {
@@ -350,11 +362,34 @@ function initWebSocket() {
             }
         };
     }).catch(error => {
+        if (error?.name === 'AbortError' || (error?.network && !window.GmsService.available())) return;
         console.error('[WebSocket] Failed to get client ID:', error);
-        // 获取身份失败（如会话失效 401）同样走退避重连，登录成功后会整页刷新。
-        scheduleWebSocketReconnect();
+        if (error?.status !== 401 && error?.status !== 403) scheduleWebSocketReconnect();
+    }).finally(() => {
+        wsIdentityPending = false;
+        if (wsRecoveryPending) {
+            wsRecoveryPending = false;
+            if (window.GmsService.available()) initWebSocket();
+        }
     });
 }
+
+let serviceOutageReported = false;
+window.GmsService.subscribe(phase => {
+    if (phase === 'unavailable' && !serviceOutageReported) {
+        serviceOutageReported = true;
+        addLogEntry('无法连接到服务端，正在等待自动恢复', 'warning');
+    }
+    if (phase === 'online') {
+        serviceOutageReported = false;
+        wsRecoveryWake = true;
+        if (wsIdentityPending) wsRecoveryPending = true;
+        else initWebSocket();
+    } else if (state.websocketReconnectTimer) {
+        window.gmsCancelSocketReconnect(state.websocketReconnectTimer);
+        state.websocketReconnectTimer = null;
+    }
+}, window.GmsDocumentAbort.signal);
 
 // ==================== Server Event Handler ====================
 // Dispatches resource events pushed by the backend EventBus through WebSocket.

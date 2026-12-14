@@ -41,7 +41,7 @@ class AdvancementPausedTests(unittest.TestCase):
         self.assertEqual(result, {"advanced_runs": 0})
         auto.worker_tick.assert_called_once_with("http")
 
-    def test_ops_failure_fails_open(self):
+    def test_ops_failure_pauses_new_work(self):
         from features.automation import worker
 
         with mock.patch(
@@ -53,8 +53,8 @@ class AdvancementPausedTests(unittest.TestCase):
             result = worker.advance_runs_sync(
                 {"executor": "http"}, automation_service=auto
             )
-        self.assertIn("advanced_runs", result)
-        auto.worker_tick.assert_called_once()
+        self.assertEqual(result, {"advanced_runs": 0, "paused_by_kill_switch": 1, "gate_error": 1})
+        auto.worker_tick.assert_not_called()
 
     def test_pause_mid_loop_stops_claiming_new_runs(self):
         # kill-switch 仅在入口检查时，循环中途打开仍会继续

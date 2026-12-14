@@ -87,9 +87,11 @@ class FastbootRebootRunnerTests(unittest.TestCase):
 
 
 class _FakeSshManager:
-    def __init__(self, outputs):
+    def __init__(self, outputs, on_command=None):
         self.outputs = dict(outputs)
         self.commands = []
+        # 命令下发后回调，用于在流程中途翻转占用/网络等外部状态。
+        self.on_command = on_command
 
     def get_connection(self, _config):
         return object()
@@ -99,6 +101,8 @@ class _FakeSshManager:
 
     def execute_command(self, _ssh, command, timeout=None):
         self.commands.append(command)
+        if self.on_command is not None:
+            self.on_command(command)
         default = CommandResult(stdout='', stderr='', code=0)
         result = self.outputs.get(command, default)
         if isinstance(result, tuple):
@@ -177,6 +181,93 @@ class RebootDeviceFastbootPathTests(unittest.TestCase):
             )
         self.assertEqual(unbound.exception.status_code, 503)
         self.assertEqual(ssh_manager.commands, [])
+
+
+class FactoryResetDeviceWorkflowTests(unittest.TestCase):
+    """直连恢复出厂与 Worker 共用 foundation 的 fastbootd 工作流。"""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        from foundation.remote_execution import (
+            bind_remote_claim_verifier,
+            bind_remote_execution_journal,
+        )
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(bind_remote_claim_verifier, None)
+        self.addCleanup(bind_remote_execution_journal, None)
+        bind_remote_execution_journal(
+            Path(directory.name) / 'remote_executions.sqlite3',
+        )
+        self.bind_verifier = bind_remote_claim_verifier
+        self.claim = {'lease_id': 'lease-1', 'generation': 1, 'source_id': 'op-1'}
+
+    def _manager(self, outputs, on_command=None):
+        return DeviceManager(
+            ssh_manager=_FakeSshManager(outputs, on_command=on_command),
+            config_manager=_FakeConfigManager(),
+        )
+
+    def test_factory_reset_stops_after_unconfirmed_format_exit(self):
+        """format:f2fs 退出未确认：不再下发 ext4/erase/cache/reboot 并保留锁。"""
+        self.bind_verifier(lambda _lease, _generation: True)
+        manager = self._manager({
+            'fastboot devices': ('ADB001\tfastboot', '', 0),
+            'fastboot -s ADB001 getvar is-userspace': ('is-userspace: yes', '', 0),
+            'fastboot -s ADB001 format:f2fs userdata': CommandResult(
+                stdout='OKAY', timed_out=True, remote_exit_confirmed=False,
+            ),
+        })
+
+        result = manager.factory_reset_device('ADB001', claim=self.claim)
+
+        self.assertFalse(result['success'])
+        self.assertTrue(result['retain_lock'])
+        self.assertEqual(result['remote_confirmation'], 'unconfirmed')
+        # 副作用不得重发：记录的最后一条即失败的那一笔。
+        self.assertEqual(
+            manager.ssh_manager.commands,
+            [
+                'adb -s ADB001 reboot bootloader',
+                'fastboot devices',
+                'fastboot -s ADB001 reboot fastboot',
+                'fastboot -s ADB001 getvar is-userspace',
+                'fastboot -s ADB001 format:f2fs userdata',
+            ],
+        )
+
+    def test_factory_reset_stops_before_erase_when_claim_is_superseded(self):
+        """占用在 fastbootd 后被接管：禁止继续擦除，按 409 冲突中止。"""
+        from foundation.error_model import ApiError
+
+        fencing = {'current': True}
+
+        def supersede(command):
+            if command == 'fastboot -s ADB001 reboot fastboot':
+                fencing['current'] = False
+
+        self.bind_verifier(lambda _lease, _generation: fencing['current'])
+        manager = self._manager({
+            'fastboot devices': ('ADB001\tfastboot', '', 0),
+            'fastboot -s ADB001 getvar is-userspace': ('is-userspace: yes', '', 0),
+        }, on_command=supersede)
+
+        with self.assertRaises(ApiError) as lost:
+            manager.factory_reset_device('ADB001', claim=self.claim)
+
+        self.assertEqual(lost.exception.status_code, 409)
+        self.assertEqual(
+            manager.ssh_manager.commands,
+            [
+                'adb -s ADB001 reboot bootloader',
+                'fastboot devices',
+                'fastboot -s ADB001 reboot fastboot',
+                'fastboot -s ADB001 getvar is-userspace',
+            ],
+        )
 
 
 if __name__ == '__main__':

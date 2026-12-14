@@ -21,9 +21,10 @@ GMS 不再另写 `ss` 或 Squid `access.log` 解析器。
 
 Linux 和 Windows 复制命令依据**已部署**的
 `/etc/rk-vpn-proxy/config.json` 生成，不从 GitHub 示例配置猜测实际运行地址；
-必须先确认 `allowed_clients` 白名单及安装器的服务状态。
-安装脚本通过内网 HTTP 下载并执行，应仅用于可信链路，执行前评估来源及完整性；
-弹框只复制命令，不在服务器或客户端自动运行。
+必须先确认 `allowed_clients` 白名单及签名策略服务状态。
+命令只让本地已获取的客户端运行时从 `/policy.json` 同步签名策略，
+不会下载或执行远端脚本；vpn-proxy 的 `/install.sh`、`/install.ps1` 对授权来源返回 410，
+GMS 也不再生成这类命令。弹框只复制命令，不在服务器或客户端自动运行。
 
 ## 1. 准备服务器
 
@@ -120,15 +121,7 @@ GMS 后端统一按 IPv4、IPv6 地址数值及网段前缀排序，并排除回
 禁用后阻止新的代理请求，但**不保证立即结束已有 TCP CONNECT 长连接**。
 共享 NAT 地址的多个设备可能被一起限制；本功能按 IP 而不是设备身份授权。
 
-必须先从 [vpn-proxy master 主线](https://github.com/weixin1263831586/vpn-proxy/tree/master)
-安装带 `rk-vpn-proxy-client-control` 的新版服务（合并后仍需在代理服务器运行
-`sudo bash install.sh` 才能替换部署副本）。GMS Controller 与代理仍需同机。
-随后为 Controller 服务用户设置**固定 helper、固定动作**的最小 sudoers 权限（先核实实际用户，
-不得赋予任意 `squid` 或 `systemctl` 控制权限）：
-
-```sudoers
-GMS_SERVICE_USER ALL=(root) NOPASSWD: /usr/local/libexec/rk-vpn-proxy-client-control enable *, /usr/local/libexec/rk-vpn-proxy-client-control disable *
-```
+先部署 vpn-proxy v2 控制协议与统计服务，再更新 GMS 并运行 restart_services.sh 更新 socket 单元。六种操作统一使用本地 socket，旧版或不可用时不开放操作。不要配置 Controller sudoers；已存在的专用旧授权由主机管理员通过 visudo 审核删除。
 
 helper 的单 IP 控制严格校验动作 `enable/disable`，客户端必须是授权网段内的准确单个 IP，
 且拒绝回环地址、CIDR、命令拼接和多余参数。所有操作需要 GMS 管理员二次验证；
@@ -136,10 +129,51 @@ helper 的单 IP 控制严格校验动作 `enable/disable`，客户端必须是�
 
 ### 新增和移除授权网段
 
-升级 vpn-proxy 到含 `allow-add` / `allow-remove` 的版本（已复核 master acd87842），并重新部署其 helper 和 renderer。为实际 Controller 服务用户经 visudo 增加同一固定 helper 的两个动作授权：
-
-```sudoers
-GMS_SERVICE_USER ALL=(root) NOPASSWD: /usr/local/libexec/rk-vpn-proxy-client-control allow-add *, /usr/local/libexec/rk-vpn-proxy-client-control allow-remove *
-```
+授权网段增删使用同一控制套接字，不再执行 sudo helper。
 
 授权变更会重启防火墙和代理，包括原先停止的代理；应在维护窗口操作。宽网段单独成行，避免误删共享授权；IP 行仅移除精确主机规则。存在覆盖网段时移除单条规则不等于禁用 IP。至少保留一个授权网段。上游 helper 负责验证、配置更新和回滚，GMS 不直接修改系统配置。
+
+## VPN 带宽监控
+
+复用 vpn-proxy 的 `clients.bandwidth` 快照；网卡首次采样、消失、服务故障、旧版或计数重置均展示未知。上下行速度来自实际网卡计数差分，容量由 vpn-proxy 的 vpn_download_mbps、vpn_upload_mbps 配置提供，不猜测容量。负载阈值 75%/90% 仅提示，不自动限流。客户端近期流量仍为访问日志累计。控制调用等待超时不代表操作失败，禁止自动重放，刷新确认真实状态。
+
+### 资源保护部署
+
+先升级 vpn-proxy（含 `/etc/tmpfiles.d/rk-vpn-proxy.conf`），再更新 GMS 并执行重启脚本；只授予特权 Socket 服务共享部署锁的可写路径，Controller 的 NoNewPrivileges 不变。保留旧部署的现有业务配置，管理员须按实际 VPN 稳定容量配置上下行预算。客户端限速、并发限制和全局带宽策略均通过固定控制动作，沿用二次验证和安全审计。实际代理带宽采用内核 policing，非严格公平调度；策略配置成功后需用隔离环境并发吞吐测试及真实链路延迟验收。
+
+### 控制单元沙箱与签名策略状态目录
+
+`install_vpn_proxy_control.sh` 生成的 `<服务名>-vpn-proxy-control@.service` 保持
+`ProtectSystem=strict`，只按 helper 实际写入的位置逐项授权
+`ReadWritePaths`：`/etc/rk-vpn-proxy`、`/etc/ufw`、`/var/log/rk-vpn-proxy`、
+共享部署锁 `/run/lock/rk-vpn-proxy-deploy.lock` 以及 `ufw`/`iptables` 的原生锁。
+
+vpn-proxy 的 helper 发布签名策略时先在该状态目录内以临时文件加 rename 预留单调版本号
+（`policy-version`），并读取同目录 root 私有签名材料，因此
+`/var/lib/rk-vpn-proxy-deploy` 必须可写，否则修改分流模式或自定义域名会在真实沙箱下
+以 `Read-only file system` 失败，而代理进程仍在运行。GMS 只授权这一个目录，
+不开放整个 `/var/lib`，也不关闭 `ProtectSystem`；目录缺失时（尚未准备签名材料）
+不生成该授权，目录存在但不是 root 所有或权限不是 `0700` 时安装脚本直接失败退出。
+该目录同时保存部署事务与回滚快照，仍是 root 私有。
+
+## 双仓库固定 SHA 验收
+
+`.github/workflows/audit-vpn-proxy-host-validation.yml` 与
+`tools/scripts/testing/audit_vpn_proxy_host.py` 必须在同一次运行中固定两个提交：
+
+- `--gms-sha`：本轮审核的 Controller 提交，默认取本次工作流运行的 `github.sha`；
+- `--vpn-sha`：本轮审核的 vpn-proxy 提交，默认取仓库变量 `VPN_PROXY_AUDITED_SHA`，
+  也可在手动触发时显式传入。
+
+两个值都必须是 40 位十六进制提交号，且必须等于主机 checkout 的实际 `HEAD`，
+否则本次审计直接判失败；本地分支名不再作为验收条件。报告（`schema: 2`）同时记录：
+
+- 每个已安装 helper 与 vpn-proxy 源码的 SHA-256 对照，以及是否 root 所有、无组/其他写权限；
+- 已部署 `/etc/rk-vpn-proxy/config.json` 的 SHA-256；
+- `/policy.json` 实际提供内容的 SHA-256 与部署配置中签名包的规范化摘要是否一致，
+  未签发时必须明确返回 404；
+- `/install.sh`、`/install.ps1` 必须返回 410（可执行 HTTP 安装入口已退役）；
+- GMS 状态接口报告的控制协议能力、`allowed_clients` 与签名版本/摘要。
+
+全部检查只读：不重启服务、不改客户端 ACL、不写部署状态、不读取私钥。
+helper 摘要一致只能证明部署文件与源码相同，不能代替防火墙、策略路由和限速运行态验收。

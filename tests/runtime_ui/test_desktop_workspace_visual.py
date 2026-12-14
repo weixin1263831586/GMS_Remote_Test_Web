@@ -61,7 +61,13 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
         page = self.new_page()
         try:
             self.goto_shell(page)
-            page.evaluate("""() => {
+            fixture = self.base_url + "/novnc-connected-fixture"
+            page.route(fixture, lambda route: route.fulfill(content_type="text/html", body="""
+                <!doctype html><script>
+                parent.postMessage({type:'gms-novnc-state',state:'connected'}, location.origin);
+                </script>
+            """))
+            page.evaluate("""fixture => {
                 currentPage = 'reports';
                 disposeAllHostWorkspaceInstances();
                 document.getElementById('host-workspace-grid').replaceChildren();
@@ -83,11 +89,11 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                     if (host.id === 'b') return new Promise(resolve => {
                         pendingDesktopGrants.b = resolve;
                     });
-                    return Promise.resolve('about:blank');
+                    return Promise.resolve(fixture);
                 };
                 currentPage = 'desktop';
                 renderHostWorkspace();
-            }""")
+            }""", fixture)
             page.wait_for_function("hostWorkspace.instances.get(0)?.frame?.contentWindow && "
                                    "document.getElementById('host-workspace-status-0').classList.contains('is-connected')")
             page.evaluate("""() => {
@@ -98,13 +104,13 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                 setHostWorkspaceLayout('horizontal');
             }""")
             page.wait_for_function("typeof pendingDesktopGrants.b === 'function'")
-            page.evaluate("""() => {
+            page.evaluate("""fixture => {
                 setHostWorkspaceLayout('vertical');
                 maximizeHostWorkspacePane(0);
                 maximizeHostWorkspacePane(0);
                 setHostWorkspaceLayout('quad');
-                pendingDesktopGrants.b('about:blank');
-            }""")
+                pendingDesktopGrants.b(fixture);
+            }""", fixture)
             page.wait_for_function("hostWorkspace.instances.size === 4 && "
                                    "document.querySelectorAll('#host-workspace-grid .is-connected').length === 4")
             self.assertTrue(page.evaluate("""() =>
@@ -130,6 +136,221 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
         finally:
             page.close()
 
+    def test_desktop_transport_failure_reissues_grant_without_shell_reload(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            fixture = self.base_url + "/novnc-recovery-fixture"
+            available = [False]
+            auth_probes = []
+
+            def auth_status(route):
+                auth_probes.append(available[0])
+                if not available[0]:
+                    route.abort("connectionrefused")
+                else:
+                    route.fulfill(json={"authenticated": True, "elevated": True})
+
+            page.route("**/api/auth/status", auth_status)
+            page.route(fixture + "*", lambda route: route.fulfill(content_type="text/html", body="""
+                <!doctype html><script>
+                window.report = state => parent.postMessage({type:'gms-novnc-state',state}, location.origin);
+                </script>
+            """))
+            page.evaluate("""fixture => {
+                currentPage = 'reports';
+                disposeAllHostWorkspaceInstances();
+                document.getElementById('host-workspace-grid').replaceChildren();
+                desktopHosts = [{id:'a', worker_id:'a', name:'a'}];
+                currentHost = desktopHosts[0];
+                hostWorkspaceClusterEnabled = true;
+                hostWorkspace.layout = 'single';
+                hostWorkspace.maximized = null;
+                hostWorkspace.panes = [{type:'desktop', hostId:'a'}];
+                window.grants = 0;
+                ensureTerminalElevation = async () => true;
+                resolveWorkspaceVncUrl = async () => fixture + '?grant=' + (++grants);
+                currentPage = 'desktop';
+                renderHostWorkspace();
+            }""", fixture)
+            page.wait_for_function("typeof hostWorkspace.instances.get(0)?.frame.contentWindow.report === 'function'")
+            self.assertFalse(page.evaluate("document.getElementById('host-workspace-status-0').classList.contains('is-connected')"))
+            page.evaluate("hostWorkspace.instances.get(0).frame.contentWindow.report('connected')")
+            page.wait_for_function("document.getElementById('host-workspace-status-0').classList.contains('is-connected')")
+            page.evaluate("""() => {
+                window.oldFrame = hostWorkspace.instances.get(0).frame;
+                oldFrame.contentWindow.report('disconnected');
+            }""")
+            page.wait_for_function("!GmsService.available()")
+            self.assertTrue(auth_probes)
+            self.assertEqual(page.evaluate("grants"), 1)
+            self.assertFalse(page.evaluate("document.getElementById('host-workspace-status-0').classList.contains('is-connected')"))
+            available[0] = True
+            page.wait_for_function("grants === 2 && hostWorkspace.instances.get(0)?.frame !== oldFrame && typeof hostWorkspace.instances.get(0)?.frame.contentWindow.report === 'function'")
+            page.evaluate("hostWorkspace.instances.get(0).frame.contentWindow.report('connected')")
+            page.wait_for_function("document.getElementById('host-workspace-status-0').classList.contains('is-connected')")
+            self.assertEqual(page.evaluate("grants"), 2)
+            page.evaluate("""() => {
+                hostWorkspace.instances.get(0).frame.contentWindow.report('disconnected');
+            }""")
+            page.wait_for_function("hostWorkspace.recoveries?.has(0)")
+            page.evaluate("closeHostWorkspacePane(0)")
+            page.evaluate("GmsHostWorkspace.syncRecovery(true)")
+            self.assertFalse(page.evaluate("hostWorkspace.recoveries?.has(0)"))
+            self.assertEqual(page.evaluate("grants"), 2)
+        finally:
+            page.close()
+
+    def test_controller_outage_gates_reads_pollers_and_reconnects_without_replay(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            available = [False]
+            auth_probes = []
+            requests = []
+
+            def auth_status(route):
+                auth_probes.append(available[0])
+                if available[0]:
+                    route.fulfill(json={"authenticated": True, "elevated": True})
+                else:
+                    route.abort("connectionrefused")
+
+            def business(route):
+                requests.append(route.request.method)
+                if available[0]:
+                    route.fulfill(status=503, json={"detail": "Worker unavailable"})
+                else:
+                    route.abort("connectionrefused")
+
+            page.route("**/api/auth/status", auth_status)
+            page.route("**/api/service-availability-fixture", business)
+            page.evaluate("""async () => {
+                try { await GmsApi.requestRaw('/api/service-availability-fixture'); } catch (_) {}
+            }""")
+            page.wait_for_function("!GmsService.available()")
+            page.evaluate("""async () => {
+                window.fixtureTicks = 0;
+                window.fixtureReconnects = 0;
+                window.fixturePollers = Array.from({length:4}, () =>
+                    gmsStartPolling(() => { fixtureTicks++; }, {interval: 20, immediate: true}));
+                window.fixtureSocketRetry = gmsScheduleSocketReconnect(() => fixtureReconnects++, 0);
+                for (const method of ['GET', 'GET', 'POST']) {
+                    try { await GmsApi.requestRaw('/api/service-availability-fixture', {method}); }
+                    catch (error) { if (error.name !== 'GmsServiceUnavailable') throw error; }
+                }
+                fixturePollers.forEach(poller => poller.wake());
+                document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            page.wait_for_function("GmsService.state() === 'unavailable'")
+            self.assertEqual(requests, ["GET"])
+            self.assertEqual(page.evaluate("[fixtureTicks, fixtureReconnects]"), [0, 0])
+            available[0] = True
+            page.wait_for_function("GmsService.available() && fixtureTicks >= 4 && fixtureReconnects === 1")
+            page.evaluate("fixturePollers.forEach(poller => poller.stop())")
+            self.assertEqual(requests, ["GET"])
+            self.assertTrue(auth_probes)
+            before = len(auth_probes)
+            page.evaluate("""async () => {
+                await Promise.all(Array.from({length:4}, () => GmsService.authStatus()));
+            }""")
+            self.assertEqual(len(auth_probes) - before, 1)
+            self.assertEqual(page.evaluate("""async () =>
+                (await GmsApi.requestRaw('/api/service-availability-fixture')).status
+            """), 503)
+            self.assertTrue(page.evaluate("GmsService.available()"))
+            self.assertEqual(requests, ["GET", "GET"])
+        finally:
+            page.close()
+
+    def test_suspect_gates_concurrent_background_reads_and_reuses_probe(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("GmsService.available() && state.websocket?.readyState === WebSocket.OPEN")
+            probes = []
+            reads = []
+            page.route("**/api/auth/status", lambda route: (
+                probes.append(route.request.url),
+                route.fulfill(json={"authenticated": True, "elevated": True})
+            ))
+            page.route("**/api/suspect-fixture", lambda route: (
+                reads.append(route.request.url),
+                route.abort("connectionrefused")
+            ))
+            page.evaluate("""() => {
+                window.suspectTransitions = [];
+                GmsService.subscribe(phase => suspectTransitions.push(phase), GmsDocumentAbort.signal);
+                GmsService.suspect();
+                GmsService.suspect();
+                window.gatedReads = Promise.allSettled(Array.from({length:4}, () =>
+                    GmsApi.requestRaw('/api/suspect-fixture', {background:true})));
+            }""")
+            result = page.evaluate("async () => (await gatedReads).map(item => item.reason?.name)")
+            self.assertEqual(result, ["GmsServiceUnavailable"] * 4)
+            page.wait_for_function("GmsService.available()")
+            self.assertEqual(page.evaluate("suspectTransitions"), ["suspect", "probing", "online"])
+            self.assertEqual(len(probes), 1)
+            self.assertEqual(reads, [])
+            # A failed request to one URL is shared by all four callers.
+            reasons = page.evaluate("""async () =>
+                (await Promise.allSettled(Array.from({length:4}, () =>
+                    GmsApi.requestRaw('/api/suspect-fixture', {background:true}))))
+                    .map(item => item.reason?.name)
+            """)
+            self.assertEqual(len(reads), 1)
+            self.assertEqual(reasons, ['TypeError'] * 4)
+            page.wait_for_function("GmsService.available()")
+            successes = []
+            page.route("**/api/shared-read", lambda route: (
+                successes.append(route.request.url),
+                route.fulfill(json={"value": 42})
+            ))
+            values = page.evaluate("""async () => await Promise.all(Array.from({length:4}, async () =>
+                (await GmsApi.requestRaw('/api/shared-read', {background:true})).json()
+            ))""")
+            self.assertEqual(values, [{"value": 42}] * 4)
+            self.assertEqual(len(successes), 1)
+        finally:
+            page.close()
+
+    def test_real_controller_restart_preserves_document_and_pauses_business_requests(self):
+        page = self.new_page()
+        cls = type(self)
+        stopped = False
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("GmsService.available() && state.websocket?.readyState === WebSocket.OPEN")
+            page.evaluate("""() => {
+                window.restartMarker = 'same-document';
+                window.restartTransitions = [];
+                GmsService.subscribe(phase => restartTransitions.push(phase), GmsDocumentAbort.signal);
+            }""")
+            requests = []
+            page.on("request", lambda req: requests.append(req.url.split("?", 1)[0])
+                    if "/api/" in req.url else None)
+            # Stop only the isolated harness process, never a deployment or
+            # a user's running Controller. Keep data directory and cookie.
+            stopped = True
+            cls.stop_server(abrupt=True)
+            page.wait_for_function("!GmsService.available()", timeout=15000)
+            requests.clear()
+            page.wait_for_timeout(2500)
+            self.assertTrue(any(url.endswith("/api/auth/status") for url in requests), requests)
+            self.assertFalse([url for url in requests if url.endswith(
+                ("/api/test/status", "/api/users/current"))], requests)
+            cls.start_server()
+            stopped = False
+            page.wait_for_function("GmsService.available() && state.websocket?.readyState === WebSocket.OPEN",
+                                   timeout=30000)
+            self.assertEqual(page.evaluate("window.restartMarker"), "same-document")
+            self.assertIn("unavailable", page.evaluate("restartTransitions"))
+            self.assertEqual(page.evaluate("restartTransitions.filter(p => p === 'online').length"), 1)
+        finally:
+            if stopped:
+                cls.start_server()
+            page.close()
+
     def test_internal_toolbar_and_lazy_panes_in_all_four_layouts(self):
         page = self.new_page()
         try:
@@ -142,6 +363,10 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                 """() => {
                     const previousPage = currentPage;
                     currentPage = 'reports'; // never mount noVNC, only inspect shell DOM
+                    const previousSurface = document.querySelector('.page-content.active');
+                    const desktopSurface = document.getElementById('page-desktop');
+                    previousSurface?.classList.remove('active');
+                    desktopSurface.classList.add('active');
                     desktopHosts = [
                         {id:'default', worker_id:'ats-worker-controller', name:'ats-worker-controller',
                          connection:'hcq@127.0.0.1'},
@@ -238,6 +463,8 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                         typeLabel: grid.querySelector('.host-desktop-type-label').textContent.trim(),
                     };
                     const html = hostWorkspaceEmptyView(0, 'error', '<unsafe>');
+                    desktopSurface.classList.remove('active');
+                    previousSurface?.classList.add('active');
                     currentPage = previousPage;
                     return {quad, status, horizontal, vertical, single,
                         escapedError: html.includes('&lt;unsafe&gt;') &&

@@ -75,3 +75,92 @@ def test_failed_dispatch_releases_the_claim_it_still_holds(tmp_path):
     _compensate(repository, job["id"], reuse=False)
     assert repository.claims.active_claim(DEVICE) is None
     assert repository.get_job(job["id"])["status"] == "failed"
+
+
+
+def test_operation_release_rejects_current_claim_without_source_identity():
+    """A persisted claim with missing provenance is never inferred to be ours."""
+    from types import SimpleNamespace
+
+    from features.cluster.operation_guards import release_current_operation_claim
+
+    class Claims:
+        def __init__(self):
+            self.releases = []
+
+        def active_claim(self, _device):
+            return {"id": "lease-1", "generation": 3, "source_id": None}
+
+        def release_operation_if_current(self, *args, **kwargs):
+            self.releases.append((args, kwargs))
+
+    claims = Claims()
+    repository = SimpleNamespace(claims=claims)
+    release_current_operation_claim(repository, {
+        "claim_source_id": "operation:one",
+        "lease_tokens": [{"device_id": DEVICE, "lease_id": "lease-1", "generation": 3}],
+    })
+    assert claims.releases == []
+
+
+def test_operation_release_rejects_invalid_fence_generations():
+    """Invalid tokens and invalid current generations must fail closed."""
+    from types import SimpleNamespace
+
+    from features.cluster.operation_guards import release_current_operation_claim
+
+    class Claims:
+        def __init__(self, current_generation):
+            self.current_generation = current_generation
+            self.releases = []
+
+        def active_claim(self, _device):
+            return {
+                "id": "lease-1", "generation": self.current_generation,
+                "source_id": "operation:one",
+            }
+
+        def release_operation_if_current(self, *args, **kwargs):
+            self.releases.append((args, kwargs))
+
+    for token_generation, current_generation in [
+        ("invalid", 3), (3, "invalid"), (None, 3),
+    ]:
+        claims = Claims(current_generation)
+        repository = SimpleNamespace(claims=claims)
+        release_current_operation_claim(repository, {
+            "claim_source_id": "operation:one",
+            "lease_tokens": [{
+                "device_id": DEVICE, "lease_id": "lease-1",
+                "generation": token_generation,
+            }],
+        })
+        assert claims.releases == []
+
+
+def test_owned_operation_release_retains_valid_fence_path():
+    """Hardening must not prevent an exactly matched release."""
+    from types import SimpleNamespace
+
+    from features.cluster.operation_guards import release_current_operation_claim
+
+    class Claims:
+        def __init__(self):
+            self.releases = []
+
+        def active_claim(self, _device):
+            return {
+                "id": "lease-1", "generation": 3,
+                "source_id": "operation:one",
+            }
+
+        def release_operation_if_current(self, *args, **kwargs):
+            self.releases.append((args, kwargs))
+
+    claims = Claims()
+    release_current_operation_claim(SimpleNamespace(claims=claims), {
+        "claim_source_id": "operation:one",
+        "lease_tokens": [{"device_id": DEVICE, "lease_id": "lease-1", "generation": 3}],
+    })
+    assert len(claims.releases) == 1
+    assert claims.releases[0][0] == (DEVICE, "lease-1", 3, "operation:one")

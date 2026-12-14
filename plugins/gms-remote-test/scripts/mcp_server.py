@@ -37,9 +37,12 @@ Authentication model (ADR 0006):
   relay the minted one-shot token into gms_rt_shell_exec /
   gms_rt_burn_firmware.
 
-The typed tool catalog is declared in mcp_tool_schemas.py. Device shell and
+The typed tool catalog is declared once in cli/mcp-tool-schemas.json beside
+the command registry and parsed by cli_inventory; every handler identifier
+there resolves through the explicit adapter table below. Device shell and
 logcat policy lives in mcp_device_shell_tools.py; evidence, APK, SDK and
-image adapters live in mcp_evidence_tools.py.
+image adapters live in mcp_evidence_tools.py; typed deployment and debug
+session adapters live in mcp_deployment_tools.py and mcp_debug_tools.py.
 """
 
 from __future__ import annotations
@@ -60,46 +63,26 @@ from pathlib import Path
 from typing import Any
 
 
-def _load_tool_schemas():
-    """Load sibling schema declarations in both script and dynamic-load modes."""
-    try:
-        import mcp_tool_schemas
-
-        return mcp_tool_schemas
-    except ModuleNotFoundError as exc:
-        if exc.name != "mcp_tool_schemas":
-            raise
+def _load_runtime_module(name):
+    """Load packaged helpers in both executable and importlib entry points."""
     spec = importlib.util.spec_from_file_location(
-        "mcp_tool_schemas", Path(__file__).with_name("mcp_tool_schemas.py")
+        name, Path(__file__).parent / (name.replace(".", "/") + ".py"),
     )
     if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load MCP tool schemas")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-mcp_tool_schemas = _load_tool_schemas()
-
-
-def _load_typed_tools(name):
-    spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).with_name(name + ".py"),
-    )
-    if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load typed tools: " + name)
+        raise RuntimeError("cannot load runtime module: " + name)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-mcp_deployment_tools = _load_typed_tools("mcp_deployment_tools")
-mcp_repair_policy = _load_typed_tools("mcp_repair_policy")
-mcp_debug_tools = _load_typed_tools("mcp_debug_tools")
-mcp_device_shell_tools = _load_typed_tools("mcp_device_shell_tools")
-mcp_evidence_tools = _load_typed_tools("mcp_evidence_tools")
-version_guard = _load_typed_tools("version_guard")
+cli_inventory = _load_runtime_module("gms_agent.cli_inventory")
+mcp_deployment_tools = _load_runtime_module("mcp_deployment_tools")
+mcp_repair_policy = _load_runtime_module("mcp_repair_policy")
+mcp_debug_tools = _load_runtime_module("mcp_debug_tools")
+mcp_device_shell_tools = _load_runtime_module("mcp_device_shell_tools")
+mcp_evidence_tools = _load_runtime_module("mcp_evidence_tools")
+version_guard = _load_runtime_module("version_guard")
+mcp_result_rendering = _load_runtime_module("mcp_result_rendering")
 
 
 def _follow_current_version() -> None:
@@ -119,7 +102,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.105"
+SERVER_VERSION = _load_runtime_module("gms_agent.version").get_package_version()
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -215,28 +198,24 @@ _DENIED_COMMANDS = {
 # options at any position, so appending them is safe for every command.
 _INJECTED_FLAGS = ("--json", "--non-interactive")
 
-_CATALOG_CACHE: dict[str, Any] = {"loaded_at": 0.0, "commands": None}
+_CATALOG_CACHE: dict[str, Any] = {"loaded_at": 0.0, "commands": None, "registry_stamp": None}
 
 # ---------------------------------------------------------------------------
 # Phase 2: direct-HTTP fast path through the gms_agent SDK.
 # The MCP server is a protocol adapter, not a second business layer. When the
 # CLI command maps 1:1 to a Controller REST endpoint (read-only listing and
 # status commands), the SDK call skips the subprocess + jq pipeline entirely
-# and returns the same JSON envelope. Anything not in the table — or any SDK
-# failure — falls back to the historical CLI path, so behavior never changes
-# for commands the SDK does not cover yet.
+# and returns the same JSON envelope. Only unsupported argument shapes or
+# unavailable SDK setup can select the CLI before a request is issued. A
+# failed Controller request is terminal for this invocation, not a retry.
 # ---------------------------------------------------------------------------
-_SDK_CLI_ROUTES: dict[str, tuple[str, str]] = {
-    # CLI command -> (HTTP method, Controller /api endpoint)
-    "gms-rt-cluster-workers": ("GET", "/cluster/workers"),
-    "gms-rt-cluster-devices": ("GET", "/cluster/devices"),
-    "gms-rt-jobs-list": ("GET", "/cluster/jobs"),
-    "gms-rt-jobs-status": ("GET", "/cluster/jobs/{job_id}"),
-    "gms-rt-jobs-events": ("GET", "/cluster/jobs/{job_id}/events"),
-    "gms-rt-reports-list": ("GET", "/reports/list"),
-    "gms-rt-devices-list": ("GET", "/devices/list"),
-    "gms-rt-auth-status": ("GET", "/auth/status"),
-}
+# Transport bindings, tool groups and the typed-tool catalog all come from
+# the installed capability registry (cli/command-registry.json and its
+# adjacent tool schema shard); this adapter keeps no catalog of its own.
+_TOOL_REGISTRY = cli_inventory.load_tool_registry(
+    Path(__file__).resolve().parent / "cli" / "command-registry.json"
+)
+_SDK_CLI_ROUTES = _TOOL_REGISTRY.routes
 
 _sdk_client = None
 
@@ -248,63 +227,79 @@ def _sdk_fast_call(command: str, args: list[str]) -> tuple[str, bool] | None:
     if route is None:
         return None
     method, endpoint = route
+    if method != "GET":
+        return None
+    normalized = normalize_command(command)
+    # Only translate argument shapes with an explicit CLI mapping. Unknown
+    # flags, surplus positionals and CLI-specific filters stay with the CLI's
+    # authoritative parser; do not forward arbitrary query parameters.
+    # These are public presentation flags, consumed by the CLI dispatcher
+    # without taking a value. Keep their established SDK semantics.
+    values = [value for value in args if value not in {"--json", "--non-interactive"}]
     params: dict[str, Any] = {}
-    positional: list[str] = []
-    index = 0
-    # Boolean flags injected by the dispatcher never consume a positional.
-    _PASSTHROUGH_FLAGS = {"--json", "--non-interactive"}
-    while index < len(args):
-        token = str(args[index])
-        if token in _PASSTHROUGH_FLAGS:
-            pass
-        elif token.startswith("--"):
-            if "=" in token:
-                key, _, value = token[2:].partition("=")
+    if normalized == "gms-rt-cluster-devices":
+        if values:
+            if len(values) == 2 and values[0] == "--worker" and values[1] and not values[1].startswith("-"):
+                params["worker_id"] = values[1]
+            elif len(values) == 1 and values[0].startswith("--worker=") and values[0][9:]:
+                params["worker_id"] = values[0][9:]
             else:
-                key = token[2:]
-                index += 1
-                value = str(args[index]) if index < len(args) else ""
-            params[key.replace("-", "_")] = value
+                return None
+    elif normalized in ("gms-rt-jobs-list", "gms-rt-jobs-status", "gms-rt-jobs-events"):
+        if "{job_id}" in endpoint:
+            if not values or not values[0] or values[0].startswith("-"):
+                return None
+            endpoint = endpoint.format(job_id=urllib.parse.quote(values.pop(0), safe=""))
+        if normalized == "gms-rt-jobs-list":
+            if len(values) > 1:
+                return None
+            fields = ("limit",)
+        elif normalized == "gms-rt-jobs-events":
+            if len(values) > 2:
+                return None
+            fields = ("after", "limit")
         else:
-            positional.append(token)
-        index += 1
-
-    # The shell command exposes --worker and performs --query filtering
-    # client-side.  The HTTP inventory route accepts worker_id only; retain
-    # the shell implementation whenever query semantics are requested.
-    if normalize_command(command) == "gms-rt-cluster-devices":
-        if "query" in params:
-            return None
-        if "worker" in params:
-            params["worker_id"] = params.pop("worker")
+            if values:
+                return None
+            fields = ()
+        for field, value in zip(fields, values):
+            if not re.fullmatch(r"[0-9]{1,18}", value):
+                return None
+            number = int(value)
+            maximum = 500 if normalized == "gms-rt-jobs-list" else 2000
+            if field == "limit" and not 1 <= number <= maximum:
+                return None
+            params[field] = value
+    elif values:
+        return None
 
     try:
+        from gms_agent.client import GmsApiError
         if _sdk_client is None:
             from gms_agent import GmsClient
 
             _sdk_client = GmsClient()
-        # Profile TOML moved the token file: follow it, then
-        # request() re-reads the file contents itself.
         fresh_token = _fresh_token_file_env().get("GMS_AUTH_TOKEN_FILE")
         if fresh_token and fresh_token != _sdk_client.token_path:
             _sdk_client.refresh_token(fresh_token)
-        if "{job_id}" in endpoint:
-            if not positional:
-                return None
-            endpoint = endpoint.format(job_id=urllib.parse.quote(positional[0], safe=""))
-            positional = positional[1:]
-        # jobs-list / jobs-events carry the numeric filters as positionals.
-        if normalize_command(command) == "gms-rt-jobs-list" and positional:
-            params.setdefault("limit", positional.pop(0))
-        if normalize_command(command) == "gms-rt-jobs-events" and positional:
-            params.setdefault("after", positional.pop(0))
-            if positional:
-                params.setdefault("limit", positional.pop(0))
-        envelope = _sdk_client.request(method, endpoint, params=params or None)
     except Exception:
-        # SDK unavailable/misconfigured/endpoint mismatch: silently fall back
-        # to the CLI path, which remains the authoritative implementation.
+        # No Controller request has been made yet.
         return None
+    try:
+        envelope = _sdk_client.request(method, endpoint, params=params or None)
+    except GmsApiError as error:
+        return json.dumps({
+            "ok": False, "exit_code": error.exit_code,
+            "diagnostics": str(error), "command": normalized,
+        }, ensure_ascii=False), True
+    except Exception:
+        # The request may already have reached the Controller. Preserve an
+        # explicit failure without retrying through another transport.
+        return json.dumps({
+            "ok": False, "exit_code": 7,
+            "diagnostics": "SDK request failed; no automatic CLI retry",
+            "command": normalized,
+        }, ensure_ascii=False), True
     envelope["command"] = normalize_command(command)
     return json.dumps(envelope, ensure_ascii=False), False
 
@@ -336,13 +331,12 @@ def bounded_text(data: Any) -> str:
 
 
 def normalize_command(command: str) -> str:
-    """Accept bare, gms-rt-prefixed, or human command names."""
-    value = str(command or "").strip().replace("_", "-").lower()
-    if value.startswith("gms-rt-"):
-        return value
-    if value.startswith("rt-"):
-        return f"gms-{value}"
-    return f"gms-rt-{value}"
+    """Accept bare, gms-rt-prefixed, or human command names.
+
+    The spelling rules live in ``cli_inventory`` so the CLI dispatcher and this
+    adapter cannot disagree about which command an input names.
+    """
+    return cli_inventory.normalize_command_name(command)
 
 
 def _bash_executable() -> str:
@@ -376,213 +370,20 @@ def build_argv(command: str, args: list[str] | str | None) -> list[str]:
     return argv
 
 
-# Short next-action hints surfaced on failed envelopes so agents can react
-# without consulting documentation. Keys are the CLI's documented exit codes.
-_EXIT_HINTS = {
-    2: "check usage with gms_rt_describe",
-    3: "authenticate with the Agent Service Token: enroll once with "
-    "gms_rt_agent_enroll (one-shot code from the web UI), then every call "
-    "authenticates via GMS_AUTH_TOKEN_FILE — no password",
-    4: "needs admin elevation — a human step: ask the user to run "
-    "gms-rt-auth-elevate in their own CLI session (agents never hold "
-    "admin credentials)",
-    5: "conflict/busy or selection unavailable: check gms_rt_jobs_list and "
-    "diagnostics, retry when free",
-    6: "network/timeout: safe to retry (bounded)",
-    7: "operation failed: inspect diagnostics",
-}
 
-
-def _prune_empty(value: Any) -> Any:
-    """Recursively drop null / "" / [] / {} values from JSON payloads.
-
-    Pure compaction: absence and emptiness carry the same information for
-    API responses, and empty fields dominate the list endpoints (devices,
-    jobs, reports) that agents poll most.
-    """
-    if isinstance(value, dict):
-        pruned = {
-            key: pruned_child
-            for key, item in value.items()
-            # Prune children first, then drop whatever became empty.
-            for pruned_child in (_prune_empty(item),)
-            if pruned_child not in (None, "", [], {})
-        }
-        return pruned
-    if isinstance(value, list):
-        return [_prune_empty(item) for item in value]
-    return value
-
-
-_DOCS_COMPACT_COMMANDS = ("gms-rt-system-docs",)
-
-
-def _compact_docs(data: Any) -> Any:
-    """Render /api/system/docs listings as one line per endpoint.
-
-    The real controller returns ~97 entries (~24KB JSON). Agents need the
-    method/path/description/skill mapping, not the JSON scaffolding; the
-    line form is ~80% smaller and still machine-greppable. `params` arrays
-    are folded into the description.
-    """
-    if not isinstance(data, dict):
-        return data
-    apis = data.get("apis")
-    if not isinstance(apis, list) or not apis:
-        return data
-    lines = [
-        f"# {len(apis)} endpoints | columns:"
-        " method path | description | cli_command"
-    ]
-    for item in apis:
-        if not isinstance(item, dict):
-            continue
-        method = str(item.get("method") or "?")
-        path = str(item.get("path") or "?")
-        desc = str(item.get("description") or "").replace("\n", " ").strip()
-        params = item.get("params") or []
-        if isinstance(params, list) and params:
-            names = ",".join(
-                str(p.get("name"))
-                for p in params
-                if isinstance(p, dict) and p.get("name")
-            )
-            if names:
-                desc = f"{desc} ({names})".strip()
-        skill = str(item.get("skill") or "").strip()
-        line = f"{method} {path} | {desc}"
-        if skill:
-            line += f" | {skill}"
-        lines.append(line)
-    return "\n".join(lines)
-
-
-_JOBS_COLUMNS = (
-    "job_id | status | attempt | devices | module | case | created | finished | error"
-)
-
-
-def _job_row(job: dict[str, Any]) -> list[str]:
-    """Extract the summary fields of one durable job for the line renderer."""
-    request = job.get("request") or {}
-    attempt = job.get("attempt") or {}
-    if not isinstance(request, dict):
-        request = {}
-    if not isinstance(attempt, dict):
-        attempt = {}
-    devices = ",".join(request.get("devices") or []) or "-"
-    error = str(job.get("error") or attempt.get("error") or "-")
-    return [
-        str(job.get("id") or "?"),
-        str(job.get("status") or "?"),
-        str(attempt.get("status") or "-"),
-        devices,
-        str(request.get("test_module") or request.get("module") or "-"),
-        str(request.get("test_case") or request.get("case") or "-"),
-        str(job.get("created_at") or "-"),
-        str(job.get("finished_at") or attempt.get("finished_at") or "-"),
-        error.replace("\n", " "),
-    ]
-
-
-def _compact_jobs_list(data: Any) -> Any:
-    """Render gms-rt-jobs-list data as one line per job.
-
-    The raw payload nests request/attempt/leases per job (~1KB each); agents
-    polling "what is running / what finished" need id, state, device, module
-    and error, which fits in one line (~1/8 the tokens).
-    """
-    if not isinstance(data, dict):
-        return data
-    jobs = data.get("jobs")
-    if not isinstance(jobs, list):
-        return data
-    lines = [f"# {len(jobs)} jobs | columns: {_JOBS_COLUMNS}"]
-    for job in jobs:
-        if isinstance(job, dict):
-            lines.append(" | ".join(_job_row(job)))
-    return "\n".join(lines)
-
-
-def _compact_job_single(data: Any) -> Any:
-    """Trim a single-job payload (jobs-status / jobs-wait) to key fields."""
-    if not isinstance(data, dict) or not data.get("id") or not data.get("status"):
-        return data
-    request = data.get("request") or {}
-    attempt = data.get("attempt") or {}
-    if not isinstance(request, dict):
-        request = {}
-    if not isinstance(attempt, dict):
-        attempt = {}
-    result = attempt.get("result") or {}
-    if not isinstance(result, dict):
-        result = {}
-    trimmed: dict[str, Any] = {"id": data["id"], "status": data["status"]}
-    if attempt.get("status"):
-        trimmed["attempt_status"] = attempt["status"]
-    if request.get("devices"):
-        trimmed["devices"] = request["devices"]
-    for key in ("test_module", "test_case"):
-        if request.get(key):
-            trimmed[key] = request[key]
-    for key in ("created_at", "started_at", "finished_at"):
-        if data.get(key):
-            trimmed[key] = data[key]
-    if data.get("error"):
-        trimmed["error"] = data["error"]
-    elif attempt.get("error"):
-        trimmed["error"] = attempt["error"]
-    if result.get("exit_code") is not None:
-        trimmed["attempt_exit_code"] = result["exit_code"]
-    if result.get("work_dir"):
-        trimmed["work_dir"] = result["work_dir"]
-    return trimmed
-
-
-def _render_data_envelope(text: str, render: Any) -> str:
-    """Apply a data-field renderer to a compacted envelope."""
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        return text
-    data = payload.get("data")
-    rendered = render(data)
-    if rendered is data:
-        return text  # shape mismatch; keep the JSON form
-    payload["data"] = rendered
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-
-
-def _compact_envelope(text: str) -> str | None:
-    """Compact a CLI JSON envelope for return as tool content.
-
-    Returns None when the text is not a CLI envelope (caller falls back to
-    the raw text). Drops the redundant command field and exit_code on
-    success; keeps exit_code and diagnostics for errors and adds a short
-    next-action hint for known exit codes; prunes empty data fields.
-    """
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(payload, dict) or "ok" not in payload:
-        return None
-    compact: dict[str, Any] = {"ok": payload.get("ok")}
-    exit_code = payload.get("exit_code")
-    if exit_code not in (None, 0):
-        compact["exit_code"] = exit_code
-        hint = _EXIT_HINTS.get(exit_code)
-        if hint:
-            compact["hint"] = hint
-    for key in ("data", "output"):
-        value = payload.get(key)
-        if value not in (None, ""):
-            compact[key] = _prune_empty(value) if key == "data" else value
-            break
-    if payload.get("diagnostics"):
-        compact["diagnostics"] = payload["diagnostics"]
-    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
-
+# Historical renderers remain accessible from mcp_server, but the
+# formatting policy and compact schemas live in one pure module.
+_EXIT_HINTS = mcp_result_rendering._EXIT_HINTS
+_prune_empty = mcp_result_rendering._prune_empty
+_DOCS_COMPACT_COMMANDS = mcp_result_rendering._DOCS_COMPACT_COMMANDS
+_INVENTORY_COMMANDS = mcp_result_rendering._INVENTORY_COMMANDS
+_compact_docs = mcp_result_rendering._compact_docs
+_JOBS_COLUMNS = mcp_result_rendering._JOBS_COLUMNS
+_job_row = mcp_result_rendering._job_row
+_compact_jobs_list = mcp_result_rendering._compact_jobs_list
+_compact_job_single = mcp_result_rendering._compact_job_single
+_render_data_envelope = mcp_result_rendering._render_data_envelope
+_compact_envelope = mcp_result_rendering._compact_envelope
 
 def run_cli(
     command: str,
@@ -603,12 +404,16 @@ def run_cli(
             True,
         )
     args_list = args if isinstance(args, list) else ([args] if args else [])
-    sdk_result = _sdk_fast_call(command, args_list)
+    normalized = normalize_command(command)
+    # Explicit timeout, stdin or environment options belong to the CLI path;
+    # the SDK must not silently ignore execution constraints.
+    sdk_result = (
+        _sdk_fast_call(normalized, args_list)
+        if timeout is None and stdin_text is None and not env_extra else None
+    )
     if sdk_result is not None:
-        text = _compact_envelope(sdk_result[0])
-        if text is None:
-            text = sdk_result[0]
-        return text, is_error_text(text)
+        output, sdk_error = sdk_result
+        return _render_cli_result(normalized, output) or output, sdk_error or is_error_text(output)
     try:
         argv = build_argv(command, args)
     except ValueError as error:
@@ -619,11 +424,12 @@ def run_cli(
         effective_timeout = DEFAULT_TIMEOUT_SECONDS
     child_env = None
     merged_env_extra: dict[str, str] = {}
+    # Refresh the selected profile before applying an explicit internal
+    # override. Typed tools must not lose one-shot credentials to stale
+    # profile values, while ordinary tools still inherit the fresh token.
+    merged_env_extra.update(_fresh_token_file_env())
     if env_extra:
         merged_env_extra.update(env_extra)
-    # Token-file freshness: explicit env_extra wins over the profile
-    # re-resolution so typed tools keep their explicit overrides.
-    merged_env_extra.update(_fresh_token_file_env())
     if merged_env_extra:
         child_env = {**os.environ, **merged_env_extra}
     try:
@@ -648,65 +454,26 @@ def run_cli(
     except OSError as error:
         return f"failed to launch gms-rt CLI: {error}", True
 
-    # Parse the complete JSON envelope; bound raw text only when parsing fails.
-    raw_stdout = completed.stdout or ""
-    raw_stderr = completed.stderr or ""
-    parsed_envelope = None
-    try:
-        candidate = json.loads(raw_stdout)
-        if isinstance(candidate, dict) and "ok" in candidate:
-            parsed_envelope = candidate
-    except ValueError:
-        parsed_envelope = None
-    if parsed_envelope is not None:
-        # Trim oversized data/output STRING fields, not the envelope text:
-        # the returned value must stay valid JSON.
-        for key in ("output", "diagnostics"):
-            value = parsed_envelope.get(key)
-            if isinstance(value, str) and len(value) > MAX_OUTPUT_BYTES:
-                parsed_envelope[key] = (
-                    value[: MAX_OUTPUT_BYTES // 2]
-                    + "\n...[truncated by gms-remote-test MCP adapter]...\n"
-                    + value[-MAX_OUTPUT_BYTES // 2 :]
-                )
-        data = parsed_envelope.get("data")
-        if isinstance(data, dict):
-            for key, value in list(data.items()):
-                # base64 图片载荷(device screencap / evidence images)必须
-                # 原样保留:截断会产生无效 base64,下游解码直接损坏。
-                if key == "base64":
-                    continue
-                if isinstance(value, str) and len(value) > MAX_OUTPUT_BYTES:
-                    data[key] = (
-                        value[: MAX_OUTPUT_BYTES // 2]
-                        + "\n...[truncated by gms-remote-test MCP adapter]...\n"
-                        + value[-MAX_OUTPUT_BYTES // 2 :]
-                    )
-        stdout = json.dumps(parsed_envelope, ensure_ascii=False).strip()
-    else:
-        stdout = bounded_text(raw_stdout).strip()
-    stderr = bounded_text(raw_stderr).strip()
-    # The CLI emits exactly one JSON envelope on stdout in --json mode; use
-    # the compacted form when present, otherwise fall back to joined text.
-    normalized = normalize_command(command)
-    text = _compact_envelope(stdout)
-    if text is not None and not is_error_text(text):
-        # Size-sensitive payloads are rendered to compact forms instead of
-        # the full nested JSON scaffolding (docs: one line per endpoint;
-        # jobs: one line per job / trimmed single job).
-        if normalized in _DOCS_COMPACT_COMMANDS:
-            text = _render_data_envelope(text, _compact_docs)
-        elif normalized == "gms-rt-jobs-list":
-            text = _render_data_envelope(text, _compact_jobs_list)
-        elif normalized in ("gms-rt-jobs-status", "gms-rt-jobs-wait"):
-            text = _render_data_envelope(text, _compact_job_single)
-    else:
-        parts = [part for part in (stdout, stderr) if part]
+    stdout = completed.stdout or ""
+    text = _render_cli_result(normalized, stdout)
+    if text is None:
+        parts = [part for part in (stdout, completed.stderr) if part]
         text = "\n".join(parts) if parts else "{}"
-    # The CLI's exit code is authoritative; JSON envelopes with ok=false
-    # carry exit codes 2-7 and must surface as tool errors.
-    is_error = completed.returncode != 0
-    return text, is_error
+    return text, completed.returncode != 0 or is_error_text(text)
+
+
+def _render_cli_result(command: str, stdout: str) -> str | None:
+    """Render either transport's envelope without discarding evidence values."""
+    text = _compact_envelope(stdout, prune_empty=command in _INVENTORY_COMMANDS)
+    if text is None or is_error_text(text):
+        return text
+    if command in _DOCS_COMPACT_COMMANDS:
+        return _render_data_envelope(text, _compact_docs)
+    if command == "gms-rt-jobs-list":
+        return _render_data_envelope(text, _compact_jobs_list)
+    if command in ("gms-rt-jobs-status", "gms-rt-jobs-wait"):
+        return _render_data_envelope(text, _compact_job_single)
+    return text
 
 
 def is_error_text(text: str) -> bool:
@@ -725,18 +492,23 @@ def _render_docs_envelope(text: str) -> str:
 def _load_catalog(force: bool = False) -> dict[str, Any] | None:
     """Load and cache the CLI command/safety catalog (name -> descriptor).
 
-    Returns None when no catalog is available (fresh load failed and no
-    cached copy exists). Stale cache is preferred over nothing.
+    A failed refresh invalidates the previous dispatch metadata.
     """
     cache = _CATALOG_CACHE
     now = time.monotonic()
+    try:
+        stat = cli_script().with_name("cli").joinpath("command-registry.json").stat()
+        stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    except OSError:
+        stamp = None
     if (
         not force
         and cache["commands"]
+        and stamp == cache["registry_stamp"]
         and now - cache["loaded_at"] < SAFETY_CACHE_TTL_SECONDS
     ):
         return cache["commands"]
-    text, _is_error = run_cli("gms-rt-system-commands")
+    text, is_error = run_cli("gms-rt-system-commands")
     try:
         payload = json.loads(text)
         commands = payload["data"]["commands"]
@@ -745,12 +517,14 @@ def _load_catalog(force: bool = False) -> dict[str, Any] | None:
             for item in commands
             if isinstance(item, dict) and item.get("name")
         }
-        if not catalog:
-            raise ValueError("empty command catalog")
+        if is_error or payload.get("ok") is not True or not catalog or len(catalog) != len(commands):
+            raise ValueError("invalid command catalog")
     except (ValueError, KeyError, TypeError):
-        return cache["commands"] or None
+        cache["commands"] = None
+        return None
     cache["commands"] = catalog
     cache["loaded_at"] = now
+    cache["registry_stamp"] = stamp
     return catalog
 
 
@@ -758,25 +532,20 @@ def _suggest(command: str, catalog: dict[str, Any], limit: int = 3) -> list[str]
     return difflib.get_close_matches(command, catalog.keys(), n=limit, cutoff=0.5)
 
 
-def _command_safety(command: str) -> dict[str, Any] | None:
-    """Return the cached safety descriptor for one command, or None."""
-    catalog = _load_catalog()
-    if catalog is None:
-        return None
-    return catalog.get(normalize_command(command))
+def _catalog_lines(
+    catalog: dict[str, Any], group: str | None = None, query: str | None = None
+) -> str:
+    """Render the compact one-line-per-command inventory.
 
-
-def _catalog_lines(catalog: dict[str, Any], group: str | None = None) -> str:
-    """Render the compact one-line-per-command inventory."""
-    wanted = (group or "").strip().lower()
+    Selection uses the same ``cli_inventory.matching_commands`` rules as
+    ``gms-rt-system-commands --group/--query``, so both discovery surfaces
+    answer a filter identically. Malformed filters raise ``ValueError``.
+    """
     lines: list[str] = []
     counts: dict[str, int] = {}
-    for name in sorted(catalog):
-        descriptor = catalog[name]
-        if wanted and wanted not in name and wanted not in str(
-            descriptor.get("category", "")
-        ):
-            continue
+    commands = [catalog[name] for name in sorted(catalog)]
+    for descriptor in cli_inventory.matching_commands(commands, group=group or "", query=query or ""):
+        name = descriptor["name"]
         mode = str(descriptor.get("mode", "read_only"))
         counts[mode] = counts.get(mode, 0) + 1
         flags: list[str] = []
@@ -799,8 +568,7 @@ def _catalog_lines(catalog: dict[str, Any], group: str | None = None) -> str:
         " | columns: name | mode | flags | usage"
         " | flags: elev=requires admin elevation,"
         " manual=not agent-safe unattended (typed tools or human CLI only)"
-        " | all commands except auth-*/system-* need a session;"
-        " get details with gms_rt_describe"
+        " | get authentication and argument details with gms_rt_describe"
     )
     return "\n".join([header, *lines]) if lines else header
 
@@ -817,6 +585,8 @@ def devices_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
 def context_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     """Return the compact, secret-free environment readiness report."""
 
+    if arguments.get("minimal") is True:
+        return run_cli("gms-rt-system-selfcheck", ["--minimal"])
     return run_cli("gms-rt-system-selfcheck")
 
 
@@ -1080,9 +850,13 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     one-shot approval token bound to this exact burn (server-enforced; the
     caller-side authorized flag was never a security boundary).
 
-    异步模型（Kimi 等客户端单次 tool call 默认 60s）：
-    wait=false（默认）立即后台启动 CLI 并返回 {operation_id, status: "running"}，
-    之后用 gms_rt_burn_status 轮询；wait=true 保持旧的同步等待语义（≤timeout）。
+    wait=false (default) submits ``gms-rt-burn-firmware --async``: the
+    Controller registers the burn in its task registry and answers at once, so
+    a client that caps one tool call at 60s never truncates a flash. Poll
+    ``gms_rt_burn_status`` afterwards. wait=true keeps the synchronous
+    semantics of the same CLI command (one call for the whole transfer+flash),
+    so wait_online is only reachable there; an async submission rejects it
+    rather than dropping the flag and returning at acceptance.
     """
     firmware_path = str(arguments.get("firmware_path") or "").strip()
     device = str(arguments.get("device") or "").strip()
@@ -1108,23 +882,40 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
         wipe_str = "true" if wipe_data else "false"
     else:
         wipe_str = "false" if str(wipe_data).strip().lower() in ("0", "false", "no") else "true"
+    wait = arguments.get("wait") is True
     wait_online = arguments.get("wait_online")
+    wait_online_max = arguments.get("wait_online_max")
+    if wait_online_max is not None and not wait_online:
+        return (
+            "wait_online_max only bounds --wait-online; pass wait_online=true "
+            "with wait=true, or omit wait_online_max",
+            True,
+        )
     extra: list[str] = []
     if wait_online:
+        # 受理型烧写在响应返回时即结束，设备上线等待只能在终态之后做；
+        # 静默丢弃 --wait-online 会让调用方误以为已等到上线。
+        if not wait:
+            return (
+                "denied: an accepted (async) burn returns at acceptance and "
+                "cannot block until the devices are online. Pass wait=true for "
+                "one synchronous call that waits, or poll gms_rt_burn_status "
+                "until status is succeeded/partial/failed and then run "
+                "gms_rt_devices_wait.",
+                True,
+            )
         extra.append("--wait-online")
-        if arguments.get("wait_online_max") is not None:
+        if wait_online_max is not None:
             try:
-                extra.append(
-                    f"--wait-online={max(1, int(arguments['wait_online_max']))}"
-                )
+                extra.append(f"--wait-online={max(1, int(wait_online_max))}")
             except (TypeError, ValueError):
                 return "wait_online_max must be an integer (seconds)", True
     args = [firmware_path, device, wipe_str, *extra]
     # Approval token 经 env 传入 CLI（GMS_RT_BURN_APPROVAL_TOKEN），绝不放
-    # 进子进程 argv：wait=false 的烧录进程 detached 存活整个拷贝/烧写窗口，
-    # /proc/<pid>/cmdline 对同机用户可读。CLI 侧 firmware.sh 优先读 env。
+    # 进子进程 argv：/proc/<pid>/cmdline 对同机用户可读。CLI 侧 firmware.sh
+    # 优先读 env，跑完即随进程消失。
     env_extra = {"GMS_RT_BURN_APPROVAL_TOKEN": approval_token}
-    if arguments.get("wait") is True:
+    if wait:
         timeout = 1800
         if arguments.get("timeout") is not None:
             try:
@@ -1132,152 +923,21 @@ def burn_firmware_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             except (TypeError, ValueError):
                 return "timeout must be an integer (seconds)", True
         return run_cli("gms-rt-burn-firmware", args, timeout=timeout, env_extra=env_extra)
-    # 异步：后台启动 CLI，立即返回 operation_id；结果落盘供 burn_status 读取。
-    return start_burn_operation("gms-rt-burn-firmware", args, env_extra=env_extra)
-
-
-def _burn_operations_dir() -> Path:
-    base = os.environ.get(
-        "GMS_BURN_OPS_DIR",
-        os.path.join(
-            os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
-            "gms-remote-test", "burn-ops",
-        ),
-    )
-    return Path(base)
-
-
-def _process_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # Detached children become zombies until reaped; a zombie means the CLI
-    # already exited, so treat it as finished rather than "running".
-    stat_path = Path(f"/proc/{pid}/stat")
-    try:
-        fields = stat_path.read_text(encoding="utf-8", errors="ignore").split()
-        return fields[2] != "Z"
-    except (OSError, IndexError):
-        return True
-
-
-def start_burn_operation(
-    command: str, args: list[str], env_extra: dict[str, str] | None = None
-) -> tuple[str, bool]:
-    """Launch a long CLI op detached; return an operation id immediately.
-
-    The CLI runs detached from this MCP subprocess (setsid, own process
-    group) so a 60s client-side tool timeout can never kill a burn. Its
-    stdout/stderr land in a spool file the status tool parses for the final
-    JSON envelope. ``env_extra`` carries one-shot secrets (approval tokens)
-    so they never appear in the detached child's argv.
-    """
-    ops_dir = _burn_operations_dir()
-    try:
-        ops_dir.mkdir(parents=True, exist_ok=True)
-        op_id = f"burn-{int(time.time())}-{os.getpid()}-{os.urandom(3).hex()}"
-        op_dir = ops_dir / op_id
-        op_dir.mkdir(mode=0o700)
-        meta = op_dir / "meta.json"
-        log_path = op_dir / "output.log"
-        argv = build_argv(command, args)
-        child_env = {**os.environ, **env_extra} if env_extra else None
-        # SIM115: the handle must stay open across Popen (the child writes to
-        # it) and is closed deterministically in the finally block below.
-        log_handle = open(log_path, "w")  # noqa: SIM115
-        try:
-            # setsid: decouple from the MCP process group so client-side
-            # cancellation of the tool call leaves the burn running.
-            process = subprocess.Popen(
-                argv,
-                cwd=os.getcwd(),
-                stdout=log_handle,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
-                env=child_env,
-            )
-        finally:
-            log_handle.close()
-        meta.write_text(json.dumps({
-            "operation_id": op_id,
-            "command": normalize_command(command),
-            "pid": process.pid,
-            "started_at": time.time(),
-        }), encoding="utf-8")
-        return json.dumps({
-            "ok": True,
-            "operation_id": op_id,
-            "status": "running",
-            "command": normalize_command(command),
-            "hint": (
-                "poll gms_rt_burn_status(operation_id=...) every 20-30s; "
-                "each MCP call stays short"
-            ),
-        }), False
-    except OSError as error:
-        return f"failed to start background burn: {error}", True
+    # --async：Controller 侧登记任务后立即返回 operation_id；本进程不持
+    # 有烧写生命周期，也不落盘 meta/日志，随后由 gms_rt_burn_status 读任务记录。
+    return run_cli("gms-rt-burn-firmware", [*args, "--async"], env_extra=env_extra)
 
 
 def burn_status_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
-    """Poll a background burn operation started with wait=false."""
+    """Read one accepted burn from the Controller task record.
+
+    Reads the durable record owned by the calling account, so status survives
+    this MCP process, its restart and a Controller restart.
+    """
     operation_id = str(arguments.get("operation_id") or "").strip()
-    # First check: cheap charset bound. The second check below must mirror
-    # the generator in start_burn_operation ("burn-<epoch>-<pid>-<hex3>"):
-    # digits are inside [0-9a-f-], so the loose class happens to accept the
-    # generated ids, but the exact pattern keeps the two in visible lockstep.
-    if not operation_id or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", operation_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", operation_id):
         return "Missing or invalid required argument: operation_id", True
-    op_dir = _burn_operations_dir() / operation_id
-    meta_path = op_dir / "meta.json"
-    log_path = op_dir / "output.log"
-    if not meta_path.is_file() or not re.fullmatch(
-        r"burn-[0-9]+-[0-9]+-[0-9a-f]{6}", operation_id
-    ):
-        return f"operation not found: {operation_id}", True
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return f"operation metadata unreadable: {operation_id}", True
-    pid = int(meta.get("pid") or 0)
-    running = bool(pid) and _process_alive(pid)
-    try:
-        log_text = log_path.read_text(
-            encoding="utf-8", errors="ignore"
-        ) if log_path.is_file() else ""
-    except OSError:
-        log_text = ""
-    payload: dict[str, Any] = {
-        "ok": True,
-        "operation_id": operation_id,
-        "command": meta.get("command"),
-        "status": "running" if running else "finished",
-    }
-    if not running:
-        # CLI 已退出：从日志尾部提取 JSON envelope 作为最终结果。
-        final = None
-        for line in reversed(log_text.splitlines()):
-            line = line.strip()
-            if line.startswith("{"):
-                try:
-                    candidate = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(candidate, dict) and "ok" in candidate:
-                    final = candidate
-                    break
-        if final is not None:
-            payload["result"] = final
-            payload["exit_code"] = final.get("exit_code")
-        else:
-            payload["diagnostics"] = bounded_text(log_text)[:MAX_OUTPUT_BYTES]
-    else:
-        # 运行中：给一段尾部日志帮助判断进度。
-        payload["recent_output"] = bounded_text(log_text)
-    return json.dumps(payload, ensure_ascii=False), False
+    return run_cli("gms-rt-burn-status", [operation_id])
 
 
 def reports_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -1439,12 +1099,28 @@ def describe_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     command = str(arguments.get("command") or "").strip()
     if not command:
         return "Missing required argument: command", True
-    normalized = normalize_command(command)
     catalog = _load_catalog()
     if catalog is None:
         return (
             "denied: unable to load the CLI command catalog; check the "
             "bundled CLI (jq required) and GMS_REMOTE_TEST_SERVER settings",
+            True,
+        )
+    if command.startswith("gms_rt_"):
+        tool = next((item for item in tools() if item["name"] == command), None)
+        if tool is None:
+            return f"unknown tool: {command}", True
+        descriptor = _mcp_command_descriptors(catalog).get(command)
+        return json.dumps(
+            {"tool": tool, "command": descriptor}, ensure_ascii=False, separators=(",", ":")
+        ), False
+    normalized = cli_inventory.canonical_command_name(command)
+    if normalized is None:
+        # Fail closed on input that cannot be a command name instead of
+        # probing the catalog with arbitrary text.
+        return (
+            f"invalid command name: {command}. Use a registered gms-rt-* "
+            "name; call gms_rt_commands to list commands.",
             True,
         )
     descriptor = catalog.get(normalized)
@@ -1466,7 +1142,13 @@ def commands_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             "(jq required) and GMS_REMOTE_TEST_SERVER settings",
             True,
         )
-    return _catalog_lines(catalog, group=arguments.get("group")), False
+    try:
+        rendered = _catalog_lines(
+            catalog, group=arguments.get("group"), query=arguments.get("query")
+        )
+    except ValueError as error:
+        return f"invalid command filter: {error}", True
+    return rendered, False
 
 
 def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -1499,7 +1181,14 @@ def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             "Call gms_rt_commands to list commands.",
             True,
         )
-    if not descriptor.get("agent_safe_unattended"):
+    if (
+        descriptor.get("agent_safe_unattended") is not True
+        or descriptor.get("mode") != "read_only"
+        or any(descriptor.get(key) for key in (
+            "requires_explicit_authorization", "requires_elevation",
+            "human_session_required", "external_side_effects",
+        ))
+    ):
         guidance = (
             "Use the dedicated typed MCP tool with explicit confirmation, "
             "or run it manually via the gms-rt CLI."
@@ -1544,9 +1233,11 @@ def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     for item in args:
         if item in transport_switches or any(item.startswith(f"{name}=") for name in transport_switches):
             return "denied: MCP cannot override profile, authentication, server, or TLS settings", True
-    stdin_text = arguments.get("password_stdin")
-    if stdin_text is not None and not isinstance(stdin_text, str):
-        return "password_stdin must be a string", True
+    # The generic runner only accepts unattended read-only commands.
+    # Human secrets must never pass through this route even as stdin:
+    # credential changes belong to the separately gated human CLI flow.
+    if "password_stdin" in arguments:
+        return "denied: generic MCP runner cannot accept human password input", True
     timeout = None
     if arguments.get("timeout") is not None:
         try:
@@ -1556,7 +1247,6 @@ def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     return run_cli(
         command,
         args,
-        stdin_text=None if stdin_text is None else f"{stdin_text}\n",
         timeout=timeout,
     )
 
@@ -1588,13 +1278,14 @@ def tools() -> list[dict[str, Any]]:
             "gms_rt_context",
             "gms_rt_commands",
             "gms_rt_describe",
-            "gms_rt_auth_status",
         }
+        if requested != {"light"}:
+            always.add("gms_rt_auth_status")
         all_tools = [
             tool
             for tool in all_tools
             if tool["name"] in always
-            or bool(_TOOLSETS.get(tool["name"], {"core"}) & requested)
+            or bool(_TOOL_REGISTRY.toolsets.get(tool["name"], set()) & requested)
         ]
     # Claim review may run under a Controller-set repair policy: only the
     # approved source tools stay visible (pre-dispatch fence, not advice).
@@ -1603,134 +1294,43 @@ def tools() -> list[dict[str, Any]]:
         tool for tool in all_tools
         if mcp_repair_policy.tool_visible(tool["name"], policy)
     ]
-    return [_decorate_tool(tool) for tool in all_tools]
+    descriptors = _mcp_command_descriptors(_load_catalog() or {})
+    return [_decorate_tool(tool, descriptors.get(tool["name"])) for tool in all_tools]
 
 
-_TOOLSETS = {
-    "gms_rt_apk_deploy": {"admin"},
-    "gms_rt_apk_deployment_status": {"core", "admin"},
-    "gms_rt_debug_session_request": {"admin"},
-    "gms_rt_debug_session_status": {"core", "admin"},
-    "gms_rt_debug_session_revoke": {"admin"},
-    "gms_rt_debug_action": {"admin"},
-    "gms_rt_devices_db_query": {"device_evidence"},
-    "gms_rt_test_start": {"test"},
-    "gms_rt_jobs_list": {"test"},
-    "gms_rt_jobs_status": {"test"},
-    "gms_rt_jobs_wait": {"test"},
-    "gms_rt_jobs_events": {"test"},
-    "gms_rt_jobs_follow": {"test"},
-    "gms_rt_jobs_cancel": {"test"},
-    "gms_rt_test_suites_list": {"test"},
-    "gms_rt_reports_list": {"test"},
-    "gms_rt_burn_firmware": {"admin"},
-    "gms_rt_burn_status": {"admin"},
-    "gms_rt_shell_exec": {"admin"},
-    "gms_rt_approval_create": {"admin"},
-    **{
-        name: {"evidence"}
-        for name in (
-            "gms_rt_apk_resolve",
-            "gms_rt_apk_analyze",
-            "gms_rt_apk_status",
-            "gms_rt_apk_manifest",
-            "gms_rt_apk_search",
-            "gms_rt_apk_source",
-            "gms_rt_redmine_issue_fetch",
-            "gms_rt_redmine_issue",
-            "gms_rt_redmine_triage",
-            "gms_rt_redmine_history_search",
-            "gms_rt_redmine_references",
-            "gms_rt_redmine_journals",
-            "gms_rt_redmine_attachments",
-            "gms_rt_redmine_attachment_download",
-            "gms_rt_redmine_artifact_failures",
-            "gms_rt_redmine_artifact_search",
-            "gms_rt_redmine_artifact_search_batch",
-            "gms_rt_redmine_artifact_read",
-            "gms_rt_redmine_image",
-            "gms_rt_apk_analyze_attachment",
-            "gms_rt_apk_source_search",
-            "gms_rt_apk_source_read",
-            "gms_rt_sdk_sources",
-            "gms_rt_sdk_search",
-            "gms_rt_sdk_read",
-            "gms_rt_knowledge_search",
-        )
-    },
-    # 只读设备实证工具集：晨报分析器绑定 device_serial 时与 evidence 一并
-    # 放行（daily_brief_config.analyzer_env_extra）。全部是只读诊断：
-    # 截图/UI 树/快照/logcat dump/只读 shell 白名单/设备信息与等待。
-    # gms_rt_shell_exec（需用户 approval token）不放入本集合；
-    # gms_rt_device_console 只读保留日志，属于设备证据。
-    **{
-        name: {"device_evidence"}
-        for name in (
-            "gms_rt_devices_screencap",
-            "gms_rt_devices_snapshot",
-            "gms_rt_devices_ui_dump",
-            "gms_rt_shell",
-            "gms_rt_device_info",
-            "gms_rt_device_wait",
-            "gms_rt_logcat",
-            "gms_rt_device_console",
-        )
-    },
-}
-
-
-def _decorate_tool(tool: dict[str, Any]) -> dict[str, Any]:
-    """Add MCP safety hints without changing existing input contracts.
-
-    Safety metadata comes from the CLI CommandSpec catalog
-    (gms-rt-system-commands → gms-rt-system-command-describe, the single
-    source of command metadata). The static sets below only
-    cover the small number of MCP tools with no CLI counterpart
-    (approval/enroll/password flows); anything bound to a gms-rt-*
-    command derives its hints from the catalog so a new command cannot
-    drift from its declared mode/agent-safety.
-    """
-
-    result = dict(tool)
-    name = str(result.get("name", ""))
-    suffix = name[len("gms_rt_"):] if name.startswith("gms_rt_") else name
-    cli_command = "gms-rt-" + suffix.replace("_", "-")
-    descriptor = _command_safety(cli_command)
-    mutating = name in {
-        "gms_rt_test_start",
-        "gms_rt_jobs_cancel",
-        "gms_rt_burn_firmware",
-        "gms_rt_shell_exec",
-        "gms_rt_agent_enroll",
-        "gms_rt_approval_create",
-        "gms_rt_auth_login",
-        "gms_rt_auth_elevate",
-        "gms_rt_apk_analyze",
-        "gms_rt_apk_analyze_attachment",
-        "gms_rt_apk_deploy",
-        "gms_rt_debug_session_request",
-        "gms_rt_debug_session_revoke",
-        "gms_rt_debug_action",
+def _mcp_command_descriptors(catalog: dict[str, Any]) -> dict[str, Any]:
+    return {
+        name: descriptor
+        for descriptor in catalog.values()
+        for name in descriptor.get("mcp_tools", ())
     }
+
+
+def _decorate_tool(tool: dict[str, Any], descriptor: dict[str, Any] | None) -> dict[str, Any]:
+    """Describe the registered CLI command and any narrower typed policy."""
+    result = dict(tool)
+    name = result["name"]
+    read_only = name in {"gms_rt_run", "gms_rt_burn_status", "gms_rt_shell", "gms_rt_logcat"}
     destructive = name in {"gms_rt_burn_firmware", "gms_rt_shell_exec"}
     if descriptor is not None:
-        # Catalog-derived: mutating iff the CLI declares the command
-        # mutating or requiring explicit authorization/elevation.
-        mutating = mutating or bool(
-            descriptor.get("mode") == "mutating"
-            or descriptor.get("requires_explicit_authorization")
-            or descriptor.get("requires_elevation")
+        command = descriptor["name"]
+        if command not in result["description"]:
+            result["description"] += f" CLI equivalent: {command}."
+        read_only = read_only or (
+            descriptor.get("mode") == "read_only"
+            and not descriptor.get("requires_explicit_authorization")
+            and not descriptor.get("requires_elevation")
         )
-        destructive = destructive or (
+        destructive = destructive or (not read_only and
             descriptor.get("external_side_effects") is True
             and descriptor.get("resource_intensive") is True
         )
     result.setdefault(
         "annotations",
         {
-            "readOnlyHint": not mutating,
+            "readOnlyHint": read_only,
             "destructiveHint": destructive,
-            "idempotentHint": not mutating,
+            "idempotentHint": read_only,
             "openWorldHint": True,
         },
     )
@@ -1738,7 +1338,11 @@ def _decorate_tool(tool: dict[str, Any]) -> dict[str, Any]:
 
 
 def _all_tools() -> list[dict[str, Any]]:
-    return [dict(tool) for tool in mcp_tool_schemas.ALL_TOOLS + mcp_deployment_tools.SCHEMAS + mcp_debug_tools.SCHEMAS]
+    """Public tool projections in the registry's listing order."""
+    return [
+        {key: tool[key] for key in ("name", "description", "inputSchema")}
+        for tool in _TOOL_REGISTRY.tools
+    ]
 
 
 
@@ -1751,6 +1355,10 @@ def response(request_id: Any, result: Any = None, error: Any = None) -> None:
         payload["error"] = error
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+def cluster_workers_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
+    return run_cli("gms-rt-cluster-workers")
 
 
 def cluster_devices_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -1800,70 +1408,116 @@ sdk_sources_tool = functools.partial(mcp_evidence_tools.sdk_sources_tool, _call_
 sdk_search_tool = functools.partial(mcp_evidence_tools.sdk_search_tool, _call_cli)
 sdk_read_tool = functools.partial(mcp_evidence_tools.sdk_read_tool, _call_cli)
 knowledge_search_tool = functools.partial(mcp_evidence_tools.knowledge_search_tool, _call_cli)
+# Typed deployment and debug requests keep exact Worker/device targeting and
+# session references; the CLI owns the authorization, SSH and approval checks.
+apk_deploy_tool = functools.partial(mcp_deployment_tools.apk_deploy_tool, _call_cli)
+apk_deployment_status_tool = functools.partial(
+    mcp_deployment_tools.apk_deployment_status_tool, _call_cli)
+devices_db_query_tool = functools.partial(mcp_deployment_tools.devices_db_query_tool, _call_cli)
+debug_session_request_tool = functools.partial(
+    mcp_debug_tools.debug_session_request_tool, _call_cli)
+debug_session_status_tool = functools.partial(mcp_debug_tools.debug_session_status_tool, _call_cli)
+debug_session_revoke_tool = functools.partial(mcp_debug_tools.debug_session_revoke_tool, _call_cli)
+debug_action_tool = functools.partial(mcp_debug_tools.debug_action_tool, _call_cli)
 
 
-_TOOL_HANDLERS = {
-    **mcp_deployment_tools.handlers(run_cli),
-    **mcp_debug_tools.handlers(run_cli),
-    "gms_rt_context": context_tool,
-    "gms_rt_run": run_tool,
-    "gms_rt_commands": commands_tool,
-    "gms_rt_describe": describe_tool,
-    "gms_rt_devices": devices_tool,
-    "gms_rt_device_console": device_console_tool,
-    "gms_rt_device_info": device_info_tool,
-    "gms_rt_device_wait": device_wait_tool,
-    "gms_rt_cluster_workers": lambda args: run_cli("gms-rt-cluster-workers"),
-    "gms_rt_cluster_devices": cluster_devices_tool,
-    "gms_rt_auth_status": auth_status_tool,
-    "gms_rt_auth_login": auth_login_tool,
-    "gms_rt_auth_elevate": auth_elevate_tool,
-    "gms_rt_agent_enroll": agent_enroll_tool,
-    "gms_rt_approval_create": approval_create_tool,
-    "gms_rt_burn_firmware": burn_firmware_tool,
-    "gms_rt_burn_status": burn_status_tool,
-    "gms_rt_test_start": test_start_tool,
-    "gms_rt_jobs_list": jobs_list_tool,
-    "gms_rt_jobs_status": jobs_status_tool,
-    "gms_rt_jobs_wait": jobs_wait_tool,
-    "gms_rt_jobs_cancel": jobs_cancel_tool,
-    "gms_rt_jobs_events": jobs_events_tool,
-    "gms_rt_jobs_follow": jobs_follow_tool,
-    "gms_rt_test_suites_list": test_suites_list_tool,
-    "gms_rt_devices_ui_dump": devices_ui_dump_tool,
-    "gms_rt_devices_snapshot": devices_snapshot_tool,
-    "gms_rt_reports_list": reports_tool,
-    "gms_rt_apk_resolve": apk_resolve_tool,
-    "gms_rt_apk_analyze": apk_analyze_tool,
-    "gms_rt_apk_status": apk_status_tool,
-    "gms_rt_apk_manifest": apk_manifest_tool,
-    "gms_rt_apk_search": apk_search_tool,
-    "gms_rt_apk_source": apk_source_tool,
-    "gms_rt_redmine_issue_fetch": redmine_issue_fetch_tool,
-    "gms_rt_redmine_issue": redmine_issue_tool,
-    "gms_rt_redmine_triage": redmine_triage_tool,
-    "gms_rt_redmine_history_search": redmine_history_search_tool,
-    "gms_rt_redmine_references": redmine_references_tool,
-    "gms_rt_redmine_journals": redmine_journals_tool,
-    "gms_rt_redmine_attachments": redmine_attachments_tool,
-    "gms_rt_redmine_attachment_download": redmine_attachment_download_tool,
-    "gms_rt_redmine_artifact_failures": redmine_artifact_failures_tool,
-    "gms_rt_redmine_artifact_search": redmine_artifact_search_tool,
-    "gms_rt_redmine_artifact_search_batch": redmine_artifact_search_batch_tool,
-    "gms_rt_redmine_artifact_read": redmine_artifact_read_tool,
-    "gms_rt_redmine_image": redmine_image_tool,
-    "gms_rt_devices_screencap": devices_screencap_tool,
-    "gms_rt_apk_analyze_attachment": apk_analyze_attachment_tool,
-    "gms_rt_apk_source_search": apk_source_search_tool,
-    "gms_rt_apk_source_read": apk_source_read_tool,
-    "gms_rt_sdk_sources": sdk_sources_tool,
-    "gms_rt_sdk_search": sdk_search_tool,
-    "gms_rt_sdk_read": sdk_read_tool,
-    "gms_rt_knowledge_search": knowledge_search_tool,
-    "gms_rt_shell": shell_tool,
-    "gms_rt_logcat": logcat_tool,
-    "gms_rt_shell_exec": shell_exec_tool,
+# Handler identifiers in cli/mcp-tool-schemas.json resolve only through this
+# table: the complete set of callable implementations the registry may bind.
+# An identifier missing here fails at load time; nothing is looked up by name
+# in this module's namespace.
+_ADAPTERS = {
+    "context_tool": context_tool,
+    "run_tool": run_tool,
+    "commands_tool": commands_tool,
+    "describe_tool": describe_tool,
+    "devices_tool": devices_tool,
+    "device_console_tool": device_console_tool,
+    "device_info_tool": device_info_tool,
+    "device_wait_tool": device_wait_tool,
+    "cluster_workers_tool": cluster_workers_tool,
+    "cluster_devices_tool": cluster_devices_tool,
+    "auth_status_tool": auth_status_tool,
+    "auth_login_tool": auth_login_tool,
+    "auth_elevate_tool": auth_elevate_tool,
+    "agent_enroll_tool": agent_enroll_tool,
+    "approval_create_tool": approval_create_tool,
+    "burn_firmware_tool": burn_firmware_tool,
+    "burn_status_tool": burn_status_tool,
+    "test_start_tool": test_start_tool,
+    "jobs_list_tool": jobs_list_tool,
+    "jobs_status_tool": jobs_status_tool,
+    "jobs_wait_tool": jobs_wait_tool,
+    "jobs_cancel_tool": jobs_cancel_tool,
+    "jobs_events_tool": jobs_events_tool,
+    "jobs_follow_tool": jobs_follow_tool,
+    "test_suites_list_tool": test_suites_list_tool,
+    "devices_ui_dump_tool": devices_ui_dump_tool,
+    "devices_snapshot_tool": devices_snapshot_tool,
+    "shell_tool": shell_tool,
+    "logcat_tool": logcat_tool,
+    "shell_exec_tool": shell_exec_tool,
+    "reports_tool": reports_tool,
+    "apk_resolve_tool": apk_resolve_tool,
+    "apk_analyze_tool": apk_analyze_tool,
+    "apk_status_tool": apk_status_tool,
+    "apk_manifest_tool": apk_manifest_tool,
+    "apk_search_tool": apk_search_tool,
+    "apk_source_tool": apk_source_tool,
+    "redmine_issue_fetch_tool": redmine_issue_fetch_tool,
+    "redmine_issue_tool": redmine_issue_tool,
+    "redmine_triage_tool": redmine_triage_tool,
+    "redmine_references_tool": redmine_references_tool,
+    "redmine_history_search_tool": redmine_history_search_tool,
+    "redmine_journals_tool": redmine_journals_tool,
+    "redmine_attachments_tool": redmine_attachments_tool,
+    "redmine_artifact_failures_tool": redmine_artifact_failures_tool,
+    "redmine_attachment_download_tool": redmine_attachment_download_tool,
+    "redmine_artifact_search_tool": redmine_artifact_search_tool,
+    "redmine_artifact_search_batch_tool": redmine_artifact_search_batch_tool,
+    "redmine_artifact_read_tool": redmine_artifact_read_tool,
+    "devices_screencap_tool": devices_screencap_tool,
+    "redmine_image_tool": redmine_image_tool,
+    "apk_analyze_attachment_tool": apk_analyze_attachment_tool,
+    "apk_source_search_tool": apk_source_search_tool,
+    "apk_source_read_tool": apk_source_read_tool,
+    "sdk_sources_tool": sdk_sources_tool,
+    "sdk_search_tool": sdk_search_tool,
+    "sdk_read_tool": sdk_read_tool,
+    "knowledge_search_tool": knowledge_search_tool,
+    "apk_deploy_tool": apk_deploy_tool,
+    "apk_deployment_status_tool": apk_deployment_status_tool,
+    "devices_db_query_tool": devices_db_query_tool,
+    "debug_session_request_tool": debug_session_request_tool,
+    "debug_session_status_tool": debug_session_status_tool,
+    "debug_session_revoke_tool": debug_session_revoke_tool,
+    "debug_action_tool": debug_action_tool,
 }
+
+
+def _bind_handlers(registry) -> dict:
+    """Bind each registry tool to exactly one adapter from the table.
+
+    The binding is a bijection. A shared or orphaned adapter would be a
+    second name for a trusted implementation that the per-tool visibility
+    filter and the repair policy, both keyed by tool name, cannot see.
+    """
+    handlers = {}
+    owners = {}
+    for tool in registry.tools:
+        adapter = tool["handler"]
+        if adapter not in _ADAPTERS:
+            raise ValueError(f"unknown MCP handler identifier: {adapter}")
+        if adapter in owners:
+            raise ValueError(f"adapter shared by {owners[adapter]} and {tool['name']}: {adapter}")
+        owners[adapter] = tool["name"]
+        handlers[tool["name"]] = _ADAPTERS[adapter]
+    orphans = sorted(set(_ADAPTERS) - set(owners))
+    if orphans:
+        raise ValueError("adapters without a declared tool: " + ", ".join(orphans))
+    return handlers
+
+
+_TOOL_HANDLERS = _bind_handlers(_TOOL_REGISTRY)
 
 
 def handle(message: dict[str, Any]) -> None:

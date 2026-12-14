@@ -186,10 +186,8 @@ class AgentRegressionTests(unittest.TestCase):
                 "current_attempt_id": "attempt-1",
             },
         ])
-        repository = SimpleNamespace(
-            get_job=MagicMock(side_effect=lambda _job_id: next(jobs))
-        )
-        cluster = SimpleNamespace(repository=repository)
+        jobs_record = MagicMock(side_effect=lambda _job_id: next(jobs))
+        cluster = SimpleNamespace(jobs=SimpleNamespace(record=jobs_record))
         session = {
             "session_id": "agent-cluster-monitor",
             "client_id": "runtime-actor",
@@ -233,7 +231,7 @@ class AgentRegressionTests(unittest.TestCase):
             assistant_api._agent_sessions.pop(session["session_id"], None)
             assistant_api._agent_monitor_tasks.pop(session["session_id"], None)
 
-        self.assertEqual(repository.get_job.call_count, len(active_statuses) + 1)
+        self.assertEqual(jobs_record.call_count, len(active_statuses) + 1)
         self.assertEqual(session["status"], "done")
         self.assertIsNone(session["active_run"])
         self.assertEqual(
@@ -246,45 +244,22 @@ class AgentRegressionTests(unittest.TestCase):
             )
         )
 
-    def test_local_durable_job_keeps_agent_workspace_in_single_host_mode(self):
-        session = {
-            "session_id": "agent-local-durable",
-            "active_run": {},
-            "workspace_context": {},
-            "steps": [],
-        }
-        plan = {
+    def test_plain_agent_on_controller_submits_through_ats_workflow(self):
+        from features.assistant.plain_test_submission import automation_body_for_plain_test
+
+        body = automation_body_for_plain_test({
+            "type": "test_execution",
+            "operation_id": "agent-local-op",
             "request": {
                 "worker_id": "ats-worker-controller",
-                "devices": ["SERIAL-1"],
-                "test_type": "CTS",
+                "devices": ["SERIAL-1"], "test_type": "CTS",
                 "test_suite": "/suite/tools",
-            }
-        }
-
-        async def start_local_durable(_request, help=False, req=None):
-            self.assertFalse(help)
-            self.assertEqual(req.worker_id, "ats-worker-controller")
-            return {
-                "success": True,
-                "data": {
-                    "cluster_job_id": "job-local",
-                    "attempt_id": "attempt-local",
-                    "worker_id": "ats-worker-controller",
-                },
-            }
-
-        with patch("features.test_execution.start_test", side_effect=start_local_durable):
-            result = asyncio.run(
-                test_runs._start_test_with_plan(
-                    session, SimpleNamespace(), plan
-                )
-            )
-
-        self.assertTrue(result["success"])
-        self.assertEqual(session["workspace_context"]["scope_mode"], "single")
-        self.assertEqual(session["workspace_context"]["worker_id"], "ats-worker-controller")
-        self.assertEqual(session["active_run"]["cluster_job_id"], "job-local")
+            },
+        })
+        self.assertEqual(body["source_type"], "assistant_chat")
+        self.assertEqual(body["source_key"], "agent-op:agent-local-op")
+        self.assertEqual(body["test_plan"]["worker_id"], "ats-worker-controller")
+        self.assertEqual(body["test_plan"]["flash"]["mode"], "skip")
 
 
 if __name__ == "__main__":

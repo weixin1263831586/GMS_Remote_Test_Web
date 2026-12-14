@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import paramiko
 from fastapi import APIRouter, Depends, Query, Request
@@ -19,8 +19,15 @@ from features.auth import (
     require_permission,
     require_permission_when_auth_required,
 )
+from features.build.provenance import BuildEvidenceError, device_version_from_snapshot
 from features.build.repository import BuildStore
-from features.build.service import BuildExecutionError, BuildNotFoundError, BuildService
+from features.build.service import (
+    BUILD_LOG_PAGE_MAX_BYTES,
+    BuildExecutionError,
+    BuildLogPageConflictError,
+    BuildNotFoundError,
+    BuildService,
+)
 from features.users import owner_id_from_request
 from foundation.config import settings
 from foundation.config_paths import build_servers_path
@@ -256,18 +263,115 @@ async def tail_build_log(
     job_id: str,
     request: Request,
     lines: int = Query(200, ge=1, le=5000),
+    byte_offset: int | None = Query(None, ge=0),
+    byte_limit: int = Query(BUILD_LOG_PAGE_MAX_BYTES, ge=1, le=BUILD_LOG_PAGE_MAX_BYTES),
+    expected_generation: int | None = Query(None, ge=0),
+    include_digest: bool = Query(False),
+    expected_sha256: Annotated[str | None, Query(pattern=r"^[a-fA-F0-9]{64}$")] = None,
+    # 认证 ≠ 授权:读取构建日志也算证据访问,build.read 与 owner 分区在打开
+    # 任何远端/本地文件之前先判定。
     _user: CurrentUser | None = Depends(
         require_permission_when_auth_required("build.read")
     ),
 ):
+    """Tail the build log, or read one exact byte page when ``byte_offset`` is given.
+
+    ``byte_offset`` opts into the byte-page contract (base64 content plus a
+    coverage window a follower resumes from); omitting it keeps the line-tail
+    response unchanged. ``expected_generation``, ``include_digest`` and
+    ``expected_sha256`` select the byte-page response. A supplied SHA-256
+    requires a final log with the same content digest.
+    """
+    page_mode = (
+        byte_offset is not None or expected_generation is not None
+        or include_digest or expected_sha256 is not None
+    )
     try:
         _owned_build_job(job_id, request)
+        if page_mode:
+            page = await run_in_threadpool(
+                build_service.read_log_page,
+                job_id,
+                byte_offset=int(byte_offset or 0),
+                byte_limit=byte_limit,
+                expected_generation=expected_generation,
+                include_digest=include_digest,
+                **({"expected_sha256": expected_sha256} if expected_sha256 is not None else {}),
+            )
+            return {"success": True, "data": page}
         text = await run_in_threadpool(build_service.tail_log, job_id, lines=lines)
     except BuildNotFoundError as exc:
         return error_response(str(exc), 404)
+    except BuildLogPageConflictError as exc:
+        return ApiError.conflict(str(exc)).to_response()
     except BuildExecutionError as exc:
         return _build_error_response(exc, action="读取构建日志")
     return {"success": True, "data": {"text": text}}
+
+
+@router.get("/jobs/{job_id}/evidence")
+async def get_build_evidence(
+    job_id: str,
+    request: Request,
+    _user: CurrentUser | None = Depends(
+        require_permission_when_auth_required("build.read")
+    ),
+):
+    """编译事件、产物摘要与工作区 manifest 固定版本（只读证据）。"""
+    try:
+        _owned_build_job(job_id, request)
+        evidence = await run_in_threadpool(build_service.build_evidence, job_id)
+    except BuildNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except BuildExecutionError as exc:
+        return _build_error_response(exc, action="读取构建证据")
+    return {"success": True, "data": evidence}
+
+
+@router.post("/jobs/{job_id}/evidence/seal")
+async def seal_build_evidence(
+    job_id: str,
+    request: Request,
+    _user: CurrentUser = Depends(require_permission("build.execute")),
+):
+    """封存已完成任务的产物摘要与最终日志摘要（幂等重试入口）。"""
+    try:
+        _owned_build_job(job_id, request)
+        evidence = await run_in_threadpool(build_service.seal_job_evidence, job_id)
+    except BuildNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except BuildLogPageConflictError as exc:
+        return ApiError.conflict(str(exc)).to_response()
+    except BuildExecutionError as exc:
+        return _build_error_response(exc, action="封存构建证据")
+    return {"success": True, "data": evidence}
+
+
+@router.post("/jobs/{job_id}/device-binding")
+async def bind_build_device_version(
+    job_id: str,
+    req: dict[str, Any],
+    request: Request,
+    _user: CurrentUser | None = Depends(
+        require_permission_when_auth_required("build.read")
+    ),
+):
+    """比较调用方提交的指纹与封存的构建指纹，返回比较结果。"""
+    try:
+        _owned_build_job(job_id, request)
+        device_version = device_version_from_snapshot(req.get("device_version") or {})
+        result = await run_in_threadpool(
+            build_service.bind_device_version, job_id, device_version
+        )
+    except BuildNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except BuildEvidenceError as exc:
+        if exc.conflict:
+            return ApiError.conflict(str(exc)).to_response()
+        return ApiError.from_status(str(exc), 422).to_response()
+    except (BuildExecutionError, ValueError) as exc:
+        return _build_error_response(exc, action="校验构建与设备版本绑定")
+    return {"success": True, "data": result}
 
 
 @router.post("/jobs/{job_id}/cancel")

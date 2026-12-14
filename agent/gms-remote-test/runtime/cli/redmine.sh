@@ -227,23 +227,51 @@ gms-rt-redmine-attachment-download() {
         mkdir -p -- "$output_dir" || { error "Cannot create download directory: $output_dir"; return "$GMS_RT_EXIT_OPERATION"; }
     fi
     [ ! -e "$output" ] && [ ! -L "$output" ] || { error "Output already exists: $output"; return "$GMS_RT_EXIT_CONFLICT"; }
-    local curl_status status_file tmp_output
+    local curl_status status_file tmp_output headers_file server_sha size sha verified=false
     status_file=$(mktemp "${TMPDIR:-/tmp}/gms-rt-dl-status.XXXXXX") || return "$GMS_RT_EXIT_OPERATION"
     tmp_output=$(mktemp "$(dirname -- "$output")/.gms-rt-dl-body.XXXXXX") || { rm -f -- "$status_file"; return "$GMS_RT_EXIT_OPERATION"; }
+    headers_file=$(mktemp "${TMPDIR:-/tmp}/gms-rt-dl-headers.XXXXXX") || {
+        rm -f -- "$status_file" "$tmp_output"
+        return "$GMS_RT_EXIT_OPERATION"
+    }
     # 先落临时文件：非 200 时响应体是 JSON 错误（如 scope_required），
     # 不能写进目标输出再整文件删除（否则错误详情会丢失）。
     _gms_curl_authenticated -sS \
-        -o "$tmp_output" -w '%{http_code}' --max-time "$CURL_TIMEOUT" \
+        -o "$tmp_output" -D "$headers_file" -w '%{http_code}' --max-time "$CURL_TIMEOUT" \
         "${API_BASE}/redmine-agent/artifacts/$(_urlencode "$artifact_id")/download" > "$status_file"
     local request_status=$?
     if [ "${_gms_authenticated_request_auth_failed:-0}" = "1" ]; then
-        rm -f -- "$status_file" "$tmp_output"
+        rm -f -- "$status_file" "$tmp_output" "$headers_file"
         return "$GMS_RT_EXIT_AUTH"
     fi
     curl_status=$(cat "$status_file" 2>/dev/null)
-    rm -f -- "$status_file"
+    server_sha=$(awk '
+        /^HTTP\// { sha = "" }
+        tolower($1) == "x-evidence-sha256:" { sub(/\r$/, "", $2); sha = tolower($2) }
+        END { print sha }
+    ' "$headers_file")
+    rm -f -- "$status_file" "$headers_file"
     case "$curl_status" in
         200)
+            if [ "$request_status" -ne 0 ]; then
+                rm -f -- "$tmp_output"
+                error "The attachment transfer did not complete"
+                return "$GMS_RT_EXIT_NETWORK"
+            fi
+            sha=$(sha256sum < "$tmp_output") || {
+                rm -f -- "$tmp_output"
+                error "Could not calculate the attachment SHA-256"
+                return "$GMS_RT_EXIT_OPERATION"
+            }
+            sha="${sha%% *}"
+            if [ -n "$server_sha" ]; then
+                if [ "$sha" != "$server_sha" ]; then
+                    rm -f -- "$tmp_output"
+                    error "Attachment SHA-256 differs from the Controller's evidence record"
+                    return "$GMS_RT_EXIT_OPERATION"
+                fi
+                verified=true
+            fi
             ln -- "$tmp_output" "$output" || {
                 rm -f -- "$tmp_output"
                 error "Output could not be created without overwriting: $output"
@@ -266,13 +294,11 @@ gms-rt-redmine-attachment-download() {
             return "$exit_code"
             ;;
     esac
-    local size sha
     size=$(stat -c '%s' "$output" 2>/dev/null || echo 0)
-    sha=$(sha256sum "$output" 2>/dev/null | awk '{print $1}' || echo "")
     if [ "$GMS_RT_OUTPUT" = "json" ]; then
         jq -cn --arg artifact_id "$artifact_id" --arg path "$output" \
-            --arg size "$size" --arg sha256 "$sha" \
-            '{success: true, artifact_id: $artifact_id, saved_path: $path, size_bytes: ($size | tonumber), sha256: $sha256}'
+            --arg size "$size" --arg sha256 "$sha" --argjson verified "$verified" \
+            '{success: true, artifact_id: $artifact_id, saved_path: $path, size_bytes: ($size | tonumber), sha256: $sha256, sha256_verified: $verified}'
     else
         success "Saved $output ($size bytes)"
         [ -n "$sha" ] && echo "sha256: $sha"
@@ -500,16 +526,28 @@ gms-rt-artifact-read() {
 }
 
 gms-rt-redmine-artifact-failures() {
-    local artifact_id="$1"
+    local artifact_id="${1:-}" offset=0 limit=50 option
     [ -z "$artifact_id" ] && { error "Artifact ID required. Usage: gms-rt-redmine-artifact-failures <artifact_id>"; return "$GMS_RT_EXIT_USAGE"; }
+    shift
+    while [ "$#" -gt 0 ]; do
+        option="$1"
+        shift
+        [ "$#" -gt 0 ] || return "$GMS_RT_EXIT_USAGE"
+        case "$option" in
+            --offset) offset="$1" ;;
+            --limit) limit="$1" ;;
+            *) return "$GMS_RT_EXIT_USAGE" ;;
+        esac
+        shift
+    done
     check_jq
-    local url="/redmine-agent/artifacts/$(_urlencode "$artifact_id")/failures"
+    local url="/redmine-agent/artifacts/$(_urlencode "$artifact_id")/failures?offset=$(_urlencode "$offset")&limit=$(_urlencode "$limit")"
     if [ "$GMS_RT_OUTPUT" = "json" ]; then
         api_call "$url" "GET" | jq '.'
         return $?
     fi
     api_call "$url" "GET" | jq -r '.data |
-        "parser: \(.parser // "-")  failures: \(.total // 0)",
+        "parser: \(.parser // "-")  failures: \(.total // 0)  next offset: \(.next_offset // "-")",
         (if .note then "  note: \(.note)" else empty end),
         (.failures[] | "[\(.module)] \(.test)  (\(.result))\n  \(.first_stack_line // "-")\n  src: \(.source)")'
 }
@@ -689,11 +727,26 @@ gms-rt-apk-analyze-attachment() {
     fi
 }
 
+_gms_rt_source_window_query() {
+    local offset="$1" limit="$2" unit="$3" expected_sha256="$4"
+    case "$unit" in
+        lines) limit="${limit:-400}" ;;
+        bytes) limit="${limit:-65536}" ;;
+        *) error "--unit must be lines or bytes"; return "$GMS_RT_EXIT_USAGE" ;;
+    esac
+    printf '&offset=%s&limit=%s' "$(_urlencode "$offset")" "$(_urlencode "$limit")"
+    if [ "$unit" = bytes ]; then
+        printf '&unit=bytes'
+    fi
+    if [ -n "$expected_sha256" ]; then
+        printf '&expected_sha256=%s' "$(_urlencode "$expected_sha256")"
+    fi
+}
+
 gms-rt-apk-source-read() {
     local task_id="$1"
     local path="$2"
-    local offset=0
-    local limit=400
+    local offset=0 limit="" unit=lines expected_sha256=""
     shift 2 2>/dev/null || true
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -707,14 +760,21 @@ gms-rt-apk-source-read() {
                 [ $# -gt 0 ] || { error "--limit requires a value"; return "$GMS_RT_EXIT_USAGE"; }
                 limit="$1"
                 ;;
+            --unit) shift; [ $# -gt 0 ] || { error "--unit requires a value"; return "$GMS_RT_EXIT_USAGE"; }; unit="$1" ;;
+            --expected-sha256) shift; [ $# -gt 0 ] || { error "--expected-sha256 requires a value"; return "$GMS_RT_EXIT_USAGE"; }; expected_sha256="$1" ;;
             *) error "Unexpected argument: $1"; return "$GMS_RT_EXIT_USAGE" ;;
         esac
         shift
     done
-    [ -z "$task_id" ] || [ -z "$path" ] && { error "Usage: gms-rt-apk-source-read <task_id> <path> [--offset N] [--limit N]"; return "$GMS_RT_EXIT_USAGE"; }
+    if [ -z "$task_id" ] || [ -z "$path" ]; then
+        error "Usage: gms-rt-apk-source-read <task_id> <path> [--offset N] [--limit N] [--unit lines|bytes] [--expected-sha256 SHA256]"
+        return "$GMS_RT_EXIT_USAGE"
+    fi
     check_jq
-    local url="/apk/source-read/$(_urlencode "$task_id")?path=$(_urlencode "$path")&offset=$offset&limit=$limit"
-    if [ "$GMS_RT_OUTPUT" = "json" ]; then
+    local query url
+    query=$(_gms_rt_source_window_query "$offset" "$limit" "$unit" "$expected_sha256") || return $?
+    url="/apk/source-read/$(_urlencode "$task_id")?path=$(_urlencode "$path")$query"
+    if [ "$GMS_RT_OUTPUT" = "json" ] || [ "$unit" = bytes ]; then
         api_call "$url" "GET" | jq '.'
         return $?
     fi
@@ -808,7 +868,7 @@ gms-rt-sdk-read() {
     # read 只接受自包含 opaque result_id；source/path/commit
     # 由 result_id 载荷携带，客户端不再拼接自由路径。
     local result_id=""
-    local offset=0 limit=400
+    local offset=0 limit="" unit=lines expected_sha256=""
     # 位置参数形式：gms-rt-sdk-read SDK_RESULT_ID（同上契约）。
     if [ $# -ge 1 ]; then
         case "$1" in
@@ -821,12 +881,14 @@ gms-rt-sdk-read() {
             --result-id) shift; [ $# -gt 0 ] || { error "--result-id requires a value"; return "$GMS_RT_EXIT_USAGE"; }; result_id="$1" ;;
             --offset) shift; [ $# -gt 0 ] || { error "--offset requires a value"; return "$GMS_RT_EXIT_USAGE"; }; offset="$1" ;;
             --limit) shift; [ $# -gt 0 ] || { error "--limit requires a value"; return "$GMS_RT_EXIT_USAGE"; }; limit="$1" ;;
+            --unit) shift; [ $# -gt 0 ] || { error "--unit requires a value"; return "$GMS_RT_EXIT_USAGE"; }; unit="$1" ;;
+            --expected-sha256) shift; [ $# -gt 0 ] || { error "--expected-sha256 requires a value"; return "$GMS_RT_EXIT_USAGE"; }; expected_sha256="$1" ;;
             *) error "Unexpected argument: $1"; return "$GMS_RT_EXIT_USAGE" ;;
         esac
         shift
     done
     [ -z "$result_id" ] && {
-        error "Usage: gms-rt-sdk-read SDK_RESULT_ID [--offset N] [--limit N]"
+        error "Usage: gms-rt-sdk-read SDK_RESULT_ID [--offset N] [--limit N] [--unit lines|bytes] [--expected-sha256 SHA256]"
         error "       (result_id comes from gms-rt-sdk-search matches; source/path/commit are bound inside)"
         return "$GMS_RT_EXIT_USAGE"
     }
@@ -834,8 +896,10 @@ gms-rt-sdk-read() {
     # SSH 往返，通用 30s 不够（覆盖环境变量与 search 保持一致）。
     local CURL_TIMEOUT="${GMS_SDK_CURL_TIMEOUT:-480}"
     check_jq
-    local url="/sdk/read?result_id=$(_urlencode "$result_id")&offset=$offset&limit=$limit"
-    if [ "$GMS_RT_OUTPUT" = "json" ]; then
+    local query url
+    query=$(_gms_rt_source_window_query "$offset" "$limit" "$unit" "$expected_sha256") || return $?
+    url="/sdk/read?result_id=$(_urlencode "$result_id")$query"
+    if [ "$GMS_RT_OUTPUT" = "json" ] || [ "$unit" = bytes ]; then
         api_call "$url" "GET" | jq '.'
         return $?
     fi

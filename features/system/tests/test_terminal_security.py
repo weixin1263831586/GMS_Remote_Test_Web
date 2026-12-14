@@ -21,6 +21,8 @@ from features.system.host.terminal.service import (
 )
 from features.system.state import global_state
 from foundation.device_claims import DeviceClaimRegistry
+from tests.support.cluster_doubles import service_double
+from tests.websocket_fixtures import rejected_websocket_messages
 
 
 class _FakeChannel:
@@ -108,12 +110,12 @@ class TerminalSecurityTests(unittest.TestCase):
     def test_terminal_message_requires_elevation_even_on_non_terminal_socket_name(self):
         self.assertEqual(self._setup_admin().status_code, 200)
         self.assertEqual(self._login_operator().status_code, 200)
-        with self.assertRaises(WebSocketDisconnect) as rejected, self.client.websocket_connect(
-            "/api/system/websocket/terminal_workspace",
-            headers={"Origin": "http://testserver"},
-        ):
-            self.fail("terminal handshake unexpectedly accepted an ordinary session")
-        self.assertEqual(rejected.exception.code, 4403)
+        self.assertEqual(
+            rejected_websocket_messages(
+                self.client, "/api/system/websocket/terminal_workspace", origin="http://testserver",
+            ),
+            [("websocket.close", 4403)],
+        )
         with self.client.websocket_connect(
             "/api/system/websocket/workspace-bypass-attempt",
             headers={"Origin": "http://testserver"},
@@ -246,7 +248,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "claims.sqlite3")
-        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry), claims=registry)
+        cluster = service_double(repository=SimpleNamespace(claims=registry), claims=registry)
         with patch(
             "features.system.host.terminal.service.config_manager.load_config",
             return_value={},
@@ -287,7 +289,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "echo-claims.sqlite3")
-        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry), claims=registry)
+        cluster = service_double(repository=SimpleNamespace(claims=registry), claims=registry)
         with patch(
             "features.system.host.terminal.service.config_manager.load_config",
             return_value={},
@@ -320,7 +322,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "revoked-claims.sqlite3")
-        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry), claims=registry)
+        cluster = service_double(repository=SimpleNamespace(claims=registry), claims=registry)
         with patch(
             "features.system.host.terminal.service.config_manager.load_config", return_value={}
         ), patch(
@@ -473,7 +475,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "cached-claims.sqlite3")
-        cluster = SimpleNamespace(repository=SimpleNamespace(claims=registry), claims=registry)
+        cluster = service_double(repository=SimpleNamespace(claims=registry), claims=registry)
         with patch(
             "features.system.host.terminal.service.config_manager.load_config", return_value={}
         ), patch(
@@ -536,7 +538,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "stale-claims.sqlite3")
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             claims=registry,
             repository=SimpleNamespace(
@@ -573,7 +575,7 @@ class TerminalSecurityTests(unittest.TestCase):
     def test_adb_terminal_rejects_serial_absent_from_inventory_and_live_probe(self):
         """库存与实时探测都找不到的序列号维持拒绝，不放宽归属边界。"""
         websocket = _FakeWebSocket()
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             repository=SimpleNamespace(
                 list_devices=lambda worker_id: [],
@@ -607,7 +609,7 @@ class TerminalSecurityTests(unittest.TestCase):
         退回宿主提示符，前端只能显示"ADB Shell 启动失败"。
         """
         websocket = _FakeWebSocket()
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             repository=SimpleNamespace(
                 list_devices=lambda worker_id: [
@@ -643,7 +645,7 @@ class TerminalSecurityTests(unittest.TestCase):
         websocket = _FakeWebSocket()
         channel = _FakeChannel()
         registry = DeviceClaimRegistry(Path(self.tmp.name) / "stale-offline-claims.sqlite3")
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             claims=registry,
             repository=SimpleNamespace(

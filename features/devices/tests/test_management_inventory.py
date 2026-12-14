@@ -13,6 +13,7 @@ from features.auth import CurrentUser
 from features.devices import management_api
 from features.devices.inventory import management as management_inventory
 from foundation.command_result import CommandResult
+from tests.support.cluster_doubles import service_double
 
 
 @pytest.fixture
@@ -29,7 +30,7 @@ def cluster(monkeypatch):
             {'worker_id': 'local', 'serial': 'UNAUTHORIZED', 'state': 'unauthorized', 'properties': {}},
         ]),
     )
-    service = SimpleNamespace(config=SimpleNamespace(local_worker_id='local'), repository=repo, offline_seconds=45)
+    service = service_double(config=SimpleNamespace(local_worker_id='local'), repository=repo, offline_seconds=45)
     monkeypatch.setattr('foundation.cluster_port.get_cluster_service', lambda: service)
     return service
 

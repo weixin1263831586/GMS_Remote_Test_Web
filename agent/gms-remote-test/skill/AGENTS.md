@@ -8,7 +8,7 @@ be edited directly.
 
 | Path | Role |
 |---|---|
-| `runtime/gms-remote-test.sh` | Standalone `gms-rt-*` CLI implementations and command catalog |
+| `runtime/gms-remote-test.sh` | Standalone `gms-rt-*` CLI implementations; `runtime/cli/` holds its command modules and the capability registry (`command-registry.json` with each command's tool bindings, `mcp-tool-schemas.json` with every typed tool declaration) |
 | `runtime/mcp_server.py` | Typed `gms_rt_*` MCP adapter and safety boundary |
 | `runtime/mcp_launcher.py` | Exact-profile launcher and service-token boundary |
 | `runtime/gms-agent` + `runtime/gms_agent/` | Install, update, rollback, profile and doctor lifecycle |
@@ -42,8 +42,10 @@ version bump; releases use `tools/scripts/agent/release.py`.
   `gms-rt-system-commands` and `references/api-catalog.md`.
 - JSON mode emits exactly one envelope with `ok`, `command`, `exit_code`, and
   `data|output`; `--non-interactive` never prompts.
-- New MCP handlers require a schema, safety annotations/toolset assignment,
-  and tests proving exact CLI arguments.
+- New MCP handlers require a declaration in `runtime/cli/mcp-tool-schemas.json`
+  bound through the command record's `mcp_tools`/`mcp_toolsets`, one adapter in
+  the `mcp_server.py` table, and tests proving exact CLI arguments. Typed
+  schemas never enter the public CLI catalog.
 - Agents use a 0600 Agent Service Token. Password login/elevation remains a
   human-shell operation and is hidden in service-token mode.
 - Multi-Controller hosts require an exact profile. Never restore a

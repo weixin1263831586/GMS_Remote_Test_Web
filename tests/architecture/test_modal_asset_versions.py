@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from foundation.browser_assets import version_browser_assets
+
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRYPOINTS = (
@@ -27,7 +29,7 @@ ASSETS = (
 def test_shared_dialog_assets_use_one_cache_version_per_resource():
     versions = {asset: {} for asset in ASSETS}
     for relative in ENTRYPOINTS:
-        source = (ROOT / relative).read_text(encoding="utf-8")
+        source = version_browser_assets((ROOT / relative).read_text(encoding="utf-8"))
         for asset in ASSETS:
             matches = re.findall(
                 rf"{re.escape(asset)}\?v=([A-Za-z0-9_.-]+)",

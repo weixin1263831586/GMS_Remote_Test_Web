@@ -17,7 +17,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from features.auth import (
@@ -32,6 +32,7 @@ from features.auth import (
     require_permission_when_auth_required,
     validate_websocket_request,
 )
+from foundation.browser_assets import business_asset_response
 from foundation.cluster_port import get_local_worker_id
 from foundation.error_model import ApiError
 from foundation.responses import success_response
@@ -122,13 +123,7 @@ def devices_console_page(request: Request, _user=Depends(require_authenticated_u
 @page_router.get("/devices-console/page.js")
 def devices_console_page_js():
     """页面脚本走静态资源（CSP 收紧后禁止 inline <script>）。"""
-    ui_dir = Path(__file__).resolve().parents[1] / "ui"
-    js = ui_dir / "page.js"
-    return Response(
-        js.read_text(encoding="utf-8"),
-        media_type="application/javascript",
-        headers={"Cache-Control": "no-cache"},
-    )
+    return business_asset_response("/devices-console/page.js", "application/javascript")
 
 
 @router.get("/ports", dependencies=_READ_ACCESS)

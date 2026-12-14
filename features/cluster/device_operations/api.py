@@ -6,6 +6,7 @@ import asyncio
 import logging
 import uuid
 from threading import Thread
+from typing import Any
 
 from fastapi import APIRouter, Request
 
@@ -127,6 +128,8 @@ async def _wait_for_command(
     if (command.get("payload") or {}).get("aoa_debug_session_id"):
         flag["debug_sequence"] = 1
     reference_action = ((command.get("payload") or {}).get("aoa_record") or {}).get("action")
+    if action == "wifi" and (command.get("payload") or {}).get("verify_wifi"):
+        return {"success": True, "accepted": True, "command_id": command["id"], **flag}
     if action == "aoa_sequence" or reference_action in {"verify_direct", "observe_frame"}:
         return {"success": True, "accepted": True, "command_id": command["id"],
                 "operation_timeout_seconds": MAX_AOA_OPERATION_SECONDS + (
@@ -140,11 +143,16 @@ async def _wait_for_command(
                 message = current.get("error") or "worker device action failed"
                 # 结构化失败标记进入 ApiError.details。工作台 aoaApi 从
                 # error.details 读取，再挂到错误对象上引导一键部署。
-                details = {
+                details: dict[str, Any] = {
                     key: True
                     for key in ("calibration_app_missing", "reconcile_required")
                     if (current.get("result") or {}).get(key)
                 }
+                if action in {"bootloader_lock", "bootloader_unlock", "factory_reset"}:
+                    results = (current.get("result") or {}).get("results")
+                    if isinstance(results, list):
+                        details["results"] = results
+                    details["command_id"] = command["id"]
                 raise ApiError.upstream_failure(message, details=details or None)
             result = current.get("result") or {}
             if action == "screenshot" and result.get("image"):
@@ -181,10 +189,26 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     # automation_run_id 只用于派生幂等 operation_id，不进入 Worker payload。
     action_payload = body.model_dump(
         exclude={"worker_id", "devices", "automation_run_id"})
+    if not body.verify_wifi:
+        # Preserve the request digest of pre-existing durable operations.
+        action_payload.pop("verify_wifi", None)
+    elif body.action != "wifi" or len(body.devices) != 1:
+        raise ApiError.invalid_semantics("Verified Wi-Fi requires one target device")
+    elif not is_local and capabilities.get("wifi_verification_v1") is not True:
+        raise ApiError.conflict("Worker does not support verified Wi-Fi; update Worker")
     if body.action == "wifi":
-        wifi = config_manager.load_config().get("wifi") or {}
-        action_payload["ssid"] = body.ssid or str(wifi.get("ssid") or "")
-        action_payload["password"] = body.password or str(wifi.get("password") or "")
+        if body.verify_wifi and body.automation_run_id:
+            if body.password:
+                raise ApiError.invalid_semantics("ATS uses configured Wi-Fi credentials only")
+            try:
+                wifi = config_manager.get_wifi_defaults(strict_ssid=body.ssid)
+            except ValueError as exc:
+                raise ApiError.conflict(str(exc)) from exc
+            action_payload.update(wifi)
+        else:
+            wifi = config_manager.load_config().get("wifi") or {}
+            action_payload["ssid"] = body.ssid or str(wifi.get("ssid") or "")
+            action_payload["password"] = body.password or str(wifi.get("password") or "")
 
     requested = []
     for value in body.devices:
@@ -255,6 +279,12 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         if getattr(request.state, "auth_method", None) == "machine_authority":
             _require_machine_reservation(request, body.worker_id, requested)
     automation_run_id = str(body.automation_run_id or "").strip()
+    if body.aoa_run_when_adb_online:
+        if not automation_run_id or body.action != "aoa_sequence":
+            raise ApiError.invalid_semantics("烧写后必须回放仅适用于 ATS AOA 序列")
+        action_payload["skip_if_adb_online"] = False
+    if body.action == "wifi" and body.verify_wifi and automation_run_id:
+        action_payload["wifi_run_id"] = automation_run_id
     if body.aoa_semantic_plan is not None:
         from features.devices import authorize_semantic_options
 
@@ -264,7 +294,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
             raise ApiError.conflict("Worker 不支持认证语义回放，请更新 Worker")
         context = (known[requested[0]].get("properties") or {}).get("aoa_context") or {}
         action_payload = authorize_semantic_options(action_payload, owner_id, context,
-            repository, body.worker_id, automation_run_id)
+            repository.find_correlated_command, body.worker_id, automation_run_id)
     digest = request_digest(body.worker_id, requested, action_payload, owner_id)
     if body.aoa_debug_session_id:
         require_human_principal(request)
@@ -278,7 +308,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         raise ApiError.invalid_semantics("AOA debug fields require a debug session id")
     elif automation_run_id:
         reservation = repository.get_reservation_by_source(automation_run_id)
-        if (not reservation or reservation.get("owner_id") != owner_id
+        if (not reservation or reservation.get("status") != "active" or reservation.get("owner_id") != owner_id
                 or reservation.get("worker_id") != body.worker_id
                 or set(requested) != {item["id"] for item in reservation.get("devices") or []}):
             raise ApiError.conflict("automation run does not own the requested reservation")
@@ -300,7 +330,9 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     else:
         operation_id = f"device-action-{uuid.uuid4().hex}"
     action_payload["request_sha256"] = digest
-    action_payload["skip_if_adb_online"] = bool(automation_run_id) and body.action == "aoa_sequence"
+    action_payload["skip_if_adb_online"] = (
+        bool(automation_run_id) and body.action == "aoa_sequence" and not body.aoa_run_when_adb_online
+    )
     needs_mapping = (body.aoa_touch_mapping is not None or body.aoa_source_touch_mapping is not None
         or body.aoa_mapping_policy in {"unsupported", "direct_calibrated", "pointer_calibrated"}
         or (body.action == "aoa_record_input" and (body.aoa_record.get("touch_mapping") is not None
@@ -338,7 +370,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         action_payload["usb_port_path"] = body.usb_port_path or current_port
         if reference_action and not current_port:
             raise ApiError.conflict("参考验证和外部画面观察必须绑定目标设备的物理 USB 端口")
-    durable_local = is_local and (body.action == "aoa_sequence" or reference_action)
+    durable_local = is_local and (body.action == "aoa_sequence" or reference_action or body.verify_wifi)
     inline_local = is_local and not durable_local
     if not is_read_only:
         action_payload.update(device_action_claim_payload(
@@ -367,7 +399,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     else:
         action_payload.update({"owner_id": owner_id, "read_only": True})
 
-    if durable_local:
+    if durable_local and not body.verify_wifi:
         # AOA 会话期抑制主机 adb daemon（18d1:2D0x 复合 accessory 的 adb
         # 接口会让 daemon 与 pyusb 抢设备，实机 RK3576 复现 reset 风暴）。
         # 仅在无 Tradefed 任务且无 ADB Proxy 导入时启用：杀 adb server

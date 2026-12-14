@@ -12,7 +12,6 @@ import pytest
 
 from foundation.command_result import CommandResult
 from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURLError
-from worker import device_actions as _device_actions_module
 from worker.android_inspection import _aapt2_path
 from worker.config import WorkerConfig
 from worker.device_actions import execute_device_action, execute_usbip_action, flash_firmware
@@ -149,14 +148,82 @@ def test_factory_reset_fails_when_fastbootd_not_reachable():
         return CommandResult(stdout="is-userspace: no\n", stderr="")
 
     # 等待窗口缩到 1s：sleep 已被置空，deadline 仍基于真实 monotonic，
-    # 否则该测试会空转真实 90s。
-    with patch.object(_device_actions_module, "FACTORY_RESET_FASTBOOTD_WAIT_SECONDS", 1), \
+    # 否则该测试会空转真实 90s。常量随共享工作流落在 foundation，
+    # 必须 patch foundation.fastboot_workflow 而不是 worker 模块。
+    with patch("foundation.fastboot_workflow.FACTORY_RESET_FASTBOOTD_WAIT_SECONDS", 1), \
         patch("worker.device_actions.probe_devices", return_value=probe), patch(
         "worker.device_actions.run_local_command", side_effect=run_side_effect
     ), patch("worker.device_actions.time.sleep"):
         result = execute_device_action("factory_reset", ["worker-246:ABC"])
     assert result["results"][0]["success"] is False
     assert "fastbootd" in result["results"][0]["output"]
+
+
+def test_factory_reset_stops_and_retains_lock_when_format_exit_is_unconfirmed():
+    """format:f2fs 退出码 0 但远端退出未确认：不得继续 ext4/erase/cache/reboot。"""
+    probe = [{"serial": "ABC", "state": "available"}]
+
+    def run_side_effect(argv, **kwargs):
+        if argv == ["fastboot", "devices"]:
+            return CommandResult(stdout="ABC\tfastboot\n")
+        if argv[-1] == "is-userspace":
+            return CommandResult(stdout="is-userspace: yes\n")
+        if argv[3:] == ["format:f2fs", "userdata"]:
+            # 退出码 0，但通道关闭未看到远端退出状态。
+            return CommandResult(stdout="OKAY\n", timed_out=True, remote_exit_confirmed=False)
+        return CommandResult(stdout="OKAY\n")
+
+    with patch("worker.device_actions.probe_devices", return_value=probe), patch(
+        "worker.device_actions.run_local_command", side_effect=run_side_effect
+    ) as run, patch("worker.device_actions.time.sleep"):
+        result = execute_device_action("factory_reset", ["worker-246:ABC"])
+
+    item = result["results"][0]
+    assert result["summary"] == {"total": 1, "success": 0, "failed": 1}
+    assert item["success"] is False
+    assert item["retain_lock"] is True
+    assert item["remote_exit_confirmed"] is False
+    assert item["timed_out"] is True
+    argvs = [call.args[0] for call in run.call_args_list]
+    # 未确认即停止：后续兜底与重启副作用一律不得下发。
+    assert argvs[-1] == ["fastboot", "-s", "ABC", "format:f2fs", "userdata"]
+    assert [
+        argv for argv in argvs
+        if argv[3:4] in (["format:ext4"], ["erase"]) or argv[3:] == ["reboot"]
+    ] == []
+
+
+def test_factory_reset_stops_before_erase_when_fencing_is_lost():
+    """Worker 在每笔副作用前复核 fencing；占用变更后不得再擦除或重启。"""
+    probe = [{"serial": "ABC", "state": "available"}]
+    fencing_lost = {"value": False}
+
+    def validate_fencing():
+        if fencing_lost["value"]:
+            raise ValueError("device fencing changed during AOA; reconcile required")
+
+    def run_side_effect(argv, **kwargs):
+        if argv == ["fastboot", "devices"]:
+            return CommandResult(stdout="ABC\tfastboot\n")
+        if argv[-1] == "is-userspace":
+            return CommandResult(stdout="is-userspace: yes\n")
+        if argv[3:] == ["reboot", "fastboot"]:
+            # 设备已切到 fastbootd，此时占用被另一个操作接管。
+            fencing_lost["value"] = True
+        return CommandResult(stdout="OKAY\n")
+
+    with patch("worker.device_actions.probe_devices", return_value=probe), patch(
+        "worker.device_actions.run_local_command", side_effect=run_side_effect
+    ) as run, patch("worker.device_actions.time.sleep"), pytest.raises(ValueError, match="fencing"):
+        execute_device_action(
+            "factory_reset", ["worker-246:ABC"], {"_validate_fencing": validate_fencing},
+        )
+
+    argvs = [call.args[0] for call in run.call_args_list]
+    assert ["fastboot", "-s", "ABC", "reboot", "fastboot"] in argvs
+    assert ["fastboot", "-s", "ABC", "format:f2fs", "userdata"] not in argvs
+    assert [argv for argv in argvs if argv[3:4] == ["erase"]] == []
+    assert [argv for argv in argvs if argv[3:] == ["reboot"]] == []
 
 
 def test_device_action_rejects_device_not_attached_to_worker():
@@ -607,6 +674,28 @@ def test_prepare_suite_directory_export_creates_zip(tmp_path):
         assert bundle.read("run-1/test_result.xml") == b"result"
 
 
+def test_report_member_transfer_is_bound_to_the_selected_run(tmp_path):
+    suite = tmp_path / "suite"
+    folder = "2026.07.31_18.04.00"
+    run = suite / "results" / folder
+    run.mkdir(parents=True)
+    outside = suite / "unrelated.txt"
+    outside.write_text("unrelated")
+    member = run / "result.xml"
+    member.write_text("<Result/>")
+    linked = run / "linked"
+    linked.symlink_to(outside)
+    config = WorkerConfig(
+        worker_id="w", controller_url="https://controller", token="t",
+        suite_roots=[tmp_path], data_root=tmp_path / "data",
+    )
+    payload = {"suite_path": str(suite), "report_member": True}
+    path, temporary = prepare_suite_export(config, {**payload, "path": f"results/{folder}/result.xml"})
+    assert path == member and not temporary
+    with pytest.raises(ValueError, match="invalid report member path"):
+        prepare_suite_export(config, {**payload, "path": f"results/{folder}/linked"})
+
+
 def test_prepare_suite_export_rejects_unvalidated_transfer_id(tmp_path):
     """transfer_id 直接拼归档路径，"../" 可把 zip 写到 exports 之外，必须拒绝。"""
     root = tmp_path / "suites"
@@ -933,3 +1022,235 @@ def test_post_flash_boot_kick_disabled_while_adb_daemon_suppressed(monkeypatch):
     assert device_actions._post_flash_boot_kick() is None
     monkeypatch.setattr(device_actions, "_adb_daemon_suppressed", lambda: False)
     assert device_actions._post_flash_boot_kick() is device_actions._adb_reconnect
+
+
+class _BootloaderScript:
+    """Bootloader 锁定/解锁流程的确定性设备应答，记录完整调用序列。
+
+    建模真实阶段：ADB 读平台信号 → adb reboot bootloader → 等待进入
+    fastboot（devices 列表 + getvar is-userspace）→ getvar product →
+    OEM/flashing → reboot → get-state/shell 确认 Android 恢复。未预期的
+    调用直接断言失败，保证"不多发一条命令"可被静态验证。
+    """
+
+    def __init__(self, *, serial="ABC", board="rk3562", vendor_api="34",
+                 product="RK3562", fastboot_visible=False,
+                 android_after_reboot=True):
+        self.serial = serial
+        self.board = board
+        self.vendor_api = vendor_api
+        self.product = product
+        self.fastboot_visible = fastboot_visible
+        self.android_after_reboot = android_after_reboot
+        self.android_ready = False
+        self.calls: list[list[str]] = []
+        self.oem_responses: list[CommandResult] = []
+        self.flashing_response: CommandResult | None = None
+        self.reboot_response: CommandResult | None = None
+        self.auto_reboot_after_oem = False
+
+    def __call__(self, argv, timeout=30, **kwargs):
+        argv = list(argv)
+        self.calls.append(argv)
+        if argv[0] == "adb":
+            if argv[3:5] == ["shell", "getprop"]:
+                value = self.board if argv[5] == "ro.board.platform" else self.vendor_api
+                return CommandResult(stdout=f"[{value}]\n")
+            if argv[3:] == ["shell", "true"]:
+                return CommandResult() if self.android_ready else CommandResult(code=1)
+            if argv[3:] == ["reboot", "bootloader"]:
+                self.fastboot_visible = True
+                return CommandResult(stdout="rebooting\n")
+            if argv[3:] == ["get-state"]:
+                if not self.android_ready:
+                    return CommandResult(code=1, stderr="error: no devices/emulators found")
+                return CommandResult(stdout="device\n")
+            raise AssertionError(f"unexpected adb argv: {argv}")
+        if argv[0] == "fastboot":
+            if argv == ["fastboot", "devices"]:
+                listing = f"{self.serial}\tfastboot Android\n" if self.fastboot_visible else ""
+                return CommandResult(stdout=listing)
+            if argv[3:] == ["reboot", "bootloader"]:
+                raise AssertionError("fastbootd→bootloader path not exercised")
+            if argv[3:] == ["getvar", "is-userspace"]:
+                return CommandResult(stdout="is-userspace: no\n")
+            if argv[3:] == ["getvar", "product"]:
+                return CommandResult(stdout=f"(product) {self.product}\n")
+            if argv[3:4] == ["oem"]:
+                if self.auto_reboot_after_oem:
+                    self.fastboot_visible = False
+                    self.android_ready = True
+                if not self.oem_responses:
+                    raise AssertionError("unexpected oem command")
+                return self.oem_responses.pop(0)
+            if argv[3:4] == ["flashing"]:
+                if self.flashing_response is None:
+                    raise AssertionError("unexpected flashing command")
+                return self.flashing_response
+            if argv[3:] == ["reboot"]:
+                if self.reboot_response is None:
+                    raise AssertionError("unexpected fastboot reboot")
+                self.fastboot_visible = False
+                self.android_ready = self.android_after_reboot
+                return self.reboot_response
+        raise AssertionError(f"unexpected argv: {argv}")
+
+
+def _run_bootloader_action(action: str, script: _BootloaderScript, validate=None):
+    probe = [{"serial": script.serial, "state": "available"}]
+    options = {"_validate_fencing": validate} if validate is not None else {}
+    with patch("worker.device_actions.probe_devices", return_value=probe), patch(
+        "worker.device_actions.subprocess_runner", script
+    ), patch("worker.device_actions.run_local_command", script):
+        return execute_device_action(action, [f"worker-246:{script.serial}"], options)
+
+
+def _bootloader_reboots(script):
+    return [argv for argv in script.calls if argv[0] == "fastboot" and argv[3:] == ["reboot"]]
+
+
+def _bootloader_oems(script):
+    return [argv for argv in script.calls if argv[3:4] == ["oem"]]
+
+
+def test_bootloader_unlock_rockchip_enters_fastboot_runs_oem_then_reboots():
+    from unittest.mock import Mock
+
+    script = _BootloaderScript(vendor_api="34")  # GRF+SSI 旧 vendor → at-unlock-vboot
+    script.oem_responses = [CommandResult(stdout="(oem at-unlock-vboot) OKAY")]
+    script.reboot_response = CommandResult(stdout="OKAY\n")
+    validate = Mock()
+    result = _run_bootloader_action("bootloader_unlock", script, validate)
+    assert result["summary"] == {"total": 1, "success": 1, "failed": 0}
+    item = result["results"][0]
+    assert item["success"] is True
+    assert "at-unlock-vboot" in item["output"]
+    assert "恢复 ADB" in item["output"]
+    assert _bootloader_oems(script) == [["fastboot", "-s", "ABC", "oem", "at-unlock-vboot"]]
+    assert _bootloader_reboots(script) == [["fastboot", "-s", "ABC", "reboot"]]
+    # get-state + shell true 各确认一次 Android 已启动。
+    assert [argv for argv in script.calls if argv[3:] == ["get-state"]] == [["adb", "-s", "ABC", "get-state"]]
+    # 副作用前各有一次 fencing 校验：adb reboot bootloader / oem / reboot。
+    assert validate.call_count == 4  # execute 入口 1 次 + 三个副作用前置
+
+
+def test_bootloader_lock_non_rockchip_keeps_standard_flashing_without_oem_or_reboot():
+    script = _BootloaderScript(board="lahaina", vendor_api="35", product="SM8550")
+    script.flashing_response = CommandResult(stdout="OKAY\n")
+    result = _run_bootloader_action("bootloader_lock", script)
+    item = result["results"][0]
+    assert item["success"] is True
+    assert _bootloader_oems(script) == []
+    assert _bootloader_reboots(script) == []
+    assert [argv for argv in script.calls if argv[3:4] == ["flashing"]] == [
+        ["fastboot", "-s", "ABC", "flashing", "lock"],
+    ]
+
+
+def test_bootloader_code0_unconfirmed_stops_before_fallback():
+    """code=0 且输出含 unrecognized 但退出未确认：Preparer 看到前截断。"""
+    script = _BootloaderScript()
+    script.oem_responses = [
+        CommandResult(stdout="(oem) FAILED (remote: 'unrecognized command')",
+                      code=0, remote_exit_confirmed=False),
+    ]
+    result = _run_bootloader_action("bootloader_unlock", script)
+    item = result["results"][0]
+    assert item["success"] is False
+    assert item["remote_exit_confirmed"] is False
+    assert item["retain_lock"] is True
+    assert item["output"].endswith("退出未确认，停止后续命令")
+    # 未确认不参与兜底判定：备选命令与重启都没有发生。
+    assert len(_bootloader_oems(script)) == 1
+    assert _bootloader_reboots(script) == []
+    assert script.calls[-1][3] == "oem"
+
+
+def test_bootloader_explicit_rejection_falls_back_once_then_rejects_cleanly():
+    script = _BootloaderScript()
+    script.oem_responses = [
+        CommandResult(stdout="(oem at-unlock-vboot) FAILED (remote: 'unrecognized command')"),
+        CommandResult(stdout="(oem board:unlock) FAILED (remote: 'not allowed')"),
+    ]
+    result = _run_bootloader_action("bootloader_unlock", script)
+    item = result["results"][0]
+    assert item["success"] is False
+    assert "remote_exit_confirmed" not in item
+    assert "retain_lock" not in item
+    assert [argv[4] for argv in _bootloader_oems(script)] == ["at-unlock-vboot", "board:unlock"]
+    assert _bootloader_reboots(script) == []
+
+
+def test_bootloader_flashing_timeout_reports_unconfirmed_and_stops():
+    script = _BootloaderScript(board="lahaina", vendor_api="35", product="SM8550")
+    script.flashing_response = CommandResult(code=-1, stderr="Command timed out", timed_out=True)
+    result = _run_bootloader_action("bootloader_lock", script)
+    item = result["results"][0]
+    assert item["success"] is False
+    assert item["remote_exit_confirmed"] is False
+    assert item["timed_out"] is True
+    assert item["retain_lock"] is True
+    assert _bootloader_oems(script) == []
+    assert _bootloader_reboots(script) == []
+
+
+def test_bootloader_reboot_unconfirmed_keeps_lock_and_never_repeats():
+    script = _BootloaderScript()
+    script.oem_responses = [CommandResult(stdout="(oem at-unlock-vboot) OKAY")]
+    script.reboot_response = CommandResult(code=-1, stderr="Command timed out", timed_out=True)
+    result = _run_bootloader_action("bootloader_unlock", script)
+    item = result["results"][0]
+    assert item["success"] is False
+    assert item["remote_exit_confirmed"] is False
+    assert item["retain_lock"] is True
+    assert item["applied_pending_boot"] is True  # OEM 已生效，重启退出未确认
+    assert _bootloader_reboots(script) == [["fastboot", "-s", "ABC", "reboot"]]
+    assert script.calls[-1] == ["fastboot", "-s", "ABC", "reboot"]
+
+
+def test_bootloader_android_not_booted_reports_applied_pending_boot():
+    class _FakeClock:
+        def __init__(self):
+            self.now = 0.0
+
+        def monotonic(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.now += seconds
+
+    script = _BootloaderScript(android_after_reboot=False)
+    script.oem_responses = [CommandResult(stdout="(oem at-unlock-vboot) OKAY")]
+    script.reboot_response = CommandResult(stdout="OKAY\n")
+    with patch("worker.device_actions.time", _FakeClock()):
+        result = _run_bootloader_action("bootloader_unlock", script)
+    item = result["results"][0]
+    assert item["success"] is False
+    assert item["applied_pending_boot"] is True
+    assert "remote_exit_confirmed" not in item
+    assert _bootloader_reboots(script) == [["fastboot", "-s", "ABC", "reboot"]]
+    assert script.calls[-1][3:] == ["get-state"]  # 只在等待观察，不再下发命令
+
+
+def test_bootloader_auto_reboot_after_oem_confirms_android_without_reboot():
+    script = _BootloaderScript()
+    script.oem_responses = [CommandResult(stdout="(oem at-unlock-vboot) OKAY")]
+    script.auto_reboot_after_oem = True  # uboot 解锁擦除后自行重启
+    result = _run_bootloader_action("bootloader_unlock", script)
+    item = result["results"][0]
+    assert item["success"] is True
+    assert _bootloader_reboots(script) == []
+    assert [argv for argv in script.calls if argv[3:] == ["get-state"]] == [["adb", "-s", "ABC", "get-state"]]
+
+
+def test_bootloader_lease_expiry_before_oem_touches_no_further_device():
+    from unittest.mock import Mock
+
+    script = _BootloaderScript()
+    # 通过 execute 入口与 adb reboot bootloader 两次校验后，oem 前失效。
+    validate = Mock(side_effect=[None, None, ValueError("fence lost")])
+    with pytest.raises(ValueError, match="fence lost"):
+        _run_bootloader_action("bootloader_unlock", script, validate)
+    assert _bootloader_oems(script) == []  # oem 前置校验先于执行
+    assert _bootloader_reboots(script) == []
+    assert script.calls[-1][3:] == ["getvar", "product"]  # 停在最后一条探测

@@ -3,7 +3,7 @@ PY ?= python3
 export V
 PYTEST_ARGS ?=
 
-.PHONY: help repository-test agent-test agent-check agent-release agent-sync-check codesearch-check
+.PHONY: help repository-test agent-test agent-check agent-release agent-sync-check codesearch-check version-check
 
 help:
 	@echo "repository-test    All default test roots excluding browser and device soak suites"
@@ -12,6 +12,7 @@ help:
 	@echo "agent-release V=X.Y.Z  version bump, sync and full self-check"
 	@echo "agent-sync-check   sync and reject generated worktree drift"
 	@echo "codesearch-check   standalone CodeSearch plugin tests"
+	@echo "version-check      release ownership and browser asset contracts"
 
 repository-test:
 	$(PY) -m pytest --ignore=tests/e2e --ignore=tests/runtime_ui --ignore=tests/soak -q $(PYTEST_ARGS)
@@ -42,3 +43,6 @@ agent-sync-check:
 
 codesearch-check:
 	$(PY) -m pytest --confcutdir=plugins/codesearch plugins/codesearch/tests -q
+
+version-check:
+	$(PY) -m unittest tests.architecture.test_release_version_ownership tests.architecture.test_asset_revisions

@@ -33,6 +33,31 @@ function restoreAtsDeviceSelection() {
 let contextReadSignal = null;
 async function applyAutomationWorkspaceContext(next, navigate = false, {signal} = {}) {
     atsWorkspaceContext = {...atsWorkspaceContext, ...(next || {})};
+    // Navigation is an exact business-object read, not a list filter. Keep it
+    // independent of draft/worker refresh and permission-check the Run by ID.
+    if (navigate && atsWorkspaceContext.automation_run_id) {
+        const runId = atsWorkspaceContext.automation_run_id;
+        const expectedJobId = atsWorkspaceContext.cluster_job_id || '';
+        return withAtsRead('workspace-navigation', signal, async currentSignal => {
+            try {
+                await loadEvents(runId, {signal:currentSignal, open:true, exact:true, expectedJobId});
+            } catch (error) {
+                if (currentSignal.aborted) return false;
+                selectedRunId = '';
+                selectedRunTrace = null;
+                toast('打开 ATS 任务失败：' + error.message);
+                if (activeWorkflowPane === 'events') switchWorkflowPane('runs', {load:false});
+                return false;
+            }
+        });
+    }
+    if (navigate) {
+        atsReads.cancel('workspace-navigation');
+        atsReads.cancel('events');
+        selectedRunId = '';
+        selectedRunTrace = null;
+        if (activeWorkflowPane === 'events') switchWorkflowPane('runs', {load:false});
+    }
     return withAtsRead('workspace-context', signal, currentSignal => readAutomationWorkspaceContext(navigate, currentSignal));
 }
 
@@ -58,17 +83,8 @@ async function readAutomationWorkspaceContext(navigate, signal) {
             setSelectValue('automation-test-suite', atsWorkspaceContext.suite_path);
         }
         restoreAtsDeviceSelection();
-        if (atsWorkspaceContext.gerrit_change_id) {
-            if (qs('dryrun-change-id')) qs('dryrun-change-id').value = atsWorkspaceContext.gerrit_change_id;
-            if (qs('dryrun-patchset')) qs('dryrun-patchset').value = atsWorkspaceContext.gerrit_patchset || '';
-        }
-        if (navigate && atsWorkspaceContext.automation_run_id) {
-            await loadRuns({signal});
-            if (signal.aborted) return false;
-            if (atsRuns.some(run => run.id === atsWorkspaceContext.automation_run_id)) {
-                await loadEvents(atsWorkspaceContext.automation_run_id);
-            }
-        }
+        if (qs('dryrun-change-id')) qs('dryrun-change-id').value = atsWorkspaceContext.gerrit_change_id || '';
+        if (qs('dryrun-patchset')) qs('dryrun-patchset').value = atsWorkspaceContext.gerrit_patchset || '';
         updateStepIndicators();
     } finally {
         if (contextReadSignal === signal) {

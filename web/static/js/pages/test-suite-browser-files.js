@@ -4,18 +4,15 @@ function renderSuiteBreadcrumb(path) {
     if (!breadcrumb || !runActions) return;
 
     const parts = (path || '').split('/').filter(Boolean);
-    breadcrumb.replaceChildren();
     runActions.replaceChildren();
     const suiteRoot = state.suiteBrowser.suiteRoot
         || getSuiteRootFromToolsPath(state.suiteBrowser.selectedSuitePath);
-    breadcrumb.title = [String(suiteRoot || '').replace(/\/+$/, ''), path || '']
+    const fullPath = [String(suiteRoot || '').replace(/\/+$/, ''), path || '']
         .filter(Boolean).join('/');
-
-    const rootBtn = document.createElement('button');
-    rootBtn.className = 'btn-xs ui-control ui-control--dense';
-    rootBtn.textContent = '根目录';
-    rootBtn.addEventListener('click', () => runSuiteBrowserAction(() => loadSuiteBrowserDirectory('')));
-    breadcrumb.appendChild(rootBtn);
+    window.GmsFileNavigation.renderBreadcrumb(breadcrumb, {
+        parts, rootLabel: '根目录', rootPath: suiteRoot || '', fullPath,
+        navigate: target => runSuiteBrowserAction(() => loadSuiteBrowserDirectory(target))
+    });
 
     // 当前位于运行文件夹 results/<ts> 或 logs/<ts> 时，在右侧操作区显示互跳按钮：
     // results 显示「跳到 logs」，logs 显示「跳到 results」。无论在目录内浏览多深，
@@ -65,19 +62,7 @@ function renderSuiteBreadcrumb(path) {
         runActions.appendChild(retryBtn);
     }
 
-    if (parts.length === 0) return;
 
-    let current = '';
-    parts.forEach(part => {
-        current = current ? `${current}/${part}` : part;
-        const separator = document.createTextNode(' / ');
-        const btn = document.createElement('button');
-        btn.className = 'btn-xs ui-control ui-control--dense';
-        btn.textContent = part;
-        const targetPath = current;
-        btn.addEventListener('click', () => runSuiteBrowserAction(() => loadSuiteBrowserDirectory(targetPath)));
-        breadcrumb.append(separator, btn);
-    });
 }
 
 function renderSuiteFiles(items) {
@@ -241,7 +226,11 @@ function createSuiteFileRow(item) {
     // the suite directory API currently supplies type and size only.
     const description = document.createElement('span');
     description.className = 'suite-file-description';
-    const extension = (item.name || '').split('.').pop().toLowerCase();
+    const filename = String(item.name || '');
+    const dot = filename.lastIndexOf('.');
+    // A bare filename, leading-dot file or trailing dot is not an extension.
+    const extension = dot > 0 && dot < filename.length - 1
+        ? filename.slice(dot + 1).toLowerCase() : '';
     const descriptionMap = {
         xml: 'XML 配置文件',
         html: 'HTML 测试报告', htm: 'HTML 测试报告',
@@ -257,9 +246,10 @@ function createSuiteFileRow(item) {
     description.title = description.textContent;
 
     const type = document.createElement('span');
-    type.className = 'suite-file-type ui-status';
+    type.className = 'suite-file-type ui-status ui-status--bounded';
     type.textContent = item.type === 'directory' ? '目录'
         : item.is_apk ? 'APK' : item.is_jar ? 'JAR' : (extension || '文件').toUpperCase();
+    type.title = type.textContent;
     type.dataset.type = item.type === 'directory' ? 'directory'
         : item.is_apk ? 'apk' : item.is_jar ? 'jar' : 'file';
 

@@ -2,6 +2,8 @@
 import re
 from pathlib import Path
 
+from foundation.browser_assets import version_browser_assets
+
 from lxml import html
 
 
@@ -55,7 +57,7 @@ def test_shared_password_assets_loaded_by_every_password_workspace():
 
     def asset_version(source, asset):
         matches = re.findall(rf'/static/(?:js|css)/{re.escape(asset)}\?v=([\w.-]+)',
-                             source.read_text(encoding='utf-8'))
+                             version_browser_assets(source.read_text(encoding='utf-8')))
         assert len(matches) == 1, (source, asset, matches)
         return matches[0]
 

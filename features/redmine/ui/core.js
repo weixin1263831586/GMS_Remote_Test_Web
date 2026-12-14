@@ -3,10 +3,10 @@
 function scrollToSection(id) {
   var el = document.getElementById(id);
   if (!el) return;
-  var header = document.querySelector('header');
-  var offset = (header ? header.getBoundingClientRect().height : 0) + 14;
-  var top = el.getBoundingClientRect().top + window.pageYOffset - offset;
-  window.scrollTo({top: Math.max(0, top), behavior: 'smooth'});
+  var host = el.closest('.tab-content.ui-workspace-scroll');
+  if (!host) return;
+  var top = el.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop;
+  host.scrollTo({top: Math.max(0, top - parseFloat(getComputedStyle(el).scrollMarginTop || '0')), behavior: 'smooth'});
 }
 let currentTab = 'stats';
 let currentPage = 1;
@@ -160,23 +160,11 @@ function projectOptionsHtml(selectedId) {
 }
 
 // ---- Tab switching ----
-function syncDailyBriefStickyTop() {
-  // 区块工具栏（「Redmine 单号分析」/「每日晨报 · 待回复事项」）吸附点 =
-  // 真实页头（tabs+筛选行）的实测高度；页头 sticky/fixed 在视口顶部，
-  // 窄屏换行变高时 resize 后重算。
-  var header = document.querySelector('body > header');
-  var top = header ? Math.ceil(header.getBoundingClientRect().height) : 44;
-  document.querySelectorAll('.daily-brief-card').forEach(function (card) {
-    card.style.setProperty('--daily-brief-sticky-top', top + 'px');
-  });
-}
-
 function switchTab(tab, force) {
   var target = document.getElementById('tab-' + tab) ? tab : 'stats';
   window.GmsEmbeddedWorkspace.activateView(target);
   currentTab = target;
   updateRedmineToolbar();
-  if (target === 'daily-brief') syncDailyBriefStickyTop();
   try { window.GmsPageRefresh.tabs.write('redmineLastTab', target); } catch(_) {}
   var url = new URL(window.location.href);
   if (target === 'stats') url.searchParams.delete('tab');

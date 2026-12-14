@@ -267,3 +267,54 @@ def test_cancel_during_usb_rebuild_is_honored_before_new_input(monkeypatch):
     assert len(usb.original.touch_reports) == 18
     assert not any(report[0] == aoa_profile.AOA_TOUCH_DOWN
                    for device in usb.devices[1:] for report in device.touch_reports)
+
+
+class _ResetDevice:
+    """Minimal USB device whose first reset fails like a stale re-enumerated handle."""
+
+    def __init__(self, serial, fail_first=False):
+        self.serial_number = serial
+        self.bus = 1
+        self.port_numbers = (6,)
+        self.resets = 0
+        self.fail_first = fail_first
+
+    def reset(self):
+        self.resets += 1
+        if self.fail_first and self.resets == 1:
+            raise OSError(2, 'Entity not found')
+
+
+def test_reset_usb_re_resolves_stale_handle_by_bound_serial(monkeypatch):
+    """句柄随重枚举失效时，按绑定串号重新解析并完成复位（实机 ENOENT 路径）。"""
+    stale = _ResetDevice('SERIAL', fail_first=True)
+    fresh = _ResetDevice('SERIAL')
+    monkeypatch.setattr(aoa_actions, '_usb', lambda: (object(), object()))
+    monkeypatch.setattr(aoa_actions, '_open_device',
+                        lambda _core, serial: fresh if serial == 'SERIAL' else None)
+    with bind_usb('1-6', None, serial='SERIAL'):
+        aoa_actions._reset_usb(stale)
+    assert stale.resets == 1
+    assert fresh.resets == 1
+
+
+def test_reset_usb_without_bound_serial_reraises_original_error(monkeypatch):
+    """无串号绑定时保持旧语义：原样抛出句柄错误，不猜测设备。"""
+    stale = _ResetDevice('SERIAL', fail_first=True)
+    monkeypatch.setattr(aoa_actions, '_usb', lambda: (object(), object()))
+    seen = {}
+    monkeypatch.setattr(aoa_actions, '_open_device',
+                        lambda _core, serial: seen.setdefault('serial', serial))
+    with pytest.raises(OSError, match='Entity not found'):
+        aoa_actions._reset_usb(stale)
+    assert seen == {}
+
+
+def test_reset_usb_missing_device_reraises_original_error(monkeypatch):
+    """串号解析不到设备（已拔出）时抛原始错误，不伪造成功。"""
+    stale = _ResetDevice('SERIAL', fail_first=True)
+    monkeypatch.setattr(aoa_actions, '_usb', lambda: (object(), object()))
+    monkeypatch.setattr(aoa_actions, '_open_device', lambda _core, serial: None)
+    with bind_usb('1-6', None, serial='SERIAL'), pytest.raises(OSError, match='Entity not found'):
+        aoa_actions._reset_usb(stale)
+    assert stale.resets == 1

@@ -151,44 +151,27 @@ async function stopTest() {
         return;
     }
 
+    if (!state.clusterJobId) {
+        showToast('尚未确认具体测试任务，已请求刷新状态；不会停止其他任务', 'warning');
+        wakeTestStatusPolling();
+        return;
+    }
     // 进入 STOPPING：同样先置过渡态再发请求。
     state.testStopping = true;
     updateTestToggleButton(true);
     try {
         addLogEntry('⏹ 用户请求停止测试...', 'info');
 
-        if (state.clusterJobId) {
-            const workerId = workspaceWorkerId();
-            await apiCall(`/api/cluster/jobs/${encodeURIComponent(state.clusterJobId)}/cancel`, 'POST');
-            addWorkerLog(workerId, '停止请求已发送，正在等待 Worker 结束任务...', 'warning');
-            showToast('停止请求已发送', 'warning');
-            wakeTestStatusPolling();
-            return; // 保持 STOPPING，由状态轮询在 job 结束后回 IDLE
-        }
-
-        // 使用新的 stop 接口（支持多用户隔离）
-        await apiCall('/api/test/stop', 'POST');
-
-        // ---- 核心操作成功：立即 commit IDLE ----
-        state.testing = false;
-        state.testStopping = false;
-        state.clusterJobId = '';
-        resetClusterEventCursor();
-        window.gmsRemovePrivateStorage('active_cluster_job', true);
-        window.GmsWorkspace?.update({cluster_job_id: '', attempt_id: ''}, {source: 'test-stop'});
-        updateTestToggleButton(false);
-
-        addLogEntry('测试已停止', 'warning');
-        showToast('测试已停止', 'warning');
-
-        // ---- 后置刷新：失败只警告，不说“停止失败” ----
-        try {
-            await loadDevices(true);
-        } catch (refreshError) {
-            addLogEntry('停止成功，但刷新设备列表失败: ' + refreshError.message, 'warning');
-        }
+        const jobId = state.clusterJobId;
+        const workerId = workspaceWorkerId();
+        await apiCall(`/api/cluster/jobs/${encodeURIComponent(jobId)}/cancel`, 'POST');
+        if (state.clusterJobId !== jobId) return;
+        addWorkerLog(workerId, '停止请求已发送，正在等待 Worker 结束任务...', 'warning');
+        showToast('停止请求已发送', 'warning');
+        wakeTestStatusPolling();
+        // 保持 STOPPING，由指定 Job 的状态轮询在结束后回 IDLE。
     } catch (error) {
-        // 只有 cancel/stop 请求本身失败才走到这里。
+        // 只有指定 Job 的 cancel 请求失败才走到这里。
         state.testStopping = false;
         updateTestToggleButton(state.testing);
         addLogEntry('停止测试失败: ' + error.message, 'error');

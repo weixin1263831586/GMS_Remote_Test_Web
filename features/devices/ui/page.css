@@ -38,7 +38,7 @@ input,textarea,select{width:100%}
 .history-output{color:var(--text-secondary)}.history-actions{justify-content:flex-end}
 [hidden]{display:none!important}
 .modal-hint{color:var(--muted);margin:0}
-#binding-form .switch-row{display:flex;flex-direction:row;align-items:center;gap:var(--ui-spacing-xs);color:var(--muted)}.spacer{flex:1}
+#binding-form .switch-row{display:flex;flex-direction:row;align-items:center;gap:var(--ui-spacing-xs);color:var(--muted)}
 @media(max-width:600px){.toolbar {align-items:flex-start}.toolbar-actions{flex-direction:column;align-items:flex-end}.ports-grid{grid-template-columns:1fr}.input-row{flex-wrap:wrap}.input-row input{flex-basis:100%}}
 
 /* iframe 内采用单层工作区：Tab 切换列表/控制台，控制台自身填满可视高度。 */
@@ -52,7 +52,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .history-column{display:flex;flex-direction:column;min-height:230px;flex-basis:230px}
 .history-body{display:flex;flex-direction:column;flex:1;min-height:0;gap:var(--ui-spacing-sm)}
 .history-output{height:auto;min-height:120px;flex:1}
-@media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-output{height:220px;flex:none}.terminal{height:55vh}}
+@media(max-width:850px){.console-panel{overflow:auto;overscroll-behavior-y:contain}.console-panel .console-session{flex:0 0 auto}.history-output{height:220px;flex:none}.terminal{height:55vh}}
 
 /* Console sessions use the shared fixed-width workspace tab template. */
 
@@ -62,7 +62,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 
 /* 控制台操作区上移 header（Redmine 同构）：状态 + 按钮组右对齐单行。 */
 
-.toolbar-actions,#console-toolbar{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.toolbar-actions,#console-toolbar{overflow-x:auto;overflow-y:hidden}
 #console-toolbar[hidden]{display:none}
 #console-toolbar .btn-group{display:flex;flex:0 0 auto;align-items:center;gap:var(--ui-spacing-xs);padding-left:9px;margin-left:1px;border-left:1px solid var(--border)}
 
@@ -106,7 +106,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
     --danger: var(--danger-color);
 }
 :where(button):not(:disabled) { transition: color .15s, background-color .15s, border-color .15s; }
-:where(button, select, input, textarea):focus-visible {
+:where(select, input, textarea):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible {
     outline: 2px solid var(--primary); outline-offset: 2px;
 }
 :where(section, .panel, .card, .stat-card, .table-wrap) {

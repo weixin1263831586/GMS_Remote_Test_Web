@@ -1,9 +1,189 @@
 """Disk audit refresh must visibly rescan and never queue duplicate reads."""
 
 from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.table_geometry import assert_table_content_centered
 
 
 class DiskAuditRefreshTests(RuntimeUiHarness):
+    def test_row_preview_selection_hover_and_keyboard_focus_use_shared_roles(self):
+        """A default preview is not selected; keyboard and pointer use the same state."""
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1792, "height": 856})
+            self.goto_shell(page)
+            page.evaluate("switchPage('security-audit', null)")
+            page.evaluate("""() => {
+                document.getElementById('audit-main-view').style.display = 'none';
+                document.getElementById('audit-outbox-panel').style.display = 'none';
+                document.getElementById('audit-disk-panel').style.display = 'flex';
+                diskArtifactAuditState.selectedId = '';
+                diskArtifactAuditState.items = ['firmware', 'apk'].map(id => ({
+                    id, name: id, location: 'data/' + id, group: '测试',
+                    priority: '高', scope: 'Controller', cleanup: '条件清理',
+                    bytes: 10, files: 1, directories: 1, present: true,
+                    complete: true, status: 'scanned'
+                }));
+                diskArtifactAuditState.loaded = true;
+                filterDiskArtifacts();
+            }""")
+            rows = page.locator('#audit-disk-table-body tr[data-artifact-id]')
+            first, second = rows.nth(0), rows.nth(1)
+            detail = page.locator('#audit-disk-detail')
+            def color(row):
+                return row.evaluate("row => getComputedStyle(row).backgroundColor")
+
+            def token(name):
+                return page.evaluate("""name => {
+                    const node = document.createElement('div');
+                    node.style.backgroundColor = 'var(' + name + ')';
+                    document.body.append(node);
+                    const value = getComputedStyle(node).backgroundColor;
+                    node.remove();
+                    return value;
+                }""", name)
+
+            hover, selected = token('--ui-row-hover-bg'), token('--ui-row-selected-bg')
+            header = page.locator('.audit-disk-table thead th').first
+            header_color = color(header)
+            page.mouse.move(0, 0)
+            normal = color(first)
+            self.assertEqual(normal, color(second))
+            self.assertNotIn(normal, (hover, selected))
+            self.assertEqual(page.locator('#audit-disk-table-body tr[aria-selected="true"]').count(), 0)
+            self.assertIn('firmware', detail.inner_text())
+            first.hover()
+            self.assertEqual(color(first), hover)
+            page.mouse.move(0, 0)
+            self.assertEqual(color(first), normal)
+            second.click()
+            self.assertEqual(second.get_attribute('aria-selected'), 'true')
+            self.assertEqual(color(second), selected)
+            self.assertIn('apk', detail.inner_text())
+            page.mouse.move(0, 0)
+            self.assertEqual(color(second), selected)
+            second.click()
+            page.mouse.move(0, 0)
+            self.assertEqual(second.get_attribute('aria-selected'), 'false')
+            self.assertEqual(color(second), normal)
+
+            # Real keyboard navigation from the second row back to the first.
+            page.keyboard.press('Shift+Tab')
+            self.assertTrue(first.evaluate("row => row.matches(':focus-visible')"))
+            self.assertEqual(first.evaluate("row => getComputedStyle(row).outlineStyle"), 'solid')
+            self.assertEqual(color(first), normal)
+            page.keyboard.press('Enter')
+            self.assertEqual(first.get_attribute('aria-selected'), 'true')
+            self.assertEqual(color(first), selected)
+            page.keyboard.press('Escape')
+            self.assertEqual(first.get_attribute('aria-selected'), 'false')
+            self.assertEqual(color(first), normal)
+            page.keyboard.press('Space')
+            self.assertEqual(first.get_attribute('aria-selected'), 'true')
+            # Rendering retains explicit selection only while it is visible.
+            page.evaluate("filterDiskArtifacts()")
+            self.assertEqual(first.get_attribute('aria-selected'), 'true')
+            page.locator('#audit-disk-search').fill('apk')
+            self.assertEqual(rows.count(), 1)
+            self.assertEqual(rows.first.get_attribute('aria-selected'), 'false')
+            page.locator('#audit-disk-search').fill('')
+            self.assertEqual(rows.count(), 2)
+            self.assertEqual(first.get_attribute('aria-selected'), 'false')
+            self.assertEqual(color(header), header_color)
+        finally:
+            page.close()
+
+    def test_default_disk_audit_details_fit_without_permanent_side_scrollbar(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('security-audit', null)")
+            page.evaluate("""() => {
+                document.getElementById('audit-main-view').style.display = 'none';
+                document.getElementById('audit-outbox-panel').style.display = 'none';
+                document.getElementById('audit-disk-panel').style.display = 'flex';
+                diskArtifactAuditState.items = [{
+                    id: 'firmware', name: '固件分片暂存',
+                    scope: 'Controller', bytes: 184 * 1024 * 1024,
+                    location: 'uploads/gms_firmware_uploads', group: '固件', priority: '高',
+                    aged_bytes: 0, aged_files: 0, files: 1, directories: 1,
+                    older_7d_bytes: 0, older_30d_bytes: 0, older_90d_bytes: 0,
+                    cleanup: '条件清理', age_days: 1, present: true,
+                    complete: true, status: 'scanned',
+                    description: '成功烧写后清理，失败分片依赖后续上传或过期回收',
+                    breakdown: [{type: '.img', files: 1, bytes: 184 * 1024 * 1024}],
+                }];
+                diskArtifactAuditState.loaded = true;
+                filterDiskArtifacts();
+            }""")
+            for width, height in ((1912, 914), (1792, 856)):
+                with self.subTest(viewport=(width, height)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    layout = page.evaluate("""() => {
+                        const side = document.querySelector('#audit-disk-panel .audit-side-panels');
+                        const details = side.querySelectorAll('details');
+                        const rect = side.getBoundingClientRect();
+                        const row = document.querySelector('#audit-disk-table-body tr[data-artifact-id]');
+                        const scanValue = side.querySelector('#audit-disk-scan-cost');
+                        const scanLabel = scanValue.previousElementSibling;
+                        const bounds = node => node.getBoundingClientRect();
+                        const notes = side.querySelector('.audit-notes-list');
+                        return {
+                            gutter: getComputedStyle(side).scrollbarGutter,
+                            overflow: getComputedStyle(side).overflowY,
+                            hasScrollbar: side.scrollHeight > side.clientHeight + 1,
+                            count: side.querySelectorAll(':scope > .audit-side-card').length,
+                            notesVisible: details.length === 0 && bounds(notes).height > 0,
+                            scanValueAligned: Math.abs(bounds(scanValue).left - bounds(scanLabel).left) <= 2
+                                && bounds(scanValue).top >= bounds(scanLabel).bottom - 1,
+                            metricsStacked: [...side.querySelectorAll('.audit-disk-fact-half')].every(node => {
+                                const [label, value] = node.children;
+                                return Math.abs(bounds(label).left - bounds(value).left) <= 2
+                                    && bounds(value).top >= bounds(label).bottom - 1;
+                            }),
+                            fullWidthCategoryFacts: [...side.querySelectorAll('#audit-disk-detail > div:not(.audit-disk-breakdown-grid):not(.audit-disk-fact-half)')]
+                                .every(node => bounds(node).width >= bounds(node.parentElement).width * 0.85),
+                            grouped: Array.from(side.querySelectorAll('#audit-disk-detail .audit-disk-section-title'), node => node.textContent),
+                            paired: [...side.querySelectorAll('.audit-disk-fact-half')].filter(node =>
+                                bounds(node).width < bounds(node.parentElement).width * 0.6).length,
+                            clippedCards: [...side.querySelectorAll(':scope > .audit-side-card')].filter(card =>
+                                card.scrollHeight > card.clientHeight + 1).length,
+                            cellWidths: Array.from(row.cells, cell => bounds(cell).width),
+                            noEvidenceDisclosure: !side.querySelector('.audit-disk-extra'),
+                            categoryEvidenceVisible: !!side.querySelector(
+                                '#audit-disk-detail .audit-disk-breakdown-grid > div'
+                            )?.getClientRects().length,
+                            scanEvidenceVisible: !!side.querySelector(
+                                '.audit-mail-facts #audit-disk-scan-cost'
+                            )?.getClientRects().length,
+                            lastBottom: side.lastElementChild.getBoundingClientRect().bottom,
+                            bottom: rect.bottom,
+                            evidencePreserved: side.textContent.includes('184.0 MiB')
+                                && side.textContent.includes('.img')
+                                && side.textContent.includes('Windows Source')
+                                && side.textContent.includes('禁止仅凭文件年龄清理'),
+                        };
+                    }""")
+                    assert_table_content_centered(self, page.locator('.audit-disk-table'), min_cells=12)
+                    self.assertEqual(layout["gutter"], "auto", layout)
+                    self.assertEqual(layout["overflow"], "auto", layout)
+                    self.assertEqual(layout["count"], 3, layout)
+                    self.assertTrue(layout["notesVisible"], layout)
+                    self.assertTrue(layout["scanValueAligned"], layout)
+                    self.assertTrue(layout["metricsStacked"], layout)
+                    self.assertTrue(layout["fullWidthCategoryFacts"], layout)
+                    self.assertEqual(layout["grouped"], ["占用统计", "文件类型占用（前 6 项）"], layout)
+                    self.assertEqual(layout["paired"], 8, layout)
+                    self.assertEqual(layout["clippedCards"], 0, layout)
+                    self.assertTrue(all(width >= 60 for width in layout["cellWidths"]), layout)
+                    self.assertTrue(layout["noEvidenceDisclosure"], layout)
+                    self.assertTrue(layout["categoryEvidenceVisible"], layout)
+                    self.assertTrue(layout["scanEvidenceVisible"], layout)
+                    self.assertTrue(layout["evidencePreserved"], layout)
+                    self.assertFalse(layout["hasScrollbar"], layout)
+                    self.assertLessEqual(layout["lastBottom"], layout["bottom"] + 1, layout)
+        finally:
+            page.close()
+
     def test_disk_sidebar_cards_scroll_instead_of_clipping_content(self):
         """Disk details and scan scope retain complete text at constrained heights."""
         page = self.new_page()
@@ -20,7 +200,7 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                     document.getElementById('audit-disk-panel').style.display = 'flex';
                     const detail = document.getElementById('audit-disk-detail');
                     // Populate long details without making a network or device request.
-                    for (let i = 0; i < 12; i++) {
+                    for (let i = 0; i < 35; i++) {
                         const row = document.createElement('div');
                         const label = document.createElement('span');
                         const value = document.createElement('strong');
@@ -51,7 +231,7 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                             const notesRect = cards[cards.length - 1].getBoundingClientRect();
                             return {
                                 sideOverflow: getComputedStyle(side).overflowY,
-                                tableOverflow: getComputedStyle(table).overflowY,
+                                tableOverflow: getComputedStyle(table.querySelector('table.ui-table--scroll-rows > tbody') || table).overflowY,
                                 scrollable: scrolled,
                                 scrollTop: side.scrollTop,
                                 notesBottom: notesRect.bottom,

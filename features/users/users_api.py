@@ -20,7 +20,6 @@ from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.devices_port import host_local_device_inventory
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
-from foundation.responses import error_response
 from foundation.timestamps import parse_utc, utc_now
 
 from . import runtime
@@ -135,7 +134,7 @@ async def set_client_username(
     username = req.username
 
     if not username or username == 'unknown':
-        return error_response("用户名不能为空或unknown", 400)
+        return ApiError.malformed_request("用户名不能为空或unknown").to_response()
 
     if runtime.config_manager.save_client_host(client_ip, username):
         client_manager.client_hosts = runtime.config_manager.get_runtime_config().get('client_hosts', {})
@@ -177,18 +176,18 @@ async def remove_configured_user(request: Request, _elevated=Depends(require_ele
         body = {}
     ip = str(body.get("ip") or "").strip()
     if not ip:
-        return error_response("ip is required", 400)
+        return ApiError.malformed_request("ip is required").to_response()
 
     existing_runtime = runtime.config_manager.get_runtime_config()
     client_hosts = dict(existing_runtime.get("client_hosts") or {})
     if ip not in client_hosts:
-        return error_response(f"用户 {ip} 不在配置列表中（可能只是临时会话，无需移除）", 404)
+        return ApiError.not_found(f"用户 {ip} 不在配置列表中（可能只是临时会话，无需移除）").to_response()
 
     # 正在测试中的用户禁止移除，避免删配置的同时其测试设备锁残留。
     with runtime.global_state.user_states_lock:
         for state in runtime.global_state.user_states.values():
             if state.get("client_ip") == ip and state.get("running", False):
-                return error_response(f"用户 {ip} 正在测试中，请等待其测试结束后再移除", 409)
+                return ApiError.conflict(f"用户 {ip} 正在测试中，请等待其测试结束后再移除").to_response()
 
     if not runtime.config_manager.remove_client_host(ip):
         return ApiError.dependency_unavailable("保存配置失败").to_response()
@@ -345,10 +344,11 @@ async def list_users(
     # 合并持久化 Worker 任务的所有者和设备租约。
     try:
         from foundation.cluster_port import get_cluster_service
+        from foundation.cluster_port import jobs as cluster_jobs
 
         cluster_service = get_cluster_service()
         jobs = (
-            cluster_service.repository.list_jobs(limit=500)
+            cluster_jobs(cluster_service, limit=500)
             if cluster_service is not None
             else []
         )

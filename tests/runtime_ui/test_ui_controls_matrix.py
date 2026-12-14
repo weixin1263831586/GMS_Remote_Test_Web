@@ -21,7 +21,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 page.set_viewport_size({"width": width, "height": height})
                 for name, selector in (
                     ("security-audit", ".audit-filter-bar .audit-toolbar-button"),
-                    ("test-suites", ".suite-search-field > .btn-xs"),
+                    ("test-suites", ".suite-browser-actions > button"),
                     ("apk-analysis", ".workspace-tab[data-apk-tab]"),
                 ):
                     page.evaluate("(name) => switchPage(name, null)", name)
@@ -40,17 +40,30 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                       return [...root.querySelectorAll(selector)]
                         .filter(el => el.getBoundingClientRect().width > 0
                                    && el.getBoundingClientRect().height > 0)
-                        .map(el => ({
-                          text: (el.textContent || '').trim().slice(0, 30),
-                          height: el.getBoundingClientRect().height,
-                          whiteSpace: getComputedStyle(el).whiteSpace
-                        }));
+                        .map(el => {
+                          const range = document.createRange();
+                          range.selectNodeContents(el);
+                          const tops = [...range.getClientRects()]
+                            .filter(rect => rect.width > 0 && rect.height > 0)
+                            .map(rect => rect.top)
+                            .sort((a, b) => a - b);
+                          let lines = 0, lastTop = -Infinity;
+                          for (const top of tops) {
+                            if (top - lastTop > 4) { lines += 1; lastTop = top; }
+                          }
+                          return {
+                            text: (el.textContent || '').trim().slice(0, 30),
+                            height: el.getBoundingClientRect().height,
+                            lines,
+                            whiteSpace: getComputedStyle(el).whiteSpace
+                          };
+                        });
                     }""", {"name": name, "selector": selector})
                     seen[f"{width}/{name}"] = measured
                     if not measured:
                         failures.append(f"{width}px {name}: controls not visible")
                     for item in measured:
-                        if item["whiteSpace"] != "nowrap":
+                        if item["lines"] != 1:
                             failures.append(f"{width}px {name}: wraps {item}")
                         if name == "apk-analysis":
                             # The workspace tab strip shares the 36px top row.
@@ -63,7 +76,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     pair = page.evaluate("""name => {
                       const selectors = {
                         'security-audit': ['#audit-search-input', '.audit-log-filters .audit-toolbar-button'],
-                        'test-suites': ['#suite-file-search', '[data-click="clearSuiteFileSearch"]'],
+                        'test-suites': ['#suite-file-search', '#btn-copy-test-report'],
                         'apk-analysis': ['#apk-file-search', '.apk-search-container > button']
                       }[name];
                       const root = document.getElementById('page-' + name);
@@ -154,7 +167,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             directory = os.getenv("GMS_UI_PREVIEW_DIR")
             if directory:
                 Path(directory).mkdir(parents=True, exist_ok=True)
-            for width, height in ((1440, 900), (1792, 900), (390, 844)):
+            for width, height in ((1920, 1080), (1280, 720), (1440, 900), (1792, 900), (390, 844)):
                 page.set_viewport_size({"width": width, "height": height})
                 evidence[str(width)] = {}
                 for name in ids:
@@ -184,6 +197,17 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                                     weight: style.fontWeight, radius: style.borderTopLeftRadius,
                                     gap: style.gap, padding: style.padding, margin: style.margin,
                                     overflow: node.scrollWidth > node.clientWidth + 1,
+                                    contentCenter: node.tagName === 'BUTTON' && node.childNodes.length ? (() => {
+                                        const range = document.createRange();
+                                        range.selectNodeContents(node);
+                                        const ink = range.getBoundingClientRect();
+                                        return ink.width || ink.height ? {
+                                            x: (ink.left + ink.right - r.left - r.right) / 2,
+                                            y: (ink.top + ink.bottom - r.top - r.bottom) / 2,
+                                            display: style.display, align: style.alignItems,
+                                            justify: style.justifyContent
+                                        } : null;
+                                    })() : null,
                                 };
                             });
                         return {
@@ -410,6 +434,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         self.assertTrue(record["outlined"], record)
                         self.assertTrue(record["filled"], record)
                         self.assertTrue(record["fits"], record)
+                        self.assertAlmostEqual(record["centerX"], 0, delta=2, msg=str(record))
+                        self.assertAlmostEqual(record["centerY"], 0, delta=2, msg=str(record))
                         if record["role"] == "short":
                             self.assertEqual(record["width"], 56, msg=record)
                             self.assertIn(record["height"], (24, 36), record)
@@ -424,7 +450,12 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             .map(button => {
                 const style = getComputedStyle(button);
                 const rect = button.getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(button);
+                const label = range.getBoundingClientRect();
                 return {
+                    centerX: (label.left + label.right - rect.left - rect.right) / 2,
+                    centerY: (label.top + label.bottom - rect.top - rect.bottom) / 2,
                     label: button.textContent.trim(),
                     role: button.dataset.busySize || '',
                     icons: button.querySelectorAll('svg, .test-action-icon').length,
@@ -475,8 +506,14 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                             button.textContent = label;
                             button.disabled = label === busy;
                             const rect = button.getBoundingClientRect();
+                            const range = document.createRange();
+                            range.selectNodeContents(button);
+                            const labelRect = range.getBoundingClientRect();
                             states.push({width:rect.width,height:rect.height,
-                                fits:button.scrollWidth <= button.clientWidth + 1});
+                                centerX:(labelRect.left+labelRect.right-rect.left-rect.right)/2,
+                                centerY:(labelRect.top+labelRect.bottom-rect.top-rect.bottom)/2,
+                                fits:button.scrollWidth <= button.clientWidth + 1 &&
+                                     button.scrollHeight <= button.clientHeight + 1});
                         }
                         records.push({expected:width, states});
                     }
@@ -489,6 +526,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                             self.assertEqual(state["width"], item["expected"])
                             self.assertEqual(state["height"], item["states"][0]["height"])
                             self.assertTrue(state["fits"], item)
+                            self.assertAlmostEqual(state["centerX"], 0, delta=2, msg=str(item))
+                            self.assertAlmostEqual(state["centerY"], 0, delta=2, msg=str(item))
         finally:
             page.close()
 

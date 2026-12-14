@@ -6,6 +6,7 @@ from .models import (
     TestParseArgsRequest,
     TradefedListResultsRequest,
 )
+from .parse_service import ParseArgsError, ParsedTestArgs, parse_test_args
 from .suite_helpers import get_available_test_suites, resolve_suite_reference, resolve_tradefed_target
 from .suite_modules import search_latest_suite_modules
 from .suites import detect_test_type_from_suite_path, get_default_suites_path
@@ -39,6 +40,8 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "ParseArgsError",
+    "ParsedTestArgs",
     "SuiteApkAnalyzeRequest",
     "TestParseArgsRequest",
     "TradefedListResultsRequest",
@@ -49,6 +52,7 @@ __all__ = [
     "find_tradefed_binary",
     "get_available_test_suites",
     "get_default_suites_path",
+    "parse_test_args",
     "parse_tradefed_list_results",
     "read_test_status",
     "resolve_suite_reference",

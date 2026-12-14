@@ -56,7 +56,7 @@ function renderTrend(title, rows, key, chartKey) {
   }).join('') || '<div class="ui-empty-state">无数据</div>';
   const range = trendDateRange(chartKey);
   const tip = (range.start || range.end) ? ('范围: ' + (range.start || '不限') + ' 至 ' + (range.end || '不限')) : '设置统计日期范围';
-  return '<section class="trend-panel"><div class="trend-title-row ui-panel-heading"><h2>' + esc(title) + '</h2><button class="trend-start-btn" data-click="setTrendStartDate" data-a0="' + esc(chartKey) + '" data-a1="' + esc(title) + '" title="' + esc(tip) + '">⚙</button></div><div class="trend-body">' + bars + '</div></section>';
+  return '<section class="trend-panel"><div class="trend-title-row ui-panel-heading"><h2>' + esc(title) + '</h2><button type="button" class="ui-icon-button ui-icon-button--dense ui-icon-button--quiet" data-click="setTrendStartDate" data-a0="' + esc(chartKey) + '" data-a1="' + esc(title) + '" title="' + esc(tip) + '" aria-label="' + esc(title + ' ' + tip) + '"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></button></div><div class="trend-body">' + bars + '</div></section>';
 }
 function trendDateRange(chartKey) {
   return ((config.chart_date_ranges || {})[chartKey] || {});

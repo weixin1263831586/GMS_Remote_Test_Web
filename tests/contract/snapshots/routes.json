@@ -315,6 +315,12 @@
     "methods": [
       "POST"
     ],
+    "path": "/api/automation/gerrit/patchset/resolve"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
     "path": "/api/automation/gerrit/poll"
   },
   {
@@ -535,6 +541,24 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "path": "/api/build/jobs/{job_id}/device-binding"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/build/jobs/{job_id}/evidence"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/build/jobs/{job_id}/evidence/seal"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/build/jobs/{job_id}/log"
@@ -568,6 +592,18 @@
       "POST"
     ],
     "path": "/api/burn/firmware"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/burn/firmware/async"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/burn/firmware/{operation_id}"
   },
   {
     "methods": [
@@ -1810,6 +1846,12 @@
       "POST"
     ],
     "path": "/api/gerrit-dashboard/department-profiles/{profile_id}/owners"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/gerrit-dashboard/patchset-source"
   },
   {
     "methods": [
@@ -3093,6 +3135,18 @@
     "methods": [
       "GET"
     ],
+    "path": "/api/sdk/manifest"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/sdk/manifest/verify"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
     "path": "/api/sdk/read"
   },
   {
@@ -3447,6 +3501,12 @@
     "methods": [
       "POST"
     ],
+    "path": "/api/tools/vpn-proxy/bandwidth-control"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
     "path": "/api/tools/vpn-proxy/client-control"
   },
   {
@@ -3454,6 +3514,12 @@
       "POST"
     ],
     "path": "/api/tools/vpn-proxy/control"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/tools/vpn-proxy/routing-control"
   },
   {
     "methods": [

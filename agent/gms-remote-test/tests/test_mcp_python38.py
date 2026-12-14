@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +21,9 @@ class Python38String(str):
 
 class TestPython38ToolRegistration(unittest.TestCase):
     def test_tool_safety_lookup_does_not_require_python39_string_methods(self):
-        with patch.object(server, "_command_safety", return_value=None) as safety:
-            tool = server._decorate_tool({"name": Python38String("gms_rt_apk_deploy")})
-        safety.assert_called_once_with("gms-rt-apk-deploy")
+        name = Python38String("gms_rt_apk_deploy")
+        catalog = {"gms-rt-apk-deploy": {"name": "gms-rt-apk-deploy", "mcp_tools": [name], "mode": "mutating"}}
+        descriptor = server._mcp_command_descriptors(catalog)[name]
+        tool = server._decorate_tool({"name": name, "description": ""}, descriptor)
+        self.assertIn("gms-rt-apk-deploy", tool["description"])
         self.assertFalse(tool["annotations"]["readOnlyHint"])

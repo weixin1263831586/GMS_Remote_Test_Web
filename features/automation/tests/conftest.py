@@ -4,11 +4,17 @@ Production binds a run's Owner and Actor at the service boundary (a human
 principal or a declared machine trigger). A store-level test has no HTTP
 session, so it declares the identity it acts as here instead of letting the
 store accept a run that the shared task registry could never address.
+
+The shared task registry is the only issuer of execution fences, so these
+tests bind an isolated registry for the duration of each test exactly as
+bootstrap does for the Controller process.
 """
 
 import pytest
 
 from features.automation.models import AutomationRunCreateRequest
+from foundation.task_mirror import bind_task_registry
+from foundation.task_registry import task_registry
 
 
 TEST_OWNER = 'owner-fixture'
@@ -30,3 +36,11 @@ def test_run_identity(monkeypatch):
 
     monkeypatch.setattr(AutomationRunCreateRequest, 'to_run_dict', to_run_dict)
     yield
+
+
+@pytest.fixture(autouse=True)
+def isolated_task_registry(tmp_path):
+    """Bind a per-test registry so run fences are issued by a real authority."""
+    bind_task_registry(task_registry(tmp_path / 'task_registry.sqlite3'))
+    yield
+    bind_task_registry(None)

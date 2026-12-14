@@ -38,6 +38,8 @@ IRREVERSIBLE_REMOTE_KINDS = frozenset({
     "device_factory_reset",
     "firmware_burn",
     "firmware_enter_loader",
+    "firmware_enter_maskrom",
+    "firmware_erase_flash",
     "firmware_fastboot_reboot",
     "gsi_burn",
     "gsi_reboot",
@@ -143,12 +145,14 @@ def begin_remote_execution(
         raise ValueError("remote execution kind is required")
     claim = str(claim_id or "").strip()
     claim_gen = int(claim_generation) if claim_generation is not None else None
-    if requires_durable_binding(cleaned):
+    durable = requires_durable_binding(cleaned)
+    if durable:
         # A risky side effect that nobody journaled cannot be reconciled after a
         # restart, and one without a claim was never authorised to touch the
         # device. Refuse before the command reaches the hardware.
         with _lock:
             journal = _journal
+            verifier = claim_verifier if claim_verifier is not None else _claim_verifier
         if journal is None:
             raise ApiError.dependency_unavailable(
                 "远端执行日志未初始化，已拒绝执行不可逆操作",
@@ -158,8 +162,11 @@ def begin_remote_execution(
                 "该操作会改变设备状态，必须先取得设备锁才能执行",
                 next_actions=({"action": "等待设备释放或结束占用该设备的操作后重试"},),
             )
-        verifier = claim_verifier or _claim_verifier
-        if verifier is not None and not verifier(claim, claim_gen):
+        if verifier is None:
+            raise ApiError.dependency_unavailable(
+                "设备锁校验服务未初始化，已拒绝执行不可逆操作",
+            )
+        if not verifier(claim, claim_gen):
             raise ApiError.conflict(
                 "设备锁已失效或已被其他操作接管，无法执行远端设备操作",
                 next_actions=({"action": "重新确认设备占用状态后再重试"},),
@@ -175,7 +182,16 @@ def begin_remote_execution(
         ),
         source_id=str(source_id or "").strip(),
     )
-    _persist(execution)
+    if durable:
+        # The application can unbind these dependencies while the live check
+        # is in flight. Do not issue an id against a different runtime or let
+        # the optional persistence path silently skip the initial record.
+        with _lock:
+            if _journal != journal or (claim_verifier is None and _claim_verifier is not verifier):
+                raise ApiError.dependency_unavailable("远端执行绑定已变化，已拒绝执行不可逆操作")
+            _persist(execution)
+    else:
+        _persist(execution)
     return execution
 
 
@@ -454,10 +470,15 @@ def public_remote_execution(execution: RemoteExecution) -> dict[str, object]:
     return payload
 
 
-def _result_is_unconfirmed(result: Any, *, stop_requested: bool) -> bool:
+def device_result_unconfirmed(result: Any, *, stop_requested: bool = False) -> bool:
+    """Check operation results before publishing an exit or releasing a device."""
     if not isinstance(result, dict):
         return False
-    if result.get("remote_exit_confirmed") is False:
+    if (
+        result.get("remote_confirmation") == "unconfirmed"
+        or result.get("remote_exit_confirmed") is False
+        or result.get("retain_device_lock") is True
+    ):
         return True
     if result.get("unconfirmed") or result.get("timed_out") or result.get("async_pending"):
         return True
@@ -472,7 +493,11 @@ def _result_is_unconfirmed(result: Any, *, stop_requested: bool) -> bool:
         return True
     if stop_requested:
         # A cancelled flag is the request. Exit confirmation is a separate fact.
-        if result.get("stop_confirmed") is True or result.get("remote_exit_confirmed") is True:
+        if (
+            result.get("remote_confirmation") == "stop_confirmed"
+            or result.get("stop_confirmed") is True
+            or result.get("remote_exit_confirmed") is True
+        ):
             return False
         return True
     return False
@@ -534,7 +559,7 @@ def finalize_device_execution(
 
     cancelled = bool(isinstance(result, dict) and result.get("cancelled"))
     stopped = bool(cancelled or stop_requested)
-    unconfirmed = _result_is_unconfirmed(result, stop_requested=stopped)
+    unconfirmed = device_result_unconfirmed(result, stop_requested=stopped)
     exit_code = _result_exit_code(result)
     if execution is not None:
         if stopped:

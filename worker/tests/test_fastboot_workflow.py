@@ -92,6 +92,57 @@ def test_python_preparation_selects_oem_argument(
     assert ["adb", "-s", serial, "reboot", "bootloader"] in runner.commands
 
 
+def test_oem_failure_reported_despite_zero_exit_code() -> None:
+    """fastboot 用退出码 0 报告远端拒绝时必须判失败。
+
+    `fastboot oem` 被 uboot 拒绝时仍返回 0 并打印 `FAILED (remote: ...)`；
+    旧实现只看退出码，会把"命令没生效"当成成功，进而误报设备已上锁。
+    """
+    runner = FakeRunner(serial="RK3588GMS2", board="rk3588", vendor="303")
+    prepared = FastbootPreparer(
+        runner, sleep=lambda _seconds: None,
+    ).prepare_bootloader(runner.serial)
+
+    class RejectingRunner(FakeRunner):
+        def __call__(self, argv: list[str], _timeout: int) -> CommandResult:
+            self.commands.append(argv)
+            if argv[:4] == ["fastboot", "-s", self.serial, "oem"]:
+                return CommandResult(
+                    stdout="FAILED (remote: 'Lock is not allowed')\n", code=0,
+                )
+            return super().__call__(argv, _timeout)
+
+    rejecting = RejectingRunner(serial=runner.serial)
+    with pytest.raises(FastbootPreparationError) as excinfo:
+        FastbootPreparer(rejecting, sleep=lambda _seconds: None).apply_oem_action(
+            prepared, "lock",
+        )
+
+    assert "Lock is not allowed" in str(excinfo.value)
+
+
+def test_oem_success_returns_the_device_response() -> None:
+    """成功时要把 uboot 的实际响应交回调用方，而不是丢弃。"""
+    runner = FakeRunner(serial="RK3588GMS2", board="rk3588", vendor="303")
+    prepared = FastbootPreparer(
+        runner, sleep=lambda _seconds: None,
+    ).prepare_bootloader(runner.serial)
+
+    class OkRunner(FakeRunner):
+        def __call__(self, argv: list[str], _timeout: int) -> CommandResult:
+            self.commands.append(argv)
+            if argv[:4] == ["fastboot", "-s", self.serial, "oem"]:
+                return CommandResult(stdout="OKAY [  0.004s]\nFinished.\n", code=0)
+            return super().__call__(argv, _timeout)
+
+    ok = OkRunner(serial=runner.serial)
+    output = FastbootPreparer(
+        ok, sleep=lambda _seconds: None,
+    ).apply_oem_action(prepared, "lock")
+
+    assert "OKAY" in output
+
+
 def test_apply_oem_action_falls_back_when_lock_command_unrecognized() -> None:
     """版本未知时 lock 默认旧命令；uboot（纯 A17）不识别 at-lock-vboot 时
     以 board:lock 兜底，而不是让锁定脚本 `set -e` 中途退出、设备滞留

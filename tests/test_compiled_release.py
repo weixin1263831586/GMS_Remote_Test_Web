@@ -25,6 +25,53 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CompiledReleaseContracts(unittest.TestCase):
+    def test_signed_publication_identity_rejects_wrong_version_commit_and_origin(self):
+        from scripts.release.release_identity import read_publication_identity
+
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "gms-web-app-1.2.3-ubuntu22.04-x86_64.tar.gz"
+            valid = {"format": "gms-compiled-v1", "version": "1.2.3",
+                     "source_commit": "a" * 40, "build_origin": "source"}
+
+            def write(metadata, duplicate=False):
+                payload = json.dumps(metadata).encode()
+                with tarfile.open(archive, "w:gz") as package:
+                    for _ in range(2 if duplicate else 1):
+                        member = tarfile.TarInfo("gms-web-app/manifest.json")
+                        member.size = len(payload)
+                        package.addfile(member, io.BytesIO(payload))
+
+            write(valid)
+            self.assertEqual(read_publication_identity(archive), ("1.2.3", "a" * 40))
+            for change in ({"version": "1.2.4"}, {"source_commit": "main"},
+                           {"source_commit": None}, {"build_origin": "prebuilt"}):
+                write({**valid, **change})
+                with self.assertRaises(ValueError):
+                    read_publication_identity(archive)
+            write(valid, duplicate=True)
+            with self.assertRaises(ValueError):
+                read_publication_identity(archive)
+
+    def test_build_manifest_records_source_identity_and_checksum(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            (stage / "example").write_text("payload")
+            release_builder._write_manifest(stage, "1.2.3", "b" * 40, "source")
+            manifest = json.loads((stage / "manifest.json").read_text())
+            self.assertEqual(manifest["source_commit"], "b" * 40)
+            self.assertEqual(manifest["build_origin"], "source")
+            self.assertEqual(manifest["version"], "1.2.3")
+            self.assertIn("manifest.json", (stage / "manifest.sha256").read_text())
+
+    def test_source_identity_rejects_dirty_checkout(self):
+        from scripts.release.release_identity import source_commit
+
+        with patch("scripts.release.release_identity.subprocess.check_output", return_value=" M input.py\n"):
+            with self.assertRaisesRegex(ValueError, "clean source checkout"):
+                source_commit(ROOT)
+        with patch("scripts.release.release_identity.subprocess.check_output", side_effect=["", "c" * 40 + "\n"]):
+            self.assertEqual(source_commit(ROOT), "c" * 40)
+
     def test_backup_key_is_compatible_and_existing_material_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             key = Path(directory) / "backup.key"

@@ -59,15 +59,17 @@ def configure_advancement_gate(gate: AdvancementGate | None) -> None:
 def advancement_paused() -> bool:
     """Whether the ops kill-switch pauses run advancement.
 
-    Fail-open: an unconfigured (or failing) gate never wedges the pipeline.
+    Unconfigured deployments are not paused. A configured but failing gate
+    fails closed: we must never dispatch another destructive stage after an
+    administrator's emergency pause can no longer be read.
     """
     if _advancement_gate is None:
         return False
     try:
         return bool(_advancement_gate())
     except Exception:
-        logger.exception("automation advancement gate failed; advancement continues")
-        return False
+        logger.exception("automation advancement gate unavailable; pausing new work")
+        return True
 
 
 ActiveRunIdsProvider = Callable[[], set[str]]

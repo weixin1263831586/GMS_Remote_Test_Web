@@ -360,8 +360,10 @@ class DeviceOperationsTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(ssh_manager.commands), 1)
-        self.assertIn("'Lab Wifi'", ssh_manager.commands[0])
-        self.assertIn("'lab password'", ssh_manager.commands[0])
+        import shlex
+
+        command = shlex.split(ssh_manager.commands[0])[-1]
+        self.assertEqual(shlex.split(command), ["cmd", "wifi", "connect-network", "Lab Wifi", "wpa2", "lab password"])
 
     def test_wake_screen_uses_targeted_adb_wakeup_event(self):
         serial = "WAKE-SCREEN-TEST"

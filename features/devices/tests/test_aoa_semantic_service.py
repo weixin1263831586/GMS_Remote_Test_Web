@@ -24,7 +24,7 @@ def receipts(owner="owner-1"):
 
 def issue(store, owner="owner-1"):
     commands = receipts(owner)
-    return store.issue(owner, "Synthetic class", ["0", "1"], SimpleNamespace(get_command=commands.get))
+    return store.issue(owner, "Synthetic class", ["0", "1"], commands.get)
 
 
 def test_issue_is_owned_and_revocation_prevents_new_resolution(tmp_path):
@@ -57,7 +57,7 @@ def test_client_receipts_cannot_impersonate_reference_evidence(tmp_path, mutatio
     else:
         command["payload"]["aoa_record"]["action"] = "calibrate"
     with pytest.raises(ApiError):
-        store.issue("owner-1", "Synthetic class", ["0", "1"], SimpleNamespace(get_command=commands.get))
+        store.issue("owner-1", "Synthetic class", ["0", "1"], commands.get)
     assert store.list("owner-1") == []
 
 
@@ -86,11 +86,13 @@ def test_automation_semantics_requires_successful_matching_firmware_receipt(tmp_
                             reference()["context"], "owner-1", ["click 1 1"])
     opts["aoa_firmware_sha256"] = "a" * 64
     command = {"status": "completed", "result": {"success": True}, "payload": {"sha256": "a" * 64}}
-    repo = SimpleNamespace(find_correlated_command=lambda *args: command)
-    assert authorize_semantic_options(opts, "owner-1", reference()["context"], repo, "w", "run-1") == opts
+    def find_command(*args):
+        return command
+
+    assert authorize_semantic_options(opts, "owner-1", reference()["context"], find_command, "w", "run-1") == opts
     command["payload"]["sha256"] = "b" * 64
     with pytest.raises(ApiError):
-        authorize_semantic_options(opts, "owner-1", reference()["context"], repo, "w", "run-1")
+        authorize_semantic_options(opts, "owner-1", reference()["context"], find_command, "w", "run-1")
 
 
 def test_automation_semantics_accepts_usb_only_inventory_with_matching_receipt(tmp_path, monkeypatch):
@@ -104,16 +106,18 @@ def test_automation_semantics_accepts_usb_only_inventory_with_matching_receipt(t
                             reference()["context"], "owner-1", ["click 1 1"])
     assert "aoa_firmware_sha256" not in opts  # 无固件声明的语义 Profile 也能凭回执派发
     receipt = {"status": "completed", "result": {"success": True}, "payload": {"sha256": "c" * 64}}
-    repo = SimpleNamespace(find_correlated_command=lambda *args: dict(receipt))
+    def find_command(*args):
+        return dict(receipt)
+
     usb_only = {"usb": "1-2", "usb_vendor_id": "18d1", "usb_product_id": "4ee7"}
-    assert authorize_semantic_options(opts, "owner-1", usb_only, repo, "w", "run-1") == opts
+    assert authorize_semantic_options(opts, "owner-1", usb_only, find_command, "w", "run-1") == opts
     # 在场报告的键与冻结计划冲突仍拒绝；烧写失败回执同样拒绝。
     with pytest.raises(ApiError):
-        authorize_semantic_options(opts, "owner-1", {**usb_only, "model": "OTHER-DEVICE"}, repo, "w", "run-1")
+        authorize_semantic_options(opts, "owner-1", {**usb_only, "model": "OTHER-DEVICE"}, find_command, "w", "run-1")
     failed_receipt = {**receipt, "result": {"success": False}}
     with pytest.raises(ApiError):
         authorize_semantic_options(opts, "owner-1", usb_only,
-            SimpleNamespace(find_correlated_command=lambda *args: failed_receipt), "w", "run-1")
+            lambda *args: failed_receipt, "w", "run-1")
 
 
 def test_semantic_profile_roundtrip_and_incompatible_command_edit_rejected(tmp_path):

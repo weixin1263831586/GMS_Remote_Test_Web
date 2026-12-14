@@ -7,23 +7,18 @@ from typing import Any
 
 from fastapi import APIRouter, Header, Query, Request
 
-from features.auth import (
-    authentication_required,
-    get_authenticated_user,
-    is_elevated,
-    require_authenticated_user,
-)
 from foundation.command_result import CommandResult
 from foundation.device_action_spec import notified_device_actions
 from foundation.error_model import ApiError
 from foundation.remote_execution import (
+    device_result_unconfirmed,
     load_remote_execution,
     observe_remote_execution,
     reconcile_remote_execution,
     request_remote_stop,
 )
 
-from .api import _authenticate, service
+from .api import _authenticate, require_command_access, service
 from .models import CommandAck, CommandEventBatch
 
 
@@ -47,33 +42,6 @@ def _require_worker_session(
         )
 
 
-def _require_command_access(request: Request, command: dict[str, Any]) -> None:
-    """浏览器访问单条 command 的归属校验。
-
-    command 顶层没有 owner_id：job 类命令从 job 反查，device action 等
-    从 payload.owner_id 判断（与 GET /commands/{id} 的规则一致）。
-    写入侧统一记录 resource-owner 账号（ADR 0010），此处用同一身份比较。
-    """
-    user = get_authenticated_user(request)
-    if user is None:
-        if authentication_required():
-            require_authenticated_user(request)
-        return
-    if user.role == "admin" or is_elevated(request):
-        return
-    job_id = str(command.get("job_id") or "")
-    if job_id:
-        # Commands carrying a job_id are owned by the authoritative job row.
-        # Never trust payload.owner_id to override that owner, even if the
-        # payload was populated by a different executor or an older version.
-        job = service().repository.get_job(job_id)
-        owner_id = str((job or {}).get("owner_id") or "")
-    else:
-        owner_id = str((command.get("payload") or {}).get("owner_id") or "")
-    if not owner_id or owner_id != user.resource_owner_id:
-        raise ApiError.not_found("command not found")
-
-
 def synchronize_command(command: dict[str, Any]) -> None:
     """Apply a durable ACK to its Job and correlated transfer/report state."""
     service().repository.sync_job_from_command(command)
@@ -82,7 +50,7 @@ def synchronize_command(command: dict[str, Any]) -> None:
             reconcile_cluster_usbip_command,
         )
 
-        reconcile_cluster_usbip_command(command, service().repository)
+        reconcile_cluster_usbip_command(command, service().repository.refresh_worker_devices)
     if (
         command.get("command_type") == "refresh_suites"
         and command.get("status") == "completed"
@@ -108,11 +76,8 @@ def synchronize_command(command: dict[str, Any]) -> None:
         result_payload = command.get("result") or {}
         exec_id = str(payload.get("remote_execution_id") or "")
         reported_id = result_payload.get("execution_id")
-        unconfirmed = (
-            result_payload.get("remote_confirmation") == "unconfirmed"
-            or result_payload.get("remote_exit_confirmed") is False
-            or result_payload.get("retain_device_lock") is True
-            or bool(exec_id and reported_id and reported_id != exec_id)
+        unconfirmed = device_result_unconfirmed(result_payload) or bool(
+            exec_id and reported_id and reported_id != exec_id
         )
         # The job state machine validates stop evidence on the current attempt.
         # Completion of the stop command alone does not prove Tradefed exited.
@@ -148,7 +113,7 @@ def synchronize_command(command: dict[str, Any]) -> None:
                 ),
             )
     if command.get("job_id") and command.get("command_type") == "start_test" \
-            and command.get("status") in {"completed", "failed", "cancelled"}:
+            and command.get("status") in {"completed", "failed", "cancelled"} and not unconfirmed:
         from .report_index import update_cluster_report_status
 
         update_cluster_report_status(
@@ -454,7 +419,7 @@ def list_command_events(
     command = service().repository.get_command(command_id)
     if command is None:
         raise ApiError.not_found("command not found")
-    _require_command_access(request, command)
+    require_command_access(request, command_id)
     events = service().repository.list_command_events(command_id, after, limit)
     return {
         "success": True,

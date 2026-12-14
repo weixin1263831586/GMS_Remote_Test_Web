@@ -2,11 +2,12 @@
    The workspace header/tabs still belong exclusively to workspace-tabs.css. */
 .architecture-v2 {
   background: var(--page-background);
+  display:flex;
+  flex-direction:column;
 }
-.architecture-v2 main{max-width:none}
+.architecture-v2 main{max-width:none;flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior-y:contain}
 .architecture-v2 .arch-pane{min-width:0}
 @media(min-width:1191px){
-  .architecture-v2{min-height:100dvh;display:flex;flex-direction:column}
   .architecture-v2 main,.architecture-v2 .arch-pane:not([hidden]){
     display:flex;flex-direction:column;flex:1;min-width:0
   }
@@ -52,7 +53,7 @@
   margin:0 12px 12px;border-color:var(--border-color);border-radius:10px;
   background:radial-gradient(ellipse 70% 65% at 48% 95%,color-mix(in srgb,var(--primary-color) 13%,transparent),transparent),var(--ui-arch-canvas-bg);
 }
-.architecture-v2 :is(.arch-v2-mini,.arch-v2-svg-frame) :focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
+.architecture-v2 :is(.arch-v2-mini,.arch-v2-svg-frame) :not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 @media(max-width:1050px){
   .architecture-v2 .arch-v2-flow-bottom{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

@@ -91,3 +91,12 @@ def write_private_json(path: Path, value: dict[str, Any]) -> None:
     with _atomic_output(path, sync_directory=True) as handle:
         json.dump(value, handle, ensure_ascii=False, indent=4)
         handle.write("\n")
+
+
+def config_file_stamp(path: Path | str) -> tuple[int, int, int, int, int] | None:
+    """Identify an atomic replacement even if the new file has the same mtime."""
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size

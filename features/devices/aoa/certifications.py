@@ -30,7 +30,12 @@ class AoaCertificationStore:
     def connect(self):
         return open_initialized_sqlite(self.db, self.initialize)
 
-    def issue(self, owner_id, label, command_ids, repository):
+    def issue(self, owner_id, label, command_ids, load_command):
+        """Issue a certificate from completed verification receipts.
+
+        ``load_command`` returns one Worker command row by id; the caller owns
+        the lookup so this store depends only on the receipt shape it verifies.
+        """
         if (not isinstance(label, str) or not 1 <= len(label.strip()) <= 128
                 or not isinstance(command_ids, list) or not 2 <= len(command_ids) <= 16
                 or any(not isinstance(value, str) or not value for value in command_ids)
@@ -38,7 +43,7 @@ class AoaCertificationStore:
             raise ApiError.invalid_semantics("类别认证需要名称和 2..16 个独立参考验证回执")
         evidence = []
         for command_id in command_ids:
-            command = repository.get_command(command_id) or {}
+            command = load_command(command_id) or {}
             payload, result = command.get("payload") or {}, command.get("result") or {}
             if (payload.get("owner_id") != owner_id or command.get("status") != "completed"
                     or command.get("command_type") != "device_action" or payload.get("action") != "aoa_record_input"

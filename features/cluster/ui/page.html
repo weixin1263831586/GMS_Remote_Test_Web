@@ -1,18 +1,19 @@
 <!doctype html>
-<html lang="zh-CN" data-ui-type-root="cluster" data-refresh-workspace="cluster" data-refresh-query="tab"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>主机集群</title><link rel="stylesheet" href="/static/css/theme.css?v=dcba4205c7cc">
-<style>{{CLUSTER_CSS}}</style><style>body{overflow-x:hidden}main{max-width:100%}.grid>div{min-width:0}.table-wrap{max-width:100%}.command-box{min-width:0}.command-box code{min-width:0}.section-head-copy{display:flex;align-items:baseline;gap:var(--ui-spacing-sm);min-width:0;white-space:nowrap}.section-head-copy h2,.section-head-copy p{margin:0}.section-head-copy p{color:var(--muted);overflow:hidden;text-overflow:ellipsis}.stable-action{display:inline-flex;align-items:center;justify-content:center}.refresh-action{background:var(--light-bg);border-color:var(--border-light);color:var(--text-primary)}.compact-filter{min-width:170px}.worker-delete{margin-left:6px;color:var(--danger-color);border-color:var(--ui-danger-border);padding:3px 7px}.worker-config{margin-left:4px;color:var(--muted);border-color:var(--border-light);padding:3px 7px}.meta>span{white-space:nowrap}.host-tests{margin-top:9px;padding-top:8px;border-top:1px solid var(--border-color);line-height:1.7}.host-warning{margin-top:7px;color:var(--warning-color);}.muted{opacity:.65}.progress-bar{height:100%;width:0;background:var(--ui-progress-fill-bg);transition:width .3s}.progress-bar.active{width:65%;animation:deploy-pulse 1.4s ease-in-out infinite alternate}.progress-bar.done{width:100%;background:var(--success-color)}.progress-bar.failed{width:100%;background:var(--danger-color)}@media(max-width:900px){.section-head-copy{white-space:normal;flex-wrap:wrap;gap:3px 8px}.section-head{align-items:flex-start;flex-wrap:wrap}}@keyframes deploy-pulse{from{transform:translateX(-70%)}to{transform:translateX(80%)}}</style><link rel="stylesheet" href="/static/css/ui-foundations.css?v=4345f5c7523c">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=a7ec9d53763d">
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=9a4ee622c9b6">
-    <link rel="stylesheet" href="/static/css/typography.css?v=f9279cd6834a">
+<html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="cluster" data-refresh-workspace="cluster" data-refresh-query="tab"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>主机集群</title><link rel="stylesheet" href="/static/css/theme.css">
+<style>{{CLUSTER_CSS}}</style><style>body{overflow-x:hidden}main{max-width:100%}.grid>div{min-width:0}.table-wrap{max-width:100%}.command-box{min-width:0}.command-box code{min-width:0}.section-head-copy{display:flex;align-items:baseline;gap:var(--ui-spacing-sm);min-width:0;white-space:nowrap}.section-head-copy h2,.section-head-copy p{margin:0}.section-head-copy p{color:var(--muted);overflow:hidden;text-overflow:ellipsis}.refresh-action{background:var(--light-bg);border-color:var(--border-light);color:var(--text-primary)}.compact-filter{min-width:170px}.worker-delete{margin-left:6px;color:var(--danger-color);border-color:var(--ui-danger-border)}.worker-config{margin-left:4px;color:var(--muted);border-color:var(--border-light)}.meta>span{white-space:nowrap}.host-tests{margin-top:9px;padding-top:8px;border-top:1px solid var(--border-color);line-height:1.7}.host-warning{margin-top:7px;color:var(--warning-color);}.muted{opacity:.65}.progress-bar{height:100%;width:0;background:var(--ui-progress-fill-bg);transition:width .3s}.progress-bar.active{width:65%;animation:deploy-pulse 1.4s ease-in-out infinite alternate}.progress-bar.done{width:100%;background:var(--success-color)}.progress-bar.failed{width:100%;background:var(--danger-color)}@media(max-width:900px){.section-head-copy{white-space:normal;flex-wrap:wrap;gap:3px 8px}.section-head{align-items:flex-start;flex-wrap:wrap}}@keyframes deploy-pulse{from{transform:translateX(-70%)}to{transform:translateX(80%)}}</style><link rel="stylesheet" href="/static/css/ui-foundations.css">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css">
+    <link rel="stylesheet" href="/static/css/typography.css">
 </head>
 <body class="ui-standalone-controls" data-default-max-jobs="{{DEFAULT_MAX_JOBS}}"><style>
 main>section:first-child{border:0;border-radius:0;padding:0}
 @media(max-width:1200px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:700px){.cards{grid-template-columns:1fr}}
-button:disabled{cursor:not-allowed;opacity:.5}td button,td select,td input{height:var(--ui-control-height-dense);padding:2px 8px;line-height:1;box-sizing:border-box;vertical-align:middle}
+button:disabled{cursor:not-allowed;opacity:.5}
 /* 触摸目标：手机 breakpoint（≤560px，Responsive E2E 以 360/390 宽为支持对象）
-   普通控件 ≥40px；checkbox/radio 保持原生尺寸不受 min-height 影响。 */
-@media(max-width:560px){button,select,input:not([type=checkbox]):not([type=radio]){min-height:var(--ui-touch-target-height)}td button,td select,td input{height:var(--ui-touch-target-height);padding:2px 10px}.stable-action{height:var(--ui-touch-target-height)}.compact-filter{height:var(--ui-touch-target-height)}.worker-delete,.worker-config{min-height:var(--ui-touch-target-height)}}
+   普通控件 ≥40px；checkbox/radio 保持原生尺寸不受 min-height 影响。
+   表格单元格内的字段高度由共享表格/控件角色提供。 */
+@media(max-width:560px){button,select,input:not([type=checkbox]):not([type=radio]){min-height:var(--ui-touch-target-height)}.stable-action{height:var(--ui-touch-target-height)}.compact-filter{height:var(--ui-touch-target-height)}.worker-delete,.worker-config{min-height:var(--ui-touch-target-height)}}
 #library th:nth-child(1),#library td:nth-child(1){max-width:320px;overflow:hidden;text-overflow:ellipsis}
 #library th:nth-child(5),#library td:nth-child(5){min-width:380px;width:380px}
 #suites-table th:nth-child(2),#suites-table td:nth-child(1){min-width:120px;width:120px}
@@ -33,12 +34,12 @@ button:disabled{cursor:not-allowed;opacity:.5}td button,td select,td input{heigh
 .job-artifacts{display:block;padding:0}.job-artifact-link{display:inline;padding:0;border:0;background:none;color:var(--info-color);line-height:1.5;text-decoration:none;cursor:pointer}.job-artifact-link:hover{text-decoration:underline;border-color:transparent}.job-artifact-separator{display:inline}
 @media(max-width:560px){.actions{flex-wrap:wrap}.compact-filter{width:100%;min-width:0}}
 </style>
-<link rel="stylesheet" href="/static/css/modal.css?v=bc6989b560a9">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=37db468301ce">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=702b3e0a4e12">
-<script src="/static/js/password-controls.js?v=a21d75b1428d" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=9189dca6b5d4">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=0e1d8199e21c">
+<link rel="stylesheet" href="/static/css/modal.css">
+<link rel="stylesheet" href="/static/css/modal-tech.css">
+<link rel="stylesheet" href="/static/css/form-controls.css">
+<script src="/static/js/password-controls.js" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css">
 <main class="cluster-main">
   <section id="cluster-toolbar" class="cluster-toolbar">
     <header class="dash-tabs-row workspace-header">
@@ -51,14 +52,14 @@ button:disabled{cursor:not-allowed;opacity:.5}td button,td select,td input{heigh
         <button id="show-onboarding" class="stable-action primary" type="button" hidden data-busy-size="plain">添加主机</button>
         <button id="refresh" class="stable-action refresh-action" type="button" aria-busy="false" data-busy-size="short">刷新</button>
       </div>
-    <script src="/cluster/tab-boot.js?v=20261204-first-tab"></script>
+    <script src="/cluster/tab-boot.js"></script>
     </header>
 <script src="/static/js/embedded-ui/resource-registry.js"></script>
-<script src="/static/js/workspace-tabs.js?v=fe73bbc69f40"></script>
-<script src="/static/js/embedded-workspace.js?v=51f19fe7e869" data-embedded-header></script>
-<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
-<script src="/static/js/dialog-prompts.js?v=d30e54c4b4c9"></script>
-<script src="/static/js/dialog-frame.js?v=75098fde466a"></script>
+<script src="/static/js/workspace-tabs.js"></script>
+<script src="/static/js/embedded-workspace.js" data-embedded-header></script>
+<script src="/static/js/modal-lifecycle.js"></script>
+<script src="/static/js/dialog-prompts.js"></script>
+<script src="/static/js/dialog-frame.js"></script>
   </section>
   <div id="tab-dashboard" class="dash-tab-pane ui-page-edge" role="tabpanel">
     <section id="dashboard" class="cluster-dashboard ui-workspace-stack">
@@ -104,7 +105,7 @@ button:disabled{cursor:not-allowed;opacity:.5}td button,td select,td input{heigh
       </section>
     </div>
     <section id="detail" class="cluster-pnl cluster-task-detail" tabindex="-1" hidden>
-      <div class="section-head ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider"><h2><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#book"></use></svg> 任务详情</h2><div class="actions ui-toolbar-actions"><button id="job-open-test" type="button">打开测试页</button><button id="job-open-report" type="button">分析报告</button><button id="job-open-ats" type="button">打开 GMS ATS</button><button id="close-job-detail" type="button" aria-label="关闭任务详情">关闭</button></div></div>
+      <div class="section-head ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider"><h2><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#book"></use></svg> 任务详情</h2><div class="actions ui-toolbar-actions"><button id="job-open-test" type="button" hidden>打开测试页</button><button id="job-open-report" type="button" hidden>分析报告</button><button id="job-open-ats" type="button" hidden>查看 ATS 任务</button><button id="close-job-detail" type="button" aria-label="关闭任务详情">关闭</button></div></div>
       <div id="job-summary" class="meta"></div><details open><summary>原始任务数据</summary><pre id="job-detail"></pre></details><h3>远端运行日志</h3><pre id="job-logs"></pre><div id="artifacts" class="job-artifacts"></div>
     </section>
   </div>
@@ -122,4 +123,4 @@ button:disabled{cursor:not-allowed;opacity:.5}td button,td select,td input{heigh
   <pre id="config-error" class="host-warning" hidden style="white-space:pre-wrap;"></pre></div>
   <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button id="save-worker-config" class="primary" data-busy-size="plain">保存配置</button></div>
 </section></div>
-<div id="toast" role="status" aria-live="polite" data-duration-ms="3000"></div><script src="/static/js/toast.js"></script><script src="/static/js/shell/act-bridge.js?v=84bafd3a1bda"></script><script src="/static/js/utils.js?v=c899c8346ef7"></script><script src="/cluster/state.js?v=20261203"></script><script src="/cluster/jobs.js?v=20261202-modal-final"></script><script src="/cluster/workers.js?v=20261202-modal-final"></script><script src="/cluster/dash-charts.js?v=20261207-panel-heading"></script><script src="/cluster/dash-render.js?v=20261207-panel-heading"></script><script src="/cluster/library.js?v=20261128-shared-status"></script><script src="/cluster/management.js?v=20261201-compact-table-cells"></script><script src="/cluster/modal-controller.js?v=20261202-modal-final"></script><script src="/cluster/page.js?v=20261207-shared-tabs"></script></body></html>
+<div id="toast" role="status" aria-live="polite" data-duration-ms="3000"></div><script src="/static/js/toast.js"></script><script src="/static/js/shell/act-bridge.js"></script><script src="/static/js/utils.js"></script><script src="/cluster/state.js"></script><script src="/cluster/jobs.js"></script><script src="/cluster/workers.js"></script><script src="/cluster/dash-charts.js"></script><script src="/cluster/dash-render.js"></script><script src="/cluster/library.js"></script><script src="/cluster/management.js"></script><script src="/cluster/modal-controller.js"></script><script src="/cluster/page.js"></script></body></html>

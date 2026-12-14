@@ -826,6 +826,50 @@ class DomainFenceTests(unittest.TestCase):
             record.task_id, owner_id='owner-a', generation=4, token=issued.token,
         ))
 
+    def test_projection_state_reports_the_current_attempt_and_refuses_foreign_owners(self):
+        record = self._project('projection-state')
+        self.registry.issue_domain_fence(
+            record.task_id, owner_id='owner-a', actor_id='actor-a', expected_generation=1,
+        )
+        state = self.registry.domain_projection_state(record.task_id, owner_id='owner-a')
+        self.assertEqual(state['generation'], 1)
+        self.assertTrue(state['fence_token'])
+        self.assertIsNone(self.registry.domain_projection_state(record.task_id, owner_id='owner-b'))
+        missing = self.registry.domain_projection_state('no-such-task', owner_id='owner-a')
+        self.assertIsNone(missing)
+
+    def test_projection_state_fails_closed_when_database_cannot_open(self):
+        from unittest.mock import patch
+
+        with patch("foundation.task_registry.connect_readonly", side_effect=OSError("unavailable")):
+            self.assertIsNone(self.registry.domain_projection_state("task", owner_id="owner-a"))
+
+    def test_domain_fence_verification_fails_closed_on_storage_failure(self):
+        from unittest.mock import patch
+
+        record = self._project('unavailable-fence')
+        issued = self.registry.issue_domain_fence(
+            record.task_id, owner_id='owner-a', actor_id='actor-a', expected_generation=1,
+        )
+        kwargs = {'generation': issued.generation, 'token': issued.token}
+        self.assertFalse(self.registry.domain_fence_matches(
+            record.task_id, owner_id='owner-b', **kwargs,
+        ))
+        with patch("foundation.task_registry.connect_readonly", side_effect=OSError("unavailable")):
+            self.assertFalse(self.registry.domain_fence_matches(
+                record.task_id, owner_id='owner-a', **kwargs,
+            ))
+        self.assertTrue(self.registry.domain_fence_matches(
+            record.task_id, owner_id='owner-a', **kwargs,
+        ))
+
+    def test_projection_state_is_none_for_an_executor_owned_row(self):
+        record, _created = self.registry.register(
+            'domain_fence_probe', owner_id='owner-a', actor_id='actor-a', key='live-state',
+            status='uploaded',
+        )
+        self.assertIsNone(self.registry.domain_projection_state(record.task_id, owner_id='owner-a'))
+
 
 if __name__ == '__main__':
     unittest.main()

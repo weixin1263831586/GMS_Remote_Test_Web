@@ -494,9 +494,8 @@ class DailyBriefTimelineUiTests(RuntimeUiHarness):
     def test_reader_modal_keeps_page_header_pinned_on_scrolled_page(self):
         """滚动后打开阅读器弹框：页签栏固定在视口顶部。
 
-        回归：html.modal-open 的 overflow:hidden 会让 sticky 页头失锁滚出
-        视口，弹框又按页头高度下移，顶部便露出被裁切的正文（弹框期间页头
-        position:fixed 兜底）。
+        晨报 tab 自己拥有滚动，页头始终停在顶部；阅读器弹框按页头高度下移，
+        顶部不会露出被裁切的正文。关闭后弹框不再持有页面的滚动状态。
         """
         page = self.new_page()
         page.route('**/api/redmine-agent/**', lambda route: route.fulfill(
@@ -513,9 +512,12 @@ class DailyBriefTimelineUiTests(RuntimeUiHarness):
                 }));
                 renderSingleIssueAnalysisHistory();
             }""")
-            page.evaluate("window.scrollTo(0, 400)")
+            baseline_overflow = page.evaluate(
+                "getComputedStyle(document.documentElement).overflowY")
+            tab = page.locator('#tab-daily-brief')
+            tab.evaluate("el => el.scrollTop = 300")
             self.assertGreater(
-                page.evaluate("window.scrollY"), 0, '前置条件：页面应处于滚动状态')
+                tab.evaluate("el => el.scrollTop"), 0, '前置条件：页面应处于滚动状态')
             page.locator('#singleIssueAnalysisHistory article').first.get_by_text(
                 '查看分析', exact=True).click()
             modal = page.locator('.daily-brief-analysis-overlay').last
@@ -533,8 +535,12 @@ class DailyBriefTimelineUiTests(RuntimeUiHarness):
             page.evaluate("""() => window.EmbeddedModalController.remove(
                 document.querySelector('.daily-brief-analysis-overlay').id)""")
             expect(page.locator('.daily-brief-analysis-overlay')).to_have_count(0)
+            # 关闭后不残留弹框对页面的滚动锁定，文档滚动模型与打开前一致。
+            self.assertFalse(
+                page.evaluate("document.documentElement.classList.contains('modal-open')"))
             self.assertEqual(
-                page.evaluate("getComputedStyle(document.documentElement).overflowY"), 'scroll')
+                page.evaluate("getComputedStyle(document.documentElement).overflowY"),
+                baseline_overflow)
             self.assertAlmostEqual(
                 page.evaluate("document.querySelector('body > header').getBoundingClientRect().top"),
                 0, delta=1)

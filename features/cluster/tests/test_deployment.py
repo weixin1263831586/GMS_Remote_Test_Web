@@ -13,6 +13,7 @@ import paramiko
 
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError
+from tests.support.cluster_doubles import service_double
 
 
 class WorkerDeploymentTests(unittest.TestCase):
@@ -63,7 +64,7 @@ class WorkerDeploymentTests(unittest.TestCase):
                 ]
             )
         )
-        cluster = SimpleNamespace(
+        cluster = service_double(
             repository=repository,
             config=SimpleNamespace(worker_registration_timeout_seconds=2),
         )
@@ -88,7 +89,7 @@ class WorkerDeploymentTests(unittest.TestCase):
     def test_stale_worker_row_does_not_report_deployment_success(self):
         from features.cluster.deployment.api import deploy_worker
 
-        cluster = SimpleNamespace(
+        cluster = service_double(
             repository=SimpleNamespace(
                 get_worker=lambda _worker_id: {
                     "last_heartbeat_at": "2026-01-01T00:00:00Z"
@@ -374,7 +375,7 @@ class WorkerDeploymentTests(unittest.TestCase):
         from features.cluster.deployment.api import deploy_adb_proxy_source
 
         worker_id = "adb-source-192-0-2-10-12345678"
-        cluster = SimpleNamespace(
+        cluster = service_double(
             repository=SimpleNamespace(
                 get_worker=lambda _worker_id: {
                     "last_heartbeat_at": "2026-01-01T00:00:02Z",
@@ -560,7 +561,7 @@ class LocalSoftwareReconfigurationTests(unittest.TestCase):
             reconfigure_local_worker_software,
         )
 
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             repository=SimpleNamespace(
                 get_worker=MagicMock(return_value={"running_jobs": 0})
@@ -588,7 +589,7 @@ class LocalSoftwareReconfigurationTests(unittest.TestCase):
             reconfigure_local_worker_software,
         )
 
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             repository=SimpleNamespace(
                 get_worker=MagicMock(return_value={"running_jobs": 1})
@@ -607,7 +608,7 @@ class LocalSoftwareReconfigurationTests(unittest.TestCase):
     def test_reuses_the_active_software_task(self):
         import features.cluster.deployment.api as deployment
 
-        cluster = SimpleNamespace(
+        cluster = service_double(
             config=SimpleNamespace(local_worker_id="ats-worker-controller"),
             repository=SimpleNamespace(
                 get_worker=MagicMock(return_value={"running_jobs": 0})

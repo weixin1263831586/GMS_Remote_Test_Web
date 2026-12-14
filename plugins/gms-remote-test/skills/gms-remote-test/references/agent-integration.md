@@ -16,10 +16,10 @@ tool boundary.
 
 | MCP tool | CLI equivalent |
 |---|---|
-| `gms_rt_context()` | `gms-rt-system-selfcheck` (call first) |
+| `gms_rt_context()` | `gms-rt-system-selfcheck` (call first; `minimal` = `--minimal`) |
 | `gms_rt_run(command, args)` | any agent-safe `gms-rt-*` command |
-| `gms_rt_commands(group?)` | `gms-rt-system-commands` (compact) |
-| `gms_rt_describe(command)` | `gms-rt-system-command-describe` |
+| `gms_rt_commands(group?, query?)` | `gms-rt-system-commands` (compact MCP discovery; same `--group`/`--query` matching) |
+| `gms_rt_describe(command)` | `gms-rt-system-command-describe` for CLI risk and usage; a visible MCP name returns its typed schema |
 | `gms_rt_devices()` | `gms-rt-devices-list` |
 | `gms_rt_device_console(port_key?, tail?, date?, device?, worker_id?)` | `gms-rt-devices-console` |
 | `gms_rt_device_info(devices)` | `gms-rt-devices-info` |
@@ -46,11 +46,10 @@ tools/scripts/agent/dev.py doctor --client codex --json`. The shipped
 `gms-agent install --client auto` path supports all three clients. Restart
 the client or open a new session after changing its MCP registration.
 
-Set `GMS_MCP_TOOLSETS` in a registration env block to a comma-separated
-subset of `core,test,evidence,device_evidence,admin` when a client should
-receive a smaller schema catalog. Discovery/context/auth status stay visible;
-calls to omitted tools are rejected, not merely hidden. `device_evidence`
-exposes only read-only device diagnosis tools.
+Set `GMS_MCP_TOOLSETS=light` for a catalog with context, command discovery,
+description and the read-only runner. For a session that needs typed tools,
+select `core,test,evidence,device_evidence,admin` as needed in the registration
+environment. A call to a tool outside the selected sets is rejected.
 
 ## Recommended bootstrap (raw CLI)
 
@@ -58,7 +57,38 @@ exposes only read-only device diagnosis tools.
 gms-rt-system-capabilities --json
 gms-rt-system-commands --json
 gms-rt-auth-status --json --non-interactive
+gms-rt-system-selfcheck --json --non-interactive
 ```
+
+Bare `gms-rt-*` commands need no MCP server; on a CLI-only host they are the
+whole integration surface.
+
+Local discovery and completion stay on the installed package and never call a
+Controller:
+
+```bash
+gms-rt-system-commands --group devices --query wait --json
+gms-rt-system-command-describe devices-list --json   # bare, gms-rt-, underscored
+eval "$(gms-rt-system-help --bash-completion)"       # Bash; re-run after update
+eval "$(gms-rt-system-help --zsh-completion)"        # Zsh; after compinit
+```
+
+`--group` matches a command name or category substring, every `--query` term
+must appear in the registered metadata, and `gms-rt-system-command-describe`
+accepts the same spellings as `gms_rt_describe`. Both completions are generated
+from the command registry and the runtime's global option table; neither is a
+second command list. Zsh registers one `gms-rt-*` pattern, so new commands need
+no per-command entries; Bash registers the emitted names.
+
+`gms-rt-system-selfcheck` reports identity,
+credential mode, TLS trust, profile, server health, device/serial inventory,
+local suites and recovery hints. Its opt-in `--minimal` variant is the cheaper
+readiness check for evidence-only work: it queries only `/auth/status` and
+`/system/health`, omits `devices`, `serial_console` and `local_suites` from
+`data`, and neither hints about nor fails on the skipped inventory. Use the
+full report before device, suite, or burn work. Both variants keep the same
+exit codes — `3` authentication, `6` network/health, `7` other operation
+failure in full mode — and never print a token or cookie value.
 
 Authenticate outside the agent when practical. **Agents use an Agent
 Service Token, never a password**: mint a one-shot enrollment code in the
@@ -246,9 +276,13 @@ the user under their own session:
 gms-rt-approval-create --tool gms_rt_burn_firmware --device RK3572GMS1 \
   --firmware-sha256 <sha256> --json --non-interactive
 # 2. Agent executes the burn with that approval token; without it the
-#    server rejects any agent burn with 403:
+#    server rejects any agent burn with 403.
+#    --async: the Controller registers the burn in its task registry and
+#    answers at once, so no tool call has to survive the whole flash:
 gms-rt-burn-firmware /path/to/update.img RK3572GMS1 true \
-  --approval-token "$APPROVAL_TOKEN" --json --non-interactive
+  --approval-token "$APPROVAL_TOKEN" --async --json --non-interactive
+gms-rt-burn-status <operation_id> --json --non-interactive
+#    Without --async the same command blocks until the flash finishes.
 # GSI requires direct SSH transfer to the test host (no HTTP fallback):
 gms-rt-system-doctor gsi --json --non-interactive
 gms-rt-burn-gsi /path/to/system.img DEVICE true --json --non-interactive
@@ -256,9 +290,19 @@ gms-rt-burn-gsi /path/to/system.img DEVICE true --json --non-interactive
 
 Over MCP, prefer the asynchronous model (single tool calls stay short for
 clients that cap them at 60s, e.g. Kimi):
-`gms_rt_burn_firmware(wait=false)` returns an `operation_id` immediately;
-poll `gms_rt_burn_status(operation_id=...)` every 20-30s until
-`status: "finished"`. `wait=true` keeps the legacy synchronous wait.
+`gms_rt_burn_firmware(wait=false)` submits `gms-rt-burn-firmware --async`, so
+the Controller accepts the burn and returns an `operation_id` immediately; the
+flash itself runs under the Controller's task registry, not in a detached
+local process. Poll `gms_rt_burn_status(operation_id=...)` every 20-30s; it
+reports the durable record (`requested` → `flashing` → `succeeded`/`partial`/
+`failed`, with the per-device rows and the failure reason). `wait=true` keeps
+the synchronous wait in one tool call.
+
+The asynchronous form needs the image to outlive the request: either a
+Controller/test-host `firmware_path` (direct SSH transfer) or a completed
+chunk upload submitted with `finalize_upload`. A streaming
+`firmware_file` upload is synchronous-only, because its stream closes when the
+accepting response returns.
 
 ## JSON envelope
 

@@ -25,6 +25,7 @@ from features.auth import (
     require_resource_owner,
     require_role,
 )
+from foundation.browser_assets import business_asset_response
 from foundation.archives import is_complete_archive_file
 from foundation.error_model import ApiError
 
@@ -105,13 +106,7 @@ def cluster_ui_asset(ui_asset: str):
         # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一
         # envelope），不用裸 HTTPException。
         raise ApiError.not_found("cluster ui asset not found")
-    ui_dir = Path(__file__).with_name("ui")
-    js = (ui_dir / ui_asset).read_text(encoding="utf-8")
-    return Response(
-        js,
-        media_type="application/javascript",
-        headers={"Cache-Control": "no-cache"},
-    )
+    return business_asset_response(f"/cluster/{ui_asset}", "application/javascript")
 
 
 @router.post("/workers/register")
@@ -428,20 +423,24 @@ def list_hosts(request: Request):
     return {"success": True, "hosts": hosts}
 
 
+def require_command_access(request: Request, command_id: str) -> None:
+    """Authorize command reads and event streams against the same owner."""
+    user = get_authenticated_user(request)
+    if user is None and authentication_required():
+        user = require_authenticated_user(request)
+    if user and user.role != "admin" and not is_elevated(request):
+        # The repository's authoritative resolution also serves task projection.
+        owner_id = service().repository.command_owner(command_id)
+        if not owner_id or owner_id != user.resource_owner_id:
+            raise ApiError.not_found("command not found")
+
+
 @router.get("/commands/{command_id}")
 def get_command(command_id: str, request: Request):
     command = service().repository.get_command(command_id)
     if not command:
         raise ApiError.not_found("command not found")
-    user = get_authenticated_user(request)
-    if user is None and authentication_required():
-        user = require_authenticated_user(request)
-    if user and user.role != "admin" and not is_elevated(request):
-        # Use the same authoritative owner as transactional task projection.
-        # A job-linked command must not grant access through a conflicting
-        # payload owner, including after the parent job disappears.
-        if service().repository.command_owner(command_id) != user.resource_owner_id:
-            raise ApiError.not_found("command not found")
+    require_command_access(request, command_id)
     return {"success": True, "command": _redact_command_payload(command)}
 
 
@@ -607,7 +606,10 @@ def _update_local_worker_config(updates: dict) -> dict:
     return result
 
 
-async def _run_worker_command(worker_id: str, command_type: str, payload: dict, timeout: float = 10):
+async def _run_worker_command(
+    worker_id: str, command_type: str, payload: dict, timeout: float = 10,
+    *, actor_id: str = "",
+):
     worker = service().repository.get_worker(worker_id)
     if worker is None:
         # 等待运行中的 Worker 在数据清理后重新注册。
@@ -626,6 +628,7 @@ async def _run_worker_command(worker_id: str, command_type: str, payload: dict, 
         return await asyncio.to_thread(_local_execute, command_type, payload)
     command = service().repository.create_command({
         "worker_id": worker_id, "command_type": command_type, "payload": payload,
+        **({"actor_id": actor_id} if actor_id else {}),
     })
     for _ in range(max(1, int(timeout * 10))):
         await asyncio.sleep(0.1)

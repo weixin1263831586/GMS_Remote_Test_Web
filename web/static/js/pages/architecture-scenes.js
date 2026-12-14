@@ -183,10 +183,18 @@
     const intersects=(a,b,p)=>a.left<b.right+p&&a.right>b.left-p&&a.top<b.bottom+p&&a.bottom>b.top-p;
     const routes=graph.edges.map(edge=>orthogonalPoints(edge[0]));
     const segments=routes.map(points=>points.slice(1).map((b,i)=>[points[i],b]));
-    const lines=segments.map(parts=>parts.map(([a,b])=>({
-      left:Math.min(a[0],b[0]),right:Math.max(a[0],b[0]),
-      top:Math.min(a[1],b[1]),bottom:Math.max(a[1],b[1])
-    })));
+    const lines=Array.from(canvas.querySelectorAll('.arch-scene-path'),path=>{
+      const length=path.getTotalLength();
+      const count=Math.max(1,Math.ceil(length/4));
+      let a=path.getPointAtLength(0);
+      return Array.from({length:count},(_,index)=>{
+        const b=path.getPointAtLength(length*(index+1)/count);
+        const box={left:Math.min(a.x,b.x),right:Math.max(a.x,b.x),
+          top:Math.min(a.y,b.y),bottom:Math.max(a.y,b.y)};
+        a=b;
+        return box;
+      });
+    });
     const distance=(x,y,a,b)=>{
       const dx=b[0]-a[0],dy=b[1]-a[1];
       const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));
@@ -206,7 +214,7 @@
         if(box.left<bounds.left||box.right>bounds.left+bounds.width||
            box.top<bounds.top||box.bottom>bounds.top+bounds.height)return;
         if(nodes.some(n=>intersects(box,n,2))||occupied.some(n=>intersects(box,n,3)))return;
-        const own=lines[index].some(line=>intersects(box,line,2/scale));
+        const own=lines[index].some(line=>intersects(box,line,4/scale));
         const foreign=lines.some((parts,i)=>i!==index&&parts.some(line=>intersects(box,line,2/scale)));
         const near=Math.min(...segments[index].map(([a,b])=>distance(cx,cy,a,b)));
         const score=near+Math.hypot(cx-edge[3],cy-edge[4])*.35+penalty;
@@ -312,7 +320,12 @@
     // Same visible typography for all eight scenes at the same viewport.
     // Only the graph geometry is fitted independently; compact viewports
     // share one responsive text factor instead of per-scene font sizes.
-    const textScale=innerWidth<=760?.75:innerWidth<=1190||innerHeight<780?.85:1;
+    let textScale = 1;
+    if (innerWidth <= 760) {
+      textScale = 0.75;
+    } else if (innerWidth <= 1190 || innerHeight < 780) {
+      textScale = 0.85;
+    }
     canvas.style.setProperty('--scene-text-ratio',String(textScale/scale));
     positionEdgeLabels(canvas,data[pane.dataset.archPane],scale,textScale,geometry);
     const bounds=contentBounds(canvas);

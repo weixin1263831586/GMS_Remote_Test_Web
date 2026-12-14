@@ -331,3 +331,69 @@ def test_probe_reports_adb_proxy_import_with_source_metadata():
             "adb_proxy_source_serial": "RK3576GMS1",
         },
     }]
+
+
+def test_suppression_keeps_other_devices_adb_state_and_downgrades_replay_target(
+    monkeypatch,
+):
+    """AOA 回放期间整机清单不得一起变「待验证」。
+
+    回归：2026-12-10 17:44 在本机对 66df75a34ebde4a4 回放 AOA，抑制窗口内
+    adb 枚举为空，其余两台设备被 usb_only 探测一起降级成
+    「USB-HID / AOA（待验证）」并禁用选机。抑制是主机级事实，只有真正在
+    回放的那台才该变状态。
+    """
+    with patch(
+        "worker.device_actions._run",
+        side_effect=["List of devices attached\n"
+                     "REPLAY-1 device usb:1-6 model:rk3588\n"
+                     "IDLE-2 device usb:1-13 model:Pixel_Tablet\n", ""],
+    ), patch("worker.device_actions._adb_transport_alive", return_value=True):
+        assert [item["serial"] for item in probe_devices()] == ["REPLAY-1", "IDLE-2"]
+
+    # 会话开始：adb 枚举被跳过，回放目标已重枚举为 accessory。
+    monkeypatch.setattr(device_actions, "_adb_daemon_suppressed", lambda: True)
+    monkeypatch.setattr(device_actions, "_replay_serials", lambda: {"REPLAY-1"})
+
+    probed_known: list[set[str]] = []
+
+    def _usb_only(known):
+        probed_known.append(set(known))
+        return [{"serial": "REPLAY-1", "transport": "local_usb",
+                 "state": "usb_only", "properties": {"usb": "1-6"}}]
+
+    monkeypatch.setattr(device_actions, "_probe_usb_only_devices", _usb_only)
+
+    def _no_adb(argv, timeout=10, env=None):
+        assert argv[:1] != ["adb"], "抑制窗口不得调用 adb"
+        return ""
+
+    with patch("worker.device_actions._run", side_effect=_no_adb):
+        devices = {item["serial"]: item for item in probe_devices()}
+
+    assert devices["IDLE-2"]["state"] == "available"
+    assert devices["IDLE-2"]["properties"]["adb_observation"] == "last_known"
+    # 回放目标必须让出 known，否则它会被 usb_only 探测跳过而从清单里消失。
+    assert "REPLAY-1" not in probed_known[0]
+    assert devices["REPLAY-1"]["state"] == "usb_only"
+
+
+def test_suppression_without_prior_observation_reports_nothing_extra(monkeypatch):
+    """没有历史观测时保持原状：不凭空造设备，也不把 usb_only 探测丢掉。"""
+    monkeypatch.setattr(device_actions, "_adb_daemon_suppressed", lambda: True)
+    monkeypatch.setattr(device_actions, "_replay_serials", set)
+    monkeypatch.setattr(
+        device_actions, "_probe_usb_only_devices",
+        lambda _known: [{"serial": "USB-OFF", "transport": "local_usb",
+                         "state": "usb_only", "properties": {"usb": "1-2"}}],
+    )
+    def _no_adb(argv, timeout=10, env=None):
+        assert argv[:1] != ["adb"], "抑制窗口不得调用 adb"
+        return ""
+
+    with patch("worker.device_actions._run", side_effect=_no_adb):
+        devices = probe_devices()
+
+    assert [(item["serial"], item["state"]) for item in devices] == [
+        ("USB-OFF", "usb_only"),
+    ]

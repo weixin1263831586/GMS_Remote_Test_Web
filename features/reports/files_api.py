@@ -3,23 +3,39 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import hashlib
 import json
 import os
+import re
 import shutil
+from collections.abc import Awaitable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, BinaryIO
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
 
 from features.auth import (
     authentication_required,
     require_authenticated_user,
 )
 from features.users import get_client_display_id_from_request
+from foundation.cluster_port import get_local_worker_id
 from foundation.config_paths import make_runtime_scratch_dir
+from foundation.error_model import ApiError
+from foundation.evidence_delivery import (
+    pinned_evidence_handoff,
+    pinned_evidence_response,
+)
+from foundation.files import (
+    EvidenceDigestMismatchError,
+    EvidenceFileChangedError,
+    open_regular_file,
+    verified_evidence_file_page,
+)
 from foundation.redaction import redact_sensitive_text
-from foundation.responses import error_response
+from foundation.responses import error_response, success_response
 
 from .access import (
     can_access_report,
@@ -40,12 +56,17 @@ from .downloads import (
     create_local_report_bundle,
     create_remote_report_bundle,
     remove_report_bundle,
+    worker_report_members,
 )
 from .repository import test_report_db
 
 
 router = APIRouter()
 REPORT_FILE_VIEW_MAX_BYTES = 1024 * 1024
+REPORT_FILE_PAGE_MAX_BYTES = 256 * 1024
+REPORT_DIRECTORY_PAGE_MAX_FILES = 500
+REPORT_EVIDENCE_MEDIA_TYPE = "application/octet-stream"
+_SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
 
 
 def _encode_report_cursor(report: dict) -> str:
@@ -111,6 +132,213 @@ def _is_registered_report_file_path(
             if _is_path_under(path, logs_dir):
                 return True
     return False
+
+
+def _open_report_member(path: str, *, root: str) -> BinaryIO:
+    """Open one contained regular report member for an authorized read.
+
+    ``root`` is the result (or logs) root of the report the caller selected, so a
+    sibling report directory never widens what can be served: a member whose
+    resolved target leaves that root is refused. The handle is opened without
+    following a swapped link or blocking on a FIFO; the caller owns and closes it.
+    """
+    base = os.path.realpath(root)
+    target = os.path.realpath(path)
+    if not base or target == base or not target.startswith(base + os.sep):
+        raise ApiError.not_found("Report file not found")
+    return open_regular_file(target)
+
+
+def _report_member_error(exc: OSError) -> ApiError:
+    """Map a member open/read failure to its typed envelope without host paths."""
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError, IsADirectoryError)):
+        logger.warning("[DOWNLOAD] Report member disappeared before it was served")
+        return ApiError.not_found("Report file not found")
+    if isinstance(exc, EvidenceDigestMismatchError):
+        return ApiError.conflict(
+            "Report file does not match expected_sha256; restart from byte_offset=0",
+            details=exc.details,
+        )
+    if isinstance(exc, EvidenceFileChangedError):
+        return ApiError.conflict(
+            "Report file changed while it was prepared for download; request it again"
+        )
+    logger.error(
+        "[DOWNLOAD] Report member is unreadable: %s", redact_sensitive_text(exc)
+    )
+    return ApiError.dependency_unavailable("Report file is not readable")
+
+
+async def _serve_report_member(work: Awaitable[Any]) -> Any:
+    """Await one member read, keeping its typed failure envelope."""
+    try:
+        return await work
+    except ApiError:
+        raise
+    except OSError as exc:
+        raise _report_member_error(exc) from exc
+
+
+async def _report_evidence_response(
+    path: str,
+    *,
+    root: str,
+    filename: str = "",
+) -> FileResponse:
+    """Serve one contained report member as exact retained evidence bytes.
+
+    Range/If-Range resume has to be bound to known bytes, so the response is a
+    request-private copy of the member rather than the retained path: a ranged
+    request then reads exactly the bytes that were hashed instead of re-opening a
+    path that could have been replaced after it was verified. Each range request
+    therefore costs one server-side copy of the member; a JSON byte-page response
+    over the opened descriptor (``_report_member_byte_page``) is the lower-cost
+    shape for very large logs.
+    """
+    pinned = await _serve_report_member(
+        pinned_evidence_handoff(
+            lambda: _open_report_member(path, root=root),
+            name=filename or os.path.basename(os.path.realpath(path)),
+        )
+    )
+    return pinned_evidence_response(
+        pinned,
+        media_type=REPORT_EVIDENCE_MEDIA_TYPE,
+        filename=os.path.basename(pinned.path),
+    )
+
+
+def _report_member_byte_page(
+    path: str,
+    *,
+    root: str,
+    owner_id: str,
+    offset: int,
+    limit: int,
+    expected_sha256: str | None,
+) -> dict:
+    """Digest and page one contained member through the same opened descriptor.
+
+    No private copy is made: the whole member is hashed once per file version and
+    owner through the shared digest cache, the half-open window is read from the
+    same descriptor, and the version is compared afterwards, so a member rewritten
+    during the read fails with 409 instead of returning bytes of another revision.
+    ``expected_sha256`` binds a continued read to the digest the caller already
+    saw; ``owner_id`` is the authenticated account so the cache never crosses it.
+    """
+    with _open_report_member(path, root=root) as source:
+        return verified_evidence_file_page(
+            source, owner_id=owner_id, offset=offset, limit=limit,
+            expected_sha256=expected_sha256,
+        )
+
+
+
+async def _read_selected_member(report, report_timestamp, relative, candidate, root, principal, *,
+                                raw, byte_offset, byte_limit, digest_expected):
+    page_requested = byte_offset is not None
+    if page_requested:
+        page = await _serve_report_member(
+            asyncio.to_thread(
+                _report_member_byte_page,
+                candidate,
+                root=root,
+                owner_id=principal.resource_owner_id,
+                offset=byte_offset,
+                limit=byte_limit,
+                expected_sha256=digest_expected,
+            )
+        )
+        return success_response(data={
+            "report_id": str(report.get("report_id") or ""),
+            "report_timestamp": report_timestamp,
+            "file": relative,
+            **page,
+        })
+    if raw:
+        return await _report_evidence_response(candidate, root=root, filename=os.path.basename(relative))
+    with _open_report_member(candidate, root=root) as report_file:
+        raw_content = report_file.read(REPORT_FILE_VIEW_MAX_BYTES + 1)
+    truncated = len(raw_content) > REPORT_FILE_VIEW_MAX_BYTES
+    output = raw_content[:REPORT_FILE_VIEW_MAX_BYTES].decode(
+        "utf-8", errors="replace"
+    )
+    file_ext = os.path.splitext(relative)[1].lower()
+    content_type = (
+        "text/html" if file_ext in {".xml", ".html"}
+        else "application/json" if file_ext == ".json"
+        else "text/plain"
+    )
+    return JSONResponse(content={
+        "success": True,
+        "content": output,
+        "content_type": content_type,
+        "truncated": truncated,
+    })
+
+
+def _directory_response(report, report_timestamp, result_files, log_files, *,
+                        directory_offset, directory_limit, directory_digest_expected, source_complete=True):
+    directory_paged = directory_offset is not None
+    for file_info in log_files:
+        file_info["relative_path"] = "logs/" + file_info["relative_path"]
+    if not directory_paged:
+        complete = source_complete and len(result_files) <= 100 and len(log_files) <= 100
+        all_files = result_files[:100] + log_files[:100]
+    else:
+        all_files = sorted(
+            result_files + log_files, key=lambda item: item["relative_path"]
+        )
+    safe_files = []
+    for file_info in all_files:
+        item = dict(file_info)
+        item.pop("path", None)
+        item["file"] = item.get("relative_path", "")
+        safe_files.append(item)
+    if not directory_paged:
+        return JSONResponse(content={
+            "success": True,
+            "files": safe_files,
+            "coverage": {
+                "source_complete": source_complete,
+                "response_complete": complete,
+                "next_directory_offset": None if complete else 0,
+            },
+        })
+
+    # Bind subsequent pages to the selected report and the ordered
+    # directory metadata. Individual evidence reads still validate the
+    # raw member digest separately.
+    material = json.dumps(
+        [str(report.get("report_id") or ""), report_timestamp, source_complete, safe_files],
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf-8")
+    directory_sha256 = hashlib.sha256(material).hexdigest()
+    if directory_digest_expected is not None and directory_digest_expected != directory_sha256:
+        raise ApiError.conflict(
+            "Report directory changed; restart from directory_offset=0",
+            details={
+                "expected_directory_sha256": directory_digest_expected,
+                "actual_directory_sha256": directory_sha256,
+            },
+        )
+    total = len(safe_files)
+    if directory_offset > total:
+        raise ApiError.malformed_request("directory_offset exceeds the number of members")
+    end = min(directory_offset + directory_limit, total)
+    return JSONResponse(content={
+        "success": True,
+        "files": safe_files[directory_offset:end],
+        "directory_sha256": directory_sha256,
+        "coverage": {
+            "source_complete": source_complete,
+            "response_complete": source_complete and directory_offset == 0 and end == total,
+            "start": directory_offset,
+            "end": end,
+            "total_files": total,
+            "next_directory_offset": end if end < total else None,
+        },
+    })
 
 
 def _decorate_report_for_client(
@@ -282,9 +510,66 @@ async def download_report(
     report_timestamp: str = Query(None),
     download: bool = Query(False),
     file: str = Query(None),
+    raw: Annotated[
+        bool,
+        Query(
+            description=(
+                "Serve the member selected by file= as exact retained bytes "
+                "(attachment with Range/If-Range) instead of the JSON preview"
+            )
+        ),
+    ] = False,
+    byte_offset: Annotated[
+        int | None,
+        Query(
+            ge=0,
+            description=(
+                "Read the member selected by file= as a base64 byte page starting "
+                "at this offset (JSON data with sha256 and coverage) instead of "
+                "the text preview"
+            ),
+        ),
+    ] = None,
+    byte_limit: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=REPORT_FILE_PAGE_MAX_BYTES,
+            description="Byte page size for byte_offset (default and maximum 256 KiB)",
+        ),
+    ] = REPORT_FILE_PAGE_MAX_BYTES,
+    expected_sha256: Annotated[
+        str | None,
+        Query(
+            description=(
+                "64 hex digits (either case) the member must digest to; a byte "
+                "page whose member digests differently is refused with 409"
+            )
+        ),
+    ] = None,
+    directory_offset: Annotated[
+        int | None,
+        Query(ge=0, description="List report member metadata from this offset instead of the legacy bounded directory preview"),
+    ] = None,
+    directory_limit: Annotated[
+        int,
+        Query(ge=1, le=REPORT_DIRECTORY_PAGE_MAX_FILES, description="Maximum number of report members per directory page"),
+    ] = 200,
+    expected_directory_sha256: Annotated[
+        str | None,
+        Query(description="Directory metadata SHA-256 from the first page; required for nonzero directory_offset"),
+    ] = None,
     path: str = Query(None, include_in_schema=False),
 ):
-    """Unified report interface: list files, download ZIP, or view file content."""
+    """Unified report interface: list files, download ZIP, or read file content.
+
+    Without ``raw`` or ``byte_offset`` a selected ``file`` returns the bounded
+    JSON text preview and no ``file`` returns the file listing. ``raw`` serves
+    the member as exact bytes; ``byte_offset`` pages it as base64 over the
+    opened member. Directory listing can be paged with ``directory_offset``;
+    its metadata digest does not substitute for each member's content digest.
+    The read, directory and ZIP modes are mutually exclusive.
+    """
     principal = require_authenticated_user(request)
     # Report file browsing/download needs reports.read for agent
     # principals (human roles carry it via ROLE_PERMISSIONS; admin via '*').
@@ -303,6 +588,46 @@ async def download_report(
                 "Absolute report paths are no longer accepted; use report_timestamp and file",
                 410,
             )
+        if raw and (download or not file):
+            raise ApiError.malformed_request(
+                "raw=true requires the file parameter and cannot be combined with download=true"
+            )
+        directory_paged = directory_offset is not None
+        directory_digest_expected = None
+        if directory_paged:
+            if file or raw or download or byte_offset is not None:
+                raise ApiError.malformed_request(
+                    "directory_offset is only valid for directory listing"
+                )
+            if directory_offset < 0 or not 1 <= directory_limit <= REPORT_DIRECTORY_PAGE_MAX_FILES:
+                raise ApiError.malformed_request("Invalid directory page window")
+        if expected_directory_sha256 is not None:
+            directory_digest_expected = expected_directory_sha256.strip().lower()
+            if not directory_paged or not _SHA256_HEX.fullmatch(directory_digest_expected):
+                raise ApiError.malformed_request(
+                    "expected_directory_sha256 requires directory_offset and a 64-hex-digit SHA-256"
+                )
+        if directory_paged and directory_offset > 0 and directory_digest_expected is None:
+            raise ApiError.malformed_request(
+                "Nonzero directory_offset requires expected_directory_sha256"
+            )
+        page_requested = byte_offset is not None
+        if page_requested and (raw or download or not file):
+            raise ApiError.malformed_request(
+                "byte_offset requires the file parameter and cannot be combined "
+                "with raw=true or download=true"
+            )
+        digest_expected = None
+        if expected_sha256 is not None:
+            if not page_requested:
+                raise ApiError.malformed_request(
+                    "expected_sha256 requires byte_offset"
+                )
+            digest_expected = expected_sha256.strip().lower()
+            if not _SHA256_HEX.fullmatch(digest_expected):
+                raise ApiError.malformed_request(
+                    "expected_sha256 must be a 64-hex-digit SHA-256"
+                )
         if report_id or report_timestamp:
             principal = require_authenticated_user(request)
             report = (
@@ -326,8 +651,10 @@ async def download_report(
             display_name = report_display_name(report)
             download_filename = report_download_filename(report)
 
+            worker_id = str(report.get("worker_id") or "")
+            remote_worker = bool(worker_id and worker_id != get_local_worker_id())
             if download:
-                bundle = await asyncio.to_thread(create_local_report_bundle, report)
+                bundle = None if remote_worker else await asyncio.to_thread(create_local_report_bundle, report)
                 if bundle is None:
                     try:
                         bundle = await create_remote_report_bundle(
@@ -366,15 +693,32 @@ async def download_report(
                     ",".join(bundle.sources),
                     bundle.file_count,
                 )
-                from fastapi.responses import FileResponse
-                from starlette.background import BackgroundTask
-
                 return FileResponse(
                     bundle.path,
                     media_type="application/zip",
                     filename=download_filename,
                     background=BackgroundTask(remove_report_bundle, bundle.path),
                 )
+
+            if remote_worker:
+                relative = str(file or "").strip().replace("\\", "/")
+                async with worker_report_members(
+                    report, owner_id=principal.resource_owner_id, actor_id=principal.actor_id,
+                    selected=relative,
+                ) as (source, files, complete):
+                    if source is not None:
+                        candidate = str(source)
+                        root = str(source.parent)
+                        return await _read_selected_member(
+                            report, report_timestamp, relative, candidate, root, principal, raw=raw,
+                            byte_offset=byte_offset, byte_limit=byte_limit, digest_expected=digest_expected,
+                        )
+                    result_files, log_files = files["results"], files["logs"]
+                    return _directory_response(
+                        report, report_timestamp, result_files, log_files, directory_offset=directory_offset,
+                        directory_limit=directory_limit, directory_digest_expected=directory_digest_expected,
+                        source_complete=complete,
+                    )
 
             report_dir = report.get("result_dir")
             if not report_dir or not os.path.exists(report_dir):
@@ -395,56 +739,48 @@ async def download_report(
                 if not relative or relative.startswith("/") or ".." in relative.split("/"):
                     return error_response("Report file not found", 404)
                 if relative.startswith("logs/"):
+                    root = logs_dir
                     candidate = os.path.join(logs_dir, relative[5:])
                 else:
+                    root = report_dir
                     candidate = os.path.join(report_dir, relative)
+                # Registration bounds a member to some report the caller may
+                # read; raw additionally bounds the served bytes to the exact
+                # result/logs root of the report selected here, so a symlinked
+                # or sibling report directory cannot widen it.
                 if not _is_registered_report_file_path(candidate, request) or not os.path.isfile(candidate):
                     return error_response("Report file not found", 404)
-                with open(candidate, "rb") as report_file:
-                    raw_content = report_file.read(REPORT_FILE_VIEW_MAX_BYTES + 1)
-                truncated = len(raw_content) > REPORT_FILE_VIEW_MAX_BYTES
-                output = raw_content[:REPORT_FILE_VIEW_MAX_BYTES].decode(
-                    "utf-8", errors="replace"
+                return await _read_selected_member(
+                    report, report_timestamp, relative, candidate, root, principal, raw=raw,
+                    byte_offset=byte_offset, byte_limit=byte_limit, digest_expected=digest_expected,
                 )
-                file_ext = os.path.splitext(candidate)[1].lower()
-                content_type = (
-                    "text/html" if file_ext in {".xml", ".html"}
-                    else "application/json" if file_ext == ".json"
-                    else "text/plain"
-                )
-                return JSONResponse(content={
-                    "success": True,
-                    "content": output,
-                    "content_type": content_type,
-                    "truncated": truncated,
-                })
 
             logger.info(f"[DOWNLOAD] Get report file list: timestamp='{report_timestamp}'")
             if FileUtils is None:
                 # 依赖缺失是 503（dependency unavailable），不是 500。
                 return error_response("Report file service is not configured", 503)
-            all_files = []
-            result_files = FileUtils.list_directory_files(report_dir, max_files=100, relative_to=report_dir)
-            all_files.extend(result_files)
-
+            # Legacy browser callers keep up to 100 members per root; read
+            # one extra member to disclose whether that preview is incomplete.
+            # Explicit directory pages enumerate metadata, not member contents.
+            limit = None if directory_paged else 101
+            result_files = await asyncio.to_thread(
+                FileUtils.list_directory_files, report_dir, max_files=limit, relative_to=report_dir
+            )
             log_files = []
             if has_logs:
-                log_files = FileUtils.list_directory_files(logs_dir, max_files=100, relative_to=logs_dir)
-                for file_info in log_files:
-                    file_info["relative_path"] = os.path.join("logs", file_info["relative_path"])
-                all_files.extend(log_files)
-
-            logger.info(f"[DOWNLOAD] Found {len(all_files)} files (results: {len(result_files)}, logs: {len(log_files) if has_logs else 0})")
-            safe_files = []
-            for file_info in all_files:
-                item = dict(file_info)
-                item.pop("path", None)
-                item["file"] = item.get("relative_path", "")
-                safe_files.append(item)
-            return JSONResponse(content={"success": True, "files": safe_files})
+                log_files = await asyncio.to_thread(
+                    FileUtils.list_directory_files, logs_dir, max_files=limit, relative_to=logs_dir
+                )
+            return _directory_response(
+                report, report_timestamp, result_files, log_files, directory_offset=directory_offset,
+                directory_limit=directory_limit, directory_digest_expected=directory_digest_expected,
+            )
         else:
             return error_response("Please provide report_id or report_timestamp", 400)
 
+    except ApiError as exc:
+        # Typed failures keep their own code/status envelope.
+        return exc.to_response()
     except Exception as e:
         logger.error(
             "[DOWNLOAD] Request failed: %s", redact_sensitive_text(e), exc_info=True

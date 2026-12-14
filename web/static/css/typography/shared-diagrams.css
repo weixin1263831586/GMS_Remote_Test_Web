@@ -1,6 +1,6 @@
 /* === Canonical typography ownership: shared components and controls === */
 /* web/static/css/ui-foundations.css */
-#page-test .test-action-icon { font-size: 1.1em; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+#page-test .test-action-icon { font-size: 1.1em; }
 #page-test .adb-button-frame .reboot-icon { font-size: var(--ui-type-size-card); }
 #page-test.page-ui-rework .middle-row .adb-button-frame .btn-xxs { font-size: var(--ui-type-size-small); }
 #page-test.page-ui-rework .adb-button-frame .test-action-icon { font-size: 1.08em; }
@@ -15,6 +15,11 @@
 #script-path, #device-host, #local-server, #test-module, #test-case, #retry-result,
 input[id$="-path"] { font-family: var(--ui-type-font-mono); }
 :is(.ui-status,.audit-source-badge,.audit-status-badge,.badge-mini,.suite-type-badge,.suite-header-type,.device-status,.vpn-status-label,.host-pane-status,.radar-pill,.agent-access-status-badge,.claim-badge,.case-status,.status-pill,.dx-status-pill,.dx-exempt-badge,.ref-badge,.identity-badge,.port-state,.socket-status,.reports-type-cell,.gerrit-badge) { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-medium); }
+/* Colored emoji and outline symbols: the shared glyph font stack and the two
+   shared icon sizes belong to the canonical typography owner, not the component sheet. */
+:is(.ui-icon--emoji, .test-action-icon) { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.ui-icon--emoji { font-size: 1em; }
+.ui-icon-button > .ui-icon--emoji { font-size: var(--ui-control-icon-size); }
 .btn-xxs, .btn-xs, .btn-small { font-weight: var(--ui-type-weight-medium); }
 .device-sort { font: inherit; }
 .device-sort + .device-sort { font-size: var(--ui-type-size-body); }
@@ -115,8 +120,6 @@ input[id$="-path"] { font-family: var(--ui-type-font-mono); }
 /* web/static/css/apk-analysis.css */
 html[data-ui-type-root="shell"] #apk-tab-manifest > details > summary { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #apk-raw-xml { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-compact); }
-html[data-ui-type-root="shell"] #apk-file-name { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="shell"] #apk-analysis-state { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .apk-section-title { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
 
 /* web/static/css/device-deployment-review.css */
@@ -135,24 +138,18 @@ html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-mini p { font-s
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-step { font-size: var(--ui-type-size-compact); }
 
 /* web/static/css/architecture-scenes.css */
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-label { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title strong { font-weight: var(--ui-type-weight-bold); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title small { font-size: var(--ui-type-size-compact); font-weight: var(--ui-type-weight-medium); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-node--control[data-scene-node="controller"] .arch-scene-title strong,
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-node--control[data-scene-node="control"] .arch-scene-title strong { font-size: var(--ui-type-size-page); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-chip { font-size: var(--ui-type-size-compact); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-label { font-size: calc(var(--ui-type-size-body) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title strong { font-size: calc(var(--ui-type-size-section) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-bold); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title small { font-size: calc(var(--ui-type-size-compact) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-medium); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-chip { font-size: calc(var(--ui-type-size-compact) * var(--scene-text-ratio, 1)); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-sidecard h3 { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-legend li { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-edge-key { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-boundaries { font-size: var(--ui-type-size-compact); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card h2 { font-size: var(--ui-type-size-small); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card h2 { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card table { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card th { font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-platform-bottom .arch-v2-info-panel h2,
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card h2 { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-bottom-card :is(th,td) { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-platform-bottom .arch-v2-info-panel :is(th,td) { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-scene-title strong { font-size: var(--ui-type-size-section); }
 
 /* web/static/css/data-table-page.css */
 html[data-ui-type-root="data-table"] body { font-family: var(--ui-type-font-sans); }

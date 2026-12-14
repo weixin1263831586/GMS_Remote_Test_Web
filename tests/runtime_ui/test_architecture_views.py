@@ -149,15 +149,13 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                     });
                 }'''), name)
                 self.assertTrue(pane.locator('.arch-scene-wires').evaluate('''svg => {
-                    const nodes = [...svg.parentNode.querySelectorAll('.arch-scene-node')];
-                    return [...svg.querySelectorAll('.arch-scene-edge-pill')].every(pill => {
-                        const a = pill.getBoundingClientRect();
-                        return nodes.every(node => {
-                            const b = node.getBoundingClientRect();
-                            return a.right <= b.left || a.left >= b.right
-                                || a.bottom <= b.top || a.top >= b.bottom;
-                        });
-                    });
+                    const bounds = nodes => Array.from(nodes, node => node.getBoundingClientRect());
+                    const nodes = bounds(svg.parentNode.querySelectorAll('.arch-scene-node'));
+                    const pills = bounds(svg.querySelectorAll('.arch-scene-edge-pill'));
+                    const disjoint = (a, b) => a.right <= b.left || a.left >= b.right
+                        || a.bottom <= b.top || a.top >= b.bottom;
+                    return pills.every((pill, index) => nodes.every(node => disjoint(pill, node))
+                        && pills.slice(0, index).every(other => disjoint(pill, other)));
                 }'''), name)
                 expect(pane.locator('.arch-v2-flow-bottom > .arch-scene-bottom-card')).to_have_count(3)
                 expect(pane.locator('.arch-scene-controller-emblem')).to_have_count(0)

@@ -42,6 +42,10 @@ fn execute() -> Result<Value, String> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("gms-process-inventory {}", gms_worker_native::PACKAGE_VERSION);
+        return;
+    }
     let response = execute().unwrap_or_else(|message| {
         json!({
             "schema_version": SCHEMA_VERSION,

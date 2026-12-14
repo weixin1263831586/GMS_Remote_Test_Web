@@ -1,4 +1,4 @@
-// Ops panel chunk: kill-switch strip, incident list and ack actions.
+// Ops panel: advancement safety switch, incident list and acknowledgement.
 // Loaded by page.html before page.js; uses the shared api()/qs()/toast()/esc()
 // helpers and the data-click delegation contract. Status is a read-only poll
 // (like loadWorkerStatus); POSTs happen only on real user actions.
@@ -13,7 +13,7 @@ function opsConfirm(title, message) {
 
 // 受阻横幅：排队/等设备/烧写前的运行依赖平台健康度。自动化 Worker 停止
 // 或推进被暂停时，不在这里的运行会一直"卡住"，用户通常去运行列表猜——
-// 把根因直接顶到运行监控页首，并可一键跳运维处理。
+// 把根因直接顶到运行监控页首，跳转到同级运行告警 Tab。
 function renderBlockedRunsBanner() {
     const host = qs('runs-blocker-banner');
     if (!host) return;
@@ -34,7 +34,7 @@ function renderBlockedRunsBanner() {
         <div class="run-value ats-blocker-banner">
             <strong>⚠ 新运行受阻：${esc(reasons.join('；'))}</strong>
             <span class="muted">排队 / 等待设备 / 烧写前的运行将保持等待，直到恢复推进。</span>
-            <button type="button" class="primary" data-click="switchWorkflowPane" data-a0="ops">前往运维${alertCount > 0 ? `（${alertCount} 条未确认告警）` : ''}</button>
+            <button type="button" class="primary" data-click="switchWorkflowPane" data-a0="ops">查看运行告警${alertCount > 0 ? `（${alertCount}）` : ''}</button>
         </div>`;
 }
 
@@ -53,79 +53,24 @@ async function readOpsStatus(signal) {
     } catch { /* ops status is informational; next tick retries */ }
 }
 
-async function loadOpsDisk({signal} = {}) {
-    return withAtsRead('ops-disk', signal, readOpsDisk);
-}
-
-async function readOpsDisk(signal) {
-    const wrap = qs('ops-disk');
-    if (!wrap) return;
-    try {
-        const data = await api('/api/ops/disk', {signal});
-        if (signal.aborted) return;
-        const disk = data || {};
-        const candidates = (disk.candidates || []);
-        wrap.innerHTML = `
-            <strong>磁盘</strong><span class="muted">剩余 ${disk.disk_free_gb ?? '-'} GB</span>
-            <span class="muted">可清理暂存固件 ${disk.candidate_size_gb ?? 0} GB（${disk.candidate_count ?? 0} 个）</span>
-            <button type="button" data-click="runDiskCleanup" data-a0="false" data-busy-size="long">清理临时文件</button>
-            <button type="button" data-click="runDiskCleanup" data-a0="true" data-busy-size="long">清理含暂存固件（管理员）</button>
-            ${(disk.largest_dirs || []).slice(0, 3).map(item => `<span class="muted">data/${esc(item.path)}: ${item.size_gb} GB</span>`).join('')}
-            ${candidates.length ? `<div class="history-help">最旧候选：${esc(candidates.slice(0, 3).map(item => item.path).join('，'))}</div>` : ''}`;
-    } catch { /* disk preview is informational */ }
-}
-
-async function runDiskCleanup(includeStage) {
-    const message = includeStage === 'true' || includeStage === true
-        ? '将删除超过 7 天的暂存固件与所有过期临时文件（先预览确认无排队回放引用）。继续？'
-        : '仅清理下载残片（.part）与过期上传临时目录，不碰暂存固件。继续？';
-    if (!await opsConfirm('磁盘清理', message)) return;
-    try {
-        const data = await api('/api/ops/disk/cleanup', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                dry_run: false,
-                include_stage: includeStage === 'true' || includeStage === true,
-            }),
-        });
-        toast(`已清理 ${data.removed_files ?? 0} 个文件，释放 ${((data.freed_bytes || 0) / 1024 ** 3).toFixed(2)} GB`);
-        await loadOpsDisk();
-        await loadOpsStatus();
-    } catch (error) { toast(error.message); }
-}
-
 function renderOpsStatus(data) {
-    const dot = qs('ops-indicator');
-    if (dot) {
-        const paused = Boolean(data.advancement_paused);
-        const alerts = Number(data.open_alerts || 0);
-        dot.className = `worker-dot ${paused || alerts > 0 ? 'down' : 'up'}`;
-        dot.textContent = paused ? '运行暂停' : `运行告警${alerts > 0 ? `(${alerts})` : ''}`;
-        dot.title = paused
-            ? `自动化推进已暂停（${data.flag?.updated_by || '-'}，${compactTime(data.flag?.updated_at)}）`
-            : `运维正常：Worker ${data.worker?.running ? '运行中' : '未运行'}，磁盘剩余 ${data.disk?.available_gb ?? '-'} GB，未确认告警 ${alerts} 条`;
-    }
-    const pane = qs('ops-status-strip');
-    if (pane) {
-        const paused = Boolean(data.advancement_paused);
-        const worker = data.worker || {};
-        const alive = worker.running
-            && (worker.last_tick_seconds_ago === null
-                || worker.last_tick_seconds_ago < (worker.interval_seconds || 15) * 4);
-        pane.innerHTML = `
-            <span class="badge ui-status ${paused ? 'failed is-danger' : 'completed is-success'}">${paused ? '推进已暂停' : '推进正常'}</span>
-            <span class="muted">Worker：${alive ? '运行中' : '未运行/停滞'}</span>
-            <span class="muted">磁盘剩余：${data.disk?.available_gb ?? '-'} GB</span>
-            <span class="muted">未确认告警：${Number(data.open_alerts || 0)} 条</span>
-            ${paused && data.flag?.updated_at ? `<span class="muted">暂停于 ${esc(compactTime(data.flag.updated_at))}（${esc(data.flag.updated_by || '-')}）</span>` : ''}`;
-    }
+    // The tab label stays stable; the Worker indicator already owns health.
+    // Ops status is still needed for the safe advancement switch and blocked-run banner.
     const button = qs('ops-kill-switch');
-    if (button) {
-        const paused = Boolean(data.advancement_paused);
-        button.textContent = paused ? '恢复推进' : '暂停推进';
-        button.classList.toggle('primary', !paused);
+    if (!button) return;
+    const paused = Boolean(data.advancement_paused);
+    button.textContent = paused ? '恢复推进' : '暂停推进';
+    button.title = paused
+        ? '恢复认领队列中的自动化运行及计划调度'
+        : '仅暂停新任务认领与计划调度；当前步骤结束后停止推进';
+    button.classList.toggle('primary', !paused);
+}
+
+async function refreshOpsPanel() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => refreshOpsPanel());
     }
+    await Promise.all([loadOpsStatus(), loadOpsEvents()]);
 }
 
 async function toggleKillSwitch() {
@@ -160,17 +105,64 @@ async function readOpsEvents(signal) {
     } catch { /* events refresh is background-only */ }
 }
 
+let opsTableGutterObserverRelease = null;
+
+function alignOpsTableHeader(host) {
+    if (opsTableGutterObserverRelease) opsTableGutterObserverRelease();
+    opsTableGutterObserverRelease = null;
+    const table = host.querySelector('table.ui-table--scroll-rows');
+    if (!table) return;
+    const head = table.tHead;
+    const body = table.tBodies[0];
+    if (!head || !body) return;
+    const align = () => {
+        // The row group's scrollbar starts below the header. Keep all seven
+        // column boundaries aligned without assuming OS scrollbar width.
+        const gutter = Math.max(0, body.offsetWidth - body.clientWidth);
+        head.style.paddingInlineEnd = gutter ? gutter + 'px' : '';
+    };
+    align();
+    if (typeof ResizeObserver === 'function') {
+        const observer = new ResizeObserver(align);
+        opsTableGutterObserverRelease = window.GmsResources.observe(observer, body);
+    }
+}
+
 function renderOpsEvents() {
-    const list = qs('ops-events');
-    if (!list) return;
-    list.innerHTML = opsEventsCache.length ? opsEventsCache.map(event => `
-        <article class="run-card"><div class="run-main">
-        <div class="run-title"><span class="badge ui-status ${event.severity === 'critical' ? 'failed is-danger' : (event.severity === 'warning' ? 'cancelled is-warning' : 'completed is-success')}">${esc(event.severity)}</span><strong>${esc(event.kind)}</strong>${event.subject ? `<span class="test-outcome unknown">${esc(event.subject)}</span>` : ''}</div>
-        <div class="run-value">${esc(event.message)}</div>
-        <div class="muted">${esc(compactTime(event.created_at))} · ${event.status === 'open' ? '未确认' : `已确认 ${esc(event.acknowledged_by || '')}`}</div>
-        </div>
-        <div class="run-actions">${event.status === 'open' ? `<button type="button" data-click="ackOpsEvent" data-a0="${esc(event.id)}" data-busy-size="short">确认</button>` : ''}</div>
-        </article>`).join('') : '<div class="empty-state">暂无运维事件</div>';
+    const host = qs('ops-events');
+    if (!host) return;
+    if (opsTableGutterObserverRelease) {
+        opsTableGutterObserverRelease();
+        opsTableGutterObserverRelease = null;
+    }
+    if (!opsEventsCache.length) {
+        host.innerHTML = '<div class="ui-empty-state">暂无运维事件</div>';
+        return;
+    }
+    const rows = opsEventsCache.map(event => {
+        const severity = event.severity === 'critical' ? 'failed is-danger'
+            : event.severity === 'warning' ? 'cancelled is-warning' : 'completed is-success';
+        const subject = String(event.subject || '-');
+        const message = String(event.message || '-');
+        const kind = String(event.kind || '-');
+        const time = String(compactTime(event.created_at));
+        const status = event.status === 'open' ? '未确认' : '已确认';
+        const ack = event.status === 'open'
+            ? `<button type="button" data-click="ackOpsEvent" data-a0="${esc(event.id)}" data-busy-size="short">确认</button>` : '';
+        return `<tr>
+            <td><span class="badge ui-status ${severity}">${esc(event.severity)}</span></td>
+            <td title="${esc(kind)}">${esc(kind)}</td>
+            <td title="${esc(subject)}">${esc(subject)}</td>
+            <td title="${esc(message)}">${esc(message)}</td>
+            <td title="${esc(time)}">${esc(time)}</td>
+            <td title="${event.status === 'open' ? '未确认' : esc('由 ' + (event.acknowledged_by || '-') + ' 确认')}">${status}</td>
+            <td class="ui-table-cell--compact"><div class="ui-table-actions ui-table-actions--end">${ack}</div></td>
+        </tr>`;
+    }).join('');
+    host.innerHTML = `<table class="ui-table list-table ats-ops-table ui-table--scroll-rows" role="table">
+        <thead><tr><th>级别</th><th>事件类型</th><th>对象</th><th>告警内容</th><th>发生时间</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${rows}</tbody></table>`;
+    alignOpsTableHeader(host);
 }
 
 async function ackOpsEvent(eventId) {

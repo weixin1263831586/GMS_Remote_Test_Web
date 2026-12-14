@@ -24,8 +24,8 @@ async function readDashboard(signal) {
     stats.innerHTML = [
         card(data.run_total || 0, '运行总数'),
         card(inProgress, '进行中', 'primary'),
-        card(data.completed_total || 0, '已完成', 'ok'),
-        card(failedTotal, '失败', failedTotal ? 'danger' : ''),
+        card(byStatus.completed || 0, '执行完成', 'ok'),
+        card(failedTotal, '执行失败', failedTotal ? 'danger' : ''),
     ].join('');
 
 }
@@ -40,11 +40,14 @@ async function readTrace(runId, signal) {
         if (signal.aborted) return;
         qs('trace-title').textContent = `运行链路 / ${data.run_id}`;
         const commit = data.commit || {};
+        const patch = commit.applied_patch || {};
         qs('trace-commit').innerHTML = [
             traceField('Change-Id', commit.gerrit_change_id),
             traceField('Patchset', commit.gerrit_patchset ? `PS${commit.gerrit_patchset}` : ''),
-            traceField('分支', commit.branch),
-            traceField('项目', data.profile_id),
+            traceField('分支', patch.branch || commit.branch),
+            traceField('项目', patch.project || commit.project),
+            traceField('已应用提交', patch.commit),
+            traceField('构建源码树', patch.tree),
             traceField('主题', commit.gerrit_subject),
         ].join('') || '<div class="muted">无 Gerrit 提交信息（手动运行）。</div>';
 
@@ -60,6 +63,7 @@ async function readTrace(runId, signal) {
         qs('trace-artifact').innerHTML = [
             traceField('产物路径', data.artifact_path),
             traceField('产物 ID', data.build_artifact_id),
+            traceField('固件 SHA-256', data.firmware_sha256),
             traceField('Worker', data.worker_id),
             traceField('设备预约', data.device_reservation_id),
             traceField('烧写暂存', data.flash_stage_id),

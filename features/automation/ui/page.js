@@ -5,7 +5,10 @@ let atsWizardStep = 1;
 let atsReturnToPlanEditor = false;
 const ATS_DIALOGS = ['create', 'events', 'plan-editor', 'plan-import', 'plan-history'];
 
-function workflowTabGroupPrimary(pane) { return pane === 'plans' ? 'plans' : (pane === 'create' ? atsBackgroundPane : 'runs'); }
+function workflowTabGroupPrimary(pane) {
+    if (pane === 'plans' || pane === 'ops') return pane;
+    return pane === 'create' ? atsBackgroundPane : 'runs';
+}
 
 function setAtsDialog(id) {
     const open = Boolean(id);
@@ -22,6 +25,7 @@ function setAtsDialog(id) {
 
 function closeAtsDialog() {
     if (qs('automation-create-run')?.dataset.busy === 'true') return;
+    atsReads.cancel('retry-reports');
     if (qs('workflow-pane-create').classList.contains('show') && atsReturnToPlanEditor) {
         atsReturnToPlanEditor = false;
         switchWorkflowPane('plans');
@@ -34,38 +38,93 @@ function closeAtsDialog() {
 function renderTaskReview() {
     const kind = qs('automation-flash-mode');
     const selected = [...qs('automation-device-list').querySelectorAll('input:checked')].map(el => el.value);
-    const fields = [
-        ['任务类型', kind.selectedOptions[0]?.textContent || ''],
-        ['测试主机', qs('automation-worker').selectedOptions[0]?.textContent || ''],
-        ['目标设备', selected.join('、') || '按模板规则自动选择空闲设备', true],
-        ['测试类型', qs('automation-test-type').value],
-        ['失败重试', qs('automation-max-retries').value + ' 次'],
-        ['测试套件', qs('automation-test-suite').selectedOptions[0]?.textContent || '自动匹配', true],
-        ['测试范围', qs('automation-test-module').value || '按测试配置执行', true],
-        ...(kind.value === 'firmware' ? [['固件', qs('automation-artifact').value, true]] : kind.value === 'build' ? [['源码', qs('build-workspace').value, true], ['Lunch Target', qs('build-lunch-target').value, true]] : []),
+    const plan = collectTestPlan();
+    const optionText = id => qs(id).selectedOptions[0]?.textContent || '';
+    const flow = [
+        ...(kind.value === 'build' ? ['编译 SDK', '获取固件'] : kind.value === 'firmware' ? ['获取固件'] : []),
+        '选择并锁定设备',
+        ...(kind.value !== 'skip' ? ['烧写固件'] : []),
+        ...(plan.aoa?.mode === 'user_build_recovery' ? ['AOA 恢复'] : []),
+        ...(kind.value !== 'skip' || plan.retry_fingerprint ? ['验证设备版本'] : []),
+        ...(plan.wifi?.ssid ? ['Wi-Fi 验证'] : []),
+        ...(plan.test_mode === 'skip' ? [] : [plan.retry_dir ? '历史报告 Retry' : 'GMS 测试', '归档报告']),
     ];
-    qs('task-review').replaceChildren(...fields.map(([label, value, wide]) => {
-        const row = document.createElement('div');
-        if (wide) row.className = 'task-review-wide';
-        const title = document.createElement('dt');
-        title.textContent = label;
-        const detail = document.createElement('dd');
-        detail.textContent = value;
-        row.append(title, detail);
-        return row;
+    qs('task-review-flow').textContent = '执行流程：' + flow.join(' → ');
+    const groups = [
+        ['运行配置', [
+            ['任务类型', optionText('automation-flash-mode')],
+            ['运行模板', optionText('automation-profile') || '手动配置'],
+        ]],
+        ['固件与构建', kind.value === 'build' ? [
+            ['编译服务器', optionText('build-server')],
+            ['编译模板', optionText('build-template')],
+            ['源码目录', qs('build-workspace').value],
+            ['Lunch Target', qs('build-lunch-target').value],
+            ['编译命令', plan.build?.parameters?.build_command],
+            ['SDK 来源', plan.build?.sdk_source_id || '不绑定'],
+            ...(plan.build?.sdk_revision ? [['SDK Revision', plan.build.sdk_revision]] : []),
+            ...(plan.build?.gerrit_patch ? [['Gerrit 补丁', `Change ${plan.build.gerrit_patch.change_id} / Patchset ${plan.build.gerrit_patch.patchset}（服务端解析校验）`]] : []),
+        ] : kind.value === 'firmware' ? [
+            ['固件来源', qs('automation-artifact').value],
+        ] : [['固件操作', '不编译、不烧写']]],
+        ['设备与恢复', [
+            ['测试主机', optionText('automation-worker')],
+            ['目标设备', selected.join('、') || '按模板规则自动选择空闲设备'],
+            ['AOA 恢复', plan.aoa?.mode === 'user_build_recovery' ? (optionText('automation-aoa-profile') || '任务模板') : '不执行'],
+            ...(plan.aoa?.mode === 'user_build_recovery' ? [
+                ['ADB 等待', plan.aoa.wait_adb_seconds ? plan.aoa.wait_adb_seconds + ' 秒' : '沿用配置'],
+                ['回放时机', plan.aoa.run_when_adb_online ? '烧写后必须回放' : '仅在 ADB 不可用时恢复'],
+            ] : []),
+            ['Wi-Fi 验证', plan.wifi?.ssid || '不连接指定网络'],
+        ]],
+        ['测试与 Retry', [
+            ['测试方式', plan.test_mode === 'skip' ? '跳过测试（仅固件准备）' : plan.retry_dir ? '历史报告 Retry' : '正常测试'],
+            ...(plan.test_mode === 'skip' ? [] : [
+                ['测试类型', plan.test_type],
+                ['测试套件', plan.test_suite || optionText('automation-test-suite') || '自动匹配'],
+                ...(plan.retry_dir ? [
+                    ['历史报告目录', plan.retry_dir],
+                    ['Retry 主机', plan.worker_id || optionText('automation-worker')],
+                ] : [['测试范围', plan.test_module || '按测试配置执行']]),
+                ['失败用例自动 Retry', plan.retry_policy.max_retries ? plan.retry_policy.max_retries + ' 次 / 间隔 ' + plan.retry_policy.delay_seconds + ' 秒（仅归档失败用例，不重复构建或烧写）' : '关闭'],
+            ]),
+        ]],
+    ];
+    qs('task-review').replaceChildren(...groups.map(([heading, fields]) => {
+        const card = document.createElement('section');
+        card.className = 'ui-panel-frame ats-wizard-group';
+        const title = document.createElement('div');
+        title.className = 'ui-panel-heading';
+        const strong = document.createElement('strong');
+        strong.textContent = heading;
+        title.append(strong);
+        const list = document.createElement('dl');
+        list.className = 'ats-wizard-group-body task-review-fields';
+        for (const [label, value] of fields) {
+            const row = document.createElement('div');
+            const term = document.createElement('dt');
+            term.textContent = label;
+            const detail = document.createElement('dd');
+            detail.textContent = value || '—';
+            row.append(term, detail);
+            list.append(row);
+        }
+        card.append(title, list);
+        return card;
     }));
 }
 
 function setTaskWizardStep(step) {
-    const target = Math.max(1, Math.min(3, Number(step) || 1));
-    if (target === 3) {
+    const target = Math.max(1, Math.min(4, Number(step) || 1));
+    if (target === 4) {
         try {
             if (qs('automation-flash-mode').value === 'firmware' && !qs('automation-artifact').value.trim()) throw new Error('请填写已有固件路径或 URL');
-            collectTestPlan();
+            renderTaskReview();
         } catch (error) { toast(error.message); return; }
-        renderTaskReview();
     }
+    if (target !== 3) atsReads.cancel('retry-reports');
     atsWizardStep = target;
+    if (target === 3) syncRetryReportFields();
     qs('workflow-pane-create').querySelector('.task-wizard').dataset.wizardStep = String(target);
     qs('workflow-pane-create').querySelectorAll('.task-wizard-steps button').forEach((btn, i) => {
         btn.classList.toggle('active', i + 1 === target);
@@ -73,8 +132,15 @@ function setTaskWizardStep(step) {
         btn.disabled = i + 1 > target + 1;
     });
     qs('task-wizard-back').disabled = target === 1;
-    qs('task-wizard-next').hidden = target === 3;
-    qs('workflow-pane-create').querySelectorAll('[data-task-final]').forEach(button => { button.hidden = target !== 3; });
+    qs('task-wizard-next').hidden = target === 4;
+    qs('workflow-pane-create').querySelectorAll('[data-task-final]').forEach(button => {
+        button.hidden = target !== 4 || (atsReturnToPlanEditor && button.id === 'automation-create-run');
+    });
+    const launchDescription = qs('workflow-pane-create').querySelector('.launch-panel .panel-description');
+    launchDescription.textContent = atsReturnToPlanEditor ? '仅添加配置；计划执行前重新检查资源' : '预检通过后才创建任务';
+    const addStep = qs('automation-add-plan-step');
+    addStep.textContent = atsReturnToPlanEditor ? '添加到计划' : '加入定时计划';
+    addStep.classList.toggle('primary', atsReturnToPlanEditor);
     qs('workflow-pane-create').querySelector('.modal-body').scrollTop = 0;
 }
 
@@ -91,6 +157,7 @@ function openPlanEditor(batch = false) {
     qs('workflow-pane-plan-editor-title').textContent = batch ? '批量设置调度' : (atsEditingPlan ? '编辑定时计划' : '新建定时计划');
     qs('workflow-pane-plan-editor').querySelectorAll('[data-plan-single]').forEach(el => { el.hidden = batch; });
     qs('plan-apply-bulk').hidden = !batch;
+    syncTestPlanSchedule();
     setAtsDialog('plan-editor');
 }
 function closePlanEditor() { atsReturnToPlanEditor = false; setAtsDialog(''); }
@@ -107,12 +174,15 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     const target = pane === 'overview' ? 'runs' : (AUTOMATION_WORKFLOW_PANES.has(pane) ? pane : 'runs');
     if (target === 'create' && (previous !== 'create' || !qs('workflow-pane-create').classList.contains('show'))) {
         atsReturnToPlanEditor = qs('workflow-pane-plan-editor').classList.contains('show');
-        atsBackgroundPane = previous === 'plans' ? 'plans' : 'runs';
+        qs('workflow-pane-create-title').textContent = atsReturnToPlanEditor ? '配置计划步骤' : '新建自动化任务';
+        qs('workflow-pane-create').querySelector('.profile-dryrun').open = false;
+        atsBackgroundPane = ['plans', 'ops'].includes(previous) ? previous : 'runs';
         qs('automation-flash-mode').value = 'skip';
         handleFlashModeChange();
         setTaskWizardStep(1);
     } else if (target !== 'create') {
-        atsBackgroundPane = target === 'plans' ? 'plans' : 'runs';
+        atsReturnToPlanEditor = false;
+        atsBackgroundPane = ['plans', 'ops'].includes(target) ? target : 'runs';
     }
     if (target !== previous) {
         // Initial dependency prefetch is document-owned, not pane-owned.
@@ -146,11 +216,12 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         url.searchParams.set('tab', target);
         history.replaceState({}, '', url.toString());
     }
+    if (target === 'create') loadAoaProfiles().catch(err => toast(err.message));
     if (!load || atsInitialFlight) return;
     if (base === 'runs') { loadDashboard().catch(err => toast(err.message)); loadRuns().catch(err => toast(err.message)); }
     if (target === 'build') loadBuildJobs().catch(err => toast(err.message));
     if (target === 'plans') loadTestPlans().catch(err => toast(err.message));
-    if (target === 'ops') Promise.all([loadOpsStatus(), loadOpsEvents(), loadOpsDisk()]).catch(err => toast(err.message));
+    if (target === 'ops') Promise.all([loadOpsStatus(), loadOpsEvents()]).catch(err => toast(err.message));
 }
 
 // Automation page entry chunk; loaded by page.html in dependency order.
@@ -176,7 +247,7 @@ window.GmsResources.listen(document, 'keydown', event => {
 // 滚轮落在 tab 栏时转发给激活 workflow 面板的滚动容器：
 // 页面本体 overflow:hidden，“页面滚动”由面板内层承载，与
 // Gerrit/Redmine 的滚动语义保持一致；tab 栏自身永远不动。
-document.querySelector('.workflow-tabs')?.addEventListener('wheel', event => {
+window.GmsResources.listen(document.querySelector('.workflow-tabs'), 'wheel', event => {
     if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     const pane = document.querySelector('.workflow-pane.active');
     if (!pane) return;
@@ -211,7 +282,7 @@ async function dryRunProfile() {
         const result = qs('dryrun-result');
         const req = data.run_request || {};
         result.innerHTML = `<span class="badge ui-status ${data.matched ? 'completed is-success' : 'failed is-danger'}">${data.matched ? '匹配' : '未匹配'}</span>`
-            + (data.matched ? `<div class="muted" style="margin-top:6px">将创建运行：${esc(req.profile_id || profileId)} / ${esc(req.test_plan?.test_type || '-')} / 设备 ${(req.devices || []).length}</div>` : '');
+            + (data.matched ? `<div class="muted" style="margin-top:6px">匹配成功（预览，未创建运行）：${esc(req.profile_id || profileId)} / ${esc(req.test_plan?.test_type || '-')} / 设备 ${(req.devices || []).length}</div>` : '');
         toast(data.matched ? '试运行：匹配，会创建运行' : '试运行：未匹配');
     } catch (err) { toast(err.message); }
 }
@@ -318,7 +389,7 @@ async function loadAtsData(silent, initial, signal) {
         if (!current()) return;
     }
     if (activeWorkflowPane === 'plans') await settle([loadTestPlans({signal})]);
-    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents({signal}), loadOpsDisk({signal})]);
+    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents({signal})]);
     if (!initial && !current()) return;
     if (failures.length) {
         if (initial) throw new Error(failures.join('；'));
@@ -351,7 +422,7 @@ async function refreshAutomationActivity(signal) {
         }
         if (current() && activeWorkflowPane === 'plans') await loadTestPlans(options);
         if (current() && activeWorkflowPane === 'ops') {
-            await Promise.all([loadOpsStatus(options), loadOpsEvents(options), loadOpsDisk(options)]);
+            await Promise.all([loadOpsStatus(options), loadOpsEvents(options)]);
         }
         if (current() && activeWorkflowPane === 'build') {
             await loadBuildJobs(options);
@@ -447,16 +518,16 @@ function focusRunFromDeepLink() {
     const runId = String(stashed?.id || '').trim();
     const age = Date.now() - Number(stashed?.ts || 0);
     if (window.gmsForceFirstTab || !runId || age < 0 || age > 60000) return;
-    loadEvents(runId).catch(() => {});
+    applyAutomationWorkspaceContext({automation_run_id:runId,cluster_job_id:'',attempt_id:'',report_id:'',report_timestamp:'',artifact_id:''}, true).catch(error => toast(error.message));
 }
 
 
 // act-bridge 委托目标（替代历史 inline handler）。
 function onLunchTargetChange(){invalidateRunPreflight();updateStepIndicators();}
 function refreshLunchOptionsForced(){refreshLunchOptions({forceRefresh:true});}
-function onAutomationWorkerChange(){invalidateRunPreflight();syncAutomationWorkspaceSelection();loadDevices(true);loadTestSuitesForAutomation();updateStepIndicators();}
-function onTestTypeChange(){renderSuiteOptions();syncAutomationWorkspaceSelection();updateStepIndicators();}
-function onTestSuiteChange(){invalidateRunPreflight();syncAutomationWorkspaceSelection();updateStepIndicators();}
+function onAutomationWorkerChange(){clearRetryReportSelection();syncAutomationWorkspaceSelection();loadDevices(true);loadTestSuitesForAutomation();updateStepIndicators();}
+function onTestTypeChange(){clearRetryReportSelection();renderSuiteOptions();syncAutomationWorkspaceSelection();updateStepIndicators();}
+function onTestSuiteChange(){clearRetryReportSelection();syncAutomationWorkspaceSelection();updateStepIndicators();}
 function loadTraceSelected(){if(selectedRunId)loadTrace(selectedRunId);}
 function closeTraceOpenReport(event,runId){closeTrace();openRunReport(event,runId);}
 function closeTraceOpenAnalysis(event,runId){closeTrace();openRunAnalysis(event,runId);}

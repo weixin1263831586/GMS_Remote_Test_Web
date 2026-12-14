@@ -116,28 +116,39 @@ class RuntimeAgentRedmineTests(RuntimeUiHarness):
             # A bounding box alone cannot detect a painted SVG edge clipped by
             # the iframe's viewport. Inspect actual Chromium screenshot pixels.
             image = page.locator("#agent-redmine-analysis-frame").screenshot(scale="css")
+            # Use the theme's resolved SVG stroke color for the pixel check.
             edges = page.evaluate("""async encoded => {
+                const frame = document.getElementById('agent-redmine-analysis-frame');
+                const svg = frame.contentDocument
+                    .querySelector('.daily-brief-analysis-overlay .modal-content > .tech-frame');
+                const stroke = getComputedStyle(svg).stroke;
+                if (!CSS.supports('color', stroke)) throw new Error(`Invalid frame stroke ${stroke}`);
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = stroke;
+                ctx.fillRect(0, 0, 1, 1);
+                const target = ctx.getImageData(0, 0, 1, 1).data;
                 const image = new Image();
                 image.src = 'data:image/png;base64,' + encoded;
                 await image.decode();
-                const canvas = document.createElement('canvas');
                 canvas.width = image.width;
                 canvas.height = image.height;
-                const ctx = canvas.getContext('2d');
                 ctx.drawImage(image, 0, 0);
                 const {width, height} = canvas;
                 const data = ctx.getImageData(0, 0, width, height).data;
-                const violet = (x, y) => {
+                // Subpixel coverage blends the stroke with the panel background.
+                const stroked = (x, y) => {
                     const i = (y * width + x) * 4;
-                    return data[i] > 95 && data[i + 2] > 125
-                        && data[i + 2] - data[i] > 18 && data[i] - data[i + 1] > 20;
+                    return Math.abs(data[i] - target[0]) <= 24
+                        && Math.abs(data[i + 1] - target[1]) <= 24
+                        && Math.abs(data[i + 2] - target[2]) <= 24;
                 };
                 const coverage = right => {
                     let count = 0;
                     const start = Math.floor(height * .2), end = Math.floor(height * .8);
                     for (let y = start; y < end; y++) {
                         for (let offset = 0; offset < 5; offset++) {
-                            if (violet(right ? width - 1 - offset : offset, y)) {
+                            if (stroked(right ? width - 1 - offset : offset, y)) {
                                 count++;
                                 break;
                             }

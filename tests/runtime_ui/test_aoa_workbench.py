@@ -102,6 +102,18 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
                                     }),
                                 };
                             })(),
+                            commandHeader: (() => {
+                                const head = document.querySelector('.aoa-command-list-header');
+                                const body = document.getElementById('aoa-command-list');
+                                const style = getComputedStyle(head);
+                                return {
+                                    shared: head.classList.contains('ui-table-fixed-head'),
+                                    background: style.backgroundColor,
+                                    foreground: style.color,
+                                    height: rect(head).height,
+                                    bodyOverflow: getComputedStyle(body).overflowY,
+                                };
+                            })(),
                             surfaceAlignment: (() => {
                                 const stage = rect(document.getElementById('aoa-screen-stage'));
                                 const list = rect(document.getElementById('aoa-command-list'));
@@ -159,6 +171,11 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
                         "above": True, "belowSelectors": True, "inputBelow": True,
                         "statusHeight": 0, "buttons": 5, "contained": True,
                         "scrollable": True, "height": 36, "verticalPlacement": True,
+                    }, geometry)
+                    self.assertEqual(geometry["commandHeader"], {
+                        "shared": True, "background": "rgb(43, 38, 55)",
+                        "foreground": "rgb(255, 255, 255)", "height": 35,
+                        "bodyOverflow": "auto",
                     }, geometry)
                     for edge, delta in geometry["surfaceAlignment"].items():
                         self.assertAlmostEqual(delta, 0, delta=1, msg=str((edge, geometry)))
@@ -228,6 +245,10 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
                         return {
                             header: singleLine(table.querySelector('.aoa-command-list-header').children),
                             rows: rows.every(row => singleLine(row.children)),
+                            rowCentered: [table.querySelector('.aoa-command-list-header'), ...rows]
+                                .every(row => [...row.children].filter(el => el.getClientRects().length
+                                    && getComputedStyle(el).visibility === 'visible')
+                                    .every(el => Math.abs(center(el) - center(row)) <= 2)),
                             compact: rows.every(row => row.closest('li').getBoundingClientRect().height <= 32),
                             nowrap: rows.every(row => getComputedStyle(row.querySelector('code')).whiteSpace === 'nowrap'),
                             actions: rows.every(row => {

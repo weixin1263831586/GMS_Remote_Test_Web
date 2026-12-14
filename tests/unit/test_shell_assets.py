@@ -25,12 +25,15 @@ class ScriptSources(HTMLParser):
         self.sources = []
         self.styles = []
         self.bundled_styles = []
+        self.runtime_scripts = []
         self.feed(source)
 
     def handle_starttag(self, tag, attributes):
         attributes = dict(attributes)
         if tag == "script" and "src" in attributes:
             self.sources.append(attributes["src"])
+            if "data-shell-runtime" in attributes:
+                self.runtime_scripts.append(attributes["src"])
         if tag == "link" and attributes.get("rel") == "stylesheet":
             self.styles.append(attributes["href"])
             if "data-shell-styles" in attributes:
@@ -59,12 +62,13 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     source = templates.env.loader.get_source(templates.env, "shell.html")[0]
     originals = create_shell_templates(ROOT / "web/shell", production=True, bundle_assets=False)
     old_source = originals.env.loader.get_source(originals.env, "shell.html")[0]
-    old_scripts = ScriptSources(old_source).sources
+    old_markup = ScriptSources(old_source)
+    old_scripts = old_markup.sources
     new_scripts = ScriptSources(source).sources
     start = next(index for index, src in enumerate(old_scripts) if "/shell-client-identity.js" in src)
     end = next(index for index, src in enumerate(old_scripts) if "/shell-main.js" in src) + 1
     asset = templates.runtime_bundle.asset
-    assert end - start == 14
+    assert old_scripts[start:end] == old_markup.runtime_scripts
     # 非 bundle 资源保持原始路径，但 ?v= 统一被 StaticAssetVersioner 重写为
     # 内容摘要（旧手工日期标签不再参与），因此断言仅比较 path 部分。
     expected_paths = [src.split("?")[0] for src in old_scripts]
@@ -79,7 +83,7 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     assert actual_paths.index(helper) < actual_paths.index("/static/js/shell/shell-terminal.js")
     assert all(path.name != "terminal-runtime.js" for path, *_ in asset.sources)
     serial = (ROOT / "features/devices/ui/page.html").read_text(encoding="utf-8")
-    serial_scripts = ScriptSources(serial).sources
+    serial_scripts = ScriptSources(StaticAssetVersioner(ROOT / "web/static").rewrite(serial)).sources
     serial_helper = next(src for src in serial_scripts if src.split("?")[0] == helper)
     shell_helper = next(src for src in new_scripts if src.split("?")[0] == helper)
     assert serial_helper == shell_helper
@@ -88,9 +92,14 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     )
     assert len(new_scripts) == len(old_scripts) - (end - start - 1)
     # 所有 URL 的 ?v= 均为 12 位内容摘要（手工日期标签已消灭）。
+    versioner = StaticAssetVersioner(ROOT / "web/static")
     for src in new_scripts:
-        version = src.split("?v=")[-1]
+        url, version = src.rsplit("?v=", 1)
         assert re.fullmatch(r"[0-9a-f]{12}|[0-9a-f]{64}", version), src
+        if url == f"/static/{RUNTIME_PATH}":
+            assert version == asset.digest
+        else:
+            assert version == versioner.digest(url), src
     assert [path.name for path, *_ in asset.sources] == [Path(src.split("?")[0]).name for src in old_scripts[start:end]]
     assert asset.digest == hashlib.sha256(asset.content).hexdigest()
     old_styles = ScriptSources(old_source).styles
@@ -321,3 +330,103 @@ def test_standalone_and_shell_use_same_content_version_for_shared_script():
     shell = templates.env.loader.get_source(templates.env, "shell.html")[0]
     assert f"/static/js/browser-session.js?v={expected}" in version_browser_assets(shared)
     assert f"/static/js/browser-session.js?v={expected}" in shell
+
+
+def test_css_response_versions_imports_without_source_tags(tmp_path):
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+    static = tmp_path / "static"
+    (static / "css").mkdir(parents=True)
+    (static / "css/entry.css").write_text('@import url("/static/css/part.css");')
+    part = static / "css/part.css"
+    part.write_text("a { color: red; }")
+    app = Starlette()
+    app.mount("/static", ShellStaticFiles(directory=static))
+    with TestClient(app) as client:
+        first = client.get("/static/css/entry.css")
+        assert first.status_code == 200
+        assert "/static/css/part.css?v=" in first.text
+        assert client.get("/static/css/entry.css", headers={"If-None-Match": first.headers["etag"]}).status_code == 304
+        assert client.head("/static/css/entry.css").headers["content-length"] == str(len(first.content))
+        part.write_text("a { color: tan; }")
+        second = client.get("/static/css/entry.css", headers={"If-None-Match": first.headers["etag"]})
+        assert second.status_code == 200
+        assert second.content != first.content
+        assert second.headers["etag"] != first.headers["etag"]
+
+
+def test_frozen_asset_registry_reuses_digest_until_restart(tmp_path):
+    (tmp_path / "js").mkdir()
+    asset = tmp_path / "js/test.js"
+    asset.write_text("one")
+    versioner = StaticAssetVersioner(tmp_path, frozen=True)
+    before = versioner.digest("/static/js/test.js")
+    asset.write_text("two")
+    assert versioner.digest("/static/js/test.js") == before
+    assert StaticAssetVersioner(tmp_path, frozen=True).digest("/static/js/test.js") != before
+
+
+def test_asset_digest_includes_referenced_image(tmp_path):
+    (tmp_path / "css").mkdir()
+    (tmp_path / "icons").mkdir()
+    image = tmp_path / "icons/icon.svg"
+    image.write_text("<svg>one</svg>")
+    (tmp_path / "css/style.css").write_text('a { background: url("/static/icons/icon.svg"); }')
+    versioner = StaticAssetVersioner(tmp_path)
+    before = versioner.digest("/static/css/style.css")
+    image.write_text("<svg>two</svg>")
+    assert versioner.digest("/static/css/style.css") != before
+    assert "/static/icons/icon.svg?v=" in versioner.rewrite('<img src="/static/icons/icon.svg">')
+
+
+
+def test_business_asset_urls_share_version_mapping_and_response():
+    from foundation.browser_assets import business_asset_response
+
+    versioner = StaticAssetVersioner(ROOT / "web/static")
+    for url in (
+        "/automation/page.js", "/cluster/page.js", "/devices-console/page.js",
+        "/gerrit-dashboard/page.js", "/gms-update-center/page.js",
+        "/gms-update-radar/page.js", "/redmine-agent/assets/page.js",
+    ):
+        response = business_asset_response(url, "application/javascript")
+        digest = hashlib.sha256(response.body).hexdigest()
+        token = versioner.digest(url)
+        assert token
+        assert versioner.rewrite(f'<script src="{url}"></script>') == (
+            f'<script src="{url}?v={token}"></script>'
+        )
+        assert response.headers["etag"] == f'"{digest}"'
+        assert "private" in response.headers["cache-control"]
+        assert "no-store" in response.headers["cache-control"]
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_business_asset_digest_changes_after_content_update(tmp_path):
+    static = tmp_path / "web/static"
+    static.mkdir(parents=True)
+    asset = tmp_path / "features/automation/ui/page.js"
+    asset.parent.mkdir(parents=True)
+    asset.write_text("one")
+    url = "/automation/page.js"
+    before = StaticAssetVersioner(static, frozen=True).digest(url)
+    asset.write_text("two")
+    assert StaticAssetVersioner(static, frozen=True).digest(url) != before
+
+
+
+def test_browser_deployment_generation_is_content_derived(tmp_path):
+    from foundation.browser_assets import browser_deployment_generation
+
+    asset = tmp_path / "web/static/js/runtime.js"
+    asset.parent.mkdir(parents=True)
+    asset.write_text("before")
+    before = browser_deployment_generation(tmp_path)
+    assert browser_deployment_generation(tmp_path) == before
+    asset.write_text("after")
+    assert browser_deployment_generation(tmp_path) != before
+    asset.write_text("before")
+    icon = tmp_path / "web/static/icons/favicons/runtime.svg"
+    icon.parent.mkdir(parents=True)
+    icon.write_text("runtime data")
+    assert browser_deployment_generation(tmp_path) == before

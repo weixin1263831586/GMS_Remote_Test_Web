@@ -24,7 +24,10 @@ extraction; nothing may wrap it in a second version-named directory.
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import zipfile
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
@@ -37,6 +40,23 @@ CLIENT_MANIFESTS: dict[str, list[str]] = {
     "codex": [".codex-plugin/plugin.json"],
     "kkagent": ["kk.plugin.json"],
 }
+
+
+@lru_cache(maxsize=1)
+def load_source_metadata():
+    """Load the dependency-free package metadata module on source/build hosts."""
+    path = (Path(__file__).resolve().parents[3] / "agent/gms-remote-test"
+            / "runtime/gms_agent/version.py")
+    spec = importlib.util.spec_from_file_location("_gms_agent_release_metadata", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("cannot load Agent release metadata")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_declared_version(package_yaml: Path) -> str:
+    return load_source_metadata().read_source_version(package_yaml)
 
 
 def payload_files(plugin_dir: Path, client: str = "universal") -> list[tuple[Path, str]]:
@@ -69,6 +89,8 @@ def _archive_mode(path: Path) -> int:
     # and any file carrying a POSIX shebang (mcp_launcher.py is executed
     # DIRECTLY as "./scripts/mcp_launcher.py" by the plugin manifests).
     # Everything else 0644.
+    if path.name == "VERSION":
+        return 0o644 << 16
     if path.suffix == ".sh" or not path.suffix:
         return 0o755 << 16
     try:
@@ -96,6 +118,19 @@ def build_package_bytes(plugin_dir: Path, version: str, client: str = "universal
     if not version:
         raise ValueError("package version must be a non-empty string")
     check_client_manifests(plugin_dir, client)
+    marker = plugin_dir / "scripts/VERSION"
+    if (plugin_dir / "scripts/gms_agent/version.py").is_file() and not marker.is_file():
+        raise ValueError("generated Agent package is missing VERSION")
+    if marker.is_file():
+        # New generated packages must agree before the archive is signed.
+        if marker.read_text(encoding="utf-8").strip() != version:
+            raise ValueError("generated Agent version differs from release declaration")
+        cli = (plugin_dir / "scripts/gms-remote-test.sh").read_text(encoding="utf-8")
+        if f'GMS_RT_VERSION="{version}"' not in cli.splitlines():
+            raise ValueError("generated Agent CLI compatibility version differs")
+        for name in CLIENT_MANIFESTS[client]:
+            if json.loads((plugin_dir / name).read_text(encoding="utf-8")).get("version") != version:
+                raise ValueError(f"generated Agent manifest version differs: {name}")
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, arcname in payload_files(plugin_dir, client):

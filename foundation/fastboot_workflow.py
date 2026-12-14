@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePath
 
-from foundation.command_result import CommandResult
+from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.processes import run_local_command
 
 
@@ -125,6 +125,151 @@ class FastbootPreparationError(RuntimeError):
 
 Runner = Callable[[list[str], int], CommandResult]
 TransportResetCallback = Callable[[str, str], None]
+
+#: fastboot 用退出码 0 报告一部分远端拒绝：`oem` 子命令不被 uboot 接受时
+#: 仍然打印 `FAILED (remote: ...)` 并返回 0。只看退出码会把"命令没执行"
+#: 当成成功，进而误报设备已上锁/已解锁。
+_FASTBOOT_FAILURE_MARKERS = (
+    "failed",
+    "error",
+    "not allowed",
+    "not supported",
+    "unknown command",
+    "unrecognized",
+)
+
+
+def fastboot_failure_detail(result: CommandResult) -> str | None:
+    """Return why a fastboot invocation failed, or ``None`` when it succeeded.
+
+    fastboot 把远端拒绝写进输出而非退出码，因此成功判定必须同时看两者。
+    """
+    if result.code != 0:
+        return result.output or f"exit code {result.code}"
+    text = (result.output or "").lower()
+    if any(marker in text for marker in _FASTBOOT_FAILURE_MARKERS):
+        return result.output or text
+    return None
+
+
+FACTORY_RESET_FASTBOOT_WAIT_SECONDS = 120
+FACTORY_RESET_FASTBOOTD_WAIT_SECONDS = 90
+FACTORY_RESET_FORMAT_TIMEOUT_SECONDS = 420
+
+
+@dataclass(frozen=True)
+class FactoryResetResult:
+    success: bool
+    message: str
+    output: str
+    unconfirmed: bool = False
+    timed_out: bool = False
+
+
+class _FactoryResetExitUnconfirmedError(RuntimeError):
+    def __init__(self, result: CommandResult):
+        self.result = result
+
+
+def fastboot_lists_serial(result: CommandResult, serial: str) -> bool:
+    """Match an inventory row by its complete serial."""
+    return result.ok and not remote_work_unconfirmed(result) and any(
+        line.split()[:1] == [serial] for line in result.output.splitlines()
+    )
+
+
+def factory_reset_with_runner(
+    serial: str,
+    runner: Runner,
+    *,
+    validate_fencing: Callable[[], None] | None = None,
+) -> FactoryResetResult:
+    """Erase userdata from Fastbootd while maintaining the device's execution fence."""
+    adb = ["adb", "-s", serial]
+    fastboot = ["fastboot", "-s", serial]
+    output: list[str] = []
+
+    def outcome(
+        message: str, *, success: bool = False, unconfirmed: bool = False, timed_out: bool = False,
+    ) -> FactoryResetResult:
+        return FactoryResetResult(
+            success, message, "\n".join([*output, message]), unconfirmed, timed_out,
+        )
+
+    def dispatch(argv: list[str], timeout: int) -> bool:
+        if validate_fencing is not None:
+            validate_fencing()
+        try:
+            result = runner(argv, timeout)
+        except OSError as exc:
+            raise _FactoryResetExitUnconfirmedError(CommandResult(
+                code=1, timed_out=isinstance(exc, TimeoutError), remote_exit_confirmed=False,
+            )) from exc
+        if result.output:
+            output.append(result.output)
+        if remote_work_unconfirmed(result):
+            raise _FactoryResetExitUnconfirmedError(result)
+        return fastboot_failure_detail(result) is None
+
+    def probe(argv: list[str]) -> CommandResult:
+        try:
+            return runner(argv, 10)
+        except OSError:
+            return CommandResult(code=1, remote_exit_confirmed=False)
+
+    def wait_for(argv: list[str], matches: Callable[[CommandResult], bool], timeout: int) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            result = probe(argv)
+            if result.ok and not remote_work_unconfirmed(result) and matches(result):
+                return True
+            time.sleep(2)
+        return False
+
+    listing_command = ["fastboot", "devices"]
+    try:
+        if not dispatch([*adb, "reboot", "bootloader"], 30):
+            return outcome("进入 bootloader 失败")
+        if not wait_for(
+            listing_command, lambda result: fastboot_lists_serial(result, serial),
+            FACTORY_RESET_FASTBOOT_WAIT_SECONDS,
+        ):
+            return outcome("设备未进入 fastboot 模式，无法执行擦除")
+
+        # Some bootloader Fastboot implementations acknowledge erase without
+        # wiping data. Confirm userspace Fastboot before issuing any format.
+        dispatch([*fastboot, "reboot", "fastboot"], 60)
+        if not wait_for(
+            [*fastboot, "getvar", "is-userspace"],
+            lambda result: "is-userspace: yes" in result.output.lower(),
+            FACTORY_RESET_FASTBOOTD_WAIT_SECONDS,
+        ):
+            return outcome("设备未进入 fastbootd，无法可靠擦除")
+        if not any(
+            dispatch([*fastboot, verb, "userdata"], FACTORY_RESET_FORMAT_TIMEOUT_SECONDS)
+            for verb in ("format:f2fs", "format:ext4", "erase")
+        ):
+            return outcome("userdata 擦除失败（format/erase 均被设备拒绝）")
+        dispatch([*fastboot, "erase", "cache"], 120)
+
+        for _ in range(3):
+            dispatch([*fastboot, "reboot"], 30)
+            still_in_fastboot = False
+            for _ in range(6):
+                listing = probe(listing_command)
+                if listing.ok and not remote_work_unconfirmed(listing):
+                    if not fastboot_lists_serial(listing, serial):
+                        return outcome("已擦除 userdata 并重启，设备正在重新开机", success=True)
+                    still_in_fastboot = True
+                time.sleep(3)
+            if not still_in_fastboot:
+                break
+        return outcome("擦除完成，未确认设备离开 fastboot，请核对设备", unconfirmed=True)
+    except _FactoryResetExitUnconfirmedError as exc:
+        return outcome(
+            "恢复出厂命令退出未确认，已停止后续操作", unconfirmed=True,
+            timed_out=exc.result.timed_out,
+        )
 
 
 def subprocess_runner(argv: list[str], timeout: int) -> CommandResult:
@@ -306,7 +451,7 @@ class FastbootPreparer:
 
     def apply_oem_action(
         self, prepared: PreparedFastbootDevice, action: str,
-    ) -> None:
+    ) -> str:
         """Run the platform oem lock/unlock command in bootloader Fastboot.
 
         版本未知（设备此前已在 fastboot、无 ADB 阶段）时默认命令可能与
@@ -314,6 +459,9 @@ class FastbootPreparer:
         顺序用备选命令重试一次。lock 与 unlock 一样保留兜底，否则 uboot
         不识别首选命令时脚本以 `set -e` 中途退出，设备会被留在 fastboot
         无法开机（RK3562 Android 17 GSI 回归）。
+
+        返回 oem 命令的实际输出，供调用方把设备端的真实响应写进操作记录：
+        uboot 拒绝命令时仍可能返回退出码 0，只凭退出码无法区分。
         """
         command = prepared.oem_argument(action)
         result = self._execute(
@@ -327,16 +475,16 @@ class FastbootPreparer:
             timeout=30,
             required=False,
         )
-        if result.code == 0:
-            return
-        if "unrecognized" not in result.output.lower():
+        failure = fastboot_failure_detail(result)
+        if failure is None:
+            return result.output
+        if "unrecognized" not in failure.lower():
             # 传输类失败（设备可能已接受命令）按原样抛出，不盲目重试。
-            detail = result.output or f"exit code {result.code}"
             raise FastbootPreparationError(
-                f"fastboot -s {prepared.serial} failed: {detail}"
+                f"fastboot -s {prepared.serial} failed: {failure}"
             )
         alternative = prepared.profile.fallback(action)
-        self._execute(
+        alt_result = self._execute(
             [
                 "fastboot",
                 "-s",
@@ -345,7 +493,14 @@ class FastbootPreparer:
                 alternative,
             ],
             timeout=30,
+            required=False,
         )
+        alt_failure = fastboot_failure_detail(alt_result)
+        if alt_failure is not None:
+            raise FastbootPreparationError(
+                f"fastboot -s {prepared.serial} failed: {alt_failure}"
+            )
+        return alt_result.output
 
     def unlock_bootloader(
         self, prepared: PreparedFastbootDevice,

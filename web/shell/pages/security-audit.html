@@ -55,10 +55,6 @@
 
                 <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel" aria-label="安全审计日志">
-                        <div class="audit-panel-header ui-panel-heading">
-                            <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>安全审计日志</strong></div>
-                            <span class="audit-panel-caption">点击记录查看详情与关联日志</span>
-                        </div>
                         <div class="audit-table-wrap list-table-wrap ui-panel-unframed" role="region" aria-label="审计日志表格" tabindex="0">
                             <table class="list-table audit-log-table">
                                 <thead><tr>
@@ -71,7 +67,6 @@
                                 </tr></thead>
                                 <tbody id="security-audit-table-body"><tr><td colspan="6" class="table-placeholder">加载中...</td></tr></tbody>
                             </table>
-                            <div id="audit-load-more-wrapper" class="table-load-more"></div>
                         </div>
                     </section>
 
@@ -153,15 +148,12 @@
                         <input type="checkbox" id="email-outbox-all-users" data-change="loadAuditOutbox" data-a0="true" />
                         全部用户
                     </label>
+                    <div class="audit-mail-meta"><span class="audit-mail-scope">默认仅显示本人记录</span><strong class="audit-mail-count" aria-live="polite">加载中...</strong></div>
                     <button class="btn-xs audit-toolbar-button" type="button" data-click="loadAuditOutbox" data-a0="true" data-busy-size="short">刷新</button>
                     <button class="btn-xs audit-toolbar-button audit-toolbar-export" id="audit-mail-export-button" type="button" data-click="exportAuditOutbox" data-busy-size="short">导出</button>
                 </div>
                 <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel audit-mail-panel" aria-label="历史邮件台账">
-                        <div class="audit-panel-header ui-panel-heading">
-                            <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg><strong>历史邮件台账</strong></div>
-                            <div class="audit-mail-meta"><span class="audit-mail-scope">默认仅显示本人记录</span><strong class="audit-mail-count" aria-live="polite">加载中...</strong></div>
-                        </div>
                         <div class="audit-table-wrap list-table-wrap ui-panel-unframed audit-mail-table-wrap" role="region" aria-label="邮件台账表格" tabindex="0">
                             <table class="list-table audit-mail-table">
                                 <thead><tr>
@@ -250,14 +242,11 @@
                         <option value="低">低关注</option>
                     </select>
                     <input id="audit-disk-search" class="entry-field ui-toolbar-search--grow" type="search" aria-label="搜索产物和目录" placeholder="搜索产物名称 / 目录 / 策略" data-input="filterDiskArtifactsByControls" />
+                    <div class="audit-mail-meta"><span id="audit-disk-scanned-at" role="status" aria-live="polite">等待扫描</span><strong class="audit-mail-count" id="audit-disk-count">-</strong></div>
                     <button id="audit-disk-refresh-btn" data-busy-size="short" class="btn-xs audit-toolbar-button" type="button" data-click="loadDiskArtifactAudit" data-a0="true" aria-busy="false">刷新</button>
                 </div>
                 <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel audit-disk-table-panel" aria-label="运行产物分类扫描结果">
-                        <div class="audit-panel-header ui-panel-heading">
-                            <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg><strong>运行产物分类</strong></div>
-                            <div class="audit-mail-meta"><span id="audit-disk-scanned-at" role="status" aria-live="polite">等待扫描</span><strong class="audit-mail-count" id="audit-disk-count">-</strong></div>
-                        </div>
                         <div class="audit-table-wrap list-table-wrap ui-panel-unframed" role="region" aria-label="磁盘产物明细" tabindex="0">
                             <table class="list-table audit-disk-table">
                                 <thead><tr>
@@ -275,33 +264,33 @@
                     <aside class="audit-side-panels ui-aside-stack ui-aside-stack--tiles ui-aside-stack--scroll" aria-label="产物范围和审计说明">
                         <section class="audit-side-card ui-panel-frame ui-aside-card audit-integrity-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg><strong>分类详情</strong></div>
-                            <div class="audit-mail-facts" id="audit-disk-detail" aria-live="polite">
+                            <div class="audit-mail-facts audit-mail-facts--compact" id="audit-disk-detail" aria-live="polite">
                                 <div><span>提示</span><strong>选择左侧分类查看详情</strong></div>
                             </div>
-                            <div class="audit-side-footnote">参考超龄文件不能直接判定为垃圾文件</div>
                         </section>
                         <section class="audit-side-card ui-panel-frame ui-aside-card audit-source-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg><strong>扫描范围</strong></div>
-                            <div class="audit-mail-facts">
+                            <div class="audit-mail-facts audit-mail-facts--compact">
                                 <div><span>已接入</span><strong>Controller 数据目录 + 本机 Worker jobs</strong></div>
-                                <div><span>Controller 数据</span><strong id="audit-disk-controller-bytes">-</strong></div>
-                                <div><span>本机 Worker</span><strong id="audit-disk-worker-bytes">-</strong></div>
                                 <div><span>远端 Worker</span><strong>未接入扫描</strong></div>
                                 <div><span>Windows Source</span><strong>未接入扫描</strong></div>
-                                <div><span>系统盘已用</span><strong id="audit-disk-disk-used">-</strong></div>
-                                <div><span>系统盘剩余</span><strong id="audit-disk-free">-</strong></div>
-                                <div><span>扫描耗时</span><strong id="audit-disk-scan-cost">-</strong></div>
-                                <div><span>遍历条目</span><strong id="audit-disk-visited">-</strong></div>
+                                <p class="audit-disk-section-title">空间与扫描统计</p>
+                                <div class="audit-disk-fact-half"><span>Controller 数据</span><strong id="audit-disk-controller-bytes">-</strong></div>
+                                <div class="audit-disk-fact-half"><span>本机 Worker</span><strong id="audit-disk-worker-bytes">-</strong></div>
+                                <div class="audit-disk-fact-half"><span>系统盘已用</span><strong id="audit-disk-disk-used">-</strong></div>
+                                <div class="audit-disk-fact-half"><span>系统盘剩余</span><strong id="audit-disk-free">-</strong></div>
+                                <div class="audit-disk-fact-half"><span>扫描耗时</span><strong id="audit-disk-scan-cost">-</strong></div>
+                                <div class="audit-disk-fact-half"><span>遍历条目</span><strong id="audit-disk-visited">-</strong></div>
                             </div>
-                            <div class="audit-side-footnote">系统盘已用空间包含 SDK、固件、套件及系统数据，不等于已统计产物；远端套件未接入</div>
+                            <div class="audit-side-footnote">系统盘含 SDK、固件、套件及系统数据，不等于已统计产物；远端套件未接入。</div>
                         </section>
-                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-notes-card">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card ui-aside-card--fill audit-notes-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>只读审计说明</strong></div>
                             <ul class="audit-notes-list">
-                                <li>仅扫描服务端预定义目录，不支持输入任意服务器路径</li>
-                                <li>刷新、筛选和查看详情不会修改或删除任何文件</li>
-                                <li>扫描有时间和文件数量上限，超限会标记不完整</li>
-                                <li>包含用户报告、分析证据和共享固件，禁止仅凭文件年龄清理</li>
+                                <li>仅扫描预定义目录，不支持任意服务器路径</li>
+                                <li>刷新、筛选及查看不会修改或删除文件</li>
+                                <li>扫描有时间及条目上限，超限标记不完整</li>
+                                <li>含用户报告、分析证据和共享固件，禁止仅凭文件年龄清理或认定为垃圾</li>
                             </ul>
                         </section>
                     </aside>

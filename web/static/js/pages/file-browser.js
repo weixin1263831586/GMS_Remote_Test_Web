@@ -414,8 +414,7 @@ function renderFileList(files) {
     const listContainer = document.getElementById('file-browser-list');
     const pathDisplay = document.getElementById('file-browser-current-path');
 
-    pathDisplay.textContent = state.fileBrowser.currentPath;
-    pathDisplay.title = state.fileBrowser.currentPath || '';
+    window.GmsFileNavigation.renderPath(pathDisplay, state.fileBrowser.currentPath);
 
     if (files.length === 0) {
         listContainer.innerHTML = '<div class="file-browser-item" style="cursor: default; color: var(--text-muted);">空目录</div>';

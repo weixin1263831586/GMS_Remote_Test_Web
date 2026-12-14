@@ -41,19 +41,20 @@ class LocalPtyChannel:
         cwd: str | None = None,
         env: dict[str, str] | None = None,
     ):
-        self.command = command
-        self.cwd = cwd or os.path.expanduser("~")
-        self.env = env or os.environ.copy()
+        if not command or not os.path.isabs(command[0]):
+            raise ValueError("Local terminal executable must be an absolute path")
+        home = cwd or os.path.expanduser("~")
+        terminal_env = env if env is not None else {"HOME": home, "TERM": "xterm-256color"}
         self.pid, self.fd = pty.fork()
         self.closed = False
         self._reaped = False
 
         if self.pid == 0:
             try:
-                os.chdir(self.cwd)
-                # pty 子进程按设计直接 exec 用户选择的终端程序：
-                # argv 列表、无 shell 拼接，serial/用户名等动态值不经解释器。
-                os.execvpe(command[0], command, self.env)
+                os.chdir(home)
+                os.environ.clear()
+                os.environ.update(terminal_env)
+                os.execv(command[0], command)
             except Exception as exc:
                 os.write(
                     2,
@@ -79,7 +80,7 @@ class LocalPtyChannel:
         except BlockingIOError:
             return b""
         except OSError:
-            self.closed = True
+            # The owner still needs to close the master FD and reap the child.
             return b""
 
     def send(self, data: str | bytes) -> int:
@@ -246,6 +247,7 @@ def start_terminal_output_pump(
         decoder = codecs.getincrementaldecoder("utf-8")(errors=encoding_errors)
         next_maintenance = time.monotonic() + maintenance_interval
         ended_by_backend = False
+        transport_lost = False
         first_payload_logged = False
 
         def send_payload(data: str) -> None:
@@ -286,6 +288,13 @@ def start_terminal_output_pump(
                         break
                     next_maintenance = time.monotonic() + maintenance_interval
 
+                ssh = session.get("ssh")
+                transport = ssh.get_transport() if notify_disconnect and ssh and hasattr(ssh, "get_transport") else None
+                if notify_disconnect and ssh and hasattr(ssh, "get_transport") and (
+                    transport is None or not transport.is_active()
+                ):
+                    ended_by_backend = transport_lost = True
+                    break
                 payload, eof = _read_available(session["channel"])
                 if payload:
                     # PTY reads may split a UTF-8 code point across batches.
@@ -303,7 +312,7 @@ def start_terminal_output_pump(
                                 decoded[:240],
                             )
                     send_payload(decoded)
-                if eof:
+                if eof or getattr(session["channel"], "closed", False) is True:
                     send_payload(decoder.decode(b"", final=True))
                     ended_by_backend = True
                     logger.info(
@@ -313,7 +322,7 @@ def start_terminal_output_pump(
                 if not payload:
                     time.sleep(TERMINAL_IDLE_SECONDS)
         except (OSError, TimeoutError, WebSocketDisconnect, ConnectionError, KeyError):
-            ended_by_backend = True
+            ended_by_backend = transport_lost = True
             logger.info(
                 "[TERMINAL] Output pump exit %s: transport error", session_id
             )
@@ -329,6 +338,7 @@ def start_terminal_output_pump(
                 try:
                     _submit_output(websocket, event_loop, {
                         "type": "terminal_error", "error": "连接已断开",
+                        "retryable": transport_lost,
                     })
                 except (WebSocketDisconnect, ConnectionError, KeyError):
                     pass

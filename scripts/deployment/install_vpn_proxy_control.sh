@@ -26,45 +26,79 @@ control_name="${service_name}-vpn-proxy-control"
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
 
-# Prefer the handler shipped by vpn-proxy itself: it keeps the start order
-# (firewall first) and the stop rule (never stop the firewall) in one place for
-# every consumer. The inline copy below only serves older proxy deployments
-# whose install.sh predates /usr/local/libexec/rk-vpn-proxy-control-handler.
-shared_handler=/usr/local/libexec/rk-vpn-proxy-control-handler
-if [[ -x "$shared_handler" && ! -L "$shared_handler" ]] &&
-    [[ "$(stat -c '%u:%a' "$shared_handler")" == 0:755 ]]; then
-    handler_command="$shared_handler"
-else
-    handler_command="/usr/local/libexec/$control_name"
-    cat > "$stage/handler" <<'EOF'
-#!/bin/bash
-set -euo pipefail
+handler_command=/usr/local/libexec/rk-vpn-proxy-control-handler
+if [[ ! -x "$handler_command" || -L "$handler_command" ]] ||
+    [[ "$(stat -c '%u:%a' "$handler_command")" != 0:755 ]]; then
+    echo 'vpn-proxy control handler missing or unsafe; upgrade vpn-proxy before managing it.' >&2
+    exit 0
+fi
 
-IFS= read -r -t 2 -n 6 action
-case "$action" in
-    start)
-        /usr/bin/systemctl start rk-vpn-proxy-firewall.service >/dev/null
-        /usr/bin/systemctl start rk-vpn-proxy.service >/dev/null
-        ;;
-    stop)
-        /usr/bin/systemctl stop rk-vpn-proxy.service >/dev/null
-        ;;
-    *) exit 2 ;;
-esac
-printf 'OK\n'
-EOF
+# The upstream tmpfiles entry also recreates the lock after a reboot.
+# Never replace the inode while an installer may be holding flock.
+lock=/run/lock/rk-vpn-proxy-deploy.lock
+if [[ -f /etc/tmpfiles.d/rk-vpn-proxy.conf ]]; then
+    systemd-tmpfiles --create /etc/tmpfiles.d/rk-vpn-proxy.conf
+fi
+if [[ -L "$lock" || ! -f "$lock" || "$(stat -c '%u:%a' "$lock")" != 0:644 ]]; then
+    echo 'Proxy shared deployment lock missing or unsafe; deploy the upgraded vpn-proxy first.' >&2
+    exit 0
+fi
+
+# Signed policy publication state owned by vpn-proxy's privileged helper
+# (scripts/client_control.py).  The handler reserves the monotonic version
+# counter with a temp-file write plus rename inside this directory, and reads
+# the root-owned signing material next to it.  ProtectSystem=strict makes every
+# path read-only, so without this grant a routing or custom-domain publish fails
+# with EROFS while the proxy keeps running.  Grant only this directory (never
+# /var/lib) and only when vpn-proxy created it safely; the deployment and
+# rollback snapshot trees under it are already root-only.
+policy_state_dir=/var/lib/rk-vpn-proxy-deploy
+policy_state_grants=()
+if [[ -e "$policy_state_dir" || -L "$policy_state_dir" ]]; then
+    if [[ -L "$policy_state_dir" || ! -d "$policy_state_dir" ]] ||
+        [[ "$(stat -c '%u:%a' -- "$policy_state_dir")" != 0:700 ]]; then
+        printf 'Unsafe signed policy state directory: %s\n' "$policy_state_dir" >&2
+        exit 1
+    fi
+    policy_state_grants=("$policy_state_dir")
+fi
+
+firewall_locks=()
+tmpfiles_rule="$stage/$control_name.conf"
+for firewall_command in ufw iptables; do
+    command -v "$firewall_command" >/dev/null || continue
+    case "$firewall_command" in
+        ufw) firewall_lock=/run/ufw.lock; lock_mode=0644 ;;
+        iptables) firewall_lock=/run/xtables.lock; lock_mode=0600 ;;
+    esac
+    if [[ -L "$firewall_lock" ]] ||
+        [[ -e "$firewall_lock" && ( ! -f "$firewall_lock" || "$(stat -c '%u' -- "$firewall_lock")" != 0 ) ]]; then
+        printf 'Unsafe firewall lock: %s\n' "$firewall_lock" >&2
+        exit 1
+    fi
+    # Keep the native lock inode shared with firewall commands outside the unit.
+    printf 'f %s %s root root -\n' "$firewall_lock" "$lock_mode" >> "$tmpfiles_rule"
+    firewall_locks+=("$firewall_lock")
+done
+if (("${#firewall_locks[@]}")); then
+    tmpfiles_config="/etc/tmpfiles.d/$control_name.conf"
+    install -T -o root -g root -m 0644 "$tmpfiles_rule" "$tmpfiles_config"
+    systemd-tmpfiles --create "$tmpfiles_config"
 fi
 
 cat > "$stage/$control_name.socket" <<EOF
 [Unit]
 Description=Local VPN proxy control for $service_name
+After=systemd-tmpfiles-setup.service
 
 [Socket]
 ListenStream=/run/$control_name.sock
 SocketUser=$run_user
 SocketMode=0600
 Accept=yes
-MaxConnections=1
+# Bounded concurrent read probes must not reset an in-flight mutation socket.
+# The handler and deployment flock, not the accept limit, serialize mutations.
+MaxConnections=16
 RemoveOnStop=yes
 
 [Install]
@@ -81,17 +115,20 @@ ExecStart=$handler_command
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
-RuntimeMaxSec=45s
+RuntimeMaxSec=infinity
+# Socket activation owns the request; operation-level helpers own rollback/timeouts.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
+# Writable paths are enumerated per operation the helper performs: proxy config
+# and disabled-client state, ufw runtime, access log, the shared deployment
+# lock, the native firewall locks and the signed policy publication state
+# directory.  ${policy_state_grants[*]} stays empty when vpn-proxy has not yet
+# provisioned signing material.
+ReadWritePaths=/etc/rk-vpn-proxy -/etc/ufw -/var/log/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock ${firewall_locks[*]} ${policy_state_grants[*]}
 EOF
 
-install -d -o root -g root -m 0755 /usr/local/libexec
-if [[ "$handler_command" == "/usr/local/libexec/$control_name" ]]; then
-    install -T -o root -g root -m 0755 "$stage/handler" "$handler_command"
-fi
 install -T -o root -g root -m 0644 "$stage/$control_name@.service" "/etc/systemd/system/$control_name@.service"
 install -T -o root -g root -m 0644 "$stage/$control_name.socket" "/etc/systemd/system/$control_name.socket"
 systemctl daemon-reload

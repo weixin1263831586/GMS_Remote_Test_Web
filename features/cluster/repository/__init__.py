@@ -6,13 +6,14 @@ import sqlite3
 import threading
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from typing_extensions import Unpack
 
-from foundation.cluster_port import ACTIVE_JOB_STATUSES, TransferUpdate
+from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
+from foundation.runtime_contracts import resolve_test_task_identity
 from foundation.task_mirror import (
     ensure_task_outbox,
     flush_task_outbox,
@@ -23,8 +24,8 @@ from foundation.timestamps import utc_iso as utc_now
 
 from ..admission import worker_admission_state
 from ..config import normalize_max_jobs
-from ..device_operations.execution import release_current_operation_claim
 from ..jobs.requests import ClusterJobRequestRepositoryMixin
+from ..operation_guards import release_current_operation_claim
 from . import schema
 from .claims import ClusterClaimRepositoryMixin
 from .commands import ClusterCommandRepositoryMixin
@@ -35,6 +36,18 @@ from .reservations import ClusterReservationRepositoryMixin
 
 
 register_task_outbox_path("cluster/cluster.sqlite3")
+
+
+class TransferUpdate(TypedDict, total=False):
+    status: str
+    filename: str
+    relative_path: str
+    size_bytes: int
+    sha256: str
+    error: str
+    completed_at: str
+    owner_id: str
+    metadata_json: str
 
 
 class ClusterRepository(
@@ -126,6 +139,11 @@ class ClusterRepository(
                     result[key] = json.loads(result.pop(column) or "{}")
                 except json.JSONDecodeError:
                     result[key] = {}
+        payload = result.get("payload")
+        if isinstance(payload, dict) and payload.get("action") == "wifi" and "wifi_password_ciphertext" in payload:
+            from foundation.secrets import decrypt_secret
+
+            payload["password"] = decrypt_secret(payload.pop("wifi_password_ciphertext"))
         return result
 
     def delete_job(self, job_id: str) -> bool:
@@ -549,6 +567,12 @@ class ClusterRepository(
                 return None
             result = dict(row)
             result["request"] = json.loads(result.pop("request_json") or "{}")
+            request_data = result["request"]
+            if str(request_data.get("automation_run_id") or "").startswith("agent-op:"):
+                run_id, key = resolve_test_task_identity(
+                    request_data["automation_run_id"], request_data.get("idempotency_key", ""),
+                )
+                request_data.update(automation_run_id=run_id, idempotency_key=key)
             attempt = conn.execute("SELECT * FROM cluster_job_attempts WHERE id=?", (result["current_attempt_id"],)).fetchone()
             result["attempt"] = dict(attempt) if attempt else None
             if result["attempt"]:
@@ -557,7 +581,7 @@ class ClusterRepository(
             return result
 
     def get_job_by_automation_run(self, automation_run_id: str) -> dict[str, Any] | None:
-        if not automation_run_id:
+        if not automation_run_id or automation_run_id.startswith("agent-op:"):
             return None
         with self.connect() as conn:
             row = conn.execute(
@@ -565,6 +589,25 @@ class ClusterRepository(
                    WHERE json_extract(request_json, '$.automation_run_id')=?
                    ORDER BY created_at DESC LIMIT 1""",
                 (automation_run_id,),
+            ).fetchone()
+        return self.get_job(row["id"]) if row else None
+
+    def get_job_by_request_key(self, request_key: str) -> dict[str, Any] | None:
+        """Fallback for historical Jobs whose atomic receipt is missing.
+
+        Do not rewrite stored requests or receipts during a read. Preserve
+        the original key across upgrades while exposing ATS provenance separately.
+        """
+        if not request_key:
+            return None
+        with self.connect() as conn:
+            row = conn.execute(
+                """SELECT id FROM cluster_jobs
+                   WHERE json_extract(request_json, '$.idempotency_key')=?
+                      OR (COALESCE(json_extract(request_json, '$.idempotency_key'), '')=''
+                          AND json_extract(request_json, '$.automation_run_id')=?)
+                   ORDER BY created_at DESC LIMIT 1""",
+                (request_key, request_key),
             ).fetchone()
         return self.get_job(row["id"]) if row else None
 
@@ -820,3 +863,12 @@ class ClusterRepository(
                             parameters,
                         )
         return self.get_transfer(transfer_id)
+
+    def fail_pending_transfer(self, transfer_id: str, error: str) -> None:
+        """Record a failed export while the Worker transfer is still incomplete."""
+        with self.connect() as conn:
+            conn.execute(
+                """UPDATE cluster_transfers SET status='failed',error=?,updated_at=?
+                   WHERE id=? AND status IN ('created','uploading')""",
+                (error, utc_now(), transfer_id),
+            )

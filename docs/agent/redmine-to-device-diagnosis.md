@@ -111,6 +111,10 @@ JADX 结果、CTS/GTS 测试源码和实际设备的版本也不能混为一谈�
 **不要把它的 requested_revision 当作实际 commit**。
 Android 多 `repo` 工作树需记录子仓路径与子仓 commit。
 
+行视图支持 8 MiB 以内的 Git Blob。更大的文件使用 `--unit bytes`，按
+`coverage.next_offset` 读取后续页，并将首页的 `blob_sha256` 作为后续请求的
+`--expected-sha256`。两种视图的 `blob_sha256` 都对应完整的原始 Git Blob。
+
 ## 五、android-internals-wiki：解释机制而非替代证据
 
 ```bash

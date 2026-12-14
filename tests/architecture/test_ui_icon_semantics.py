@@ -28,11 +28,36 @@ def test_dialog_icons_follow_current_operation_semantics():
 def test_all_declared_icons_resolve_to_existing_svg_symbols():
     sprite = (ROOT / "web/static/icons/ui.svg").read_text(encoding="utf-8")
     symbols = set(re.findall(r'<symbol\s+id="([^"]+)"', sprite))
-    assert {"settings", "search", "refresh", "layout"} <= symbols
+    assert {"settings", "search", "layout"} <= symbols
+    assert "refresh" not in symbols
     for path in sorted(DIALOGS.glob("*.html")):
         source = path.read_text(encoding="utf-8")
         used = set(re.findall(r'ui\.svg#([a-z][a-z0-9-]*)', source))
         assert used <= symbols, (path.name, sorted(used - symbols))
+
+
+def test_refresh_icons_use_shared_colored_emoji():
+    glyph = '<span class="ui-icon ui-icon--emoji" aria-hidden="true">🔄</span>'
+    for relative in ("web/shell/pages/desktop.html", "web/shell/pages/terminal.html",
+                     "web/shell/dialogs/file-browser.html"):
+        assert glyph in (ROOT / relative).read_text(encoding="utf-8"), relative
+    primitive = (ROOT / "web/static/js/shell/ui-primitives.js").read_text(encoding="utf-8")
+    assert "if (key === 'refresh') return '" + glyph + "'" in primitive
+    for filename in ("shell-workspace.js", "shell-terminal-workspace.js"):
+        source = (ROOT / "web/static/js/shell" / filename).read_text(encoding="utf-8")
+        assert "${GmsUi.icon('refresh')}" in source
+        assert "${GmsUi.icon(view.icon)}" in source
+    for root in (ROOT / "web", ROOT / "features"):
+        for path in root.rglob("*"):
+            if path.suffix not in {".html", ".js", ".css"} or not path.is_file():
+                continue
+            if root.name == "features" and "ui" not in path.relative_to(root).parts:
+                continue
+            if any(part in {"vendor", "node_modules"} for part in path.parts):
+                continue
+            source = path.read_text(encoding="utf-8")
+            assert "ui.svg#refresh" not in source, path
+            assert '[href$="#refresh"]' not in source, path
 
 
 def test_radar_task_count_is_derived_from_current_controls():

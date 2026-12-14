@@ -57,7 +57,20 @@ def _reset_catalog_cache() -> None:
 
 
 class BuildArgvTests(unittest.TestCase):
-    def test_dynamic_module_load_finds_sibling_schema_module(self):
+
+    def test_pure_renderer_is_shared_without_changing_public_mcp_adapter_helpers(self):
+        compaction = mcp_server.mcp_result_rendering
+        for name in (
+            "_compact_envelope", "_compact_docs", "_compact_jobs_list",
+            "_compact_job_single", "_render_data_envelope", "_prune_empty",
+        ):
+            self.assertIs(getattr(mcp_server, name), getattr(compaction, name))
+        self.assertEqual(
+            mcp_server._compact_envelope('{"ok":true,"data":{"empty":null}}'),
+            '{"ok":true,"data":{}}',
+        )
+
+    def test_dynamic_module_load_finds_the_capability_registry(self):
         """Contract tooling loads mcp_server.py without adding runtime to sys.path."""
         code = (
             "import importlib.util\n"
@@ -65,7 +78,7 @@ class BuildArgvTests(unittest.TestCase):
             "spec = importlib.util.spec_from_file_location('dynamic_mcp', path)\n"
             "module = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(module)\n"
-            "assert module.mcp_tool_schemas.ALL_TOOLS\n"
+            "assert module._all_tools()\n"
         )
         completed = subprocess.run(
             [sys.executable, "-c", code],
@@ -312,14 +325,18 @@ class RunCliTests(unittest.TestCase):
         self.assertEqual(payload["exit_code"], 5)
         self.assertEqual(payload["ok"], False)
 
-    def test_run_cli_oversized_envelope_stays_valid_json(self):
-        """An envelope larger than MAX_OUTPUT_BYTES must still parse as
-        JSON after adapter trimming — the old head/tail text cut produced
-        invalid JSON with is_error=False (silently corrupted data)."""
+    def test_run_cli_preserves_large_multibyte_evidence_and_coverage(self):
+        block = "源码" * (mcp_server.MAX_OUTPUT_BYTES // 2)
+        evidence = {
+            "logs": f"{block}\r\ncritical middle event\r\n{block}",
+            "coverage": {"next_cursor": None, "response_complete": True},
+            "missing": [],
+        }
+
         def fake_run(argv, **kwargs):
             payload = json.dumps({
                 "ok": True, "exit_code": 0,
-                "data": {"logs": "x" * (mcp_server.MAX_OUTPUT_BYTES + 100)},
+                "data": evidence,
             })
             return subprocess.CompletedProcess(
                 argv, 0, stdout=payload, stderr="",
@@ -332,9 +349,7 @@ class RunCliTests(unittest.TestCase):
         finally:
             mcp_server.subprocess.run = original
         self.assertFalse(is_error)
-        payload = json.loads(text)  # must not raise
-        self.assertEqual(payload["ok"], True)
-        self.assertIn("truncated", payload["data"]["logs"])
+        self.assertEqual(json.loads(text), {"ok": True, "data": evidence})
 
     def test_run_cli_falls_back_to_text_for_non_envelope_output(self):
         self._write_stub("printf 'plain human output\\n'")
@@ -472,6 +487,35 @@ class CatalogCacheTests(unittest.TestCase):
         self.assertTrue(is_error)
         self.assertIn("cannot override", text)
 
+    def test_generic_runner_never_forwards_human_password(self):
+        self._write_catalog_stub()
+        mcp_server._load_catalog(force=True)
+        with patch.object(mcp_server, 'run_cli') as run:
+            result, is_error = mcp_server.run_tool({
+                "command": "gms-rt-devices-list", "password_stdin": "secret",
+            })
+        self.assertTrue(is_error)
+        self.assertIn("cannot accept human password", result)
+        run.assert_not_called()
+
+    def test_explicit_internal_cli_environment_outweighs_profile_refresh(self):
+        with patch.object(
+            mcp_server, "_fresh_token_file_env",
+            return_value={"GMS_AUTH_TOKEN_FILE": "/profile/old.token"},
+        ), patch.object(mcp_server.subprocess, "run") as process:
+            process.return_value.stdout = '{"ok":true,"data":{}}'
+            process.return_value.stderr = ""
+            process.return_value.returncode = 0
+            _text, is_error = mcp_server.run_cli(
+                "gms-rt-redmine-journals", ["SNAP"],
+                env_extra={"GMS_AUTH_TOKEN_FILE": "/explicit/new.token"},
+            )
+        self.assertFalse(is_error)
+        self.assertEqual(
+            process.call_args.kwargs["env"]["GMS_AUTH_TOKEN_FILE"],
+            "/explicit/new.token",
+        )
+
     def test_run_tool_suggests_close_commands_for_unknown(self):
         self._write_catalog_stub()
         mcp_server._load_catalog(force=True)
@@ -549,12 +593,11 @@ class TypedToolTests(unittest.TestCase):
 
     def test_run_tool_supports_timeout(self):
         captured = self._capture_run()
-        mcp_server._CATALOG_CACHE["commands"] = {
-            "gms-rt-devices-list": {"agent_safe_unattended": True}
+        catalog = {
+            "gms-rt-devices-list": {"agent_safe_unattended": True, "mode": "read_only"}
         }
-        _text, is_error = mcp_server.run_tool(
-            {"command": "devices-list", "timeout": 30}
-        )
+        with patch.object(mcp_server, "_load_catalog", return_value=catalog):
+            _text, is_error = mcp_server.run_tool({"command": "devices-list", "timeout": 30})
         self.assertFalse(is_error)
         self.assertEqual(captured["command"], "devices-list")
 
@@ -660,6 +703,8 @@ class TypedToolTests(unittest.TestCase):
         captured = self._capture_run()
         mcp_server.context_tool({})
         self.assertEqual(captured["command"], "gms-rt-system-selfcheck")
+        mcp_server.context_tool({"minimal": True})
+        self.assertEqual(captured["args"], ["--minimal"])
 
     def test_device_console_tool_builds_exact_cli_arguments(self):
         captured = self._capture_run()
@@ -842,20 +887,14 @@ class JsonRpcLoopTests(unittest.TestCase):
             "resource_intensive": False,
         }
         tool = {"name": "gms_rt_devices_reboot", "description": "x"}
-        with patch.object(
-            mcp_server, "_command_safety", return_value=catalog_descriptor
-        ):
-            decorated = mcp_server._decorate_tool(tool)
+        decorated = mcp_server._decorate_tool(tool, catalog_descriptor)
         annotations = decorated["annotations"]
         self.assertFalse(annotations["readOnlyHint"])
 
         # destructive 需要同时 external_side_effects + resource_intensive
         # （catalog 语义）；只 mutating 时 readOnlyHint=false 即可。
         destructive_descriptor = dict(catalog_descriptor, resource_intensive=True)
-        with patch.object(
-            mcp_server, "_command_safety", return_value=destructive_descriptor
-        ):
-            decorated = mcp_server._decorate_tool(tool)
+        decorated = mcp_server._decorate_tool(tool, destructive_descriptor)
         self.assertFalse(decorated["annotations"]["readOnlyHint"])
         self.assertTrue(decorated["annotations"]["destructiveHint"])
 
@@ -863,18 +902,25 @@ class JsonRpcLoopTests(unittest.TestCase):
         read_descriptor = dict(catalog_descriptor, mode="read_only",
                                requires_explicit_authorization=False,
                                external_side_effects=False)
-        with patch.object(
-            mcp_server, "_command_safety", return_value=read_descriptor
-        ):
-            decorated = mcp_server._decorate_tool(tool)
+        decorated = mcp_server._decorate_tool(tool, read_descriptor)
         self.assertTrue(decorated["annotations"]["readOnlyHint"])
 
-        # catalog 不可用（None）时回退到静态集合，不抛异常。
-        with patch.object(mcp_server, "_command_safety", return_value=None):
-            decorated = mcp_server._decorate_tool(
-                {"name": "gms_rt_jobs_cancel", "description": "x"}
-            )
+        decorated = mcp_server._decorate_tool({"name": "gms_rt_jobs_cancel", "description": "x"}, None)
         self.assertFalse(decorated["annotations"]["readOnlyHint"])
+
+    def test_registry_maps_nonmatching_tool_names_and_keeps_strict_typed_modes(self):
+        by_name = {tool["name"]: tool for tool in mcp_server.tools()}
+        self.assertIn("gms-rt-artifact-read", by_name["gms_rt_redmine_artifact_read"]["description"])
+        self.assertTrue(by_name["gms_rt_shell"]["annotations"]["readOnlyHint"])
+        self.assertTrue(by_name["gms_rt_logcat"]["annotations"]["readOnlyHint"])
+        self.assertFalse(by_name["gms_rt_shell_exec"]["annotations"]["readOnlyHint"])
+
+    def test_light_toolset_exposes_only_discovery_context_and_read_only_run(self):
+        with patch.dict(os.environ, {"GMS_MCP_TOOLSETS": "light"}):
+            names = {tool["name"] for tool in mcp_server.tools()}
+            self.assertEqual(names, {"gms_rt_commands", "gms_rt_describe", "gms_rt_context", "gms_rt_run"})
+            _, is_error = mcp_server.describe_tool({"command": "gms_rt_burn_firmware"})
+            self.assertTrue(is_error)
 
     def test_toolset_filter_rejects_non_allowlisted_call(self):
         with patch.dict(os.environ, {"GMS_MCP_TOOLSETS": "core"}):
@@ -1153,112 +1199,109 @@ class AuthElevateAndBurnToolTests(unittest.TestCase):
         self.assertIn("wait_online_max", text)
 
 
-class AsyncBurnOperationTests(unittest.TestCase):
-    """wait=false 后台烧录：start → operation_id → status。"""
+class AsyncBurnSubmissionTests(unittest.TestCase):
+    """wait=false 提交：Controller 受理并立即返回 operation_id，MCP 不再持有任务生命周期。"""
 
     def setUp(self):
         _reset_catalog_cache()
         self.addCleanup(_reset_catalog_cache)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self._ops_patcher = patch.dict(
-            os.environ, {"GMS_BURN_OPS_DIR": self._tmp.name}
-        )
-        self._ops_patcher.start()
-        self.addCleanup(self._ops_patcher.stop)
 
-    def test_async_start_returns_operation_id_immediately(self):
-        # wait=false 必须走异步路径：不再调用 run_cli（同步等待），
-        # 而是后台启动并立即返回 operation_id。用 stub CLI 保证确定性。
-        stub_dir = Path(self._tmp.name) / "bin-async"
-        stub_dir.mkdir(exist_ok=True)
-        stub = stub_dir / "fake-cli-async"
-        stub.write_text("#!/bin/sh\necho '{\"ok\":true,\"exit_code\":0}'\n")
-        stub.chmod(0o755)
-        original_argv = mcp_server.build_argv
-        mcp_server.build_argv = lambda command, args: [str(stub), *args]
-        self.addCleanup(lambda: setattr(mcp_server, "build_argv", original_argv))
+    def _capture(self):
+        captured = {}
 
-        text, is_error = mcp_server.burn_firmware_tool({
-            "firmware_path": "/a/img", "device": "D1",
+        def fake_run(command, args=None, stdin_text=None, timeout=None, env_extra=None):
+            captured.update({
+                "command": command, "args": list(args or []),
+                "stdin_text": stdin_text, "timeout": timeout,
+                "env_extra": env_extra,
+            })
+            return json.dumps({"ok": True, "command": command, "exit_code": 0,
+                               "data": {"operation_id": "a" * 32, "status": "requested"}}), False
+
+        patcher = patch.object(mcp_server, "run_cli", side_effect=fake_run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return captured
+
+    def test_default_wait_false_submits_the_async_cli_flag(self):
+        # 默认（wait 缺省）必须走 --async：任务由 Controller 登记，
+        # MCP 进程既不启动后台 CLI，也没有本地 PID/日志目录。
+        captured = self._capture()
+        _text, is_error = mcp_server.burn_firmware_tool({
+            "firmware_path": "/a/img", "device": "D1", "approval_token": "tok",
+        })
+        self.assertFalse(is_error)
+        self.assertEqual(captured["command"], "gms-rt-burn-firmware")
+        self.assertEqual(captured["args"], ["/a/img", "D1", "true", "--async"])
+        self.assertEqual(captured["env_extra"], {"GMS_RT_BURN_APPROVAL_TOKEN": "tok"})
+        # 提交是短调用：不再使用 30 分钟的整段烧写超时。
+        self.assertIsNone(captured["timeout"])
+
+    def test_explicit_wait_false_also_submits_async(self):
+        captured = self._capture()
+        _text, is_error = mcp_server.burn_firmware_tool({
+            "firmware_path": "/a/img", "device": "D1,D2", "wipe_data": False,
             "approval_token": "tok", "wait": False,
         })
         self.assertFalse(is_error)
-        payload = json.loads(text)
-        self.assertTrue(payload["ok"])
-        self.assertEqual(payload["status"], "running")
-        self.assertRegex(payload["operation_id"], r"^burn-[0-9a-f-]+$")
-        self.assertIn("gms_rt_burn_status", payload["hint"])
-
-    def test_start_and_poll_full_lifecycle(self):
-        import time as _time
-
-        # stub "CLI"：写 envelope 到 stdout 后退出。
-        stub_dir = Path(self._tmp.name) / "bin"
-        stub_dir.mkdir(exist_ok=True)
-        stub = stub_dir / "fake-cli"
-        stub.write_text("#!/bin/sh\necho '{\"ok\":true,\"exit_code\":0,\"data\":{\"burned\":true}}'\n")
-        stub.chmod(0o755)
-
-        original_argv = mcp_server.build_argv
-        mcp_server.build_argv = (
-            lambda command, args: [str(stub), *args]
+        self.assertEqual(
+            captured["args"], ["/a/img", "D1,D2", "false", "--async"],
         )
-        self.addCleanup(lambda: setattr(mcp_server, "build_argv", original_argv))
 
-        text, is_error = mcp_server.start_burn_operation(
-            "gms-rt-burn-firmware", ["/a/img", "D1", "true"]
-        )
+    def test_async_submission_rejects_wait_online_instead_of_dropping_it(self):
+        # 受理型烧写在响应返回时即结束；声明 wait_online 会阻塞却实际被
+        # 丢弃，会在副作用（已受理烧写）之后才暴露。必须在调用 CLI 前拒绝。
+        captured = self._capture()
+        for arguments in (
+            {"wait_online": True},
+            {"wait_online": True, "wait_online_max": 900},
+            {"wait_online": True, "wait": False},
+        ):
+            text, is_error = mcp_server.burn_firmware_tool({
+                "firmware_path": "/a/img", "device": "D1",
+                "approval_token": "tok", **arguments,
+            })
+            self.assertTrue(is_error, arguments)
+            self.assertIn("wait=true", text)
+        self.assertEqual(captured, {})
+
+    def test_wait_online_max_without_wait_online_is_rejected(self):
+        captured = self._capture()
+        text, is_error = mcp_server.burn_firmware_tool({
+            "firmware_path": "/a/img", "device": "D1", "approval_token": "tok",
+            "wait": True, "wait_online_max": 900,
+        })
+        self.assertTrue(is_error)
+        self.assertIn("wait_online", text)
+        self.assertEqual(captured, {})
+
+    def test_burn_status_reads_the_controller_record_via_cli(self):
+        captured = self._capture()
+        _text, is_error = mcp_server.burn_status_tool({"operation_id": "a" * 32})
         self.assertFalse(is_error)
-        payload = json.loads(text)
-        operation_id = payload["operation_id"]
-        self.assertEqual(payload["status"], "running")
-        # operation_id 只包含安全字符，防止路径穿越。
-        self.assertRegex(operation_id, r"^burn-[0-9a-f-]+$")
+        self.assertEqual(captured["command"], "gms-rt-burn-status")
+        self.assertEqual(captured["args"], ["a" * 32])
 
-        # 进程存活期间 → running（带 recent_output）。
-        status_text, status_error = mcp_server.burn_status_tool(
-            {"operation_id": operation_id}
-        )
-        self.assertFalse(status_error)
-        status = json.loads(status_text)
-        self.assertIn(status["status"], {"running", "finished"})
-
-        # 进程退出后 → finished，并提取 envelope。
-        _time.sleep(0.3)
-        deadline = _time.time() + 5
-        final = None
-        while _time.time() < deadline:
-            status_text, status_error = mcp_server.burn_status_tool(
-                {"operation_id": operation_id}
-            )
-            self.assertFalse(status_error)
-            status = json.loads(status_text)
-            if status["status"] == "finished":
-                final = status
-                break
-            _time.sleep(0.1)
-        self.assertIsNotNone(final, status_text)
-        self.assertEqual(final["result"]["data"]["burned"], True)
-        self.assertEqual(final["exit_code"], 0)
+    def test_no_local_operation_store_remains(self):
+        # 独立后台执行体系（Popen/PID/meta.json/output.log）必须彻底不存在。
+        for name in ("start_burn_operation", "burn_status_tool_unused"):
+            self.assertFalse(hasattr(mcp_server, name), name)
+        for removed in (
+            "_burn_operations_dir", "_process_alive", "start_burn_operation",
+        ):
+            self.assertFalse(hasattr(mcp_server, removed), removed)
+        source = (Path(mcp_server.__file__)).read_text(encoding="utf-8")
+        self.assertNotIn("GMS_BURN_OPS_DIR", source)
+        self.assertNotIn("start_new_session", source)
+        self.assertNotIn("output.log", source)
 
     def test_burn_status_rejects_path_traversal(self):
-        for evil in ("../escape", "a/b", "", "burn-../../etc"):
+        for evil in ("../escape", "a/b", "", "burn-../../etc", "legacy-burn-id", "A" * 32, "a" * 31):
             text, is_error = mcp_server.burn_status_tool({"operation_id": evil})
             self.assertTrue(is_error, evil)
             self.assertIn("operation_id", text)
-
-    def test_burn_status_unknown_operation(self):
-        text, is_error = mcp_server.burn_status_tool(
-            {"operation_id": "burn-00000000-000000-abcdef"}
-        )
-        self.assertTrue(is_error)
-        self.assertIn("not found", text)
-
-    def test_burn_status_rejects_non_burn_prefix(self):
-        _text, is_error = mcp_server.burn_status_tool({"operation_id": "xyz-1"})
-        self.assertTrue(is_error)
-
 
 
 class ShellToolGateTests(unittest.TestCase):

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
 from features.auth import browser_session_page
+from foundation.browser_assets import business_asset_response
 from foundation.error_model import ApiError
 
 
@@ -62,11 +63,7 @@ def _asset_response(asset_name: str) -> Response:
     media_type = _ASSET_TYPES.get(asset_name)
     if media_type is None:
         raise ApiError.not_found("UI asset not found")
-    return Response(
-        (_UI_DIR / asset_name).read_text(encoding="utf-8"),
-        media_type=media_type,
-        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-    )
+    return business_asset_response(f"/redmine-agent/assets/{asset_name}", media_type)
 
 
 @page_router.get("/redmine-agent/assets/{asset_name}", include_in_schema=False)

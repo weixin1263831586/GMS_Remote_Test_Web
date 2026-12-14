@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request as StarletteRequest
 
 from features.auth import CurrentUser
+from features.devices import device_lock_manager
 from features.firmware import api, gsi_burn, runtime, task_contract
 from foundation.command_result import CommandResult
 from foundation.database import connect_readonly
@@ -47,22 +48,48 @@ class FakeSshManager:
 
 
 class LockTracker:
+    """锁流量记录器，租约建立在 conftest 绑定的隔离 DeviceClaimRegistry 上。
+
+    不可逆烧写执行会先校验活租约（begin_remote_execution →
+    registry.claim_is_active），因此 hook 必须真实 acquire 产生可校验的
+    lease_id/generation，而不是返回伪 id；locked/released 保留断言用的
+    调用历史。
+    """
+
     def __init__(self):
+        self.manager = device_lock_manager
         self.locked: list[tuple] = []
         self.released: list[tuple] = []
 
+    def _source_id(self, client_id: str) -> str:
+        return f"firmware:{client_id}"
+
+    def _device_keys(self, devices) -> list[str]:
+        return [f"{self.manager.local_worker_id}:{d}" for d in devices]
+
     async def lock(self, *, client_id, devices, **_kwargs):
+        locked, records = self.manager.lock_devices(
+            list(devices),
+            client_id,
+            client_id,
+            source_id=self._source_id(client_id),
+            source_type="firmware",
+            allow_existing_source=False,
+        )
+        if not locked:
+            raise AssertionError(f"fixture devices are not free: {records}")
         self.locked.append((client_id, list(devices)))
         return list(devices), None
 
     async def release(self, client_id, devices):
         self.released.append((client_id, list(devices)))
+        self.manager.registry.release(
+            self._source_id(client_id),
+            device_keys=self._device_keys(devices),
+        )
 
     def get_lock_status(self, device: str):
-        for client_id, devices in reversed(self.locked):
-            if device in devices:
-                return {"lease_id": f"lease-{device}", "generation": 1, "source_id": f"firmware:{client_id}"}
-        return None
+        return self.manager.get_lock_status(device)
 
 
 def _ok_partition(_ssh, devices):

@@ -7,6 +7,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from foundation.browser_assets import version_browser_assets
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CSS = ROOT / "web/static/css"
@@ -50,6 +52,9 @@ _SPECIAL_TABLE_RULES = {
     "features/redmine/ui/page.css": {
         ".analysis-doc .md-table th, .analysis-doc .md-table td",  # Markdown prose
     },
+    # Shared fixed-header table role: tbody is the single vertical scroll owner
+    # below the header, so its min-height is scroll geometry, not cell geometry.
+    "web/static/css/ui-foundations.css": {"table.ui-table--scroll-rows > tbody"},
     "web/static/css/common.css": {
         ".input-table td", ".input-table td:first-child", ".input-table td:last-child",
     },
@@ -270,14 +275,13 @@ class UiSizingContractTests(unittest.TestCase):
                 self.assertEqual(source.count("/static/css/typography.css"), 1)
 
     def test_geometry_cache_version_is_consistent_between_ui_roots(self):
-        # Independent pages are not always served through Shell's asset hasher.
-        # A single shared cache version prevents old CSS from missing new roles.
+        # All local document roots derive the same content version at render time.
         import re
 
         versions = {}
         for path in ENTRYPOINTS:
             source = (ROOT / path).read_text(encoding="utf-8")
-            matches = re.findall(r'/static/css/ui-sizing\.css\?v=([a-zA-Z0-9_-]+)', source)
+            matches = re.findall(r'/static/css/ui-sizing\.css\?v=([a-zA-Z0-9_-]+)', version_browser_assets(source))
             with self.subTest(path=path):
                 self.assertEqual(len(matches), 1)
             versions[path] = matches[0]
@@ -286,9 +290,7 @@ class UiSizingContractTests(unittest.TestCase):
     def test_shared_runtime_cache_generation(self):
         """Shared browser helpers must not serve stale behavior in iframes.
 
-        Cache tags are content digests, so one helper carries one tag in every
-        root (``tools/scripts/maintenance/asset_revisions.py`` keeps the tree in
-        step); roots may not pin an older generation of the same helper.
+        Shared helpers derive their digest from actual content, never source tags.
         """
         roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html")
         names = {
@@ -303,7 +305,7 @@ class UiSizingContractTests(unittest.TestCase):
             source = (ROOT / path).read_text(encoding="utf-8")
             for name, version in re.findall(
                 r'/static/js/([a-zA-Z0-9_/.\-]+\.js)(?:\?v=([a-zA-Z0-9_.\-]+))?(?=["\'])',
-                source,
+                version_browser_assets(source),
             ):
                 if name in names:
                     self.assertTrue(version, (path, name))
@@ -530,10 +532,18 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIn(".ui-dashboard .select-with-add", shared)
         self.assertIn(".ui-dashboard .select-add-btn", shared)
         self.assertIn(".ui-dashboard .trend-panel {", foundation)
+        self.assertNotIn("trend-start-btn", shared)
+        self.assertNotIn("trend-start-btn", foundation)
+        self.assertIn("button.ui-icon-button--quiet {", foundation)
+        for path in ("features/gerrit/ui/render.js", "features/redmine/ui/statistics.js"):
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertNotIn("trend-start-btn", source)
+            self.assertIn('class="ui-icon-button ui-icon-button--dense ui-icon-button--quiet"', source)
+            self.assertIn('/static/icons/ui.svg#settings', source)
         for path in ("features/redmine/ui/page.css", "features/gerrit/ui/page.html"):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertNotRegex(source, r"(?m)^\s*\.select-(?:with-add|add-btn)\s*\{")
-            self.assertNotRegex(source, r"(?m)^\s*\.(?:trend-grid|trend-panel|trend-body|trend-start-btn|dept-table-wrap)\s*\{")
+            self.assertNotRegex(source, r"(?m)^\s*\.(?:trend-grid|trend-panel|trend-body|dept-table-wrap)\s*\{")
 
     def test_redundant_module_height_aliases_are_not_reintroduced(self):
         """Directly consume shared height roles instead of aliasing identical values."""
@@ -651,6 +661,42 @@ class UiSizingContractTests(unittest.TestCase):
         for panel_id in ("audit-main-view", "audit-outbox-panel", "audit-disk-panel"):
             self.assertRegex(disk, rf'id="{panel_id}" class="[^"]*ui-workspace-stack[^"]*"')
         self.assertNotIn('id="audit-retention-panel"', disk)
+
+    def test_ats_lists_reuse_separate_shell_filter_and_data_table_frames(self):
+        markup = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
+        self.assertEqual(markup.count(
+            'class="ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter ats-list-toolbar"'
+        ), 2)
+        self.assertEqual(markup.count(
+            'class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"'
+        ), 2)
+        self.assertEqual(markup.count(
+            'class="panel stage-panel ui-workspace-panel ui-panel-unframed"'
+        ), 2)
+        for name in ("devices", "users"):
+            source = (ROOT / "web/shell/pages" / f"{name}.html").read_text(encoding="utf-8")
+            self.assertIn("ui-workspace-toolbar--filter", source)
+            self.assertIn("ui-workspace-panel--scroll", source)
+
+    def test_shared_data_table_scrollbars_reserve_no_unused_header_width(self):
+        source = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        rule = source.split("/* Table headers must paint to the inner right edge", 1)[1]
+        rule = rule.split("}", 1)[0]
+        for name in (".ui-workspace-scroll", ".ui-workspace-panel--scroll",
+                     ".users-table-wrap", ".devices-table-wrap", ".list-table-wrap",
+                     ".agent-access-table-wrap", ".audit-table-wrap"):
+            self.assertIn(name, rule)
+        self.assertIn(":has(> table)", rule)
+        self.assertIn("scrollbar-gutter: auto;", rule)
+        # Ordinary scroll owners are automatic; stable alignment is explicit.
+        # Read the standalone role rule; combined selectors such as
+        # `.ui-sidebar-list.ui-workspace-scroll` add padding but no gutter policy.
+        workspace = re.search(r"(?m)^\.ui-workspace-scroll \{\n([^}]*)\}", source)
+        self.assertIsNotNone(workspace)
+        self.assertIn("scrollbar-gutter: auto;", workspace.group(1))
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        self.assertRegex(sizing, r"\.ui-scroll--stable\s*\{\s*scrollbar-gutter:\s*stable;")
+        self.assertNotIn("scrollbar-gutter: auto;", (CSS / "device-inventory.css").read_text(encoding="utf-8"))
 
     def test_device_inventory_inherits_stack_spacing(self):
         markup = (ROOT / "web/shell/pages/devices.html").read_text(encoding="utf-8")
@@ -775,7 +821,9 @@ class UiSizingContractTests(unittest.TestCase):
         redmine = (ROOT / "features/redmine/ui/page.html").read_text(encoding="utf-8")
         self.assertIn('data-keydown="handleSuiteFileSearchKeydown"', suites)
         self.assertNotIn('data-click="searchSuiteFiles"', suites)
-        self.assertIn('data-click="clearSuiteFileSearch"', suites)
+        self.assertIn('class="ui-search-clear" data-click="clearSuiteFileSearch"', suites)
+        self.assertNotIn('class="suite-search-bar ', suites)
+        self.assertIn('ui-search-field--clearable', suites)
         self.assertIn('data-keydown="submitCaseSearch" data-key="Enter"', redmine)
         self.assertNotIn('data-click="loadCases">搜索', redmine)
         self.assertNotIn(".suite-search-submit", (CSS / "other-workspaces.css").read_text(encoding="utf-8"))
@@ -1087,7 +1135,21 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn(".report-summary-grid", legacy_layout)
         self.assertNotIn(".report-section-head", legacy_layout)
         self.assertNotIn("report-result-card", report_markup)
-        self.assertIn("report-overview-actions ui-toolbar-actions", report_markup)
+        self.assertIn("analysis-status-actions ui-action-group", report_markup)
+        self.assertIn("analysis-status-actions ui-action-group", (ROOT / "web/shell/pages/apk-analysis.html").read_text(encoding="utf-8"))
+        analysis_css = (CSS / "analysis-workbench-tokens.css").read_text(encoding="utf-8")
+        for role in ("--ui-control-height", "--ui-control-icon-size", "--ui-spacing-xs",
+                     "--ui-spacing-sm", "--ui-spacing-md", "--ui-spacing-lg",
+                     "--ui-type-line-heading", "--ui-type-line-body",
+                     "--ui-progress-overlay-track", "--ui-progress-fill-bg"):
+            self.assertIn(f"var({role})", analysis_css)
+        self.assertIn("calc(var(--ui-control-height) + var(--ui-spacing-sm))", analysis_css)
+        self.assertNotRegex(analysis_css, r"(?m)^\s*margin-left:\s*46px")
+        for page in ("apk-analysis", "report-analysis"):
+            source = (ROOT / "web/shell/pages" / f"{page}.html").read_text(encoding="utf-8")
+            self.assertIn("analysis-upload-surface ui-panel-frame", source)
+            self.assertIn("analysis-status-card ui-panel-frame", source)
+        self.assertNotIn("report-overview-actions", report_markup)
         self.assertIn("ui-detail-strip", report_markup)
         self.assertIn("ui-workspace-grid--navigation ui-workspace-resizable", report_markup)
         self.assertIn("components/workspace-resizer.html", report_markup)
@@ -1372,13 +1434,19 @@ class UiSizingContractTests(unittest.TestCase):
         for name, marker in (
             ("features/gms/radar/ui/page.html", 'id="modify" class="ui-icon-button'),
             ("web/shell/pages/notes.html", "ui-icon-button--dense ui-workspace-control"),
-            ("web/shell/pages/report-analysis.html", 'class="btn-xs ui-icon-button ui-workspace-control"'),
+            ("web/shell/pages/report-analysis.html", 'class="btn-xs ui-workspace-control"'),
         ):
             self.assertIn(marker, (ROOT / name).read_text(encoding="utf-8"), name)
-        report_actions = [record for record in records if record["file"] == "web/shell/pages/report-analysis.html"
-                          and "ui-workspace-control" in record["classes"] and record["role"] == "common"]
+        # 报告分析动作已迁移为共享 btn-xs + ui-workspace-control 文本按钮
+        # (icon-only 形态不再进入 icon inventory)，仍要求两个动作挂共享
+        # 控件角色并绑定同一组 handler。
+        report_markup = (ROOT / "web/shell/pages/report-analysis.html").read_text(encoding="utf-8")
         for action in ("sendReportAnalysisEmail", "resetReportAnalysis"):
-            self.assertTrue(any(action in record["attributes"] for record in report_actions), action)
+            self.assertRegex(
+                report_markup,
+                rf'<button class="btn-xs ui-workspace-control"[^>]*data-click="{action}"',
+                action,
+            )
         self.assertTrue(any(record["role"] == "common" for record in records))
 
     def test_css_reference_scanner_distinguishes_responsive_and_animation_contexts(self):
@@ -1573,8 +1641,15 @@ class UiSizingContractTests(unittest.TestCase):
         rule = notes.split(".kb-source-table :is(th, td) {", 1)[1].split("}", 1)[0]
         self.assertNotIn("vertical-align", rule)
         proxy = (CSS / "vpn-proxy-panel.css").read_text(encoding="utf-8")
-        rule = proxy.split(".tech-dialog--vpn-proxy th, .tech-dialog--vpn-proxy td {", 1)[1].split("}", 1)[0]
+        rule = proxy.split(".tech-dialog--vpn-proxy .vpn-proxy-table-wrap :is(th, td) {", 1)[1].split("}", 1)[0]
         self.assertNotIn("padding:", rule)
+        # compact cell inset 由共享表格规则持有（vpn-proxy-panel.css 只保留引用注释）
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        self.assertIn(
+            ".vpn-proxy-table-wrap > table > :is(thead, tbody) > tr > :is(th, td) {\n"
+            "    --ui-table-cell-padding-inline: var(--ui-spacing-xs);\n}",
+            sizing,
+        )
         architecture = (CSS / "architecture-scenes.css").read_text(encoding="utf-8")
         self.assertNotIn("height:34px;padding:7px 9px", architecture)
         scene = (ROOT / "web/static/js/pages/architecture-scenes.js").read_text(encoding="utf-8")
@@ -1680,6 +1755,30 @@ class UiSizingContractTests(unittest.TestCase):
                 failures.append(f"{path}: {violation}")
         self.assertFalse(failures, "\n" + "\n".join(failures))
 
+    def test_non_native_table_rows_have_one_cross_axis_alignment_owner(self):
+        row_roles = (".suite-file-table-head", ".suite-file-row",
+                     ".aoa-command-list-header", ".aoa-command-row")
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        shared = [rule for _, selector, rule, _ in _css_leaf_rules(sizing)
+                  if all(role in selector.split(", ") for role in row_roles)
+                  and re.search(r"align-items:\s*center\b", rule)]
+        self.assertEqual(len(shared), 1, shared)
+        overrides = []
+        for path in _tracked_ui_sources():
+            if path.as_posix() == "web/static/css/ui-sizing.css":
+                continue
+            source = (ROOT / path).read_text(encoding="utf-8")
+            styles = [source] if path.suffix == ".css" else re.findall(
+                r"<style\b[^>]*>(.*?)</style\s*>", source, re.I | re.S)
+            for style in styles:
+                for _, selector, rule, line in _css_leaf_rules(style):
+                    # Match the row itself, not an intentional nested control.
+                    if any(part.strip().endswith(role)
+                           for part in selector.split(",") for role in row_roles):
+                        if re.search(r"(?<![\w-])align-(?:items|content|self)\s*:", rule):
+                            overrides.append(f"{path}:{line}: {selector}")
+        self.assertEqual(overrides, [], "\n".join(overrides))
+
     def test_table_geometry_scanner_detects_repeated_tokens_and_inline_rules(self):
         samples = (
             ("feature.css", ".ordinary td { height: 36px; }"),
@@ -1759,3 +1858,95 @@ def test_embedded_primary_tabs_have_one_shared_keyboard_owner():
     assert "function handlePrimaryKeydown(" in shared
     assert "function activePrimaryTab(" in shared
     assert "function reconcileSelection(" in shared
+
+
+def test_shared_button_focus_ring_has_one_visual_owner():
+    """Reject local button focus outlines; retain non-button and tab behavior."""
+    selector = ':where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))'
+    theme = (CSS / "theme.css").read_text(encoding="utf-8")
+    match = re.search(re.escape(selector) + r":focus-visible\s*\{([^}]*)\}", theme)
+    assert match, "Missing shared button focus ring"
+    assert "outline: 2px solid var(--primary-light);" in match[1]
+    assert "outline-offset: -2px;" in match[1]
+    assert theme.count(selector + ":focus-visible") == 1
+    guard = ":not(" + selector + ")"
+    sources = list(CSS.rglob("*.css")) + list((ROOT / "features").glob("**/ui/*.css"))
+    sources += list((ROOT / "features").glob("**/ui/*.html"))
+    sources += list((ROOT / "web").glob("**/*.html"))
+    physical_button = re.compile(
+        r'(?<![\w-])button(?![\w-])|\[role\s*=\s*["\']?button|'
+        r'\[type\s*=\s*["\']?(?:button|submit|reset|image)\b|'
+        r'\.(?:btn-[\w-]+|[\w-]*-button|modal-close|password-visibility-toggle|'
+        r'notification-item|ui-ctrl-el|report-failure-select|audit-integrity-check|'
+        r'audit-disk-stat-action|table-detail-link|tech-upload-zone)\b'
+    )
+    for path in sources:
+        if path == CSS / "theme.css":
+            continue
+        content = path.read_text(encoding="utf-8")
+        if path.suffix == ".html":
+            content = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style>", content, re.S | re.I))
+        content = re.sub(r"/\*.*?\*/", "", content, flags=re.S)
+        for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", content):
+            if ":focus" not in selectors or not re.search(r"\boutline(?:-offset|-width|-style|-color)?\s*:", declarations):
+                continue
+            # Check each top-level selector independently; a guarded field
+            # selector must not excuse an unguarded button in the same rule.
+            depth = 0
+            start = 0
+            parts = []
+            for index, char in enumerate(selectors):
+                if char in "([":
+                    depth += 1
+                elif char in ")]":
+                    depth -= 1
+                elif char == "," and depth == 0:
+                    parts.append(selectors[start:index])
+                    start = index + 1
+            parts.append(selectors[start:])
+            for part in parts:
+                if guard in part:
+                    continue
+                assert not physical_button.search(part), (str(path), part.strip())
+    # A workspace tab uses the existing selected underline instead of a second frame.
+    tabs = (CSS / "workspace-tabs.css").read_text(encoding="utf-8")
+    assert re.search(r"\.workspace-tabs > \.workspace-tab:focus-visible\s*\{[^}]*outline:\s*none", tabs)
+
+
+def test_design_tokens_have_no_circular_reference():
+    """Token 只能沿基础值 → 语义 → 组件单向派生。
+
+    ``var()`` 循环会让两端都退化成 inherit/initial，浏览器里表现为尺寸或颜色
+    随机丢失而不是报错，因此用静态依赖图在提交前拦住。
+    """
+    import collections
+
+    declaration = re.compile(r"(--[a-zA-Z0-9_-]+)\s*:\s*([^;{}]+);")
+    reference = re.compile(r"var\(\s*(--[a-zA-Z0-9_-]+)")
+    graph: dict[str, set[str]] = collections.defaultdict(set)
+    declared_in: dict[str, str] = {}
+    for path in sorted(CSS.rglob("*.css")):
+        text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        for name, value in declaration.findall(text):
+            declared_in.setdefault(name, str(path.relative_to(ROOT)))
+            graph[name].update(reference.findall(value))
+
+    GREY, BLACK = 1, 2
+    state: dict[str, int] = collections.defaultdict(int)
+    cycles: list[str] = []
+
+    def walk(node: str, stack: list[str]) -> None:
+        state[node] = GREY
+        stack.append(node)
+        for target in sorted(graph.get(node, ())):
+            if state[target] == GREY:
+                cycles.append(" -> ".join([*stack[stack.index(target):], target]))
+            elif state[target] != BLACK:
+                walk(target, stack)
+        stack.pop()
+        state[node] = BLACK
+
+    for name in sorted(graph):
+        if state[name] != BLACK:
+            walk(name, [])
+    assert not cycles, f"circular design tokens: {cycles[:5]}"

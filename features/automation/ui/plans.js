@@ -4,11 +4,17 @@ function syncTestPlanSchedule() {
     qs('test-plan-interval-field').hidden = kind !== 'interval';
     qs('test-plan-time-field').hidden = !['daily', 'weekly'].includes(kind);
     qs('test-plan-weekdays').hidden = kind !== 'weekly';
+    qs('test-plan-timezone-field').hidden = kind === 'manual';
+    qs('test-plan-timezone').disabled = kind === 'manual';
+    const batch = !qs('plan-apply-bulk').hidden;
+    const enabled = qs('test-plan-enabled');
+    qs('test-plan-enabled-field').hidden = batch || kind === 'manual';
+    enabled.disabled = batch || kind === 'manual';
 }
 
 function renderTestPlanDraft() {
     qs('test-plan-draft').innerHTML = atsPlanDraft.map((step, index) => `
-        <li><div><span>${esc([step.test_plan?.test_type, step.test_plan?.test_module || '完整套件', step.test_plan?.worker_id].filter(Boolean).join(' · '))}</span>
+        <li><div><span>${esc([step.test_plan?.test_type, step.test_plan?.test_mode === 'skip' ? '仅固件准备' : step.test_plan?.retry_dir ? 'Retry · ' + step.test_plan.retry_dir : step.test_plan?.test_module || '完整套件', step.test_plan?.worker_id].filter(Boolean).join(' · '))}</span>
         <span class="plan-step-actions"><button type="button" aria-label="上移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="-1" ${index === 0 ? 'disabled' : ''} data-busy-size="short">上移</button><button type="button" aria-label="下移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="1" ${index === atsPlanDraft.length - 1 ? 'disabled' : ''} data-busy-size="short">下移</button><button type="button" data-click="removeTestPlanStep" data-a0="${index}" data-busy-size="short">移除</button></span></div></li>`).join('');
     qs('test-plan-draft-description').textContent = atsEditingPlan && !atsPlanDraft.length
         ? `正在编辑「${atsEditingPlan.name}」的调度；保留已保存的 ${atsEditingPlan.step_count} 个步骤。添加草稿步骤后保存会替换完整步骤列表。`
@@ -19,7 +25,7 @@ async function addCurrentRunToPlan() {
     try {
         if (atsPlanDraft.length >= 20) throw new Error('每个计划最多 20 个步骤');
         const {payload} = await collectRunPayload();
-        if (!payload.test_plan.test_suite) throw new Error('请先选择测试套件');
+        if (payload.test_plan.test_mode !== 'skip' && !payload.test_plan.test_suite) throw new Error('请先选择测试套件');
         atsPlanDraft.push(payload);
         renderTestPlanDraft();
         switchWorkflowPane('plans');
@@ -116,7 +122,7 @@ function renderPlanTable() {
     const query = qs('test-plan-label-filter').value.trim().toLocaleLowerCase();
     const status = qs('test-plan-status-filter').value;
     const matches = atsTestPlans.filter(plan => (!query || [plan.name, ...(plan.labels || [])].some(value => String(value).toLocaleLowerCase().includes(query)))
-        && (!status || Boolean(plan.enabled) === (status === 'enabled')));
+        && (!status || (plan.schedule.kind === 'manual' ? status === 'manual' : status === (plan.enabled ? 'enabled' : 'paused'))));
     const limit = Number(qs('plan-page-limit').value) || 25;
     planPage = Math.min(Math.max(0, planPage), Math.max(0, Math.ceil(matches.length / limit) - 1));
     const page = matches.slice(planPage * limit, (planPage + 1) * limit);
@@ -128,8 +134,8 @@ function renderPlanTable() {
         <td title="${esc(testPlanScheduleLabel(plan.schedule))}">${esc(testPlanScheduleLabel(plan.schedule))}</td>
         <td>${esc(testPlanLocalTime(plan.next_run_at, plan.schedule.timezone))}</td>
         <td title="${esc(plan.last_error || '')}">${esc(testPlanLocalTime(plan.last_run_at, plan.schedule.timezone))}${plan.last_error ? ' · 异常' : ''}</td>
-        <td><span class="badge ui-status ${plan.enabled ? 'completed is-success' : 'cancelled'}">${plan.enabled ? '已启用' : '已暂停'}</span>${plan.active_batch_id ? ' · 执行中' : ''}</td>
-        <td><div class="ui-table-actions"><button type="button" class="btn-xs" data-click="editTestPlanSettings" data-a0="${esc(plan.id)}" data-busy-size="plain">编辑调度</button><button type="button" class="btn-xs" data-busy-size="plain" data-click="toggleTestPlan" data-a0="${esc(plan.id)}">${plan.enabled ? '暂停调度' : '启用调度'}</button><button type="button" class="btn-xs" data-click="runTestPlan" data-a0="${esc(plan.id)}" ${plan.active_batch_id ? 'disabled' : ''} data-busy-size="plain">执行一次</button><button type="button" class="btn-xs" data-click="showTestPlanBatches" data-a0="${esc(plan.id)}" data-busy-size="plain">执行历史</button>${plan.active_batch_id ? `<button type="button" class="btn-xs btn-danger" data-click="stopTestPlanBatch" data-a0="${esc(plan.id)}" title="停止当前批次后续步骤和自动重试；不取消已运行测试" data-busy-size="plain">停止后续</button>` : ''}</div></td></tr>`).join('');
+        <td><span class="badge ui-status ${plan.schedule.kind === 'manual' ? '' : plan.enabled ? 'completed is-success' : 'cancelled'}">${plan.schedule.kind === 'manual' ? '手动执行' : plan.enabled ? '已启用' : '已暂停'}</span>${plan.active_batch_id ? ' · 执行中' : ''}</td>
+        <td><div class="ui-table-actions"><button type="button" class="btn-xs" data-click="editTestPlanSettings" data-a0="${esc(plan.id)}" data-busy-size="plain">编辑调度</button><button type="button" class="btn-xs" data-busy-size="plain" data-click="toggleTestPlan" data-a0="${esc(plan.id)}" ${plan.schedule.kind === 'manual' ? 'disabled title="请先设置自动执行周期"' : ''}>${plan.enabled ? '暂停调度' : '启用调度'}</button><button type="button" class="btn-xs" data-click="runTestPlan" data-a0="${esc(plan.id)}" ${plan.active_batch_id ? 'disabled' : ''} data-busy-size="plain">执行一次</button><button type="button" class="btn-xs" data-click="showTestPlanBatches" data-a0="${esc(plan.id)}" data-busy-size="plain">执行历史</button>${plan.active_batch_id ? `<button type="button" class="btn-xs btn-danger" data-click="stopTestPlanBatch" data-a0="${esc(plan.id)}" title="停止当前批次后续步骤和自动重试；不取消已运行测试" data-busy-size="plain">停止后续</button>` : ''}</div></td></tr>`).join('');
     const empty = qs('plan-list-empty');
     empty.hidden = page.length > 0;
     qs('plan-list-empty-message').textContent = query || status ? '没有匹配的计划，可调整筛选条件。' : '暂无定时计划';
@@ -165,11 +171,11 @@ async function saveTestPlan() {
     try {
         if (!atsPlanDraft.length && !atsEditingPlan) throw new Error('请先添加测试步骤');
         const body = {
-            name: qs('test-plan-name').value.trim(), enabled: qs('test-plan-enabled').checked,
+            name: qs('test-plan-name').value.trim(), enabled: qs('test-plan-kind').value !== 'manual' && qs('test-plan-enabled').checked,
             labels: qs('test-plan-labels').value.split(',').map(value => value.trim()).filter(Boolean),
             stop_on_failure: qs('test-plan-stop-on-failure').checked,
             schedule: {
-                kind: qs('test-plan-kind').value, timezone: qs('test-plan-timezone').value.trim(),
+                kind: qs('test-plan-kind').value, timezone: qs('test-plan-timezone').value.trim() || 'Asia/Shanghai',
                 time: qs('test-plan-time').value, interval_minutes: Number(qs('test-plan-interval').value),
                 weekdays: Array.from(qs('test-plan-weekdays').querySelectorAll('input:checked')).map(input => Number(input.value)),
             }, version: atsEditingPlan?.version || 0,
@@ -188,7 +194,7 @@ async function saveTestPlan() {
 
 async function toggleTestPlan(planId) {
     const plan = atsTestPlans.find(item => item.id === planId);
-    if (!plan) return;
+    if (!plan || plan.schedule.kind === 'manual') return;
     try {
         if (!plan.enabled && !await confirmTestPlanAction('启用自动调度', `将按「${testPlanScheduleLabel(plan.schedule)}」执行此计划的 ${plan.step_count} 个步骤，包含已配置的构建、烧写和测试。`)) return;
         await api(`/api/automation/plans/${encodeURIComponent(planId)}/enabled`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({enabled: !plan.enabled, version: plan.version})});
@@ -264,5 +270,5 @@ async function bulkTestPlanChanges(changes) {
 
 function bulkPauseTestPlans() { return bulkTestPlanChanges({enabled: false}); }
 function bulkScheduleTestPlans() {
-    return bulkTestPlanChanges({schedule: {kind: qs('test-plan-kind').value, timezone: qs('test-plan-timezone').value.trim(), time: qs('test-plan-time').value, interval_minutes: Number(qs('test-plan-interval').value), weekdays: Array.from(qs('test-plan-weekdays').querySelectorAll('input:checked')).map(input => Number(input.value))}, labels: qs('test-plan-labels').value.split(',').map(value => value.trim()).filter(Boolean)});
+    return bulkTestPlanChanges({schedule: {kind: qs('test-plan-kind').value, timezone: qs('test-plan-timezone').value.trim() || 'Asia/Shanghai', time: qs('test-plan-time').value, interval_minutes: Number(qs('test-plan-interval').value), weekdays: Array.from(qs('test-plan-weekdays').querySelectorAll('input:checked')).map(input => Number(input.value))}, labels: qs('test-plan-labels').value.split(',').map(value => value.trim()).filter(Boolean)});
 }

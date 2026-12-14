@@ -141,7 +141,7 @@ function renderTrend(title, items, keyName, chartKey, detailNames, detailProfile
   return `<section class="trend-panel">
     <div class="trend-title-row ui-panel-heading">
       <h3>${esc(title)}</h3>
-      <button class="trend-start-btn" data-click="setTrendStartDate" data-a0="${esc(chartKey)}" data-a1="${esc(title)}" title="${esc(tip)}">⚙</button>
+      <button type="button" class="ui-icon-button ui-icon-button--dense ui-icon-button--quiet" data-click="setTrendStartDate" data-a0="${esc(chartKey)}" data-a1="${esc(title)}" title="${esc(tip)}" aria-label="${esc(title + ' ' + tip)}"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></button>
     </div>
     <div class="trend-body">${rows || '<div class="muted">暂无已解决数据</div>'}</div>
   </section>`;

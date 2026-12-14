@@ -79,3 +79,17 @@ class PlanSettingsRequest(BaseModel):
 
 class TestPlanRequest(PlanSettingsRequest):
     runs: list[dict[str, Any]] = Field(min_length=1, max_length=20)
+
+
+def workflow_wifi_ssid(plan: dict) -> str:
+    """A workflow refers to the configured network, never carries its credential."""
+    wifi = plan.get('wifi')
+    if wifi is None:
+        return ''
+    if not isinstance(wifi, dict) or set(wifi) != {'ssid'}:
+        raise ValueError('test_plan.wifi must contain only the configured SSID')
+    ssid = wifi.get('ssid')
+    if (not isinstance(ssid, str) or not ssid or len(ssid.encode('utf-8')) > 32
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in ssid)):
+        raise ValueError('Invalid configured Wi-Fi SSID')
+    return ssid

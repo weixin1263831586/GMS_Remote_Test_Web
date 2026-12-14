@@ -228,6 +228,15 @@ _post_firmware_burn_path() {
     local remote_path="$1"
     local devices="$2"
     local wipe_data="$3"
+    local burn_mode="${4:-auto}"
+    local async_burn="${5:-0}"
+    local endpoint="${API_BASE}/burn/firmware"
+    local timeout="$CURL_BURN_TIMEOUT"
+    if [ "$async_burn" = "1" ]; then
+        endpoint="${endpoint}/async"
+        timeout=120
+    fi
+    burn_mode="${burn_mode:-auto}"
     local device_list
     device_list=$(echo "$devices" | tr ' ' ',')
 
@@ -249,12 +258,13 @@ _post_firmware_burn_path() {
     fi
     local response curl_status
     response=$(_gms_curl_authenticated -sS -w "\nHTTP_STATUS:%{http_code}" \
-        --max-time "$CURL_BURN_TIMEOUT" \
+        --max-time "$timeout" \
         "${approval_curl_args[@]}" \
-        -X POST "${API_BASE}/burn/firmware" \
+        -X POST "$endpoint" \
         -F "firmware_path=${remote_path}" \
         -F "devices=${device_list}" \
-        -F "wipe_data=${wipe_data}")
+        -F "wipe_data=${wipe_data}" \
+        -F "burn_mode=${burn_mode}")
     curl_status=$?
     [ -n "$approval_header_file" ] && rm -f -- "$approval_header_file"
     printf '%s\n' "$response"
@@ -265,6 +275,8 @@ _post_firmware_burn_upload() {
     local firmware_path="$1"
     local devices="$2"
     local wipe_data="$3"
+    local burn_mode="${4:-auto}"
+    burn_mode="${burn_mode:-auto}"
     local device_list
     local device_query
     device_list=$(echo "$devices" | tr ' ' ',')
@@ -290,11 +302,16 @@ _post_firmware_burn_upload() {
         -X POST "${API_BASE}/burn/firmware?devices=${device_query}" \
         -F "firmware_file=@${firmware_path}" \
         -F "firmware_path=$(basename "$firmware_path")" \
-        -F "wipe_data=${wipe_data}")
+        -F "wipe_data=${wipe_data}" \
+        -F "burn_mode=${burn_mode}")
     curl_status=$?
     [ -n "$approval_header_file" ] && rm -f -- "$approval_header_file"
     printf '%s\n' "$response"
     return "$curl_status"
+}
+
+_post_firmware_burn_async() {
+    _post_firmware_burn_path "$1" "$2" "$3" "${4:-auto}" 1
 }
 
 _copy_firmware_to_test_host() {

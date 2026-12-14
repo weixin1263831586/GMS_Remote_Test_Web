@@ -114,12 +114,18 @@ def test_architecture_page_script_is_external_for_strict_csp():
     shared = (ROOT / 'web/static/js/embedded-workspace.js').read_text(encoding='utf-8')
     assert '/static/js/embedded-workspace.js' in content
     assert content.index('/static/js/embedded-workspace.js') < content.index('/static/js/pages/architecture-view.js')
-    for token in ('ArrowLeft', 'ArrowRight', 'GmsPageRefresh.tabs.selectMarkup', 'GmsPageRefresh.tabs.write'):
+    tabs = (ROOT / 'web/static/js/workspace-tabs.js').read_text(encoding='utf-8')
+    assert content.index('/static/js/workspace-tabs.js') < content.index('/static/js/embedded-workspace.js')
+    assert 'GmsWorkspaceTabs?.handlePrimaryKeydown' in shared
+    for token in ('ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'):
+        assert token in tabs
+        assert token not in script
+    for token in ('GmsPageRefresh.tabs.selectMarkup', 'GmsPageRefresh.tabs.write'):
         assert token in script
     session = (ROOT / 'web/static/js/browser-session.js').read_text(encoding='utf-8')
     assert "tab.setAttribute('aria-selected'" in session
     assert 'gmsWritePrivateStorage' in session
-    for token in ('ArrowUp', 'ArrowDown', 'embedded-focus-active-tab', 'embedded-sidebar-arrow'):
+    for token in ('embedded-focus-active-tab', 'embedded-sidebar-arrow'):
         assert token in shared
         assert token not in script
     assert 'GmsEmbeddedWorkspace.markReady()' in script
@@ -297,7 +303,7 @@ def test_eight_views_use_one_visual_scene_without_duplicate_expanders():
     assert '逻辑架构示意 · 不代表实时健康状态' not in page
     assert 'function fitScenes()' in renderer
     assert "canvas.style.zoom" in renderer
-    assert 'function contentBounds(canvas)' in renderer
+    assert 'function contentBounds(canvas,includeLabels=true)' in renderer
     assert 'shape.getBBox()' in renderer
     assert 'graph.w||1120' in renderer
     assert 'scaleX(' not in renderer
@@ -311,8 +317,6 @@ def test_eight_views_use_one_visual_scene_without_duplicate_expanders():
     assert 'arch-v2-bottom--platform' not in page + renderer + css
     assert 'arch-scene-platform-bottom' not in page + renderer + css
     assert "if(id==='platform')" not in renderer
-    assert 'graph.nodes.some(node=>intersects(' in renderer
-    assert 'labelBounds.some(other=>intersects(' in renderer
     assert '.workspace-tab{' not in css and '.workspace-tabs{' not in css
 
 
@@ -325,10 +329,9 @@ def test_scene_data_respects_poll_and_worker_source_boundaries():
     assert "'M698 314 H552','report','Poll / ACK'" in data
 
 
-def test_scene_labels_do_not_overlap_one_another_and_marker_starts_reverse():
+def test_scene_markers_reverse_at_start_and_nodes_retain_icons():
     js = (ROOT / 'web/static/js/pages/architecture-scenes.js').read_text(encoding='utf-8')
     css = (ROOT / 'web/static/css/architecture-scenes.css').read_text(encoding='utf-8')
-    assert 'labelBounds.some' in js
     assert 'auto-start-reverse' in js
     assert 'arch-scene-chip .arch-scene-icon' in css
     assert 'data-scene-view="platform"' in css

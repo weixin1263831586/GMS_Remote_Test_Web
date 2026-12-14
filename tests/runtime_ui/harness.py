@@ -54,12 +54,22 @@ class RuntimeUiHarness(unittest.TestCase):
         # _LOCAL_HOSTS，终端服务进入 local PTY 模式，与主机环境无关。
         env["UBUNTU_HOST"] = "127.0.0.1"
         env["UBUNTU_USER"] = "ui-smoke"
-        # Use the current test interpreter: CI may invoke pytest from a venv
-        # without exporting its bin directory into the subprocess PATH.
+        cls.server_env = env
+        cls.start_server()
+        try:
+            cls.playwright = sync_playwright().start()
+            cls.browser = cls.playwright.chromium.launch(headless=True)
+        except PlaywrightError as exc:
+            cls.tearDownClass()
+            raise unittest.SkipTest(f"Playwright browser is unavailable: {exc}") from exc
+
+    @classmethod
+    def start_server(cls):
+        # Use the same interpreter, data directory and port across restarts.
         cls.server = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(cls.port)],
             cwd=REPO_ROOT,
-            env=env,
+            env=cls.server_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -93,24 +103,14 @@ class RuntimeUiHarness(unittest.TestCase):
         else:
             raise RuntimeError(f"test server did not start: {last_error}")
 
-        try:
-            cls.playwright = sync_playwright().start()
-            cls.browser = cls.playwright.chromium.launch(headless=True)
-        except PlaywrightError as exc:
-            cls.tearDownClass()
-            raise unittest.SkipTest(f"Playwright browser is unavailable: {exc}") from exc
-
     @classmethod
-    def tearDownClass(cls):
-        browser = getattr(cls, "browser", None)
-        if browser:
-            browser.close()
-        playwright = getattr(cls, "playwright", None)
-        if playwright:
-            playwright.stop()
+    def stop_server(cls, *, abrupt=False):
         server = getattr(cls, "server", None)
         if server and server.poll() is None:
-            server.terminate()
+            if abrupt:
+                server.kill()
+            else:
+                server.terminate()
             try:
                 server.wait(timeout=10)
             except subprocess.TimeoutExpired:
@@ -121,6 +121,16 @@ class RuntimeUiHarness(unittest.TestCase):
             output_thread.join(timeout=2)
         if server and server.stdout:
             server.stdout.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        browser = getattr(cls, "browser", None)
+        if browser:
+            browser.close()
+        playwright = getattr(cls, "playwright", None)
+        if playwright:
+            playwright.stop()
+        cls.stop_server()
         runtime_dir = getattr(cls, "runtime_dir", None)
         if runtime_dir:
             runtime_dir.cleanup()

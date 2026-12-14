@@ -1,28 +1,20 @@
 // Automation page events chunk; loaded by page.html in dependency order.
 
-async function loadEvents(runId, {signal} = {}) {
-    const background = Boolean(signal);
+async function loadEvents(runId, {signal, open = !signal, exact = false, expectedJobId = ''} = {}) {
     return withAtsRead('events', signal, currentSignal =>
-        readEvents(runId, currentSignal, background));
+        readEvents(runId, currentSignal, open, exact, expectedJobId));
 }
 
-async function readEvents(runId, signal, background) {
+async function readEvents(runId, signal, open, exact, expectedJobId) {
     const originPane = activeWorkflowPane;
-    selectedRunId = runId;
-    const run = atsRuns.find(r => r.id === runId)
+    const run = (!exact && atsRuns.find(r => r.id === runId))
         || await api(`/api/automation/runs/${encodeURIComponent(runId)}`, {signal});
-    if (selectedRunId !== runId || signal.aborted) return;
-    if (!background) window.GmsEmbeddedWorkspace?.update({
-        automation_run_id: runId,
-        worker_id: run ? (run.worker_id || selectedWorkerId()) : selectedWorkerId(),
-        cluster_job_id: run?.cluster_job_id || '',
-        attempt_id: run?.attempt_id || '',
-        report_id: run?.report_id || '',
-        report_timestamp: run?.report_timestamp || '',
-        gerrit_change_id: run?.gerrit_change_id || '',
-        gerrit_patchset: run?.gerrit_patchset || '',
-        origin_page: 'automation'
-    });
+    if (signal.aborted) return;
+    if (run?.id !== runId || (expectedJobId && run.cluster_job_id !== expectedJobId)) {
+        throw new Error('关联 ATS 任务不存在、不可访问或与集群任务不匹配');
+    }
+    selectedRunId = runId;
+    if (open) window.GmsEmbeddedWorkspace?.update(atsRunNavigationContext(run));
     qs('events-title').textContent = run ? `全链路时间线 / ${run.profile_id || run.id}` : '全链路时间线';
     qs('task-detail-summary').textContent = [
         '运行 ID：' + runId,
@@ -59,7 +51,7 @@ async function readEvents(runId, signal, background) {
     }
     if (selectedRunId !== runId || signal?.aborted) return;
     renderEventLog();
-    if (!background && activeWorkflowPane === originPane && originPane !== 'events') switchWorkflowPane('events');
+    if (open && activeWorkflowPane === originPane && originPane !== 'events') switchWorkflowPane('events', {load:false});
 }
 
 function eventLevelClass(event) {
@@ -235,7 +227,5 @@ async function renderRelatedOpsAlerts(run) {
 }
 
 function jumpToAgentFromEvents() {
-    // 经父 shell 导航回私人助理 页；workspace 上下文已由 loadEvents 写入
-    // automation_run_id，Agent 页可继续跟踪同一任务的会话。
-    window.GmsEmbeddedWorkspace?.navigate('agent', {origin_page: 'automation'});
+    return jumpToAgentConversation(selectedRunId);
 }

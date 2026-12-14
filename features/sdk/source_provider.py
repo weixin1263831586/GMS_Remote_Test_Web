@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from foundation.private_config import config_file_stamp
+
 from .source_codesearch import CodesearchProvider
 from .source_local_git import LocalGitProvider
 from .source_provider_contract import (
@@ -84,9 +86,15 @@ class SourceRegistry:
         return provider
 
     def read_signed(
-        self, result_id: str, *, offset: int = 0, limit: int = 400
+        self, result_id: str, *, offset: int = 0, limit: int = 400,
+        unit: str = "lines", expected_sha256: str = "",
+        principal: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
-        """用自包含 result_id 读取；provider 由 result_id 载荷决定。"""
+        """用自包含 result_id 读取；provider 由 result_id 载荷决定。
+
+        ``principal``（owner, actor）来自已完成权限校验的路由，只用于给
+        共享字节缓存分区；SDK 内部调用方不带 principal 时按不缓存读取。
+        """
         # 先用一个临时 provider 解码载荷以拿到 source_id（所有 provider 共享
         # registry secret，解码结果一致）。
         any_provider = next(iter(self._providers.values()), None)
@@ -94,7 +102,27 @@ class SourceRegistry:
             raise SourceProviderError("SDK source 未配置", status_code=404)
         decoded = decode_signed_id(result_id, any_provider._secret)
         provider = self.get(str(decoded.get("source_id") or ""))
+        if unit == "bytes":
+            if not isinstance(provider, LocalGitProvider):
+                raise SourceProviderError("Byte-exact reads require a commit-pinned Git source", status_code=422)
+            return provider.read_bytes_signed(
+                result_id, offset=offset, limit=limit, expected_sha256=expected_sha256,
+                principal=principal,
+            )
         return provider.read_signed(result_id, offset=offset, limit=limit)
+
+    def verify_workspace_manifest(self, manifest_id: str, revision: str = "") -> dict[str, Any]:
+        """Resolve the provider from a signed ``manifest_id`` and re-check it.
+
+        The token names its own source, so verification never accepts a
+        client-chosen source to look the pin up in.
+        """
+        any_provider = next(iter(self._providers.values()), None)
+        if any_provider is None:
+            raise SourceProviderError("SDK source 未配置", status_code=404)
+        decoded = decode_signed_id(manifest_id, any_provider._secret)
+        provider = self.get(str(decoded.get("source_id") or ""))
+        return provider.verify_workspace_manifest(manifest_id, revision)
 
 
 _REGISTRY: SourceRegistry | None = None
@@ -231,21 +259,16 @@ def configure_source_registry(configs: list[ProviderConfig], secret: bytes) -> N
     _REGISTRY_BUILT_AT = _user_store_fingerprint()
 
 
-# 跨进程热更新：记录 registry 构建时用户存储的 (mtime_ns, size)。其他进程
-# （Web 双 worker / daily-brief Worker）添加或删除 SDK 源后，本进程在下次
-# ``source_registry()`` 读路径上检测到文件变化即自动重建，无需重启；
-# ``reload_source_runtime()`` 保留为显式触发入口。经 UserSourceStore 的
-# fcntl 文件锁保护下原子替换（os.replace），mtime+size 双指标不会读到半写状态。
-_REGISTRY_BUILT_AT: tuple[int, int] | None = None
+_REGISTRY_BUILT_AT: tuple[int, int, int, int, int] | tuple[str] | None = None
 
 
 _FINGERPRINT_MISSING: tuple[str] = ("missing",)
 
 
-def _user_store_fingerprint() -> tuple[int, int] | tuple[str] | None:
+def _user_store_fingerprint() -> tuple[int, int, int, int, int] | tuple[str] | None:
     """用户存储文件指纹（三态）。
 
-    - ``(mtime_ns, size)``：文件存在；
+    - 文件标识：存储存在，包含 inode 以识别时间戳相同的原子替换；
     - ``_FINGERPRINT_MISSING``：文件确认不存在（无用户源的基线，与
       "存在但内容没变"是不同状态——文件被删除后旧 registry 必须重建，
       不能继续用已消失的用户源）；
@@ -253,12 +276,10 @@ def _user_store_fingerprint() -> tuple[int, int] | tuple[str] | None:
       "可能已变化"处理（触发重建），不能当作无变化静默沿用旧 registry。
     """
     try:
-        stat = user_source_store().path.stat()
-    except FileNotFoundError:
-        return _FINGERPRINT_MISSING
+        stamp = config_file_stamp(user_source_store().path)
     except OSError:
         return None
-    return (stat.st_mtime_ns, stat.st_size)
+    return _FINGERPRINT_MISSING if stamp is None else stamp
 
 
 def _registry_is_stale() -> bool:
@@ -276,16 +297,9 @@ def _registry_is_stale() -> bool:
 def source_registry() -> SourceRegistry:
     """当前进程的 SDK source registry。
 
-    旧的惰性兜底（``configure_source_registry([], b"")``）
-    会在未初始化进程里用**空密钥**建空 registry 并写回全局——第一条
-    ``/api/sdk/*`` 读请求就把状态从 UNINITIALIZED 静默转成 UNAVAILABLE，
-    ``sdk_sources_available()`` 由 None（fail-safe 强制取证）变 False，
-    evidence gate 随之降级放水。未初始化必须显式失败（503 依赖不可用），
-    初始化入口只有 :func:`initialize_source_runtime`。
-
-    已初始化进程在用户存储被其他进程修改后自动重建（mtime+size 变化检测），
-    保证多进程部署下「添加SDK / 删除」最终一致；重建失败保留旧 registry
-    并记录错误（不吞成空配置）。
+    进程必须先通过 :func:`initialize_source_runtime` 初始化，未初始化返回
+    503，保留证据门禁所需的 UNINITIALIZED 状态。读路径检测其他进程对用户
+    源存储的更新，按需重建 registry。重建失败会留用旧 registry 并记录错误。
     """
     if _REGISTRY is None:
         raise SourceProviderError(

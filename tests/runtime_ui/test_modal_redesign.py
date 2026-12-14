@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import io
 import itertools
 import json
 import os
@@ -477,7 +478,38 @@ class ModalRedesignTests(RuntimeUiHarness):
                     panel = page.locator("#test-results-list")
                     toolbar = page.locator("#test-results-modal .test-results-toolbar")
                     expect(toolbar).to_have_css("height", "36px")
-                    expect(toolbar.locator("button")).to_have_css("height", "24px")
+                    refresh = toolbar.locator("button")
+                    expect(refresh).to_have_css("height", "24px")
+                    for label, busy in (("刷新", False), ("刷新中", True), ("刷新", False)):
+                        refresh.evaluate("(el, busy) => setActionButtonBusy(el, busy, '刷新中')", busy)
+                        expect(refresh).to_have_text(label)
+                        expect(refresh).to_have_css("align-items", "center")
+                        expect(refresh).to_have_css("justify-content", "center")
+                        centers = refresh.evaluate("""el => {
+                            const button = el.getBoundingClientRect();
+                            const range = document.createRange();
+                            range.selectNodeContents(el);
+                            const text = range.getBoundingClientRect();
+                            return {x:(text.left + text.right - button.left - button.right)/2,
+                                    y:(text.top + text.bottom - button.top - button.bottom)/2,
+                                    height:button.height};
+                        }""")
+                        self.assertAlmostEqual(centers["x"], 0, delta=1, msg=str(centers))
+                        self.assertAlmostEqual(centers["y"], 0, delta=2, msg=str(centers))
+                        self.assertEqual(centers["height"], 24)
+                    # A DOM line box may be centered while the visible font ink is not.
+                    # Measure actual light foreground pixels, excluding the border.
+                    from PIL import Image
+                    image = Image.open(io.BytesIO(refresh.screenshot(animations="disabled"))).convert("RGB")
+                    scale = image.height / 24
+                    inset = max(2, round(2 * scale))
+                    ink = [(x, y) for y in range(inset, image.height - inset)
+                           for x in range(inset, image.width - inset)
+                           if min(image.getpixel((x, y))) >= 145]
+                    self.assertTrue(ink, "Refresh label has no visible foreground pixels")
+                    ink_y = (min(y for _, y in ink) + max(y for _, y in ink) + 1) / 2
+                    self.assertLessEqual(abs(ink_y - image.height / 2) / scale, 1.5,
+                                         "Refresh label visible ink is vertically off-center")
                     geometry = toolbar.evaluate("""el => {
                         const modal = el.closest('.modal-content');
                         const header = modal.querySelector('.modal-header').getBoundingClientRect();
@@ -968,8 +1000,17 @@ class ModalRedesignTests(RuntimeUiHarness):
                         if viewport["width"] >= 1000:
                             self.assertTrue(action.evaluate("""el => {
                                 const status = el.querySelector('[role="status"]');
+                                const button = el.querySelector('button');
+                                const field = el.querySelector('input, select');
+                                // A mixed select/action field legitimately uses the full
+                                // 36px form control height; compact buttons stay 24px.
+                                const aligned = !field || Math.abs(
+                                    (field.getBoundingClientRect().top + field.offsetHeight / 2)
+                                    - (button.getBoundingClientRect().top + button.offsetHeight / 2)
+                                ) <= 1;
                                 return Boolean(status?.textContent.trim())
-                                    || el.clientHeight <= el.querySelector('button').offsetHeight + 4;
+                                    || (aligned && el.clientHeight <=
+                                        Math.max(button.offsetHeight, field?.offsetHeight || 0) + 4);
                             }"""))
                     rows = page.locator("#redmine-system-settings .settings-field-row").evaluate_all(
                         """nodes => nodes.map(node => {
@@ -1047,6 +1088,45 @@ class ModalRedesignTests(RuntimeUiHarness):
             page.wait_for_function('window.confirmResult === false')
             expect(page.locator('dialog[open]')).to_have_count(0)
             self.assertFalse(page.locator('#binding-modal').evaluate('el => el.hidden'))
+        finally:
+            page.close()
+
+    def test_serial_binding_footer_separates_delete_from_save_actions(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.goto(self.base_url + '/devices-console', wait_until='domcontentloaded')
+            page.evaluate("document.getElementById('binding-modal').hidden = false")
+            footer = page.locator('#binding-modal .modal-actions')
+            expect(footer).to_be_visible()
+            for hidden in (False, True):
+                with self.subTest(delete_hidden=hidden):
+                    footer.locator('#delete-binding').evaluate('(el, hidden) => el.hidden = hidden', hidden)
+                    layout = footer.evaluate("""el => {
+                        const rect = node => node.getBoundingClientRect();
+                        const f = rect(el), style = getComputedStyle(el);
+                        const left = f.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+                        const right = f.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+                        const del = el.querySelector('#delete-binding');
+                        const d = rect(del), c = rect(el.querySelector('#cancel-binding'));
+                        const s = rect(el.querySelector('button[type=submit]'));
+                        const decoration = rect(el.querySelector('.tech-footer-decoration'));
+                        return {
+                            deleteHidden: !del.getClientRects().length,
+                            leftDelta: Math.abs(d.left - left),
+                            rightDelta: Math.abs(s.right - right),
+                            order: c.right <= s.left,
+                            deleteSeparated: d.right <= decoration.left + 1 && decoration.right <= c.left + 1,
+                            aligned: Math.abs(d.top - c.top) <= 1 && Math.abs(c.top - s.top) <= 1,
+                        };
+                    }""")
+                    self.assertEqual(layout["deleteHidden"], hidden, layout)
+                    self.assertLessEqual(layout["rightDelta"], 2, layout)
+                    self.assertTrue(layout["order"], layout)
+                    if not hidden:
+                        self.assertLessEqual(layout["leftDelta"], 2, layout)
+                        self.assertTrue(layout["deleteSeparated"], layout)
+                        self.assertTrue(layout["aligned"], layout)
         finally:
             page.close()
 

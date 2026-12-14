@@ -16,6 +16,7 @@ from typing import Any
 
 from foundation.timestamps import utc_now
 
+from ..agent import ANALYSIS_COLLECTED
 from ..cases.case_evaluator import CaseEvaluator
 from ..cases.case_extractor import RedmineCaseExtractor, meaningful_text
 from ..cases.case_search import RedmineCaseSearch
@@ -66,9 +67,9 @@ class RedmineKnowledgeService:
 
         Reads already-scanned issues from the local store. When an issue_id is
         not present locally and ``fetch_missing`` is set (and an agent is
-        configured), it is fetched from Redmine and analyzed first — this is
-        the core entry point for importing historical ticket numbers pasted by
-        the operator.
+        configured), its evidence is collected from Redmine first — without a
+        model call — which is the core entry point for importing historical
+        ticket numbers pasted by the operator.
         """
         issue_ids = [int(i) for i in (issue_ids or []) if i]
         items: list[dict[str, Any]] = []
@@ -99,7 +100,7 @@ class RedmineKnowledgeService:
         return {"success": True, "done": done, "failed": failed, "items": items}
 
     async def _fetch_and_analyze_issue(self, issue_id: int) -> dict[str, Any] | None:
-        """Fetch a missing issue from Redmine, analyze it, and return its stored row."""
+        """Collect a missing issue's evidence from Redmine and return its stored row."""
         if self.agent is None:
             return None
         client = self.agent._make_client()
@@ -500,7 +501,9 @@ class RedmineKnowledgeService:
         return issue
 
     def _is_analysis_stale(self, issue: dict[str, Any]) -> bool:
-        if (issue or {}).get("analysis_status") != "done":
+        # A deterministic pass stores evidence without a model summary; for
+        # reply drafting that row is as fresh as a completed analysis.
+        if (issue or {}).get("analysis_status") not in ("done", ANALYSIS_COLLECTED):
             return True
         scanned = parse_iso(issue.get("last_scanned_at"))
         if not scanned:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from enum import Enum
 
 
@@ -63,9 +64,27 @@ def resolve_trusted_build(manifest, artifact, source) -> SourceVersionMatch:
     artifact = artifact or {}
     source = source or {}
     manifest_commit = _immutable_commit(manifest.get("source_commit"))
-    source_commit = _immutable_commit(source.get("commit") or source.get("source_commit"))
+    source_identifiers = [
+        _immutable_commit(source[key])
+        for key in ("commit", "source_commit") if source.get(key)
+    ]
     manifest_digest = _sha256(manifest.get("artifact_sha256"))
-    artifact_digest = _sha256(artifact.get("sha256") or artifact.get("artifact_sha256"))
+    artifact_identifiers = [
+        _sha256(artifact[key])
+        for key in ("sha256", "artifact_sha256") if artifact.get(key)
+    ]
+    # Aliases describe the same identity. A valid primary field cannot hide
+    # an explicitly conflicting or malformed secondary field.
+    commits = {value for value in source_identifiers if value}
+    digests = {value for value in artifact_identifiers if value}
+    if (
+        len(commits) > 1 or len(digests) > 1
+        or (manifest_commit and commits - {manifest_commit})
+        or (manifest_digest and digests - {manifest_digest})
+    ):
+        return SourceVersionMatch.CONFLICT
+    source_commit = source_identifiers[0] if source_identifiers and all(source_identifiers) else ""
+    artifact_digest = artifact_identifiers[0] if artifact_identifiers and all(artifact_identifiers) else ""
     manifest_fingerprint = str(manifest.get("build_fingerprint") or "").strip()
     artifact_fingerprint = str(artifact.get("build_fingerprint") or "").strip()
     present = [manifest_commit, source_commit, manifest_digest, artifact_digest, manifest_fingerprint]
@@ -88,7 +107,7 @@ def resolve_trusted_build(manifest, artifact, source) -> SourceVersionMatch:
     return SourceVersionMatch.SOURCE_COMMIT
 
 
-_DEVICE_VERSION_KEYS = {
+DEVICE_VERSION_KEYS = {
     "ro.build.fingerprint": "build_fingerprint",
     "ro.build.id": "build_id",
     "ro.build.version.sdk": "api_level",
@@ -98,22 +117,34 @@ _DEVICE_VERSION_KEYS = {
 }
 
 
-def device_version_from_getprop(text: str) -> dict[str, str]:
-    """Extract only version fields, excluding other private properties."""
-    result = {}
-    conflicts = set()
-    for line in text.splitlines():
-        match = re.fullmatch(r"\[([^\]]+)\]: \[([^\]]*)\]", line.strip())
-        if not match or match.group(1) not in _DEVICE_VERSION_KEYS:
+DEVICE_VERSION_VALUE_MAX_LENGTH = 512
+
+
+def device_version_from_properties(properties: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Normalize version properties without resolving conflicts by row order."""
+    result: dict[str, str] = {}
+    conflicts: set[str] = set()
+    for name, raw_value in properties:
+        key = DEVICE_VERSION_KEYS.get(name.strip())
+        if key is None:
             continue
-        key = _DEVICE_VERSION_KEYS[match.group(1)]
-        value = match.group(2).strip()
-        if not value or len(value) > 512:
+        value = raw_value.strip()
+        if not value or len(value) > DEVICE_VERSION_VALUE_MAX_LENGTH:
             continue
         if key in result and result[key] != value:
             conflicts.add(key)
         result[key] = value
     return {key: value for key, value in result.items() if key not in conflicts}
+
+
+def device_version_from_getprop(text: str) -> dict[str, str]:
+    """Extract only version fields, excluding other private properties."""
+    pairs = (
+        (match.group(1), match.group(2))
+        for line in text.splitlines()
+        if (match := re.fullmatch(r"\[([^\]]+)\]: \[([^\]]*)\]", line.strip()))
+    )
+    return device_version_from_properties(pairs)
 
 
 def report_version_context(
@@ -157,12 +188,28 @@ def report_version_context(
     # verified build records whose IDs and fingerprints match persisted report
     # metadata and verified device snapshots for this execution attempt.
     manifest_fingerprint = str(manifest.get("build_fingerprint") or "").strip()
-    build_id_mismatch = any(
-        report_val and trust_val and str(report_val).strip() != str(trust_val).strip()
-        for report_val, trust_val in (
-            (observed.get("build_id"), manifest.get("build_id") or artifact.get("build_id")),
-            (observed.get("build_artifact_id"), artifact.get("artifact_id") or artifact.get("build_artifact_id")),
-            (observed.get("report_artifact_id"), artifact.get("report_artifact_id")),
+    # Require a real association to this report or its verified attempt.
+    # An internally consistent but unrelated build triad is not provenance.
+    identity_pairs = (
+        (observed.get("build_id"), (manifest.get("build_id"), artifact.get("build_id"))),
+        (observed.get("build_artifact_id"), (artifact.get("artifact_id"), artifact.get("build_artifact_id"))),
+        (observed.get("report_artifact_id"), (artifact.get("report_artifact_id"),)),
+    )
+    build_id_mismatch = False
+    identity_match = False
+    for report_val, trust_vals in identity_pairs:
+        values = {str(value).strip() for value in trust_vals if value and str(value).strip()}
+        if len(values) > 1 or (report_val and values and str(report_val).strip() not in values):
+            build_id_mismatch = True
+        if report_val and values == {str(report_val).strip()}:
+            identity_match = True
+    # A matching fingerprint is useful corroboration, not a unique artifact
+    # identity. Require a persisted build/artifact ID or a verified snapshot
+    # of the actual report attempt with the same fingerprint.
+    attempt_match = bool(
+        manifest_fingerprint and any(
+            item["device_version"].get("build_fingerprint") == manifest_fingerprint
+            for item in snapshots
         )
     )
     if (
@@ -171,6 +218,9 @@ def report_version_context(
         or (manifest_fingerprint and any(value != manifest_fingerprint for value in fingerprints))
     ):
         match = SourceVersionMatch.CONFLICT
+    if match is SourceVersionMatch.SOURCE_COMMIT and not (identity_match or attempt_match):
+        match = SourceVersionMatch.UNKNOWN
+        context["missing"].append("verified build identity bound to this report or device attempt")
     context["trusted_build"] = match.value
     if match is SourceVersionMatch.SOURCE_COMMIT:
         context["status"] = "confirmed"

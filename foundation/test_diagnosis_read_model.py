@@ -63,7 +63,7 @@ class NormalizerTests(unittest.TestCase):
         actions = normalize_recommended_actions([{"action": "x", "step": "NaN"}])
         self.assertEqual(actions[0]["step"], 1)
 
-    def test_evidence_entries_drop_empty_and_keep_four_keys(self):
+    def test_evidence_entries_drop_empty_and_keep_canonical_citation(self):
         entries = normalize_evidence_entries([
             {"kind": "ai_evidence", "source": "log", "reference": "r", "fact": "f"},
             {"kind": "x"},
@@ -71,9 +71,16 @@ class NormalizerTests(unittest.TestCase):
             42,
         ])
         self.assertEqual(len(entries), 2)
-        self.assertEqual(
-            set(entries[0]), {"kind", "source", "reference", "fact"},
-        )
+        citation_keys = {
+            "kind", "source", "reference", "fact",
+            "source_type", "content_sha256", "source_version", "completeness",
+            "covered_ranges",
+        }
+        self.assertEqual(set(entries[0]), citation_keys)
+        # Nothing was declared, so nothing is claimed: unknown/empty, not complete.
+        self.assertEqual(entries[0]["source_type"], "unknown")
+        self.assertEqual(entries[0]["content_sha256"], "")
+        self.assertEqual(entries[0]["completeness"], "unknown")
         self.assertEqual(entries[1]["fact"], "bare fact")
 
     def test_evidence_accepts_url_and_path_aliases(self):
@@ -215,7 +222,7 @@ class ValidateTests(unittest.TestCase):
             "conclusion": {"status": "made_up"},
             "evidence": "not-a-list",
         })
-        self.assertIn("schema_version must be 1", problems)
+        self.assertIn(f"schema_version must be {DIAGNOSIS_READ_MODEL_SCHEMA_VERSION}", problems)
         self.assertIn("missing field: producer", problems)
         self.assertIn("conclusion.status outside closed vocabulary", problems)
         self.assertIn("evidence must be a list", problems)

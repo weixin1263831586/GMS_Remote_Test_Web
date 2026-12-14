@@ -12,10 +12,11 @@ from typing import Any, TypedDict
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
 from foundation.error_model import ApiError
 from foundation.log_setup import request_correlation
+from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import stage_task_mirror
 from foundation.timestamps import utc_iso, utc_now
 
-from ..device_operations.execution import release_current_operation_claim
+from ..operation_guards import release_current_operation_claim, require_same_request
 from ..state_machine import (
     DEVICE_COMMAND,
     HOST_COMMANDS,
@@ -34,7 +35,7 @@ def _stop_exit_confirmed(result: Any) -> bool:
     """A stop receipt confirms exit only when the process result says so."""
     if not isinstance(result, dict):
         return False
-    if result.get("remote_confirmation") == "unconfirmed" or result.get("remote_exit_confirmed") is False:
+    if device_result_unconfirmed(result):
         return False
     if result.get("stop_confirmed") is False:
         return False
@@ -173,7 +174,7 @@ class ClusterCommandRepositoryMixin:
     def find_correlated_command(
         self, worker_id: str, command_type: str, key: str, value: str
     ) -> dict[str, Any] | None:
-        if not value or key not in {"automation_run_id", "transfer_id"}:
+        if not value or key not in {"automation_run_id", "transfer_id", "wifi_run_id"}:
             return None
         with self.connect() as conn:
             row = conn.execute(
@@ -382,8 +383,6 @@ class ClusterCommandRepositoryMixin:
                 if existing is not None:
                     command = self._decode(existing) or {}
                     if data.get("command_type") == "device_action":
-                        from ..device_operations.execution import require_same_request
-
                         incoming = data.get("payload") or {}
                         require_same_request(command, incoming.get("owner_id", ""), incoming.get("request_sha256", ""))
                     if attach_to_job:
@@ -427,6 +426,11 @@ class ClusterCommandRepositoryMixin:
                 or (correlation[1] if correlation else "")
                 or f"trace-{uuid.uuid4().hex}"
             )
+            stored_payload = dict(payload)
+            if stored_payload.get("action") == "wifi" and stored_payload.get("verify_wifi") and stored_payload.get("password"):
+                from foundation.secrets import encrypt_secret
+
+                stored_payload["wifi_password_ciphertext"] = encrypt_secret(stored_payload.pop("password"))
             conn.execute("""
                 INSERT INTO cluster_commands
                     (id,worker_id,command_type,job_id,attempt_id,dispatch_token,
@@ -436,7 +440,7 @@ class ClusterCommandRepositoryMixin:
             """, (
                 command_id, data["worker_id"], data["command_type"], job_id,
                 attempt_id, token,
-                json.dumps(data.get("payload", {}), separators=(",", ":")),
+                json.dumps(stored_payload, separators=(",", ":")),
                 operation_id, trace_id, actor_id,
                 data.get("initial_status", "queued"), now, now,
             ))
@@ -599,8 +603,6 @@ class ClusterCommandRepositoryMixin:
                 })
         if failed:
             self.flush_task_status_events()
-        from ..device_operations.execution import release_current_operation_claim
-
         for item in failed:
             if item["payload"].get("claim_source_id"):
                 release_current_operation_claim(self, item["payload"], status="failed")
@@ -889,6 +891,9 @@ class ClusterCommandRepositoryMixin:
             return
         result = command.get("result", {})
         job_status = "running" if status == "running" else status
+        if command.get("command_type") == "start_test" and status != "running" and device_result_unconfirmed(result):
+            # A failed monitor or recovery command does not prove Tradefed exited.
+            job_status = status = "worker_lost"
         if command.get("command_type") == "stop_test":
             # A failed stop, or a terminal status without an observed exit,
             # says nothing about whether the process has left. Keep the lease.

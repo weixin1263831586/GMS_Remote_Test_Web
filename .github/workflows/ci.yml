@@ -476,6 +476,10 @@ jobs:
           make agent-sync-check agent-test PY=python
       - name: Standalone CodeSearch plugin tests
         run: make codesearch-check PY=python
+      - name: First-party version ownership and asset contracts
+        run: make version-check PY=python
+      - name: Native Worker release identity
+        run: cargo test --locked --manifest-path tools/gms-worker-native/Cargo.toml --test release_version
       - name: Agent package lifecycle + registry contract
         # install/update/rollback/bootstrap lifecycle, single-root ZIP
         # contract between the registry and the release builder.

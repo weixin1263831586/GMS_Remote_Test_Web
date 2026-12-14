@@ -326,11 +326,34 @@ class ClusterInventoryRepositoryMixin:
         self,
         worker_id: str,
         devices: list[dict[str, Any]],
-    ) -> None:
-        """Apply a Worker device snapshot without changing its session or heartbeat."""
+        *,
+        expected_generation: int | None = None,
+    ) -> bool:
+        """Apply a Worker device snapshot without changing its session or heartbeat.
+
+        A snapshot carries the inventory a Controller-side probe observed, so it
+        must not outlive the Worker session it was taken in: once the Worker is
+        offline or has re-registered with a newer connection generation, a late
+        snapshot would resurrect schedulable devices for a Worker that cannot
+        serve them. Callers pass the generation they observed; without one the
+        write still requires the Worker to be online.
+        """
         now = utc_iso()
         with self._lock, self.connect() as conn:
+            worker = conn.execute(
+                "SELECT status,session_id,connection_generation FROM cluster_workers WHERE id=?",
+                (worker_id,),
+            ).fetchone()
+            if worker is None:
+                return False
+            if str(worker["status"] or "") == "offline":
+                return False
+            if expected_generation is not None and int(
+                worker["connection_generation"] or 0
+            ) != int(expected_generation):
+                return False
             self._replace_devices(conn, worker_id, devices or [], now)
+        return True
 
     def mark_worker_offline(self, worker_id: str) -> None:
         now = utc_iso()
@@ -589,12 +612,13 @@ class ClusterInventoryRepositoryMixin:
         # ADB, without replacing the reported protocol state.
         claims = {
             claim["device_key"]: claim
-            for claim in self.claims.list_active(worker_id=worker_id or None)
+            for claim in self.claims.list_active(worker_id=worker_id or None, include_isolated=True)
         }
         for device in devices:
             claim = claims.get(str(device.get("id") or ""))
             device["claimed"] = claim is not None
             if claim is not None:
+                device["claim_status"] = claim["status"]
                 device["claim_source_type"] = claim.get("source_type") or ""
                 device["claim_owner_id"] = claim.get("owner_id") or ""
                 device["claim_username"] = claim.get("username") or ""

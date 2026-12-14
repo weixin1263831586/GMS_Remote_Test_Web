@@ -36,6 +36,22 @@ def test_conflicting_evidence_revision_is_not_bound():
     assert matched[0]['evidence_ids'] == ['EV-1']
 
 
+def test_unproved_claim_identifiers_and_ambiguous_evidence_are_not_bound():
+    digest = 'a' * 64
+    ledger = [{'evidence_id': 'EV-1', 'refs': ['kernel/mmap.c']}]
+    for field, value in (('sha256', digest), ('evidence_revision', 'rev-a')):
+        result = {'evidence': [{'reference': 'EV-1', field: value}]}
+        assert bind_claims(result, ledger)[0]['evidence_ids'] == []
+    ledger[0]['sha256'] = digest
+    ledger[0]['evidence_revision'] = 'rev-a'
+    assert bind_claims({'evidence': [{'reference': 'EV-1 and EV-999'}]}, ledger)[0]['evidence_ids'] == []
+    ledger.append({'evidence_id': 'EV-2', 'sha256': digest, 'evidence_revision': 'rev-a'})
+    assert bind_claims({'evidence': [{'reference': 'EV-1 and EV-2', 'sha256': digest}]}, ledger)[0]['evidence_ids'] == ['EV-1', 'EV-2']
+    ledger.append({'evidence_id': 'ev-1', 'sha256': 'b' * 64})
+    assert bind_claims({'evidence': [{'reference': 'EV-1'}]}, ledger)[0]['evidence_ids'] == []
+    assert bind_claims({'evidence': [{'reference': 'kernel/mmap.c'}]}, ledger)[0]['evidence_ids'] == []
+
+
 def test_confirmed_claim_without_a_causal_link_is_rejected():
     gate = {
         'reproducible_source_evidence_count': 1,
@@ -184,14 +200,49 @@ def test_trusted_build_requires_manifest_artifact_and_source():
         resolve_trusted_build(manifest, {'sha256': 'c' * 64, 'build_fingerprint': 'fp'}, source)
         is SourceVersionMatch.CONFLICT
     )
+    trusted_build = {'manifest': manifest, 'artifact': artifact, 'source': source}
     context = report_version_context(
         {'attempt_id': 'attempt-1'},
         has_source_candidates=True,
-        trusted_build={'manifest': manifest, 'artifact': artifact, 'source': source},
+        trusted_build=trusted_build,
+    )
+    assert context['status'] == 'candidate'
+    assert context['trusted_build'] == 'unknown'
+    assert context['missing']
+    context = report_version_context(
+        {'attempt_id': 'attempt-1'},
+        has_source_candidates=True,
+        trusted_build=trusted_build,
+        linked_evidence=[{
+            'attempt_id': 'attempt-1', 'reference': 'device:1',
+            'sha256': 'c' * 64, 'integrity': 'verified',
+            'device_version': {'build_fingerprint': 'fp'},
+        }],
     )
     assert context['status'] == 'confirmed'
     assert context['missing'] == []
     assert context['trusted_build'] == 'source_commit'
+
+
+def test_trusted_build_rejects_conflicting_identifier_aliases():
+    from foundation.diagnosis_version import resolve_trusted_build
+
+    commit, digest = 'a' * 40, 'b' * 64
+    manifest = {'source_commit': commit, 'artifact_sha256': digest, 'build_fingerprint': 'fp'}
+    artifact = {'sha256': digest, 'build_fingerprint': 'fp'}
+    assert resolve_trusted_build(
+        manifest, artifact, {'commit': commit, 'source_commit': 'c' * 40}
+    ) is SourceVersionMatch.CONFLICT
+    assert resolve_trusted_build(
+        manifest, {**artifact, 'artifact_sha256': 'c' * 64}, {'commit': commit}
+    ) is SourceVersionMatch.CONFLICT
+    assert resolve_trusted_build(
+        manifest, artifact, {'commit': commit, 'source_commit': 'HEAD'}
+    ) is SourceVersionMatch.UNKNOWN
+    assert resolve_trusted_build(
+        manifest, {**artifact, 'artifact_sha256': digest.upper()},
+        {'commit': commit, 'source_commit': commit.upper()},
+    ) is SourceVersionMatch.SOURCE_COMMIT
 
 
 def test_version_context_uses_only_verified_current_attempt():
@@ -270,3 +321,64 @@ def test_trusted_build_verifies_report_build_ids_and_provenance():
     )
     assert unverified['trusted_build'] == 'unknown'
     assert unverified['status'] != 'confirmed'
+
+def test_each_causal_claim_must_cite_its_own_reproducible_source():
+    gate = {
+        'reproducible_source_evidence_count': 2,
+        'evidence_ledger': [
+            {'evidence_id': 'source-1', 'reproducible': True, 'source_operation': 'read'},
+            {'evidence_id': 'source-2', 'reproducible': True, 'source_operation': 'read'},
+            {'evidence_id': 'log-1', 'reproducible': False},
+        ],
+        'claim_bindings': [{'evidence_ids': ['source-1']}, {'evidence_ids': ['log-1']}],
+        'causal_links': [
+            {'claim': 'first cause', 'evidence_ids': ['source-1']},
+            {'claim': 'second cause', 'evidence_ids': ['source-2', 'log-1']},
+        ],
+    }
+    result = {'root_cause_type': 'confirmed'}
+    errors = confirmed_source_errors(gate, result)
+    assert any('second cause' in error and 'no cited reproducible source' in error for error in errors)
+    gate['claim_bindings'].append({'evidence_ids': ['source-2']})
+    assert not confirmed_source_errors(gate, result)
+
+
+def test_report_version_projection_cannot_mask_a_persisted_conflict():
+    diagnosis = {
+        'ai_result': {'root_cause': 'model hypothesis', 'root_cause_type': 'confirmed'},
+        'source_version_status': 'confirmed',
+        'claim_bindings': [{'evidence_ids': ['EV-1']}],
+        'evidence_ledger': [
+            {'evidence_id': 'EV-1', 'sha256': 'c' * 64, 'integrity': 'verified'},
+        ],
+        'causal_links': [{'claim': 'cause', 'evidence_ids': ['EV-1']}],
+    }
+    assert report_conclusion_gate(diagnosis)['status'] == 'confirmed'
+    for context in ({'status': 'conflict'}, {'status': 'confirmed', 'trusted_build': 'conflict'}):
+        diagnosis['version_context'] = context
+        gate = report_conclusion_gate(diagnosis)
+        assert gate['status'] == 'unknown'
+        assert 'Conflicting source/build version evidence' in gate['missing_information']
+
+def test_trusted_build_requires_report_binding_and_rejects_conflicting_aliases():
+    trusted = {
+        'manifest': {'source_commit': 'a' * 40, 'artifact_sha256': 'b' * 64,
+                     'build_fingerprint': 'fp', 'build_id': 'build-1'},
+        'artifact': {'sha256': 'b' * 64, 'build_fingerprint': 'fp', 'artifact_id': 'artifact-1'},
+        'source': {'commit': 'a' * 40},
+    }
+    def resolve(report, build=trusted, evidence=()):
+        return report_version_context(
+            report, has_source_candidates=True, trusted_build=build, linked_evidence=evidence,
+        )
+    assert resolve({'build_fingerprint': 'fp'})['trusted_build'] == 'unknown'
+    assert resolve({'build_id': 'build-1'})['status'] == 'confirmed'
+    assert resolve({'build_artifact_id': 'artifact-1'})['status'] == 'confirmed'
+    assert resolve({'build_id': 'different'})['status'] == 'conflict'
+    conflict = {**trusted, 'artifact': {**trusted['artifact'], 'build_id': 'different'}}
+    assert resolve({'build_id': 'build-1'}, conflict)['status'] == 'conflict'
+    wrong_attempt = {
+        'attempt_id': 'other', 'reference': 'device:1', 'sha256': 'c' * 64,
+        'integrity': 'verified', 'device_version': {'build_fingerprint': 'fp'},
+    }
+    assert resolve({'attempt_id': 'actual'}, evidence=[wrong_attempt])['trusted_build'] == 'unknown'

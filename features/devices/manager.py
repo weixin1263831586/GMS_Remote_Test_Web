@@ -9,13 +9,16 @@ import threading
 import time
 from typing import Any
 
+from foundation import adb_suppression
 from foundation.adb_binary import adb_binary
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.error_model import ApiError
+from foundation.fastboot_workflow import factory_reset_with_runner
 from foundation.networking import is_local_host
 from foundation.processes import run_local_command
 from foundation.remote_execution import (
     begin_remote_execution,
+    bound_remote_claim_verifier,
     observe_remote_execution,
     public_remote_execution,
     reconcile_remote_execution,
@@ -23,9 +26,6 @@ from foundation.remote_execution import (
 from foundation.security import is_safe_device_id
 
 from .adb.operations import (
-    FACTORY_RESET_FASTBOOT_WAIT_SECONDS,
-    FACTORY_RESET_FASTBOOTD_WAIT_SECONDS,
-    FACTORY_RESET_FORMAT_TIMEOUT_SECONDS,
     fastboot_reboot_with_runner,
     reboot_with_runner,
     root_and_remount,
@@ -191,6 +191,28 @@ _BLOCKED_ADB_CACHE_SECONDS = 1.0
 _blocked_adb_cache: tuple[float, bool] = (0.0, False)
 
 
+# 本机最后一次成功 ``adb devices`` 的 serial 列表。AOA 回放期间 adb daemon
+# 被压制（见 foundation.adb_suppression），此时不能也不该再跑 adb；沿用
+# 这份观测，让回放目标之外的设备保持原有状态。
+_LAST_LOCAL_ADB_SERIALS: list[str] = []
+_last_local_adb_lock = threading.Lock()
+
+
+def remember_local_adb_serials(serials: list[str]) -> None:
+    with _last_local_adb_lock:
+        _LAST_LOCAL_ADB_SERIALS[:] = list(serials)
+
+
+def remembered_local_adb_serials() -> list[str]:
+    with _last_local_adb_lock:
+        return list(_LAST_LOCAL_ADB_SERIALS)
+
+
+def local_adb_suppressed() -> bool:
+    """True while an AOA session on this host holds the adb daemon."""
+    return adb_suppression.suppressed()
+
+
 def has_blocked_adb_process() -> bool:
     global _blocked_adb_cache
     now = time.monotonic()
@@ -237,6 +259,15 @@ class DeviceManager:
             try:
                 if has_blocked_adb_process():
                     return []
+                if local_adb_suppressed():
+                    # AOA 回放独占主机 adb daemon：本机任何 `adb devices`
+                    # 都会把被压制的 server 拉起来并与 pyusb 抢 accessory
+                    # 设备。沿用最后一次成功枚举——回放期间其余设备的 ADB
+                    # 状态并未变化，按空结果上报会让整机清单变「待确认」。
+                    logger.info(
+                        "[Device] Local adb scan沿用最后一次观测：AOA 回放正在抑制 adb daemon"
+                    )
+                    return remembered_local_adb_serials()
                 acquired = _local_adb_devices_lock.acquire(timeout=_local_adb_lock_wait_seconds)
                 if not acquired:
                     logger.warning("[Device] Local adb devices query skipped because a previous query is still running")
@@ -245,7 +276,9 @@ class DeviceManager:
                 if not result.ok:
                     logger.warning('[Device] Local adb devices failed: %s', result.stderr.strip())
                     return []
-                return DeviceUtils.parse_adb_devices(result.stdout)
+                serials = DeviceUtils.parse_adb_devices(result.stdout)
+                remember_local_adb_serials(serials)
+                return serials
             except Exception as e:
                 logger.error(f"[Device] Error getting local devices: {e}")
                 return []
@@ -580,133 +613,39 @@ class DeviceManager:
         ssh=None,
         claim: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """擦除 userdata 恢复出厂（fastbootd format 路径，SSH 通道）。
-
-        与 worker.device_actions._factory_reset_via_fastboot 同构：
-        user build 丢 MASTER_CLEAR、RK bootloader fastboot 的 erase 不落盘，
-        必须 reboot bootloader → reboot fastboot 进 userspace fastboot →
-        format:f2fs userdata → reboot 并复验离开 fastboot（吞 reboot 时
-        最多重发 3 次）。耗时可达数分钟，调用方已用 to_thread 隔离事件循环。
-        """
+        """Erase userdata through the shared Fastbootd workflow over audited SSH."""
         _require_safe_device_id(device_id)
-        exec_rec = begin_remote_execution("device_factory_reset", **_claim_binding(claim))
-        config = self.config_manager.load_config()
-
-        if ssh is None:
-            ssh = self.ssh_manager.get_connection(config)
+        execution = begin_remote_execution("device_factory_reset", **_claim_binding(claim))
+        created_ssh = ssh is None
+        if created_ssh:
+            ssh = self.ssh_manager.get_connection(self.config_manager.load_config())
             if not ssh:
-                exec_rec = observe_remote_execution(exec_rec, CommandResult(code=1, remote_exit_confirmed=True))
-                return {'success': False, 'error': 'SSH连接失败', **public_remote_execution(exec_rec)}
-            created_ssh = True
-        else:
-            created_ssh = False
+                execution = observe_remote_execution(execution, CommandResult(code=1))
+                return {"success": False, "error": "SSH连接失败", **public_remote_execution(execution)}
 
-        unconfirmed = False
+        def run(argv: list[str], timeout: int) -> CommandResult:
+            return self.ssh_manager.execute_command(ssh, shlex.join(argv), timeout=timeout)
 
-        def _track_result(cmd_result) -> None:
-            nonlocal unconfirmed
-            if _is_unconfirmed_result(cmd_result):
-                unconfirmed = True
+        def validate_fencing() -> None:
+            verifier = bound_remote_claim_verifier()
+            if verifier is None or not verifier(execution.claim_id, execution.claim_generation):
+                raise ApiError.conflict("设备锁已失效或已被其他操作接管，已停止恢复出厂")
 
         try:
-            run_adb = _make_ssh_adb_runner(
-                self.ssh_manager, ssh, device_id, on_result=_track_result,
+            reset = factory_reset_with_runner(device_id, run, validate_fencing=validate_fencing)
+            execution = (
+                reconcile_remote_execution(execution)
+                if reset.unconfirmed
+                else observe_remote_execution(execution, CommandResult(code=0 if reset.success else 1))
             )
-            run_fastboot = _make_ssh_fastboot_runner(
-                self.ssh_manager, ssh, device_id, on_result=_track_result,
-            )
-
-            reboot = run_adb('reboot bootloader', 30)
-            if unconfirmed:
-                exec_rec = reconcile_remote_execution(exec_rec)
-                return {
-                    'success': False,
-                    'error': reboot[0] or '恢复出厂命令远端退出未确认，设备锁已隔离',
-                    'retain_lock': True,
-                    **public_remote_execution(exec_rec),
-                }
-            if reboot[1] != 0:
-                exec_rec = observe_remote_execution(exec_rec, CommandResult(code=reboot[1], remote_exit_confirmed=True))
-                return {'success': False, 'error': reboot[0] or '进入 bootloader 失败', **public_remote_execution(exec_rec)}
-            # 等待设备在 fastboot 枚举（bootloader 启动可达数十秒）。
-            in_fastboot = False
-            deadline = time.monotonic() + FACTORY_RESET_FASTBOOT_WAIT_SECONDS
-            while time.monotonic() < deadline:
-                if device_id in self.get_fastboot_devices(ssh):
-                    in_fastboot = True
-                    break
-                time.sleep(2)
-            if not in_fastboot:
-                exec_rec = observe_remote_execution(exec_rec, CommandResult(code=1, remote_exit_confirmed=True))
-                return {'success': False, 'error': '设备未进入 fastboot 模式，无法执行擦除', **public_remote_execution(exec_rec)}
-            # 切入 fastbootd：bootloader 模式的擦除命令不落盘（RK 实测）。
-            run_fastboot('reboot fastboot', 60)
-            in_fastbootd = False
-            deadline = time.monotonic() + FACTORY_RESET_FASTBOOTD_WAIT_SECONDS
-            while time.monotonic() < deadline:
-                out, code = run_fastboot('getvar is-userspace', 10)
-                if code == 0 and 'is-userspace: yes' in out:
-                    in_fastbootd = True
-                    break
-                time.sleep(2)
-            if not in_fastbootd:
-                exec_rec = observe_remote_execution(exec_rec, CommandResult(code=1, remote_exit_confirmed=True))
-                return {'success': False, 'error': '设备未进入 fastbootd，无法可靠擦除', **public_remote_execution(exec_rec)}
-            wiped = False
-            for fs_args in ('format:f2fs userdata', 'format:ext4 userdata', 'erase userdata'):
-                out, code = run_fastboot(fs_args, FACTORY_RESET_FORMAT_TIMEOUT_SECONDS)
-                if code == 0:
-                    wiped = True
-                    break
-            if not wiped:
-                if unconfirmed:
-                    exec_rec = reconcile_remote_execution(exec_rec)
-                    return {
-                        'success': False,
-                        'error': 'userdata 擦除远端退出未确认，设备锁已隔离',
-                        'retain_lock': True,
-                        **public_remote_execution(exec_rec),
-                    }
-                exec_rec = observe_remote_execution(exec_rec, CommandResult(code=1, remote_exit_confirmed=True))
-                return {
-                    'success': False,
-                    'error': 'userdata 擦除失败（format/erase 均被设备拒绝）',
-                    **public_remote_execution(exec_rec),
-                }
-            # cache 可能不存在（super 动态分区板型），失败不阻断。
-            run_fastboot('erase cache', 120)
-            # bootloader 可能吞掉 reboot：复验离开 fastboot，最多重发 3 次。
-            # get_fastboot_devices 在探测失败时返回空列表；这里不能把
-            # 一次失败的 fastboot devices 当成「已经离开 fastboot」。
-            for _ in range(3):
-                run_fastboot('reboot', 30)
-                for _ in range(6):
-                    probe = self.ssh_manager.execute_command(
-                        ssh, "fastboot devices", timeout=10,
-                    )
-                    if probe.ok and device_id not in DeviceUtils.parse_fastboot_devices(
-                        probe.stdout or probe.stderr
-                    ):
-                        exec_rec = observe_remote_execution(exec_rec, CommandResult(code=0, remote_exit_confirmed=True))
-                        return {
-                            'success': True,
-                            'message': '已擦除 userdata 并重启，设备正在重新开机（首次开机需数分钟）',
-                            **public_remote_execution(exec_rec),
-                        }
-                    time.sleep(3)
-            exec_rec = reconcile_remote_execution(exec_rec)
             return {
-                'success': False,
-                'error': '擦除完成，但设备多次 reboot 请求后仍停留在 fastboot，请手动重启',
-                **public_remote_execution(exec_rec),
+                "success": reset.success,
+                **({"message": reset.message} if reset.success else {"error": reset.output}),
+                **({"retain_lock": True, "timed_out": reset.timed_out} if reset.unconfirmed else {}),
+                **public_remote_execution(execution),
             }
-        except ApiError:
-            raise
-        except Exception as e:
-            logger.error(f"[Device] Error factory-resetting device: {e}")
-            return {'success': False, 'error': str(e)}
         finally:
-            if created_ssh and ssh:
+            if created_ssh:
                 self.ssh_manager.return_connection(ssh)
 
     def remount_device(

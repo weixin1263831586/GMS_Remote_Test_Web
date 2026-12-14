@@ -83,7 +83,7 @@ async function elevateDiskArtifactAudit() {
     await loadDiskArtifactAudit(true);
 }
 
-async function loadSecurityAudit(reset = false) {
+async function loadSecurityAudit(reset = false, viewSignal = null) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', async () => {
             if (await loadSecurityAudit(reset)) showToast('审计日志已刷新', 'success');
@@ -105,7 +105,6 @@ async function loadSecurityAudit(reset = false) {
         securityAuditState.recordsCache = [];
         tbody.setAttribute('aria-busy', 'false');
         tbody.innerHTML = securityAuditGateHtml();
-        updateSecurityAuditLoadMoreButton();
         return false;
     }
 
@@ -129,7 +128,7 @@ async function loadSecurityAudit(reset = false) {
         `;
     }
 
-    const signal = window.GmsPageLifecycle.signalFor('security-audit');
+    const signal = viewSignal || window.GmsPageLifecycle.signalFor('security-audit');
     try {
         const params = getSecurityAuditFilterParams();
         const requestedFilterKey = getSecurityAuditFilterKey();
@@ -139,11 +138,13 @@ async function loadSecurityAudit(reset = false) {
         if (state.authRequired && !state.elevated) return loadSecurityAudit(true);
         const payload = result.data || {};
         const fetchedRecords = payload.records || [];
-        securityAuditState.hasMore = payload.has_more || false;
+        securityAuditState.hasMore = Boolean(payload.has_more && fetchedRecords.length);
 
         if (reset) {
             securityAuditState.recordsCache = fetchedRecords;
             renderSecurityAuditRows(securityAuditState.recordsCache);
+            const scrollHost = tbody.closest('.audit-table-wrap');
+            if (scrollHost) scrollHost.scrollTop = 0;
         } else {
             securityAuditState.recordsCache.push(...fetchedRecords);
             appendSecurityAuditRows(fetchedRecords);
@@ -180,39 +181,47 @@ async function loadSecurityAudit(reset = false) {
         if (requestGeneration === securityAuditState.requestGeneration) {
             securityAuditState.loading = false;
             tbody.setAttribute('aria-busy', 'false');
-            updateSecurityAuditLoadMoreButton();
         }
     }
 }
 
-function updateSecurityAuditLoadMoreButton() {
-    const wrapper = $('audit-load-more-wrapper');
-    if (!wrapper) return;
-    if (securityAuditState.hasMore) {
-        wrapper.innerHTML = `
-            <button class="btn-xs" id="audit-load-more-btn" type="button">
-                加载更多
-            </button>
-        `;
-        wrapper
-            .querySelector('#audit-load-more-btn')
-            .addEventListener('click', loadMoreSecurityAudit);
-    } else {
-        wrapper.innerHTML = '';
-    }
+// The scroll host owns pagination; its listener lives only as long as the
+// active audit-log view. Scrollbar drag, wheel and keyboard scrolling share it.
+let securityAuditScrollSignal = null;
+
+function bindSecurityAuditScrollPagination() {
+    const host = $('security-audit-table-body')?.closest('.audit-table-wrap');
+    const signal = window.GmsPageLifecycle?.viewSignalFor('security-audit', 'logs');
+    if (!host || !signal || signal.aborted || securityAuditScrollSignal === signal) return;
+    securityAuditScrollSignal = signal;
+    const nearBottom = () => {
+        if (signal.aborted || !host.clientHeight || securityAuditState.loading ||
+            !securityAuditState.loaded || !securityAuditState.hasMore ||
+            (state.authRequired && !state.elevated)) return;
+        if (host.scrollHeight - host.clientHeight - host.scrollTop > 96) return;
+        void loadMoreSecurityAudit(signal);
+    };
+    host.addEventListener('scroll', nearBottom, {passive: true, signal});
+    // A subsequent downward wheel can retry a failed request even when the
+    // scrollbar is already at its physical bottom and no scroll event fires.
+    host.addEventListener('wheel', event => {
+        if (event.deltaY > 0) nearBottom();
+    }, {passive: true, signal});
 }
 
-async function loadMoreSecurityAudit() {
-    if (!securityAuditState.hasMore || securityAuditState.loading) return;
+async function loadMoreSecurityAudit(signal = null) {
+    if (signal?.aborted || !securityAuditState.hasMore || securityAuditState.loading) return;
     if (securityAuditState.currentFilterParams !== getSecurityAuditFilterKey()) {
-        await loadSecurityAudit(true);
+        await loadSecurityAudit(true, signal);
         return;
     }
+    const generation = securityAuditState.requestGeneration;
     const previousOffset = securityAuditState.offset;
     securityAuditState.offset += securityAuditState.limit;
     const requestedOffset = securityAuditState.offset;
-    const loaded = await loadSecurityAudit(false);
-    if (!loaded && securityAuditState.offset === requestedOffset) {
+    const loaded = await loadSecurityAudit(false, signal);
+    if (!loaded && generation === securityAuditState.requestGeneration &&
+        securityAuditState.offset === requestedOffset) {
         securityAuditState.offset = previousOffset;
     }
 }
@@ -573,7 +582,12 @@ async function switchSecurityAuditView(view) {
     if (selected === 'disk' && (
         !diskArtifactAuditState.loaded || (state.authRequired && !state.elevated)
     )) await loadDiskArtifactAudit(true);
-    if (selected === 'logs' && !securityAuditState.loaded) await loadSecurityAudit(true);
+    if (selected === 'logs') {
+        bindSecurityAuditScrollPagination();
+        if (!securityAuditState.loaded || (state.authRequired && !state.elevated)) {
+            await loadSecurityAudit(true);
+        }
+    }
 }
 
 

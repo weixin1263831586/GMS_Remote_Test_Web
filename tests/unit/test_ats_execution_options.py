@@ -71,12 +71,60 @@ def test_progress_parser_never_treats_plain_failure_text_as_final_result():
 
 def test_telemetry_stays_bound_to_owner_and_exact_attempt():
     run = {'created_by': 'alice', 'cluster_job_id': 'job', 'attempt_id': 'attempt'}
-    repo = SimpleNamespace(get_job=lambda _: {'id': 'job', 'owner_id': 'bob', 'current_attempt_id': 'attempt'})
-    assert not run_progress(run, SimpleNamespace(repository=repo))['available']
-    repo.get_job = lambda _: {'id': 'job', 'owner_id': 'alice', 'current_attempt_id': 'attempt'}
-    repo.recent_job_progress = lambda *_: [{'created_at': '2026-10-31T00:00:00Z', 'payload': {'progress': {
+    repo = SimpleNamespace(record=lambda _: {'id': 'job', 'owner_id': 'bob', 'current_attempt_id': 'attempt'})
+    assert not run_progress(run, SimpleNamespace(jobs=repo))['available']
+    repo.record = lambda _: {'id': 'job', 'owner_id': 'alice', 'current_attempt_id': 'attempt'}
+    repo.progress = lambda *_: [{'created_at': '2026-10-31T00:00:00Z', 'payload': {'progress': {
         'kind': 'module', 'module': 'CtsExampleTestCases', 'state': 'running', 'abi': 'arm64-v8a'}}}]
-    repo.job_last_output_at = lambda *_: '2026-10-31T00:00:00Z'
-    data = run_progress(run, SimpleNamespace(repository=repo))
+    repo.last_output_at = lambda *_: '2026-10-31T00:00:00Z'
+    data = run_progress(run, SimpleNamespace(jobs=repo))
     assert data['modules'][0]['state'] == 'running'
     assert data['partial'] is True
+
+
+def test_verified_wifi_requires_association_ip_and_validated_matching_network():
+    from foundation.device_action_spec import wifi_connection_verified
+
+    status = 'Wifi is connected to "Lab"\nWifiInfo: SSID: "Lab", IP: /192.168.1.20'
+    good = 'NetworkAgentInfo{ Transports: WIFI Capabilities: INTERNET&VALIDATED SSID: "Lab" }'
+    assert wifi_connection_verified("Lab", status, good)
+    assert not wifi_connection_verified("Other", status, good)
+    assert not wifi_connection_verified("Lab", status, good.replace("VALIDATED", "CAPTIVE_PORTAL"))
+    assert not wifi_connection_verified("Lab", status, good.replace("WIFI", "CELLULAR"))
+    assert not wifi_connection_verified("Lab", status, good.replace('"Lab"', '"Other"'))
+    assert not wifi_connection_verified("Lab", status.replace("192.168.1.20", "0.0.0.0"), good)
+
+
+def test_workflow_wifi_never_accepts_inline_credentials():
+    import pytest
+
+    from features.automation.plan_models import workflow_wifi_ssid
+
+    assert workflow_wifi_ssid({}) == ""
+    assert workflow_wifi_ssid({"wifi": {"ssid": "Lab"}}) == "Lab"
+    with pytest.raises(ValueError):
+        workflow_wifi_ssid({"wifi": {"ssid": "Lab", "password": "secret"}})
+
+
+def test_wifi_validation_never_uses_a_capability_name_from_ssid_or_another_transport():
+    from foundation.device_action_spec import wifi_connection_verified
+
+    status = 'Wifi is connected to "VALIDATED"\nWifiInfo: SSID: "VALIDATED", IP: /192.168.1.3'
+    assert not wifi_connection_verified(
+        "VALIDATED", status,
+        'NetworkAgentInfo{ Transports: WIFI Capabilities: INTERNET SSID: "VALIDATED" }',
+    )
+    status = status.replace("VALIDATED", "Lab")
+    assert wifi_connection_verified(
+        "Lab", status,
+        'NetworkAgentInfo{ LinkAddresses: [192.168.1.3/24]\n Transports: WIFI Capabilities: INTERNET&VALIDATED }',
+    )
+    assert not wifi_connection_verified(
+        "Lab", status,
+        'NetworkAgentInfo{ LinkAddresses: [192.168.1.3/24] Transports: WIFI Capabilities: INTERNET }\n'
+        'NetworkAgentInfo{ Transports: CELLULAR Capabilities: INTERNET&VALIDATED }',
+    )
+    assert not wifi_connection_verified(
+        "Lab", status,
+        'NetworkAgentInfo{ LinkAddresses: [192.168.1.3/24] Transports: WIFI Capabilities: INTERNET&VALIDATED SSID: "Other" }',
+    )

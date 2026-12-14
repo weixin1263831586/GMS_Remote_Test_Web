@@ -132,8 +132,7 @@
 .tech-dialog .tech-field-stack > label { min-width: 0;  }
 .tech-dialog :is(input,select,textarea)::placeholder { color: var(--text-muted); opacity: 1; }
 .tech-dialog :is(input,select,textarea):disabled { opacity: var(--ui-disabled-opacity); }
-.tech-dialog input:is([type=checkbox],[type=radio],[type=file],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image]):focus-visible,
-.tech-dialog :is(.modal-close,.ui-icon-button,.modal-window-header-actions button):focus-visible { outline: 2px solid var(--tech-bright); outline-offset: 3px; }
+.tech-dialog input:is([type=checkbox],[type=radio],[type=file],[type=range],[type=color]):focus-visible { outline: 2px solid var(--tech-bright); outline-offset: 3px; }
 :is(.modal,.modal-backdrop,.auth-gate) .tech-dialog :is(.modal-buttons,.modal-footer,.modal-actions,.tech-dialog-footer,.agent-access-form-actions) {
   background: transparent; border-top-color: var(--ui-modal-border);
 }
@@ -380,7 +379,7 @@
 .tech-dialog .modal-guide-command { color: var(--primary-light); }
 .tech-upload-zone { min-height: 150px; display: grid; place-content: center; border: 1px solid var(--primary-light); border-radius: var(--ui-radius-card); background: var(--tech-panel); color: var(--text-secondary); padding: var(--ui-spacing-lg); text-align: center; }
 .tech-upload-zone[role=button] { cursor: pointer; margin-top: var(--ui-spacing-sm); }
-.tech-upload-zone:focus-visible { outline: 2px solid var(--tech-bright); outline-offset: 3px; }
+.tech-upload-zone:not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible { outline: 2px solid var(--tech-bright); outline-offset: 3px; }
 .modal-upload-caption { margin-top: var(--ui-spacing-xs); }
 .tech-dialog .modal-icon-preview { text-align: center; margin-top: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); background: var(--tech-input); border-radius: var(--ui-radius-card); }
 .modal-icon-preview-label { color: var(--text-secondary); margin-bottom: var(--ui-spacing-xs); }
