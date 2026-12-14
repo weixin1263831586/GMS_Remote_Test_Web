@@ -172,6 +172,42 @@ def test_auto_retry_is_failure_only_bounded_delayed_and_keeps_worker(context):
     assert service.store.get_run(last['id'])['followup_state'] == 'retry_limit_reached'
 
 
+def test_retry_preserves_parent_build_and_report_lineage_without_inheriting_execution(context):
+    planner, service, owner, _, _ = context
+    root = service.create_run(step(retries=2), created_by=owner.id, principal=owner)
+    finish(service, root['id'], failed=1)
+    seed_run(service.store, root['id'], jenkins_build_number='build-1',
+             build_artifact_id='artifact-1', cluster_job_id='job-1',
+             attempt_id='attempt-1', report_timestamp='timestamp-1',
+             gerrit_change_id='123', gerrit_patchset='7')
+    planner.tick()
+    child = next(run for run in service.list_runs() if run['id'] != root['id'])
+    assert child['jenkins_build_number'] == 'build-1'
+    assert child['build_artifact_id'] == 'artifact-1'
+    assert child['gerrit_change_id'] == '123'
+    assert child['gerrit_patchset'] == '7'
+    assert child['cluster_job_id'] == child['attempt_id'] == child['report_id'] == ''
+    detail = service.store.get_run(child['id'])
+    result = json.loads(detail['result_json'])
+    assert result['retry_origin']['cluster_job_id'] == 'job-1'
+    assert result['retry_origin']['attempt_id'] == 'attempt-1'
+    assert result['retry_origin']['report_id'] == 'report-' + root['id']
+    assert 'post_flash' not in result
+
+
+def test_retry_with_inherited_fingerprint_requires_fresh_matching_observation(context):
+    planner, service, owner, _, _ = context
+    root = service.create_run(step(retries=2), created_by=owner.id, principal=owner)
+    plan = json.loads(root['test_plan_json'])
+    plan['retry_fingerprint'] = 'expected'
+    finish(service, root['id'], failed=1)
+    seed_run(service.store, root['id'], test_plan_json=json.dumps(plan),
+             result_json=json.dumps({'post_flash': {'verified': True, 'fingerprint': 'other'}}))
+    planner.tick()
+    assert len(service.list_runs()) == 1
+    assert service.store.get_run(root['id'])['followup_state'] == 'missing_retry_firmware_identity'
+
+
 @pytest.mark.parametrize(('status', 'folder'), [
     ('test_failed', 'valid'), ('cancelled', 'valid'), ('completed', ''), ('completed', '../other'),
 ])
