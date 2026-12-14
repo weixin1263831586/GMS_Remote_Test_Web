@@ -785,7 +785,8 @@ def resolve_firmware_share_record(
     except _AuthError:
         return {"ok": False, "reason": "固件分享认证失败"}
     except _RemoteAccessError as exc:
-        return {"ok": False, "reason": str(exc)}
+        return {"ok": False, "reason": str(exc),
+                "retry": isinstance(exc, _RemoteTimeoutError)}
     except ValueError as exc:
         return {"ok": False, "reason": f"固件分享不可用: {exc}"}
     if info.get("size", 0) <= 0:
@@ -830,6 +831,10 @@ def resolve_firmware_share_record(
         if total != int(info["size"]):
             return {"ok": False, "reason": f"固件下载不完整: 期望 {info['size']}，实际 {total}"}
         temporary.replace(target)
+    except (TimeoutError, ConnectionError):
+        # The temporary file is removed below; no partially downloaded
+        # artifact becomes visible, so retrying this read is safe.
+        return {"ok": False, "reason": "固件下载连接中断或超时", "retry": True}
     finally:
         temporary.unlink(missing_ok=True)
     return {
