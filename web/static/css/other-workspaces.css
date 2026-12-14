@@ -239,7 +239,6 @@
 #page-security-audit .audit-log-table :is(th:nth-child(2),th:nth-child(3),th:nth-child(6)),
 #page-security-audit .audit-log-table :is(td:nth-child(2),td:nth-child(3),td:nth-child(6)) { text-align: center; }
 #page-security-audit.page-ui-rework .audit-log-table tbody td {
-    max-width: 0;
      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #page-security-audit .audit-log-row { cursor: pointer; }
@@ -315,7 +314,6 @@
 #page-security-audit .audit-mail-table th:last-child,
 #page-security-audit .audit-mail-table td:last-child { text-align:center; }
 #page-security-audit.page-ui-rework .audit-mail-table tbody td {
-    max-width:0;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 #page-security-audit .audit-mail-row { cursor:pointer; }

@@ -59,12 +59,16 @@ function selectDiskArtifact(id) {
         ['参考阈值', Number(item.age_days || 0) + ' 天'],
         ['审计状态', diskAuditStatusText(item)],
     ];
-    const factHtml = ([label, value]) =>
-        '<div><span>' + escapeHtml(label) + '</span><strong title="' +
+    const factHtml = ([label, value], divider = false) =>
+        (divider ? '<div class="audit-disk-fact-divider">' : '<div>') +
+        '<span>' + escapeHtml(label) + '</span><strong title="' +
         escapeJsAttr(value) + '">' + escapeHtml(value) + '</strong></div>';
     // The audit sidebar keeps every category fact visible. Compact layout
     // is owned by audit-disk.css; no second disclosure/scroll path is needed.
-    const facts = fields.map(factHtml).join('');
+    const facts = [fields[0], fields[1], fields[2], fields[5], fields[8]]
+        .map(field => factHtml(field)).join('') +
+        [fields[3], fields[4], fields[6], fields[7]]
+            .map((field, index) => factHtml(field, index === 0)).join('');
     const breakdown = Array.isArray(item.breakdown) ? item.breakdown : [];
     const fileTypeFacts = breakdown.length ?
         '<div class="audit-disk-breakdown-title">文件类型占用（前 6 项）</div>' +

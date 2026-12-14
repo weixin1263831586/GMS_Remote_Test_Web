@@ -16,6 +16,7 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                 diskArtifactAuditState.items = [{
                     id: 'firmware', name: '固件分片暂存',
                     scope: 'Controller', bytes: 184 * 1024 * 1024,
+                    location: 'uploads/gms_firmware_uploads', group: '固件', priority: '高',
                     aged_bytes: 0, aged_files: 0, files: 1, directories: 1,
                     older_7d_bytes: 0, older_30d_bytes: 0, older_90d_bytes: 0,
                     cleanup: '条件清理', age_days: 1, present: true,
@@ -23,7 +24,8 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                     description: '成功烧写后清理，失败分片依赖后续上传或过期回收',
                     breakdown: [{type: '.img', files: 1, bytes: 184 * 1024 * 1024}],
                 }];
-                selectDiskArtifact('firmware');
+                diskArtifactAuditState.loaded = true;
+                filterDiskArtifacts();
             }""")
             for width, height in ((1912, 914), (1792, 856)):
                 with self.subTest(viewport=(width, height)):
@@ -32,18 +34,25 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                         const side = document.querySelector('#audit-disk-panel .audit-side-panels');
                         const details = side.querySelectorAll('details');
                         const rect = side.getBoundingClientRect();
+                        const row = document.querySelector('#audit-disk-table-body tr[data-artifact-id]');
+                        const scanValue = side.querySelector('#audit-disk-scan-cost');
+                        const scanLabel = scanValue.previousElementSibling;
+                        const bounds = node => node.getBoundingClientRect();
+                        const notes = side.querySelector('.audit-notes-list');
                         return {
                             gutter: getComputedStyle(side).scrollbarGutter,
                             overflow: getComputedStyle(side).overflowY,
                             hasScrollbar: side.scrollHeight > side.clientHeight + 1,
                             count: side.querySelectorAll(':scope > .audit-side-card').length,
-                            notesCollapsed: [...details].every(detail => !detail.open),
+                            notesVisible: details.length === 0 && bounds(notes).height > 0,
+                            scanValueAligned: Math.abs(bounds(scanValue).top - bounds(scanLabel).top) <= 2,
+                            cellWidths: Array.from(row.cells, cell => bounds(cell).width),
                             noEvidenceDisclosure: !side.querySelector('.audit-disk-extra'),
                             categoryEvidenceVisible: !!side.querySelector(
                                 '#audit-disk-detail .audit-disk-breakdown-grid > div'
                             )?.getClientRects().length,
                             scanEvidenceVisible: !!side.querySelector(
-                                '.audit-disk-scope-extra #audit-disk-scan-cost'
+                                '.audit-mail-facts #audit-disk-scan-cost'
                             )?.getClientRects().length,
                             lastBottom: side.lastElementChild.getBoundingClientRect().bottom,
                             bottom: rect.bottom,
@@ -56,15 +65,15 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                     self.assertEqual(layout["gutter"], "auto", layout)
                     self.assertEqual(layout["overflow"], "auto", layout)
                     self.assertEqual(layout["count"], 3, layout)
-                    self.assertTrue(layout["notesCollapsed"], layout)
+                    self.assertTrue(layout["notesVisible"], layout)
+                    self.assertTrue(layout["scanValueAligned"], layout)
+                    self.assertTrue(all(width >= 60 for width in layout["cellWidths"]), layout)
                     self.assertTrue(layout["noEvidenceDisclosure"], layout)
                     self.assertTrue(layout["categoryEvidenceVisible"], layout)
                     self.assertTrue(layout["scanEvidenceVisible"], layout)
                     self.assertTrue(layout["evidencePreserved"], layout)
                     self.assertFalse(layout["hasScrollbar"], layout)
                     self.assertLessEqual(layout["lastBottom"], layout["bottom"] + 1, layout)
-            page.locator(".audit-notes-card summary").click()
-            self.assertTrue(page.locator(".audit-notes-card").evaluate("el => el.open"))
         finally:
             page.close()
 
@@ -115,7 +124,7 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                             const notesRect = cards[cards.length - 1].getBoundingClientRect();
                             return {
                                 sideOverflow: getComputedStyle(side).overflowY,
-                                tableOverflow: getComputedStyle(table).overflowY,
+                                tableOverflow: getComputedStyle(table.querySelector('table.ui-table--scroll-rows > tbody') || table).overflowY,
                                 scrollable: scrolled,
                                 scrollTop: side.scrollTop,
                                 notesBottom: notesRect.bottom,

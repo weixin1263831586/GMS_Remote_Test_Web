@@ -288,24 +288,22 @@
                                 <div><span>本机 Worker</span><strong id="audit-disk-worker-bytes">-</strong></div>
                                 <div><span>系统盘已用</span><strong id="audit-disk-disk-used">-</strong></div>
                                 <div><span>系统盘剩余</span><strong id="audit-disk-free">-</strong></div>
+                                <div class="audit-disk-fact-divider"><span>远端 Worker</span><strong>未接入扫描</strong></div>
+                                <div><span>Windows Source</span><strong>未接入扫描</strong></div>
+                                <div><span>扫描耗时</span><strong id="audit-disk-scan-cost">-</strong></div>
+                                <div><span>遍历条目</span><strong id="audit-disk-visited">-</strong></div>
                             </div>
-                            <div class="audit-disk-scope-extra" aria-label="补充扫描信息">
-                                    <div><span>远端 Worker</span><strong>未接入扫描</strong></div>
-                                    <div><span>Windows Source</span><strong>未接入扫描</strong></div>
-                                    <div><span>扫描耗时</span><strong id="audit-disk-scan-cost">-</strong></div>
-                                    <div><span>遍历条目</span><strong id="audit-disk-visited">-</strong></div>
-                                    <p class="audit-disk-scope-note">系统盘已用空间包含 SDK、固件、套件及系统数据，不等于已统计产物；远端套件未接入</p>
-                            </div>
+                            <div class="audit-side-footnote">系统盘已用空间包含 SDK、固件、套件及系统数据，不等于已统计产物；远端套件未接入</div>
                         </section>
-                        <details class="audit-side-card ui-panel-frame ui-aside-card audit-notes-card">
-                            <summary class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>只读审计说明</strong></summary>
+                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-notes-card">
+                            <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>只读审计说明</strong></div>
                             <ul class="audit-notes-list">
                                 <li>仅扫描服务端预定义目录，不支持输入任意服务器路径</li>
                                 <li>刷新、筛选和查看详情不会修改或删除任何文件</li>
                                 <li>扫描有时间和文件数量上限，超限会标记不完整</li>
                                 <li>包含用户报告、分析证据和共享固件，禁止仅凭文件年龄清理</li>
                             </ul>
-                        </details>
+                        </section>
                     </aside>
                 </div>
             </div>
