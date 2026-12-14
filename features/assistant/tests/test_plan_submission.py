@@ -76,32 +76,52 @@ async def test_start_exception_clears_run_and_anchor(monkeypatch, stage, cancell
 
 
 @pytest.mark.asyncio
-async def test_old_monitor_finishing_analysis_keeps_new_run(monkeypatch):
+async def test_legacy_monitor_recovery_remains_read_only_and_cannot_clobber_new_run(monkeypatch):
     from features.assistant import api, session_registry, test_runs
 
     session = {
         "session_id": "s-analysis", "client_id": "alice", "owner_id": "alice",
         "active_run": {
-            "plan": {"policy": {"analyze_on_failure": True}}, "monitor_token": "old",
+            "plan": {"policy": {"analyze_on_failure": True, "retry_count": 2}},
+            "monitor_token": "old",
         },
         "messages": [], "steps": [],
     }
     replacement = {"monitor_token": "new", "cluster_job_id": "new-job"}
 
-    async def finish_analysis(*_args):
+    def observe_failed(_report):
+        # A new run supersedes this historical reader during report analysis.
         session["active_run"] = replacement
         session["status"] = "monitoring"
+        return True
+
+    async def no_wait(_delay):
+        return None
 
     monkeypatch.setitem(api._agent_sessions, session["session_id"], session)
     monkeypatch.setattr(test_runs, "_latest_report_for_client", lambda *_a, **_kw: {"timestamp": "r1"})
-    monkeypatch.setattr(test_runs, "_report_failed", lambda _: True)
-    monkeypatch.setattr(test_runs, "_run_failure_analysis_pipeline", finish_analysis)
+    monkeypatch.setattr(test_runs, "_report_failed", observe_failed)
+    monkeypatch.setattr(test_runs.asyncio, "sleep", no_wait)
+    start_test = AsyncMock()
+    monkeypatch.setattr(test_runs, "_start_test_with_plan", start_test)
     clear_anchor = Mock()
     monkeypatch.setattr(session_registry, "clear_session_anchor", clear_anchor)
     await api._monitor_agent_run(session["session_id"], SimpleNamespace(), "old")
+    start_test.assert_not_awaited()
     assert session["active_run"] is replacement
     assert session["status"] == "monitoring"
     clear_anchor.assert_not_called()
+
+
+def test_historical_monitor_has_no_execute_retry_or_analysis_calls():
+    import inspect
+
+    from features.assistant.test_runs import _monitor_agent_run
+
+    source = inspect.getsource(_monitor_agent_run)
+    assert "_start_test_with_plan(" not in source
+    assert "_run_failure_analysis_pipeline(" not in source
+    assert "_run_pre_actions(" not in source
 
 
 @pytest.mark.asyncio

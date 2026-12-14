@@ -16,7 +16,6 @@ from features.assistant.failure_analysis import (
     _latest_report_for_client,
     _report_failed,
     _report_for_cluster_job,
-    _run_failure_analysis_pipeline,
 )
 from features.assistant.session_log import (
     _append_message,
@@ -173,17 +172,14 @@ async def _monitor_agent_run(
 
     plan = session.get("pending_plan") or session.get("active_run", {}).get("plan")
     # 恢复会话（Controller 重启后从锚点重建）没有持久化 plan（防凭据落盘），
-    # 降级为纯跟踪：等待任务终态、关联报告、更新工作区；retry/分析因缺少
-    # 计划与凭据自动跳过（policy 视为空）。非恢复会话无 plan 则无需监控。
+    # 仅恢复只读状态与报告，绝不发起 Wi-Fi、测试、Retry 或独立诊断。
+    # 非恢复会话无 plan 则无需监控。
     if not plan and not session.get("recovered"):
         return
-    policy = (plan or {}).get("policy", {})
     # Continued monitoring uses the owner stored when the run was started.
     report_owner_id = str(session.get("owner_id") or "")
     if not report_owner_id:
         return
-    retries_left = int(policy.get("retry_count") or 0)
-    attempt = 0
     latest_report_timestamp = None
     baseline_report_timestamp = (session.get("active_run") or {}).get("baseline_report_timestamp")
 
@@ -270,35 +266,14 @@ async def _monitor_agent_run(
                 })
                 _save_session_anchor(session)
 
-                if failed and retries_left > 0 and latest_report_timestamp:
-                    attempt += 1
-                    retries_left -= 1
+                # Historical Agent sessions are read-only observers. ATS owns
+                # every new Wi-Fi action, retry and diagnostic task; recovery
+                # must never re-dispatch an old operation with stale consent.
+                if failed:
                     _append_message(
                         session, "assistant",
-                        f"检测到失败，开始第 {attempt} 次 retry：{latest_report_timestamp}",
-                    )
-                    payload = await _start_test_with_plan(
-                        session, request_shim, plan, latest_report_timestamp
-                    )
-                    if not payload.get("success"):
-                        if _monitor_run_is_current(session, monitor_token):
-                            _finish_run_state(session, "error", monitor_token=monitor_token)
-                            _append_message(
-                                session, "assistant",
-                                f"retry 启动失败：{payload.get('error') or payload.get('message')}",
-                            )
-                        return
-                    continue
-
-                if failed and policy.get("analyze_on_failure") and report:
-                    session["status"] = "analyzing"
-                    await _run_failure_analysis_pipeline(
-                        session, plan, report, request_shim
-                    )
-                elif failed:
-                    _append_message(
-                        session, "assistant",
-                        f"集群测试失败。任务：{cluster_job_id}，报告：{latest_report_timestamp or '未生成'}",
+                        f"历史集群测试失败。任务：{cluster_job_id}，报告：{latest_report_timestamp or '未生成'}。"
+                        "如需 Retry，请通过 GMS ATS 创建新运行。",
                     )
                 else:
                     _append_message(
@@ -342,30 +317,16 @@ async def _monitor_agent_run(
                 failed = False
                 _append_step(session, "读取测试报告", "warning", "没有找到本次测试报告")
 
-            if failed and retries_left > 0 and latest_report_timestamp:
-                attempt += 1
-                retries_left -= 1
-                _append_message(session, "assistant", f"检测到失败，开始第 {attempt} 次 retry：{latest_report_timestamp}")
-                payload = await _start_test_with_plan(session, request_shim, plan, latest_report_timestamp)
-                if not payload.get("success"):
-                    if _monitor_run_is_current(session, monitor_token):
-                        _finish_run_state(session, "error", monitor_token=monitor_token)
-                        _append_message(session, "assistant", f"retry 启动失败：{payload.get('error') or payload.get('message')}")
-                    return
-                baseline_report_timestamp = latest_report_timestamp
-                continue
-
             if not _monitor_run_is_current(session, monitor_token):
                 # 已被新一轮计划替换：不再改共享状态，终态与锚点清理由新任务负责。
                 return
 
-            if failed and policy.get("analyze_on_failure") and latest_report_timestamp and report:
-                session["status"] = "analyzing"
-                await _run_failure_analysis_pipeline(
-                    session, plan, report, request_shim
+            if failed:
+                _append_message(
+                    session, "assistant",
+                    f"历史测试存在失败，报告：{latest_report_timestamp or '未找到'}。"
+                    "历史监控不会自动 Retry 或启动独立诊断；请在 GMS ATS 中继续处理。",
                 )
-            elif failed:
-                _append_message(session, "assistant", f"测试完成但有失败。最近报告：{latest_report_timestamp or '未找到'}")
             else:
                 _append_message(session, "assistant", f"测试完成，未检测到失败报告。最近报告：{latest_report_timestamp or '未找到'}")
 
