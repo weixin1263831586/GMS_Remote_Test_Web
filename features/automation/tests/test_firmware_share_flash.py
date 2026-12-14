@@ -273,3 +273,31 @@ def test_running_flash_persists_digest_checkpoint_before_next_advance(tmp_path):
         "command_id": "cmd-1", "stage_id": "stage-1", "firmware_sha256": "a" * 64,
     }
 
+def test_report_matching_attempt_cannot_override_build_identity():
+    session = FakeSession()
+    session.queue(FakeResponse(json_data={"reports": [{
+        "cluster_job_id": "job-1", "attempt_id": "attempt-1",
+        "automation_run_id": "ats-1", "build_id": "different-build",
+        "report_id": "report-1",
+    }]}))
+    result = HttpAutomationExecutor(session=session).collect_report({
+        "id": "ats-1", "cluster_job_id": "job-1", "attempt_id": "attempt-1",
+        "jenkins_build_number": "build-1",
+    })
+    assert not result["success"]
+    assert "build_id" in result["error"]
+
+
+def test_retry_fingerprint_cannot_override_configured_identity():
+    executor = HttpAutomationExecutor(session=FakeSession())
+    executor._verify_cluster_post_flash = Mock()
+    result = executor.verify_post_flash({
+        "test_plan_json": json.dumps({
+            "retry_fingerprint": "old-fingerprint",
+            "flash": {"mode": "skip", "verify": {"fingerprint": "different"}},
+        }),
+    })
+    assert not result["success"]
+    assert not result["retry"]
+    executor._verify_cluster_post_flash.assert_not_called()
+
