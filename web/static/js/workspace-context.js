@@ -16,6 +16,7 @@
     let persistPromise = null;
     let persistQueued = false;
     let revision = 0;
+    let navigationSequence = 0;
     // 单一真值：local worker ID 由 shell 模板启动注入（真实 cluster 配置），
     // Cluster Status 仅作校验回填；DEFAULT 仅在无 bootstrap 的极端环境兜底。
     let localWorkerId = String(
@@ -175,6 +176,7 @@
     }
 
     function navigate(page, patch = {}) {
+        const sequence = ++navigationSequence;
         update({...navigationPatch(patch), origin_page: page}, {source: 'navigate'});
         if (typeof window.switchPage === 'function') window.switchPage(page, null);
         const frame = frameForPage(page);
@@ -182,7 +184,11 @@
         // 会落进空白文档而丢失，目标页收不到 navigate 语义。改为在文档
         // load 后补发一次；已就绪的帧仍走同步通道。
         if (frame && frame.dataset.surfaceReadyReceived !== 'true') {
-            const deliver = () => postToFrame(page, 'workspace-context-navigate');
+            const deliver = () => {
+                if (sequence === navigationSequence && activePage === page) {
+                    postToFrame(page, 'workspace-context-navigate');
+                }
+            };
             frame.addEventListener('load', deliver, {once: true});
             // load 事件可能已经错过（documentLoaded 为 true 的热帧）：
             // 再补一次同步投递，重复消息由子页 applyingWorkspaceContext 幂等。

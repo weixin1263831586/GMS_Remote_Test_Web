@@ -17,6 +17,9 @@ async function openRunAnalysis(event, runId) {
         return;
     }
     window.GmsEmbeddedWorkspace?.navigate('report-analysis', {
+        worker_id: run.worker_id || atsLocalWorkerId,
+        cluster_job_id: run.cluster_job_id || '',
+        attempt_id: run.attempt_id || '',
         automation_run_id: run.id,
         report_id: run.report_id || '',
         report_timestamp: run.report_timestamp,

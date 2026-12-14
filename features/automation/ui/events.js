@@ -21,6 +21,8 @@ async function readEvents(runId, signal, open, exact, expectedJobId) {
         attempt_id: run?.attempt_id || '',
         report_id: run?.report_id || '',
         report_timestamp: run?.report_timestamp || '',
+        artifact_id: '',
+        redmine_issue_id: run?.redmine_issue_id || '',
         gerrit_change_id: run?.gerrit_change_id || '',
         gerrit_patchset: run?.gerrit_patchset || '',
         origin_page: 'automation'

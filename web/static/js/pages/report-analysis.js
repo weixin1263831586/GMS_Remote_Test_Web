@@ -562,20 +562,25 @@ function displayReportAnalysis(data) {
     window.currentReportName = data.report_name || '';
     window.currentReportAnalysisData = data;
     const provenance = data.provenance || {};
-    if (Object.keys(provenance).length) {
-        window.GmsWorkspace?.update({
-            cluster_job_id: provenance.cluster_job_id || '',
-            attempt_id: provenance.attempt_id || '',
-            automation_run_id: provenance.automation_run_id || '',
-            report_id: data.report_id || provenance.report_id || '',
-            report_timestamp: data.report_timestamp || provenance.timestamp || '',
-            artifact_id: provenance.artifact_id || '',
-            gerrit_change_id: provenance.gerrit_change_id || '',
-            gerrit_patchset: provenance.gerrit_patchset || '',
-            redmine_issue_id: provenance.redmine_issue_id || '',
-            origin_page: 'report-analysis'
-        }, {source: 'report-analysis'});
+    const runCandidate = String(provenance.automation_run_id || '');
+    const provenanceContext = {
+        cluster_job_id: provenance.cluster_job_id || '',
+        attempt_id: provenance.attempt_id || '',
+        automation_run_id: runCandidate.startsWith('agent-op:') ? '' : runCandidate,
+        report_id: data.report_id || provenance.report_id || '',
+        report_timestamp: data.report_timestamp || provenance.timestamp || '',
+        artifact_id: provenance.artifact_id || '',
+        gerrit_change_id: provenance.gerrit_change_id || '',
+        gerrit_patchset: provenance.gerrit_patchset || '',
+        redmine_issue_id: provenance.redmine_issue_id || '',
+        origin_page: 'report-analysis'
+    };
+    if (provenance.worker_id) {
+        provenanceContext.worker_id = provenance.worker_id;
+        provenanceContext.scope_mode = 'cluster';
     }
+    // Even an uploaded report without provenance must replace old anchors.
+    window.GmsWorkspace?.update(provenanceContext, {source: 'report-analysis'});
 
     if (DEBUG) debugLog('[displayReportAnalysis] Current report name:', window.currentReportName);
 
@@ -717,12 +722,14 @@ function displayReportAnalysis(data) {
             <div class="report-provenance ui-table-actions">
                 ${fields.map(([label, value]) => `<span class="report-provenance-chip" title="${escapeHtml(String(value))}"><b>${escapeHtml(label)}</b> ${escapeHtml(value)}</span>`).join('')}
                 ${provenance.cluster_job_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="cluster" data-busy-size="long">打开集群任务</button>' : ''}
-                ${provenance.automation_run_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="automation" data-busy-size="plain">打开 ATS</button>' : ''}
+                ${provenanceContext.automation_run_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="automation" data-busy-size="plain">查看 ATS 任务</button>' : ''}
                 ${provenance.gerrit_change_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="gerrit-dashboard" data-busy-size="long">打开 Gerrit</button>' : ''}
                 ${provenance.redmine_issue_id ? '<button class="btn-xs ui-control ui-control--dense" data-provenance-page="redmine-agent" data-busy-size="long">打开 Redmine</button>' : ''}
             </div>` : '';
         detailsDiv.querySelectorAll('[data-provenance-page]').forEach(button => {
-            button.addEventListener('click', () => window.GmsWorkspace?.navigate(button.dataset.provenancePage));
+            button.addEventListener('click', () => window.GmsWorkspace?.navigate(
+                button.dataset.provenancePage, {...provenanceContext}
+            ));
         });
     }
 

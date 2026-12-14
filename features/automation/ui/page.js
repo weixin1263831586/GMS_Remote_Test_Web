@@ -518,7 +518,7 @@ function focusRunFromDeepLink() {
     const runId = String(stashed?.id || '').trim();
     const age = Date.now() - Number(stashed?.ts || 0);
     if (window.gmsForceFirstTab || !runId || age < 0 || age > 60000) return;
-    loadEvents(runId).catch(() => {});
+    applyAutomationWorkspaceContext({automation_run_id:runId,cluster_job_id:'',attempt_id:'',report_id:'',report_timestamp:'',artifact_id:''}, true).catch(error => toast(error.message));
 }
 
 
