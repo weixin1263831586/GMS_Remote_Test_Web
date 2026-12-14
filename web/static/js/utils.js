@@ -331,7 +331,7 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
     'use strict';
     const selector = [
         'table.ui-table--scroll-rows',
-        ':is(.ui-workspace-panel--scroll, .list-table-wrap, .audit-table-wrap, .agent-access-table-wrap) > table:is(.list-table, .users-table, .agent-access-table)'
+        ':is(.ui-workspace-panel--scroll, .list-table-wrap, .audit-table-wrap, .agent-access-table-wrap, .table-wrap) > table:is(.list-table, .users-table, .agent-access-table, .ui-table)'
     ].join(', ');
     const managed = new WeakMap();
 
@@ -368,8 +368,19 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
         if (record.head.style.paddingInlineEnd !== next) record.head.style.paddingInlineEnd = next;
     }
 
+    function detach(table) {
+        const record = managed.get(table);
+        if (!record) return;
+        record.resize?.disconnect();
+        record.mutations?.disconnect();
+        managed.delete(table);
+    }
+
     function attach(table) {
         if (managed.has(table) || !table.parentElement) return;
+        // These workspaces have a separate load-more/footer element. They
+        // must be moved outside the scroll surface before migration.
+        if (table.parentElement.children.length !== 1) return;
         const head = table.tHead, body = table.tBodies[0];
         // Do not rewrite multilevel headings or tables outside a scroll workspace.
         if (!head || head.rows.length !== 1 || !body || table.tBodies.length !== 1) return;
@@ -384,6 +395,12 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
             table.classList.add('ui-table--scroll-rows');
         }
         host.classList.add('ui-table-scroll-host');
+        // The shared host rule also wins over legacy page-ID overflow rules.
+        host.style.overflowY = 'hidden';
+        host.style.overflowX = 'auto';
+        if (table.scrollWidth > table.clientWidth + 1) {
+            table.style.minWidth = Math.ceil(table.scrollWidth) + 'px';
+        }
         const record = {host, head, body, measured: !alreadyShared, queued: false, lastWidth: host.clientWidth};
         managed.set(table, record);
         const queue = (recalculate = false) => {
@@ -428,6 +445,11 @@ function renderPagerControls({first, previous, next, label, canPrevious, canNext
                     const target = mutation.target;
                     if (!target.matches?.('table.ui-table--scroll-rows')) findTables(target);
                     continue;
+                }
+                for (const node of mutation.removedNodes) {
+                    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+                    if (node.matches?.(selector)) detach(node);
+                    node.querySelectorAll?.(selector).forEach(detach);
                 }
                 for (const node of mutation.addedNodes) findTables(node);
             }
