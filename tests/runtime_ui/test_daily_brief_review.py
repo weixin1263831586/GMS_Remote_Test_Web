@@ -1102,6 +1102,48 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_daily_brief_short_content_uses_full_width_without_reserved_scrollbar(self):
+        page = self.new_page()
+        page.route('**/api/redmine-agent/**', lambda route: route.fulfill(
+            status=200, content_type='application/json', body='{"success":true,"data":{}}',
+        ))
+        try:
+            page.set_viewport_size({'width': 1792, 'height': 856})
+            page.goto(f'{self.base_url}/redmine-agent', wait_until='domcontentloaded')
+            page.evaluate("switchTab('daily-brief')")
+            page.wait_for_function("document.querySelector('#tab-daily-brief').classList.contains('active')")
+            layout = page.evaluate("""() => {
+                const host = document.getElementById('tab-daily-brief');
+                // Use a deterministic short-content state, retaining both actual toolbars.
+                document.getElementById('singleIssueAnalysisHistory').replaceChildren();
+                document.getElementById('singleIssueAnalysisPagination').replaceChildren();
+                document.getElementById('dailyBriefCard').replaceChildren();
+                const style = getComputedStyle(host);
+                const border = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+                const innerRight = host.getBoundingClientRect().left + host.clientLeft + host.clientWidth;
+                const card = host.querySelector('.daily-brief-card');
+                const cardRight = card.getBoundingClientRect().right;
+                const toolbars = [...host.querySelectorAll('.daily-brief-toolbar')];
+                return {
+                    gutter: style.scrollbarGutter,
+                    reservedWidth: host.offsetWidth - host.clientWidth - border,
+                    verticalOverflow: host.scrollHeight - host.clientHeight,
+                    horizontalOverflow: host.scrollWidth - host.clientWidth,
+                    cardRightGap: innerRight - parseFloat(style.paddingRight) - cardRight,
+                    actionsInside: toolbars.every(bar => [...bar.querySelectorAll('button, input:not([type=hidden]), select')]
+                        .filter(el => el.getClientRects().length && !el.closest('[hidden]'))
+                        .every(el => el.getBoundingClientRect().right <= bar.getBoundingClientRect().right + 1)),
+                };
+            }""")
+            self.assertEqual(layout["gutter"], "auto", layout)
+            self.assertLessEqual(layout["reservedWidth"], 1, layout)
+            self.assertLessEqual(layout["verticalOverflow"], 1, layout)
+            self.assertLessEqual(layout["horizontalOverflow"], 1, layout)
+            self.assertAlmostEqual(layout["cardRightGap"], 0, delta=1, msg=str(layout))
+            self.assertTrue(layout["actionsInside"], layout)
+        finally:
+            page.close()
+
     def test_daily_brief_section_toolbars_stay_visible_while_scrolling(self):
         """滚动晨报 tab：只有当前区块的工具栏吸附在页头下缘（单条常驻）。"""
         page = self.new_page()
@@ -1138,6 +1180,8 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
             page.wait_for_timeout(120)
             self.assertEqual(page.evaluate("window.scrollY"), 0)
             self.assertGreater(page.locator('#tab-daily-brief').evaluate("el => el.scrollTop"), 0)
+            self.assertEqual(page.locator('#tab-daily-brief').evaluate(
+                "el => getComputedStyle(el).scrollbarGutter"), "auto")
             # 深滚到晨报区：摘要工具栏吸附在页头下缘；「单号分析」工具栏
             # 随自己的区块滚出视口（top 为负）——同时只有一条工具栏驻留。
             self.assertAlmostEqual(

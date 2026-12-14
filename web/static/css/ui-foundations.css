@@ -564,14 +564,17 @@ table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
     min-width: 0;
 }
 
-/* Navigation lists use the full available width until they actually overflow. */
-.ui-workspace-scroll:is(.ui-sidebar-body, .ui-sidebar-list) {
+/* Navigation lists and bounded document content use the full width until
+   they actually overflow. Preserve stable gutters on dedicated log/terminal
+   and other inner scroll surfaces where a width change can disrupt reading. */
+.ui-workspace-scroll:is(.ui-sidebar-body, .ui-sidebar-list),
+.ui-workspace-viewport .ui-page-edge.ui-workspace-scroll {
     scrollbar-gutter: auto;
 }
 
 /* Table headers must paint to the inner right edge while no vertical scroll is
    needed. Native scrollbars still consume space when the table actually overflows.
-   Keep stable gutters for logs, navigation and non-table workspace regions. */
+   Keep stable gutters for dedicated inner scroll regions that require them. */
 :is(.ui-workspace-scroll, .ui-workspace-panel--scroll,
     .users-table-wrap, .devices-table-wrap, .list-table-wrap,
     .agent-access-table-wrap, .audit-table-wrap):has(> table) {
