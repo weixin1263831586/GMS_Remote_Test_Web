@@ -198,3 +198,78 @@ def test_share_resolution_failure_is_recorded_as_missing_artifact(tmp_path):
     result = orchestrator.advance_run("ats_share")
     assert result["status"] == "artifact_missing"
     assert "resolve_firmware_share" in result["error"]
+
+def test_ssh_build_selects_complete_update_image_not_partition_or_metadata():
+    artifacts = [{"path": "out/build.prop"}, {"path": "out/boot.img"},
+                 {"path": "out/update.img", "artifact_id": "fw-1", "sha256": "a" * 64}]
+    build = Mock()
+    build.poll_job.return_value = {"id": "job-1", "status": "completed", "artifacts": artifacts}
+    run = {"id": "run", "jenkins_build_number": "job-1",
+           "test_plan_json": json.dumps({"build": {"provider": "ssh"}})}
+    with patch("features.build.get_build_service", return_value=build):
+        result = HttpAutomationExecutor().poll_build(run)
+    assert result["success"] is True
+    assert result["artifact_path"] == "out/update.img"
+    assert result["artifact"]["artifact_id"] == "fw-1"
+
+
+def test_ssh_build_does_not_select_ambiguous_or_non_image_artifact():
+    build = Mock()
+    run = {"id": "run", "jenkins_build_number": "job-1", "artifact_path": "stale.img",
+           "test_plan_json": json.dumps({"build": {"provider": "ssh"}})}
+    for paths in (["out/build.prop"], ["out/boot.img", "out/system.img"],
+                  ["first/update.img", "second/update.img"]):
+        build.poll_job.return_value = {"id": "job-1", "status": "completed",
+                                       "artifacts": [{"path": path} for path in paths]}
+        with patch("features.build.get_build_service", return_value=build):
+            executor = HttpAutomationExecutor()
+            result = executor.poll_build(run)
+        assert result["artifact_path"] == ""
+        assert result["artifact_error"]
+        assert not executor.select_artifact({
+            **run, "result_json": json.dumps({"build_receipt": {
+                "artifact_error": result["artifact_error"],
+            }}),
+        })["success"]
+
+
+def test_recovered_flash_checks_staging_digest_even_without_source_digest():
+    session = FakeSession()
+    session.queue(FakeResponse(json_data={"success": True, "command": {
+        "id": "cmd-1", "status": "completed", "payload": {"sha256": "b" * 64},
+        "result": {"success": True},
+    }}))
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda reservation: True, find_correlated_command=lambda *a: None))
+    run = {**_run(), "flash_command_id": "cmd-1", "flash_stage_id": "stage-1",
+           "result_json": json.dumps({"flash_staging": {
+               "command_id": "cmd-1", "stage_id": "stage-1", "firmware_sha256": "a" * 64,
+           }})}
+    with patch("features.cluster.get_cluster_service", return_value=cluster):
+        result = HttpAutomationExecutor(session=session).flash(run)
+    assert result["success"] is False
+    assert result["reconcile_required"] is True
+    assert [call[0] for call in session.calls] == ["GET"]
+
+
+def test_running_flash_persists_digest_checkpoint_before_next_advance(tmp_path):
+    from features.automation.executor_contract import StubAutomationExecutor
+    from features.automation.models import AutomationRunCreateRequest
+    from features.automation.orchestrator import AutomationOrchestrator
+    from features.automation.repository import AutomationStore
+
+    store = AutomationStore(tmp_path / "automation.sqlite3")
+    run = AutomationRunCreateRequest().to_run_dict("ats_digest")
+    run.update(status="flashing", current_stage="flashing")
+    store.create_run(run)
+    executor = StubAutomationExecutor()
+    executor.flash = Mock(return_value={
+        "success": True, "running": True, "command_id": "cmd-1",
+        "stage_id": "stage-1", "firmware_sha256": "a" * 64,
+    })
+    advanced = AutomationOrchestrator(store, executor).advance_run("ats_digest")
+    assert advanced["status"] == "flashing"
+    assert json.loads(store.get_run("ats_digest")["result_json"])["flash_staging"] == {
+        "command_id": "cmd-1", "stage_id": "stage-1", "firmware_sha256": "a" * 64,
+    }
+
