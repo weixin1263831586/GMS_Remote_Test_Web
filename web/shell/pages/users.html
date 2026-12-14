@@ -28,8 +28,9 @@
                     </span></div>
                 </div>
 
-                <!-- 用户列表：与设备库存相同的紧凑筛选条。 -->
-                <div class="users-list-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter" role="search" aria-label="筛选用户列表">
+                <!-- 筛选栏和数据表是一个公共工作区面板：不插入额外区块间距。 -->
+                <section class="ui-workspace-panel ui-workspace-toolbar-panel ui-panel-frame ui-workspace-content" aria-label="用户列表">
+                <div class="users-list-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" role="search" aria-label="筛选用户列表">
                     <div class="users-list-filters ui-toolbar-fields ui-toolbar-fields--search">
                         <input id="users-list-search" class="combo-box ui-toolbar-search--bounded" type="search" placeholder="搜索用户 / IP / 设备" aria-label="搜索用户、IP或设备" data-input="filterUsersList">
                         <select id="users-list-status-filter" class="combo-box ui-toolbar-select--compact" aria-label="筛选用户状态" data-change="filterUsersList">
@@ -42,7 +43,7 @@
                         <button id="users-list-refresh" class="btn-xs" type="button" data-click="loadUsersList" data-busy-size="short">刷新</button>
                     </div>
                 </div>
-                <div class="users-table-wrap ui-workspace-content ui-workspace-panel--scroll">
+                <div class="users-table-wrap ui-workspace-content ui-workspace-panel--scroll ui-panel-unframed">
                     <table class="users-table">
                         <thead>
                             <tr>
@@ -64,6 +65,7 @@
                         </tbody>
                     </table>
                 </div>
+                </section>
             </div>
 
             <!-- Agent 接入：创建配对码、查看接入凭据。统计卡模板与用户列表一致。 -->
