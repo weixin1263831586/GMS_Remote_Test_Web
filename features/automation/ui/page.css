@@ -380,34 +380,6 @@ textarea { min-height: 76px; resize: vertical;  }
     flex-direction: column;
 }
 .ats-ops-pane { min-width: 0; overflow: hidden; }
-.ats-ops-health {
-    min-width: 0;
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--ui-spacing-sm) calc(2 * var(--ui-spacing-sm));
-    padding: var(--ui-spacing-sm);
-}
-.ats-ops-health > span { white-space: nowrap; }
-.ats-ops-maintenance {
-    flex: 0 0 auto;
-    min-width: 0;
-    border-bottom: 1px solid var(--line);
-}
-.ats-ops-maintenance > summary {
-    padding: var(--ui-spacing-sm);
-    color: var(--muted);
-    cursor: pointer;
-}
-.ats-ops-maintenance-body { display: grid; gap: var(--ui-spacing-sm); padding: 0 var(--ui-spacing-sm) var(--ui-spacing-sm); }
-.ats-ops-disk-summary, .ats-ops-disk-directories {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--ui-spacing-sm);
-}
-.ats-ops-disk-summary .ui-toolbar-actions { margin-left: auto; flex-wrap: wrap; }
 .ats-ops-table-scroll {
     flex: 1 1 auto;
     min-width: 0;
