@@ -58,12 +58,18 @@ class JenkinsClient:
         suffix = "buildWithParameters" if parameters else "build"
         url = self._job_url(job_name, suffix)
         headers = self._crumb_headers()
-        response = self.session.post(url, data=parameters, headers=headers, timeout=20)
+        response = self.session.post(url, data=parameters, headers=headers, timeout=20, allow_redirects=False)
         response.raise_for_status()
+        if not 200 <= response.status_code < 300:
+            return {"success": False, "error": "Jenkins build submission returned no confirmed receipt"}
+        try:
+            queue_url, _ = self._queue_target(response.headers.get("Location", ""))
+        except ValueError:
+            return {"success": False, "error": "Jenkins build submission returned no valid queue receipt"}
         return {
             "success": True,
             "job": job_name,
-            "queue_url": response.headers.get("Location", ""),
+            "queue_url": queue_url,
             "status_code": response.status_code,
         }
 
