@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _common import find_repo_root
 
 sys.path.insert(0, str(find_repo_root()))
-from features.system.agent_package.builder import load_source_metadata
+from features.system.agent_package.builder import load_source_metadata  # noqa: E402
 
 
 PLUGIN_ID = "gms-remote-test"

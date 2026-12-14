@@ -119,6 +119,8 @@ def build_package_bytes(plugin_dir: Path, version: str, client: str = "universal
         raise ValueError("package version must be a non-empty string")
     check_client_manifests(plugin_dir, client)
     marker = plugin_dir / "scripts/VERSION"
+    if (plugin_dir / "scripts/gms_agent/version.py").is_file() and not marker.is_file():
+        raise ValueError("generated Agent package is missing VERSION")
     if marker.is_file():
         # New generated packages must agree before the archive is signed.
         if marker.read_text(encoding="utf-8").strip() != version:

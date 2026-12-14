@@ -123,6 +123,10 @@ def package_tree_sha256(root: Path) -> str:
     normalized = normalize_package_tree(root)
     try:
         digest_root = normalized
+        # Versioned metadata identifies the new package layout. Keep the
+        # historical digest algorithm for existing legacy installs; only the
+        # new format ignores generated-root documentation scaffolding.
+        canonical_layout = (digest_root / "scripts/VERSION").is_file()
         digest = hashlib.sha256()
         for path in sorted(digest_root.rglob("*")):
             rel_path = path.relative_to(digest_root)
@@ -132,6 +136,10 @@ def package_tree_sha256(root: Path) -> str:
             if path.name == "install_local.sh":
                 continue
             if (parts and parts[0] in {"docs", "tests"}) or rel_path.as_posix() == "package.yaml":
+                continue
+            if canonical_layout and parts[0] not in {
+                "scripts", "skills", ".codex-plugin", "kk.plugin.json", "kimi.plugin.json",
+            }:
                 continue
             rel = rel_path.as_posix()
             digest.update(rel.encode("utf-8"))

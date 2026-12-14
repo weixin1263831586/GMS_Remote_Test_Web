@@ -44,13 +44,17 @@ def version_in(root: Path) -> str | None:
             if len(legacy) > 1:
                 return None
             literal = validate_version(legacy[0]) if legacy else None
-            if directory == "scripts" and (root / directory / "VERSION").is_file():
-                value = validate_version((root / directory / "VERSION").read_text(encoding="utf-8").strip())
-                return value if literal == value else None
+            if directory == "scripts":
+                marker = root / directory / "VERSION"
+                if marker.is_file():
+                    value = validate_version(marker.read_text(encoding="utf-8").strip())
+                    return value if literal == value else None
+                if (root / directory / "gms_agent/version.py").is_file():
+                    return None  # New-format packages must carry their metadata.
             if directory == "runtime" and (root / "package.yaml").is_file():
                 value = read_source_version(root / "package.yaml")
                 if CLI_SOURCE_LINE in source:
-                    return value if literal is None else None
+                    return value if literal is None and source.count(CLI_SOURCE_LINE) == 1 else None
                 return value if literal == value else None
             return literal  # Legacy installed/standalone package format.
     except (OSError, ValueError):
