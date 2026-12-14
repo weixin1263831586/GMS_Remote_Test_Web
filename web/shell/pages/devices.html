@@ -28,8 +28,7 @@
                         <div><div class="page-stat-label">Fastboot设备</div><div class="page-stat-value" id="fastboot-devices-count">-</div><small>Fastboot 启动模式</small></div>
                     </div>
                 </div>
-                <section class="ui-workspace-panel ui-workspace-toolbar-panel ui-panel-frame ui-workspace-content" aria-label="设备列表">
-                <div id="device-group-toolbar" class="inventory-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
+                <div id="device-group-toolbar" class="inventory-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter">
                     <div class="inventory-filters ui-toolbar-fields" role="search" aria-label="筛选设备库存">
                         <select id="inventory-system" class="combo-box" aria-label="系统" data-change="filterDeviceInventory"><option value="">全部系统</option></select>
                         <select id="inventory-connection" class="combo-box" aria-label="连接" data-change="filterDeviceInventory">
@@ -63,7 +62,7 @@
                         <button type="button" class="btn-xxs inventory-refresh" data-click="loadDevicesManagement" data-busy-size="short">刷新</button>
                     </div>
                 </div>
-                <div class="devices-table-wrap list-table-wrap ui-workspace-content ui-workspace-panel--scroll ui-panel-unframed">
+                <div class="devices-table-wrap list-table-wrap ui-workspace-content ui-workspace-panel--scroll">
                     <table class="list-table device-management-table">
                         <colgroup>
                             <col style="width:calc(30px + 10 * var(--inventory-column-growth))">
@@ -101,7 +100,6 @@
                     <label>每页<select aria-label="每页设备数" data-change="changeInventoryPageSize" data-r0="value"><option value="20">20 台</option><option value="50">50 台</option><option value="100">100 台</option></select></label>
                     <nav id="inventory-pages" class="ui-pagination" aria-label="设备列表分页"></nav>
                 </div>
-                </section>
             </div>
 
             <!-- 三列 AOA 工作台：设备投屏 → UI 操作对应命令 → AOA 录制/配置。 -->
