@@ -20,7 +20,7 @@
   // their background pane, the same one switchWorkflowPane selects.
   const base = modalPanes.has(initial) ? 'runs' : initial;
   document.documentElement.dataset.automationInitialPane = base;
-  const primary = base === 'plans' ? 'plans' : 'runs';
+  const primary = base === 'plans' || base === 'ops' ? base : 'runs';
   tabs.forEach(tab => {
     const active = tab.dataset.workflow === primary;
     tab.classList.toggle('active', active);
