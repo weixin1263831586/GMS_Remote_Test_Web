@@ -332,6 +332,17 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
     vertical-align: top;
 }
 
+/* Bounded standalone/iframe workspaces: the document never owns business
+   scrolling. Each page allocates the remaining height to the existing
+   ui-workspace-scroll role or its dedicated table, terminal or diagram pane.
+   Explicit opt-in leaves modal-only and other document views unchanged. */
+html.ui-workspace-viewport,
+html.ui-workspace-viewport > body {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
 /* Shared page perimeter for the Shell template and independent workspaces.
    Page CSS defines internal component spacing, never perimeter overrides. */
 .ui-page-edge,

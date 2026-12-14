@@ -52,7 +52,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .history-column{display:flex;flex-direction:column;min-height:230px;flex-basis:230px}
 .history-body{display:flex;flex-direction:column;flex:1;min-height:0;gap:var(--ui-spacing-sm)}
 .history-output{height:auto;min-height:120px;flex:1}
-@media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-output{height:220px;flex:none}.terminal{height:55vh}}
+@media(max-width:850px){.console-panel{overflow:auto;overscroll-behavior-y:contain}.console-panel .console-session{flex:0 0 auto}.history-output{height:220px;flex:none}.terminal{height:55vh}}
 
 /* Console sessions use the shared fixed-width workspace tab template. */
 

@@ -1,12 +1,7 @@
 :root{--high:var(--danger-color);--medium:var(--warning-color);--low:var(--text-muted)}
     * { box-sizing: border-box; }
-    html { overflow-x: hidden; scroll-padding-top:56px; }
-    body { min-height:100vh; margin:0; display:flex; flex-direction:column;  background:var(--page-background); color:var(--text); }
-    /* 弹框打开时 html.modal-open 的 overflow:hidden 会让 sticky 页头失锁
-       （跟着内容滚出视口），而晨报阅读器弹框按页头高度下移定位，顶部便
-       露出被裁切的正文。弹框期间把页头固定回视口顶部：条带里显示的就是
-       真实的页签栏/工具条，关闭后恢复 sticky。 */
-    html.modal-open body > header { position:fixed; left:0; right:0; top:0; }
+    html { overflow-x: hidden; }
+    body { margin:0; display:flex; flex-direction:column; background:var(--page-background); color:var(--text); }
     .muted { color:var(--muted);  line-height:1.6; }
     /* 工具栏与 Tabs 同行，整体靠右；控件略微缩小，筛选区与按钮区以细分隔线区分。 */
     header .filter-bar input#searchInput { width:clamp(140px, 12vw, 200px); min-width:140px; }
@@ -60,9 +55,9 @@
     html[data-redmine-initial-tab="issues"] #tab-issues { display:block !important; }
     html[data-redmine-initial-tab="cases"] #tab-cases,
     html[data-redmine-initial-tab="runs"] #tab-runs { display:flex !important; flex-direction:column; min-height:0; }
-    /* These two split views own their scroll areas; other tabs keep document scrolling. */
-    body:has(> :is(#tab-cases, #tab-runs).active),
-    html:is([data-redmine-initial-tab="cases"], [data-redmine-initial-tab="runs"]) body { height:100vh; overflow:hidden; }
+    /* Split tabs keep their existing child scroll owners; other tabs use
+       ui-workspace-scroll on the active content pane. */
+    #tab-cases, #tab-runs { overflow:hidden; }
 
     /* Filter bar */
     .filter-bar input { width:240px; }
@@ -148,7 +143,7 @@
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:var(--shadow-md); }
     .stats-section { margin-bottom:var(--ui-spacing-lg); }
-    .stats-section[id], .dept-user-block[id] { scroll-margin-top:56px; }
+    .stats-section[id], .dept-user-block[id] { scroll-margin-top:var(--ui-spacing-sm); }
     .stats-section h2 {  margin:0 0 10px; }
     .dashboard-summary-header { margin-bottom:var(--ui-spacing-sm); }
     .dashboard-summary-title { margin:0; }
@@ -210,7 +205,7 @@
     .daily-brief-toolbar { justify-content:space-between;
       /* 滚动晨报 tab 时两个区块标题保持可见：工具栏吸附在页头（tabs+筛选
          行）下方；--daily-brief-sticky-top 由 JS 按页头实测高度写入。 */
-      position:sticky; top:var(--daily-brief-sticky-top, var(--ui-tab-height)); z-index:5; background:var(--panel); }
+      position:sticky; top:0; z-index:5; background:var(--panel); }
     .daily-brief-toolbar .daily-brief-title { white-space:nowrap; }
     .daily-brief-single-form, .daily-brief-run-controls { justify-content:flex-end; }
     /* Keep the multi-device list above the following daily-brief summary. */

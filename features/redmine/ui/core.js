@@ -3,10 +3,10 @@
 function scrollToSection(id) {
   var el = document.getElementById(id);
   if (!el) return;
-  var header = document.querySelector('header');
-  var offset = (header ? header.getBoundingClientRect().height : 0) + 14;
-  var top = el.getBoundingClientRect().top + window.pageYOffset - offset;
-  window.scrollTo({top: Math.max(0, top), behavior: 'smooth'});
+  var host = el.closest('.tab-content.ui-workspace-scroll');
+  if (!host) return;
+  var top = el.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop;
+  host.scrollTo({top: Math.max(0, top - parseFloat(getComputedStyle(el).scrollMarginTop || '0')), behavior: 'smooth'});
 }
 let currentTab = 'stats';
 let currentPage = 1;

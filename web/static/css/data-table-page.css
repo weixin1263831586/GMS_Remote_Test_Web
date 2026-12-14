@@ -39,8 +39,7 @@ a:hover { text-decoration:underline; }
    防止 grid 项内容把列撑宽；页面自有样式若覆盖 .filters 布局，其选择器
    特异性相同时以本文件加载顺序兜底（head 引用在本文件之后无更高特异性）。 */
 @media (max-width: 600px) {
-  main { overflow-y:auto; }
-  .table-wrap { flex:1 0 160px; }
+  .table-wrap { flex:1 1 0; }
   .filters > :not([data-busy-size]) {
     min-width: 0;
     width: 100%;

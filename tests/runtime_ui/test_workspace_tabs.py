@@ -67,6 +67,52 @@ BUTTON_FOCUS_GEOMETRY = """selector => {
 
 
 class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
+    def test_embedded_workspace_headers_are_outside_document_scroll(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1792, 856), (1024, 720), (800, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                for name, frame_id in WORKSPACES + (('gms-assistant', 'gms-assistant-frame'),):
+                    with self.subTest(page=name, width=width):
+                        page.evaluate("name => switchPage(name, null)", name)
+                        child = self.frame_for(page, '#' + frame_id)
+                        child.wait_for_function("document.documentElement.classList.contains('ui-workspace-viewport')")
+                        result = child.evaluate("""() => {
+                            const header = document.querySelector('.workspace-header, body > header');
+                            const root = document.documentElement;
+                            const body = document.body;
+                            const before = header.getBoundingClientRect();
+                            const scrollOwners = [...body.querySelectorAll('main, section, div')]
+                                .filter(el => el.getClientRects().length && !el.closest('[hidden], .modal, .modal-backdrop')
+                                    && !el.contains(header) && !header.contains(el)
+                                    && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY)
+                                    && el.scrollHeight > el.clientHeight + 1);
+                            for (const host of scrollOwners) host.scrollTop = host.scrollHeight;
+                            const after = header.getBoundingClientRect();
+                            return {
+                                rootOverflow: getComputedStyle(root).overflowY,
+                                bodyOverflow: getComputedStyle(body).overflowY,
+                                rootScroll: root.scrollHeight - root.clientHeight,
+                                bodyScroll: body.scrollHeight - body.clientHeight,
+                                headerTop: after.top,
+                                headerDelta: after.top - before.top,
+                                headerWidth: after.width,
+                                viewportWidth: root.clientWidth,
+                                windowScroll: window.scrollY,
+                            };
+                        }""")
+                        self.assertEqual(result["rootOverflow"], "hidden", result)
+                        self.assertEqual(result["bodyOverflow"], "hidden", result)
+                        self.assertLessEqual(result["rootScroll"], 1, result)
+                        self.assertLessEqual(result["bodyScroll"], 1, result)
+                        self.assertAlmostEqual(result["headerTop"], 0, delta=1, msg=str(result))
+                        self.assertAlmostEqual(result["headerDelta"], 0, delta=1, msg=str(result))
+                        self.assertAlmostEqual(result["headerWidth"], result["viewportWidth"], delta=1, msg=str(result))
+                        self.assertEqual(result["windowScroll"], 0, result)
+        finally:
+            page.close()
+
     def test_shared_physical_button_focus_geometry_across_shell_and_embedded_pages(self):
         page = self.new_page()
         try:

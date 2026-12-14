@@ -2,11 +2,12 @@
    The workspace header/tabs still belong exclusively to workspace-tabs.css. */
 .architecture-v2 {
   background: var(--page-background);
+  display:flex;
+  flex-direction:column;
 }
-.architecture-v2 main{max-width:none}
+.architecture-v2 main{max-width:none;flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior-y:contain}
 .architecture-v2 .arch-pane{min-width:0}
 @media(min-width:1191px){
-  .architecture-v2{min-height:100dvh;display:flex;flex-direction:column}
   .architecture-v2 main,.architecture-v2 .arch-pane:not([hidden]){
     display:flex;flex-direction:column;flex:1;min-width:0
   }

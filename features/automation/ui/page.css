@@ -727,9 +727,8 @@ body.overlay-open { overflow: hidden; }
 #dryrun-result {  white-space: pre-wrap; word-break: break-word; }
 
 @media (max-width: 980px) {
-    html, body { height: auto; overflow: auto; }
-    .ats-shell { height: auto; overflow: visible; }
-    .workflow-surface { overflow: visible; }
+    /* The shared header stays outside the narrow-screen content scroll. */
+    .workflow-surface { overflow: auto; overscroll-behavior-y: contain; }
     .workflow-pane { height: auto; }
     .profile-panel { grid-column: auto; }
     .launch-panel { grid-column: auto; }
