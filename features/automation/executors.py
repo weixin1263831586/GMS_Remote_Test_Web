@@ -446,8 +446,10 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         except Exception as exc:
             return {"success": False, "error": f"固件分享暂存失败：{redact_sensitive_text(str(exc))}"}
         if not result.get("ok"):
-            return {"success": False, "error": str(result.get("reason") or "firmware share unavailable"),
-                    "retry": result.get("retry") is True}
+            return {
+                "success": False, "error": str(result.get("reason") or "firmware share unavailable"),
+                **({"retry": True} if result.get("retry") is True else {}),
+            }
         path = str(result.get("firmware_path") or "")
         try:
             _validated_controller_artifact(path)
