@@ -120,7 +120,7 @@ function startStatusPolling() {
             const activeJobs = Array.isArray(status.active_jobs) ? status.active_jobs : [];
             if (!state.clusterJobId && activeJobs.length) {
                 // 只恢复属于当前选中主机的活跃任务，不把用户切到别的 worker。
-                const recoveredJob = activeJobs.find(job => job.worker_id === workspaceWorkerId());
+                const recoveredJob = activeJobs.find(job => job.worker_id === workspaceWorkerId() && !job.automation_run_id);
                 if (recoveredJob) {
                     state.clusterJobId = recoveredJob.id;
                     resetClusterEventCursor();
@@ -233,7 +233,8 @@ async function checkInitialTestStatus(signal) {
     try {
         const workspace = await (window.GmsWorkspace?.ready || Promise.resolve({}));
         signal?.throwIfAborted();
-        const savedClusterJob = window.gmsReadPrivateStorage('active_cluster_job', true) || workspace.cluster_job_id || '';
+        const savedClusterJob = window.gmsReadPrivateStorage('active_cluster_job', true)
+            || (workspace.origin_page === 'test' && !workspace.automation_run_id ? workspace.cluster_job_id : '') || '';
         const requestOptions = {background: true, signal, timeoutMs: 10000, silentToast: true};
         if (savedClusterJob) {
             const activeJobAtStart = state.clusterJobId;
@@ -294,7 +295,7 @@ async function checkInitialTestStatus(signal) {
         signal?.throwIfAborted();
         if (workerAtStart !== workspaceWorkerId() || state.clusterJobId || state.testStarting || state.testStopping) return;
         const activeJobs = Array.isArray(status.active_jobs) ? status.active_jobs : [];
-        const recoveredJob = activeJobs.find(job => job.worker_id === workerAtStart);
+        const recoveredJob = activeJobs.find(job => job.worker_id === workerAtStart && !job.automation_run_id);
         state.testing = Boolean(recoveredJob);
         state.testStopping = recoveredJob?.status === 'stopping';
         if (recoveredJob) {

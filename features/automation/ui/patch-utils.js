@@ -53,6 +53,9 @@ async function applyAutomationWorkspaceContext(next, navigate = false, {signal} 
     }
     if (navigate) {
         atsReads.cancel('workspace-navigation');
+        atsReads.cancel('events');
+        selectedRunId = '';
+        selectedRunTrace = null;
         if (activeWorkflowPane === 'events') switchWorkflowPane('runs', {load:false});
     }
     return withAtsRead('workspace-context', signal, currentSignal => readAutomationWorkspaceContext(navigate, currentSignal));
@@ -80,10 +83,8 @@ async function readAutomationWorkspaceContext(navigate, signal) {
             setSelectValue('automation-test-suite', atsWorkspaceContext.suite_path);
         }
         restoreAtsDeviceSelection();
-        if (atsWorkspaceContext.gerrit_change_id) {
-            if (qs('dryrun-change-id')) qs('dryrun-change-id').value = atsWorkspaceContext.gerrit_change_id;
-            if (qs('dryrun-patchset')) qs('dryrun-patchset').value = atsWorkspaceContext.gerrit_patchset || '';
-        }
+        if (qs('dryrun-change-id')) qs('dryrun-change-id').value = atsWorkspaceContext.gerrit_change_id || '';
+        if (qs('dryrun-patchset')) qs('dryrun-patchset').value = atsWorkspaceContext.gerrit_patchset || '';
         updateStepIndicators();
     } finally {
         if (contextReadSignal === signal) {

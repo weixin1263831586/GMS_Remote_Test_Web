@@ -12,7 +12,7 @@ from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.execution_spec import SUITE_MODULE_EXTENSIONS
 from foundation.responses import error_response, success_response
-from foundation.runtime_contracts import TestStartRequest, test_task_identity
+from foundation.runtime_contracts import TestStartRequest, resolve_test_task_identity
 from foundation.runtime_env import env_get
 
 
@@ -132,7 +132,7 @@ def start_cluster_test(request: TestStartRequest, client_id: str, *, actor_id: s
     # Keep the existing cross-process receipt/guard contract. The key is
     # independent of ATS provenance; old Agent keys map to the same receipt.
     try:
-        run_id, request_key = test_task_identity(
+        run_id, request_key = resolve_test_task_identity(
             request.automation_run_id, getattr(request, "idempotency_key", ""),
         )
     except ValueError as exc:
@@ -221,7 +221,7 @@ def _start_cluster_test_guarded(
         if existing:
             if existing.get("owner_id") != owner_id:
                 return error_response("Test job belongs to another owner", 409)
-            prior_run, _ = test_task_identity(
+            prior_run, _ = resolve_test_task_identity(
                 (existing.get("request") or {}).get("automation_run_id", ""),
                 (existing.get("request") or {}).get("idempotency_key", ""),
             )

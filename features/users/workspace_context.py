@@ -105,6 +105,11 @@ class WorkspaceContextPatch(BaseModel):
             raise ValueError("invalid workspace identifier")
         return value
 
+    @field_validator("automation_run_id")
+    @classmethod
+    def remove_legacy_agent_key(cls, value: str | None) -> str | None:
+        return "" if str(value or "").startswith("agent-op:") else value
+
     @field_validator("device_ids")
     @classmethod
     def normalize_device_ids(cls, values: list[str] | None) -> list[str] | None:
@@ -157,6 +162,8 @@ def load_workspace_context(owner_id: str) -> dict:
         for key in context:
             if key in raw:
                 context[key] = raw[key]
+    if str(context.get("automation_run_id") or "").startswith("agent-op:"):
+        context["automation_run_id"] = ""
     # Single-host scope is always anchored to the local Worker.
     if context.get("scope_mode") != "cluster":
         context["scope_mode"] = "single"

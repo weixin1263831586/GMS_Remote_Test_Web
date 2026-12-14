@@ -142,7 +142,7 @@ class SafePathJoin(Protocol):
     def __call__(self, base_dir: str, *parts: str) -> str: ...
 
 
-def test_task_identity(automation_run_id: str = "", idempotency_key: str = "") -> tuple[str, str]:
+def resolve_test_task_identity(automation_run_id: str = "", idempotency_key: str = "") -> tuple[str, str]:
     """Separate ATS provenance from submission identity, accepting legacy receipts.
 
     The old Agent prefix remains a reserved compatibility namespace. Its
@@ -155,8 +155,10 @@ def test_task_identity(automation_run_id: str = "", idempotency_key: str = "") -
         if key and key != run_id:
             raise ValueError("Conflicting legacy Agent operation and idempotency key")
         key, run_id = run_id, ""
-    if run_id and key.startswith("agent-op:"):
-        raise ValueError("Agent operation key cannot identify an ATS run")
+    if run_id and key and key != run_id:
+        # One durable test submission per ATS Run. Keep the existing receipt
+        # value during rolling upgrades; the two fields have distinct roles.
+        raise ValueError("ATS submission key must match its run identity")
     return run_id, key or run_id
 
 
@@ -187,7 +189,7 @@ class TestStartRequest(BaseModel):
 
     @model_validator(mode="after")
     def separate_task_identity(self) -> "TestStartRequest":
-        self.automation_run_id, self.idempotency_key = test_task_identity(
+        self.automation_run_id, self.idempotency_key = resolve_test_task_identity(
             self.automation_run_id, self.idempotency_key,
         )
         return self

@@ -323,6 +323,20 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
                 ).fetchone()
             self.assertIsNotNone(receipt)
 
+    def test_test_start_contract_rejects_conflicting_run_and_key(self):
+        from pydantic import ValidationError
+        from foundation.runtime_contracts import TestStartRequest
+
+        legacy = TestStartRequest(automation_run_id="agent-op:old")
+        self.assertEqual(legacy.automation_run_id, "")
+        self.assertEqual(legacy.idempotency_key, "agent-op:old")
+        ats = TestStartRequest(automation_run_id="ats-real")
+        self.assertEqual(ats.automation_run_id, "ats-real")
+        self.assertEqual(ats.idempotency_key, "ats-real")
+        for key in ("agent-op:wrong", "another-key"):
+            with self.assertRaises(ValidationError):
+                TestStartRequest(automation_run_id="ats-real", idempotency_key=key)
+
     def test_explicit_agent_key_reuses_legacy_receipt_without_ats_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
             repository = _repository(Path(directory))

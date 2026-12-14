@@ -18,6 +18,14 @@ async function applyClusterWorkspace(next,navigate=false) {
    selectClusterDashboardTab('management');
    // History is paginated: fetch Job by ID, not via the current list.
    if(clusterWorkspace.cluster_job_id)await showJob(clusterWorkspace.cluster_job_id,false);
+   else {
+    const detail=document.querySelector('#detail');
+    ModalLifecycle.invalidateRequests(detail);
+    detail.hidden=true;
+    selectedClusterJob=null;
+    selectedClusterReport=null;
+    selectedClusterJobNavigation={kind:'unresolved',runId:''};
+   }
   }
  } finally {applyingClusterWorkspace=false}
 }
@@ -218,10 +226,17 @@ function renderJobArtifacts(job,artifacts,report=null){
 async function showJob(id,scroll=true){
  const detail=document.querySelector('#detail');
  const token=ModalLifecycle.beginRequest(detail);
+ // Remove the previous object's actions immediately while the new detail is
+ // being authorized and resolved. A failed read cannot leave stale buttons.
+ detail.hidden=true;
+ selectedClusterJob=null;
+ selectedClusterReport=null;
+ selectedClusterJobNavigation={kind:'unresolved',runId:''};
  try{
   const reportParams=new URLSearchParams({cluster_job_id:id});
   const [j,e,a,r]=await Promise.all([api(`/api/cluster/jobs/${id}`),api(`/api/cluster/jobs/${id}/events`),api(`/api/cluster/jobs/${id}/artifacts`),api(`/api/reports/list?${reportParams.toString()}`).catch(()=>({reports:[]}))]);
   if(!ModalLifecycle.isCurrentRequest(detail,token))return;
+  if(j.job?.id!==id)throw new Error('返回的任务与目标不匹配');
   const navigation=await resolveClusterJobNavigation(j.job);
   if(!ModalLifecycle.isCurrentRequest(detail,token))return;
   selectedClusterJob=j.job;

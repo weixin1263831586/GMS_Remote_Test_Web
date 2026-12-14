@@ -57,6 +57,7 @@ def _public_jobs(jobs: list[dict]) -> list[dict]:
             "status": job.get("status", ""),
             "worker_id": job.get("assigned_worker_id", ""),
             "attempt_id": job.get("current_attempt_id", ""),
+            "automation_run_id": (job.get("request") or {}).get("automation_run_id", ""),
             "suite_key": job.get("suite_key", ""),
             "devices": [
                 lease.get("device_id", "")

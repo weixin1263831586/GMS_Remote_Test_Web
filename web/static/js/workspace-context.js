@@ -16,7 +16,7 @@
     let persistPromise = null;
     let persistQueued = false;
     let revision = 0;
-    let navigationSequence = 0;
+    let pendingNavigation = null;
     // 单一真值：local worker ID 由 shell 模板启动注入（真实 cluster 配置），
     // Cluster Status 仅作校验回填；DEFAULT 仅在无 bootstrap 的极端环境兜底。
     let localWorkerId = String(
@@ -43,6 +43,7 @@
         if (!['single', 'cluster'].includes(next.scope_mode)) {
             throw new Error('工作区模式尚未确认，请刷新后重试');
         }
+        if (String(next.automation_run_id || '').startsWith('agent-op:')) next.automation_run_id = '';
         const requestedWorker = String(raw?.worker_id || '');
         next.worker_id = requestedWorker || localWorkerId;
         next.device_ids = Array.from(new Set((Array.isArray(next.device_ids) ? next.device_ids : [])
@@ -74,11 +75,11 @@
         return id ? document.getElementById(id) : null;
     }
 
-    function postToFrame(page, type = 'workspace-context') {
+    function postToFrame(page, type = 'workspace-context', targetContext = snapshot()) {
         if (!initialized) return;
         const frame = frameForPage(page);
         if (!frame?.contentWindow) return;
-        frame.contentWindow.postMessage({type, context: snapshot()}, window.location.origin);
+        frame.contentWindow.postMessage({type, context: targetContext}, window.location.origin);
     }
 
     function postVisibilityToFrame(page) {
@@ -92,6 +93,7 @@
 
     function setActivePage(page) {
         activePage = String(page || 'test');
+        if (pendingNavigation && pendingNavigation.page !== activePage) pendingNavigation = null;
         Object.keys(EMBEDDED_FRAMES).forEach(postVisibilityToFrame);
     }
 
@@ -143,6 +145,12 @@
     }
 
     function update(patch, options = {}) {
+        // A test's private monitoring state is not a navigation intent.
+        // Keep polling alive, but never let background recovery overwrite
+        // an ATS/Cluster/report object selected in a different workspace.
+        if (activePage !== 'test' && ['test-poll', 'test-complete',
+            'test-durable-recovery', 'test-initial-durable-recovery',
+            'test-recovery-missing', 'test-recovery-terminal'].includes(options.source)) return snapshot();
         if (!initialized) {
             pendingUpdates.push({patch: {...patch}, options: {...options}});
             return snapshot();
@@ -168,34 +176,32 @@
     // unrelated Run/Job/Attempt/report IDs from the previous workspace.
     // Draft-only updates and ordinary page switches keep their existing state.
     function navigationPatch(patch) {
-        const taskKeys = ['cluster_job_id', 'attempt_id', 'automation_run_id',
-            'report_id', 'report_timestamp', 'artifact_id'];
-        const anchors = [...taskKeys, 'gerrit_change_id', 'redmine_issue_id'];
+        const anchors = ['cluster_job_id', 'attempt_id', 'automation_run_id',
+            'report_id', 'report_timestamp', 'artifact_id',
+            'gerrit_change_id', 'gerrit_patchset', 'redmine_issue_id'];
         if (!anchors.some(key => Object.hasOwn(patch, key))) return patch;
-        return {...Object.fromEntries(taskKeys.map(key => [key, ''])), ...patch};
+        return {...Object.fromEntries(anchors.map(key => [key, ''])), ...patch};
+    }
+
+    function deliverPendingNavigation(page) {
+        const intent = pendingNavigation;
+        if (!initialized || !intent || intent.page !== page || activePage !== page) return;
+        const frame = frameForPage(page);
+        if (!frame || frame.dataset.surfaceReadyReceived !== 'true') return;
+        pendingNavigation = null;
+        // The intent captures its own anchor rather than reading mutable
+        // context at iframe load time. Exactly one ready delivery per intent.
+        const target = intent.target || normalize({...context, ...intent.patch});
+        postToFrame(page, 'workspace-context-navigate', {...target, revision});
     }
 
     function navigate(page, patch = {}) {
-        const sequence = ++navigationSequence;
-        update({...navigationPatch(patch), origin_page: page}, {source: 'navigate'});
+        const next = {...navigationPatch(patch), origin_page: page};
+        const target = update(next, {source: 'navigate'});
+        pendingNavigation = EMBEDDED_FRAMES[page]
+            ? {page, patch:next, target:initialized ? target : null} : null;
         if (typeof window.switchPage === 'function') window.switchPage(page, null);
-        const frame = frameForPage(page);
-        // 懒加载 iframe 尚未完成首帧（surface-ready）时，同步 postMessage
-        // 会落进空白文档而丢失，目标页收不到 navigate 语义。改为在文档
-        // load 后补发一次；已就绪的帧仍走同步通道。
-        if (frame && frame.dataset.surfaceReadyReceived !== 'true') {
-            const deliver = () => {
-                if (sequence === navigationSequence && activePage === page) {
-                    postToFrame(page, 'workspace-context-navigate');
-                }
-            };
-            frame.addEventListener('load', deliver, {once: true});
-            // load 事件可能已经错过（documentLoaded 为 true 的热帧）：
-            // 再补一次同步投递，重复消息由子页 applyingWorkspaceContext 幂等。
-            postToFrame(page, 'workspace-context-navigate');
-        } else {
-            postToFrame(page, 'workspace-context-navigate');
-        }
+        deliverPendingNavigation(page);
     }
 
     async function loadClusterStatus() {
@@ -283,6 +289,7 @@
         resolveReady(snapshot());
         window.dispatchEvent(new CustomEvent('gms:workspace-context-ready', {detail: {context: snapshot(), clusterStatus}}));
         broadcast();
+        if (pendingNavigation) deliverPendingNavigation(pendingNavigation.page);
         return snapshot();
     }
 
@@ -307,6 +314,7 @@
             window.markLazyFrameHeaderPainted?.(frameForPage(page));
         } else if (event.data.type === 'embedded-surface-ready') {
             window.markLazyFrameReady?.(frameForPage(page));
+            deliverPendingNavigation(page);
         } else if (event.data.type === 'workspace-context-request') {
             postToFrame(page);
             postVisibilityToFrame(page);

@@ -342,10 +342,11 @@ window.GmsResources.listen(window, 'gms:workspace-context', event => {
     }
     const contextJobId = String(context.cluster_job_id || '');
     const contextSource = String(event.detail?.source || '');
-    const reportProvenanceOnly = ['reports', 'report-analysis', 'report-download', 'test-suites', 'automation']
-        .includes(String(context.origin_page || ''))
-        || ['reports', 'report-analysis'].includes(contextSource);
-    if (contextJobId && contextJobId !== state.clusterJobId && !reportProvenanceOnly) {
+    // Viewing another module's Job is provenance, not a request to bind the
+    // manual test controller (which also owns the Stop action).
+    const explicitTestNavigation = contextSource === 'navigate' && context.origin_page === 'test'
+        && !context.automation_run_id;
+    if (explicitTestNavigation && contextJobId && contextJobId !== state.clusterJobId) {
         state.clusterJobId = contextJobId;
         resetClusterEventCursor();
         window.gmsWritePrivateStorage('active_cluster_job', contextJobId, true);
@@ -434,7 +435,7 @@ async function refreshTestStatusForWorker(workerId) {
         // 丢弃过期响应：用户可能又切换到了另一台主机
         if (generation !== _refreshTestStatusGeneration) return;
         const activeJobs = Array.isArray(status.active_jobs) ? status.active_jobs : [];
-        const job = activeJobs.find(j => j.worker_id === workerId);
+        const job = activeJobs.find(j => j.worker_id === workerId && !j.automation_run_id);
         if (job) {
             state.testing = true;
             state.clusterJobId = job.id;

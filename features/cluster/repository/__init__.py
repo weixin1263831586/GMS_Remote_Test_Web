@@ -13,7 +13,7 @@ from typing_extensions import Unpack
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
-from foundation.runtime_contracts import test_task_identity
+from foundation.runtime_contracts import resolve_test_task_identity
 from foundation.task_mirror import (
     ensure_task_outbox,
     flush_task_outbox,
@@ -569,7 +569,7 @@ class ClusterRepository(
             result["request"] = json.loads(result.pop("request_json") or "{}")
             request_data = result["request"]
             if str(request_data.get("automation_run_id") or "").startswith("agent-op:"):
-                run_id, key = test_task_identity(
+                run_id, key = resolve_test_task_identity(
                     request_data["automation_run_id"], request_data.get("idempotency_key", ""),
                 )
                 request_data.update(automation_run_id=run_id, idempotency_key=key)

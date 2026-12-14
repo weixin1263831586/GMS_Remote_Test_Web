@@ -118,6 +118,12 @@ class TaskWorkspaceNavigationTests(RuntimeUiHarness):
             page.wait_for_function("GmsWorkspace.get().automation_run_id === 'ats_ui_off_page'")
             self.assertEqual(page.evaluate("GmsWorkspace.get().cluster_job_id"), "job-ats")
 
+            # A background manual-test poll cannot replace the selected ATS anchor.
+            page.evaluate("""() => GmsWorkspace.update({
+                cluster_job_id:'job-background', attempt_id:'attempt-background'
+            }, {source:'test-poll'})""")
+            self.assertEqual(page.evaluate("GmsWorkspace.get().cluster_job_id"), "job-ats")
+
             # Context-only Gerrit navigation cannot reopen an unrelated prior Run.
             page.evaluate("""() => GmsWorkspace.navigate('automation', {
                 gerrit_change_id:'12345', gerrit_patchset:'2'
@@ -125,6 +131,11 @@ class TaskWorkspaceNavigationTests(RuntimeUiHarness):
             expect(ats.locator("#workflow-pane-events")).to_be_hidden()
             self.assertEqual(page.evaluate("GmsWorkspace.get().automation_run_id"), "")
             self.assertEqual(page.evaluate("GmsWorkspace.get().cluster_job_id"), "")
+            page.evaluate("""() => GmsWorkspace.navigate('automation', {
+                redmine_issue_id:'67890'
+            })""")
+            self.assertEqual(page.evaluate("GmsWorkspace.get().gerrit_change_id"), "")
+            self.assertEqual(page.evaluate("GmsWorkspace.get().gerrit_patchset"), "")
 
             # A missing/unauthorized direct link must visibly fail, not show another Run.
             page.evaluate("""() => GmsWorkspace.navigate('automation', {
