@@ -157,8 +157,10 @@ def test_profile_flag_does_not_send_identity_to_another_controller(environment):
 
 @pytest.mark.parametrize("profile", ["", "kimi-two"])
 def test_update_reaches_lifecycle_without_business_token_selection(environment, tmp_path, profile):
-    runtime = tmp_path / "runtime"
+    runtime = tmp_path / RUNTIME.name
     shutil.copytree(RUNTIME, runtime, ignore=shutil.ignore_patterns("__pycache__"))
+    if RUNTIME.name == "runtime":
+        shutil.copy2(ROOT / "package.yaml", tmp_path / "package.yaml")
     (runtime / "gms-agent").write_text(
         "import json, sys\nprint(json.dumps({'args': sys.argv[1:]}))\n"
     )

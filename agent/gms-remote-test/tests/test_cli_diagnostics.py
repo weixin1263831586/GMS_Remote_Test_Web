@@ -501,6 +501,7 @@ gms-rt-devices-snapshot DIAGDEV
         # concurrent session and must never be rewritten by a test.
         runtime = self.root / "runtime"
         shutil.copytree(SCRIPT.parent, runtime)
+        shutil.copy2(SCRIPT.parent.parent / "package.yaml", self.root / "package.yaml")
         registry = runtime / "cli" / "command-registry.json"
         payload = json.loads(registry.read_text(encoding="utf-8"))
         payload[0]["category"] = {"not": "text"}

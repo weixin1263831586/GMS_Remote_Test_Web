@@ -35,7 +35,9 @@ def test_page_declares_all_scripts_once_in_dependency_order(client):
         response = client.get(f"/redmine-agent/assets/{name}")
         assert response.status_code == 200
         assert response.headers["content-type"].startswith(media_type)
-        assert response.headers["cache-control"] == "no-store"
+        cache = {part.strip() for part in response.headers["cache-control"].split(",")}
+        assert {"private", "no-store"} <= cache
+        assert re.fullmatch(r'"[a-f0-9]{64}"', response.headers["etag"])
         assert response.headers["x-content-type-options"] == "nosniff"
 
 

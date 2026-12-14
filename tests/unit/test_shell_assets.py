@@ -83,7 +83,7 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     assert actual_paths.index(helper) < actual_paths.index("/static/js/shell/shell-terminal.js")
     assert all(path.name != "terminal-runtime.js" for path, *_ in asset.sources)
     serial = (ROOT / "features/devices/ui/page.html").read_text(encoding="utf-8")
-    serial_scripts = ScriptSources(serial).sources
+    serial_scripts = ScriptSources(StaticAssetVersioner(ROOT / "web/static").rewrite(serial)).sources
     serial_helper = next(src for src in serial_scripts if src.split("?")[0] == helper)
     shell_helper = next(src for src in new_scripts if src.split("?")[0] == helper)
     assert serial_helper == shell_helper

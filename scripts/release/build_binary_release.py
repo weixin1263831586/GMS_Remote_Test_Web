@@ -257,6 +257,7 @@ def _write_manifest(stage: Path, version: str, commit: str, origin: str) -> None
                 files[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     (stage / "manifest.json").write_text(
         json.dumps({"format": "gms-compiled-v1", "version": version,
+                    "source_commit": commit, "build_origin": origin,
                     "os": "linux", "arch": "x86_64", "files": files},
                    ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8")
