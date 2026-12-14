@@ -12,6 +12,9 @@ from pydantic import BaseModel, Field
 from features.assistant.context import record_user_message, update_context
 from features.assistant.executor import executor
 from features.assistant.knowledge_turn import is_read_only_knowledge, run_knowledge_turn
+from features.assistant.plain_test_submission import (
+    execute_plain_test_plan as _execute_plain_test_plan,
+)
 from features.assistant.policy_turn import (
     append_policy_reply,
     comparison_target,
@@ -71,11 +74,10 @@ from features.assistant.session_registry import (
 )
 from features.assistant.test_runs import (
     _execute_plan as _execute_plan,  # retained only for historical tests/recovery
+)
+from features.assistant.test_runs import (
     _monitor_agent_run,
     submit_pending_plan_once,
-)
-from features.assistant.plain_test_submission import (
-    execute_plain_test_plan as _execute_plain_test_plan,
 )
 from features.assistant.tools import registry
 from features.assistant.workflow_draft import (

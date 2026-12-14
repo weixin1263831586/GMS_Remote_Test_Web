@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from features.assistant import plain_test_submission as submission
 from features.assistant import api
+from features.assistant import plain_test_submission as submission
 
 
 def test_plain_plan_uses_ats_with_durable_retry_policy():
@@ -74,8 +74,8 @@ async def test_ats_monitor_waits_for_retry_child_and_reports_child_result(monkey
     import json
     from types import SimpleNamespace
 
-    from features.assistant import workflow_execution as workflow
     from features.assistant import session_registry
+    from features.assistant import workflow_execution as workflow
 
     session = {
         "session_id": "plain-retry-monitor", "owner_id": "alice",
@@ -140,8 +140,8 @@ async def test_ats_completed_run_with_failed_report_is_not_marked_success(monkey
     import asyncio
     from types import SimpleNamespace
 
-    from features.assistant import workflow_execution as workflow
     from features.assistant import session_registry
+    from features.assistant import workflow_execution as workflow
 
     session = {
         "session_id": "plain-failed-report", "owner_id": "alice",
@@ -176,8 +176,8 @@ async def test_lost_ats_create_receipt_reattaches_original_owner_run(monkeypatch
     import sqlite3
     from types import SimpleNamespace
 
-    from features.assistant import workflow_execution as workflow
     from features.assistant import session_registry
+    from features.assistant import workflow_execution as workflow
 
     session = {
         "session_id": "reattach-ats", "owner_id": "alice",
