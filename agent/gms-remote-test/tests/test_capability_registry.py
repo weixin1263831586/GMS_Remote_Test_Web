@@ -145,6 +145,23 @@ def test_registry_lists_every_tool_in_the_published_order():
     assert len(set(LISTING_ORDER)) == len(LISTING_ORDER) == 65
 
 
+
+def test_manual_test_cli_and_mcp_cannot_impersonate_ats_run_or_auto_retry():
+    commands = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    declared = json.loads(SHARD.read_text(encoding="utf-8"))
+    command = next(item for item in commands if item["name"] == "gms-rt-test-start")
+    tool = next(item for item in declared if item["name"] == "gms_rt_test_start")
+    assert command["mode"] == "mutating"
+    assert command["requires_explicit_authorization"] is True
+    assert command["agent_safe_unattended"] is False
+    assert "manual single Cluster test" in command["summary"]
+    assert command["mcp_tools"] == ["gms_rt_test_start"]
+    description = tool["description"]
+    assert "does NOT create an ATS Automation Run" in description
+    assert "NOT the ATS governed Retry policy" in description
+    assert "durable Cluster Job" in description
+
+
 def test_protocol_native_tools_are_declared_in_the_shard_without_a_command():
     registry = cli_inventory.load_tool_registry(REGISTRY)
     natives = {tool["name"]: tool for tool in registry.tools if tool.get("native") is True}
