@@ -34,8 +34,9 @@ class StaticAssetVersioner:
     by the digest, so re-versioning never invalidates itself.
     """
 
-    def __init__(self, static_directory: Path):
+    def __init__(self, static_directory: Path, *, frozen: bool = False):
         self.directory = static_directory
+        self.frozen = frozen
         self._versions: dict[str, str] = {}
 
     def _path(self, url: str) -> Path:
@@ -61,6 +62,8 @@ class StaticAssetVersioner:
 
     def digest(self, url: str) -> str | None:
         """Content digest of one first-party asset, or ``None`` when it is missing."""
+        if self.frozen and url in self._versions:
+            return self._versions[url]
         try:
             ordered = self._closure(url)
         except OSError:
@@ -71,7 +74,7 @@ class StaticAssetVersioner:
         return digest
 
     def is_current(self) -> bool:
-        return all(self._peek(url) == digest for url, digest in self._versions.items())
+        return self.frozen or all(self._peek(url) == digest for url, digest in list(self._versions.items()))
 
     def _peek(self, url: str) -> str | None:
         try:
@@ -91,6 +94,8 @@ class StaticAssetVersioner:
         return _CSS_ASSET_URL.sub(substitute, source)
 
 
-def version_browser_assets(source: str) -> str:
-    """Version local assets in a standalone document, using the Shell policy."""
-    return StaticAssetVersioner(Path(__file__).resolve().parents[1] / "web" / "static").rewrite(source)
+def version_browser_assets(source: str, *, versioner: StaticAssetVersioner | None = None) -> str:
+    """Version local assets using the application-owned registry when available."""
+    if versioner is None:
+        versioner = StaticAssetVersioner(Path(__file__).resolve().parents[1] / "web" / "static")
+    return versioner.rewrite(source)

@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import re
+import stat
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
+
+from foundation.browser_assets import StaticAssetVersioner
 
 
 _RUNTIME_SCRIPT = re.compile(
@@ -120,10 +124,27 @@ class ShellStylesBundle:
 
 
 class ShellStaticFiles(StaticFiles):
-    def __init__(self, *, directory: Path, runtime_bundle=None, style_bundle=None):
+    def __init__(self, *, directory: Path, runtime_bundle=None, style_bundle=None,
+                 asset_versioner=None):
         super().__init__(directory=directory)
         self.runtime_bundle = runtime_bundle
         self.style_bundle = style_bundle
+        self.asset_versioner = asset_versioner or StaticAssetVersioner(directory)
+        self._stylesheet_cache = {}
+
+    def _stylesheet(self, path):
+        # Use StaticFiles' own path containment/symlink checks, not URL joins.
+        if self.asset_versioner.frozen and path in self._stylesheet_cache:
+            return self._stylesheet_cache[path]
+        full_path, info = self.lookup_path(path)
+        if info is None or not stat.S_ISREG(info.st_mode):
+            return None
+        css = Path(full_path).read_text(encoding="utf-8")
+        content = self.asset_versioner.rewrite(css).encode("utf-8")
+        asset = ShellAsset(content, hashlib.sha256(content).hexdigest(), ())
+        if self.asset_versioner.frozen:
+            self._stylesheet_cache[path] = asset
+        return asset
 
     async def get_response(self, path, scope):
         bundle, media_type = {
@@ -131,6 +152,11 @@ class ShellStaticFiles(StaticFiles):
             STYLES_PATH: (self.style_bundle, "text/css"),
         }.get(path, (None, None))
         asset = bundle.asset if bundle is not None else None
+        if asset is None and path.startswith("css/") and path.endswith(".css"):
+            if scope["method"] not in ("GET", "HEAD"):
+                raise HTTPException(status_code=405)
+            asset = await run_in_threadpool(self._stylesheet, path)
+            media_type = "text/css"
         if asset is None:
             return await super().get_response(path, scope)
         if scope["method"] not in ("GET", "HEAD"):

@@ -20,5 +20,6 @@ def browser_session_page(request: Request, html: str) -> HTMLResponse:
     actor = escape(browser_actor_key(get_authenticated_user(request)), quote=True)
     head = (f'<head><meta name="gms-document-actor" content="{actor}">\n'
             '<script src="/static/js/browser-session.js"></script>\n')
-    return HTMLResponse(version_browser_assets(html.replace("<head>", head, 1)),
+    versioner = getattr(getattr(request.scope.get("app"), "state", None), "browser_assets", None)
+    return HTMLResponse(version_browser_assets(html.replace("<head>", head, 1), versioner=versioner),
                         headers={"Cache-Control": "private, no-store"})

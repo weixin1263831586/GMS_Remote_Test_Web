@@ -330,3 +330,37 @@ def test_standalone_and_shell_use_same_content_version_for_shared_script():
     shell = templates.env.loader.get_source(templates.env, "shell.html")[0]
     assert f"/static/js/browser-session.js?v={expected}" in version_browser_assets(shared)
     assert f"/static/js/browser-session.js?v={expected}" in shell
+
+
+def test_css_response_versions_imports_without_source_tags(tmp_path):
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+    static = tmp_path / "static"
+    (static / "css").mkdir(parents=True)
+    (static / "css/entry.css").write_text('@import url("/static/css/part.css");')
+    part = static / "css/part.css"
+    part.write_text("a { color: red; }")
+    app = Starlette()
+    app.mount("/static", ShellStaticFiles(directory=static))
+    with TestClient(app) as client:
+        first = client.get("/static/css/entry.css")
+        assert first.status_code == 200
+        assert "/static/css/part.css?v=" in first.text
+        assert client.get("/static/css/entry.css", headers={"If-None-Match": first.headers["etag"]}).status_code == 304
+        assert client.head("/static/css/entry.css").headers["content-length"] == str(len(first.content))
+        part.write_text("a { color: tan; }")
+        second = client.get("/static/css/entry.css", headers={"If-None-Match": first.headers["etag"]})
+        assert second.status_code == 200
+        assert second.content != first.content
+        assert second.headers["etag"] != first.headers["etag"]
+
+
+def test_frozen_asset_registry_reuses_digest_until_restart(tmp_path):
+    (tmp_path / "js").mkdir()
+    asset = tmp_path / "js/test.js"
+    asset.write_text("one")
+    versioner = StaticAssetVersioner(tmp_path, frozen=True)
+    before = versioner.digest("/static/js/test.js")
+    asset.write_text("two")
+    assert versioner.digest("/static/js/test.js") == before
+    assert StaticAssetVersioner(tmp_path, frozen=True).digest("/static/js/test.js") != before

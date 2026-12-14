@@ -505,8 +505,11 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 'max-age=31536000; includeSubDomains'
             )
         if path.startswith('/static/'):
+            # Bare dependency/dynamic URLs must revalidate; versioned URLs are
+            # short-lived (the server does not retain historical asset bytes).
             response.headers['Cache-Control'] = (
-                'public, max-age=300, must-revalidate'
+                'public, max-age=300, must-revalidate' if request.query_params.get('v')
+                else 'public, no-cache'
             )
         elif path.startswith('/api/'):
             response.headers['Cache-Control'] = (
@@ -519,10 +522,11 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         production=environment == 'production',
     )
     static_dir = services.settings.project_root / 'web/static'
+    app.state.browser_assets = templates.asset_versioner
     if static_dir.exists():
         app.mount('/static', ShellStaticFiles(
             directory=static_dir, runtime_bundle=templates.runtime_bundle,
-            style_bundle=templates.style_bundle,
+            style_bundle=templates.style_bundle, asset_versioner=templates.asset_versioner,
         ), name='static')
     include_routes(app, templates, services)
     bind_app_routes(app)

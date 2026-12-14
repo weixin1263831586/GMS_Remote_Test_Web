@@ -26,9 +26,16 @@ class ShellTemplateLoader(FileSystemLoader):
         self.style_bundle = style_bundle
         self.asset_versioner = asset_versioner
 
+    def _versioned_source(self, environment, template):
+        source, filename, current = super().get_source(environment, template)
+        if self.asset_versioner is None:
+            return source, filename, current
+        return (self.asset_versioner.rewrite(source), filename,
+                lambda: current() and self.asset_versioner.is_current())
+
     def get_source(self, environment, template):
         if template != "shell.html":
-            return super().get_source(environment, template)
+            return self._versioned_source(environment, template)
         self.flattened_entry = False
         sources = {}
         checks = []
@@ -64,7 +71,7 @@ class ShellTemplateLoader(FileSystemLoader):
         try:
             source = expand(template)
         except _ScopedTemplateError:
-            return super().get_source(environment, template)
+            return self._versioned_source(environment, template)
         if self.asset_versioner is not None:
             source = self.asset_versioner.rewrite(source)
             checks.append(self.asset_versioner.is_current)
@@ -105,9 +112,10 @@ def create_shell_templates(
     build_assets = bundle_assets and static_directory.is_dir()
     templates.runtime_bundle = ShellRuntimeBundle(static_directory) if build_assets else None
     templates.style_bundle = ShellStylesBundle(static_directory) if build_assets else None
+    templates.asset_versioner = StaticAssetVersioner(static_directory, frozen=production) if build_assets else None
     templates.env.loader = ShellTemplateLoader(
         directory, runtime_bundle=templates.runtime_bundle, style_bundle=templates.style_bundle,
-        asset_versioner=StaticAssetVersioner(static_directory) if build_assets else None,
+        asset_versioner=templates.asset_versioner,
     )
     # Deployed source is immutable for the lifetime of a process. Development
     # still reloads changes in any fragment, including nested includes.
