@@ -5,7 +5,10 @@ let atsWizardStep = 1;
 let atsReturnToPlanEditor = false;
 const ATS_DIALOGS = ['create', 'events', 'plan-editor', 'plan-import', 'plan-history'];
 
-function workflowTabGroupPrimary(pane) { return pane === 'plans' ? 'plans' : (pane === 'create' ? atsBackgroundPane : 'runs'); }
+function workflowTabGroupPrimary(pane) {
+    if (pane === 'plans' || pane === 'ops') return pane;
+    return pane === 'create' ? atsBackgroundPane : 'runs';
+}
 
 function setAtsDialog(id) {
     const open = Boolean(id);
@@ -173,13 +176,13 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         atsReturnToPlanEditor = qs('workflow-pane-plan-editor').classList.contains('show');
         qs('workflow-pane-create-title').textContent = atsReturnToPlanEditor ? '配置计划步骤' : '新建自动化任务';
         qs('workflow-pane-create').querySelector('.profile-dryrun').open = false;
-        atsBackgroundPane = previous === 'plans' ? 'plans' : 'runs';
+        atsBackgroundPane = ['plans', 'ops'].includes(previous) ? previous : 'runs';
         qs('automation-flash-mode').value = 'skip';
         handleFlashModeChange();
         setTaskWizardStep(1);
     } else if (target !== 'create') {
         atsReturnToPlanEditor = false;
-        atsBackgroundPane = target === 'plans' ? 'plans' : 'runs';
+        atsBackgroundPane = ['plans', 'ops'].includes(target) ? target : 'runs';
     }
     if (target !== previous) {
         // Initial dependency prefetch is document-owned, not pane-owned.
