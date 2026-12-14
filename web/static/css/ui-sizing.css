@@ -1,6 +1,8 @@
 /* Canonical UI geometry tokens; typography stays in typography.css.
    Do not shrink fonts to make labels fit. Keep existing one-line layout contracts. */
 :root {
+    /* Fallback only: individual scroll-row tables own their column widths. */
+    --ui-scroll-table-columns: minmax(0, 1fr);
     /* One shell-page edge: title, content frame and viewport perimeter.
        Internal cards/columns keep their own separate spacing tokens. */
     --ui-page-edge: 8px;
