@@ -474,6 +474,35 @@ class CatalogCacheTests(unittest.TestCase):
         self.assertTrue(is_error)
         self.assertIn("cannot override", text)
 
+    def test_generic_runner_never_forwards_human_password(self):
+        self._write_catalog_stub()
+        mcp_server._load_catalog(force=True)
+        with patch.object(mcp_server, 'run_cli') as run:
+            result, is_error = mcp_server.run_tool({
+                "command": "gms-rt-devices-list", "password_stdin": "secret",
+            })
+        self.assertTrue(is_error)
+        self.assertIn("cannot accept human password", result)
+        run.assert_not_called()
+
+    def test_explicit_internal_cli_environment_outweighs_profile_refresh(self):
+        with patch.object(
+            mcp_server, "_fresh_token_file_env",
+            return_value={"GMS_AUTH_TOKEN_FILE": "/profile/old.token"},
+        ), patch.object(mcp_server.subprocess, "run") as process:
+            process.return_value.stdout = '{"ok":true,"data":{}}'
+            process.return_value.stderr = ""
+            process.return_value.returncode = 0
+            _text, is_error = mcp_server.run_cli(
+                "gms-rt-redmine-journals", ["SNAP"],
+                env_extra={"GMS_AUTH_TOKEN_FILE": "/explicit/new.token"},
+            )
+        self.assertFalse(is_error)
+        self.assertEqual(
+            process.call_args.kwargs["env"]["GMS_AUTH_TOKEN_FILE"],
+            "/explicit/new.token",
+        )
+
     def test_run_tool_suggests_close_commands_for_unknown(self):
         self._write_catalog_stub()
         mcp_server._load_catalog(force=True)

@@ -621,11 +621,12 @@ def run_cli(
         effective_timeout = DEFAULT_TIMEOUT_SECONDS
     child_env = None
     merged_env_extra: dict[str, str] = {}
+    # Refresh the selected profile before applying an explicit internal
+    # override. Typed tools must not lose one-shot credentials to stale
+    # profile values, while ordinary tools still inherit the fresh token.
+    merged_env_extra.update(_fresh_token_file_env())
     if env_extra:
         merged_env_extra.update(env_extra)
-    # Token-file freshness: explicit env_extra wins over the profile
-    # re-resolution so typed tools keep their explicit overrides.
-    merged_env_extra.update(_fresh_token_file_env())
     if merged_env_extra:
         child_env = {**os.environ, **merged_env_extra}
     try:
@@ -1429,9 +1430,11 @@ def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     for item in args:
         if item in transport_switches or any(item.startswith(f"{name}=") for name in transport_switches):
             return "denied: MCP cannot override profile, authentication, server, or TLS settings", True
-    stdin_text = arguments.get("password_stdin")
-    if stdin_text is not None and not isinstance(stdin_text, str):
-        return "password_stdin must be a string", True
+    # The generic runner only accepts unattended read-only commands.
+    # Human secrets must never pass through this route even as stdin:
+    # credential changes belong to the separately gated human CLI flow.
+    if "password_stdin" in arguments:
+        return "denied: generic MCP runner cannot accept human password input", True
     timeout = None
     if arguments.get("timeout") is not None:
         try:
@@ -1441,7 +1444,6 @@ def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     return run_cli(
         command,
         args,
-        stdin_text=None if stdin_text is None else f"{stdin_text}\n",
         timeout=timeout,
     )
 
