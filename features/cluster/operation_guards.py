@@ -34,7 +34,12 @@ def release_source_for_owner(repository, source_id: str, owner_id: str, *, statu
         generation = item.get("generation")
         if not device_key or not lease_id or generation is None:
             continue
-        leases.append((device_key, lease_id, int(generation)))
+        try:
+            generation = int(generation)
+        except (TypeError, ValueError, OverflowError):
+            # Malformed or stale claim receipts must never broaden a release.
+            return False
+        leases.append((device_key, lease_id, generation))
     if not leases:
         return False
     return bool(repository.claims.release_source_if_current(source_id, leases, status=status))
@@ -64,21 +69,29 @@ def release_current_operation_claim(
         generation = token.get("generation")
         if not lease_id or not device_id or generation is None:
             return
-        current = repository.claims.active_claim(device_id)
-        if (
-            not current
-            or current.get("id") != lease_id
-            or int(current.get("generation") or 0) != int(generation)
-        ):
+        try:
+            expected_generation = int(generation)
+        except (TypeError, ValueError, OverflowError):
             return
-        current_source = str(current.get("source_id") or source)
+        current = repository.claims.active_claim(device_id)
+        if not current or current.get("id") != lease_id:
+            return
+        try:
+            current_generation = int(current.get("generation"))
+        except (TypeError, ValueError, OverflowError):
+            return
+        if current_generation != expected_generation:
+            return
+        # Missing source identity is not proof that this operation owns a
+        # lease. Never fall back to the request's claimed source id.
+        current_source = str(current.get("source_id") or "")
         if current_source != source:
             # Commands queued before release tokens were recorded can carry
             # reservation tokens alongside their own operation tokens.
             if "release_lease_tokens" not in payload and current_source.startswith("reservation:"):
                 continue
             return
-        matched.append((device_id, lease_id, int(generation)))
+        matched.append((device_id, lease_id, expected_generation))
     if not matched:
         return
     if whole_source:
