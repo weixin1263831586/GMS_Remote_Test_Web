@@ -12,11 +12,7 @@ from foundation.remote_execution import (
     finalize_device_execution,
 )
 
-from ..operation_guards import (
-    release_current_operation_claim,
-    release_source_for_owner,
-    require_same_request,
-)
+from ..operation_guards import release_current_operation_claim
 
 
 logger = logging.getLogger(__name__)
