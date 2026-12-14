@@ -557,6 +557,46 @@ class HttpAutomationExecutorTests(unittest.TestCase):
         self.assertEqual(session.calls[0][2]["params"]["cluster_job_id"], "job-1")
         self.assertEqual(session.calls[0][2]["params"]["automation_run_id"], "ats-1")
 
+    def test_report_collection_persists_only_verified_firmware_provenance(self):
+        from features.automation.executors import HttpAutomationExecutor
+
+        digest = "a" * 64
+        run = {
+            "id": "ats-1", "cluster_job_id": "job-1", "attempt_id": "attempt-1",
+            "worker_id": "worker-1", "flash_command_id": "cmd-1",
+            "test_plan_json": '{"flash":{"mode":"firmware"}}',
+            "result_json": json.dumps({
+                "flash_staging": {"command_id": "cmd-1", "firmware_sha256": digest},
+                "flash_receipt": {"command_id": "cmd-1", "firmware_sha256": digest},
+                "post_flash": {"verified": True, "fingerprint": "verified/device/build"},
+            }),
+        }
+        report = {
+            "timestamp": "report-1", "report_id": "report-1",
+            "automation_run_id": "ats-1", "cluster_job_id": "job-1",
+            "attempt_id": "attempt-1", "worker_id": "worker-1",
+        }
+
+        first = FakeSession()
+        first.queue(FakeResponse(json_data={"reports": [report]}))
+        result = HttpAutomationExecutor(base_url="http://controller", session=first).collect_report(run)
+        self.assertTrue(result["success"])
+        self.assertEqual(result["provenance"]["firmware_sha256"], digest)
+        self.assertEqual(result["provenance"]["device_fingerprint"], "verified/device/build")
+
+        # An ambiguous failed/restarted flash may still have a report. A
+        # matching job ID alone must not authorize it as trusted provenance.
+        changed = dict(run)
+        state = json.loads(run["result_json"])
+        state["post_flash"] = {"verified": False, "fingerprint": ""}
+        changed["result_json"] = json.dumps(state)
+        second = FakeSession()
+        second.queue(FakeResponse(json_data={"reports": [report]}))
+        rejected = HttpAutomationExecutor(base_url="http://controller", session=second).collect_report(changed)
+        self.assertFalse(rejected["success"])
+        self.assertTrue(rejected["reconcile_required"])
+        self.assertIn("provenance", rejected["error"])
+
     def test_cancel_without_a_correlated_cluster_job_preserves_other_tests(self):
         from features.automation.executors import HttpAutomationExecutor
 
