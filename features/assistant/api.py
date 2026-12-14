@@ -15,6 +15,7 @@ from features.assistant.knowledge_turn import is_read_only_knowledge, run_knowle
 from features.assistant.plain_test_submission import (
     execute_plain_test_plan as _execute_plain_test_plan,
 )
+from features.assistant.plan_submission import submit_pending_plan_once
 from features.assistant.policy_turn import (
     append_policy_reply,
     comparison_target,
@@ -73,7 +74,6 @@ from features.assistant.session_registry import (
     restore_session as _restore_session,
 )
 from features.assistant.test_runs import _monitor_agent_run
-from features.assistant.plan_submission import submit_pending_plan_once
 from features.assistant.tools import registry
 from features.assistant.workflow_draft import (
     build_workflow_draft,
