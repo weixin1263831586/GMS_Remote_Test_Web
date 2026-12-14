@@ -111,6 +111,30 @@ class JenkinsClientTests(unittest.TestCase):
         self.assertEqual(build["result"], "SUCCESS")
         self.assertEqual(artifact["url"], "http://jenkins/job/GMS_JOB/12/artifact/out/update.img")
 
+    def test_build_poll_classifies_transient_status_without_following_redirects(self):
+        from features.automation.jenkins_client import JenkinsClient
+
+        for status, retry in ((503, True), (504, True), (403, False), (302, False)):
+            with self.subTest(status=status):
+                session = FakeSession()
+                session.queue(FakeResponse(status_code=status))
+                client = JenkinsClient({"base_url": "http://jenkins"}, session=session)
+                result = client.get_build("GMS_JOB", "12")
+                self.assertFalse(result["success"])
+                self.assertEqual(result.get("retry", False), retry)
+                self.assertFalse(session.calls[0][2]["allow_redirects"])
+
+    def test_build_submission_requires_same_origin_queue_receipt(self):
+        from features.automation.jenkins_client import JenkinsClient
+
+        for location in ("", "http://elsewhere/queue/item/9/"):
+            with self.subTest(location=location):
+                session = FakeSession()
+                session.queue(FakeResponse(status_code=201, headers={"Location": location}))
+                client = JenkinsClient({"base_url": "http://jenkins", "crumb": False}, session=session)
+                self.assertFalse(client.trigger_build("GMS_JOB")["success"])
+                self.assertFalse(session.calls[0][2]["allow_redirects"])
+
     def test_cancel_queue_item_and_running_build(self):
         from features.automation.jenkins_client import JenkinsClient
 
