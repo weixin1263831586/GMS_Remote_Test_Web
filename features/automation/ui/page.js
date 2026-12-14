@@ -40,8 +40,9 @@ function renderTaskReview() {
     const flow = [
         ...(kind.value === 'build' ? ['编译 SDK', '获取固件'] : kind.value === 'firmware' ? ['获取固件'] : []),
         '选择并锁定设备',
-        ...(kind.value !== 'skip' ? ['烧写固件', '验证设备版本'] : []),
+        ...(kind.value !== 'skip' ? ['烧写固件'] : []),
         ...(plan.aoa?.mode === 'user_build_recovery' ? ['AOA 恢复'] : []),
+        ...(kind.value !== 'skip' || plan.retry_fingerprint ? ['验证设备版本'] : []),
         ...(plan.wifi?.ssid ? ['Wi-Fi 验证'] : []),
         ...(plan.test_mode === 'skip' ? [] : [plan.retry_dir ? '历史报告 Retry' : 'GMS 测试', '归档报告']),
     ];
