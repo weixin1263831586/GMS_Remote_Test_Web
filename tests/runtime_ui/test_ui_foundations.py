@@ -113,6 +113,106 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_native_table_scrollbar_track_starts_below_header_without_changing_cells(self):
+        """Check native table geometry and the actual painted scrollbar lane."""
+        from io import BytesIO
+        from PIL import Image
+
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({"width": 1440, "height": 900})
+            for name, selector in (
+                ("api-docs", ".api-docs-table"),
+                ("security-audit", ".audit-log-table"),
+                ("devices", ".device-management-table"),
+                ("users", ".users-table"),
+            ):
+                with self.subTest(workspace=name):
+                    page.evaluate("(name) => switchPage(name, null)", name)
+                    table = page.locator(f"#page-{name} {selector}")
+                    expect(table).to_be_visible()
+                    table.evaluate("""table => {
+                        const host = table.parentElement.cloneNode(false);
+                        host.id = 'native-table-track-fixture';
+                        host.style.cssText = 'position:fixed;left:140px;top:150px;'
+                            + 'width:1100px;height:260px;min-height:0;max-height:260px;'
+                            + 'overflow:auto;z-index:99999;border:0;padding:0;';
+                        const sample = table.cloneNode(false);
+                        sample.removeAttribute('id');
+                        sample.style.width = '100%';
+                        const colgroup = table.querySelector(':scope > colgroup');
+                        if (colgroup) sample.append(colgroup.cloneNode(true));
+                        sample.append(table.tHead.cloneNode(true));
+                        sample.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+                        const body = sample.createTBody();
+                        for (let i = 0; i < 50; i++) {
+                            const row = body.insertRow();
+                            for (let c = 0; c < sample.tHead.rows[0].cells.length; c++)
+                                row.insertCell().textContent = 'Record ' + i + ' / ' + c;
+                        }
+                        const group = body.insertRow().insertCell();
+                        group.colSpan = sample.tHead.rows[0].cells.length;
+                        group.textContent = 'Full width record';
+                        host.append(sample);
+                        table.parentElement.parentElement.append(host);
+                    }""")
+                    host = page.locator("#native-table-track-fixture")
+                    try:
+                        result = host.evaluate("""host => {
+                            const table = host.querySelector('table');
+                            const head = table.tHead;
+                            const row = table.tBodies[0].rows[0];
+                            const box = element => element.getBoundingClientRect();
+                            const h = box(head);
+                            return {
+                                display: getComputedStyle(table).display,
+                                cellDisplay: getComputedStyle(row.cells[0]).display,
+                                gutter: getComputedStyle(host).scrollbarGutter,
+                                headerHeight: h.height,
+                                headerTop: h.top - box(host).top,
+                                columnError: Math.max(...Array.from(head.rows[0].cells,
+                                    (cell, i) => Math.abs(box(cell).width - box(row.cells[i]).width))),
+                                spanWidth: box(table.tBodies[0].rows[50].cells[0]).width,
+                                tableWidth: box(table).width,
+                                scrollbarWidth: host.offsetWidth - host.clientWidth,
+                                overflow: host.scrollHeight > host.clientHeight + 1,
+                                headerColor: getComputedStyle(head.rows[0].cells[0]).backgroundColor,
+                            };
+                        }""")
+                        self.assertEqual(result["display"], "table", result)
+                        self.assertEqual(result["cellDisplay"], "table-cell", result)
+                        self.assertEqual(result["gutter"], "auto", result)
+                        self.assertTrue(result["overflow"], result)
+                        self.assertAlmostEqual(result["headerHeight"], 36, delta=1, msg=result)
+                        self.assertLessEqual(result["columnError"], 1, result)
+                        self.assertAlmostEqual(result["spanWidth"], result["tableWidth"], delta=2, msg=result)
+                        # Overlay-scrollbar/headless environments need not reserve a
+                        # lane. For classic scrollbars, inspect the rendered pixels
+                        # instead of treating a CSS declaration as visual proof.
+                        if result["scrollbarWidth"] >= 4:
+                            page.mouse.move(0, 0)
+                            image = Image.open(BytesIO(host.screenshot(scale="css"))).convert("RGB")
+                            rgb = tuple(int(part.strip()) for part in
+                                        result["headerColor"][4:-1].split(","))
+                            x = image.width - result["scrollbarWidth"] // 2
+                            for y in (8, 16, 24):
+                                self.assertEqual(image.getpixel((x, y)), rgb,
+                                                 (name, result, x, y))
+                        scroll = host.evaluate("""host => {
+                            const head = host.querySelector('thead');
+                            const top = head.getBoundingClientRect().top;
+                            host.scrollTop = 180;
+                            return {moved: host.scrollTop,
+                                headDelta: head.getBoundingClientRect().top - top};
+                        }""")
+                        self.assertGreater(scroll["moved"], 0, scroll)
+                        self.assertAlmostEqual(scroll["headDelta"], 0, delta=1, msg=scroll)
+                    finally:
+                        host.evaluate("host => host.remove()")
+        finally:
+            page.close()
+
     def test_shell_data_tables_share_header_and_row_geometry(self):
         page = self.new_page()
         try:
