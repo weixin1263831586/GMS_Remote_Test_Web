@@ -32,7 +32,7 @@ LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/ui-foundations.css?v=
 <link rel="stylesheet" href="/static/css/form-controls.css?v=8b6c021c977b">
 <link rel="stylesheet" href="/static/css/modal-tech.css?v=5366b64b7526">
 <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=2ea0028a84c8">
-<script src="/static/js/utils.js?v=d8406a23cd1d" defer></script>
+<script src="/static/js/utils.js?v=b27dbdfed0d6" defer></script>
 <script src="/static/js/modal-lifecycle.js" defer></script>
 <script src="/static/js/modal.js" defer></script>
 <script src="/static/js/embedded-ui/detail-list.js?v=63330f9cd5ec" defer></script>
