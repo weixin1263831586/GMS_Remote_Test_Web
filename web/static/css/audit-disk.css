@@ -1,50 +1,104 @@
-/* Disk audit inherits shared audit/mail cards, title, filters and table sizing.
-   Only genuinely overflowing detail content needs its own scrollbar. */
-#page-security-audit #audit-disk-panel .ui-aside-stack { scrollbar-gutter: auto; }
+/* Disk audit reuses the shared audit cards and side rail. Ordinary category
+   evidence is always visible; keep the shared auto-scroll fallback only when
+   the real content cannot fit (small viewports / unusually long text). */
+#page-security-audit #audit-disk-panel .ui-aside-stack {
+    scrollbar-gutter: auto;
+    gap: var(--ui-spacing-xs);
+}
 #page-security-audit #audit-disk-panel .audit-mail-facts {
+    gap: 2px;
+    padding: 6px 10px;
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts > div {
     gap: var(--ui-spacing-xs);
-    padding: var(--ui-spacing-sm);
+    line-height: 1.3;
 }
-#page-security-audit #audit-disk-panel .audit-disk-extra { min-width: 0; }
-#page-security-audit #audit-disk-panel .audit-disk-extra > summary {
-    cursor: pointer;
-    padding: var(--ui-spacing-sm);
-    color: var(--text-secondary);
-    border-top: 1px solid var(--border-color);
-}
-#page-security-audit #audit-disk-panel .audit-disk-extra-content {
-    display: flex;
-    flex-direction: column;
-    gap: var(--ui-spacing-xs);
-    padding: var(--ui-spacing-sm);
-}
-#page-security-audit #audit-disk-panel .audit-disk-extra-content > div {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: var(--ui-spacing-xs);
-    min-width: 0;
-}
-#page-security-audit #audit-disk-panel .audit-disk-extra-content > div > span {
-    flex: 0 0 auto;
-    color: var(--text-secondary);
-}
-#page-security-audit #audit-disk-panel .audit-disk-extra-content > div > strong {
+#page-security-audit #audit-disk-panel .audit-mail-facts > div > strong {
     min-width: 0;
     text-align: right;
     overflow-wrap: anywhere;
 }
-#page-security-audit #audit-disk-panel .audit-disk-extra-content :is(.audit-disk-description, .audit-disk-scope-note) {
-    margin: 0;
-    padding: var(--ui-spacing-xs) 0;
+/* File-type evidence uses two compact columns rather than six tall rows. */
+#page-security-audit #audit-disk-panel .audit-mail-facts > .audit-disk-breakdown-title {
+    display: block;
+    padding: 5px 0 2px;
+    border-top: 1px solid var(--border-color);
+}
+#page-security-audit #audit-disk-panel .audit-mail-facts > .audit-disk-breakdown-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px var(--ui-spacing-sm);
+    padding: 3px 0;
+}
+#page-security-audit #audit-disk-panel .audit-disk-breakdown-grid > div {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.25;
+}
+#page-security-audit #audit-disk-panel .audit-disk-breakdown-grid > div > span {
     color: var(--text-secondary);
-    line-height: 1.5;
+}
+#page-security-audit #audit-disk-panel .audit-disk-breakdown-grid > div > strong {
+    color: var(--text-primary);
     overflow-wrap: anywhere;
+}
+#page-security-audit #audit-disk-panel .audit-disk-description {
+    margin: 0;
+    padding: 2px 0 4px;
+    color: var(--text-secondary);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+/* Keep all scan diagnostics visible. The note spans both metric columns. */
+#page-security-audit #audit-disk-panel .audit-disk-scope-extra {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px var(--ui-spacing-sm);
+    min-width: 0;
+    padding: 6px 10px;
+    border-top: 1px solid var(--border-color);
+}
+#page-security-audit #audit-disk-panel .audit-disk-scope-extra > div {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    min-width: 0;
+    line-height: 1.25;
+}
+#page-security-audit #audit-disk-panel .audit-disk-scope-extra > div > span {
+    color: var(--text-secondary);
+}
+#page-security-audit #audit-disk-panel .audit-disk-scope-extra > div > strong {
+    color: var(--text-primary);
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+#page-security-audit #audit-disk-panel .audit-disk-scope-note {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 3px 0 0;
+    color: var(--text-secondary);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+#page-security-audit #audit-disk-panel .audit-side-footnote {
+    padding: 6px 10px;
+    line-height: 1.35;
+}
+#page-security-audit #audit-disk-panel .audit-notes-list {
+    padding: 6px 12px 6px 24px;
+}
+#page-security-audit #audit-disk-panel .audit-notes-list li {
+    padding: 2px 0;
+    line-height: 1.35;
 }
 #page-security-audit #audit-disk-panel .audit-notes-card > summary {
     cursor: pointer;
     list-style-position: inside;
 }
+
 #page-security-audit .audit-disk-table { min-width: 1010px; table-layout: fixed; }
 #page-security-audit .audit-disk-table thead th {
     position: sticky; top: 0; z-index: 2;
@@ -67,11 +121,6 @@
 }
 #page-security-audit .audit-disk-priority.high { color: var(--danger-color); }
 #page-security-audit .audit-disk-priority.medium { color: var(--warning-color); }
-#page-security-audit .audit-disk-description {
-    margin: 0; padding: 2px 14px 14px; line-height: 1.6;
-    color: var(--text-secondary); overflow-wrap: anywhere;
-}
-
 
 /* Loading state is visible immediately, including when refreshed totals match. */
 #page-security-audit #audit-disk-refresh-btn.audit-disk-refreshing .ui-icon {
@@ -80,10 +129,6 @@
 #page-security-audit #audit-disk-refresh-btn:disabled {
     cursor: progress;
     opacity: 0.72;
-}
-#page-security-audit .audit-disk-breakdown-title {
-    padding: 9px 12px 5px;
-    border-top: 1px solid var(--border-color);
 }
 #page-security-audit #audit-disk-scanned-at {
     white-space: nowrap;
