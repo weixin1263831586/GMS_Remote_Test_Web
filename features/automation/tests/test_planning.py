@@ -342,3 +342,38 @@ def test_completed_flash_only_step_does_not_require_test_report(context):
     seed_run(service.store, run['id'], status='completed', test_summary_json='{}')
     planner.tick()
     assert planner.store.batches(plan['id'])[0]['status'] == 'completed'
+
+@pytest.mark.parametrize("digest,staged,build,allowed", [
+    ("", "", "", False),
+    ("a" * 64, "b" * 64, "", False),
+    ("a" * 64, "a" * 64, "b" * 64, False),
+    ("a" * 64, "a" * 64, "a" * 64, True),
+])
+def test_flash_parent_retry_requires_complete_artifact_chain(
+    context, digest, staged, build, allowed,
+):
+    planner, service, owner, _, _ = context
+    root = service.create_run(step(retries=1), created_by=owner.id, principal=owner)
+    finish(service, root['id'], failed=1)
+    plan = json.loads(service.store.get_run(root['id'])['test_plan_json'])
+    plan['flash'] = {'mode': 'firmware'}
+    evidence = {
+        'post_flash': {'verified': True, 'fingerprint': 'device/build/product:14/id:userdebug/test-keys'},
+        'flash_receipt': {'command_id': 'cmd-verified', 'firmware_sha256': digest},
+        'flash_staging': {'command_id': 'cmd-verified', 'firmware_sha256': staged},
+        'build_receipt': {'artifact_sha256': build},
+    }
+    seed_run(service.store, root['id'], test_plan_json=json.dumps(plan),
+             result_json=json.dumps(evidence))
+    planner.tick()
+    children = [run for run in service.list_runs() if run['id'] != root['id']]
+    assert bool(children) is allowed
+    if allowed:
+        child = children[0]
+        origin = json.loads(service.store.get_run(child['id'])['result_json'])['retry_origin']
+        assert origin['firmware_sha256'] == digest
+        assert origin['fingerprint'] == evidence['post_flash']['fingerprint']
+        assert origin['report_id'] == 'report-' + root['id']
+    else:
+        assert service.store.get_run(root['id'])['followup_state'] == 'missing_retry_artifact_identity'
+

@@ -164,6 +164,21 @@ class AutomationPlanner:
         policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
         # A reused serial does not prove the original firmware is installed.
         evidence = json_object(run.get('result_json') or '{}')
+        # Retrying a failed test without re-flashing is safe only when the
+        # parent's exact staged bytes and completed flash receipt agree.
+        flashed = (plan.get('flash') or {}).get('mode') != 'skip'
+        if flashed:
+            staging = evidence.get('flash_staging') or {}
+            receipt = evidence.get('flash_receipt') or {}
+            build = evidence.get('build_receipt') or {}
+            digest = str(receipt.get('firmware_sha256') or '').lower()
+            staged_digest = str(staging.get('firmware_sha256') or '').lower()
+            build_digest = str(build.get('artifact_sha256') or '').lower()
+            if (not re.fullmatch(r'[0-9a-f]{64}', digest)
+                    or (staged_digest and staged_digest != digest)
+                    or (build_digest and build_digest != digest)
+                    or not str(receipt.get('command_id') or '')):
+                return 'missing_retry_artifact_identity', None
         observed = evidence.get('post_flash') or {}
         expected = str(plan.get('retry_fingerprint') or '')
         if (plan.get('flash') or {}).get('mode') != 'skip' or expected:
