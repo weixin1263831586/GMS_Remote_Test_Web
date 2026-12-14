@@ -627,9 +627,6 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         const frame = bar.parentElement.matches('.ui-workspace-toolbar-panel')
                             ? bar.parentElement : bar;
                         const outer = frame.getBoundingClientRect();
-                        const compound = frame !== bar && frame.classList.contains('ui-workspace-content');
-                        const firstRowBottom = compound ? box.bottom + 1 : outer.bottom;
-                        const firstRowHeight = compound ? box.height + 2 : outer.height;
                         const controls = [...bar.querySelectorAll('input:not([type=checkbox]), select, button')]
                             .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
                         const rects = controls.map(el => el.getBoundingClientRect());
@@ -639,18 +636,11 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         const next = bar.nextElementSibling;
                         const statsBox = stat?.getBoundingClientRect();
                         const contentBox = next?.getBoundingClientRect();
-                        const spacing = statsBox && contentBox ? {
-                            before:(compound ? outer.top : box.top)-statsBox.bottom,
-                            after:contentBox.top-box.bottom, statTop:statsBox.top,
-                            toolbarTop:compound ? outer.top : box.top,
-                            toolbarBottom:compound ? firstRowBottom : box.bottom,
-                            left:outer.left, right:outer.right,
-                        } : null;
+                        const spacing = statsBox && contentBox ? {before:box.top-statsBox.bottom, after:contentBox.top-box.bottom, statTop:statsBox.top, toolbarTop:box.top, toolbarBottom:box.bottom, left:box.left, right:box.right} : null;
                         return {spacing,shared:bar.classList.contains('ui-workspace-toolbar--filter'),
-                            height:box.height, outerHeight:firstRowHeight, compound,
-                            padding:getComputedStyle(bar).padding,
+                            height:box.height, outerHeight:outer.height, padding:getComputedStyle(bar).padding,
                             controls:rects.map(r=>r.height),
-                            insets:rects.map(r=>({top:r.top-outer.top,bottom:firstRowBottom-r.bottom})),
+                            insets:rects.map(r=>({top:r.top-outer.top,bottom:outer.bottom-r.bottom})),
                             oneRow: Math.max(...centers)===Math.min(...centers),
                             contained:rects.every(r=>r.left>=box.left && r.right<=box.right)};
                     }""")
@@ -664,13 +654,13 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         if width >= 1440:
                             self.assertTrue(result["oneRow"], result)
                             self.assertEqual(result["outerHeight"], 36, result)
-                            self.assertEqual(result["height"], 34 if name in ("notes", "test-suites") or result["compound"] else 36, result)
+                            self.assertEqual(result["height"], 34 if name in ("notes", "test-suites") else 36, result)
                             for inset in result["insets"]:
                                 self.assertEqual(inset, {"top": 6, "bottom": 6}, result)
                             if name in {"users", "devices", "security-audit", "api-docs"}:
                                 self.assertIsNotNone(result["spacing"], result)
                                 self.assertEqual(result["spacing"]["before"], 8)
-                                self.assertEqual(result["spacing"]["after"], 0 if result["compound"] else 8)
+                                self.assertEqual(result["spacing"]["after"], 8)
                     if os.getenv("GMS_UI_PREVIEW_DIR") and width == 1792:
                         target=Path(os.environ["GMS_UI_PREVIEW_DIR"])
                         target.mkdir(parents=True,exist_ok=True)
