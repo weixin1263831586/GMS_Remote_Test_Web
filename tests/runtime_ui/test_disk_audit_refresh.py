@@ -37,7 +37,14 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                             overflow: getComputedStyle(side).overflowY,
                             hasScrollbar: side.scrollHeight > side.clientHeight + 1,
                             count: side.querySelectorAll(':scope > .audit-side-card').length,
-                            allCollapsed: [...details].every(detail => !detail.open),
+                            notesCollapsed: [...details].every(detail => !detail.open),
+                            noEvidenceDisclosure: !side.querySelector('.audit-disk-extra'),
+                            categoryEvidenceVisible: !!side.querySelector(
+                                '#audit-disk-detail .audit-disk-breakdown-grid > div'
+                            )?.getClientRects().length,
+                            scanEvidenceVisible: !!side.querySelector(
+                                '.audit-disk-scope-extra #audit-disk-scan-cost'
+                            )?.getClientRects().length,
                             lastBottom: side.lastElementChild.getBoundingClientRect().bottom,
                             bottom: rect.bottom,
                             evidencePreserved: side.textContent.includes('184.0 MiB')
@@ -49,13 +56,15 @@ class DiskAuditRefreshTests(RuntimeUiHarness):
                     self.assertEqual(layout["gutter"], "auto", layout)
                     self.assertEqual(layout["overflow"], "auto", layout)
                     self.assertEqual(layout["count"], 3, layout)
-                    self.assertTrue(layout["allCollapsed"], layout)
+                    self.assertTrue(layout["notesCollapsed"], layout)
+                    self.assertTrue(layout["noEvidenceDisclosure"], layout)
+                    self.assertTrue(layout["categoryEvidenceVisible"], layout)
+                    self.assertTrue(layout["scanEvidenceVisible"], layout)
                     self.assertTrue(layout["evidencePreserved"], layout)
                     self.assertFalse(layout["hasScrollbar"], layout)
                     self.assertLessEqual(layout["lastBottom"], layout["bottom"] + 1, layout)
-            page.locator("#audit-disk-detail .audit-disk-extra summary").click()
             page.locator(".audit-notes-card summary").click()
-            self.assertTrue(page.locator("#audit-disk-detail .audit-disk-extra").evaluate("el => el.open"))
+            self.assertTrue(page.locator(".audit-notes-card").evaluate("el => el.open"))
         finally:
             page.close()
 
