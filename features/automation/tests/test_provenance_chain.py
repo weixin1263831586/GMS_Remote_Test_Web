@@ -87,3 +87,42 @@ def test_report_source_identifiers_not_taken_from_untrusted_report_fields():
     # never copy the untrusted report's source identity into the sealed proof.
     receipt = report_provenance(_run(), report)
     assert receipt["gerrit_change_id"] == "I123"
+
+
+def test_auto_retry_report_preserves_exact_parent_report_and_fingerprint():
+    parent = _run()
+    child = _run(flash=False)
+    child.update({
+        "source_type": "auto_retry",
+        "retry_of_run_id": parent["id"],
+        "flash_command_id": "",
+        "test_plan_json": json.dumps({
+            "flash": {"mode": "skip"}, "retry_dir": "report-A",
+            "retry_fingerprint": "vendor/device:16/build:userdebug",
+        }),
+        "result_json": json.dumps({"retry_origin": {
+            "run_id": parent["id"],
+            "cluster_job_id": "original-job",
+            "attempt_id": "attempt-0",
+            "report_id": "report-original",
+            "worker_id": "worker-1",
+            "retry_dir": "report-A",
+            "fingerprint": "vendor/device:16/build:userdebug",
+            "firmware_sha256": _DIGEST,
+        }}),
+    })
+    receipt = report_provenance(child, _REPORT)
+    assert receipt["retry_origin"]["report_id"] == "report-original"
+    assert receipt["retry_origin"]["firmware_sha256"] == _DIGEST
+
+    tampered = copy.deepcopy(child)
+    tampered["retry_of_run_id"] = "wrong-parent"
+    with pytest.raises(ValueError, match="lineage"):
+        report_provenance(tampered, _REPORT)
+
+    tampered = copy.deepcopy(child)
+    plan = json.loads(tampered["test_plan_json"])
+    plan["retry_fingerprint"] = "wrong/device"
+    tampered["test_plan_json"] = json.dumps(plan)
+    with pytest.raises(ValueError, match="fingerprint"):
+        report_provenance(tampered, _REPORT)

@@ -58,6 +58,31 @@ def report_provenance(run: dict[str, Any], report: dict[str, Any]) -> dict[str, 
         if str(report.get(name) or "") != evidence[name]:
             raise ValueError(f"ATS report identity mismatch: {name}")
     if not flashed:
+        if str(run.get("source_type") or "") == "auto_retry":
+            # An automatic Retry is test-only, but cannot be detached from
+            # the parent report, Worker, retry directory or firmware identity.
+            origin = state.get("retry_origin") or {}
+            if not isinstance(origin, dict):
+                raise ValueError("ATS retry origin is malformed")
+            required = ("run_id", "cluster_job_id", "attempt_id", "report_id",
+                        "worker_id", "retry_dir")
+            if any(not str(origin.get(name) or "") for name in required):
+                raise ValueError("ATS retry origin lacks its parent report linkage")
+            if (str(origin.get("run_id")) != str(run.get("retry_of_run_id") or "")
+                    or str(origin.get("worker_id")) != evidence["worker_id"]
+                    or str(origin.get("retry_dir")) != str(plan.get("retry_dir") or "")):
+                raise ValueError("ATS retry lineage does not match its sealed parent")
+            prior_fingerprint = str(origin.get("fingerprint") or "")
+            expected_fingerprint = str(plan.get("retry_fingerprint") or "")
+            if prior_fingerprint != expected_fingerprint:
+                raise ValueError("ATS retry fingerprint differs from parent evidence")
+            prior_sha = str(origin.get("firmware_sha256") or "").strip().lower()
+            if prior_sha and not _SHA256.fullmatch(prior_sha):
+                raise ValueError("ATS retry origin firmware SHA256 is malformed")
+            evidence["retry_origin"] = {
+                name: str(origin.get(name) or "") for name in
+                (*required, "fingerprint", "firmware_sha256")
+            }
         return evidence
     if receipt.get("skipped") is True:
         raise ValueError("ATS requested flash but execution receipt is marked skipped")
