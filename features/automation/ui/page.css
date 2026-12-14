@@ -401,12 +401,6 @@ textarea { min-height: 76px; resize: vertical;  }
         minmax(180px, 25fr) minmax(150px, 17fr) minmax(75px, 9fr)
         calc(var(--ui-action-width-plain) + 2 * var(--ui-table-cell-padding-inline) + 2px);
 }
-.ats-ops-table :is(th, td) {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    vertical-align: middle;
-}
 .ats-ops-table td .ui-table-actions { flex-wrap: nowrap; }
 .ats-ops-table .badge { max-width: 100%; }
 .ats-ops-table-scroll > .ui-empty-state { padding: var(--ui-spacing-sm); }
