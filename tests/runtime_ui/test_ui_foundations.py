@@ -345,6 +345,79 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_cluster_native_scrollbar_activates_shared_base_and_insets_vertical_track(self):
+        """Standalone Cluster must not rely on Shell's global scrollbar styles."""
+        from io import BytesIO
+        from PIL import Image
+
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.goto(self.base_url + "/cluster", wait_until="domcontentloaded")
+            for body_id in ("devices", "jobs", "library", "suites"):
+                with self.subTest(table=body_id):
+                    page.evaluate("""bodyId => {
+                        const original = document.getElementById(bodyId).closest('table');
+                        const host = original.parentElement.cloneNode(false);
+                        host.id = 'cluster-scrollbar-fixture';
+                        host.style.cssText = 'position:fixed;left:20px;top:20px;width:640px;'
+                            + 'height:240px;overflow:auto;z-index:99999;border:0;'
+                            + 'padding:0;max-height:none;';
+                        const table = original.cloneNode(false);
+                        table.removeAttribute('id');
+                        table.style.minWidth = '900px';
+                        table.append(original.tHead.cloneNode(true));
+                        const body = table.createTBody();
+                        for (let i = 0; i < 60; i++) {
+                            const row = body.insertRow();
+                            for (let c = 0; c < table.tHead.rows[0].cells.length; c++)
+                                row.insertCell().textContent = 'Record ' + i + ' / ' + c;
+                        }
+                        host.append(table);
+                        document.body.append(host);
+                    }""", body_id)
+                    host = page.locator("#cluster-scrollbar-fixture")
+                    try:
+                        result = host.evaluate("""host => {
+                            const table = host.querySelector('table');
+                            return {
+                                baseWidth: getComputedStyle(host, '::-webkit-scrollbar').width,
+                                baseHeight: getComputedStyle(host, '::-webkit-scrollbar').height,
+                                width: host.offsetWidth - host.clientWidth,
+                                height: host.offsetHeight - host.clientHeight,
+                                tableDisplay: getComputedStyle(table).display,
+                                cellDisplay: getComputedStyle(table.tBodies[0].rows[0].cells[0]).display,
+                                headerColor: getComputedStyle(table.tHead.rows[0].cells[0]).backgroundColor,
+                                verticalOverflow: host.scrollHeight > host.clientHeight,
+                                horizontalOverflow: host.scrollWidth > host.clientWidth,
+                            };
+                        }""")
+                        self.assertEqual(result["baseWidth"], "8px", result)
+                        self.assertEqual(result["baseHeight"], "8px", result)
+                        self.assertEqual(result["tableDisplay"], "table", result)
+                        self.assertEqual(result["cellDisplay"], "table-cell", result)
+                        self.assertTrue(result["verticalOverflow"], result)
+                        self.assertTrue(result["horizontalOverflow"], result)
+                        if result["width"] >= 4:
+                            page.mouse.move(0, 0)
+                            image = Image.open(BytesIO(host.screenshot(scale="css"))).convert("RGB")
+                            rgb = tuple(int(part.strip()) for part in
+                                        result["headerColor"][4:-1].split(","))
+                            x = image.width - result["width"] // 2
+                            for y in (8, 16, 24):
+                                self.assertEqual(image.getpixel((x, y)), rgb,
+                                                 (body_id, result, x, y))
+                        moved = host.evaluate("""host => {
+                            host.scrollTop = 100;
+                            host.scrollLeft = 100;
+                            return [host.scrollTop, host.scrollLeft];
+                        }""")
+                        self.assertTrue(all(value > 0 for value in moved), moved)
+                    finally:
+                        host.evaluate("host => host.remove()")
+        finally:
+            page.close()
+
     def test_independent_workspaces_use_shared_table_geometry(self):
         page = self.new_page()
         try:
