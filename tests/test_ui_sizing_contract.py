@@ -660,6 +660,26 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertRegex(disk, rf'id="{panel_id}" class="[^"]*ui-workspace-stack[^"]*"')
         self.assertNotIn('id="audit-retention-panel"', disk)
 
+    def test_data_table_spacing_and_filter_table_panel_use_shared_roles(self):
+        shared = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        data_table_rules = shared.split("/* Canonical data tables must not inherit", 1)[1]
+        data_table_rules = data_table_rules.split("}", 1)[0]
+        for role in ("table.ui-table", "table.list-table", "table.users-table"):
+            self.assertIn(role, data_table_rules)
+        self.assertIn("border-collapse: collapse;", data_table_rules)
+        self.assertIn("border-spacing: 0;", data_table_rules)
+        self.assertIn(".aoa-command-table", data_table_rules)
+
+        for name, toolbar, scroll in (
+            ("users.html", "users-list-toolbar", "users-table-wrap"),
+            ("devices.html", "inventory-toolbar", "devices-table-wrap"),
+        ):
+            source = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
+            self.assertIn('class="ui-workspace-panel ui-workspace-toolbar-panel ui-panel-frame ui-workspace-content"', source)
+            self.assertRegex(source, rf'class="{toolbar}[^"]*ui-workspace-divider"')
+            self.assertRegex(source, rf'class="{scroll}[^"]*ui-panel-unframed"')
+            self.assertNotRegex(source, rf'class="{toolbar}[^"]*ui-panel-frame')
+
     def test_device_inventory_inherits_stack_spacing(self):
         markup = (ROOT / "web/shell/pages/devices.html").read_text(encoding="utf-8")
         self.assertRegex(markup, r'id="devices-main-view" class="ui-workspace-stack">\s*<div class="page-stat-row">')
