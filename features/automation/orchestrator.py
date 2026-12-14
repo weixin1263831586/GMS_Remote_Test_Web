@@ -161,9 +161,11 @@ class AutomationOrchestrator:
         snapshot can carry a lease that another attempt has already replaced.
         """
         current = self.store.get_run(str(run.get("id") or ""))
-        if current is None or current.get("lease_owner") != run.get("lease_owner"):
+        if current is None or not run.get("lease_owner"):
             return False
-        if current.get("status") != run.get("status"):
+        if any(current.get(key) != run.get(key) for key in (
+            "lease_owner", "execution_generation", "created_by", "actor_id", "status",
+        )):
             return False
         return not AutomationStore.lease_expired(str(current.get("lease_expires_at") or ""))
 
@@ -743,8 +745,8 @@ class AutomationOrchestrator:
         attempts = int(previous.get("attempts") or 0) if previous.get("stage") == run["status"] else 0
         attempts += 1
         error = str(result.get("error") or "Stage retry required")
-        if result.get("reconcile_required") or device_result_unconfirmed(result):
-            return self._fail(run, failure_status, error, result)
+        if device_result_unconfirmed(result):
+            return self._fail(run, failure_status, error, {**result, "reconcile_required": True})
         eligible = next_retry_at(
             utc_now(), attempts=attempts, max_attempts=max_attempts, delay=delay,
         )
@@ -842,6 +844,7 @@ class AutomationOrchestrator:
             current_stage=status,
             error=error,
             finished_at=utc_now_iso(),
+            not_before="",
             result_json=self._merged_result_json(run, checkpoint),
             **references,
         )
