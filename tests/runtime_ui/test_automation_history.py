@@ -141,7 +141,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
         try:
             page.set_viewport_size({"width": 1440, "height": 900})
             self.open_history(page)
-            for name in ("runs",):
+            for name in ("runs", "plans"):
                 page.locator(f'[data-workflow="{name}"]').click()
                 pane = page.locator(f"#workflow-pane-{name}")
                 toolbar = pane.locator(".ats-list-toolbar")
@@ -150,6 +150,27 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
                 expect(toolbar).to_be_visible()
                 self.assertEqual(pane.locator(".ui-panel-heading").count(), 0)
                 self.assertLessEqual(toolbar.bounding_box()["height"], 56)
+                geometry = pane.evaluate("""pane => {
+                    const panel = pane.querySelector('.stage-panel');
+                    const toolbar = pane.querySelector('.ats-list-toolbar');
+                    const scroll = pane.querySelector('.task-table-scroll');
+                    const table = scroll.querySelector('table');
+                    const rect = node => node.getBoundingClientRect();
+                    return {
+                        panelUnframed: getComputedStyle(panel).borderTopWidth === '0px',
+                        filterFramed: getComputedStyle(toolbar).borderTopWidth === '1px',
+                        tableFramed: getComputedStyle(scroll).borderTopWidth === '1px',
+                        gap: rect(scroll).top - rect(toolbar).bottom,
+                        gutter: getComputedStyle(scroll).scrollbarGutter,
+                        tableClass: table.classList.contains('list-table'),
+                    };
+                }""")
+                self.assertTrue(geometry["panelUnframed"], geometry)
+                self.assertTrue(geometry["filterFramed"], geometry)
+                self.assertTrue(geometry["tableFramed"], geometry)
+                self.assertTrue(geometry["tableClass"], geometry)
+                self.assertAlmostEqual(geometry["gap"], 8, delta=1, msg=geometry)
+                self.assertEqual(geometry["gutter"], "auto", geometry)
                 for control in pager.locator("button, select").all():
                     self.assertAlmostEqual(control.bounding_box()["height"], 24, delta=1)
         finally:
