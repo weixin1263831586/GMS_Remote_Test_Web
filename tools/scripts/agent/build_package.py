@@ -55,7 +55,7 @@ PLUGIN_DIR = REPO_ROOT / "plugins" / "gms-remote-test"
 PACKAGE_YAML = REPO_ROOT / "agent" / "gms-remote-test" / "package.yaml"
 
 sys.path.insert(0, str(REPO_ROOT))
-from features.system.agent_package.builder import CLIENT_MANIFESTS, build_package_bytes  # noqa: E402
+from features.system.agent_package.builder import CLIENT_MANIFESTS, build_package_bytes, read_declared_version  # noqa: E402
 
 
 # The canonical generated plugin payload (synced from
@@ -64,10 +64,7 @@ from features.system.agent_package.builder import CLIENT_MANIFESTS, build_packag
 
 
 def read_version() -> str:
-    for line in PACKAGE_YAML.read_text(encoding="utf-8").splitlines():
-        if line.startswith("version: "):
-            return line.split(":", 1)[1].strip()
-    raise SystemExit(f"Error: no version in {PACKAGE_YAML}")
+    return read_declared_version(PACKAGE_YAML)
 
 
 # Old release archives are rebuildable from the generated plugin payload, so
@@ -198,9 +195,9 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    version = read_version()
     out_base = (REPO_ROOT / args.out / "gms-remote-test").resolve()
     try:
+        version = read_version()
         manifest = build_packages(out_base, version, args.keep)
     except (OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)

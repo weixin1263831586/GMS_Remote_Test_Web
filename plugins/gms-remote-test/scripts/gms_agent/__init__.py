@@ -7,4 +7,6 @@ from .client import GmsAgentSdk, GmsApiError, GmsClient
 
 
 __all__ = ["GmsAgentSdk", "GmsApiError", "GmsClient"]
-__version__ = "0.22.114"
+from .version import get_package_version
+
+__version__ = get_package_version()

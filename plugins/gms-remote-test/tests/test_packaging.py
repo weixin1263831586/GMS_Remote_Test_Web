@@ -2,7 +2,7 @@
 
 Gates the self-contained plugin payload: the plugin must carry the Skill,
 all three manifests must exist and agree on one version, the
-six version declarations must match package.yaml, and no legacy auth
+derived release metadata must match package.yaml, and no legacy auth
 semantics may leak into the payload.
 """
 
@@ -55,27 +55,32 @@ def test_codex_native_manifest_exists():
     assert manifest["skills"] == "./skills/"
 
 
-def test_six_way_version_contract():
+def test_single_source_version_contract():
+    from features.system.agent_package.builder import load_source_metadata
+    metadata = load_source_metadata()
     version = package_version()
-    cli = (AGENT_DIR / "runtime" / "gms-remote-test.sh").read_text(
-        encoding="utf-8"
-    )
-    mcp = (AGENT_DIR / "runtime" / "mcp_server.py").read_text(
-        encoding="utf-8"
-    )
-    assert f'GMS_RT_VERSION="{version}"' in cli
-    assert f'SERVER_VERSION = "{version}"' in mcp
-    for name in ("kk.plugin.json", "kimi.plugin.json", ".codex-plugin/plugin.json"):
-        manifest = json.loads((PLUGIN_DIR / name).read_text(encoding="utf-8"))
-        assert manifest["version"] == version, name
+    assert metadata.version_in(AGENT_DIR) == version
+    assert metadata.version_in(PLUGIN_DIR) == version
+    assert (PLUGIN_DIR / "scripts/VERSION").read_text().strip() == version
+    for name in ("kk", "kimi", "codex"):
+        source = AGENT_DIR / "manifests" / f"{name}.plugin.json"
+        assert "version" not in json.loads(source.read_text())
+        target = ".codex-plugin/plugin.json" if name == "codex" else f"{name}.plugin.json"
+        assert (PLUGIN_DIR / target).read_bytes() == metadata.render_manifest(source.read_bytes(), version)
+    result = subprocess.run([sys.executable, str(AGENT_DIR / "runtime/gms_agent/version.py")],
+                            capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == version
+    result = subprocess.run([sys.executable, str(PLUGIN_DIR / "scripts/gms_agent/version.py")],
+                            capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == version
 
 
 def test_plugin_payload_matches_skill_source():
-    # Every generated file must be byte-identical to its source:
+    # Untransformed generated files must be byte-identical to their source:
     # runtime/* → scripts/*, skill/* → skills/gms-remote-test/*.
     RUNTIME_DIR = REPO_ROOT / "agent" / "gms-remote-test" / "runtime"
     pairs = [
-        ("scripts/gms-remote-test.sh", RUNTIME_DIR / "gms-remote-test.sh"),
+        ("scripts/gms_agent/version.py", RUNTIME_DIR / "gms_agent/version.py"),
         ("scripts/mcp_server.py", RUNTIME_DIR / "mcp_server.py"),
         ("scripts/mcp_launcher.py", RUNTIME_DIR / "mcp_launcher.py"),
         ("scripts/agent_mcp_config.py", RUNTIME_DIR / "agent_mcp_config.py"),
@@ -87,6 +92,9 @@ def test_plugin_payload_matches_skill_source():
     for plugin_rel, source_file in pairs:
         plugin_file = PLUGIN_DIR / plugin_rel
         assert plugin_file.read_bytes() == source_file.read_bytes(), plugin_rel
+    from features.system.agent_package.builder import load_source_metadata
+    assert (PLUGIN_DIR / "scripts/gms-remote-test.sh").read_bytes() == load_source_metadata().render_cli(
+        (RUNTIME_DIR / "gms-remote-test.sh").read_bytes(), package_version())
     for source_file in (RUNTIME_DIR / "cli").glob("*.sh"):
         plugin_file = PLUGIN_DIR / "scripts" / "cli" / source_file.name
         assert plugin_file.read_bytes() == source_file.read_bytes(), source_file.name

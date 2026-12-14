@@ -37,7 +37,7 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.responses import Response
 
-from features.system.agent_package.builder import build_package_bytes, payload_files
+from features.system.agent_package.builder import build_package_bytes, payload_files, read_declared_version
 from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response
 from foundation.runtime_env import env_get
@@ -61,12 +61,9 @@ def _package_version() -> str:
     if _bundled_agent is not None:
         return _bundled_agent.VERSION
     try:
-        for line in PACKAGE_YAML.read_text(encoding="utf-8").splitlines():
-            if line.startswith("version: "):
-                return line.split(":", 1)[1].strip()
-    except OSError:
-        pass
-    return ""
+        return read_declared_version(PACKAGE_YAML)
+    except (OSError, ValueError):
+        return ""
 
 
 def _build_archive(version: str) -> bytes:

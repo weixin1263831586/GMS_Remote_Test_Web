@@ -28,7 +28,7 @@ Mapping (source → generated):
 preserved by the prune step.
 
 The tool also enforces:
-  * six-way version contract (package.yaml / CLI / MCP / three manifests)
+  * one source release version; generated runtime and manifests derive from it
   * same-version content guard (a version never silently changes content);
     See docs/architecture/adr/0003-agent-profile-store.md.
 
@@ -47,6 +47,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _common import find_repo_root
+
+sys.path.insert(0, str(find_repo_root()))
+from features.system.agent_package.builder import load_source_metadata
 
 
 PLUGIN_ID = "gms-remote-test"
@@ -70,17 +73,12 @@ def fail(message: str) -> None:
     raise SyncError(f"Error: {message}")
 
 
-def read_version(path: Path, pattern: str) -> str:
-    text = path.read_text(encoding="utf-8")
-    match = re.search(pattern, text, re.M)
-    return match.group(1) if match else ""
-
-
-def sync_one(source: Path, target: Path) -> bool:
+def sync_one(source: Path, target: Path, *, content: bytes | None = None) -> bool:
     """Sync file content and executable mode; return whether either changed."""
     if not source.is_file():
         fail(f"source missing: {source}")
-    if target.is_file() and target.read_bytes() == source.read_bytes():
+    data = source.read_bytes() if content is None else content
+    if target.is_file() and target.read_bytes() == data:
         want_mode = 0o755 if _is_executable_source(source) else 0o644
         if target.stat().st_mode & 0o777 != want_mode:
             target.chmod(want_mode)
@@ -88,7 +86,7 @@ def sync_one(source: Path, target: Path) -> bool:
             return True
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(source.read_bytes())
+    target.write_bytes(data)
     target.chmod(0o755 if _is_executable_source(source) else 0o644)
     print(f"Synced {target.name}")
     return True
@@ -124,30 +122,6 @@ def prune_stale(plugin_dir: Path, expected: set[str]) -> list[str]:
     return removed
 
 
-def same_version_guard(root: Path, source: Path, version: str, pattern: str, label: str) -> None:
-    """A version must never silently change content."""
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "show", f"HEAD:{source.relative_to(root).as_posix()}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    except subprocess.CalledProcessError:
-        return  # new path — nothing to compare against
-    previous = result.stdout
-    match = re.search(pattern, previous, re.M)
-    if not match or match.group(1) != version:
-        return  # HEAD carried a different version — content change is expected
-    if hashlib.sha256(previous.encode()).hexdigest() != hashlib.sha256(
-        source.read_bytes()
-    ).hexdigest():
-        fail(
-            f"{label} content changed at the same version ({version}). "
-            "Bump the version with tools/scripts/agent/release.py, then re-run sync."
-        )
-
-
 def _head_package_version(root: Path, package_yaml: Path) -> str:
     """HEAD 提交里的 canonical package 版本（读不到返回空）。"""
     try:
@@ -158,8 +132,10 @@ def _head_package_version(root: Path, package_yaml: Path) -> str:
         )
     except subprocess.CalledProcessError:
         return ""
-    match = re.search(r"^version: (\S+)$", result.stdout, re.M)
-    return match.group(1) if match else ""
+    try:
+        return load_source_metadata().parse_source_version(result.stdout)
+    except ValueError:
+        return ""
 
 
 def same_version_tree_guard(
@@ -233,35 +209,25 @@ def main() -> int:
         if not required.is_dir():
             fail(f"agent package source missing: {required}")
 
-    # --- version contract (six declarations) ----------------------------
+    # --- version contract: source declaration, derived payload -----------
     package_yaml = agent_dir / "package.yaml"
-    package_version = read_version(package_yaml, r"^version: (\S+)$")
-    cli_version = read_version(runtime / "gms-remote-test.sh", r'^GMS_RT_VERSION="([^"]+)"$')
-    mcp_version = read_version(runtime / "mcp_server.py", r'^SERVER_VERSION = "([^"]+)"$')
+    metadata = load_source_metadata()
     manifest_files = {
         "kk": manifests / "kk.plugin.json",
         "kimi": manifests / "kimi.plugin.json",
         "codex": manifests / "codex.plugin.json",
     }
-    manifest_versions = {
-        key: read_version(path, r'^  "version": "([^"]+)",$')
-        for key, path in manifest_files.items()
-    }
-    declarations = {
-        "package.yaml": package_version,
-        "gms-remote-test.sh": cli_version,
-        "mcp_server.py": mcp_version,
-        **{f"manifests/{k}.plugin.json": v for k, v in manifest_versions.items()},
-    }
-    missing = [name for name, value in declarations.items() if not value]
-    if missing:
-        fail(f"unable to read version declarations: {missing}")
-    drifted = {name: value for name, value in declarations.items() if value != package_version}
-    if drifted:
-        for name, value in declarations.items():
-            marker = "" if value == package_version else "  != package.yaml"
-            print(f"  {name}: {value}{marker}", file=sys.stderr)
-        fail(f"version drift against package.yaml {package_version}; fix with tools/scripts/agent/release.py")
+    try:
+        package_version = metadata.read_source_version(package_yaml)
+        rendered_cli = metadata.render_cli((runtime / "gms-remote-test.sh").read_bytes(), package_version)
+        rendered_manifests = {key: metadata.render_manifest(path.read_bytes(), package_version)
+                              for key, path in manifest_files.items()}
+        for path, name in ((runtime / "mcp_server.py", "SERVER_VERSION"),
+                           (runtime / "gms_agent/__init__.py", "__version__")):
+            if re.search(rf"(?m)^{name}\s*=\s*['\"]\d", path.read_text(encoding="utf-8")):
+                fail(f"hardcoded release version in {path}")
+    except (OSError, ValueError) as error:
+        fail(str(error))
 
     # --- same-version content guard --------------------------------------
     # A version must never silently change payload content.
@@ -271,19 +237,15 @@ def main() -> int:
         capture_output=True, text=True,
     ).returncode == 0
     if in_git:
-        same_version_guard(root, runtime / "gms-remote-test.sh", cli_version,
-                  r'^GMS_RT_VERSION="([^"]+)"$', "gms-remote-test.sh")
-        same_version_guard(root, runtime / "mcp_server.py", mcp_version,
-                  r'^SERVER_VERSION = "([^"]+)"$', "mcp_server.py")
         # Enforce version consistency across the distributable payload.
-        same_version_tree_guard(root, runtime, cli_version, "runtime/", package_yaml)
-        same_version_tree_guard(root, skill, cli_version, "skill/", package_yaml)
-        same_version_tree_guard(root, manifests, cli_version, "manifests/", package_yaml)
-        same_version_tree_guard(root, agent_dir / "templates", cli_version, "templates/", package_yaml)
+        same_version_tree_guard(root, runtime, package_version, "runtime/", package_yaml)
+        same_version_tree_guard(root, skill, package_version, "skill/", package_yaml)
+        same_version_tree_guard(root, manifests, package_version, "manifests/", package_yaml)
+        same_version_tree_guard(root, agent_dir / "templates", package_version, "templates/", package_yaml)
         # The published playbook is part of the payload contract.
         playbook = docs / "AGENT_PLAYBOOK.md"
         if in_git and playbook.is_file():
-            same_version_tree_guard(root, docs, cli_version, "docs/", package_yaml)
+            same_version_tree_guard(root, docs, package_version, "docs/", package_yaml)
 
     # --- generate --------------------------------------------------------
     expected: set[str] = set()
@@ -297,16 +259,23 @@ def main() -> int:
     for source in sorted(runtime.rglob("*")):
         if not source.is_file() or "__pycache__" in source.parts:
             continue
-        sync_one(source, plugin_dir / rel_plugin("scripts", source.relative_to(runtime).as_posix()))
+        relative = source.relative_to(runtime).as_posix()
+        sync_one(source, plugin_dir / rel_plugin("scripts", relative),
+                 content=rendered_cli if relative == "gms-remote-test.sh" else None)
+    version_file = plugin_dir / rel_plugin("scripts", "VERSION")
+    version_content = (package_version + "\n").encode("utf-8")
+    if not version_file.is_file() or version_file.read_bytes() != version_content:
+        version_file.write_bytes(version_content)
+    version_file.chmod(0o644)
     # skill/* → skills/gms-remote-test/*
     for source in sorted(skill.rglob("*")):
         if not source.is_file() or "__pycache__" in source.parts:
             continue
         sync_one(source, plugin_dir / rel_plugin("skills", PLUGIN_ID, source.relative_to(skill).as_posix()))
     # manifests → plugin root layout
-    sync_one(manifest_files["kk"], plugin_dir / rel_plugin("kk.plugin.json"))
-    sync_one(manifest_files["kimi"], plugin_dir / rel_plugin("kimi.plugin.json"))
-    sync_one(manifest_files["codex"], plugin_dir / rel_plugin(".codex-plugin", "plugin.json"))
+    sync_one(manifest_files["kk"], plugin_dir / rel_plugin("kk.plugin.json"), content=rendered_manifests["kk"])
+    sync_one(manifest_files["kimi"], plugin_dir / rel_plugin("kimi.plugin.json"), content=rendered_manifests["kimi"])
+    sync_one(manifest_files["codex"], plugin_dir / rel_plugin(".codex-plugin", "plugin.json"), content=rendered_manifests["codex"])
     # tests/*
     for source in sorted(tests.rglob("*")):
         if not source.is_file() or "__pycache__" in source.parts:
@@ -337,7 +306,7 @@ def main() -> int:
     for rel in removed:
         print(f"Pruned stale: {rel}")
 
-    print(f"Version contract OK: {package_version} (6 declarations, plugin payload synced)")
+    print(f"Version contract OK: {package_version} (single declaration, plugin payload synced)")
     return 0
 
 
