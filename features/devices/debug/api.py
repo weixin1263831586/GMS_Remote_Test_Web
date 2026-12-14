@@ -96,7 +96,7 @@ async def debug_action(request: Request, session_id: str, body: DebugAction,
 def review_session(request: Request, session_id: str):
     return browser_session_page(request, '''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>调试会话授权</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=450f5370df39"><link rel="stylesheet" href="/static/css/modal.css?v=bda946d00236">
+<title>调试会话授权</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=450f5370df39"><link rel="stylesheet" href="/static/css/modal.css?v=de7cb6219565">
 <link rel="stylesheet" href="/static/css/ui-sizing.css?v=10191ce5be03"><link rel="stylesheet" href="/static/css/typography.css?v=724c23e40e2c">
 ''' + LOGIN_ASSETS + '''
 <script src="/static/js/pages/device-debug-review.js?v=efff58b14cb5" defer></script></head>
