@@ -14,6 +14,8 @@
 import json
 from urllib.parse import urlsplit
 
+from playwright.sync_api import Error as PlaywrightError
+
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
@@ -274,7 +276,7 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
                 qs('build-gerrit-change').value = 'abc';
                 qs('build-gerrit-patchset').value = '7';
             }""")
-            with self.assertRaises(Exception):
+            with self.assertRaises(PlaywrightError):
                 self.collect_plan_with(page, inputs={'automation-test-mode': 'normal'})
             page.evaluate("qs('build-gerrit-change').value = '123456'")
             # 补丁开启时「仅编译（调试）」入口被禁用且不发出构建请求。
@@ -306,7 +308,7 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
 
     def test_gerrit_resolve_discards_stale_results_after_input_changes(self):
         page = self.new_page()
-        calls, _state = self.prepare_build_selection(page, resolve_delay_ms=250)
+        _calls, _state = self.prepare_build_selection(page, resolve_delay_ms=250)
         try:
             page.evaluate("qs('build-sdk-source').value = 'sdk-mainline'; syncBuildSourceBindings()")
             page.locator('#build-gerrit-enabled').check()
