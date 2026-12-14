@@ -511,15 +511,111 @@ class SuiteTaskStoreTests(unittest.TestCase):
         self.assertEqual(current["execution_generation"], 2)
         self.assertEqual(list(root.glob(".suite-stage-*")), [])
 
-        with patch.object(suite_tasks.runtime, "suite_task_store", self.store):
+        original_update = self.store.update
+
+        def reclaim_before_terminal_write(task_id, *, expected_generation, **updates):
+            if updates.get("status") == "completed":
+                with _creator_process_is_gone():
+                    replacement = self.store.reclaim(task_id)
+                self.assertEqual(replacement["execution_generation"], 3)
+            return original_update(task_id, expected_generation=expected_generation, **updates)
+
+        with patch.object(suite_tasks.runtime, "suite_task_store", self.store), patch.object(
+            self.store, "update", reclaim_before_terminal_write,
+        ):
             asyncio.run(suite_tasks.run_suite_extract_task(
                 "extract-1", str(archive), str(root), "suite", generation=2,
+            ))
+        self.assertEqual((visible / "payload.txt").read_bytes(), b"old")
+        current = self.store.get("extract-1", "owner-1")
+        self.assertEqual(current["status"], "extracting")
+        self.assertEqual(current["execution_generation"], 3)
+        self.assertEqual(list(root.glob(".suite-stage-*")), [])
+
+        with patch.object(suite_tasks.runtime, "suite_task_store", self.store):
+            asyncio.run(suite_tasks.run_suite_extract_task(
+                "extract-1", str(archive), str(root), "suite", generation=3,
             ))
         self.assertEqual((visible / "payload.txt").read_bytes(), b"new")
         completed = self.store.get("extract-1", "owner-1")
         self.assertEqual(completed["status"], "completed")
-        self.assertEqual(completed["execution_generation"], 2)
+        self.assertEqual(completed["execution_generation"], 3)
         self.assertEqual(list(root.glob(".suite-stage-*")), [])
+
+    def test_busy_commit_preserves_the_previous_tree_until_restart_reconciliation(self) -> None:
+        """A SQLite busy/full commit must not cost the extract its previous tree.
+
+        When the completion write and the ledger read both fail, the swap
+        outcome is unproven and the stage backup holds the only copy of the
+        previous tree. The stage and the active row must survive for restart
+        reconciliation; deleting the stage and closing the row would leave an
+        uncommitted tree visible forever with the previous tree destroyed.
+        """
+        import asyncio
+        import sqlite3
+        import zipfile
+        from unittest.mock import patch
+
+        from features.test_execution import runtime, suite_tasks
+        from features.test_execution.transfers_api import recover_suite_tasks
+
+        root = Path(self.temp.name) / "suites"
+        root.mkdir()
+        visible = root / "suite"
+        visible.mkdir()
+        (visible / "payload.txt").write_bytes(b"old")
+        archive = Path(self.temp.name) / "suite.zip"
+        with zipfile.ZipFile(archive, "w") as handle:
+            handle.writestr("payload.txt", "new")
+        self.store.create({
+            **self.task(task_id="extract-1"),
+            "kind": "extract",
+            "status": "queued",
+            "extract_dir": str(root),
+            "target_dir_name": "suite",
+        })
+
+        real_update = self.store.update
+
+        def busy_completed_write(task_id, *, expected_generation, **updates):
+            if updates.get("status") == "completed":
+                raise sqlite3.OperationalError("database is locked")
+            return real_update(task_id, expected_generation=expected_generation, **updates)
+
+        busy = sqlite3.OperationalError("database is locked")
+        with (
+            patch.object(suite_tasks.runtime, "suite_task_store", self.store),
+            patch.object(self.store, "update", busy_completed_write),
+            patch.object(suite_tasks, "_suite_archive_snapshot", side_effect=busy),
+        ):
+            asyncio.run(suite_tasks.run_suite_extract_task(
+                "extract-1", str(archive), str(root), "suite", generation=1,
+            ))
+
+        unsettled = self.store.get("extract-1", "owner-1")
+        self.assertEqual(unsettled["status"], "extracting")
+        stage_dir = Path(str(unsettled.get("stage_dir") or ""))
+        backup = stage_dir / "suite.previous"
+        self.assertTrue(backup.is_dir())
+        self.assertEqual((backup / "payload.txt").read_bytes(), b"old")
+
+        with (
+            patch.object(runtime, "suite_task_store", self.store),
+            patch.object(runtime, "config_manager") as config,
+            patch("features.test_execution.transfers_api.get_default_suites_path", return_value=str(root)),
+        ):
+            config.load_config.return_value = {}
+            with _creator_process_is_gone():
+                recover_suite_tasks()
+
+        self.assertEqual((visible / "payload.txt").read_bytes(), b"old")
+        self.assertFalse(backup.exists())
+        self.assertEqual(list(root.glob(".suite-stage-*")), [])
+        for residue in root.rglob("*"):
+            self.assertFalse(
+                residue.name.endswith((".previous", ".publishing")), str(residue),
+            )
+        self.assertEqual(self.store.get("extract-1", "owner-1")["status"], "interrupted")
 
     def test_active_archive_lookup_does_not_disclose_owner_in_api_layer(self) -> None:
         self.store.create(self.task())

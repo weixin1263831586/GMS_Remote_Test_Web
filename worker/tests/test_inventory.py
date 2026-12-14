@@ -21,9 +21,6 @@ def _isolate_host_usb_inventory(monkeypatch):
     # （及标志 TTL 未过期时）adb 抑制会让 probe 跳过 adb 分支，
     # patch 的 _run 序列错位 → 偶发失败。本文件只测解析/枚举逻辑。
     monkeypatch.setattr(device_actions, "_adb_daemon_suppressed", lambda: False)
-    # 抑制窗口会沿用模块级的“上次 ADB 观测”，跨用例必须清空，
-    # 否则上一个用例的设备会串到下一个用例的清单里。
-    device_actions._LAST_ADB_PROBES.clear()
     # liveness 往返同理：mock 的 _run 无法应答真实 `adb shell true`，
     # 默认放行（设备态健康），幽灵传输由下面的专测显式关掉。
     monkeypatch.setattr(

@@ -1,7 +1,7 @@
 """
 Agent Action Executor — 统一执行层。
 
-调用现有 router 函数，返回标准化的 ToolResult。
+调用领域服务及兼容路由，返回标准化的 ToolResult。
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import logging
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from features.assistant.tools import AgentTool, registry
 from features.auth import require_authenticated_user
@@ -27,10 +28,12 @@ from features.redmine import (
 from features.test_execution import read_test_status
 from features.users import owner_id_from_request
 from foundation.config import config_manager
+from foundation.error_model import ApiError, format_validation_errors
 from foundation.redaction import redact_sensitive_text
+from foundation.tasks import run_owned_thread
 from foundation.timestamps import local_calendar_date
 
-from .response import ToolResult, http_error_result, internal_error_result
+from .response import ToolResult, api_error_result, format_payload, http_error_result, internal_error_result
 from .response import (
     json_body as _json_body,
 )
@@ -88,6 +91,8 @@ class ActionExecutor:
             "suite_modules": self._query_suite_modules,
             "test_status": self._query_test_status,
             "reports_list": self._query_reports,
+            "reports_diagnose": self._diagnose_report,
+            "sdk_sources": self._query_sdk_sources,
             "users_list": self._query_users,
             "system_health": self._query_health,
             "config_read": self._query_config,
@@ -165,6 +170,36 @@ class ActionExecutor:
         from .redmine_analysis import query_analysis
 
         return await query_analysis(session, request, params)
+
+    async def _diagnose_report(self, session, request, params) -> ToolResult:
+        from features.reports import ReportDiagnosisPermissionError, ReportDiagnosisRequest, diagnose_report
+
+        try:
+            diagnosis_input = ReportDiagnosisRequest.model_validate(params)
+        except ValidationError as exc:
+            raise ApiError.invalid_semantics(format_validation_errors(exc.errors())) from exc
+        try:
+            diagnosis = await diagnose_report(diagnosis_input, request)
+        except ReportDiagnosisPermissionError:
+            rejected = api_error_result(
+                "reports_diagnose", ApiError.forbidden("Agent token scope 'reports.read' required"),
+            )
+            rejected.data["scope_required"] = "reports.read"
+            rejected.page = "reports"
+            return rejected
+        return ToolResult(
+            success=True, tool_name="reports_diagnose", page="reports", data=diagnosis,
+            formatted_text="Diagnosis complete",
+        )
+
+    async def _query_sdk_sources(self, session, request, params) -> ToolResult:
+        from features.sdk import list_sdk_sources
+
+        payload = await run_owned_thread(list_sdk_sources, request)
+        return ToolResult(
+            success=True, tool_name="sdk_sources", page="users", data=payload,
+            formatted_text=format_payload(registry.get("sdk_sources"), payload),
+        )
 
     # ==================== Query Helpers ====================
 

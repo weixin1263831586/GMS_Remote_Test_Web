@@ -103,6 +103,7 @@ select option {
     background: var(--darker-bg);
     color: var(--text-secondary);
     transition: var(--transition-normal);
+    transition-property: background-color, border-color, color, transform;
     cursor: pointer;
     display: flex;
     flex-direction: column;

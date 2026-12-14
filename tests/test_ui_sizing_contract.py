@@ -1396,13 +1396,19 @@ class UiSizingContractTests(unittest.TestCase):
         for name, marker in (
             ("features/gms/radar/ui/page.html", 'id="modify" class="ui-icon-button'),
             ("web/shell/pages/notes.html", "ui-icon-button--dense ui-workspace-control"),
-            ("web/shell/pages/report-analysis.html", 'class="btn-xs ui-icon-button ui-workspace-control"'),
+            ("web/shell/pages/report-analysis.html", 'class="btn-xs ui-workspace-control"'),
         ):
             self.assertIn(marker, (ROOT / name).read_text(encoding="utf-8"), name)
-        report_actions = [record for record in records if record["file"] == "web/shell/pages/report-analysis.html"
-                          and "ui-workspace-control" in record["classes"] and record["role"] == "common"]
+        # 报告分析动作已迁移为共享 btn-xs + ui-workspace-control 文本按钮
+        # (icon-only 形态不再进入 icon inventory)，仍要求两个动作挂共享
+        # 控件角色并绑定同一组 handler。
+        report_markup = (ROOT / "web/shell/pages/report-analysis.html").read_text(encoding="utf-8")
         for action in ("sendReportAnalysisEmail", "resetReportAnalysis"):
-            self.assertTrue(any(action in record["attributes"] for record in report_actions), action)
+            self.assertRegex(
+                report_markup,
+                rf'<button class="btn-xs ui-workspace-control"[^>]*data-click="{action}"',
+                action,
+            )
         self.assertTrue(any(record["role"] == "common" for record in records))
 
     def test_css_reference_scanner_distinguishes_responsive_and_animation_contexts(self):
@@ -1599,7 +1605,13 @@ class UiSizingContractTests(unittest.TestCase):
         proxy = (CSS / "vpn-proxy-panel.css").read_text(encoding="utf-8")
         rule = proxy.split(".tech-dialog--vpn-proxy .vpn-proxy-table-wrap :is(th, td) {", 1)[1].split("}", 1)[0]
         self.assertNotIn("padding:", rule)
-        self.assertIn("--ui-table-cell-padding-inline: var(--ui-spacing-xs);", proxy)
+        # compact cell inset 由共享表格规则持有（vpn-proxy-panel.css 只保留引用注释）
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        self.assertIn(
+            ".vpn-proxy-table-wrap > table > :is(thead, tbody) > tr > :is(th, td) {\n"
+            "    --ui-table-cell-padding-inline: var(--ui-spacing-xs);\n}",
+            sizing,
+        )
         architecture = (CSS / "architecture-scenes.css").read_text(encoding="utf-8")
         self.assertNotIn("height:34px;padding:7px 9px", architecture)
         scene = (ROOT / "web/static/js/pages/architecture-scenes.js").read_text(encoding="utf-8")

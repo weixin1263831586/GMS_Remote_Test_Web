@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -21,6 +22,18 @@ def _hold_local_flash_device_locks():
         source_type="firmware",
     )
     assert ok
+
+
+@pytest.fixture
+def _minimal_notification_state():
+    """on_line 读取全局 websocket 注册表；隔离运行时也须装配最小状态。"""
+    previous = runtime.global_state
+    runtime.configure_runtime(global_state=SimpleNamespace(
+        websocket_connections={},
+        websocket_connections_lock=threading.Lock(),
+    ))
+    yield
+    runtime.configure_runtime(global_state=previous)
 
 
 def test_local_batch_flashes_each_device_and_returns_per_device_results():
@@ -205,7 +218,9 @@ def test_local_batch_rechecks_lease_after_loader_verification():
 
 
 @pytest.mark.parametrize("erase_ok", [True, False])
-def test_local_erase_flash_pins_location_and_stops_on_erase_failure(erase_ok):
+def test_local_erase_flash_pins_location_and_stops_on_erase_failure(
+    erase_ok, _minimal_notification_state,
+):
     from features.firmware.local_flash import _single_rockusb_location
 
     def snapshot(mode):

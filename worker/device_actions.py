@@ -811,7 +811,7 @@ def execute_device_action(
 
         try:
             with bind_usb(expected_port or str((attached[serials[0]].get("properties") or {}).get("usb") or ""),
-                          options.get("_validate_fencing")):
+                          options.get("_validate_fencing"), serial=serials[0]):
                 if action == "aoa_probe":
                     return probe_aoa(serials[0])
                 if action == "aoa_record":

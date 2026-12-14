@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from features.devices import bootloader_api
+from features.devices import bootloader_api, device_lock_manager
 from foundation.command_result import CommandResult
 
 
@@ -72,12 +72,34 @@ def test_failed_lock_script_records_failure_and_recovers_device(
     )
     _patch_lock_runtime(monkeypatch, tmp_path, manager)
 
-    response = bootloader_api._run_bootloader_lock_block(
-        {},
+    # bootloader_* 属不可逆执行：begin_remote_execution 在 conftest 绑定的
+    # 隔离 DeviceClaimRegistry 上校验活租约，tokens 必须携带真实
+    # acquire 出的 lease id/generation，测试结束再 release。
+    locked, records = device_lock_manager.lock_devices(
         ["RK3562GMS1"],
-        "lock",
-        tokens=[{"device_id": "RK3562GMS1", "lease_id": "lease-1", "generation": 1}],
+        "fixture-owner",
+        "fixture-owner",
+        source_id="bootloader-lock:fixture",
+        source_type="firmware",
     )
+    assert locked, records
+    claim = records[0]
+    try:
+        response = bootloader_api._run_bootloader_lock_block(
+            {},
+            ["RK3562GMS1"],
+            "lock",
+            tokens=[{
+                "device_id": "RK3562GMS1",
+                "lease_id": str(claim["id"]),
+                "generation": int(claim["generation"]),
+            }],
+        )
+    finally:
+        device_lock_manager.registry.release(
+            "bootloader-lock:fixture",
+            device_keys=[f"{device_lock_manager.local_worker_id}:RK3562GMS1"],
+        )
     payload = json.loads(response.body)
 
     assert payload["success"] is False

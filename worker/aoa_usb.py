@@ -12,6 +12,8 @@ class UsbBinding:
     port: str = ""
     validate: Callable[[], None] | None = None
     cleanup_errors: list[dict[str, str]] = field(default_factory=list)
+    # 串号跨 accessory/native 重枚举保持；句柄失效时按它重新解析。
+    serial: str = ""
 
 
 _binding: ContextVar[UsbBinding | None] = ContextVar("aoa_usb_binding", default=None)
@@ -24,8 +26,9 @@ def port_path(device) -> str:
 
 
 @contextmanager
-def bind_usb(port: str = "", validate: Callable[[], None] | None = None) -> Iterator[None]:
-    token = _binding.set(UsbBinding(port, validate))
+def bind_usb(port: str = "", validate: Callable[[], None] | None = None,
+             serial: str = "") -> Iterator[None]:
+    token = _binding.set(UsbBinding(port, validate, serial=serial))
     try:
         yield
     finally:
@@ -35,6 +38,11 @@ def bind_usb(port: str = "", validate: Callable[[], None] | None = None) -> Iter
 def bound_port() -> str:
     binding = _binding.get()
     return binding.port if binding else ""
+
+
+def bound_serial() -> str:
+    binding = _binding.get()
+    return binding.serial if binding else ""
 
 
 def cleanup_diagnostics() -> list[dict[str, str]]:

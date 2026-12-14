@@ -17,42 +17,31 @@ Handler 全部为普通 ``def``：provider 内部是同步阻塞 I/O
 
 from __future__ import annotations
 
-import logging
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import principal_actor_id, principal_owner_id, require_agent_scope
-from foundation.error_model import API_ERROR_CODES, ApiError
+from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 
 from .source_provider import SourceProviderError, source_registry
 
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/api/sdk")
 
 
 def _error(exc: SourceProviderError) -> JSONResponse:
-    # 500 and any status outside the shared table stay generic: provider text
-    # can carry paths or command fragments.
-    if exc.status_code != 500 and exc.status_code in API_ERROR_CODES.values():
-        return ApiError.from_status(str(exc), exc.status_code).to_response()
-    logger.error("Unexpected SDK provider error", exc_info=exc)
-    return ApiError.internal("SDK 源码服务发生内部错误").to_response()
+    return exc.as_api_error().to_response()
 
 
 @router.get("/sources")
 @handle_api_errors
 def list_sdk_sources(request: Request):
-    require_agent_scope("sdk.read")(request)
-    try:
-        sources = source_registry().list_sources()
-    except SourceProviderError as exc:
-        return _error(exc)
-    return {"success": True, "data": {"sources": sources}}
+    from . import list_sdk_sources as read_catalog
+
+    return {"success": True, "data": {"sources": read_catalog(request)["sources"]}}
 
 
 @router.get("/revision")

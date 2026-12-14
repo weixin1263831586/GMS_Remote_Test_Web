@@ -310,7 +310,7 @@ class BuildService:
             raise BuildExecutionError("template is not allowed on selected server")
 
         # 并发控制：非密码认证的服务器才允许排队（密码在重启后丢失）
-        start = self._maybe_defer_for_capacity(server, start)
+        start = self._maybe_defer_for_capacity(server, start, owner=req.owner)
 
         # Workspace provenance is pinned before the job exists: an SDK source
         # that cannot resolve its workspace fails job creation instead of
@@ -354,7 +354,7 @@ class BuildService:
             job = self.start_job(job["id"], server_password=req.server_password)
         return self._decorate_job(job)
 
-    def _maybe_defer_for_capacity(self, server: dict[str, Any], start: bool) -> bool:
+    def _maybe_defer_for_capacity(self, server: dict[str, Any], start: bool, *, owner: str = "") -> bool:
         """达到并发上限时将任务排队（仅非密码认证服务器支持排队）。"""
         if not start:
             return False
@@ -368,9 +368,11 @@ class BuildService:
         queueable = (auth.get("type") or "") in {"key", "env_password", ""}
         if queueable:
             return False  # leave as JOB_QUEUED; worker promotes it when capacity frees
+        running_ids = self.store.list_running_job_ids(server["id"], owner=owner) if owner else []
+        running_hint = f"; running: {', '.join(running_ids)}" if running_ids else ""
         raise BuildExecutionError(
             f"build server {server['id']} is at capacity ({max_concurrent}) and "
-            "password-auth servers cannot queue; retry later"
+            f"password-auth servers cannot queue; retry later{running_hint}"
         )
 
     def start_queued_jobs(self) -> int:
@@ -520,6 +522,11 @@ class BuildService:
             artifact_patterns=list(template.get("artifact_patterns") or server.get("artifact_patterns") or []),
         )
         status = result.get("status")
+        if status == "lost":
+            # 构建会话已消失且完成标记不存在（取消/断连/OOM）。按现有
+            # cancel_requested 通道收敛：取消过 → cancelled，否则 failed。
+            result = {**result, "error": "build session lost (tmux session gone without completion marker)"}
+            status = JOB_FAILED
         if status == JOB_RUNNING:
             return self.get_job(job_id)
         if status == JOB_FAILED and job.get("cancel_requested"):
@@ -832,22 +839,26 @@ class BuildService:
                 f"构建后端 {server.get('backend')} 不支持校验 SDK 工作区来源"
             )
         from features.sdk import (
+            BINDING_KIND_LOCAL,
+            BINDING_KIND_SSH,
             SourceProviderError,
             pin_workspace_manifest,
-            source_registry,
+            workspace_binding,
         )
 
         try:
-            provider = source_registry().get(source_id.strip())
+            if server["backend"] == "local":
+                expected_binding = workspace_binding(kind=BINDING_KIND_LOCAL, workspace=workspace)
+            else:
+                host, port, username = BuildService._server_connection(server)
+                expected_binding = workspace_binding(
+                    kind=BINDING_KIND_SSH, workspace=workspace, host=host, port=port, username=username,
+                )
+            return pin_workspace_manifest(
+                source_id.strip(), revision, workspace=workspace, expected_binding=expected_binding,
+            )
         except SourceProviderError as exc:
             raise BuildExecutionError(f"无法固定 SDK 工作区 manifest 版本：{exc}") from exc
-        BuildService._require_source_on_server(provider, server)
-        try:
-            pin = pin_workspace_manifest(source_id.strip(), revision, workspace=workspace)
-        except SourceProviderError as exc:
-            raise BuildExecutionError(f"无法固定 SDK 工作区 manifest 版本：{exc}") from exc
-        BuildService._require_pin_on_server(pin, server)
-        return pin
 
     @staticmethod
     def _server_connection(server: dict[str, Any]) -> tuple[str, int, str]:
@@ -860,68 +871,6 @@ class BuildService:
             )
         except (TypeError, ValueError) as exc:
             raise BuildExecutionError("构建服务器连接参数无法用于工作区绑定校验") from exc
-
-    @staticmethod
-    def _require_source_on_server(provider: Any, server: dict[str, Any]) -> None:
-        """Refuse a source/build-server pair before any remote read.
-
-        The SDK source and the build server are two admin-configured entries
-        that must describe the same machine: a local backend can only build a
-        Controller-local checkout, and an SSH backend can only build a checkout
-        its own connection reads. Checking the configuration first means a
-        divergent entry costs no SSH round trip and no data transfer.
-        """
-        kind = str(getattr(provider, "kind", ""))
-        if server.get("backend") == "local":
-            if kind != "local_git":
-                raise BuildExecutionError(
-                    "SDK 源工作区不在构建本机，无法固定本次构建的工作区来源"
-                )
-            return
-        host, port, username = BuildService._server_connection(server)
-        config = getattr(provider, "config", None)
-        provider_target = (
-            str(getattr(config, "ssh_host", "") or "").strip(),
-            int(getattr(config, "ssh_port", 0) or 0),
-            str(getattr(config, "ssh_username", "") or "").strip(),
-        )
-        if kind != "ssh_git" or not host or provider_target != (host, port, username):
-            raise BuildExecutionError(
-                "SDK 源工作区不在该构建服务器上（主机/端口/账号不一致），"
-                "无法固定本次构建的工作区来源"
-            )
-
-    @staticmethod
-    def _require_pin_on_server(pin: dict[str, Any], server: dict[str, Any]) -> None:
-        """The pinned checkout must be the one this build host compiles.
-
-        A pin read on another machine says nothing about this build, so the
-        recorded binding is compared with the server the job will launch on.
-        The configuration check runs first; this confirms what the source
-        actually reported before the pin is stored.
-        """
-        binding = pin.get("workspace_binding") if isinstance(pin, dict) else None
-        binding = binding if isinstance(binding, dict) else {}
-        if server.get("backend") == "local":
-            if binding.get("kind") != "local":
-                raise BuildExecutionError(
-                    "SDK 源工作区不在构建本机，无法固定本次构建的工作区来源"
-                )
-            return
-        try:
-            actual = (
-                str(binding.get("host") or "").strip(),
-                int(binding.get("port") or 0),
-                str(binding.get("username") or "").strip(),
-            )
-        except (TypeError, ValueError) as exc:
-            raise BuildExecutionError("构建服务器连接参数无法用于工作区绑定校验") from exc
-        expected = BuildService._server_connection(server)
-        if binding.get("kind") != "ssh" or not expected[0] or actual != expected:
-            raise BuildExecutionError(
-                "SDK 源工作区不在该构建服务器上（主机/端口/账号不一致），"
-                "无法固定本次构建的工作区来源"
-            )
 
     def _recheck_workspace_manifest(
         self, claimed: dict[str, Any], workspace: str, server: dict[str, Any],

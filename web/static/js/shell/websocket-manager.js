@@ -374,8 +374,14 @@ function initWebSocket() {
     });
 }
 
+let serviceOutageReported = false;
 window.GmsService.subscribe(phase => {
+    if (phase === 'unavailable' && !serviceOutageReported) {
+        serviceOutageReported = true;
+        addLogEntry('无法连接到服务端，正在等待自动恢复', 'warning');
+    }
     if (phase === 'online') {
+        serviceOutageReported = false;
         wsRecoveryWake = true;
         if (wsIdentityPending) wsRecoveryPending = true;
         else initWebSocket();

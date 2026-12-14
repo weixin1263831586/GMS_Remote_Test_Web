@@ -615,7 +615,7 @@
   height: 1.08em;
   padding: 1px;
 }
-@media (min-width: 1200px) and (max-width: 1799.98px) {
+@media (max-width: 1799.98px) {
     #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
         width: 1em;
         height: 1em;

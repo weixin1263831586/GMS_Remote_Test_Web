@@ -285,7 +285,10 @@ def test_build_workspace_pin_carries_the_local_binding(tmp_path: Path, monkeypat
     }
 
 
-def test_public_surface_needs_an_initialised_runtime():
+def test_public_surface_needs_an_initialised_runtime(monkeypatch):
+    from features.sdk import source_provider
+
+    monkeypatch.setattr(source_provider, "_REGISTRY", None)
     # The cross-feature surface must not invent an empty registry: an
     # uninitialised process is a deployment error, not "no manifest".
     with pytest.raises(SourceProviderError) as ctx:
@@ -293,6 +296,7 @@ def test_public_surface_needs_an_initialised_runtime():
     assert ctx.value.status_code == 503
     with pytest.raises(SourceProviderError) as ctx:
         verify_workspace_manifest("src1_abcdefgh_0123456789abcdef")
+    assert ctx.value.status_code == 503
 
 
 def test_conflict_names_the_field_that_moved():

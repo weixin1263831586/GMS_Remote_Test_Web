@@ -595,6 +595,32 @@ class DeviceClaimRegistry:
             finally:
                 self._close(conn)
 
+    def require_exit_confirmation(self, claims: list[dict[str, Any]]) -> bool:
+        """Protect live, exact leases that are about to authorize device mutations."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                self._expire(conn, utc_iso())
+                for claim in claims:
+                    changed = conn.execute(
+                        """UPDATE device_claims SET expiry_risk=?
+                           WHERE device_key=? AND id=? AND generation=? AND source_id=?
+                             AND owner_id=? AND status='active'""",
+                        (EXPIRY_RISK_CONFIRM_EXIT, claim["device_key"], claim["id"], claim["generation"],
+                         claim["source_id"], claim["owner_id"]),
+                    )
+                    if changed.rowcount != 1:
+                        conn.rollback()
+                        return False
+                conn.commit()
+                return True
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                self._close(conn)
+
     def active_claim(self, device_key: str) -> dict[str, Any] | None:
         now = utc_iso()
         with self._lock:
@@ -878,9 +904,13 @@ class DeviceClaimRegistry:
                     conn.commit()
                     return False
                 conn.executemany(
-                    """UPDATE device_claims SET status=?,released_at=?
+                    """UPDATE device_claims SET
+                         status=CASE WHEN ? AND expiry_risk != ? THEN 'review_required' ELSE ? END,
+                         released_at=CASE WHEN ? AND expiry_risk != ? THEN '' ELSE ? END
                        WHERE id=?""",
-                    [(status, now, lease_id) for _, lease_id, _ in recorded],
+                    [(status == 'expired', EXPIRY_RISK_SAFE_RELEASE, status,
+                      status == 'expired', EXPIRY_RISK_SAFE_RELEASE, now, lease_id)
+                     for _, lease_id, _ in recorded],
                 )
                 conn.commit()
                 return True

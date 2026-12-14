@@ -252,6 +252,16 @@ class BuildStore:
                 ).fetchone()[0]
             )
 
+    def list_running_job_ids(self, server_id: str, *, owner: str, limit: int = 3) -> list[str]:
+        """Newest running job IDs visible to the requesting owner."""
+        with sqlite_transaction(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT id FROM build_jobs WHERE server_id = ? AND owner = ? AND status = 'running' "
+                "ORDER BY started_at DESC, id ASC LIMIT ?",
+                (server_id, owner, max(1, int(limit))),
+            ).fetchall()
+        return [str(row["id"]) for row in rows]
+
     def update_job(
         self,
         job_id: str,

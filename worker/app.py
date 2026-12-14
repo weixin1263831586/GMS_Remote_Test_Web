@@ -31,7 +31,10 @@ from foundation.processes import run_checked_command
 from foundation.remote_execution import (
     begin_remote_execution,
     bind_remote_execution_journal,
+    default_remote_execution_journal,
+    device_result_unconfirmed,
     finalize_device_execution,
+    reconcile_persisted_remote_executions,
 )
 from foundation.runtime_env import env_get
 from foundation.tradefed_progress import parse_progress_line
@@ -292,9 +295,8 @@ class WorkerAgent:
         self.runtime.prune_inactive_fences()
         # Device-affecting commands are journaled on the Worker too, so a
         # restart cannot invent an exit for a side effect it never observed.
-        bind_remote_execution_journal(
-            Path(config.data_root) / "tasks" / "remote_executions.sqlite3"
-        )
+        bind_remote_execution_journal(default_remote_execution_journal(config.data_root))
+        reconcile_persisted_remote_executions()
         self.session_id = f"worker-session-{uuid.uuid4().hex}"
         self.suites = []
         self.last_suite_scan = 0.0
@@ -493,8 +495,10 @@ class WorkerAgent:
                 # worker_offline_seconds（默认 45s），运行中的任务会被
                 # 误判 worker_lost（usbip 同款处理，
                 # 见 test_usbip_command_runs_in_background_so_heartbeats_are_not_blocked）。
-                self.runtime.save_command(command["id"], "running", {})
-                self._ack_command(command["id"], "running", {})
+                execution_id = (command.get("payload") or {}).get("remote_execution_id")
+                receipt = {"execution_id": execution_id} if kind == "device_action" and execution_id else {}
+                self.runtime.save_command(command["id"], "running", receipt)
+                self._ack_command(command["id"], "running", receipt)
                 threading.Thread(
                     target=self.run_slow_command,
                     args=(command,),
@@ -890,6 +894,7 @@ class WorkerAgent:
 
     def monitor_job(self, command_id: str, worker_job_id: str):
         row = None
+        result = None
         try:
             # Resolve controller identifiers from the durable jobs table.
             with self.runtime.connect() as conn:
@@ -972,13 +977,13 @@ class WorkerAgent:
             self._ack_command(command_id, status, result, error)
         except Exception as exc:
             logger.exception("job monitor failed for %s", worker_job_id)
-            self.runtime.save_command(command_id, "failed", error=str(exc))
-            try:
-                self._ack_command(command_id, "failed", error=str(exc))
-            except Exception:
-                logger.exception("failed to report job monitor failure")
+            if result is None:
+                result = {"remote_exit_confirmed": False}
+            status = result.get("status", "failed")
+            self.runtime.save_command(command_id, status, result, error=str(exc))
+            self._ack_command(command_id, status, result, error=str(exc))
         finally:
-            if row:
+            if row and result is not None and not device_result_unconfirmed(result):
                 self.runtime.release_attempt_fencing(str(row["attempt_id"] or ""))
 
     @_trace_worker_command
@@ -1701,11 +1706,12 @@ class WorkerAgent:
             # 能让命令停留在 running / attempt fencing 永久占用。
             logger.exception("recovered job monitor failed for %s",
                              job["worker_job_id"])
-            result, error = {}, f"recovered job monitor crashed: {exc}"
+            result, error = {"remote_exit_confirmed": False}, f"recovered job monitor crashed: {exc}"
         finally:
             self.runtime.save_command(job["command_id"], status, result, error)
             self._ack_command(job["command_id"], status, result, error)
-            self.runtime.release_attempt_fencing(str(job.get("attempt_id") or ""))
+            if not device_result_unconfirmed(result):
+                self.runtime.release_attempt_fencing(str(job.get("attempt_id") or ""))
 
     def _finish_recovered_job(self, job: dict, row: dict) -> tuple[str, dict, str]:
         offsets = {"stdout.log": 0, "stderr.log": 0}
@@ -1734,14 +1740,18 @@ class WorkerAgent:
             time.sleep(0.2)
         result = self.runtime.finish_recovered_job(job["worker_job_id"])
         status = result["status"]
-        error = "" if status == "completed" else f"recovered process exited with {result['exit_code']}"
+        error = result["error"]
         work_dir = Path(job["work_dir"])
-        for log_name in ("stdout.log", "stderr.log"):
-            path = work_dir / log_name
-            if path.exists():
-                self._retry(lambda p=path: self.client.upload_artifact(
-                    job["job_id"], job["attempt_id"], p, "log"))
-        self._upload_tradefed_results(row, work_dir)
+        try:
+            for log_name in ("stdout.log", "stderr.log"):
+                path = work_dir / log_name
+                if path.exists():
+                    self._retry(lambda p=path: self.client.upload_artifact(
+                        job["job_id"], job["attempt_id"], p, "log"))
+            self._upload_tradefed_results(row, work_dir)
+        except Exception:
+            logger.exception("recovered job artifact delivery failed for %s", job["worker_job_id"])
+            error = error or "recovered job artifact delivery failed"
         return status, result, error
 
 

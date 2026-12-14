@@ -226,16 +226,21 @@ input:disabled, select:disabled, button:disabled {
 .device-field-copy .field-hint { min-width: 0; overflow-wrap: anywhere; }
 .device-field-header > button { flex-shrink: 0; }
 .device-checkbox-grid {
+    --device-picker-visible-rows: 3;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
     grid-auto-rows: var(--ui-choice-target-height);
     align-content: start;
     gap: var(--ui-spacing-xs) var(--ui-spacing-sm);
     height: auto;
     min-height: 0;
-    max-height: calc(3 * var(--ui-choice-target-height) + 2 * var(--ui-spacing-xs) + 2 * var(--ui-spacing-sm) + 2px);
+    max-height: calc(var(--device-picker-visible-rows) * var(--ui-choice-target-height)
+        + (var(--device-picker-visible-rows) - 1) * var(--ui-spacing-xs) + 2 * var(--ui-spacing-sm) + 2px);
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-gutter: stable;
+}
+@media (max-width: 560px) {
+    .device-checkbox-grid { --device-picker-visible-rows: 2; }
 }
 .device-checkbox-grid > .muted:not(.checkbox-item) { grid-column: 1 / -1; }
 .device-checkbox-grid .checkbox-item { min-width: 0; gap: var(--ui-spacing-sm); }

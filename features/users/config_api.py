@@ -24,7 +24,7 @@ from foundation.errors import handle_api_errors
 from foundation.gms_assistant_url import normalize_assistant_url
 from foundation.private_config import atomic_write_json
 from foundation.processes import run_checked_command
-from foundation.responses import error_response, success_response
+from foundation.responses import success_response
 from foundation.runtime_env import env_get
 from foundation.static_routes import apply_static_routes
 
@@ -221,9 +221,9 @@ async def update_external_services_config(
     try:
         url = normalize_assistant_url(str(req.get("gms_assistant_url") or "").strip())
     except ValueError as exc:
-        return error_response(str(exc), status_code=400)
+        return ApiError.malformed_request(str(exc)).to_response()
     if runtime_env.assistant_url_override():
-        return error_response("GMS_ASSISTANT_URL 环境变量已覆盖运行时配置", status_code=409)
+        return ApiError.conflict("GMS_ASSISTANT_URL 环境变量已覆盖运行时配置").to_response()
     external = dict(config_manager.load_config().get("external_services") or {})
     external["gms_assistant_url"] = url
     if not config_manager.update_runtime_config({"external_services": external}):
@@ -299,7 +299,7 @@ async def get_opengrok_config(
     opengrok_config = config.get('opengrok', {})
 
     if not opengrok_config or 'base_url' not in opengrok_config:
-        return error_response('OpenGrok未配置，请在configs/local/config.json中配置opengrok段', status_code=404)
+        return ApiError.not_found('OpenGrok未配置，请在configs/local/config.json中配置opengrok段').to_response()
 
     return success_response(opengrok_config)
 
@@ -343,10 +343,9 @@ async def update_config(
 
     invalid_fields = set(req.keys()) - runtime_keys
     if invalid_fields:
-        return error_response(
+        return ApiError.malformed_request(
             f"不允许修改以下字段: {', '.join(invalid_fields)}. 可修改的字段: {', '.join(runtime_keys)}",
-            status_code=400,
-        )
+        ).to_response()
 
     # 只更新允许字段，保留 Gerrit/Redmine/USB-IP 等其他运行时段落。
     runtime_updates = {key: req[key] for key in runtime_keys if key in req}
@@ -401,12 +400,11 @@ async def upsert_client_ssh_credential(
     device_host = str(req.get("device_host") or "").strip()
     password = str(req.get("password") or "")
     if not _validate_ssh_device_host(device_host):
-        return error_response(
+        return ApiError.malformed_request(
             "设备主机格式错误，应为 user@ip，例如 gms@192.168.1.100",
-            status_code=400,
-        )
+        ).to_response()
     if not password:
-        return error_response("密码不能为空", status_code=400)
+        return ApiError.malformed_request("密码不能为空").to_response()
 
     if config_manager.upsert_device_host_password(device_host, password):
         return success_response(message="凭据已保存")
@@ -421,10 +419,9 @@ async def delete_client_ssh_credential(
     """删除一条客户端 SSH 凭据（按 device_host 或 username@host 匹配）。"""
     device_host = str(req.get("device_host") or "").strip()
     if not _validate_ssh_device_host(device_host):
-        return error_response(
+        return ApiError.malformed_request(
             "设备主机格式错误，应为 user@ip，例如 gms@192.168.1.100",
-            status_code=400,
-        )
+        ).to_response()
     # 删除走 ConfigManager 的单一锁内临界区，避免与并发 upsert 交错丢凭据。
     # （user@host 拆分与匹配都在 ConfigManager 内部完成。）
     if config_manager.delete_client_ssh_credential(device_host):
@@ -506,7 +503,7 @@ async def update_static_routes_config(
     enabled = req.get('enabled')
     routes = req.get('routes')
     if enabled is None and routes is None:
-        return error_response("缺少可保存的路由配置", status_code=400)
+        return ApiError.malformed_request("缺少可保存的路由配置").to_response()
 
     current = _load_static_routes_config()
     next_enabled = bool(enabled) if enabled is not None else current['enabled']
@@ -515,7 +512,7 @@ async def update_static_routes_config(
     else:
         routes, next_enabled, error = _validate_static_routes_payload(routes, next_enabled)
         if error:
-            return error_response(error, status_code=400)
+            return ApiError.malformed_request(error).to_response()
 
     payload = {'enabled': next_enabled, 'routes': routes}
     if not config_manager.update_runtime_config({'static_routes': payload}):
@@ -575,10 +572,10 @@ async def save_sidebar_order(
     if 'visible_pages' in req:
         visible_pages = normalize_sidebar_visible_pages(req.get('visible_pages'))
         if not visible_pages:
-            return error_response("侧边栏至少需要保留一个可见页面", status_code=400)
+            raise ApiError.malformed_request("侧边栏至少需要保留一个可见页面")
         updates['visible_pages'] = visible_pages
     if 'order' not in req and 'visible_pages' not in req:
-        return error_response("缺少可保存的侧边栏配置", status_code=400)
+        raise ApiError.malformed_request("缺少可保存的侧边栏配置")
     saved = save_navigation_preferences(owner_id, updates)
     return success_response(saved)
 

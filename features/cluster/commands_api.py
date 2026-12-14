@@ -17,6 +17,7 @@ from foundation.command_result import CommandResult
 from foundation.device_action_spec import notified_device_actions
 from foundation.error_model import ApiError
 from foundation.remote_execution import (
+    device_result_unconfirmed,
     load_remote_execution,
     observe_remote_execution,
     reconcile_remote_execution,
@@ -108,11 +109,8 @@ def synchronize_command(command: dict[str, Any]) -> None:
         result_payload = command.get("result") or {}
         exec_id = str(payload.get("remote_execution_id") or "")
         reported_id = result_payload.get("execution_id")
-        unconfirmed = (
-            result_payload.get("remote_confirmation") == "unconfirmed"
-            or result_payload.get("remote_exit_confirmed") is False
-            or result_payload.get("retain_device_lock") is True
-            or bool(exec_id and reported_id and reported_id != exec_id)
+        unconfirmed = device_result_unconfirmed(result_payload) or bool(
+            exec_id and reported_id and reported_id != exec_id
         )
         # The job state machine validates stop evidence on the current attempt.
         # Completion of the stop command alone does not prove Tradefed exited.
@@ -148,7 +146,7 @@ def synchronize_command(command: dict[str, Any]) -> None:
                 ),
             )
     if command.get("job_id") and command.get("command_type") == "start_test" \
-            and command.get("status") in {"completed", "failed", "cancelled"}:
+            and command.get("status") in {"completed", "failed", "cancelled"} and not unconfirmed:
         from .report_index import update_cluster_report_status
 
         update_cluster_report_status(

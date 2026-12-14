@@ -33,7 +33,7 @@ from .adb_suppression import begin_suppression as _begin_adb_suppression
 from .aoa_calibration import resolve_frame_input
 from .aoa_diagnostics import confirm_usb_restore, record_failure
 from .aoa_session import AoaSession, device_gone, register_hids
-from .aoa_usb import bound_port, cleanup_diagnostics, cleanup_steps, find_bound_device, validate_binding
+from .aoa_usb import bound_port, bound_serial, cleanup_diagnostics, cleanup_steps, find_bound_device, validate_binding
 
 
 logger = logging.getLogger(__name__)
@@ -107,7 +107,22 @@ def _open_device(usb_core, serial: str):
 
 def _reset_usb(device) -> None:
     validate_binding()
-    device.reset()
+    try:
+        device.reset()
+        return
+    except Exception as reset_error:
+        # 句柄随 accessory/native 重枚举失效（实机 ENOENT）：串号跨模式
+        # 保持，按串号重新解析当前句柄完成复位。跳过复位会让 adbd 半死
+        # （adb device 但 I/O 无响应）且设备锁无法释放。
+        serial = bound_serial()
+        if not serial:
+            raise
+        usb_core, _usb_util = _usb()
+        fresh = _open_device(usb_core, serial)
+        if fresh is None:
+            raise reset_error
+        validate_binding()
+        fresh.reset()
 
 
 def _detach_kernel_drivers(device) -> None:

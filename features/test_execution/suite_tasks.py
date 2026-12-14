@@ -718,6 +718,53 @@ def restore_interrupted_extract(stage_dir: str, extract_dir: str, target_dir_nam
     return "restored" if had_sidecar else "cleared"
 
 
+def settle_failed_extract_publication(
+    task_id: str,
+    stage_dir: str,
+    extract_dir: str,
+    target_dir_name: str,
+    *,
+    generation: int,
+    store: SuiteTaskStore | None = None,
+) -> bool:
+    """Settle an extract swap whose outcome an exception left unproven.
+
+    ``publish_directory`` preserves the backup and pending marker when the
+    durable commit cannot be decided — SQLite busy/full can raise on the
+    completion write and again on the ledger read. This resolves that
+    preserved state against the ledger: a committed row keeps the swapped-in
+    tree and its sidecars are dropped; an uncommitted row restores the
+    previous tree through :func:`restore_interrupted_extract`. An unreadable
+    ledger keeps both the stage and the active row for restart reconciliation
+    and returns False, so the caller writes no terminal state over an
+    undecided visible tree and never deletes the only previous copy.
+    """
+    task_store = store if store is not None else runtime.suite_task_store
+    if task_store is None:
+        return False
+    staged = os.path.join(stage_dir, target_dir_name)
+    target = os.path.join(extract_dir, target_dir_name)
+    try:
+        snapshot = _suite_archive_snapshot(task_store, task_id)
+    except (OSError, sqlite3.Error):
+        return False
+    if snapshot is None:
+        return False
+    status, current = snapshot
+    if current != int(generation):
+        return False
+    try:
+        if status == "completed":
+            reconcile_published_directory(
+                staged, target, committed=True, readable=os.path.isdir,
+            )
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            return True
+        return restore_interrupted_extract(stage_dir, extract_dir, target_dir_name) != "kept"
+    except OSError:
+        return False
+
+
 def publish_extracted_suite(
     task_id: str,
     staged: str,
@@ -952,6 +999,7 @@ async def run_suite_extract_task(
                     return
                 os.makedirs(extract_dir, mode=0o755)
             staged_parent = tempfile.mkdtemp(prefix=".suite-stage-", dir=extract_dir)
+            settled = True
             try:
                 recorded = publish(
                     task_id,
@@ -966,15 +1014,35 @@ async def run_suite_extract_task(
                 result = await asyncio.to_thread(
                     _extract_archive_with_progress,
                     archive_path, staged_parent, resolved_name, task_id, publish)
-                publish_extracted_suite(
-                    task_id,
-                    os.path.join(staged_parent, resolved_name),
-                    os.path.join(extract_dir, resolved_name),
-                    generation=generation,
-                    result=result,
-                )
+                try:
+                    publish_extracted_suite(
+                        task_id,
+                        os.path.join(staged_parent, resolved_name),
+                        os.path.join(extract_dir, resolved_name),
+                        generation=generation,
+                        result=result,
+                    )
+                except Exception:
+                    # The completion write can fail (SQLite busy/full) together
+                    # with the ledger read, leaving the swap unproven while the
+                    # stage backup holds the only previous tree. Settle against
+                    # the ledger first; while it stays unreadable, keep the
+                    # stage and the active row for restart reconciliation
+                    # instead of deleting the previous tree or closing the row.
+                    settled = settle_failed_extract_publication(
+                        task_id, staged_parent, extract_dir, resolved_name,
+                        generation=generation,
+                    )
+                    if not settled:
+                        logger.exception(
+                            "suite extract publication left an unsettled swap at %s",
+                            extract_dir,
+                        )
+                        return
+                    raise
             finally:
-                shutil.rmtree(staged_parent, ignore_errors=True)
+                if settled:
+                    shutil.rmtree(staged_parent, ignore_errors=True)
         except Exception as e:
             logger.error(f"[Suite Extract] Failed: {e}")
             publish(task_id, status="error", error=f"Extraction failed: {e!s}")

@@ -33,6 +33,27 @@ def test_concurrent_operation_claim_is_not_borrowed(tmp_path):
     assert caught.value.status_code == 409
 
 
+def test_expiring_used_reservation_isolates_only_its_target_and_port(tmp_path):
+    repository = ClusterRepository(tmp_path / "cluster.sqlite3")
+    repository.register_worker({"worker_id": "worker", "name": "worker", "hostname": "worker"})
+    repository.heartbeat("worker", {"devices": [
+        {"serial": "A", "state": "available", "properties": {"usb": "1-3"}},
+        {"serial": "B", "state": "available", "properties": {"usb": "1-4"}},
+    ]})
+    reservation = repository.reserve_devices("worker", ["A", "B"], owner_id="owner", source_id="run")
+    device_action_claim_payload(repository, "worker", ["worker:A"], "operation", "owner")
+
+    # The reservation sweeper can run before the corresponding claim TTL.
+    with repository.connect() as conn:
+        conn.execute("UPDATE cluster_device_reservations SET expires_at=?", ("2000-01-01T00:00:00Z",))
+    assert repository.get_reservation_by_source("run") is None
+    assert repository.get_reservation(reservation["id"])["status"] == "expired"
+    claims = repository.claims.list_active(owner_id="owner", include_isolated=True)
+    assert {record["device_key"]: record["status"] for record in claims} == {
+        "worker:A": "review_required", "worker:@usb:1-3": "review_required",
+    }
+
+
 def test_running_cluster_job_claim_is_not_borrowed_by_same_owner(tmp_path):
     """cluster 侧设备操作同样不得借用运行中 cluster-job 的 claim。"""
     repository = ClusterRepository(tmp_path / "cluster.sqlite3")

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config_paths import config_root, runtime_data_root
-from foundation.private_config import read_json_object, write_private_json
+from foundation.private_config import config_file_stamp, read_json_object, write_private_json
 from foundation.process_sync import hold_sync_lock
 
 
@@ -171,6 +171,6 @@ class RuntimeConfigStore:
                 raise
             self._finish_transaction()
 
-    def stamp(self) -> tuple[int, ...]:
+    def stamp(self) -> tuple[tuple[int, int, int, int, int] | None, ...]:
         with self.locked():
-            return tuple(path.stat().st_mtime_ns if path.exists() else 0 for path in self.paths.values())
+            return tuple(config_file_stamp(path) for path in self.paths.values())

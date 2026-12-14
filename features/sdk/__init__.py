@@ -27,12 +27,16 @@ from .source_provider import (
 from .source_repo_rank import configure_codesearch_hints, configure_knowledge_hints
 
 
-_SDK_SOURCE_HIDDEN_KEYS = frozenset({
-    "repo_root", "password", "token", "secret", "private_key",
+_SDK_SOURCE_FIELDS = frozenset({
+    "source_id", "provider", "default_revision", "android_version", "repo_root_exposed",
+    "ssh_host", "ssh_port", "ssh_username", "multi_repo", "discover_repos",
 })
 
 
-def pin_workspace_manifest(source_id: str, revision: str = "", *, workspace: str = "") -> dict:
+def pin_workspace_manifest(
+    source_id: str, revision: str = "", *, workspace: str = "",
+    expected_binding: dict | None = None,
+) -> dict:
     """Pin an SDK source and (optionally) the checkout a build will compile.
 
     Without ``workspace`` this pins the source's own workspace. With it, the
@@ -41,11 +45,14 @@ def pin_workspace_manifest(source_id: str, revision: str = "", *, workspace: str
     code the pin does not describe), and the returned pin records the host and
     directory it was read from. A local pin must be that same directory; a
     remote pin is read by the source's remote provider over its
-    admin-configured SSH connection instead of trusting the local host.
+    admin-configured SSH connection. Build callers supply the expected binding
+    so the provider that will perform the reads is checked before any I/O.
     """
     provider = source_registry().get(source_id)
     root = str(workspace or "").strip()
     if not root:
+        if expected_binding is not None:
+            raise SourceProviderError("校验预期绑定需要指定工作区", status_code=422)
         return provider.workspace_manifest(revision)
     if provider.kind == "local_git":
         if Path(provider.config.repo_root).resolve() != Path(root).resolve():
@@ -64,6 +71,12 @@ def pin_workspace_manifest(source_id: str, revision: str = "", *, workspace: str
             f"SDK 源 '{source_id}'（{provider.kind}）无法校验构建工作目录的来源",
             status_code=422,
         )
+    if expected_binding is not None:
+        mismatch = workspace_binding_conflict(
+            {"workspace_binding": expected_binding}, {"workspace_binding": binding},
+        )
+        if mismatch:
+            raise SourceProviderError(f"SDK 源工作区不在该构建服务器上：{mismatch}", status_code=409)
     head = provider.workspace_manifest("HEAD", workspace=root)
     pin = provider.workspace_manifest(revision, workspace=root)
     mismatch = manifest_conflict(pin, head)
@@ -78,31 +91,18 @@ def verify_workspace_manifest(manifest_id: str, revision: str = "") -> dict:
     return source_registry().verify_workspace_manifest(manifest_id, revision)
 
 
-def list_sdk_sources(request):
-    """已登记 SDK 源码源清单，供私人助理 只读查询。
+def list_sdk_sources(request) -> dict:
+    """Read the authorized SDK inventory for Web and Assistant consumers."""
+    from features.auth import require_agent_scope
 
-    与 ``GET /api/sdk/sources`` 同一份 registry 结果；展平为 ``sources``，
-    便于工具层直接展示。路径与凭据不进入工具结果。
-    """
-    from fastapi.responses import JSONResponse
-
-    from .source_api import list_sdk_sources as list_registered
-
-    payload = list_registered(request)
-    if isinstance(payload, JSONResponse):
-        return payload
-    sources = []
-    data = payload.get("data") if isinstance(payload, dict) else None
-    if isinstance(data, dict) and isinstance(data.get("sources"), list):
+    require_agent_scope("sdk.read")(request)
+    try:
         sources = [
-            {
-                key: value
-                for key, value in item.items()
-                if key not in _SDK_SOURCE_HIDDEN_KEYS
-            }
-            if isinstance(item, dict) else item
-            for item in data["sources"]
+            {key: value for key, value in source.items() if key in _SDK_SOURCE_FIELDS}
+            for source in source_registry().list_sources()
         ]
+    except SourceProviderError as exc:
+        raise exc.as_api_error() from exc
     return {"success": True, "sources": sources}
 
 

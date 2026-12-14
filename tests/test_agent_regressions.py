@@ -186,10 +186,8 @@ class AgentRegressionTests(unittest.TestCase):
                 "current_attempt_id": "attempt-1",
             },
         ])
-        repository = SimpleNamespace(
-            get_job=MagicMock(side_effect=lambda _job_id: next(jobs))
-        )
-        cluster = SimpleNamespace(repository=repository)
+        jobs_record = MagicMock(side_effect=lambda _job_id: next(jobs))
+        cluster = SimpleNamespace(jobs=SimpleNamespace(record=jobs_record))
         session = {
             "session_id": "agent-cluster-monitor",
             "client_id": "runtime-actor",
@@ -233,7 +231,7 @@ class AgentRegressionTests(unittest.TestCase):
             assistant_api._agent_sessions.pop(session["session_id"], None)
             assistant_api._agent_monitor_tasks.pop(session["session_id"], None)
 
-        self.assertEqual(repository.get_job.call_count, len(active_statuses) + 1)
+        self.assertEqual(jobs_record.call_count, len(active_statuses) + 1)
         self.assertEqual(session["status"], "done")
         self.assertIsNone(session["active_run"])
         self.assertEqual(

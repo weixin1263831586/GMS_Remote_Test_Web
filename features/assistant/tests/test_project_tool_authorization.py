@@ -13,6 +13,16 @@ from features.auth import CurrentUser
 from features.firmware import shares_api
 
 
+@pytest.fixture(autouse=True)
+def assembled_routes(monkeypatch):
+    from app import app
+    from features.assistant import route_invocation
+    from foundation.routing_introspection import flatten_app_routes
+
+    routes = flatten_app_routes(app)
+    monkeypatch.setattr(route_invocation, '_get_global_app_routes', lambda: routes)
+
+
 @pytest.fixture
 def human_request():
     request = _bare_request()
@@ -83,10 +93,53 @@ async def test_discovered_aoa_catalog_is_scoped_to_current_owner(monkeypatch):
 
 
 def test_catalog_entries_are_readonly_and_have_public_execution_surfaces():
-    for name in ("firmware_shares", "aoa_profiles", "sdk_sources"):
+    for name in ("firmware_shares", "aoa_profiles"):
         tool = registry.get(name)
         assert tool.is_readonly and not tool.is_dangerous
         assert tool.executor_ref.count(".") == 1
+    sdk = registry.get("sdk_sources")
+    assert sdk.is_readonly and not sdk.is_dangerous and not sdk.executor_ref
+
+
+@pytest.mark.asyncio
+async def test_report_diagnosis_tool_calls_public_service_with_original_principal(monkeypatch, human_request):
+    import features.reports as reports
+
+    service = AsyncMock(return_value={"diagnosis_id": "receipt-1"})
+    monkeypatch.setattr(reports, "diagnose_report", service)
+    executor = ActionExecutor()
+    reflection = AsyncMock(side_effect=AssertionError("report diagnosis uses the public service"))
+    monkeypatch.setattr(executor, "_call_router_function", reflection)
+    assert not registry.get("reports_diagnose").executor_ref
+
+    result = await executor.execute({}, human_request, "reports_diagnose", {"test_name": "Cts#test", "report_id": "r1"})
+    assert result.success
+    assert result.data == {"diagnosis_id": "receipt-1"}
+    service.assert_awaited_once_with(
+        reports.ReportDiagnosisRequest(test_name="Cts#test", report_id="r1"), human_request,
+    )
+    invalid = await executor.execute({}, human_request, "reports_diagnose", {})
+    assert invalid.data["status_code"] == 422
+    assert service.await_count == 1
+    reflection.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_report_diagnosis_tool_preserves_report_scope_and_dependency_errors(monkeypatch, human_request):
+    import features.reports as reports
+    from foundation.error_model import ApiError
+
+    service = AsyncMock(side_effect=[
+        reports.ReportDiagnosisPermissionError("reports.read required"),
+        ApiError.dependency_unavailable("evidence unavailable", next_actions=({"action": "retry"},)),
+    ])
+    monkeypatch.setattr(reports, "diagnose_report", service)
+    executor = ActionExecutor()
+    denied = await executor.execute({}, human_request, "reports_diagnose", {"test_name": "Class#test"})
+    assert denied.data["status_code"] == 403
+    assert denied.data["scope_required"] == "reports.read"
+    degraded = await executor.execute({}, human_request, "reports_diagnose", {"test_name": "Class#test"})
+    assert degraded.data == {"status_code": 503, "code": "DEPENDENCY_UNAVAILABLE", "next_actions": [{"action": "retry"}]}
 
 
 def test_sdk_question_discovers_registered_sources_first():
@@ -96,8 +149,7 @@ def test_sdk_question_discovers_registered_sources_first():
 
 @pytest.mark.asyncio
 async def test_sdk_sources_lists_registered_providers_without_paths(monkeypatch):
-    from features.auth import CurrentUser
-    from features.sdk import source_api
+    import features.sdk as sdk
 
     request = _bare_request()
     request.state.current_user = CurrentUser(
@@ -113,7 +165,7 @@ async def test_sdk_sources_lists_registered_providers_without_paths(monkeypatch)
         "ssh_username": "hcq",
         "repo_root": "/srv/aosp",
     }])
-    monkeypatch.setattr(source_api, "source_registry", lambda: SimpleNamespace(list_sources=listed))
+    monkeypatch.setattr(sdk, "source_registry", lambda: SimpleNamespace(list_sources=listed))
     result = await ActionExecutor().execute({}, request, "sdk_sources", {})
     assert result.success
     assert result.data["sources"][0]["source_id"] == "7_Android17_1017"
@@ -126,15 +178,14 @@ async def test_sdk_sources_lists_registered_providers_without_paths(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_sdk_sources_reports_an_empty_registry(monkeypatch):
-    from features.auth import CurrentUser
-    from features.sdk import source_api
+    import features.sdk as sdk
 
     request = _bare_request()
     request.state.current_user = CurrentUser(
         id="owner", username="owner", role="user", display_name="owner",
     )
     listed = Mock(return_value=[])
-    monkeypatch.setattr(source_api, "source_registry", lambda: SimpleNamespace(list_sources=listed))
+    monkeypatch.setattr(sdk, "source_registry", lambda: SimpleNamespace(list_sources=listed))
     result = await ActionExecutor().execute({}, request, "sdk_sources", {})
     assert result.success
     assert result.data["sources"] == []
@@ -143,8 +194,7 @@ async def test_sdk_sources_reports_an_empty_registry(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sdk_sources_keeps_the_scope_gate(monkeypatch):
-    from features.auth import CurrentUser
-    from features.sdk import source_api
+    import features.sdk as sdk
 
     request = _bare_request()
     request.state.current_user = CurrentUser(
@@ -152,7 +202,7 @@ async def test_sdk_sources_keeps_the_scope_gate(monkeypatch):
         extra_permissions=frozenset({"devices.read"}),
     )
     listed = Mock(side_effect=AssertionError("must not list sources before sdk.read"))
-    monkeypatch.setattr(source_api, "source_registry", lambda: SimpleNamespace(list_sources=listed))
+    monkeypatch.setattr(sdk, "source_registry", lambda: SimpleNamespace(list_sources=listed))
     result = await ActionExecutor().execute({}, request, "sdk_sources", {})
     assert result.success is False
     assert result.data["status_code"] == 403

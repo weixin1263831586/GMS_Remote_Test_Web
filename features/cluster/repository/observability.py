@@ -7,6 +7,7 @@ import logging
 import sqlite3
 from typing import Any
 
+from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import stage_task_mirror
 from foundation.timestamps import utc_iso
 
@@ -163,6 +164,28 @@ class ClusterObservabilityRepositoryMixin:
                           actor_id=job["actor_id"], status=to_status)
         return True
 
+    @staticmethod
+    def _abandoned_attempt_needs_review(conn: sqlite3.Connection, job_id: str, attempt_id: str) -> bool:
+        attempt = conn.execute(
+            "SELECT worker_job_id, result_json FROM cluster_job_attempts WHERE id=?", (attempt_id,),
+        ).fetchone()
+        start = conn.execute(
+            """SELECT c.status,c.result_json,c.delivered_at,c.acknowledged_at,
+                      EXISTS(SELECT 1 FROM cluster_timeline_events e
+                             WHERE e.attempt_id=c.attempt_id AND e.event_type='command.delivered'
+                               AND json_extract(e.payload_json,'$.command_id')=c.id) AS was_delivered
+               FROM cluster_commands c WHERE c.job_id=? AND c.attempt_id=? AND c.command_type='start_test'
+               ORDER BY c.created_at DESC LIMIT 1""", (job_id, attempt_id),
+        ).fetchone()
+        try:
+            if start and start["status"] in _TERMINAL_JOB_STATUSES:
+                return device_result_unconfirmed(json.loads(start["result_json"] or "{}"))
+            if attempt and (attempt["worker_job_id"] or device_result_unconfirmed(json.loads(attempt["result_json"] or "{}"))):
+                return True
+        except (TypeError, ValueError):
+            return True
+        return bool(start and (start["delivered_at"] or start["acknowledged_at"] or start["was_delivered"]))
+
     def fail_abandoned_worker_lost_jobs(self, min_age_seconds: int = 3600) -> list[str]:
         """Fail ``worker_lost`` Cluster Jobs whose Worker never resumed them.
 
@@ -170,15 +193,15 @@ class ClusterObservabilityRepositoryMixin:
         reconnects.  A Worker that returns reports every persisted Attempt in
         its first heartbeat, so a Job still ``worker_lost`` long after the
         outage can never resume (the Worker lost it, or never received it).
-        Terminalize it and release residual leases and the device claim so
-        the owner stops showing as testing.
+        Close the job after the grace period. Dispatched attempts with no
+        confirmed exit leave their physical claims for explicit review.
         """
         if min_age_seconds < 0:
             return []
         notified: list[tuple[str, str]] = []
         with self._lock, self.connect() as conn:
             rows = conn.execute(
-                """SELECT id,owner_id FROM cluster_jobs
+                """SELECT id,owner_id,current_attempt_id FROM cluster_jobs
                    WHERE status='worker_lost' AND last_transition_at!=''
                      AND datetime(last_transition_at) <= datetime('now', ?)""",
                 (f"-{int(min_age_seconds)} seconds",),
@@ -204,15 +227,13 @@ class ClusterObservabilityRepositoryMixin:
                     continue
                 notified.append((job_id, str(row["owner_id"] or "")))
                 now = utc_iso()
-                attempt = conn.execute(
-                    "SELECT current_attempt_id FROM cluster_jobs WHERE id=?", (job_id,)
-                ).fetchone()
-                if attempt is not None and attempt["current_attempt_id"]:
+                attempt_id = str(row["current_attempt_id"] or "")
+                if attempt_id:
                     conn.execute(
                         """UPDATE cluster_job_attempts SET status='failed',
                            finished_at=?, error=? WHERE id=?
                            AND status NOT IN ('completed','failed','cancelled')""",
-                        (now, error, attempt["current_attempt_id"]),
+                        (now, error, attempt_id),
                     )
                 leases = conn.execute(
                     """SELECT device_id FROM device_leases
@@ -240,7 +261,13 @@ class ClusterObservabilityRepositoryMixin:
                     and item.get("device_key") and item.get("id")
                     and item.get("generation") is not None
                 ]
-                if held:
+                if held and self._abandoned_attempt_needs_review(conn, job_id, attempt_id):
+                    for device_key, lease_id, generation in held:
+                        self.claims.mark_review_required(
+                            f"job:{job_id}", lease_id=lease_id, generation=generation,
+                            device_keys=[device_key], reason="Tradefed exit unconfirmed after Worker loss",
+                        )
+                elif held:
                     self.claims.release_source_if_current(
                         f"job:{job_id}", held, status="failed",
                     )

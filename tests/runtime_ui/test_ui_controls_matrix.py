@@ -40,17 +40,30 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                       return [...root.querySelectorAll(selector)]
                         .filter(el => el.getBoundingClientRect().width > 0
                                    && el.getBoundingClientRect().height > 0)
-                        .map(el => ({
-                          text: (el.textContent || '').trim().slice(0, 30),
-                          height: el.getBoundingClientRect().height,
-                          whiteSpace: getComputedStyle(el).whiteSpace
-                        }));
+                        .map(el => {
+                          const range = document.createRange();
+                          range.selectNodeContents(el);
+                          const tops = [...range.getClientRects()]
+                            .filter(rect => rect.width > 0 && rect.height > 0)
+                            .map(rect => rect.top)
+                            .sort((a, b) => a - b);
+                          let lines = 0, lastTop = -Infinity;
+                          for (const top of tops) {
+                            if (top - lastTop > 4) { lines += 1; lastTop = top; }
+                          }
+                          return {
+                            text: (el.textContent || '').trim().slice(0, 30),
+                            height: el.getBoundingClientRect().height,
+                            lines,
+                            whiteSpace: getComputedStyle(el).whiteSpace
+                          };
+                        });
                     }""", {"name": name, "selector": selector})
                     seen[f"{width}/{name}"] = measured
                     if not measured:
                         failures.append(f"{width}px {name}: controls not visible")
                     for item in measured:
-                        if item["whiteSpace"] != "nowrap":
+                        if item["lines"] != 1:
                             failures.append(f"{width}px {name}: wraps {item}")
                         if name == "apk-analysis":
                             # The workspace tab strip shares the 36px top row.

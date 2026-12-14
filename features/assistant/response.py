@@ -64,6 +64,14 @@ def http_error_result(tool_name: str, exc: HTTPException, action_label: str = ""
                       formatted_text=f"{action_label}被拒绝：{message}" if action_label else message)
 
 
+def api_error_result(tool_name: str, exc: ApiError) -> ToolResult:
+    return ToolResult(
+        success=False, tool_name=tool_name,
+        data={"status_code": exc.status_code, "code": exc.code, "next_actions": list(exc.next_actions)},
+        formatted_text=exc.message, error=exc.message,
+    )
+
+
 def internal_error_result(tool_name: str, action_label: str) -> ToolResult:
     """未知异常的统一 Agent 出口。
 

@@ -50,6 +50,7 @@ from features.automation.models import (
 from features.automation.repository import AutomationStore
 from features.automation.run_history import report_snapshot
 from foundation.error_model import ApiError
+from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskRegistryError
 
@@ -629,16 +630,13 @@ class AutomationOrchestrator:
 
     @staticmethod
     def _remote_stop_unconfirmed(result: dict[str, Any]) -> bool:
-        return (
-            result.get("remote_confirmation") == "unconfirmed"
-            or bool(result.get("stop_requested"))
-        )
+        return device_result_unconfirmed(result, stop_requested=bool(result.get("stop_requested")))
 
     @staticmethod
     def _pending_stop_payload(result: dict[str, Any]) -> dict[str, Any]:
         payload = {
             "stop_requested": True,
-            "remote_confirmation": str(result.get("remote_confirmation") or "unconfirmed"),
+            "remote_confirmation": "unconfirmed",
             "resource_cleanup": {"state": "pending", "error": "等待 Worker 确认停止退出"},
         }
         if result.get("execution_id"):

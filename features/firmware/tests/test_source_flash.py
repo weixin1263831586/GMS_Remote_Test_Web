@@ -7,6 +7,7 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+from features.devices import device_lock_manager
 from features.firmware import source_flash
 from features.firmware.source_flash import (
     SourceFlashError,
@@ -208,6 +209,27 @@ class WaitResultTests(unittest.TestCase):
 
 
 class RunSourceFlashTests(unittest.TestCase):
+    def _live_lease(self, device: str = "D1") -> tuple[str, int]:
+        """source_flash 属不可逆执行：begin_remote_execution 在 conftest
+        绑定的隔离 DeviceClaimRegistry 上校验活租约，fixture 必须
+        真实 acquire 出 lease id/generation，测试结束再 release。"""
+        locked, records = device_lock_manager.lock_devices(
+            [device],
+            "fixture-owner",
+            "fixture-owner",
+            source_id=f"source-flash:{device}",
+            source_type="firmware",
+        )
+        if not locked:
+            self.fail(f"fixture device claim refused: {records}")
+        claim = records[0]
+        self.addCleanup(
+            device_lock_manager.registry.release,
+            f"source-flash:{device}",
+            device_keys=[f"{device_lock_manager.local_worker_id}:{device}"],
+        )
+        return str(claim["id"]), int(claim["generation"])
+
     def test_success_flow_uploads_and_returns_report(self) -> None:
         ssh = MagicMock()
         sftp = MagicMock()
@@ -236,6 +258,7 @@ class RunSourceFlashTests(unittest.TestCase):
             ),
         ]
 
+        claim_id, claim_generation = self._live_lease()
         with (
             patch.object(source_flash, "open_windows_ssh", return_value=ssh),
             patch.object(source_flash.time, "sleep", new=lambda _s: None),
@@ -249,8 +272,8 @@ class RunSourceFlashTests(unittest.TestCase):
                 firmware_path="/suite/update.img",
                 authorize=lambda: None,
                 on_log=collect,
-                claim_id="lease-1",
-                claim_generation=1,
+                claim_id=claim_id,
+                claim_generation=claim_generation,
             ))
 
         self.assertTrue(report.success)
@@ -278,6 +301,7 @@ class RunSourceFlashTests(unittest.TestCase):
             ),
         ]
 
+        claim_id, claim_generation = self._live_lease()
         with (
             patch.object(source_flash, "open_windows_ssh", return_value=ssh),
             patch.object(source_flash.time, "sleep", new=lambda _s: None),self.assertRaises(SourceFlashError) as ctx
@@ -288,12 +312,13 @@ class RunSourceFlashTests(unittest.TestCase):
                 firmware_path="/suite/update.img",
                 authorize=lambda: None,
                 on_log=None,
-                claim_id="lease-1",
-                claim_generation=1,
+                claim_id=claim_id,
+                claim_generation=claim_generation,
             ))
         self.assertEqual(ctx.exception.stage, "FLASHING")
 
     def test_ambiguous_enqueue_failure_keeps_device_claim(self) -> None:
+        claim_id, claim_generation = self._live_lease()
         with (
             patch.object(source_flash, "open_windows_ssh", return_value=MagicMock()),
             patch.object(source_flash, "sftp_upload"),
@@ -303,11 +328,12 @@ class RunSourceFlashTests(unittest.TestCase):
             asyncio.run(run_source_flash(
                 device="D1", device_host="tester@192.0.2.10",
                 firmware_path="/suite/update.img", authorize=lambda: None,
-                claim_id="lease-1", claim_generation=1,
+                claim_id=claim_id, claim_generation=claim_generation,
             ))
         self.assertTrue(ctx.exception.retain_device_lock)
 
     def test_unconfirmed_source_results_keep_device_claim(self) -> None:
+        claim_id, claim_generation = self._live_lease()
         for result in ({"status": "TIMEOUT"}, {"status": "FAILED", "error": "lost GUI"},
                        {"status": "running"}, []):
             with (
@@ -321,7 +347,7 @@ class RunSourceFlashTests(unittest.TestCase):
                 asyncio.run(run_source_flash(
                     device="D1", device_host="tester@192.0.2.10",
                     firmware_path="/suite/update.img", authorize=lambda: None,
-                    claim_id="lease-1", claim_generation=1,
+                    claim_id=claim_id, claim_generation=claim_generation,
                 ))
             self.assertTrue(ctx.exception.retain_device_lock)
 

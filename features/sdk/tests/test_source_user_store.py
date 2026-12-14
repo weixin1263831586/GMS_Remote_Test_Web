@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -376,7 +377,7 @@ class RegistryMergeTests(unittest.TestCase):
             self.assertIn("user-a17", ids)
 
     def test_registry_auto_reload_detects_cross_process_changes(self):
-        """mtime+size 变化检测：另一进程写入 store 后读路径自动重建。"""
+        """另一进程写入 store 后，读路径自动重建。"""
         import features.sdk.source_provider as sp
 
         with TemporaryDirectory() as directory:
@@ -424,6 +425,22 @@ class RegistryMergeTests(unittest.TestCase):
                 }
                 self.assertIn("user-b", ids)  # 读路径自动重建
                 self.assertIn("static-local", ids)
+
+    def test_registry_rebuilds_after_same_size_replacement_with_preserved_mtime(self):
+        sp = self._sp
+        with TemporaryDirectory() as directory:
+            store = UserSourceStore(Path(directory) / "sources.json")
+            store.add(source_id="local", provider="local_git", repo_root="/sdk/one")
+            store.update("local", fields={"repo_root": "/sdk/one"})
+            with mock.patch.object(sp, "user_source_store", return_value=store), \
+                 mock.patch("foundation.secrets.derive_application_key", return_value=b"test"):
+                sp.initialize_source_runtime({})
+                self.assertEqual(sp.source_registry().get("local").config.repo_root, "/sdk/one")
+                before = store.path.stat()
+                store.update("local", fields={"repo_root": "/sdk/two"})
+                os.utime(store.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                self.assertEqual(store.path.stat().st_size, before.st_size)
+                self.assertEqual(sp.source_registry().get("local").config.repo_root, "/sdk/two")
 
     def test_registry_rebuilds_when_store_file_disappears(self):
         """存储文件被删除：读路径必须重建（用户源消失），不能沿用旧 registry。

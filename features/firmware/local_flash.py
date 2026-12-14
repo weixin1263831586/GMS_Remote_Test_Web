@@ -215,25 +215,30 @@ async def run_local_firmware_batch(
                                 "error": "无法唯一确认目标 RockUSB LocationID，拒绝擦除"})
                 break
 
-            async def erase_stage(stage: str, command: str, timeout: int):
+            async def erase_stage(
+                stage: str, command: str, timeout: int, *,
+                _device=device, _claim_id=claim_id, _claim_gen=claim_gen,
+                _source_id=source_id, _erase_location=erase_location,
+                _buffer=output_buffer,
+            ):
                 authorize()
                 execution = begin_remote_execution(
-                    f"firmware_{stage.lower()}", claim_id=claim_id,
-                    claim_generation=claim_gen, task_id=task_id,
-                    task_generation=task_generation, source_id=source_id,
+                    f"firmware_{stage.lower()}", claim_id=_claim_id,
+                    claim_generation=_claim_gen, task_id=task_id,
+                    task_generation=task_generation, source_id=_source_id,
                 )
-                await on_line(f"{stage}: {device} / LocationID={erase_location}", "info")
-                output_buffer.clear()
+                await on_line(f"{stage}: {_device} / LocationID={_erase_location}", "info")
+                _buffer.clear()
                 result = await ssh_executor.run_stream(
                     ssh, command, on_line, timeout=timeout, get_pty=True,
                 )
                 execution = observe_remote_execution(execution, result)
-                diagnostic = "\n".join([*output_buffer, result.stdout or "", result.stderr or ""])
+                diagnostic = "\n".join([*_buffer, result.stdout or "", result.stderr or ""])
                 if (remote_work_unconfirmed(result) or result.code != 0
                         or (stage == "ERASE_FLASH" and not re.search(
                             r"erase\s*flash\s*(?:ok|success(?:ful(?:ly)?)?)\b",
                             diagnostic, re.I))):
-                    return {"device": device, "success": False, "stage": stage,
+                    return {"device": _device, "success": False, "stage": stage,
                             "error": diagnostic[-20000:] or "未确认操作成功",
                             "retain_lock": remote_work_unconfirmed(result),
                             "timed_out": bool(result.timed_out),

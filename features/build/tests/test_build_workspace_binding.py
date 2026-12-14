@@ -301,7 +301,12 @@ def _remote_registry(monkeypatch, **kwargs) -> _StubProvider:
 
 
 def test_remote_build_pins_the_checkout_on_that_build_host(tmp_path: Path, monkeypatch):
-    provider = _remote_registry(monkeypatch)
+    provider = _StubProvider()
+    # Configuration can reload between registry lookups. A pin must only use
+    # the provider it validated, even if a later lookup would use another host.
+    other_provider = _StubProvider(host="10.10.10.207")
+    registries = iter((_StubRegistry(provider), _StubRegistry(other_provider)))
+    monkeypatch.setattr(sdk, "source_registry", lambda: next(registries))
     service = _service(
         tmp_path,
         _config(
@@ -343,6 +348,7 @@ def test_remote_build_pins_the_checkout_on_that_build_host(tmp_path: Path, monke
     # The pin was requested for the workspace the template builds in, with the
     # revision the job declared, after the checkout's current HEAD.
     assert provider.calls == [("HEAD", REMOTE_WORKSPACE), ("main", REMOTE_WORKSPACE)]
+    assert other_provider.calls == []
 
 
 def test_pin_from_another_build_host_fails_the_job(tmp_path: Path, monkeypatch):

@@ -15,11 +15,11 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from features.assistant.response import ToolResult, http_error_result, internal_error_result
+from features.assistant.response import ToolResult, api_error_result, http_error_result, internal_error_result
 from features.assistant.response import format_payload as _format_payload
 from features.assistant.response import json_body as _json_body
 from features.assistant.tools import AgentTool
-from foundation.error_model import ApiError
+from foundation.error_model import ApiError, sqlite_dependency_error
 from foundation.runtime_contracts import TestStartRequest
 
 
@@ -61,7 +61,6 @@ def get_model_by_tool() -> dict[str, type]:
         # features.knowledge 公共面经 __getattr__ 惰性导出请求模型，
         # 不再深引其路由模块内部。
         from features.knowledge import ExternalSearchRequest as _ExternalSearchRequest
-        from features.reports import ReportDiagnosisRequest
         from features.system import VNCStartRequest, VPNConnectRequest
         from features.test_execution import (
             SuiteApkAnalyzeRequest,
@@ -87,7 +86,6 @@ def get_model_by_tool() -> dict[str, type]:
             "test_start": TestStartRequest,
             "test_parse_args": TestParseArgsRequest,
             "test_suites_result": TradefedListResultsRequest,
-            "reports_diagnose": ReportDiagnosisRequest,
             "suites_apk_analyze": SuiteApkAnalyzeRequest,
             "desktop_vnc_start": VNCStartRequest,
             "desktop_validate": VNCStartRequest,
@@ -308,8 +306,7 @@ async def enforce_route_dependencies(
             # An active app is authoritative: an unmounted module router must
             # never supply a weaker fallback authorization context.
             raise HTTPException(status_code=404, detail="No registered route guards matched; refusing dynamic invocation")
-    # 薄包装 executor_ref（如 features.sdk:list_sdk_sources 转发
-    # source_api.list_sdk_sources）本身不在任何路由上；api_path 给出时，
+    # 薄包装 executor_ref本身可能未挂路由；api_path 给出时，
     # 无 app 上下文也可用全局装配 app 做"该路径注册的端点守卫"匹配——
     # 路径+方法唯一确定路由，包装函数与实现函数共享同一 HTTP 守卫。
     if api_path and (request is None or getattr(request, "app", None) is None):
@@ -416,12 +413,7 @@ async def call_router_function(
             error=payload.get("error", ""),
         )
     except ApiError as exc:
-        return ToolResult(
-            success=False, tool_name=tool.name,
-            data={"status_code": exc.status_code, "code": exc.code,
-                  "next_actions": list(exc.next_actions)},
-            formatted_text=exc.message, error=exc.message,
-        )
+        return api_error_result(tool.name, exc)
     except HTTPException as exc:
         # 受控异常：detail 是路由守卫/端点自己的业务语义（401/403 等），
         # 可以原样交给 Agent；单独分支避免与未知异常混在一起。
@@ -456,9 +448,14 @@ async def guarded_tool_call(
     """
     try:
         return await awaitable
+    except ApiError as exc:
+        return api_error_result(tool_name, exc)
     except HTTPException as exc:
         return http_error_result(tool_name, exc)
-    except Exception:
+    except Exception as exc:
+        dependency_error = sqlite_dependency_error(exc)
+        if dependency_error is not None:
+            return api_error_result(tool_name, dependency_error)
         result = internal_error_result(tool_name, action)
         logger.error(
             "[Agent] tool %s %s error: %s", tool_name, action, result.error,

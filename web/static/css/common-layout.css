@@ -299,6 +299,7 @@
     color: var(--text-secondary);
     cursor: pointer;
     transition: var(--transition-fast);
+    transition-property: background-color, border-color, color, opacity;
     white-space: nowrap;
 }
 /* Text actions take the remaining space; icon actions keep the shared

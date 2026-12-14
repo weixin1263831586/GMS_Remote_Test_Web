@@ -612,12 +612,13 @@ class ClusterInventoryRepositoryMixin:
         # ADB, without replacing the reported protocol state.
         claims = {
             claim["device_key"]: claim
-            for claim in self.claims.list_active(worker_id=worker_id or None)
+            for claim in self.claims.list_active(worker_id=worker_id or None, include_isolated=True)
         }
         for device in devices:
             claim = claims.get(str(device.get("id") or ""))
             device["claimed"] = claim is not None
             if claim is not None:
+                device["claim_status"] = claim["status"]
                 device["claim_source_type"] = claim.get("source_type") or ""
                 device["claim_owner_id"] = claim.get("owner_id") or ""
                 device["claim_username"] = claim.get("username") or ""

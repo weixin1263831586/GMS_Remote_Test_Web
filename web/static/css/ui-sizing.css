@@ -239,6 +239,15 @@ input:is([type=checkbox],[type=radio]):focus-visible {
     .ui-workspace-toolbar--filter button:is(.danger, .btn-danger, .is-danger) {
         --ui-filter-control-height: var(--ui-touch-target-danger-height);
     }
+    /* Dense icon buttons inside filter rows share the row's touch target so a
+       wrapped narrow row keeps one control height. */
+    .ui-workspace-toolbar--filter button.ui-icon-button--dense {
+        height: var(--ui-filter-control-height);
+        min-height: var(--ui-filter-control-height);
+        max-height: var(--ui-filter-control-height);
+        width: var(--ui-filter-control-height);
+        min-width: var(--ui-filter-control-height);
+    }
 }
 
 /* Do not reserve data-row height for structurally empty placeholder rows.

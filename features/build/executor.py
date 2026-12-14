@@ -452,16 +452,22 @@ class SshTmuxBuildBackend:
             f"echo __DONE__; cat {shlex.quote(rc_path)} 2>/dev/null || echo 1; "
             f"else echo __RUNNING__; fi"
         )
-        code, out, _err = self._run(server, command, timeout=10)
-        if code != 0:
-            raise BuildExecutionError("查询构建状态失败") from OSError(
-                "build status probe failed"
-            )
-        lines = [line.strip() for line in out.splitlines() if line.strip()]
-        if "__RUNNING__" in lines:
-            return {"status": "running"}
+
+        def read_markers() -> list[str]:
+            code, out, _err = self._run(server, command, timeout=10)
+            if code != 0:
+                raise BuildExecutionError("查询构建状态失败") from OSError("build status probe failed")
+            return [line.strip() for line in out.splitlines() if line.strip()]
+
+        lines = read_markers()
         if "__DONE__" not in lines:
-            return {"status": "running"}
+            session = str(job.get("remote_session") or "")
+            if not session or not self._session_gone(server, session):
+                return {"status": "running"}
+            # A normal exit can write the marker between the two probes.
+            lines = read_markers()
+            if "__DONE__" not in lines:
+                return {"status": "lost" if "__RUNNING__" in lines else "running"}
         rc = 1
         for line in lines:
             if line.isdigit():
@@ -471,6 +477,16 @@ class SshTmuxBuildBackend:
         if rc == 0:
             return {"status": "completed", "artifacts": artifacts}
         return {"status": "failed", "error": f"build exited with code {rc}", "artifacts": artifacts}
+
+    def _session_gone(self, server: dict[str, Any], session: str) -> bool:
+        """Identify an absent exact session or tmux server from its diagnostic."""
+        code, _out, error = self._run(
+            server, f"LC_ALL=C tmux has-session -t {shlex.quote('=' + session)}", timeout=10,
+        )
+        return code == 1 and (
+            error.startswith(("can't find session:", "no server running on "))
+            or (error.startswith("error connecting to ") and "(No such file or directory)" in error)
+        )
 
     def tail_log(self, *, server: dict[str, Any], log_path: str, lines: int = 200) -> str:
         code, out, err = self._run(server, f"tail -n {int(lines)} {shlex.quote(log_path)} 2>/dev/null || true", timeout=10)

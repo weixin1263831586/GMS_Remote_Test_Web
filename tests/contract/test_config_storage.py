@@ -1,5 +1,6 @@
 """Current configuration storage, backup and recovery contracts."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -95,8 +96,11 @@ def test_secret_file_changes_invalidate_config_cache(tmp_path):
     write_private_json(tmp_path / "configs/local/config.json", {})
     manager = ConfigManager(project_root=tmp_path)
     manager.save_runtime({"redmine_auth": {"encrypted_password": "old-fixture"}})
-    manager.load_config()
-    write_private_json(tmp_path / "configs/secrets/runtime_credentials.json", {"redmine_auth": {"encrypted_password": "new-fixture"}})
+    assert manager.load_config()["redmine_auth"]["encrypted_password"] == "old-fixture"
+    credentials = tmp_path / "configs/secrets/runtime_credentials.json"
+    original = credentials.stat()
+    write_private_json(credentials, {"redmine_auth": {"encrypted_password": "new-fixture"}})
+    os.utime(credentials, ns=(original.st_atime_ns, original.st_mtime_ns))
     assert manager.load_config()["redmine_auth"]["encrypted_password"] == "new-fixture"
 
 

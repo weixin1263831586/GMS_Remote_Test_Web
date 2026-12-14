@@ -10,7 +10,7 @@ import uuid
 from fastapi import Request
 
 from features.auth import require_authenticated_user
-from features.diagnosis import DiagnosisRepository, EvidenceBatch, run_diagnosis
+from features.diagnosis import DiagnosisRepository, EvidenceBatch, RequiredEvidenceUnavailableError, run_diagnosis
 from features.sdk import search_indexed_source
 from foundation.config import settings
 from foundation.diagnosis_evidence import build_evidence_reference, validate_evidence_reference
@@ -58,7 +58,7 @@ def _stable_hash(payload: dict) -> str:
 
 
 def _model_identity() -> dict:
-    """Provider and model name only. Credentials never enter the reuse key."""
+    """Identify configured model routing and generation settings without API credentials."""
     try:
         ai = config_manager.load_config().get('ai_models') or {}
     except Exception:
@@ -67,11 +67,16 @@ def _model_identity() -> dict:
         return {'unavailable': True}
     provider = str(ai.get('primary_provider') or '')
     providers = ai.get('providers') if isinstance(ai.get('providers'), dict) else {}
-    selected = providers.get(provider) if isinstance(providers.get(provider), dict) else {}
     return {
         'enabled': bool(ai.get('enabled')),
         'provider': provider,
-        'model': str(selected.get('model') or ''),
+        'routes': [
+            (
+                name,
+                {key: config.get(key) for key in ('enabled', 'model', 'base_url', 'api_format', 'temperature', 'max_tokens')},
+            )
+            for name, config in providers.items() if isinstance(config, dict)
+        ],
     }
 
 
@@ -118,10 +123,8 @@ def _diagnosis_evidence_revision(request: ReportDiagnosisRequest, report: dict |
             'report_artifact_id': str(report.get('report_artifact_id') or ''),
             'attempt_id': str(report.get('attempt_id') or ''),
             'cluster_job_id': str(report.get('cluster_job_id') or ''),
-            # One stored-evidence manifest. Live SDK, knowledge and Redmine
-            # fetches are not covered by this key, so a receipt that carries
-            # them is refused at reuse time (_unverifiable_live_sections)
-            # instead of being served as current.
+            # This key covers report metadata. The reuse gate re-reads live
+            # providers under the current caller's authority.
             'stored_evidence': _stored_evidence_manifest(report),
         }
     )
@@ -245,6 +248,21 @@ def _verifiable_provenance(record) -> bool:
     return bool(record.get('content_sha256')) and (
         str(record.get('batch_status') or '') in REPROVABLE_BATCH_STATUSES
     )
+
+
+def _synthesis_checkpoint_key(provenance, request, class_names, evidence_revision: str) -> str:
+    """Bind a completed synthesis to its model policy, exact input and current evidence."""
+    if not evidence_revision or not all(_verifiable_provenance(record) for record in provenance.values()):
+        return ''
+    return _stable_hash({
+        'revision': evidence_revision,
+        'collection': provenance,
+        'test_name': request.test_name,
+        'error_message': request.error_message,
+        'stack_trace': request.stack_trace,
+        'module': request.module,
+        'class_names': class_names,
+    })
 
 
 def _report_providers(
@@ -443,8 +461,10 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         subject_id=request.report_id if report is not None else None,
         max_age_seconds=DIAGNOSIS_REUSE_MAX_AGE_SECONDS,
     )
-    if reusable is not None and await _receipt_inputs_reprovable(
-        reusable['result'], request, http_request, report, owner_id=owner,
+    if (
+        reusable is not None
+        and _matches_report_input(reusable['result'], request)
+        and await _receipt_inputs_reprovable(reusable['result'], request, http_request, report, owner_id=owner)
     ):
         cached = dict(reusable['result'])
         cached['diagnosis_id'] = reusable['diagnosis_id']
@@ -478,19 +498,30 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
             interval=30,
         ) as lease:
             def _record_stage(stage: str, detail: dict) -> None:
+                lease.check()
                 if identifier is not None:
                     repository.record_stage(
                         identifier, owner, actor, stage, detail, generation=generation,
                     )
 
-            async with request_cancellation(http_request) as stop:
-                result = await _diagnose(
-                    request, http_request, report,
-                    owner_id=owner,
-                    stage_recorder=_record_stage,
-                    stop=stop,
-                    resume_from=resumed_stages,
-                )
+            async with request_cancellation(http_request) as request_stop:
+                def should_stop() -> bool:
+                    return request_stop() or lease.lost
+
+                try:
+                    result = await _diagnose(
+                        request, http_request, report,
+                        owner_id=owner,
+                        stage_recorder=_record_stage,
+                        stop=should_stop,
+                        resume_from=resumed_stages,
+                        evidence_revision=evidence_revision,
+                    )
+                except asyncio.CancelledError:
+                    lease.check()
+                    raise
+                if request_stop():
+                    raise asyncio.CancelledError
             lease.check()
         result['diagnosis_id'] = identifier
         result['reused'] = False
@@ -499,6 +530,11 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
     except asyncio.CancelledError:
         status = 'cancelled'
         raise
+    except RequiredEvidenceUnavailableError as exc:
+        raise ApiError.dependency_unavailable(
+            '诊断所需证据暂不可用',
+            next_actions=({'action': '检查套件及证据来源后重试'},),
+        ) from exc
     except LeaseLostError:
         # The receipt is already reconciled as failed by another owner; never
         # present the stale work as a completed diagnosis.
@@ -528,6 +564,16 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
                     raise
                 logger.exception('Failed to finalize diagnosis receipt')
     return result
+
+
+def _matches_report_input(cached: dict, request: ReportDiagnosisRequest) -> bool:
+    """Check response fields omitted from the lookup key or normalized for grouping."""
+    return (
+        cached.get('error_message') == request.error_message
+        and cached.get('stack_trace') == request.stack_trace
+        and cached.get('report_name') == request.report_name
+        and cached.get('source_input_received') is bool(request.source_code)
+    )
 
 
 def _trusted_build_for(report: dict | None, suite_target: dict | None) -> dict | None:
@@ -696,13 +742,29 @@ async def _diagnose(
     stage_recorder=None,
     stop=None,
     resume_from=None,
+    evidence_revision='',
 ) -> dict:
     context = _diagnosis_query_context(request)
     failure_location = context['failure_location']
     class_names = context['class_names']
     keywords = context['keywords']
+    provenance: dict = {}
 
     async def _synthesize(batches):
+        nonlocal provenance
+        if stop is not None and stop():
+            raise asyncio.CancelledError
+        provenance = {name: _batch_provenance_record(name, batch, owner_id=owner_id) for name, batch in batches.items()}
+        checkpoint_key = _synthesis_checkpoint_key(provenance, request, class_names, evidence_revision)
+        checkpoint = (resume_from or {}).get('synthesized')
+        if (
+            checkpoint_key and isinstance(checkpoint, dict) and checkpoint.get('input_key') == checkpoint_key
+            and _diagnosis_evidence_revision(request, report) == evidence_revision
+        ):
+            saved = checkpoint.get('ai_result')
+            if isinstance(saved, dict) and saved.get('ai_enabled') is True and not saved.get('ai_error'):
+                return saved
+
         background = batches['background'].value or ([], [])
         candidates = [
             {key: redact_sensitive_text(str(hit.get(key) or ''))[:400] for key in ('project', 'path', 'line')}
@@ -714,7 +776,7 @@ async def _diagnose(
         )
         # Private attachments, identifiers and historical cases remain outside model egress.
         try:
-            return await run_owned_thread(
+            result = await run_owned_thread(
                 analyze_with_ai,
                 request.test_name,
                 request.error_message or '',
@@ -734,6 +796,15 @@ async def _diagnose(
                 'ai_attempted': True,
                 'ai_error': public_provider_error(exc),
             }
+        if stop is not None and stop():
+            raise asyncio.CancelledError
+        if (
+            stage_recorder is not None and checkpoint_key
+            and result.get('ai_enabled') is True and not result.get('ai_error')
+            and _diagnosis_evidence_revision(request, report) == evidence_revision
+        ):
+            stage_recorder('synthesized', {'input_key': checkpoint_key, 'ai_result': result})
+        return result
 
     ai_result, batches = await run_diagnosis(
         _report_providers(request, http_request, report, context=context),
@@ -781,10 +852,7 @@ async def _diagnose(
         'evidence_collection': {name: batch.status for name, batch in batches.items()},
         # Collection-side identity of every synthesis input. The reuse gate
         # reads this record, never the response sections derived from it.
-        'collection_provenance': {
-            name: _batch_provenance_record(name, batch, owner_id=owner_id)
-            for name, batch in batches.items()
-        },
+        'collection_provenance': provenance,
         'linked_evidence': linked_evidence,
         'evidence_ledger': evidence_ledger,
         'claim_bindings': claim_bindings,

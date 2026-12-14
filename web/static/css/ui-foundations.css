@@ -1072,6 +1072,10 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
         min-height: var(--ui-touch-target-height);
         max-height: var(--ui-touch-target-height);
     }
+    /* Search rows pair their input with adjacent actions on one touch target. */
+    .workspace-header > .workspace-actions.ui-workspace-search button {
+        min-height: var(--ui-touch-target-height);
+    }
 }
 
 /* Shared content-workspace roles: disclosures, file trees, detail rows and source previews. */

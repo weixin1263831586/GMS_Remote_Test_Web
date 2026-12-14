@@ -353,7 +353,8 @@ class DiagnosisRepository:
         """
         existing = self.latest_interrupted_checkpoints(
             owner_id, actor_id, input_fingerprint, evidence_revision,
-            subject_type=subject_type, subject_id=subject_id,
+            # An ad hoc input has a new proposed subject ID on each request.
+            subject_type=subject_type, subject_id=None if subject_type == "report_input" else subject_id,
         )
         if existing is not None:
             try:

@@ -16,6 +16,24 @@ from foundation.remote_execution import (
 logger = logging.getLogger(__name__)
 
 
+def _protect_borrowed_claims(repository, worker_id: str, records: list[dict]) -> None:
+    """Arm expiry isolation for the exact reservation leases and their physical aliases."""
+    claims = {}
+    for record in records:
+        device_key = record["device_key"]
+        claims[device_key] = record
+        for target in repository.alias_claim_targets(worker_id, device_key):
+            key = target["device_key"]
+            if key == device_key:
+                continue
+            alias = repository.claims.active_claim(key)
+            if not alias or (alias["source_id"], alias["owner_id"]) != (record["source_id"], record["owner_id"]):
+                raise ApiError.conflict("设备预约已失去同一物理设备的别名租约")
+            claims[key] = alias
+    if claims and not repository.claims.require_exit_confirmation(list(claims.values())):
+        raise ApiError.conflict("设备预约租约已变化，无法授权修改操作")
+
+
 def device_action_claim_payload(
     repository, worker_id: str, device_ids: list[str], operation_id: str,
     owner_id: str, *, username: str = "",
@@ -35,7 +53,8 @@ def device_action_claim_payload(
         if claim.get("source_type") == "cluster-reservation"
         or str(claim.get("source_id") or "").startswith("reservation:")
     }
-    records = [owned[key] for key in device_ids if key in owned]
+    borrowed = [owned[key] for key in device_ids if key in owned]
+    records = list(borrowed)
     missing = [key for key in device_ids if key not in owned]
     if missing:
         try:
@@ -50,13 +69,20 @@ def device_action_claim_payload(
                 next_actions=({"action": "Wait for the active device claim to finish or review-release it"},),
             ) from exc
     tokens = repository.claim_fencing_tokens(records, operation_id, device_ids=set(device_ids))
-    return {
+    payload = {
         "owner_id": owner_id,
         "claim_source_id": source_id,
         "release_claim_on_terminal": bool(missing),
         "lease_tokens": tokens,
         "release_lease_tokens": [token for token in tokens if token["device_id"] in missing],
     }
+    try:
+        _protect_borrowed_claims(repository, worker_id, borrowed)
+    except Exception:
+        if missing:
+            release_current_operation_claim(repository, payload, status="failed")
+        raise
+    return payload
 
 
 def operation_claim_payload(
@@ -80,6 +106,7 @@ def operation_claim_payload(
         if not claim or claim.get("source_id") != expected_source:
             raise ApiError.conflict("device reservation claim is missing or expired")
         records = [claim]
+        _protect_borrowed_claims(repository, worker_id, records)
         claim_source = expected_source
         release_on_terminal = False
     else:
@@ -116,6 +143,7 @@ def request_digest(worker_id: str, devices: list[str], payload: dict, owner_id: 
                            sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     if payload.get("verify_wifi"):
         import hmac
+
         from foundation.secrets import derive_application_key
 
         return hmac.new(derive_application_key("wifi-operation-digest-v1"), canonical.encode(), hashlib.sha256).hexdigest()

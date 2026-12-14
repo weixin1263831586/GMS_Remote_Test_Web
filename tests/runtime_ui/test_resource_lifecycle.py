@@ -127,6 +127,42 @@ class ResourceLifecycleTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_redmine_analysis_view_releases_observers_on_early_close(self):
+        # 独立分析视图（analysis_view=1，也用作 agent 页 Redmine 分析 modal 的
+        # iframe 文档）在参数无效时立即 closeView：注册到 document scope 的
+        # MutationObserver 必须经 GmsResources 释放条目断开，计数不能虚增。
+        # 除该 observer 外，此文档的常驻 observer 只有 dialog-frame 的两个。
+        page = self.new_page()
+        page_errors = []
+        page.on('pageerror', lambda err: page_errors.append(str(err)))
+        try:
+            page.goto(
+                f'{self.base_url}/redmine-agent?analysis_view=1&analysis_run_id=&analysis_issue_id=0',
+                wait_until='domcontentloaded',
+            )
+            page.wait_for_function("() => Boolean(window.GmsResources) && document.readyState !== 'loading'")
+            counts = page.evaluate('() => GmsResources.counts()')
+            self.assertEqual(counts['observers'], 2, f'observers={counts}')
+            self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+    def test_redmine_analysis_view_aborts_its_loading_request_on_escape(self):
+        page = self.new_page()
+        request_path = '/api/redmine-agent/daily-brief/runs/fixture-run'
+        page.route(f'**{request_path}', lambda route: None)
+        try:
+            with page.expect_request(f'**{request_path}'):
+                page.goto(
+                    f'{self.base_url}/redmine-agent?analysis_view=1&analysis_run_id=fixture-run&analysis_issue_id=42',
+                    wait_until='domcontentloaded',
+                )
+            with page.expect_event('requestfailed', predicate=lambda request: request.url.endswith(request_path)):
+                page.keyboard.press('Escape')
+            self.assertEqual(page.locator('.daily-brief-analysis-overlay').count(), 0)
+        finally:
+            page.close()
+
     def test_standalone_workspace_subtabs_and_document_abort_release_all(self):
         page = self.new_page()
         page_errors = []

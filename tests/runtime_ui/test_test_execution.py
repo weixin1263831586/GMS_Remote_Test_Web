@@ -769,63 +769,53 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
             page.close()
 
     def test_status_polling_survives_controller_restart_without_error_noise(self):
-        """A Controller restart makes fetch fail with no HTTP status.
-
-        That is an expected transient state: polling must back off, tell the
-        user once, keep console.error for real failures, and resume by itself
-        when the Controller returns.
-        """
+        """Transport outage notices coalesce and the shared probe wakes status reads."""
         page = self.new_page()
+        offline = True
+        recovered_reads = []
+        failed_probes = []
+
+        def status(route):
+            if offline:
+                route.abort("connectionrefused")
+                return
+            recovered_reads.append(route.request.url)
+            route.fulfill(json={
+                "running": False, "logs": [], "log_count": 0,
+                "active_jobs": [], "client_id": "hcq@127.0.0.1",
+            })
+
+        def auth_status(route):
+            if offline:
+                failed_probes.append(route.request.url)
+                route.abort("connectionrefused")
+            else:
+                route.fulfill(json={"authenticated": True, "elevated": True})
+
         try:
             self.goto_shell(page)
-            page.evaluate(
-                """() => {
-                    window.__pollErrors = [];
-                    const original = console.error;
-                    console.error = (...args) => {
-                        window.__pollErrors.push(String(args[0]));
-                        original.apply(console, args);
-                    };
-                }"""
-            )
-            # Two aborted connections reproduce the restart window, then the
-            # Controller answers normally again.
-            page.route(
-                "**/api/test/status**",
-                lambda route: route.abort("connectionrefused"),
-            )
+            errors = []
+            page.on("console", lambda msg: errors.append(msg.text)
+                    if msg.type == "error" and "Status polling" in msg.text else None)
+            page.evaluate("() => stopTestStatusPolling()")
+            page.route("**/api/test/status**", status)
+            page.route("**/api/auth/status", auth_status)
             page.evaluate("() => startStatusPolling()")
-            page.wait_for_timeout(1200)
-            during = page.evaluate(
-                """() => ({
-                    errors: window.__pollErrors.filter(item => item.includes('Status polling')),
-                    log: document.querySelector('#system-log-output').textContent,
-                })"""
-            )
-            self.assertEqual(during["errors"], [], during)
-            self.assertIn("无法连接到服务端", during["log"], during)
 
-            page.unroute("**/api/test/status**")
-            page.route(
-                "**/api/test/status**",
-                lambda route: route.fulfill(
-                    status=200,
-                    content_type="application/json",
-                    body=json.dumps({
-                        "running": False, "logs": [], "log_count": 0,
-                        "active_jobs": [], "client_id": "hcq@127.0.0.1",
-                    }),
-                ),
-            )
-            page.evaluate("() => wakeTestStatusPolling()")
-            page.wait_for_timeout(900)
-            after = page.evaluate(
-                """() => ({
-                    errors: window.__pollErrors.filter(item => item.includes('Status polling')),
-                    interval: typeof state !== 'undefined' ? state.testing : null,
-                })"""
-            )
-            self.assertEqual(after["errors"], [], after)
+            page.wait_for_function("""() => document.querySelector('#system-log-output')
+                .textContent.includes('无法连接到服务端')""")
+            page.wait_for_event("requestfailed", predicate=lambda request: "/api/auth/status" in request.url)
+            self.assertGreaterEqual(len(failed_probes), 1)
+            log = page.locator("#system-log-output").text_content()
+            self.assertEqual(log.count("无法连接到服务端"), 1, log)
+            self.assertEqual(errors, [])
+
+            offline = False
+            with page.expect_response(lambda response: "/api/test/status" in response.url and response.ok):
+                page.wait_for_function("GmsService.available()")
+            self.assertTrue(recovered_reads)
+            self.assertEqual(errors, [])
+            self.assertEqual(page.locator("#system-log-output").text_content().count("无法连接到服务端"), 1)
         finally:
             page.close()
 

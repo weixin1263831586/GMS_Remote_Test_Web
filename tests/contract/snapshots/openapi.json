@@ -644,6 +644,12 @@
             "title": "Erase Flash",
             "type": "boolean"
           },
+          "expected_sha256": {
+            "default": "",
+            "pattern": "^(?:[a-f0-9]{64})?$",
+            "title": "Expected Sha256",
+            "type": "string"
+          },
           "firmware_file": {
             "contentMediaType": "application/octet-stream",
             "title": "Firmware File",

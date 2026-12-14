@@ -88,7 +88,9 @@ class AutomationOrchestratorTests(unittest.TestCase):
                         "stop_requested": True,
                         "remote_confirmation": "unconfirmed",
                     }
-                return {"success": True, "cancelled": True}
+                if calls["cancel"] == 2:
+                    return {"success": True, "remote_exit_confirmed": False}
+                return {"success": True, "stop_requested": True, "remote_confirmation": "stop_confirmed"}
 
             executor.cancel = cancel
             with patch.object(executor, "release_resources", create=True) as release:
@@ -101,11 +103,14 @@ class AutomationOrchestratorTests(unittest.TestCase):
                 self.assertEqual(pending["remote_confirmation"], "unconfirmed")
                 release.assert_not_called()
 
+                waiting = orchestrator.advance_run("run_stop")
+                self.assertEqual(waiting["status"], "testing")
+                self.assertEqual(json.loads(waiting["result_json"])["remote_confirmation"], "unconfirmed")
                 confirmed = orchestrator.advance_run("run_stop")
 
             self.assertEqual(confirmed["status"], "cancelled")
             self.assertEqual(store.get_run("run_stop")["status"], "cancelled")
-            self.assertEqual(calls["cancel"], 2)
+            self.assertEqual(calls["cancel"], 3)
 
     def test_expired_claim_cannot_execute_failure_side_effects_before_takeover(self):
         from features.automation.executors import StubAutomationExecutor

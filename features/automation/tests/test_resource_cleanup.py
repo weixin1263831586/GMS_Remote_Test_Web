@@ -87,6 +87,22 @@ def test_mismatched_reservation_source_is_never_released(context, status):
     assert context.repository.get_reservation(context.reservation['id'])['status'] == 'active'
 
 
+def test_worker_timeout_in_a_terminal_receipt_preserves_the_reservation(context):
+    repository = context.repository
+    command = repository.create_command({
+        'worker_id': 'ats-worker-controller', 'command_type': 'device_action',
+        'actor_id': 'alice', 'initial_status': 'running', 'payload': {'owner_id': 'alice'},
+    })
+    repository.ack_command('ats-worker-controller', command['id'], {
+        'status': 'failed', 'result': {'remote_exit_confirmed': False},
+    })
+    run = {**context.store.get_run('run'), 'aoa_command_id': command['id']}
+    outcome = HttpAutomationExecutor.release_resources(run)
+    assert outcome['success'] is False
+    assert repository.get_reservation(context.reservation['id'])['status'] == 'active'
+    assert repository.claims.active_claim('ats-worker-controller:ABC')
+
+
 def test_claim_release_retries_after_the_reservation_commit_was_interrupted(context, monkeypatch):
     release = context.repository.claims.release_source_if_current
     monkeypatch.setattr(

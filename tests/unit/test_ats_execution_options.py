@@ -97,6 +97,7 @@ def test_verified_wifi_requires_association_ip_and_validated_matching_network():
 
 def test_workflow_wifi_never_accepts_inline_credentials():
     import pytest
+
     from features.automation.plan_models import workflow_wifi_ssid
 
     assert workflow_wifi_ssid({}) == ""

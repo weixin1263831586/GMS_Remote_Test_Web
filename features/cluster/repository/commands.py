@@ -12,6 +12,7 @@ from typing import Any, TypedDict
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
 from foundation.error_model import ApiError
 from foundation.log_setup import request_correlation
+from foundation.remote_execution import device_result_unconfirmed
 from foundation.task_mirror import stage_task_mirror
 from foundation.timestamps import utc_iso, utc_now
 
@@ -34,7 +35,7 @@ def _stop_exit_confirmed(result: Any) -> bool:
     """A stop receipt confirms exit only when the process result says so."""
     if not isinstance(result, dict):
         return False
-    if result.get("remote_confirmation") == "unconfirmed" or result.get("remote_exit_confirmed") is False:
+    if device_result_unconfirmed(result):
         return False
     if result.get("stop_confirmed") is False:
         return False
@@ -894,6 +895,9 @@ class ClusterCommandRepositoryMixin:
             return
         result = command.get("result", {})
         job_status = "running" if status == "running" else status
+        if command.get("command_type") == "start_test" and status != "running" and device_result_unconfirmed(result):
+            # A failed monitor or recovery command does not prove Tradefed exited.
+            job_status = status = "worker_lost"
         if command.get("command_type") == "stop_test":
             # A failed stop, or a terminal status without an observed exit,
             # says nothing about whether the process has left. Keep the lease.

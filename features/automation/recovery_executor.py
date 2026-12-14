@@ -15,6 +15,7 @@ from foundation.aoa_recovery_policy import (
 )
 from foundation.cluster_port import worker_record
 from foundation.error_model import ApiError
+from foundation.remote_execution import device_result_unconfirmed
 from foundation.timestamps import parse_utc, utc_now
 
 
@@ -231,13 +232,14 @@ class RecoveryExecutorMixin:
             aoa_result = command.get("result")
             if not isinstance(aoa_result, dict):
                 aoa_result = {}
-            if aoa_result.get("success") is False:
+            unconfirmed = device_result_unconfirmed(aoa_result)
+            if aoa_result.get("success") is False or unconfirmed:
                 return {
                     "success": False,
                     "command_id": command_id,
                     "error": aoa_result.get("error") or "AOA recovery result failed",
                     "aoa_result": aoa_result,
-                    "reconcile_required": bool(aoa_result.get("reconcile_required")),
+                    "reconcile_required": unconfirmed,
                 }
             return {"success": True, "running": False, "command_id": command_id,
                     "aoa_result": aoa_result}

@@ -26,6 +26,7 @@ from foundation.cluster_port import ACTIVE_JOB_STATUSES, worker_devices, worker_
 from foundation.diagnosis_version import device_version_from_properties
 from foundation.outbound import create_http_session
 from foundation.private_config import atomic_binary_output
+from foundation.remote_execution import device_result_unconfirmed
 from foundation.runtime_env import env_get
 from foundation.test_execution_options import matches_device_selector, validate_execution_options
 
@@ -619,9 +620,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             command = cluster_port.command_record(cluster, command_id)
             if not command or command.get("status") not in {"completed", "failed", "cancelled"}:
                 return {"success": False, "error": "关联设备命令尚未确认结束，已保留预约"}
-            cmd_result = command.get("result") or {}
-            if (cmd_result.get("remote_confirmation") == "unconfirmed" or cmd_result.get("retain_device_lock")
-                    or cmd_result.get("reconcile_required")):
+            if device_result_unconfirmed(command.get("result")):
                 return {"success": False, "error": "关联远端操作尚未确认退出，已保留设备锁与预约"}
         target_status = "released" if run.get("status") == "completed" else "cancelled"
         try:
@@ -693,12 +692,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if expected_sha256 and actual_sha256 != expected_sha256:
                 return {"success": False, "command_id": command_id, "stage_id": recovered_stage_id,
                         "reconcile_required": True, "error": "Flash receipt does not match the expected artifact SHA256"}
-            uncertain = (
-                status not in {"completed", "failed", "cancelled"}
-                or flash_result.get("remote_confirmation") == "unconfirmed"
-                or flash_result.get("retain_device_lock")
-                or flash_result.get("reconcile_required")
-            )
+            uncertain = status not in {"completed", "failed", "cancelled"} or device_result_unconfirmed(flash_result)
             if status != "completed" or flash_result.get("success") is False or uncertain:
                 return {"success": False, "command_id": command_id,
                         "stage_id": recovered_stage_id, "reconcile_required": bool(uncertain),
@@ -1023,8 +1017,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             status = command.get("status")
             if status in {"completed", "failed", "cancelled"}:
                 result = command.get("result") or {}
-                unconfirmed = (result.get("remote_confirmation") == "unconfirmed"
-                               or result.get("retain_device_lock") or result.get("reconcile_required"))
+                unconfirmed = device_result_unconfirmed(result)
                 results = result.get("results") or []
                 verified = (status == "completed" and not unconfirmed and len(results) == 1
                             and results[0].get("device") == devices[0].removeprefix(worker_id + ":")

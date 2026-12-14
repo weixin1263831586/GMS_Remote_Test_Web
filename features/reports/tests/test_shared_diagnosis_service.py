@@ -352,6 +352,78 @@ def _wire_diagnosis_service(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('source_changed', [False, True])
+async def test_interrupted_synthesis_is_reused_only_after_reproving_inputs(monkeypatch, tmp_path, source_changed):
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    source_hit = {'project': 'android', 'path': 'Before.java', 'line': 10}
+    _wire_diagnosis_service(monkeypatch, repository, source=lambda *_: [dict(source_hit)])
+    model = Mock(side_effect=[
+        {'ai_enabled': True, 'root_cause': 'original'},
+        {'ai_enabled': True, 'root_cause': 'updated'},
+    ])
+    monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', model)
+    finish = repository.finish
+    saved_receipts = []
+
+    def lose_process_at_finish(identifier, _owner_id, _actor_id, status, _result, **_kwargs):
+        assert status == 'completed'
+        saved_receipts.append(identifier)
+        raise RuntimeError('process stopped before finish')
+
+    monkeypatch.setattr(repository, 'finish', lose_process_at_finish)
+    request = ReportDiagnosisRequest(test_name='Class#test', class_names=['Class'])
+    with pytest.raises(RuntimeError, match='before finish'):
+        await diagnosis_service.diagnose_report(request, object())
+    assert len(saved_receipts) == 1
+    assert repository.reconcile_interrupted() == 1
+    identifier = saved_receipts[0]
+    receipt = await diagnosis_service.get_diagnosis_receipt(identifier, object())
+    assert receipt['result']['stages']['synthesized'].keys() == {'recorded_at'}
+    assert 'original' not in repr(receipt['result'])
+
+    monkeypatch.setattr(repository, 'finish', finish)
+    if source_changed:
+        source_hit['path'] = 'After.java'
+    result = await diagnosis_service.diagnose_report(request, object())
+    assert result['diagnosis_id'] == identifier
+    assert model.call_count == (2 if source_changed else 1)
+    assert result['ai_result']['root_cause'] == ('updated' if source_changed else 'original')
+    assert repository.get(identifier, 'owner', 'actor')['generation'] == 2
+
+
+@pytest.mark.asyncio
+async def test_lost_lease_reaches_the_active_model_stop_predicate(monkeypatch, tmp_path):
+    import threading
+    import time
+
+    from features.diagnosis import DiagnosisRepository
+    from foundation.tasks import LeaseLostError, TaskLeaseScope
+
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    _wire_diagnosis_service(monkeypatch, repository, source=Mock(return_value=[]))
+    model_entered = threading.Event()
+    model_stopped = threading.Event()
+
+    def call_model(*_args, stop, **_kwargs):
+        model_entered.set()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not stop():
+            time.sleep(0.005)
+        if stop():
+            model_stopped.set()
+        return {'ai_enabled': True, 'root_cause': 'stale'}
+
+    monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', call_model)
+    monkeypatch.setattr(diagnosis_service, 'TaskLeaseScope', lambda renew, **kw: TaskLeaseScope(renew, interval=0.01))
+    monkeypatch.setattr(repository, 'renew', lambda *a, **k: not model_entered.is_set())
+    with pytest.raises(LeaseLostError):
+        await diagnosis_service.diagnose_report(ReportDiagnosisRequest(test_name='Class#test'), object())
+    assert model_stopped.is_set()
+
+
+@pytest.mark.asyncio
 async def test_unverifiable_provenance_records_do_not_authorize_reuse(monkeypatch, tmp_path):
     """Neither an unverifiable marker nor a degraded read may vouch a receipt."""
     import uuid
@@ -383,7 +455,10 @@ async def test_unverifiable_provenance_records_do_not_authorize_reuse(monkeypatc
         )
         case_repository.finish(
             key, 'owner', 'actor', 'completed',
-            {'collection_provenance': {name: dict(marker) for name in providers}},
+            {
+                **request.model_dump(), 'source_input_received': False, 'read_model': {},
+                'collection_provenance': {name: dict(marker) for name in providers},
+            },
             generation=1,
         )
         _wire_diagnosis_service(monkeypatch, case_repository, source=lambda *a: [])
@@ -597,7 +672,10 @@ async def test_receipt_without_collection_provenance_is_never_reused(monkeypatch
         input_fingerprint=fingerprint, evidence_revision=evidence_revision,
     )
     repository.finish(
-        key, 'owner', 'actor', 'completed', {'read_model': {'conclusion': {'status': 'possible'}}},
+        key, 'owner', 'actor', 'completed', {
+            **request.model_dump(), 'source_input_received': False,
+            'read_model': {'conclusion': {'status': 'possible'}},
+        },
         generation=1,
     )
     monkeypatch.setattr(diagnosis_service, '_diagnosis_repository', lambda: repository)
@@ -700,19 +778,21 @@ async def test_diagnosis_route_rejects_missing_reports_scope_before_service(monk
 
 
 @pytest.mark.asyncio
-async def test_diagnosis_route_reports_missing_required_evidence_as_unavailable(monkeypatch):
+async def test_diagnosis_route_reports_missing_required_evidence_as_unavailable(monkeypatch, tmp_path):
     import json
 
-    from features.diagnosis import RequiredEvidenceUnavailableError
+    from features.diagnosis import DiagnosisRepository, EvidenceBatch
     from features.reports import analysis_api
 
+    repository = DiagnosisRepository(tmp_path / 'diagnosis' / 'runs.sqlite3')
+    _wire_diagnosis_service(
+        monkeypatch, repository, source=Mock(return_value=[]),
+        suite=lambda *a, **k: EvidenceBatch(None, 'failed'),
+    )
+    model = Mock()
+    monkeypatch.setattr(diagnosis_service, 'analyze_with_ai', model)
     monkeypatch.setattr(analysis_api, 'require_authenticated_user', lambda _: object())
     monkeypatch.setattr(analysis_api, 'require_permission_reports_read', lambda _: True)
-    monkeypatch.setattr(
-        diagnosis_service,
-        'diagnose_report',
-        AsyncMock(side_effect=RequiredEvidenceUnavailableError('suite')),
-    )
     response = await analysis_api.diagnose_report_failure(
         ReportDiagnosisRequest(test_name='test'),
         object(),
@@ -721,6 +801,7 @@ async def test_diagnosis_route_reports_missing_required_evidence_as_unavailable(
     payload = json.loads(response.body)
     assert payload['code'] == 'DEPENDENCY_UNAVAILABLE'
     assert payload['next_actions']
+    model.assert_not_called()
 
 
 @pytest.mark.asyncio
