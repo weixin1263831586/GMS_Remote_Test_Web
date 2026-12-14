@@ -14,8 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from features.cluster import ClusterService
-from features.cluster.repository import ClusterRepository
 from features.cluster import api as cluster_api
+from features.cluster.repository import ClusterRepository
 from features.system import security_audit_logger
 
 from .test_security_boundary import SecurityBoundaryFixtureTests
