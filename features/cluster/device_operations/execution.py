@@ -12,9 +12,11 @@ from foundation.remote_execution import (
     finalize_device_execution,
 )
 
+from ..operation_guards import release_current_operation_claim
 from ..operation_guards import (
-    release_current_operation_claim,
     release_source_for_owner as release_source_for_owner,
+)
+from ..operation_guards import (
     require_same_request as require_same_request,
 )
 
