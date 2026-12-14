@@ -40,47 +40,24 @@ def _tmp_store(tmp_path):
     return tmp_path / "agent_sessions.json"
 
 
-def test_execute_plan_persists_anchor_with_job_link(tmp_path):
-    from features.assistant import api, failure_analysis, session_registry, session_store, test_runs
+def test_ats_submission_persists_run_id_without_restarting_legacy_execution(tmp_path):
+    from features.assistant import session_registry, session_store
 
     store = _tmp_store(tmp_path)
     session = {
-        "session_id": "s-anchor",
-        "client_id": "c1",
-        "owner_id": "user-42",
-        "status": "idle",
-        "messages": [],
-        "steps": [],
-        "pending_plan": None,
-        "active_run": None,
-        "workspace_context": {},
+        "session_id": "s-anchor", "client_id": "c1", "owner_id": "user-42",
+        "status": "monitoring",
+        "messages": [], "steps": [], "workspace_context": {},
+        "active_run": {
+            "automation_run_id": "ats-9",
+            "monitor_token": "ats-token",
+        },
     }
-    plan = {"request": {"devices": ["ABC"], "test_suite": "cts", "worker_id": "w1"}}
-    request = _agent_request("user-42")
-
-    async def scenario():
-        with patch.object(
-            failure_analysis.test_report_db, "get_reports", return_value=[]
-        ), patch.object(
-            test_runs, "_run_pre_actions", new=AsyncMock(return_value={"success": True})
-        ), patch.object(
-            test_runs, "_start_test_with_plan", new=AsyncMock(return_value={"success": True})
-        ), patch.object(
-            test_runs, "_monitor_agent_run", new=AsyncMock()
-        ):
-            await test_runs._execute_plan(session, request, plan)
-
-    asyncio.run(scenario())
-    # _start_test_with_plan 被 mock 不会写 correlation，手工模拟其锚点写入
-    session.setdefault("active_run", {}).update({
-        "cluster_job_id": "job-9", "attempt_id": "a1", "worker_id": "w1",
-    })
     with patch.object(session_registry.session_store, "default_sessions_path", return_value=store):
         session_registry.save_session_anchor(session)
-
-    anchors = session_store.load_anchors(store)
-    assert anchors["s-anchor"]["active_run"]["cluster_job_id"] == "job-9"
-    assert anchors["s-anchor"]["client_id"] == "c1"
+    anchor = session_store.load_anchors(store)["s-anchor"]
+    assert anchor["active_run"]["automation_run_id"] == "ats-9"
+    assert anchor["client_id"] == "c1"
 
 
 def test_anchor_never_persists_pre_actions_password(tmp_path):
@@ -362,42 +339,23 @@ def test_restore_reuses_live_session_for_same_owner_instead_of_rebuild(tmp_path)
         api._agent_sessions.pop("s-live", None)
 
 
-def test_failed_plan_start_clears_active_run_and_anchor(tmp_path):
-    """启动失败终态：状态、active_run 与恢复锚点一起清理，UI 不残留。"""
-    from features.assistant import api, failure_analysis, session_registry, session_store, test_runs
+def test_failed_ats_monitor_clears_anchor_without_relaunching_test(tmp_path):
+    from features.assistant import session_registry, session_store
 
     store = _tmp_store(tmp_path)
     session = {
-        "session_id": "s-failstart",
-        "client_id": "c1",
-        "owner_id": "user-42",
-        "status": "running",
-        "messages": [],
-        "steps": [],
-        "active_run": None,
+        "session_id": "s-failstart", "client_id": "c1", "owner_id": "user-42",
+        "status": "monitoring", "messages": [], "steps": [],
+        "active_run": {"automation_run_id": "ats-failed", "monitor_token": "ats-token"},
         "workspace_context": {},
     }
-    plan = {"request": {"devices": ["ABC"], "test_suite": "cts", "worker_id": "w1"}}
-    request = _agent_request("user-42")
-
-    async def scenario():
-        with patch.object(
-            failure_analysis.test_report_db, "get_reports", return_value=[]
-        ), patch.object(
-            test_runs, "_run_pre_actions",
-            new=AsyncMock(return_value={"success": False, "error": "烧写失败"}),
-        ), patch.object(
-            session_registry.session_store, "default_sessions_path", return_value=store,
-        ):
-            return await test_runs._execute_plan(session, request, plan)
-
-    payload = asyncio.run(scenario())
-    assert payload["success"] is False
+    with patch.object(session_registry.session_store, "default_sessions_path", return_value=store):
+        session_registry.save_session_anchor(session)
+        assert "s-failstart" in session_store.load_anchors(store)
+        session_registry.finish_run_state(session, "error", monitor_token="ats-token")
     assert session["status"] == "error"
     assert session["active_run"] is None
-    anchors = session_store.load_anchors(store)
-    assert not anchors.get("s-failstart")
-
+    assert not session_store.load_anchors(store).get("s-failstart")
 
 
 def test_monitor_recovery_reuses_business_steps_for_ats_and_cluster():

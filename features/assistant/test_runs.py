@@ -1,17 +1,11 @@
-"""Historical Agent job compatibility; new tests submit through ATS runs."""
+"""Read-only recovery monitor for historical Agent test sessions."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import uuid
-from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import Request
-
-from features.assistant.executor import _json_body
-from features.assistant.plan_submission import validate_plain_test_plan as _legacy_plan_error
 from features.assistant.failure_analysis import (
     _latest_report_for_client,
     _report_failed,
@@ -25,13 +19,10 @@ from features.assistant.session_log import (
     confirm_monitor_recovery,
     update_step,
 )
-from features.assistant.session_log import jsonable as _jsonable
 from features.assistant.session_registry import (
     AgentRequestShim,
     _agent_monitor_tasks,
     _agent_sessions,
-    _now_iso,
-    start_monitor_task,
 )
 from features.assistant.session_registry import (
     finish_run_state as _finish_run_state,
@@ -42,126 +33,13 @@ from features.assistant.session_registry import (
 from features.assistant.session_registry import (
     save_session_anchor as _save_session_anchor,
 )
-from features.assistant.workspace import _is_local_worker_id, _local_worker_id
-from features.users import owner_id_from_request
+from features.assistant.workspace import _is_local_worker_id
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.error_model import record_internal_error
-from foundation.runtime_contracts import TestStartRequest
 from foundation.tasks import finish_keyed_task, run_owned_thread
 
 
 logger = logging.getLogger(__name__)
-
-async def _start_test_with_plan(session: dict[str, Any], request_shim: AgentRequestShim, plan: dict[str, Any], retry_timestamp: str = "") -> dict[str, Any]:
-    from features.test_execution import start_test
-
-    active_run = session.get("active_run")
-    req_data = dict(plan.get("request") or {})
-    if retry_timestamp:
-        req_data["retry_dir"] = retry_timestamp
-        req_data["test_module"] = ""
-        req_data["test_case"] = ""
-    # 跨重启幂等：plan.operation_id 以 "agent-op:" 前缀走 automation_run_id
-    # 通道（集群仓库持久化 + 唯一查询）：任务已创建而响应未达时，同 ID
-    # 重试返回既有任务；retry 复用任务目录，不注入。
-    operation_id = str(plan.get("operation_id") or "")
-    if operation_id and not retry_timestamp and not req_data.get("automation_run_id"):
-        req_data["automation_run_id"] = f"agent-op:{operation_id}"
-    req = TestStartRequest(**req_data)
-    response = await start_test(request_shim, help=False, req=req)
-    payload = _json_body(response)
-    if session.get("active_run") is not active_run:
-        return superseded_plan_result(payload)
-    if payload.get("success"):
-        if active_run is None:
-            active_run = session["active_run"] = {}
-        correlation = payload.get("data") or {}
-        active_run["test_step_id"] = _append_step(
-            session,
-            "启动测试" if not retry_timestamp else "启动 retry",
-            "running",
-            retry_timestamp or req.test_module or req.test_suite,
-            {"request": req.model_dump(), "correlation": correlation},
-        )
-        if correlation.get("cluster_job_id"):
-            resolved_worker_id = correlation.get("worker_id") or req.worker_id
-            active_run.update({
-                "cluster_job_id": correlation["cluster_job_id"],
-                "attempt_id": correlation.get("attempt_id", ""),
-                "worker_id": resolved_worker_id,
-            })
-            _save_session_anchor(session)
-            workspace = session.setdefault("workspace_context", {})
-            workspace.update({
-                "scope_mode": "single" if _is_local_worker_id(resolved_worker_id) else "cluster",
-                "worker_id": resolved_worker_id,
-                "device_ids": list(req.devices),
-                "suite_path": req.test_suite,
-                "cluster_job_id": correlation["cluster_job_id"],
-                "attempt_id": correlation.get("attempt_id", ""),
-                "origin_page": "agent",
-            })
-    else:
-        _append_step(session, "启动测试失败", "error", payload.get("error") or payload.get("message", ""), payload)
-    return payload
-
-
-async def _run_pre_actions(
-    session: dict[str, Any],
-    plan: dict[str, Any],
-    request: AgentRequestShim,
-) -> dict[str, Any]:
-    invalid = _legacy_plan_error(plan)
-    if invalid:
-        return {"success": False, "error": invalid}
-    actions = plan.get("pre_actions") or []
-    if not actions:
-        return {"success": True}
-
-    req = plan.get("request") or {}
-    devices = req.get("devices") or []
-    worker_id = req.get("worker_id") or _local_worker_id()
-    for action in actions:
-        if action.get("type") != "connect_wifi":
-            continue
-        if not _is_local_worker_id(worker_id):
-            from foundation.cluster_port import submit_device_action
-
-            response = await submit_device_action(request, {
-                "worker_id": worker_id,
-                "devices": devices,
-                "action": "wifi",
-                "ssid": action.get("ssid") or "",
-                "password": action.get("password") or "",
-            })
-            payload = _jsonable(response)
-            wifi_ssid = action.get("ssid") or ""
-        else:
-            from features.devices import WifiConnectRequest, connect_wifi
-
-            wifi_req = WifiConnectRequest(
-                devices=devices,
-                ssid=action.get("ssid"),
-                password=action.get("password"),
-            )
-            response = await connect_wifi(wifi_req, request)
-            payload = _json_body(response)
-            wifi_ssid = wifi_req.ssid
-        summary = payload.get("summary") or {}
-        results = payload.get("results") or []
-        if not summary and results:
-            summary = {
-                "success": sum(1 for item in results if item.get("success")),
-                "total": len(results),
-            }
-        detail = f"{wifi_ssid}: 成功 {summary.get('success', 0)}/{summary.get('total', len(devices))}"
-        if payload.get("success"):
-            _append_step(session, "连接 WiFi", "done", detail, payload)
-        else:
-            _append_step(session, "连接 WiFi 失败", "error", payload.get("error") or payload.get("message", ""), payload)
-            return payload
-    return {"success": True}
-
 
 async def _monitor_agent_run(
     session_id: str, request_shim: AgentRequestShim, monitor_token: str | None = None
@@ -349,90 +227,5 @@ async def _monitor_agent_run(
     finally:
         # 只有任务表里登记的仍是自己时才移除，避免旧任务退出时误删新任务。
         finish_keyed_task(_agent_monitor_tasks, session_id, asyncio.current_task())
-
-
-async def _execute_plan(session: dict[str, Any], request: Request, plan: dict[str, Any]) -> dict[str, Any]:
-    invalid = _legacy_plan_error(plan)
-    if invalid:
-        return {"success": False, "error": invalid}
-    req = plan.get("request", {})
-    if not req.get("devices"):
-        return {"success": False, "error": "没有可用设备"}
-    if not req.get("test_suite") and not req.get("retry_dir"):
-        return {"success": False, "error": "没有匹配到测试套件"}
-
-    # 报告基线同样按请求主体的 resource_owner_id 解析（ADR 0010）。
-    latest_existing_report = _latest_report_for_client(owner_id_from_request(request))
-    # 每轮监控的唯一 token：旧任务的取消回调据此识别自己已过期，不再
-    # 覆盖新一轮的 active_run / 恢复锚点。
-    monitor_token = str(uuid.uuid4())
-    if not plan.get("operation_id"):
-        plan["operation_id"] = str(uuid.uuid4())
-    session["status"] = "running"
-    session["active_run"] = {
-        "plan": plan,
-        # 计划的唯一操作 ID：重复确认/重试链路的可追溯键；旧会话中的
-        # 计划可能没有该字段，这里补齐兜底。
-        "operation_id": plan["operation_id"],
-        "started_at": _now_iso(),
-        "baseline_report_timestamp": latest_existing_report.get("timestamp") if latest_existing_report else None,
-        "worker_id": req.get("worker_id") or _local_worker_id(),
-        "monitor_token": monitor_token,
-    }
-    _save_session_anchor(session)
-    request_shim = AgentRequestShim(request)
-
-    payload = await execute_plan_start(
-        session, request_shim, plan, monitor_token,
-        pre_actions=_run_pre_actions, start_test=_start_test_with_plan,
-    )
-    if not payload.get("success"):
-        return payload
-
-    session["status"] = "monitoring"
-    _append_message(session, "assistant", "测试已启动，我会继续监控完成状态，并按计划处理 retry/分析。")
-    task = start_monitor_task(
-        session["session_id"], _monitor_agent_run(session["session_id"], request_shim, monitor_token)
-    )
-    session["monitor_task_id"] = id(task)
-    return payload
-
-
-def superseded_plan_result(payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Keep any queued job receipt without reviving an obsolete run."""
-    return {
-        "success": False,
-        "error": "该轮运行已取消或被新计划替换；若测试已启动，请在测试界面处理。",
-        "data": (payload or {}).get("data") or {},
-    }
-
-
-async def execute_plan_start(
-    session: dict[str, Any], request: Any, plan: dict[str, Any], monitor_token: str,
-    *, pre_actions: Callable[..., Awaitable[dict[str, Any]]],
-    start_test: Callable[..., Awaitable[dict[str, Any]]],
-) -> dict[str, Any]:
-    """Only the current run may advance after a delayed startup step."""
-    try:
-        result = await pre_actions(session, plan, request)
-        if not _monitor_run_is_current(session, monitor_token):
-            return superseded_plan_result()
-        if not result.get("success"):
-            _finish_run_state(session, "error", monitor_token=monitor_token)
-            return result
-        result = await start_test(session, request, plan)
-        if not _monitor_run_is_current(session, monitor_token):
-            return superseded_plan_result(result)
-        if not result.get("success"):
-            _finish_run_state(session, "error", monitor_token=monitor_token)
-        return result
-    except (asyncio.CancelledError, Exception) as exc:
-        if _monitor_run_is_current(session, monitor_token):
-            _finish_run_state(
-                session,
-                "cancelled" if isinstance(exc, asyncio.CancelledError) else "error",
-                monitor_token=monitor_token,
-            )
-        raise
 
 

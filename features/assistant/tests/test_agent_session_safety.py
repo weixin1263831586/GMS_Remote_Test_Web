@@ -37,43 +37,6 @@ def _agent_request(resource_owner_id: str = "user-42"):
     )
 
 
-def test_execute_plan_resolves_report_owner_from_request_principal():
-    from features.assistant import api, failure_analysis, test_runs
-
-    session = {
-        "session_id": "s1",
-        "client_id": "probe@192.0.2.7",
-        "status": "idle",
-        "messages": [],
-        "steps": [],
-        "pending_plan": None,
-        "active_run": None,
-    }
-    plan = {"request": {"devices": ["ABC"], "test_suite": "cts", "worker_id": "w1"}}
-    request = _agent_request("user-42")
-
-    async def scenario():
-        with patch.object(
-            failure_analysis.test_report_db,
-            "get_reports",
-            return_value=[{"timestamp": "T1"}],
-        ) as get_reports, patch.object(
-            test_runs, "_run_pre_actions", new=AsyncMock(return_value={"success": True})
-        ), patch.object(
-            test_runs,
-            "_start_test_with_plan",
-            new=AsyncMock(return_value={"success": True}),
-        ), patch.object(
-            test_runs, "_monitor_agent_run", new=AsyncMock()
-        ):
-            await test_runs._execute_plan(session, request, plan)
-        return get_reports
-
-    get_reports = asyncio.run(scenario())
-    assert get_reports.call_args.kwargs.get("owner_id") == "user-42"
-    assert get_reports.call_args.kwargs.get("limit") == 20
-
-
 def test_analyze_saved_report_uses_request_owner():
     from features.assistant import failure_analysis
 
@@ -156,111 +119,6 @@ def test_cleanup_sweeps_over_lifetime_monitoring_sessions():
         api._agent_monitor_tasks.update(saved_tasks)
 
 
-def test_stale_monitor_cancellation_does_not_clobber_new_run():
-    """旧监控任务的取消回调晚于新一轮注册时，不得清空新任务的共享状态。
-
-    回归：同一会话连续提交新测试计划时，
-    ``_execute_plan`` 取消旧监控任务；若旧任务的 CancelledError 清理
-    无条件改写会话状态，会把新一轮的 active_run / 恢复锚点清掉。
-    """
-    from features.assistant import api, session_registry, test_runs
-
-    plan = {"request": {"devices": ["ABC"], "test_suite": "cts"}}
-    session = {
-        "session_id": "s-race",
-        "client_id": "c@192.0.2.9",
-        "owner_id": "owner-1",
-        "status": "monitoring",
-        "messages": [],
-        "steps": [],
-        "pending_plan": None,
-        "active_run": {
-            "plan": plan,
-            "cluster_job_id": "job-old",
-            "attempt_id": "a1",
-            "worker_id": "w1",
-            "monitor_token": "gen-old",
-        },
-        "created_at": "2026-01-01T00:00:00",
-        "updated_at": "2026-01-01T00:00:00",
-    }
-    saved_sessions = dict(api._agent_sessions)
-    saved_tasks = dict(api._agent_monitor_tasks)
-    api._agent_sessions["s-race"] = session
-
-    async def scenario():
-        old_polling = asyncio.Event()
-        loop = asyncio.get_running_loop()
-
-        class _FakeRepository:
-            def get_job(self, job_id):
-                loop.call_soon_threadsafe(old_polling.set)
-                return {"cluster_job_id": job_id, "status": "running"}
-
-        service = service_double(repository=_FakeRepository())
-
-        request = _agent_request("owner-1")
-        shim = api.AgentRequestShim(request)
-
-        async def replacement_monitor(*_args):
-            await asyncio.Event().wait()
-
-        with patch(
-            "features.cluster.get_cluster_service", return_value=service
-        ):
-            old_task = session_registry.start_monitor_task(
-                "s-race", api._monitor_agent_run("s-race", shim, "gen-old"),
-            )
-            await asyncio.wait_for(old_polling.wait(), timeout=2)
-
-            with patch.object(
-                test_runs, "_latest_report_for_client", return_value=None
-            ), patch.object(
-                test_runs, "_run_pre_actions", new=AsyncMock(return_value={"success": True})
-            ), patch.object(
-                test_runs, "_start_test_with_plan",
-                new=AsyncMock(return_value={"success": True}),
-            ), patch.object(
-                test_runs, "_monitor_agent_run", new=AsyncMock(side_effect=replacement_monitor)
-            ), patch.object(
-                session_registry.session_store, "save_anchor"
-            ) as save_anchor, patch.object(
-                session_registry.session_store, "drop_anchor"
-            ) as drop_anchor:
-                await test_runs._execute_plan(session, request, dict(plan))
-                new_token = session["active_run"]["monitor_token"]
-                assert new_token != "gen-old"
-                # 让旧任务的取消回调真正执行（晚于新任务注册的竞争顺序）。
-                try:
-                    await asyncio.wait_for(old_task, timeout=2)
-                except asyncio.CancelledError:
-                    pass
-                assert old_task.cancelled()
-                current = api._agent_monitor_tasks.get("s-race")
-                assert current is not None and current is not old_task and not current.done()
-                return new_token, save_anchor, drop_anchor
-
-    try:
-        new_token, save_anchor, drop_anchor = asyncio.run(scenario())
-        # 新一轮监控状态未被旧任务取消清理覆盖。
-        assert session["status"] == "monitoring", session["status"]
-        assert session["active_run"]["monitor_token"] == new_token
-        # 旧任务过期清理不得删除新一轮恢复锚点。
-        drop_anchor.assert_not_called()
-        # 新一轮 active_run 注册时锚点照常刷新。
-        save_anchor.assert_called()
-        # 任务表里登记的是新一轮任务，旧任务退出时不得误删。
-        assert "s-race" not in api._agent_monitor_tasks  # loop shutdown reclaimed the replacement
-    finally:
-        task = api._agent_monitor_tasks.pop("s-race", None)
-        if task and not task.done():
-            task.cancel()
-        api._agent_sessions.clear()
-        api._agent_sessions.update(saved_sessions)
-        api._agent_monitor_tasks.clear()
-        api._agent_monitor_tasks.update(saved_tasks)
-
-
 def test_plan_echo_hides_pre_actions_password_but_keeps_it_server_side():
     from features.assistant import api
 
@@ -299,7 +157,7 @@ def test_plan_echo_hides_pre_actions_password_but_keeps_it_server_side():
         )
     ]
     assert masked and masked[0]["password"] != "wifi-secret-pw"
-    # 服务端保留明文用于执行（_run_pre_actions 读取）。
+    # 服务端仅保留明文用于提交 ATS 前的配置校验；不由历史执行器读取。
     assert session["pending_plan"]["pre_actions"][0]["password"] == "wifi-secret-pw"
 
 
@@ -437,36 +295,18 @@ def test_failed_plan_confirmation_keeps_plan_reconfirmable(monkeypatch):
         api._agent_sessions.update(saved_sessions)
 
 
-def test_plan_operation_id_flows_to_cluster_idempotency_key(monkeypatch):
-    """plan.operation_id 以 agent-op: 前缀进入 automation_run_id 幂等通道。
+def test_plain_agent_source_key_uses_operation_id_without_direct_cluster_dispatch():
+    from features.assistant.plain_test_submission import automation_body_for_plain_test
 
-    任务持久化在集群仓库、响应丢失时的客户端重试据此返回既有任务；
-    retry 链路复用既有任务目录，不注入该键。
-    """
-    from features.assistant import test_runs
-    from features.assistant.session_registry import AgentRequestShim
-    from foundation.runtime_contracts import TestStartRequest as StartRequest
-
-    captured: list[StartRequest] = []
-
-    async def fake_start_test(_shim, help, req):
-        captured.append(req)
-        return SimpleNamespace(
-            body=json.dumps({"success": True, "data": {"cluster_job_id": "job-1"}})
-        )
-
-    import features.test_execution as te
-
-    monkeypatch.setattr(te, "start_test", fake_start_test)
-    session = {"session_id": "s-op", "steps": []}
-    shim = AgentRequestShim(_bare_request())
-    plan = {
-        "operation_id": "op-abc",
-        "request": {"devices": ["ABC"], "test_suite": "cts"},
-    }
-
-    asyncio.run(test_runs._start_test_with_plan(session, shim, plan))
-    assert captured[0].automation_run_id == "agent-op:op-abc"
-
-    asyncio.run(test_runs._start_test_with_plan(session, shim, plan, retry_timestamp="2026.10.27_10.00.00"))
-    assert captured[1].automation_run_id == ""
+    body = automation_body_for_plain_test({
+        "type": "test_execution", "operation_id": "op-abc",
+        "request": {
+            "devices": ["ABC"], "test_suite": "/suite/tools",
+            "test_type": "CTS", "worker_id": "worker-1",
+        },
+    })
+    assert body["source_key"] == "agent-op:op-abc"
+    assert body["source_type"] == "assistant_chat"
+    assert body["test_plan"]["flash"] == {"mode": "skip"}
+    assert body["test_plan"]["worker_id"] == "worker-1"
+    assert body["devices"] == ["ABC"]
