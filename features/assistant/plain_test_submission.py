@@ -9,12 +9,12 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from features.assistant.test_runs import MAX_AGENT_RETRIES, _legacy_plan_error
+from features.assistant.plan_submission import MAX_AGENT_RETRIES, validate_plain_test_plan
 from foundation.config import config_manager
 
 
 def automation_body_for_plain_test(plan: dict[str, Any]) -> dict[str, Any]:
-    invalid = _legacy_plan_error(plan)
+    invalid = validate_plain_test_plan(plan)
     if invalid:
         raise ValueError(invalid)
     req = plan.get("request") or {}
