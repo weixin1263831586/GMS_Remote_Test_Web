@@ -75,7 +75,6 @@
 
 .dash-stat-card .label, .dash-stat-card .sub { color: var(--muted); }
 
-.table-wrap th { position: sticky; top: 0; z-index: 1; }
 .table-wrap tbody tr:hover { background: var(--ui-row-hover-bg); }
 
 
@@ -159,7 +158,6 @@
 #tab-management .cluster-management-operations{min-height:0}
 #tab-management .cluster-management-grid .cluster-pnl{min-height:0}
 #tab-management .cluster-pnl > .table-wrap{min-height:0;flex:1 1 0;border:0;border-radius:0;overflow:auto;overscroll-behavior:contain;max-height:none}
-#tab-management .cluster-pnl > .table-wrap th{position:sticky;top:0;z-index:1;}
 #tab-management .cluster-pnl > .table-wrap td{max-width:380px;overflow:hidden;text-overflow:ellipsis;}
 #tab-management #cluster-device-table{min-width:680px}
 #tab-management #suites-table{min-width:620px}
