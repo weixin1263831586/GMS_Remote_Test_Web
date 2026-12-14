@@ -422,7 +422,8 @@ def advance_runs_sync(
         if advancement_paused():
             return {"advanced_runs": 0, "paused_by_kill_switch": 1}
     except Exception:
-        logger.exception("[AutomationWorker] kill-switch check failed; advancing")
+        logger.exception("[AutomationWorker] kill-switch check failed; withholding new work")
+        return {"advanced_runs": 0, "paused_by_kill_switch": 1, "gate_error": 1}
 
     auto_svc = automation_service or _resolve_services()[0]
     if auto_svc is None:
@@ -447,7 +448,8 @@ def advance_runs_sync(
             if advancement_paused():
                 break
         except Exception:
-            logger.exception("[AutomationWorker] kill-switch recheck failed; advancing")
+            logger.exception("[AutomationWorker] kill-switch recheck failed; stopping new claims")
+            break
         try:
             advanced = auto_svc.worker_tick(cfg["executor"])
         except Exception:

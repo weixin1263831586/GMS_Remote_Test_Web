@@ -143,7 +143,7 @@ class OpsPortContractTests(unittest.TestCase):
 
 
 class AutomationPortConfigureSemanticsTests(unittest.TestCase):
-    def test_advancement_gate_preserves_fail_open_contract(self):
+    def test_advancement_gate_fails_closed_when_configured_but_unavailable(self):
         self.addCleanup(
             automation_port.configure_advancement_gate,
             automation_port._advancement_gate,
@@ -156,7 +156,7 @@ class AutomationPortConfigureSemanticsTests(unittest.TestCase):
 
         automation_port.configure_advancement_gate(MagicMock(side_effect=RuntimeError("unavailable")))
         with self.assertLogs("foundation.automation_port", level="ERROR"):
-            self.assertFalse(automation_port.advancement_paused())
+            self.assertTrue(automation_port.advancement_paused())
 
     def test_registered_worker_status_matches_contract(self):
         from features.automation import register_worker_status_port
