@@ -78,6 +78,72 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_ats_ops_health_and_alerts_are_compact_single_line_and_restore_tab(self):
+        page = self.new_page()
+
+        def fulfill_ops(route):
+            path = route.request.url.split("?", 1)[0]
+            if path.endswith("/api/ops/status"):
+                data = {
+                    "advancement_paused": False,
+                    "worker": {"running": True, "interval_seconds": 15,
+                               "last_tick_seconds_ago": 2},
+                    "disk": {"available_gb": 73.35}, "open_alerts": 72,
+                }
+            elif path.endswith("/api/ops/events"):
+                data = {"items": [
+                    {"id": "alert-1", "severity": "critical", "kind": "worker_loop_stalled",
+                     "subject": "automation-worker",
+                     "message": "自动化 Worker 循环未运行，队列不会推进",
+                     "status": "open", "created_at": "2026-12-14T02:00:00Z"},
+                    {"id": "alert-2", "severity": "warning", "kind": "worker_offline",
+                     "subject": "worker-246",
+                     "message": "Worker worker-246 心跳超时，已标记离线",
+                     "status": "acknowledged", "acknowledged_by": "admin",
+                     "created_at": "2026-12-12T16:00:00Z"},
+                ]}
+            elif path.endswith("/api/ops/disk"):
+                data = {"disk_free_gb": 73.35, "candidate_size_gb": 0,
+                        "candidate_count": 0, "candidates": [], "largest_dirs": []}
+            else:
+                data = {}
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps({"success": True, "data": data}))
+
+        page.route("**/api/ops/**", fulfill_ops)
+        try:
+            page.set_viewport_size({"width": 1792, "height": 856})
+            page.goto(f"{self.base_url}/automation?tab=ops", wait_until="domcontentloaded")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
+            tab = page.locator('#ops-indicator')
+            expect(tab).to_have_attribute("role", "tab")
+            expect(tab).to_have_attribute("aria-selected", "true")
+            expect(tab).to_have_text("运行告警（72）")
+            expect(page.locator("#workflow-pane-ops")).to_have_class(re.compile(r"\\bactive\\b"))
+            expect(page.locator("#ops-status-strip")).to_contain_text("73.35 GB")
+            expect(page.locator("#ops-events .ats-ops-table tbody tr")).to_have_count(2)
+            expect(page.locator("#ops-events .run-card")).to_have_count(0)
+            expect(page.locator("#ops-events button[data-click='ackOpsEvent']")).to_have_count(1)
+            geometry = page.locator("#ops-events .ats-ops-table tbody tr").evaluate_all(
+                """rows => rows.map(row => ({
+                    height: row.getBoundingClientRect().height,
+                    lines: [...row.cells].every(cell =>
+                        getComputedStyle(cell).whiteSpace === 'nowrap'),
+                }))"""
+            )
+            self.assertTrue(all(row["lines"] and row["height"] <= 50 for row in geometry), geometry)
+            expect(page.locator("#ops-disk")).to_be_hidden()
+            page.locator(".ats-ops-maintenance summary").click()
+            expect(page.locator("#ops-disk")).to_be_visible()
+            self.capture_ats_evidence(page, "07-ops-compact")
+            page.reload(wait_until="domcontentloaded")
+            expect(page.locator("#ops-indicator")).to_have_attribute("aria-selected", "true")
+            expect(page.locator("#workflow-pane-ops")).to_have_class(re.compile(r"\\bactive\\b"))
+            page.locator('[data-workflow="runs"]').click()
+            expect(page.locator("#ops-indicator")).to_have_attribute("aria-selected", "false")
+        finally:
+            page.close()
+
     def test_ats_overview_icon_kpis_contain_all_content(self):
         page = self.new_page()
         page.route("**/api/automation/dashboard", lambda route: route.fulfill(
@@ -116,15 +182,15 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_ats_two_tabs_sdk_reuse_and_guided_task_creation(self):
+    def test_ats_three_tabs_sdk_reuse_and_guided_task_creation(self):
         page = self.new_page()
         try:
             page.set_viewport_size({"width": 1792, "height": 856})
             page.goto(f"{self.base_url}/automation?tab=create", wait_until="domcontentloaded")
             page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
-            expect(page.locator('.workflow-tab')).to_have_count(2)
+            expect(page.locator('.workflow-tab')).to_have_count(3)
             self.assertEqual(page.locator('.workflow-tab').all_text_contents(),
-                             ["自动化任务", "定时计划"])
+                             ["自动化任务", "定时计划", "运行告警"])
             self.assertEqual(page.locator('#workflow-pane-reports, #workflow-pane-resources').count(), 0)
             matched = page.evaluate("""() => {
                 const previous = registeredBuildSources;
@@ -199,6 +265,8 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             page.keyboard.press('ArrowRight')
             expect(page.locator('[data-workflow="plans"]')).to_have_attribute('aria-selected', 'true')
             self.capture_ats_evidence(page, '06-scheduled-plans')
+            page.keyboard.press('ArrowRight')
+            expect(page.locator('[data-workflow="ops"]')).to_have_attribute('aria-selected', 'true')
             page.keyboard.press('ArrowRight')
             expect(page.locator('[data-workflow="runs"]')).to_have_attribute('aria-selected', 'true')
         finally:
@@ -581,7 +649,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(page.locator(".build-config-heading")).to_have_count(0)
             self.assertEqual(
                 page.locator(".workflow-tab").all_text_contents(),
-                ["自动化任务", "定时计划"],
+                ["自动化任务", "定时计划", "运行告警"],
             )
             page.wait_for_function("!document.querySelector('#build-workspace-refresh').disabled")
             page.evaluate("document.querySelector('#build-workspace-refresh').click()")
