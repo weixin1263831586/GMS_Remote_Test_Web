@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from features.cluster import ClusterRepository
+from features.cluster.repository import ClusterRepository
 from features.devices import DeviceLockManager
 
 

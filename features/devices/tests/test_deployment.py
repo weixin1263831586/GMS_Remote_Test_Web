@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from features.auth import AuthService, CurrentUser
-from features.cluster import ClusterRepository
+from features.cluster.repository import ClusterRepository
 from features.devices.deployment import api, execution, service
 from features.devices.deployment.store import DeploymentStore
 from foundation.command_result import CommandResult

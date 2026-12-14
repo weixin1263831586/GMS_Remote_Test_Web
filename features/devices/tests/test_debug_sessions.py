@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from features.auth import AuthService, CurrentUser
-from features.cluster import ClusterRepository
+from features.cluster.repository import ClusterRepository
 from features.devices.debug import api as debug_api
 from features.devices.debug import execution as debug_execution
 from features.devices.debug import identity as debug_identity

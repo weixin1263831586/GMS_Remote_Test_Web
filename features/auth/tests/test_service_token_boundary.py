@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from features.cluster import ClusterRepository, ClusterService
+from features.cluster import ClusterService
+from features.cluster.repository import ClusterRepository
 from features.cluster import api as cluster_api
 from features.system import security_audit_logger
 

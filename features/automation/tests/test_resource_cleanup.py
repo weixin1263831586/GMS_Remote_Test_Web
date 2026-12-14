@@ -12,7 +12,7 @@ from features.automation.models import AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator, cleanup_state
 from features.automation.repository import RUN_COLUMNS, AutomationStore
 from features.automation.tests.run_seed import seed_run
-from features.cluster import ClusterRepository
+from features.cluster.repository import ClusterRepository
 from tests.support.cluster_doubles import service_double
 
 

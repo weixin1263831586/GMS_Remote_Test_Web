@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from features.auth import CurrentUser
-from features.cluster import ClusterRepository, state_machine
+from features.cluster import state_machine
+from features.cluster.repository import ClusterRepository
 from features.test_execution import status_api
 from tests.support.cluster_doubles import service_double
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from features.cluster import ClusterRepository
+from features.cluster.repository import ClusterRepository
 from features.cluster.jobs.cluster_test_execution import start_cluster_test
 from tests.support.cluster_doubles import service_double
 
