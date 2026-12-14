@@ -17,8 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _common import find_repo_root
 
 REPO_ROOT = find_repo_root()
-SCAN_ROOTS = ("web/shell", "web/templates", "web/static/css", "web/static/js",
-              "features", "foundation", "bootstrap")
+SCAN_ROOTS = ("web", "features", "foundation", "bootstrap")
 SKIP_PARTS = {"vendor", "node_modules", "__pycache__", "tests"}
 _REFERENCE = re.compile(
     r"(/(?:static/|automation/|cluster/|devices-console/|gerrit-dashboard/|"
@@ -31,7 +30,7 @@ _REFERENCE = re.compile(
 def _scanned_files() -> list[Path]:
     return [path for root in SCAN_ROOTS
             for path in sorted((REPO_ROOT / root).rglob("*"))
-            if path.is_file() and path.suffix in {".html", ".css", ".js", ".py"}
+            if path.is_file() and path.suffix in {".html", ".css", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".py"}
             and not SKIP_PARTS.intersection(path.relative_to(REPO_ROOT).parts)]
 
 

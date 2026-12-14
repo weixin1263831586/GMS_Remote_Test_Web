@@ -86,3 +86,19 @@ def test_codesearch_client_forbids_http_redirects_and_oversized_body():
         import pytest
         with pytest.raises(ValueError, match="exceeds 32 MiB"):
             client.request("/api/v1/search")
+
+
+def test_codesearch_server_version_uses_manifest_as_only_owner(tmp_path):
+    import json
+    import pytest
+
+    manifest = MODULE.parents[1] / "kk.plugin.json"
+    assert adapter.SERVER_VERSION == json.loads(manifest.read_text())["version"]
+    specimen = tmp_path / "kk.plugin.json"
+    specimen.write_text(json.dumps({"name": "codesearch", "version": "9.8.7"}))
+    assert adapter.read_package_version(specimen) == "9.8.7"
+    for metadata in ({"name": "codesearch"}, {"name": "other", "version": "9.8.7"},
+                     {"name": "codesearch", "version": "invalid"}):
+        specimen.write_text(json.dumps(metadata))
+        with pytest.raises(ValueError, match="invalid CodeSearch"):
+            adapter.read_package_version(specimen)

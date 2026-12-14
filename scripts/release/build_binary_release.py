@@ -35,6 +35,7 @@ if str(ROOT) not in sys.path:
 
 from foundation.native_tools import compiled_worker_members, write_compiled_worker_manifest  # noqa: E402
 from scripts.release.compiled_entry import REQUIRED_SOFTWARE_ASSETS  # noqa: E402
+from scripts.release.release_identity import archive_name, source_commit  # noqa: E402
 
 
 RESOURCE_FILES = (
@@ -247,7 +248,7 @@ def _smoke_compiled_runtime(runtime: Path, temp_root: Path) -> None:
          cwd=remote_root, env=worker_env)
 
 
-def _write_manifest(stage: Path, version: str) -> None:
+def _write_manifest(stage: Path, version: str, commit: str, origin: str) -> None:
     files = {}
     for path in sorted(stage.rglob("*")):
         if path.is_file() and not path.is_symlink():
@@ -275,6 +276,7 @@ def build(args: argparse.Namespace) -> Path:
         raise RuntimeError("GMS_RELEASE_SIGNING_KEY required: unsigned release forbidden")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", args.version or ""):
         raise RuntimeError("version must start with an ASCII letter or digit and contain at most 63 ASCII letters, digits, dots, '-' or '_'")
+    commit = source_commit(ROOT)
     dest = args.dist_dir.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gms-compiled-build-") as temp:
@@ -302,8 +304,10 @@ def build(args: argparse.Namespace) -> Path:
         findings = inspect(stage)
         if findings:
             raise RuntimeError("release tree changed unexpectedly:\n" + "\n".join(findings[:50]))
-        _write_manifest(stage, args.version)
-        archive = dest / f"gms-web-app-{args.version}-ubuntu22.04-x86_64.tar.gz"
+        if source_commit(ROOT) != commit:
+            raise RuntimeError("source changed during compiled release build")
+        _write_manifest(stage, args.version, commit, "prebuilt" if args.compiled_dist else "source")
+        archive = dest / archive_name(args.version)
         with tarfile.open(archive, "w:gz") as package:
             package.add(stage, arcname="gms-web-app", recursive=True)
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()

@@ -45,7 +45,7 @@ native doctor -> 临时隔离环境 init 和 production smoke ->
 
 ```bash
 GMS_RELEASE_SIGNING_KEY="<实际长期发布密钥ID>" \
-  ./scripts/release/publish_github_release.sh 1.0.0 --dist-dir dist
+  ./scripts/release/publish_github_release.sh dist/gms-web-app-1.0.0-ubuntu22.04-x86_64.tar.gz
 ```
 
 发布脚本要求安装并登录 `gh`（GitHub CLI），再次验证安装包 SHA-256
@@ -56,8 +56,10 @@ GMS_RELEASE_SIGNING_KEY="<实际长期发布密钥ID>" \
 
 测试版发布可以加 `--prerelease`，安装脚本须加 `--tag gms-v1.0.0`；
 GitHub `/releases/latest` 仅返回最新正式发布（不含预发布）。
-默认发布目标为 `main`，正式发布时可通过 `GMS_RELEASE_TARGET_REF` 指定
-经审核的主线提交 SHA，确保发布内容可追溯且不依赖临时分支。
+发布目标来自签名归档内的 `source_commit`；构建要求干净的 Git 工作区。
+可选 `GMS_RELEASE_TARGET_REF` 仅作为期望提交的断言，不能覆盖签名清单。
+预编译输入（`--compiled-dist`）可用于本地验证，但没有源码构建证明，不允许直接发布。
+发布器原子创建指向签名提交的 Git Tag，拒绝重用已有 Tag；上传失败留下 Tag 时必须人工核查后处理。
 **发布脚本不会自动创建一个签名可信的构建包；必须先完成构建及验证。**
 
 ## 二-B、在目标主机复制一行命令安装

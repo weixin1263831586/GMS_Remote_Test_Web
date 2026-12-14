@@ -37,6 +37,10 @@ fn execute() -> Result<Value, NativeError> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("gms-usbip-control {}", gms_worker_native::PACKAGE_VERSION);
+        return;
+    }
     let response = match execute() {
         Ok(response) => response,
         Err(error) => error_response(&error),
