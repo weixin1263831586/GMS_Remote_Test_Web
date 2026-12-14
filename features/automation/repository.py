@@ -616,6 +616,7 @@ class AutomationStore:
 
     def _claim_candidates(
         self, conn: sqlite3.Connection, *, run_id: str = '', now: str = '',
+        ignore_not_before: bool = False,
     ) -> sqlite3.Row | None:
         """Return one claimable run row, including its current lease columns."""
         terminal = sorted(TERMINAL_STATUSES)
@@ -626,8 +627,8 @@ class AutomationStore:
             return conn.execute(
                 f"""SELECT {columns} FROM automation_runs
                     WHERE id=? AND status NOT IN ({placeholders})
-                      AND (not_before='' OR not_before <= ?)""",
-                [run_id, *terminal, now],
+                      AND (? OR not_before='' OR not_before <= ?)""",
+                [run_id, *terminal, int(ignore_not_before), now],
             ).fetchone()
         return conn.execute(
             f"""
@@ -685,7 +686,9 @@ class AutomationStore:
             ).fetchone())
         return claimed
 
-    def claim_run(self, run_id: str, issue_fence, lease_seconds: int = 120) -> dict[str, Any] | None:
+    def claim_run(
+        self, run_id: str, issue_fence, lease_seconds: int = 120, *, ignore_not_before: bool = False,
+    ) -> dict[str, Any] | None:
         """Claim one named run and return the row carrying its issued fence.
 
         A live lease held by another attempt refuses the claim, so a second
@@ -700,7 +703,7 @@ class AutomationStore:
         now = utc_now_iso()
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = self._claim_candidates(conn, run_id=run_id, now=now)
+            row = self._claim_candidates(conn, run_id=run_id, now=now, ignore_not_before=ignore_not_before)
             if row is None:
                 return None
             if str(row["lease_owner"] or "") and not self.lease_expired(row["lease_expires_at"], now):
@@ -713,14 +716,14 @@ class AutomationStore:
                           recovery_count=recovery_count+?,
                           last_recovered_at=CASE WHEN ? THEN ? ELSE last_recovered_at END
                    WHERE id=? AND status NOT IN ({terminal})
-                     AND (not_before='' OR not_before <= ?)
+                     AND (? OR not_before='' OR not_before <= ?)
                      AND (lease_owner='' OR lease_expires_at=''
                           OR julianday(lease_expires_at)<=julianday(?))""".format(
                     terminal=", ".join("?" for _ in TERMINAL_STATUSES),
                 ),
                 (execution.token, self._lease_expiry(lease_seconds), execution.generation,
                  1 if recovered else 0, 1 if recovered else 0, now, run_id,
-                 *sorted(TERMINAL_STATUSES), now, now),
+                 *sorted(TERMINAL_STATUSES), int(ignore_not_before), now, now),
             )
             if cursor.rowcount != 1:
                 return None
