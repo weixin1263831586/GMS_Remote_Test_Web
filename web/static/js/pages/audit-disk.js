@@ -59,28 +59,29 @@ function selectDiskArtifact(id) {
         ['参考阈值', Number(item.age_days || 0) + ' 天'],
         ['审计状态', diskAuditStatusText(item)],
     ];
-    const factHtml = ([label, value], divider = false) =>
-        (divider ? '<div class="audit-disk-fact-divider">' : '<div>') +
-        '<span>' + escapeHtml(label) + '</span><strong title="' +
+    const factHtml = ([label, value]) =>
+        '<div><span>' + escapeHtml(label) + '</span><strong title="' +
         escapeJsAttr(value) + '">' + escapeHtml(value) + '</strong></div>';
-    // The audit sidebar keeps every category fact visible. Compact layout
-    // is owned by audit-disk.css; no second disclosure/scroll path is needed.
-    const facts = [fields[0], fields[1], fields[2], fields[5], fields[8]]
-        .map(field => factHtml(field)).join('') +
-        [fields[3], fields[4], fields[6], fields[7]]
-            .map((field, index) => factHtml(field, index === 0)).join('');
+    // Keep the five decision-making fields visible. Archive/cleanup evidence
+    // stays accessible on demand without making the entire side rail scroll.
+    const summary = [fields[0], fields[1], fields[2], fields[5], fields[8]]
+        .map(factHtml).join('');
+    const optional = [fields[3], fields[4], fields[6], fields[7]]
+        .map(factHtml).join('');
     const breakdown = Array.isArray(item.breakdown) ? item.breakdown : [];
     const fileTypeFacts = breakdown.length ?
         '<div class="audit-disk-breakdown-title">文件类型占用（前 6 项）</div>' +
-        '<div class="audit-disk-breakdown-grid">' +
         breakdown.slice(0, 6).map(entry => '<div><span>' +
             escapeHtml(entry.type) + ' · ' + Number(entry.files || 0).toLocaleString('zh-CN') +
             ' 个</span><strong>' + escapeHtml(formatDiskArtifactBytes(entry.bytes)) +
-            '</strong></div>').join('') + '</div>' : '';
+            '</strong></div>').join('') : '';
     const description = escapeHtml(item.description || '') +
         (item.note ? '<span> · ' + escapeHtml(item.note) + '</span>' : '');
-    detail.innerHTML = facts + fileTypeFacts +
-        '<p class="audit-disk-description">' + description + '</p>';
+    detail.innerHTML = summary +
+        '<details class="audit-disk-extra"><summary>更多分类证据</summary>' +
+        '<div class="audit-disk-extra-content">' + optional + fileTypeFacts +
+        '<p class="audit-disk-description">' + description + '</p>' +
+        '</div></details>';
 }
 
 function showDiskArtifactAuditGate(tbody) {
