@@ -1000,8 +1000,17 @@ class ModalRedesignTests(RuntimeUiHarness):
                         if viewport["width"] >= 1000:
                             self.assertTrue(action.evaluate("""el => {
                                 const status = el.querySelector('[role="status"]');
+                                const button = el.querySelector('button');
+                                const field = el.querySelector('input, select');
+                                // A mixed select/action field legitimately uses the full
+                                // 36px form control height; compact buttons stay 24px.
+                                const aligned = !field || Math.abs(
+                                    (field.getBoundingClientRect().top + field.offsetHeight / 2)
+                                    - (button.getBoundingClientRect().top + button.offsetHeight / 2)
+                                ) <= 1;
                                 return Boolean(status?.textContent.trim())
-                                    || el.clientHeight <= el.querySelector('button').offsetHeight + 4;
+                                    || (aligned && el.clientHeight <=
+                                        Math.max(button.offsetHeight, field?.offsetHeight || 0) + 4);
                             }"""))
                     rows = page.locator("#redmine-system-settings .settings-field-row").evaluate_all(
                         """nodes => nodes.map(node => {
