@@ -9,7 +9,8 @@ from unittest import mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from features.cluster import api as cluster_api, commands_api
+from features.cluster import api as cluster_api
+from features.cluster import commands_api
 from features.cluster.repository import ClusterRepository
 from foundation import task_mirror
 from foundation.error_model import ApiError, register_api_error_handler
