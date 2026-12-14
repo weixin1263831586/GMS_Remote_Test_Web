@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from features.auth import CurrentUser
 from features.cluster import ClusterConfig, ClusterService
-from features.cluster.repository import ClusterRepository
 from features.cluster import api as cluster_api
+from features.cluster.repository import ClusterRepository
 from features.test_execution import execution_api
 from foundation.runtime_contracts import TestStartRequest as StartRequest
 
