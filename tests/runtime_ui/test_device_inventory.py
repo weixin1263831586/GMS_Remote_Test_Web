@@ -359,6 +359,32 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                 self.assertAlmostEqual(geometry['widths'][-1],
                                        geometry['tableWidth'] - sum(geometry['widths'][:-1]), delta=1)
 
+            def assert_action_geometry():
+                actions = table.evaluate("""table => [...table.querySelectorAll('tr[data-device-id]')].map(row => {
+                    const cell = row.lastElementChild.getBoundingClientRect();
+                    const group = row.querySelector('.ui-table-actions');
+                    const buttons = [...group.querySelectorAll('button')];
+                    return buttons.map((button, index) => {
+                        const style = getComputedStyle(button), r = button.getBoundingClientRect();
+                        const role = button.classList.contains('device-release-action') ? 'icon' : 'short';
+                        const expected = parseFloat(style.getPropertyValue('--ui-action-width-' + role));
+                        const height = parseFloat(style.getPropertyValue('--ui-control-height-dense'));
+                        const gap = parseFloat(style.getPropertyValue('--ui-spacing-xs'));
+                        return {
+                            role, label: button.textContent.trim(), disabled: button.disabled,
+                            valid: button.dataset.busySize === role && Math.abs(r.width - expected) <= 1
+                                && Math.abs(r.height - height) <= 1
+                                && r.left >= cell.left && r.right <= cell.right
+                                && button.scrollWidth <= button.clientWidth + 1
+                                && (index === 0 || Math.abs(r.left - buttons[index-1].getBoundingClientRect().right - gap) <= 1)
+                        };
+                    });
+                })""")
+                self.assertTrue(actions)
+                for row in actions:
+                    self.assertEqual([a['label'] for a in row[:3]], ['查看', '操控', 'Shell'])
+                    self.assertTrue(all(a['valid'] for a in row), row)
+
             for width in (1920, 1792, 1440, 1280, 900):
                 with self.subTest(width=width):
                     page.set_viewport_size({'width': width, 'height': 900})
@@ -376,8 +402,9 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                                 actionWidth: parseFloat(getComputedStyle(table).minWidth) - parseFloat(getComputedStyle(table).getPropertyValue('--inventory-fixed-minimum'))};
                     }""")
                     self.assertTrue(geometry['aligned'])
-                    self.assertEqual(geometry['actionWidth'], 362)
-                    assert_column_budget(geometry, 362)
+                    self.assertEqual(geometry['actionWidth'], 284)
+                    assert_column_budget(geometry, 284)
+                    assert_action_geometry()
                     self.assertTrue(cell.evaluate('el => el.scrollWidth <= el.clientWidth + 1'))
                     self.assertTrue(table.locator('.device-release-action').count() > 0)
             page.evaluate("""() => {
@@ -386,7 +413,7 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
             }""")
             expect(table.locator('.device-release-action')).to_have_count(0)
             self.assertEqual(table.evaluate(
-                "el => parseFloat(getComputedStyle(el).minWidth) - parseFloat(getComputedStyle(el).getPropertyValue('--inventory-fixed-minimum'))"), 276)
+                "el => parseFloat(getComputedStyle(el).minWidth) - parseFloat(getComputedStyle(el).getPropertyValue('--inventory-fixed-minimum'))"), 198)
             for width in (1280, 1792, 1920):
                 page.set_viewport_size({'width': width, 'height': 900})
                 geometry = table.evaluate("""table => {
@@ -396,7 +423,8 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                     return {available, tableWidth: table.getBoundingClientRect().width,
                         widths: [...table.tHead.rows[0].cells].map(cell => cell.getBoundingClientRect().width)};
                 }""")
-                assert_column_budget(geometry, 276)
+                assert_column_budget(geometry, 198)
+                assert_action_geometry()
         finally:
             page.close()
 
@@ -480,9 +508,13 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                             const cell = row.lastElementChild.getBoundingClientRect();
                             return [...row.querySelectorAll('.device-row-actions button')].every(button => {
                                 const r = button.getBoundingClientRect();
+                                const style = getComputedStyle(button);
+                                const role = button.classList.contains('device-release-action') ? 'icon' : 'short';
+                                const expected = parseFloat(style.getPropertyValue('--ui-action-width-' + role));
                                 return r.left >= cell.left && r.right <= cell.right - 4
-                                    && r.width >= parseFloat(getComputedStyle(button).getPropertyValue('--ui-action-width-icon')) - 1
-                                    && getComputedStyle(button).whiteSpace === 'nowrap'
+                                    && button.dataset.busySize === role
+                                    && Math.abs(r.width - expected) <= 1
+                                    && style.whiteSpace === 'nowrap'
                                     && button.scrollWidth <= button.clientWidth + 1;
                             });
                         })""")
