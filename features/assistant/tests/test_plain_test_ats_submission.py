@@ -175,7 +175,8 @@ async def test_ats_completed_run_with_failed_report_is_not_marked_success(monkey
 @pytest.mark.asyncio
 async def test_lost_ats_create_receipt_reattaches_original_owner_run(monkeypatch):
     import sqlite3
-    from types import SimpleNamespace
+
+    from starlette.requests import Request
 
     from features.assistant import session_registry
     from features.assistant import workflow_execution as workflow
@@ -184,6 +185,13 @@ async def test_lost_ats_create_receipt_reattaches_original_owner_run(monkeypatch
         "session_id": "reattach-ats", "owner_id": "alice",
         "messages": [], "steps": [], "workspace_context": {}, "active_run": None,
     }
+    # execute_workflow_plan 统一经 AgentRequestShim 包装请求，夹具需要
+    # 真实 Request 携带 headers/client。
+    request = Request({
+        "type": "http", "app": None, "headers": [], "method": "POST",
+        "scheme": "http", "path": "/api/agent/chat", "query_string": b"",
+        "server": ("controller", 80), "client": ("192.0.2.77", 51000),
+    })
     observed = []
 
     class FakeATS:
@@ -203,7 +211,7 @@ async def test_lost_ats_create_receipt_reattaches_original_owner_run(monkeypatch
     monkeypatch.setattr(workflow, "monitor_workflow_run", monitor)
     try:
         result = await workflow.execute_workflow_plan(
-            session, SimpleNamespace(),
+            session, request,
             {"type": "plain_test", "operation_id": "op-1",
              "_automation_body": {
                  "source_type": "assistant_chat",

@@ -94,7 +94,9 @@ async def _monitor_agent_run(
                         _append_step(session, "读取集群任务", "error", f"任务不存在: {cluster_job_id}")
                     return
 
-                attempt_id = active_run.get("attempt_id") or job.get("current_attempt_id", "")
+                # A restored anchor may predate Worker reassignment. Reports
+                # follow the attempt recorded by Cluster for the observed job.
+                attempt_id = job.get("current_attempt_id") or active_run.get("attempt_id", "")
                 report = None
                 for _ in range(20):
                     report = await run_owned_thread(
