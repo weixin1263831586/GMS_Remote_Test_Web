@@ -12,11 +12,10 @@ import asyncio
 import json
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from features.auth import CurrentUser
 from foundation.timestamps import utc_now
-from tests.support.cluster_doubles import service_double
 
 
 def _agent_request(resource_owner_id: str = "user-42"):
