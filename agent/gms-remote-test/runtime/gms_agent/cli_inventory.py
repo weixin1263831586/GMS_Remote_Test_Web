@@ -89,11 +89,18 @@ def _tool_records(shard_path: Path) -> list:
             or not isinstance(schema.get("required", []), list)
         ):
             raise ValueError(f"{name} needs an object inputSchema")
+        required = schema.get("required", [])
+        if (
+            not all(isinstance(key, str) and key in schema["properties"] for key in required)
+            or len(set(required)) != len(required)
+        ):
+            raise ValueError(f"{name} has invalid required input parameters")
         if native is True:
             groups = record["toolsets"]
             if (
                 not isinstance(groups, list) or not groups
-                or not all(isinstance(group, str) and group.strip() for group in groups)
+                or not all(isinstance(group, str) and group in ALLOWED_TOOLSETS | {"light"}
+                           for group in groups)
                 or len(set(groups)) != len(groups)
             ):
                 raise ValueError(f"{name} needs non-empty native toolsets")
