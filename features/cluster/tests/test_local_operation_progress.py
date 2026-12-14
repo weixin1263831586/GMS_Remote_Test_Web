@@ -11,15 +11,16 @@ from features.cluster.device_operations.execution import execute_local_operation
 class _FakeClaims:
     def __init__(self):
         self.released: list[str] = []
+        self.source_id = ""
 
     def active_claim(self, device_id):
-        return {"id": "lease-1", "generation": 3}
+        return {"id": "lease-1", "generation": 3, "source_id": self.source_id}
 
     def release(self, source_id, status="released"):
         self.released.append(source_id)
 
     def release_operation_if_current(self, device_id, lease_id, generation, source_id, *, status="cancelled"):
-        if lease_id == "lease-1" and int(generation) == 3:
+        if lease_id == "lease-1" and int(generation) == 3 and source_id == self.source_id:
             self.released.append(source_id)
             return True
         return False
@@ -113,6 +114,7 @@ class LocalOperationProgressTests(unittest.TestCase):
         command = _aoa_command()
         command["payload"]["claim_source_id"] = "operation:fail"
         command["payload"]["release_claim_on_terminal"] = True
+        repo.claims.source_id = "operation:fail"
 
         execute_local_operation(
             repo,
@@ -161,6 +163,7 @@ class LocalOperationProgressTests(unittest.TestCase):
         cmd["payload"]["claim_source_id"] = "operation:stop-ok"
         cmd["payload"]["release_claim_on_terminal"] = True
         repo = _FakeRepository(command_override={"id": cmd["id"], "payload": {"aoa_control_action": "cancel"}})
+        repo.claims.source_id = "operation:stop-ok"
 
         execute_local_operation(
             repo,
