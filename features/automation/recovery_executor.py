@@ -290,10 +290,14 @@ class RecoveryExecutorMixin:
 
         flash = _run_test_plan(run).get("flash") or {}
         plan = _run_test_plan(run)
-        expected = plan.get("retry_fingerprint")
+        expected = str(plan.get("retry_fingerprint") or "").strip()
+        verify = {**(flash.get("verify") or {})}
+        configured = str(verify.get("fingerprint") or "").strip()
+        if expected and configured and expected != configured:
+            return {"success": False, "retry": False,
+                    "error": "Retry fingerprint conflicts with configured firmware identity"}
         if flash.get("mode") == "skip" and not expected:
             return {"success": True, "verified": True, "skipped": True}
-        verify = {**(flash.get("verify") or {})}
         if expected:
             verify["fingerprint"] = expected
         checked = self._verify_cluster_post_flash(
