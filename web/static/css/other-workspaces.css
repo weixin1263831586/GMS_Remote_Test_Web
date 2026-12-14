@@ -14,9 +14,13 @@
     color: var(--text-primary);
 }
 /* 设备管理同构 KPI：复用 page-stat-* 字段，按钮筛选交互保持原样。 */
-/* 表格与日志保留公共行高、悬浮高亮；滚动表头由 ui-sizing.css 负责。 */
+/* 表格和日志：公共行高、悬浮高亮及 sticky 表头。 */
 .page-ui-rework :is(.list-table, .users-table, .agent-access-table) {
     width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums;
+}
+.page-ui-rework :is(.list-table, .users-table, .agent-access-table) thead th {
+    position: sticky; top: 0; z-index: 1;
+
 }
 .page-ui-rework :is(.list-table, .users-table, .agent-access-table) tbody td {
     border-bottom: 1px solid var(--border-color);
@@ -235,10 +239,15 @@
     overflow:auto;
 }
 #page-security-audit .audit-log-table { table-layout: fixed; min-width: 780px; }
-#page-security-audit .audit-log-table thead th { text-align: left; }
+#page-security-audit .audit-log-table thead th {
+    position: sticky; top: 0; z-index: 2;
+    text-align: left;
+
+}
 #page-security-audit .audit-log-table :is(th:nth-child(2),th:nth-child(3),th:nth-child(6)),
 #page-security-audit .audit-log-table :is(td:nth-child(2),td:nth-child(3),td:nth-child(6)) { text-align: center; }
 #page-security-audit.page-ui-rework .audit-log-table tbody td {
+    max-width: 0;
      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #page-security-audit .audit-log-row { cursor: pointer; }
@@ -310,10 +319,14 @@
     color:var(--text-primary);
 }
 #page-security-audit .audit-mail-table { min-width:780px; table-layout:fixed; }
-#page-security-audit .audit-mail-table thead th { text-align:left; }
+#page-security-audit .audit-mail-table thead th {
+    position:sticky; top:0; z-index:2;
+    text-align:left;
+}
 #page-security-audit .audit-mail-table th:last-child,
 #page-security-audit .audit-mail-table td:last-child { text-align:center; }
 #page-security-audit.page-ui-rework .audit-mail-table tbody td {
+    max-width:0;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 #page-security-audit .audit-mail-row { cursor:pointer; }
@@ -426,7 +439,13 @@
     background: color-mix(in srgb, var(--primary-color) 22%, var(--card-bg));
     border-color: color-mix(in srgb, var(--primary-color) 50%, var(--border-color));
 }
-#page-test-suites .suite-file-table { flex: 1 1 auto; }
+#page-test-suites .suite-file-table {
+    display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1 1 auto;
+    /* The shared file table owns horizontal scrolling; only its rowgroup
+       scrolls vertically, leaving the column headings fixed and unscrolled. */
+    overflow-x: auto;
+    overflow-y: hidden;
+}
 #page-test-suites .suite-file-table > :is(.suite-file-table-head, .suite-file-list) {
     min-width: var(--suite-table-min-width);
 }
@@ -436,11 +455,15 @@
     align-items: center; column-gap: var(--suite-row-gap);
 }
 #page-test-suites .suite-file-table-head {
-    background: var(--ui-table-header-bg);
-    border-bottom: 1px solid var(--border-color);
+    flex: 0 0 auto;
+    background: var(--ui-table-header-bg); border-bottom: 1px solid var(--border-color);
+
 }
 #page-test-suites .suite-file-table-head > :last-child { text-align: center; }
-
+#page-test-suites .suite-file-list {
+    min-height: 0; flex: 1 1 auto; overflow-y: auto; overflow-x: hidden;
+    overscroll-behavior-y: contain;
+}
 #page-test-suites.page-ui-rework .suite-file-row {
     border-radius: 0;
     border: 0; border-bottom: 1px solid var(--border-color);
