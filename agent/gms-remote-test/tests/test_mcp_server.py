@@ -57,6 +57,19 @@ def _reset_catalog_cache() -> None:
 
 
 class BuildArgvTests(unittest.TestCase):
+
+    def test_pure_renderer_is_shared_without_changing_public_mcp_adapter_helpers(self):
+        compaction = mcp_server.mcp_result_rendering
+        for name in (
+            "_compact_envelope", "_compact_docs", "_compact_jobs_list",
+            "_compact_job_single", "_render_data_envelope", "_prune_empty",
+        ):
+            self.assertIs(getattr(mcp_server, name), getattr(compaction, name))
+        self.assertEqual(
+            mcp_server._compact_envelope('{"ok":true,"data":{"empty":null}}'),
+            '{"ok":true,"data":{}}',
+        )
+
     def test_dynamic_module_load_finds_the_capability_registry(self):
         """Contract tooling loads mcp_server.py without adding runtime to sys.path."""
         code = (
