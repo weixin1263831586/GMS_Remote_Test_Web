@@ -1153,10 +1153,7 @@ select option {
     transition: opacity 0.16s ease;
 }
 
-/* 初次加载（无内容）：状态角标锚在星轨系统下方（簇底 = --stage/2 =
-   min(29vmin, 310px)，与骨架侧的 --stage 定义保持一致）；
-   星轨本身已是动态指示，角标内的小 spinner 冗余，隐藏。
-   动画层裁剪：环/星云永不画到嵌入区边界之外。 */
+/* 初次加载时裁剪动画层；无可用内容的错误提示位于星轨下方。 */
 .embedded-frame-shell:not([data-frame-has-content="true"]) > .embedded-frame-loading {
     overflow: hidden;
 }
@@ -1166,30 +1163,10 @@ select option {
     top: calc(50% + min(29cqh, 310px) + 30px);
 }
 
-.embedded-frame-shell:not([data-frame-has-content="true"]) .embedded-frame-loading-chip .embedded-frame-loading-spinner {
-    display: none;
-}
-
-/* 快速页面只经过结构骨架，不闪现重复的“正在加载某页面”文案。
-   只有超过短阈值仍未就绪，或明确失败时，才提升文字状态。 */
-.embedded-frame-shell[data-frame-progress="visible"] .embedded-frame-loading-chip,
+/* Normal progress is shown by the shared orbit text row, not a chip. */
 .embedded-frame-shell[data-frame-state="error"] .embedded-frame-loading-chip {
     opacity: 1;
     visibility: visible;
-}
-
-.embedded-frame-loading-spinner {
-    width: 12px;
-    height: 12px;
-    flex: 0 0 auto;
-    border: 2px solid color-mix(in srgb, var(--primary-color) 24%, transparent);
-    border-top-color: var(--primary-color);
-    border-radius: 50%;
-    animation: embedded-frame-loading-spin 0.8s linear infinite;
-}
-
-@keyframes embedded-frame-loading-spin {
-    to { transform: rotate(360deg); }
 }
 
 
