@@ -277,6 +277,19 @@
         ? parent.GmsService : createServiceAvailability();
     window.GmsService = service;
 
+    // A rejected parser-loaded asset has no fetch response in the business
+    // runtime. Reuse the existing auth/deployment probe once, instead of
+    // starting independent retries or reloading on ordinary asset errors.
+    let deploymentAssetProbe = false;
+    window.addEventListener('error', event => {
+        const source = event.target?.src || event.target?.href;
+        if (!source || !deployment || deploymentAssetProbe || lifetime.signal.aborted) return;
+        const url = new URL(source, location.href);
+        if (url.origin !== location.origin || url.searchParams.get('gms_generation') !== deployment) return;
+        deploymentAssetProbe = true;
+        void service.authStatus(lifetime.signal).catch(() => {});
+    }, true);
+
     const backgroundReads = new Map();
 
     async function requestRaw(input, init = {}) {
