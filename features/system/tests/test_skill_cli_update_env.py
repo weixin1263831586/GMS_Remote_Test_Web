@@ -7,6 +7,7 @@ helper 的本地 5001 探活启发式不得影响更新生命周期测试。
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -28,13 +29,15 @@ class SkillUpdateEnvTests(unittest.TestCase):
 
     def test_update_invokes_gms_agent_with_tls_passthrough(self):
         with tempfile.TemporaryDirectory() as temporary:
-            scripts_dir = Path(temporary) / "scripts"
-            scripts_dir.mkdir()
+            # Exercise the canonical source package layout: startup now resolves
+            # its version and profile context from the shared Python runtime.
+            package_dir = Path(temporary) / "package"
+            scripts_dir = package_dir / "runtime"
+            shutil.copytree(
+                HELPER.parent, scripts_dir, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
+            )
+            shutil.copy2(HELPER.parent.parent / "package.yaml", package_dir / "package.yaml")
             helper_copy = scripts_dir / "gms-remote-test.sh"
-            helper_copy.write_bytes(HELPER.read_bytes())
-            import shutil
-
-            shutil.copytree(HELPER.parent / "cli", scripts_dir / "cli")
             # Stub gms-agent（与真实入口一致：#!/usr/bin/env python3）：
             # 记录收到的关键环境变量后成功退出。
             env_dump = Path(temporary) / "agent-env.json"
@@ -52,7 +55,10 @@ class SkillUpdateEnvTests(unittest.TestCase):
             env = os.environ.copy()
             # 沙箱密闭性：剔除宿主机 profile/凭据环境变量并钉住 XDG 路径
             # （同 test_skill_cli_profile_routing 的隔离模式）。
-            for key in ("GMS_RT_PROFILE", "GMS_CURL_CA_CERT", "GMS_AUTH_TOKEN_FILE"):
+            for key in (
+                "GMS_RT_PROFILE", "GMS_CURL_CA_CERT", "GMS_AUTH_TOKEN_FILE",
+                "GMS_INSTALL_CA_CERT", "GMS_INSTALL_INSECURE",
+            ):
                 env.pop(key, None)
             env.update(
                 {
@@ -77,9 +83,9 @@ class SkillUpdateEnvTests(unittest.TestCase):
                 text=True,
                 timeout=10,
             )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(env_dump.is_file(), result.stdout + result.stderr)
             lines = env_dump.read_text(encoding="utf-8").splitlines()
-
-        self.assertEqual(result.returncode, 0, result.stderr)
         ca_cert, insecure, *argv = lines[:3]
         # 当前会话的 TLS 配置必须传导给 gms-agent（CA 优先，未配置时回退 0）。
         self.assertEqual(ca_cert, "/tmp/trusted-ca.pem")
