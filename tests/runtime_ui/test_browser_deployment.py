@@ -28,6 +28,17 @@ class BrowserDeploymentTests(RuntimeUiHarness):
             current = page.request.get(url, params={"gms_generation": generation})
             self.assertTrue(current.ok, current.text())
             self.assertIn("export async function", current.text())
+            for path in ("/automation/page.js", "/cluster/page.js"):
+                url = self.base_url + path
+                old = page.request.get(url, params={"gms_generation": stale})
+                self.assertEqual(old.status, 409)
+                self.assertEqual(old.headers["x-gms-deployment-changed"], "1")
+                self.assertIn("no-store", old.headers["cache-control"])
+                current = page.request.get(url, params={"gms_generation": generation})
+                self.assertTrue(current.ok, current.text())
+            ats = page.request.get(self.base_url + "/automation")
+            self.assertTrue(ats.ok, ats.text())
+            self.assertRegex(ats.text(), rf'/automation/page\.js\?v=[a-f0-9]{{12}}&amp;gms_generation={generation}"')
         finally:
             page.close()
 
