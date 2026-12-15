@@ -110,7 +110,14 @@ class RuntimeLoadingOrbitHandoffTests(RuntimeUiHarness):
                             page.evaluate("switchPage('test', null)")
                             continue
                         frame.wait_for_selector('.loading-orbit-bar', state='attached')
-                        stage = frame.locator('.loading-orbit').first
+                        if name == 'automation':
+                            # Statistics may settle before the list: the visible
+                            # task table itself must own the shared animation.
+                            stage = frame.locator('#task-list-empty .loading-orbit')
+                            self.assertEqual(stage.count(), 1)
+                            self.assertTrue(frame.locator('#task-list-empty-message').evaluate('el => el.hidden'))
+                        else:
+                            stage = frame.locator('.loading-orbit').first
                         hidden = stage.evaluate(GEOMETRY)
                         self.assert_same_origin(hidden, f'{name} iframe before reveal')
                         page.wait_for_function(
