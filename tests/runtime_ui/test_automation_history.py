@@ -60,6 +60,35 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
         page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
         expect(page.locator('#automation-runs .task-row')).to_have_count(1)
 
+    def test_task_loading_survives_statistics_and_settles_on_list_response(self):
+        page = self.new_page()
+        self.mock_history(page)
+        pending = []
+        page.route('**/api/automation/runs?*', lambda route: pending.append(route))
+        try:
+            page.set_viewport_size({"width": 1792, "height": 856})
+            with page.expect_request(lambda request: '/api/automation/runs?' in request.url):
+                page.goto(f'{self.base_url}/automation?tab=runs', wait_until='domcontentloaded')
+            expect(page.locator('#dashboard-stats .stat-card')).to_have_count(4)
+            expect(page.locator('#task-list-empty .loading-orbit--stage')).to_be_visible()
+            expect(page.locator('#task-list-empty-message')).to_be_hidden()
+            self.assertEqual(page.locator('#workflow-pane-runs .loading-orbit').count(), 1)
+            self.assertEqual(page.locator('html').get_attribute('data-layout-state'), 'ready')
+            self.assertEqual(len(pending), 1)
+            pending.pop().fulfill(status=200, content_type='application/json', body=json.dumps({
+                'success': True, 'data': {'items': [], 'has_more': False}
+            }))
+            expect(page.locator('#task-list-empty .loading-orbit')).to_have_count(0)
+            expect(page.locator('#task-list-empty-message')).to_have_text('暂无自动化任务')
+            expect(page.locator('#task-list-empty-message')).to_be_visible()
+        finally:
+            for route in pending:
+                try:
+                    route.abort()
+                except Exception:
+                    pass
+            page.close()
+
     def test_task_table_and_detail_evidence(self):
         page = self.new_page()
         calls = self.mock_history(page)
