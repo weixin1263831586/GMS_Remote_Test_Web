@@ -460,21 +460,57 @@ window.GmsResources.listen(window, 'gms:embedded-workspace', event => {
     ).catch(error => toast(error.message));
 });
 window.GmsResources.listen(window, 'gms:embedded-visibility', syncAutomationAutoRefresh);
-syncAutomationAutoRefresh();
 
-window.GmsResources.listen(document, 'DOMContentLoaded', () => {
-    // 首屏区域占位：整页级容器渲染超新星动画，数据到达后被各自 load 覆盖。
-    for (const [id, label] of [
-        ['dashboard-stats', '正在加载任务统计...'],
-        ['ops-events', '正在加载运维事件...'],
-    ]) {
-        const box = document.getElementById(id);
-        setLoadingOrbit(box, label, true);
+// The actual list owns its first-load placeholder, independently of the
+// dashboard statistics and of the Shell's surface-ready lifecycle.
+function showAtsListLoading(kind) {
+    const empty = qs(kind + '-list-empty');
+    if (empty.dataset.listLoaded === 'true') return;
+    empty.hidden = false;
+    qs(kind + '-list-empty-message').hidden = true;
+    qs(kind + '-empty-create').hidden = true;
+    let host = empty.querySelector(':scope > [data-list-loading]');
+    if (!host) {
+        host = document.createElement('div');
+        host.dataset.listLoading = '';
+        empty.prepend(host);
     }
-    window.GmsEmbeddedWorkspace.markReady();
-    startAtsInitialData();
+    setLoadingOrbit(host, kind === 'task' ? '正在加载自动化任务…' : '正在加载定时计划…', true);
+}
 
-});
+async function readAtsList(kind, signal, read) {
+    const empty = qs(kind + '-list-empty');
+    const first = empty.dataset.listLoaded !== 'true';
+    if (first) showAtsListLoading(kind);
+    try {
+        const value = await read(signal);
+        if (!signal.aborted && first) {
+            empty.dataset.listLoaded = 'true';
+            empty.querySelector(':scope > [data-list-loading]')?.remove();
+            qs(kind + '-list-empty-message').hidden = false;
+        }
+        return value;
+    } catch (error) {
+        if (!signal.aborted && first) {
+            empty.querySelector(':scope > [data-list-loading]')?.remove();
+            const label = qs(kind + '-list-empty-message');
+            label.textContent = '加载失败，请刷新重试';
+            label.hidden = false;
+            empty.hidden = false;
+            qs(kind + '-empty-create').hidden = true;
+        }
+        throw error;
+    }
+}
+
+// All business scripts and the complete DOM are available at this point.
+// Publish layout readiness before starting polling or waiting for any API.
+showAtsListLoading('task');
+showAtsListLoading('plan');
+setLoadingOrbit(qs('ops-events'), '正在加载运维事件...', true);
+window.GmsEmbeddedWorkspace.markReady();
+syncAutomationAutoRefresh();
+startAtsInitialData();
 
 // A failed initial load can be retried through the existing Refresh action.
 function startAtsInitialData() {
