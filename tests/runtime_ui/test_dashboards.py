@@ -1122,6 +1122,13 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                             break
                         page.wait_for_timeout(100)
                     self.assertTrue(held_page, "The page script must still be intercepted")
+                    if workspace == "automation":
+                        shell = page.locator(selector).locator("..")
+                        expect(shell.locator(".embedded-frame-skeleton")).to_be_visible()
+                        expect(shell.locator(".embedded-frame-loading-chip")).to_be_hidden()
+                        expect(shell.locator(".embedded-frame-loading-spinner")).to_have_count(0)
+                        expect(frame.locator("#plan-list-empty .loading-orbit")).to_have_count(1)
+                        expect(frame.locator("#plan-list-empty-message")).to_be_hidden()
                     # Header and pane follow the saved tab before the page script ran.
                     expect(selected).to_have_attribute("aria-selected", "true")
                     expect(html_default).to_have_attribute("aria-selected", "false")
