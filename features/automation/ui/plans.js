@@ -147,7 +147,7 @@ function renderPlanTable() {
 }
 
 async function loadTestPlans({signal} = {}) {
-    return withAtsRead('plans', signal, readTestPlans);
+    return withAtsRead('plans', signal, currentSignal => readAtsList('plan', currentSignal, readTestPlans));
 }
 
 async function readTestPlans(signal) {
