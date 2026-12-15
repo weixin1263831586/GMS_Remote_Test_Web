@@ -528,7 +528,7 @@ body {
     display: block;
 }
 
-/* 重载时保留上一帧可用内容，只显示不拦截操作的轻量状态角标。 */
+/* 重载时保留上一帧可用内容；正常加载不再显示独立状态角标。 */
 .embedded-frame-shell[data-frame-has-content="true"] > .embedded-frame-loading {
     inset: 0;
     padding: 0;
@@ -540,15 +540,14 @@ body {
 }
 
 /* A painted header is not a ready surface. Keep the shared orbit until
-   the child has a stable layout; only an actual retained reload gets a chip. */
+   the child has a stable layout; a retained reload keeps its prior content. */
 .page-content[data-layout-state="painted"] > .embedded-frame-shell[data-frame-state="loading"] .embedded-frame-skeleton {
     display: grid;
 }
 
-/* Cold and header-painted loads use the orbit's own text row, like the
-   data-area loader. The delayed chip remains for retained content/errors. */
-.embedded-frame-shell[data-frame-state="loading"]:not([data-frame-has-content="true"]) .embedded-frame-loading-chip,
-.page-content[data-layout-state="painted"] > .embedded-frame-shell[data-frame-state="loading"] .embedded-frame-loading-chip {
+/* Normal loading uses the shared orbit or retains the prior content.
+   The status chip is reserved exclusively for errors. */
+.embedded-frame-shell[data-frame-state="loading"] .embedded-frame-loading-chip {
     display: none;
 }
 
@@ -567,10 +566,6 @@ body {
 .embedded-frame-shell[data-frame-state="error"] .embedded-frame-loading-chip {
     color: var(--danger-color);
     border-color: color-mix(in srgb, var(--danger-color) 45%, var(--border-color));
-}
-
-.embedded-frame-shell[data-frame-state="error"] .embedded-frame-loading-spinner {
-    display: none;
 }
 
 @media (max-width: 760px) {
@@ -604,8 +599,7 @@ body {
     .loading-orbit-bar::before,
     .loading-orbit-bar::after,
     .loading-orbit-card,
-    .loading-orbit-panel,
-    .embedded-frame-loading-spinner {
+    .loading-orbit-panel {
         animation: none;
     }
 
