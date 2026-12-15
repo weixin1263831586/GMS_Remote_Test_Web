@@ -539,6 +539,24 @@ body {
     display: none;
 }
 
+/* A painted header is not a ready surface. Keep the shared orbit until
+   the child has a stable layout; only an actual retained reload gets a chip. */
+.page-content[data-layout-state="painted"] > .embedded-frame-shell[data-frame-state="loading"] .embedded-frame-skeleton {
+    display: grid;
+}
+
+/* Cold and header-painted loads use the orbit's own text row, like the
+   data-area loader. The delayed chip remains for retained content/errors. */
+.embedded-frame-shell[data-frame-state="loading"]:not([data-frame-has-content="true"]) .embedded-frame-loading-chip,
+.page-content[data-layout-state="painted"] > .embedded-frame-shell[data-frame-state="loading"] .embedded-frame-loading-chip {
+    display: none;
+}
+
+.embedded-frame-shell[data-frame-state="loading"][data-frame-progress="visible"]:not([data-frame-has-content="true"]) .embedded-frame-skeleton .loading-orbit-text,
+.page-content[data-layout-state="painted"] > .embedded-frame-shell[data-frame-state="loading"][data-frame-progress="visible"] .embedded-frame-skeleton .loading-orbit-text {
+    visibility: visible;
+}
+
 .embedded-frame-shell[data-frame-has-content="true"] .embedded-frame-loading-chip {
     top: 12px;
     right: 12px;
