@@ -3298,6 +3298,12 @@
             "title": "Gerrit Patchset",
             "type": "string"
           },
+          "idempotency_key": {
+            "default": "",
+            "maxLength": 256,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
           "local_server": {
             "default": "",
             "title": "Local Server",
@@ -27629,6 +27635,7 @@
     },
     "/api/test/suites/extract-start": {
       "post": {
+        "description": "Start a background local extraction; the transfer service owns the rest.",
         "requestBody": {
           "content": {
             "application/json": {
