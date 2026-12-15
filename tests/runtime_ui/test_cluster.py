@@ -440,12 +440,14 @@ class RuntimeClusterTests(RuntimeUiHarness):
             expect(cluster.locator("#dashboard-stats")).to_have_attribute(
                 "aria-busy", "true"
             )
-            expect(cluster.locator("#dash-gauges")).to_contain_text(
-                "正在读取主机资源"
+            expect(cluster.locator("#tab-dashboard .loading-orbit--stage")).to_have_count(1)
+            expect(cluster.locator("#tab-dashboard .loading-orbit--stage")).to_be_visible()
+            expect(cluster.locator("#tab-dashboard .loading-orbit-text")).to_have_text(
+                "正在加载主机集群数据…"
             )
-            expect(cluster.locator("#dashboard-tests")).to_contain_text(
-                "正在读取测试状态"
-            )
+            expect(cluster.locator("#dashboard")).to_be_hidden()
+            expect(cluster.locator("#tab-management")).to_be_hidden()
+            expect(page.locator("#page-cluster .embedded-frame-loading-chip")).to_be_hidden()
             expect(
                 page.locator(
                     ".embedded-frame-shell:has(#cluster-frame) > .embedded-frame-loading"
@@ -513,6 +515,8 @@ class RuntimeClusterTests(RuntimeUiHarness):
                 "document.querySelector('#dashboard-stats').getAttribute('aria-busy') === 'false'"
             )
             expect(page.locator("#dashboard-stats .dash-stat-card")).to_have_count(5)
+            expect(page.locator("#dashboard")).to_be_visible()
+            expect(page.locator("#tab-dashboard .loading-orbit")).to_have_count(0)
             expect(page.locator("#dash-gauges-chart .dash-resource-table tbody tr")).to_have_count(2)
             expect(page.locator("#dash-device-pie .dist-row")).to_have_count(2)
             expect(page.locator("#dash-device-pie .dist-track .dist-segment")).to_have_count(2)
