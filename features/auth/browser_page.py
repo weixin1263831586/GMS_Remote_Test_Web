@@ -24,5 +24,7 @@ def browser_session_page(request: Request, html: str) -> HTMLResponse:
             f'<meta name="gms-browser-generation" content="{generation}">\n'
             '<script src="/static/js/browser-session.js"></script>\n')
     versioner = getattr(state, "browser_assets", None)
-    return HTMLResponse(version_browser_assets(html.replace("<head>", head, 1), versioner=versioner),
+    return HTMLResponse(version_browser_assets(
+        html.replace("<head>", head, 1), versioner=versioner, generation=generation,
+    ),
                         headers={"Cache-Control": "private, no-store"})
