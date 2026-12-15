@@ -494,6 +494,11 @@
                     return;
                 }
                 frame.dataset.documentLoaded = 'true';
+                // The current same-origin document is the authoritative fallback
+                // if a surface-ready message raced the parent listener.
+                if (frame.contentDocument?.documentElement?.dataset.layoutState === 'ready') {
+                    markLazyFrameReady(frame);
+                }
                 // 子文档已加载（defer 脚本先于 load 执行完毕），此时补发
                 // 页签聚焦消息让 ←/→ 首次进入即可用；无挂起时为空操作。
                 flushEmbeddedActiveTabFocus(frame);
