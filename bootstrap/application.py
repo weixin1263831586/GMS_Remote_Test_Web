@@ -41,7 +41,7 @@ from features.system.security_audit_utils import (
     summarize_audit_response,
 )
 from features.users import audit_request_identity
-from foundation.browser_assets import browser_deployment_generation
+from foundation.browser_assets import browser_deployment_generation, is_business_asset_url
 from foundation.error_model import register_api_error_handler
 from foundation.log_setup import correlated_logs
 from foundation.product import (
@@ -371,7 +371,8 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             }
             expected_generation = (
                 request.headers.get("X-GMS-Expected-Generation") if path.startswith("/api/")
-                else request.query_params.get("gms_generation") if path.startswith("/static/")
+                else request.query_params.get("gms_generation")
+                if path.startswith("/static/") or is_business_asset_url(path)
                 else None
             )
             if expected_generation and expected_generation != app.state.browser_generation:
