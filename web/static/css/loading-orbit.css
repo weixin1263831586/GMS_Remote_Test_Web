@@ -93,9 +93,8 @@
     line-height: 1.6;
 }
 
-/* 骨架屏的文字行只是几何占位：与数据区舞台同构（同高文字行把星轨中心
-   上推相同距离）才能保证揭示交接时圆心零位移。行内容不可见，状态文案
-   由下方角标（.embedded-frame-loading-chip）独家展示，避免两处重复文字。 */
+/* 骨架屏的文字行与数据区舞台同构，保持星轨圆心位置不变。
+   快速加载仅占位；慢加载由公共 Shell 状态选择器显示同一文字行。 */
 .embedded-frame-skeleton .loading-orbit-text {
     visibility: hidden;
 }
