@@ -1014,7 +1014,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             }
             self.assertEqual(visible["cold"], expected_orbit)
             self.assertEqual(visible["painted"], expected_orbit)
-            self.assertEqual(visible["retained"]["chipDisplay"], "inline-flex")
+            self.assertEqual(visible["retained"]["chipDisplay"], "none")
             self.assertEqual(visible["retained"]["orbitDisplay"], "none")
         finally:
             page.close()
