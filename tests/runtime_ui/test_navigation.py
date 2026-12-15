@@ -981,21 +981,41 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                 """() => {
                   const {shell, frame} = window.__deferredFrameFixture;
                   const chip = shell.querySelector('.embedded-frame-loading-chip');
-                  const result = {
+                  const orbit = shell.querySelector('.embedded-frame-skeleton');
+                  const label = orbit.querySelector('.loading-orbit-text');
+                  const snapshot = () => ({
                     progress: shell.dataset.frameProgress,
-                    chipVisibility: getComputedStyle(chip).visibility,
-                    text: chip.querySelector('.embedded-frame-loading-text').textContent,
-                  };
-                  shell.remove();
+                    chipDisplay: getComputedStyle(chip).display,
+                    orbitDisplay: getComputedStyle(orbit).display,
+                    labelVisibility: getComputedStyle(label).visibility,
+                    text: label.textContent,
+                  });
+                  const cold = snapshot();
+                  const parent = document.createElement('div');
+                  parent.className = 'page-content';
+                  parent.dataset.layoutState = 'painted';
+                  document.body.appendChild(parent);
+                  parent.appendChild(shell);
+                  shell.dataset.frameHasContent = 'true';
+                  const painted = snapshot();
+                  parent.dataset.layoutState = 'loading';
+                  const retained = snapshot();
+                  parent.remove();
                   delete window.__deferredFrameFixture;
-                  return result;
+                  return {cold, painted, retained};
                 }"""
             )
-            self.assertEqual(visible, {
+            expected_orbit = {
                 "progress": "visible",
-                "chipVisibility": "visible",
+                "chipDisplay": "none",
+                "orbitDisplay": "grid",
+                "labelVisibility": "visible",
                 "text": "页面仍在准备中…",
-            })
+            }
+            self.assertEqual(visible["cold"], expected_orbit)
+            self.assertEqual(visible["painted"], expected_orbit)
+            self.assertEqual(visible["retained"]["chipDisplay"], "inline-flex")
+            self.assertEqual(visible["retained"]["orbitDisplay"], "none")
         finally:
             page.close()
 
