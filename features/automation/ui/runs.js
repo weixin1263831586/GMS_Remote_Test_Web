@@ -15,7 +15,7 @@ async function loadRuns({signal} = {}) {
             catch (error) { toast(error.message); }
         });
     }
-    return withAtsRead('runs', signal, readRuns);
+    return withAtsRead('runs', signal, currentSignal => readAtsList('task', currentSignal, readRuns));
 }
 
 async function readRuns(signal) {
