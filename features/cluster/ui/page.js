@@ -40,6 +40,7 @@ function selectClusterDashboardTab(tab,{persist=true}={}){
  });
  document.getElementById('tab-dashboard').hidden=target!=='dashboard';
  document.getElementById('tab-management').hidden=target!=='management';
+ syncClusterDashboardLoading();
  // 顶部操作区跟随 Tab：概览只留刷新，管理 Tab 才显示搜索与添加主机。
  const manage=target==='management';
  const searchInput=document.getElementById('cluster-search');
@@ -79,8 +80,8 @@ selectClusterDashboardTab(initialClusterDashboardTab,{persist:false});
 // The active pane, underline and actions are now set together. Remove the
 // early CSS override only after that synchronous update.
 delete document.documentElement.dataset.clusterInitialTab;
-// 管理区的初始表格占位已在 HTML 中渲染，首轮请求期间不再
-// 注入固定定位、跨越整个 iframe 的星轨动画。
+// Dashboard uses the shared orbit while its first snapshot is pending.
+// Management retains the existing table-local skeletons.
 window.GmsResources.listen(window, 'resize', scheduleDashboardChartsResize, {passive:true});
 window.GmsResources.listen(window, 'resize', positionOpenWorkerDetails, {passive:true});
 if(typeof ResizeObserver!=='undefined'){
