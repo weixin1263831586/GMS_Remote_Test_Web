@@ -113,6 +113,16 @@ function setLoadingOrbit(box, text, stage) {
     return true;
 }
 
+// Declarative first-paint hosts reuse the same renderer as business reads.
+function mountDeclaredLoadingOrbits(root = document) {
+    for (const host of root.querySelectorAll('[data-loading-orbit]')) {
+        setLoadingOrbit(host, host.dataset.loadingOrbit, host.hasAttribute('data-loading-orbit-stage'));
+    }
+}
+// Classic workspace scripts load utils after the DOM markup, before business
+// chunks. Mount synchronously so a held entry chunk cannot leave plain text.
+mountDeclaredLoadingOrbits();
+
 function formatBytes(bytes, hideIfZero = false) {
     if (hideIfZero && (!bytes || bytes === '0')) return '';
     const numBytes = parseInt(bytes) || 0;
