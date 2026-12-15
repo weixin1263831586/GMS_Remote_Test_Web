@@ -7,12 +7,29 @@ function renderModeStatus(){
   ? `集群模式 · 本机 ${localId} · 远端派发${state.status.remote_dispatch_enabled?'已启用':'未启用'}`
   : `单机模式 · 本机 ${localId}`;
 }
+// One shared page-data loading stage, owned by the visible Dashboard tab.
+function syncClusterDashboardLoading(){
+ const pane=document.querySelector('#tab-dashboard');
+ const dashboard=document.querySelector('#dashboard');
+ if(!pane||!dashboard)return;
+ const loading=!clusterInitialRefreshSettled&&!pane.hidden;
+ let host=pane.querySelector(':scope > [data-dashboard-loading]');
+ dashboard.hidden=loading;
+ if(!loading){host?.remove();return}
+ if(!host){
+  host=document.createElement('div');
+  host.dataset.dashboardLoading='';
+  pane.prepend(host);
+ }
+ setLoadingOrbit(host,'正在加载主机集群数据…',true);
+}
 function renderDashboard(){
  const hasECharts=typeof echarts!=='undefined';
  const statsEl=document.querySelector('#dashboard-stats');if(!statsEl)return;
  // ECharts 资源可能早于首批接口返回并触发 renderDashboard。此时保留
  // page.html 的稳定骨架，不能用空 state 伪装成“加载完成”。
  if(!clusterInitialRefreshSettled)return;
+ syncClusterDashboardLoading();
  // 1. Overview stat cards
  const workersOnline=state.workers.filter(w=>w.status!=='offline').length;
  const workersOffline=state.workers.filter(w=>w.status==='offline').length;
