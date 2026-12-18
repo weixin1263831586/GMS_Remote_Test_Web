@@ -57,10 +57,6 @@ def _flag_path(pid: int | None = None) -> Path:
     return _shared_state.flag_path(pid)
 
 
-def _suppression_dir() -> Path:
-    return _shared_state.suppression_dir()
-
-
 def adb_daemon_suppressed(now: float | None = None) -> bool:
     """True while an AOA session holds the host adb daemon (cross-process).
 

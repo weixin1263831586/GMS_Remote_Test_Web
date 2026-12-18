@@ -165,7 +165,14 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                     const badges = [...document.querySelectorAll('#suite-browser-list .suite-type-badge')];
                     const cells = [...document.querySelectorAll('#reports-table-body .reports-type-cell')];
                     const colors = nodes => nodes.map(node => getComputedStyle(node).color);
+                    const select = document.createElement('select');
+                    document.body.append(select);
+                    renderGroupedSuiteOptions(select, _browserSuitesCache);
+                    const optionColors = types.map(type => getComputedStyle(
+                        [...select.options].find(option => option.value === '/fixture/' + type + '/tools')).color);
+                    select.remove();
                     return {
+                        optionColors,
                         suite: colors(badges),
                         sharedStatus: badges.every(node => node.classList.contains('ui-status')),
                         reports: colors(cells),
@@ -180,6 +187,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
             }""")
             self.assertTrue(result["sharedStatus"])
             self.assertEqual(result["suite"], result["reports"])
+            self.assertEqual(result["suite"], result["optionColors"])
             self.assertEqual(len(set(result["suite"][:5])), 5)
             self.assertEqual(result["suite"][5], result["suite"][1])
             self.assertEqual(result["suite"][6:8], [result["suite"][2]] * 2)
@@ -392,10 +400,18 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                 result["reportNameDataset"],
                 "2026.07.30_10.39.50.173_6846",
             )
-            self.assertEqual(
-                result["deletePrompt"],
-                "确定要删除报告 2026.07.30_10.39.50.173_6846 吗？此操作不可恢复。",
+            prompt = result["deletePrompt"]
+            self.assertIsInstance(prompt, dict)
+            self.assertEqual(prompt.get("confirmLabel"), "删除报告")
+            self.assertTrue(
+                any(
+                    field.get("value") == "2026.07.30_10.39.50.173_6846"
+                    for section in prompt.get("sections", [])
+                    for field in section.get("fields", [])
+                ),
+                prompt,
             )
+            self.assertTrue(prompt.get("risks"), prompt)
         finally:
             page.close()
 
@@ -1160,7 +1176,9 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
             self.assertEqual(email_requests[0]["to"], "qa@example.test")
             self.assertIn("CtsSampleTestCases", email_requests[0]["body"])
 
-            page.get_by_role("button", name="清除").evaluate(
+            page.locator("#report-active-file").get_by_role(
+                "button", name="关闭"
+            ).evaluate(
                 "button => button.click()"
             )
             expect(page.locator("#report-analysis-result")).to_be_hidden()

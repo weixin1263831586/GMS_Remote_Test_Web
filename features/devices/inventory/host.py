@@ -18,8 +18,11 @@ import threading
 
 from foundation import devices_port
 from foundation.cache import TTLCache
-from foundation.networking import split_host_port
+from foundation.command_result import CommandResult
+from foundation.networking import is_local_host, split_host_port
 
+from .. import runtime
+from ..support import SSHConnection
 from ..usbip.manager import usbip_manager
 
 
@@ -53,12 +56,22 @@ def _host_token(device_host: str) -> str:
     return (host or hostname).strip()
 
 
+def run_on_test_host_command(
+    config: dict, command: str, timeout: int = 10,
+) -> CommandResult:
+    """Execute one command on the local or remote SSH test host."""
+    if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
+        return runtime.run_local_shell_command(command, timeout)
+    with SSHConnection(config) as ssh:
+        return runtime.ssh_manager.execute_command(
+            ssh, command, timeout=timeout,
+        )
+
+
 def _run_on_test_host(command: str, timeout: int = 10):
     """在测试主机（本机或配置的 Ubuntu 主机）上执行只读命令。"""
-    from ..management_api import _run_on_test_host as runner
-
     config = usbip_manager.config_manager.load_config()
-    return runner(config, command, timeout)
+    return run_on_test_host_command(config, command, timeout)
 
 
 def _attached_usbip_serial_map() -> dict[tuple[str, str], str]:

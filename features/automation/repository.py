@@ -11,7 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from features.automation.artifacts import artifact_download_progress
+from features.automation.artifacts import artifact_download_progress, flash_staging_progress
 from features.automation.execution_fence import fence_is_current
 from features.automation.models import (
     RUN_STATUS_COMPLETED,
@@ -24,12 +24,27 @@ from features.automation.run_history import (
     encode_run_cursor,
     history_predicate,
 )
+from features.automation.run_system_events import (
+    DERIVED_DEDUP_PREFIX,
+    MAX_RUN_SYSTEM_EVENTS,
+    normalize_level,
+    sanitize_payload,
+    sanitize_system_message,
+    system_event_from_run_event,
+)
+from features.automation.run_system_events import (
+    MAPPING_VERSION as SYSTEM_EVENT_MAPPING_VERSION,
+)
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.task_lifecycle import idempotency_key, validate_transition
 from foundation.task_mirror import (
+    bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
+    reconcile_task_outbox_conflict,
     register_task_outbox_path,
     stage_task_mirror,
+    summarize_task_outbox,
 )
 from foundation.timestamps import try_parse_utc, utc_iso, utc_now
 
@@ -70,7 +85,9 @@ class AutomationStore:
     _REQUIRED_TABLES = frozenset({
         "automation_runs",
         "automation_run_events",
+        "automation_run_system_events",
         "automation_run_secrets",
+        "automation_store_meta",
     })
 
     def __init__(self, db_path: str | Path):
@@ -208,6 +225,29 @@ class AutomationStore:
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_automation_events_run ON automation_run_events(run_id, id)")
+            had_system_events = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation_run_system_events'"
+            ).fetchone()
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS automation_run_system_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL,
+                    trace_id TEXT NOT NULL DEFAULT '',
+                    component TEXT NOT NULL DEFAULT 'controller',
+                    stage TEXT NOT NULL DEFAULT '',
+                    level TEXT NOT NULL DEFAULT 'info',
+                    source TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL,
+                    payload_json TEXT NOT NULL DEFAULT '{}',
+                    dedup_key TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    UNIQUE(run_id, dedup_key)
+                )
+            """)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_automation_system_events_run "
+                "ON automation_run_system_events(run_id, id DESC)"
+            )
             for column, definition in {
                 "trace_id": "TEXT NOT NULL DEFAULT ''",
                 "event_type": "TEXT NOT NULL DEFAULT 'log'",
@@ -227,6 +267,20 @@ class AutomationStore:
                    WHERE trace_id=''"""
             )
             conn.execute("""
+                CREATE TABLE IF NOT EXISTS automation_store_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+            """)
+            mapping = SYSTEM_EVENT_MAPPING_VERSION
+            if not had_system_events or self._system_event_mapping_version(conn) != mapping:
+                self._rebuild_derived_system_events_conn(conn)
+                conn.execute(
+                    "INSERT INTO automation_store_meta(key, value) VALUES('system_event_mapping', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(mapping),),
+                )
+            conn.execute("""
                 CREATE TABLE IF NOT EXISTS automation_run_secrets (
                     run_id TEXT NOT NULL,
                     name TEXT NOT NULL,
@@ -238,6 +292,57 @@ class AutomationStore:
             """)
             ensure_task_outbox(conn)
         self.db_path.chmod(0o600)
+
+    @staticmethod
+    def _system_event_mapping_version(conn: sqlite3.Connection) -> str:
+        row = conn.execute(
+            "SELECT value FROM automation_store_meta WHERE key='system_event_mapping'"
+        ).fetchone()
+        return str(row[0]) if row and row[0] is not None else ''
+
+    def _rebuild_derived_system_events_conn(self, conn: sqlite3.Connection) -> None:
+        """Re-derive ``event:`` system rows from the run log, keeping explicit ones.
+
+        Controller/Worker components record their own system events (build,
+        command lifecycle, worker logs) with their own dedup keys and created
+        timestamps. A mapping upgrade only invalidates the rows derived from
+        ``automation_run_events``, so those are the only rows replaced.
+        """
+        conn.execute(
+            "DELETE FROM automation_run_system_events WHERE dedup_key LIKE ?",
+            (f'{DERIVED_DEDUP_PREFIX}%',),
+        )
+        self._backfill_system_events_conn(conn)
+
+    def _backfill_system_events_conn(self, conn: sqlite3.Connection) -> None:
+        """Rebuild derived system rows from the most recent run-log events."""
+        rows = conn.execute(
+            "SELECT * FROM automation_run_events ORDER BY id DESC LIMIT 20000"
+        ).fetchall()
+        for row in reversed(rows):
+            item = dict(row)
+            derived = system_event_from_run_event(item)
+            if not derived:
+                continue
+            self._insert_system_event_conn(
+                conn,
+                run_id=str(item.get('run_id') or ''),
+                trace_id=str(item.get('trace_id') or item.get('run_id') or ''),
+                component=derived['component'],
+                stage=derived['stage'],
+                level=derived['level'],
+                source=derived['source'],
+                message=derived['message'],
+                payload=derived.get('payload') or {},
+                dedup_key=derived.get('dedup_key') or '',
+                created_at=str(item.get('created_at') or utc_now_iso()),
+                prune=False,
+            )
+        for run_row in conn.execute(
+            "SELECT DISTINCT run_id FROM automation_run_system_events"
+        ).fetchall():
+            self._prune_system_events_conn(conn, str(run_row[0]))
+
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -296,7 +401,7 @@ class AutomationStore:
                     ),
                 )
             self.stage_run_projection(conn, values)
-        flush_task_outbox(self.db_path)
+        self._deliver_automation_outbox()
         return self.get_run(values["id"])
 
     def get_run_secret(self, run_id: str, name: str) -> str:
@@ -474,7 +579,8 @@ class AutomationStore:
         )
         result = "CASE WHEN json_valid(result_json) THEN result_json ELSE '{}' END"
         columns += (
-            f", json_object('artifact_download', json_extract({result}, '$.artifact_download'))"
+            f", json_object('artifact_download', json_extract({result}, '$.artifact_download'),"
+            f" 'flash_staging_progress', json_extract({result}, '$.flash_staging_progress'))"
             " AS artifact_progress_json"
             f", json_extract({result}, '$.resource_cleanup.state') AS resource_cleanup_state"
         )
@@ -486,9 +592,9 @@ class AutomationStore:
         has_more = len(rows) > limit
         items = [decorate_run_summary(dict(row)) for row in rows[:limit]]
         for item in items:
-            item['artifact_download'] = artifact_download_progress({
-                'result_json': item.pop('artifact_progress_json'),
-            })
+            progress = {'result_json': item.pop('artifact_progress_json')}
+            item['artifact_download'] = artifact_download_progress(progress)
+            item['flash_staging_progress'] = flash_staging_progress(progress)
         return {
             'items': items, 'has_more': has_more,
             'next_cursor': encode_run_cursor(items[-1]) if has_more else '',
@@ -575,40 +681,82 @@ class AutomationStore:
                     self.stage_run_projection(conn, current)
         if refused_unfenced or refused_stale_fence:
             return current, False
-        flush_task_outbox(self.db_path)
+        self._deliver_automation_outbox()
         if applied and target_status in TERMINAL_STATUSES and target_status != expected_status:
             self._record_terminal_receipt(current)
         return current, applied
 
+    def _deliver_automation_outbox(self) -> None:
+        """Flush committed run receipts, then repair quarantined outbox heads."""
+        flush_task_outbox(self.db_path)
+        for item in summarize_task_outbox(self.db_path).get("conflicts") or []:
+            self.repair_outbox_conflict(
+                seq=int(item["seq"]),
+                expected_reason=str(item.get("conflict_reason") or ""),
+            )
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver one quarantined automation run receipt after verifying domain truth."""
+        reason = str(expected_reason or "").strip()
+        if not reason:
+            return False
+        with sqlite_transaction(self._connect()) as conn:
+            row = conn.execute(
+                """SELECT o.seq, o.kind, o.task_id, o.owner_id, o.actor_id, o.status
+                   FROM task_status_outbox o
+                   WHERE o.seq=? AND o.conflict_reason=?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM task_status_outbox prior
+                         WHERE prior.kind=o.kind AND prior.task_id=o.task_id
+                           AND prior.owner_id=o.owner_id AND prior.seq<o.seq
+                     )""",
+                (int(seq), reason),
+            ).fetchone()
+        if row is None or row["kind"] != "automation_run":
+            return False
+        run = self.get_run(str(row["task_id"]))
+        if (
+            run is None
+            or run.get("status") != row["status"]
+            or str(run.get("created_by") or "") != str(row["owner_id"] or "")
+            or str(run.get("actor_id") or "") != str(row["actor_id"] or "")
+        ):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key("automation_run", row["task_id"], owner_id=row["owner_id"])
+        record = registry.get(durable_id, owner_id=row["owner_id"])
+        if record is None or record.actor_id != row["actor_id"]:
+            return False
+        target = str(row["status"])
+        if record.status != target and not validate_transition("automation_run", record.status, target):
+            return False
+        return reconcile_task_outbox_conflict(self.db_path, seq=int(seq), expected_reason=reason)
+
     @staticmethod
     def _record_terminal_receipt(run: dict[str, Any]) -> None:
         """Best-effort diagnosis receipt. The run row is already committed."""
-        try:
-            from features.diagnosis import bound_diagnosis_repository
+        from features.diagnosis import record_diagnosis_observation
 
-            repository = bound_diagnosis_repository()
-            if repository is None:
-                return
-            owner_id = str(run.get("created_by") or "").strip()
-            actor_id = str(run.get("actor_id") or "").strip()
-            run_id = str(run.get("id") or "").strip()
-            revision = str(run.get("state_version") or "").strip()
-            if not owner_id or not actor_id or not run_id or not revision:
-                return
-            repository.record_observation(
-                owner_id, actor_id, "automation_run", run_id,
-                fingerprint=run_id, evidence_revision=revision,
-                result={
-                    "read_model": {
-                        "kind": "automation_run",
-                        "run_id": run_id,
-                        "status": run.get("status"),
-                    },
-                    "outcome": str(run.get("status") or ""),
+        run_id = str(run.get("id") or "").strip()
+        record_diagnosis_observation(
+            str(run.get("created_by") or ""),
+            str(run.get("actor_id") or ""),
+            "automation_run",
+            run_id,
+            fingerprint=run_id,
+            evidence_revision=str(run.get("state_version") or ""),
+            result={
+                "read_model": {
+                    "kind": "automation_run",
+                    "run_id": run_id,
+                    "status": run.get("status"),
                 },
-            )
-        except Exception:
-            logger.exception("Automation run receipt was not stored for %s", run.get("id"))
+                "outcome": str(run.get("status") or ""),
+            },
+            context_label="Automation run",
+        )
 
     @staticmethod
     def _lease_expiry(seconds: int) -> str:
@@ -621,7 +769,7 @@ class AutomationStore:
         """Return one claimable run row, including its current lease columns."""
         terminal = sorted(TERMINAL_STATUSES)
         placeholders = ", ".join("?" for _ in terminal)
-        columns = ('id,lease_owner,lease_expires_at,trace_id,execution_generation,'
+        columns = ('id,status,lease_owner,lease_expires_at,trace_id,execution_generation,'
                    'created_by,actor_id,recovery_count')
         if run_id:
             return conn.execute(
@@ -744,11 +892,22 @@ class AutomationStore:
     def _record_recovery(self, conn: sqlite3.Connection, run_id: str, previous: sqlite3.Row,
                          token: str) -> None:
         """The recovery receipt must commit with the new execution generation."""
+        expiry = try_parse_utc(str(previous["lease_expires_at"] or ""))
+        expired_seconds = (
+            max(0, int((utc_now() - expiry).total_seconds())) if expiry is not None else None
+        )
+        payload: dict[str, Any] = {
+            "previous_fence": bool(previous["lease_owner"]), "new_fence": bool(token),
+            "generation": previous["execution_generation"] + 1,
+            "status": str(previous["status"] or ""),
+            "recovery_count": int(previous["recovery_count"] or 0) + 1,
+        }
+        if expired_seconds is not None:
+            payload["lease_expired_seconds"] = expired_seconds
         self._insert_event(
             conn, run_id, "recovery", "warning",
             "Controller reclaimed an expired automation lease",
-            {"previous_fence": bool(previous["lease_owner"]), "new_fence": bool(token),
-             "generation": previous["execution_generation"] + 1},
+            payload,
             trace_id=str(previous["trace_id"] or run_id), event_type="run.recovered",
             operation_id=f"{run_id}:recovered:{previous['execution_generation'] + 1}", from_status="", to_status="",
         )
@@ -763,40 +922,60 @@ class AutomationStore:
             )
 
     def renew_claim(self, run_id: str, token: str, lease_seconds: int = 120) -> bool:
-        with sqlite_transaction(self._connect()) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            current = self._row_to_dict(conn.execute(
-                "SELECT * FROM automation_runs WHERE id=?", (run_id,),
-            ).fetchone())
-            if (current is None or not token or current["lease_owner"] != token
-                    or not fence_is_current(current)):
-                return False
-            cursor = conn.execute(
-                """UPDATE automation_runs SET lease_expires_at=?
-                   WHERE id=? AND lease_owner=?
-                     AND julianday(lease_expires_at) > julianday('now')""",
-                (self._lease_expiry(lease_seconds), run_id, token),
-            )
-        return cursor.rowcount == 1
+        import time
 
-    def lease_terminal_run(self, run_id: str, lease_seconds: int = 120) -> str:
+        for attempt in range(3):
+            now = utc_now_iso()
+            try:
+                with sqlite_transaction(self._connect()) as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    current = self._row_to_dict(conn.execute(
+                        "SELECT * FROM automation_runs WHERE id=?", (run_id,),
+                    ).fetchone())
+                    if (current is None or not token or current["lease_owner"] != token
+                            or not fence_is_current(current)):
+                        return False
+                    if self.lease_expired(str(current.get("lease_expires_at") or ""), now):
+                        return False
+                    cursor = conn.execute(
+                        """UPDATE automation_runs SET lease_expires_at=?
+                           WHERE id=? AND lease_owner=?
+                             AND julianday(lease_expires_at) > julianday(?)""",
+                        (self._lease_expiry(lease_seconds), run_id, token, now),
+                    )
+                return cursor.rowcount == 1
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                    raise
+                if attempt == 2:
+                    raise
+                time.sleep(0.15 * (attempt + 1))
+        return False
+
+    def lease_terminal_run(
+        self, run_id: str, lease_seconds: int = 120, *, include_reconcile: bool = False,
+    ) -> str:
         """Take a short mutual-exclusion lease on a finished run's leftovers.
 
         Releasing a completed run's device reservation is not a state
         transition, so it needs no execution fence: a compare-and-swap on the
         lease column is enough to keep two cleanups from running at once.
+        ``include_reconcile`` is the operator-reviewed path: it also leases
+        terminal runs whose cleanup is durably ``reconcile_required``.
         Returns the token to pass back, or ``''`` when another holder or an
         unfinished run refuses the lease.
         """
         token = uuid.uuid4().hex
         now = utc_now_iso()
+        cleanup = ("json_extract(CASE WHEN json_valid(result_json) THEN result_json ELSE '{}' END,"
+                   "                                                     '$.resource_cleanup.state')")
+        pending_states = "'pending'" + (",'reconcile_required'" if include_reconcile else "")
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
-                """UPDATE automation_runs SET lease_owner=?, lease_expires_at=?
+                f"""UPDATE automation_runs SET lease_owner=?, lease_expires_at=?
                    WHERE id=? AND (status=? OR (status IN ('failed','jenkins_failed','artifact_missing','flash_failed','aoa_failed','wifi_failed','test_failed','analysis_failed','reporting_failed','cancelled')
-                     AND json_extract(CASE WHEN json_valid(result_json) THEN result_json ELSE '{}' END,
-                                      '$.resource_cleanup.state')='pending'))
+                     AND {cleanup} IN ({pending_states})))
                      AND (lease_owner='' OR lease_expires_at=''
                           OR julianday(lease_expires_at)<=julianday(?))""",
                 (token, self._lease_expiry(lease_seconds), run_id, RUN_STATUS_COMPLETED, now),
@@ -850,7 +1029,23 @@ class AutomationStore:
              operation_id, from_status, to_status, created_at),
         )
         row = conn.execute('SELECT * FROM automation_run_events WHERE id = ?', (cur.lastrowid,)).fetchone()
-        return dict(row)
+        inserted = dict(row)
+        derived = system_event_from_run_event(inserted)
+        if derived:
+            AutomationStore._insert_system_event_conn(
+                conn,
+                run_id=run_id,
+                trace_id=trace_id,
+                component=derived['component'],
+                stage=derived['stage'],
+                level=derived['level'],
+                source=derived['source'],
+                message=derived['message'],
+                payload=derived.get('payload') or {},
+                dedup_key=derived.get('dedup_key') or '',
+                created_at=created_at,
+            )
+        return inserted
 
     def list_events(self, run_id: str) -> list[dict[str, Any]]:
         with sqlite_transaction(self._connect()) as conn:
@@ -859,3 +1054,157 @@ class AutomationStore:
                 (run_id,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    @staticmethod
+    def _insert_system_event_conn(
+        conn: sqlite3.Connection,
+        *,
+        run_id: str,
+        trace_id: str,
+        component: str,
+        stage: str,
+        level: str,
+        source: str,
+        message: str,
+        payload: dict[str, Any] | None,
+        dedup_key: str,
+        created_at: str = '',
+        prune: bool = True,
+    ) -> bool:
+        """Insert one sanitized system event; dedup and bound rows per run."""
+        run_id = str(run_id or '').strip()
+        if not run_id:
+            return False
+        clean_level = normalize_level(level)
+        clean_component = sanitize_system_message(component).strip()[:32] or 'controller'
+        clean_stage = sanitize_system_message(stage).strip()[:64] or clean_component
+        clean_source = sanitize_system_message(source).strip()[:96]
+        clean_message = sanitize_system_message(message).strip()[:2000]
+        if not clean_message:
+            clean_message = clean_stage
+        clean_dedup = str(dedup_key or '').strip()[:200] or f'auto-{uuid.uuid4().hex}'
+        clean_payload = sanitize_payload(payload or {})
+        cursor = conn.execute(
+            """INSERT OR IGNORE INTO automation_run_system_events
+               (run_id,trace_id,component,stage,level,source,message,
+                payload_json,dedup_key,created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (
+                run_id,
+                str(trace_id or run_id)[:128],
+                clean_component,
+                clean_stage,
+                clean_level,
+                clean_source,
+                clean_message,
+                json.dumps(clean_payload, ensure_ascii=False, separators=(',', ':')),
+                clean_dedup,
+                created_at or utc_now_iso(),
+            ),
+        )
+        if cursor.rowcount != 1:
+            return False
+        if prune:
+            AutomationStore._prune_system_events_conn(conn, run_id)
+        return True
+
+    @staticmethod
+    def _prune_system_events_conn(conn: sqlite3.Connection, run_id: str) -> None:
+        """Keep the newest bounded system rows for one run."""
+        conn.execute(
+            """DELETE FROM automation_run_system_events
+               WHERE run_id=? AND id NOT IN (
+                   SELECT id FROM automation_run_system_events
+                   WHERE run_id=? ORDER BY id DESC LIMIT ?
+               )""",
+            (run_id, run_id, MAX_RUN_SYSTEM_EVENTS),
+        )
+
+    def record_system_event(
+        self,
+        *,
+        run_id: str,
+        component: str = 'controller',
+        stage: str = '',
+        level: str = 'info',
+        source: str = '',
+        message: str = '',
+        payload: dict[str, Any] | None = None,
+        trace_id: str = '',
+        dedup_key: str = '',
+    ) -> bool:
+        """Persist one run-scoped system event; unknown runs are dropped."""
+        with sqlite_transaction(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            run = conn.execute(
+                "SELECT trace_id FROM automation_runs WHERE id=?", (run_id,),
+            ).fetchone()
+            if run is None:
+                return False
+            return self._insert_system_event_conn(
+                conn,
+                run_id=run_id,
+                trace_id=trace_id or str(run['trace_id'] or run_id),
+                component=component,
+                stage=stage,
+                level=level,
+                source=source,
+                message=message,
+                payload=payload or {},
+                dedup_key=dedup_key,
+            )
+
+    def list_system_events(
+        self,
+        run_id: str,
+        *,
+        level: str = '',
+        query: str = '',
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return one page of system events, newest first, bounded per run."""
+        limit = max(1, min(int(limit or 100), 200))
+        offset = max(0, int(offset or 0))
+        where = ['run_id=?']
+        params: list[Any] = [run_id]
+        clean_level = {
+            'error': 'error', 'err': 'error', 'critical': 'error', 'failed': 'error',
+            'warning': 'warning', 'warn': 'warning', 'info': 'info',
+        }.get(str(level or '').strip().lower(), '')
+        if clean_level:
+            where.append('level=?')
+            params.append(clean_level)
+        text = str(query or '').strip().lower()
+        if text:
+            columns = ('message', 'component', 'stage', 'source')
+            where.append('(' + ' OR '.join(
+                f'instr(lower({column}), ?) > 0' for column in columns) + ')')
+            params.extend([text[:120]] * len(columns))
+        predicate = ' AND '.join(where)
+        with sqlite_transaction(self._connect()) as conn:
+            total = int(conn.execute(
+                f'SELECT COUNT(*) FROM automation_run_system_events WHERE {predicate}',
+                params,
+            ).fetchone()[0])
+            rows = conn.execute(
+                f'SELECT * FROM automation_run_system_events WHERE {predicate} '
+                'ORDER BY id DESC LIMIT ? OFFSET ?',
+                [*params, limit, offset],
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item['payload'] = json.loads(item.pop('payload_json') or '{}')
+            except (TypeError, ValueError):
+                item['payload'] = {}
+            items.append(item)
+        return {
+            'items': items,
+            'total': total,
+            'limit': limit,
+            'offset': offset,
+            'has_more': offset + len(items) < total,
+            'max_events': MAX_RUN_SYSTEM_EVENTS,
+        }

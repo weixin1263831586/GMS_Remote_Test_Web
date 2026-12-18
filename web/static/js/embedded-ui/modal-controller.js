@@ -34,20 +34,23 @@
         _baseZIndex: 10000,
         _stackStep: 20,
 
-        open: function (modalId) {
+        open: function (modalId, {restore = false} = {}) {
             var modal = document.getElementById(modalId);
             if (!modal) return;
+            var origin = document.activeElement;
             var existing = this._stack.indexOf(modalId);
             if (existing !== -1) this._stack.splice(existing, 1);
             this._stack.push(modalId);
-            if (!this._focusOrigins.has(modalId)) {
-                this._focusOrigins.set(modalId, document.activeElement);
-            }
             modal.classList.add('show');
+            var restoring = ModalLifecycle.prepareWindowOpen(modalId, restore);
+            if (!this._focusOrigins.has(modalId)) {
+                this._focusOrigins.set(modalId, (restoring && ModalLifecycle.minimizedOrigin(modalId)) || origin);
+            }
             this._ensureListeners();
             this.sync();
             var self = this;
-            window.requestAnimationFrame(function () { self._focusModal(modalId); });
+            var focused = restoring && ModalLifecycle.finishMinimizedRestore(modalId);
+            if (!focused) window.requestAnimationFrame(function () { self._focusModal(modalId); });
         },
 
         registerDynamic: function (modal, options = {}) {
@@ -61,14 +64,18 @@
             return modal;
         },
 
-        close: function (modalId) {
+        close: function (modalId, {minimizing = false} = {}) {
+            var minimized = !minimizing && ModalLifecycle.clearMinimized(modalId);
+            if (minimized?.origin && !this._focusOrigins.has(modalId)) {
+                this._focusOrigins.set(modalId, minimized.origin);
+            }
             if (this._dynamicModals.has(modalId)) {
                 this.remove(modalId);
                 return;
             }
             var modal = document.getElementById(modalId);
             if (modal) {
-                ModalLifecycle.invalidateRequests(modal);
+                if (!minimizing) ModalLifecycle.invalidateRequests(modal);
                 modal.classList.remove('show');
                 modal.inert = false;
                 modal.setAttribute('aria-hidden', 'true');
@@ -80,11 +87,16 @@
             // 先释放自己的 background inert（sync），再恢复焦点：origin 若
             // 仍处于 inert，浏览器会直接拒绝 .focus()。
             this.sync();
-            this._restoreFocus(modalId);
+            if (ModalLifecycle.shouldRestoreClosedWindowFocus(minimized)) this._restoreFocus(modalId);
+            else this._focusOrigins.delete(modalId);
         },
 
         // 动态创建后随取消/关闭从 DOM 移除的 modal（Redmine 弹框模式）。
         remove: function (modalId) {
+            var minimized = ModalLifecycle.clearMinimized(modalId);
+            if (minimized?.origin && !this._focusOrigins.has(modalId)) {
+                this._focusOrigins.set(modalId, minimized.origin);
+            }
             var onClose = this._dynamicModals.get(modalId);
             this._dynamicModals.delete(modalId);
             var modal = document.getElementById(modalId);
@@ -95,8 +107,30 @@
             var index = this._stack.indexOf(modalId);
             if (index !== -1) this._stack.splice(index, 1);
             this.sync();
-            this._restoreFocus(modalId);
+            if (ModalLifecycle.shouldRestoreClosedWindowFocus(minimized)) this._restoreFocus(modalId);
+            else this._focusOrigins.delete(modalId);
             if (typeof onClose === 'function') onClose();
+        },
+
+        minimize: function (modalId, message) {
+            if (!this.isOpen(modalId) || this._dynamicModals.has(modalId)) return;
+            return ModalLifecycle.minimizeWindow(modalId, {
+                message, origin: this._focusOrigins.get(modalId),
+                hide: () => this.close(modalId, {minimizing: true}),
+            });
+        },
+
+        restore: function (modalId) {
+            this.open(modalId, {restore: true});
+        },
+
+        isMinimized: function (modalId) {
+            return ModalLifecycle.isMinimized(modalId);
+        },
+
+        closeAll: function () {
+            [...this._stack].reverse().forEach(id => this.close(id));
+            ModalLifecycle.minimizedIds().forEach(id => this.close(id));
         },
 
         closeTopmost: function () {
@@ -199,7 +233,7 @@
                 // 嵌套 modal 关闭：焦点回到剩余栈顶 modal，而不是跳回背景
                 //（背景此刻仍在 inert，直接 focus(origin) 会被拒绝）。
                 this._focusModal(this._stack[this._stack.length - 1]);
-            } else if (origin && origin.isConnected && typeof origin.focus === 'function') {
+            } else if (ModalLifecycle.isVisibleFocusTarget(origin)) {
                 origin.focus({ preventScroll: true });
             }
         }

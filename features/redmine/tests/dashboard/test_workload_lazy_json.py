@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -59,11 +59,8 @@ class WorkloadLazyJsonTests(unittest.TestCase):
                 calls.append(value)
                 return real_loads(value)
 
-            with patch("features.redmine.repository.queries.datetime") as mocked_datetime, \
+            with patch("features.redmine.repository.queries.utc_now", return_value=datetime(2026, 6, 13, 12, 0, 0, tzinfo=timezone.utc)), \
                     patch.object(json, "loads", side_effect=counting_loads):
-                mocked_datetime.now.return_value = datetime(2026, 6, 13, 12, 0, 0)
-                mocked_datetime.min = datetime.min
-                mocked_datetime.fromisoformat = datetime.fromisoformat
                 stats = db.get_workload_statistics(owner_names=["张三"], stale_days=3, list_limit=10)
 
             # 返回结构不变：计数与趋势桶和全量 decode 时代一致。
@@ -88,10 +85,7 @@ class WorkloadLazyJsonTests(unittest.TestCase):
             db.upsert_issue(_issue(202, "张三", journals=[{
                 "user": "客户", "created_on": "2026-06-12T00:00:00", "notes": "请处理",
             }]))
-            with patch("features.redmine.repository.queries.datetime") as mocked_datetime:
-                mocked_datetime.now.return_value = datetime(2026, 6, 13, 12, 0, 0)
-                mocked_datetime.min = datetime.min
-                mocked_datetime.fromisoformat = datetime.fromisoformat
+            with patch("features.redmine.repository.queries.utc_now", return_value=datetime(2026, 6, 13, 12, 0, 0, tzinfo=timezone.utc)):
                 stats = db.get_workload_statistics(owner_names=["张三"], stale_days=3, list_limit=10)
 
             self.assertEqual(stats["missing_test_report"], 1)

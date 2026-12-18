@@ -51,7 +51,6 @@ RESOURCE_FILES = (
 )
 RUNTIME_ASSETS = (
     "tools/tesseract",
-    "tools/jadx",
     "tools/upgrade_tool",
     "tools/adbproxy-rs/dist",
     "tools/gms-worker-native/dist",

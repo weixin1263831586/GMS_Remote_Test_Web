@@ -11,6 +11,7 @@ from .access import (
     principal_display_name,
     principal_owner_id,
     principal_owner_id_when_auth_required,
+    request_owner_scope,
     require_agent_scope,
     require_authenticated_user,
     require_authenticated_user_when_auth_required,
@@ -38,6 +39,8 @@ from .authority import (
     machine_has_permission,
     mint_capability_token,
     require_human_automation_creator,
+    sign_scoped_payload,
+    verify_scoped_payload,
 )
 from .browser_page import browser_actor_key, browser_session_page
 from .request_security import (
@@ -89,6 +92,7 @@ __all__ = [
     "principal_display_name",
     "principal_owner_id",
     "principal_owner_id_when_auth_required",
+    "request_owner_scope",
     "require_agent_scope",
     "require_authenticated_user",
     "require_authenticated_user_when_auth_required",
@@ -106,6 +110,8 @@ __all__ = [
     "require_role_when_auth_required",
     "router",
     "secure_cookies_enabled",
+    "sign_scoped_payload",
     "validate_websocket_request",
+    "verify_scoped_payload",
     "websocket_origin_allowed",
 ]

@@ -46,6 +46,15 @@ def _business_asset_path(url: str, project_root: Path) -> Path:
     raise FileNotFoundError("unknown business asset URL")
 
 
+def is_business_asset_url(url: str) -> bool:
+    """Recognize the existing UI route namespace, without treating APIs as assets."""
+    try:
+        _business_asset_path(url, Path())
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def business_asset_response(url: str, media_type: str):
     """Serve an already allowlisted business asset without public caching."""
     from fastapi.responses import Response
@@ -139,23 +148,29 @@ class StaticAssetVersioner:
         except OSError:
             return None
 
-    def rewrite(self, source: str):
+    def rewrite(self, source: str, *, generation: str = ""):
         def substitute(match):
             url = match.group(2)
             digest = self.digest(url)
             if digest is None:
                 return match.group(0)
-            return f"{match.group(1)}{url}?v={digest}{match.group(4)}"
+            # Feature scripts are served by their own routes, not StaticFiles.
+            # Bind parser-loaded business assets to the same deployment fence
+            # as API requests and dynamic static imports.
+            suffix = f"&amp;gms_generation={generation}" if generation and is_business_asset_url(url) else ""
+            return f"{match.group(1)}{url}?v={digest}{suffix}{match.group(4)}"
 
         source = _TAG_ASSET_URL.sub(substitute, source)
         return _CSS_ASSET_URL.sub(substitute, source)
 
 
-def version_browser_assets(source: str, *, versioner: StaticAssetVersioner | None = None) -> str:
+def version_browser_assets(
+    source: str, *, versioner: StaticAssetVersioner | None = None, generation: str = "",
+) -> str:
     """Version local assets using the application-owned registry when available."""
     if versioner is None:
         versioner = StaticAssetVersioner(Path(__file__).resolve().parents[1] / "web" / "static")
-    return versioner.rewrite(source)
+    return versioner.rewrite(source, generation=generation)
 
 
 

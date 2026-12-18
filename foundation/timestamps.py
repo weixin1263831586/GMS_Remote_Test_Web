@@ -6,7 +6,7 @@ import os
 import re
 import sqlite3
 from collections.abc import Collection
-from datetime import datetime, time, timedelta, timezone, tzinfo
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -99,6 +99,17 @@ def utc_iso_seconds_offset() -> str:
 def utc_iso_precise() -> str:
     """Fixed microsecond precision for ATS ordering."""
     return utc_iso(timespec="microseconds")
+
+
+def normalize_iso_date(value: Any) -> str:
+    """Return canonical ``YYYY-MM-DD`` when ``value`` is a valid ISO date, else ``""``."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return ""
 
 
 def local_calendar_date(value: Any, *, zone: ZoneInfo | None = None) -> str:

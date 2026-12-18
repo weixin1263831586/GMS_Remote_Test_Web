@@ -1,5 +1,4 @@
-// Single reveal controller for explicit password-input-wrap fields.
-// All actions use the existing CSP-safe act-bridge; no network or storage.
+// Single reveal controller for explicit password-input-wrap fields; actions use the existing CSP-safe act-bridge, no network or storage.
 (function () {
     'use strict';
     let active = null;

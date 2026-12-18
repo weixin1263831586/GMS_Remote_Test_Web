@@ -44,6 +44,11 @@ class FakeSshManager:
 
     def execute_command(self, _ssh, command, timeout=None):
         self.commands.append(command)
+        if "curl -fL" in command:
+            return CommandResult(
+                stdout="/home/test user/Software/scrcpy-linux-x86_64-v3.3.4/scrcpy\n",
+                stderr="", code=0,
+            )
         if command.startswith("curl "):
             return CommandResult(stdout="200", stderr="", code=0)
         if command.startswith("ls -d "):
@@ -54,7 +59,7 @@ class FakeSshManager:
             return CommandResult(stdout=self.android_release, stderr="", code=0)
         if command == "which scrcpy":
             return CommandResult(stdout="/usr/bin/scrcpy\n", stderr="", code=0)
-        if command == "scrcpy --help":
+        if "--help" in command:
             return CommandResult(stdout="--no-audio\n" if self.audio_supported else "", stderr="", code=0)
         if "pgrep -f" in command:
             return CommandResult(stdout="RUNNING\n", stderr="", code=0)
@@ -263,9 +268,10 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         })
         # 直连 URL 对浏览器不可达，不再下发。
         self.assertNotIn("url", body["vnc_sessions"][0])
-        self.assertTrue(any("scrcpy -s ABC-123" in cmd for cmd in ssh_manager.commands))
-        self.assertFalse(any("scrcpy -s OPEN-456" in cmd for cmd in ssh_manager.commands))
-        launch = next(cmd for cmd in ssh_manager.commands if "nohup scrcpy" in cmd)
+        expected_launch = "'/home/test user/Software/scrcpy-linux-x86_64-v3.3.4/scrcpy' -s ABC-123"
+        self.assertTrue(any(expected_launch in cmd for cmd in ssh_manager.commands))
+        self.assertFalse(any("-s OPEN-456" in cmd and "nohup " in cmd for cmd in ssh_manager.commands))
+        launch = next(cmd for cmd in ssh_manager.commands if "nohup " in cmd and expected_launch in cmd)
         self.assertIn("ADB='/opt/platform tools/adb'", launch)
         self.assertIn("--no-audio", launch)
         self.assertIn("</dev/null", launch)

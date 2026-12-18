@@ -121,13 +121,17 @@ class ResponsiveViewportE2ETests(runtime_ui_smoke.RuntimeUiHarness):
                 with self.subTest(viewport=viewport, frame=page_name):
                     page.evaluate("name => window.switchPage(name)", page_name)
                     page.wait_for_function(
-                        "sel => Boolean(document.querySelector(sel)?.getAttribute('src'))",
+                        "sel => {"
+                        " const el = document.querySelector(sel);"
+                        " const shell = el?.closest('.embedded-frame-shell');"
+                        " return Boolean(el?.getAttribute('src')) && (!shell || shell.dataset.frameState === 'ready');"
+                        "}",
                         arg=frame_selector,
                         timeout=15000,
                     )
                     frame = self.frame_for(page, frame_selector)
                     frame.wait_for_function(
-                        "document.readyState === 'complete'"
+                        "location.href !== 'about:blank' && document.readyState === 'complete'"
                     )
                     result = frame.evaluate(OVERFLOW_SCRIPT, _OVERFLOW_TOLERANCE_PX)
                     self.assertLessEqual(

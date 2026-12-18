@@ -92,7 +92,7 @@ function renderIssuesList(issues) {
   box.innerHTML = issues.map(renderIssueCard).join('');
   if (pendingWorkspaceIssueId) {
     const card = box.querySelector(`.issue-card[data-issue-id="${CSS.escape(pendingWorkspaceIssueId)}"]`);
-    if (card) setTimeout(function() { card.scrollIntoView({behavior: 'smooth', block: 'start'}); }, 0);
+    if (card) window.GmsResources.timeout(function() { if (card.isConnected) card.scrollIntoView({behavior: 'smooth', block: 'start'}); }, 0);
   }
 }
 

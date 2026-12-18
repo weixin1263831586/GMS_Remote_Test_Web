@@ -26,10 +26,24 @@
 }
 .aoa-column > * { flex-shrink: 0; }
 .aoa-screen-column { container-type: inline-size; }
-.aoa-config-column .aoa-form-grid, .aoa-config-column .aoa-device-selectors { gap: var(--ui-spacing-xs) var(--ui-spacing-sm); }
-.aoa-config-name-row, .aoa-profile-picker { align-items: center; display: flex; gap: var(--ui-spacing-sm); min-width: 0; }
-.aoa-config-name-row > input, .aoa-profile-picker > select { flex: 1; }
-.aoa-config-name-row > label, .aoa-config-name-row > button, .aoa-profile-picker > button { flex: none; white-space: nowrap; }
+.aoa-config-column :is(.aoa-form-grid, .aoa-device-selectors) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ui-spacing-sm);
+}
+.aoa-config-name-row,
+.aoa-config-column :is(.aoa-form-grid, .aoa-device-selectors, .aoa-replay-runner) > label {
+    display: grid;
+    grid-template-columns: 6em minmax(0, 1fr);
+    align-items: center;
+    gap: var(--ui-spacing-xs);
+    min-width: 0;
+}
+.aoa-config-name-row { grid-template-columns: 6em minmax(0, 1fr) auto; }
+.aoa-config-name-row > label, .aoa-config-name-row > button { white-space: nowrap; }
+.aoa-config-column :is(.aoa-form-grid, .aoa-device-selectors, .aoa-replay-runner) > label > span {
+    overflow-wrap: anywhere;
+}
+.aoa-profile-actions, .aoa-replay-actions { justify-content: flex-end; }
 
 .aoa-column-heading {
     justify-content: space-between;
@@ -56,25 +70,19 @@
 }
 /* Keep the live status readable when long operation messages compete with actions. */
 .aoa-column-heading #aoa-run-status { display: block; min-width: calc(2em + 2 * var(--ui-status-padding-inline) + 2px); }
-.aoa-inline-actions { align-items: center; display: flex; flex-wrap: wrap; gap: var(--ui-spacing-xs); }
+.aoa-inline-actions { align-items: center; display: flex; flex-wrap: wrap; gap: var(--ui-spacing-sm); }
 /* 回放控制按钮（暂停/继续/停止）藏在 ③ 列动作组里，仅回放时出现：
    .btn-xxs 的 display:inline-flex 会覆盖 hidden 属性，需要显式豁免。 */
 .aoa-inline-actions button[hidden] { display: none !important; }
 .aoa-heading-divider { background: var(--border-color); flex: none; height: 16px; width: 1px; }
 
 #aoa-panel button { margin: 0; }
-#aoa-panel input[type="text"], #aoa-panel input[type="number"], #aoa-panel select {
+#aoa-panel input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), #aoa-panel select {
     background: var(--darker-bg);
     color: var(--text-primary);
 
     line-height: var(--ui-control-line-height);
     margin: 0;
-    padding-inline: var(--ui-field-inset);
-}
-#aoa-panel select:not([multiple]):not([size]) { padding-inline-start: max(0px, calc(var(--ui-field-inset) - var(--ui-native-select-inset))); }
-#aoa-panel :is(input[type="text"], input[type="number"], select):not(:where(.ui-workspace-control, .ui-control--dense)) {
-    height: var(--ui-control-height);
-    padding-block: 0;
 }
 #aoa-panel input::placeholder { color: var(--text-secondary); opacity: .8; }
 
@@ -83,7 +91,6 @@
     gap: 10px;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
-.aoa-form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .aoa-device-selectors.aoa-record-selectors {
     display: grid;
     padding-inline: 0;
@@ -110,7 +117,7 @@
     gap: 5px;
     min-width: 0;
 }
-.aoa-column select, .aoa-column input { box-sizing: border-box; min-width: 0; width: 100%; }
+.aoa-column select, .aoa-column input:not([type="checkbox"], [type="radio"]) { box-sizing: border-box; min-width: 0; width: 100%; }
 .aoa-screen-stage {
     align-items: center;
     background: var(--darker-bg);
@@ -151,7 +158,7 @@
     position: absolute;
 }
 .aoa-screen-grid[hidden] { display: none; }
-.aoa-screen-actions { display: flex; flex: none; gap: 6px; }
+.aoa-screen-actions { display: flex; flex: none; gap: var(--ui-spacing-sm); }
 /* header 内的动作组不换行：空间不足时由副标题（可截断）让位，
    三列 header 保持单行等高；≤480px 断点恢复 wrap 兜底。 */
 .aoa-column-heading > .aoa-inline-actions,
@@ -195,7 +202,7 @@
     transform-origin: 0 50%;
     z-index: 2;
 }
-.aoa-screen-toolbar { align-items: center; display: flex; flex-wrap: wrap; gap: var(--ui-spacing-xs); }
+.aoa-screen-toolbar { align-items: center; display: flex; flex-wrap: wrap; gap: var(--ui-spacing-sm); }
 #aoa-panel .aoa-screen-toolbar .btn-xxs { flex: 0 1 auto; }
 /* 两列输入行底部对齐：各列 flex 末尾自动贴底（列高由外层 grid 拉齐），
    媒体查询降级为单列堆叠时列高=内容高，auto margin 自然失效不受影响。 */
@@ -206,14 +213,14 @@
     margin-top: auto;
 }
 .aoa-config-group, .aoa-target-section { display: grid; flex: none; gap: var(--ui-spacing-xs); min-width: 0; }
-.aoa-semantic-tools { display: block; }
-.aoa-semantic-tools summary { cursor: pointer;   line-height: 20px; }
-.aoa-semantic-tools > :not(summary) { margin-top: 10px; }
-.aoa-semantic-tools textarea, .aoa-semantic-tools > select { box-sizing: border-box; width: 100%; min-width: 0; }
-.aoa-semantic-tools textarea { resize: vertical; max-height: 240px; background: var(--darker-bg); color: var(--text-primary); }
+.aoa-compatibility-tools:not([hidden]) { display: block; }
+.aoa-compatibility-tools[hidden] { display: none; }
+.aoa-compatibility-tools summary { cursor: pointer;   line-height: 20px; }
+.aoa-compatibility-tools > :not(summary) { margin-top: 10px; }
+.aoa-compatibility-tools textarea, .aoa-compatibility-tools > select { box-sizing: border-box; width: 100%; min-width: 0; }
+.aoa-compatibility-tools textarea { resize: vertical; max-height: 240px; background: var(--darker-bg); color: var(--text-primary); }
 .aoa-target-section { flex: none; }
-.aoa-replay-runner { align-items: end; display: grid; gap: var(--ui-spacing-sm); grid-template-columns: minmax(80px, 1fr) auto; }
-.aoa-replay-actions { flex-wrap: nowrap; justify-content: flex-end; }
+.aoa-replay-runner { display: grid; gap: var(--ui-spacing-sm); grid-template-columns: minmax(0, 1fr); }
 .aoa-subheading {   line-height: 20px; }
 .aoa-profile-summary, .aoa-result {
     background: var(--darker-bg);
@@ -250,7 +257,6 @@
 }
 .aoa-command-list-header, .aoa-command-row {
     display: grid;
-
     gap: 6px;
     grid-template-columns: 3ch minmax(0, 1.5fr) minmax(0, 1fr) 60.5px 156px;
     grid-template-rows: auto;
@@ -269,9 +275,10 @@
 .aoa-command-label { grid-column: 2; grid-row: 1; white-space: nowrap; }
 .aoa-comment-label { grid-column: 3; grid-row: 1; padding-left: 6px; white-space: nowrap; }
 .aoa-actions-label { align-items: center; display: flex; gap: 8px; grid-column: 4 / 6; grid-row: 1; justify-content: flex-end; white-space: nowrap; }
-.aoa-debug-cluster { align-items: center; display: inline-flex; flex: none; gap: 6px; min-width: 0; }
-#aoa-panel .aoa-debug-cluster .aoa-debug-option { gap: 4px; }
-#aoa-panel .aoa-debug-cluster #aoa-debug-end {  min-height: 20px; padding: 0 6px; }
+.aoa-debug-cluster { align-items: center; display: inline-flex; flex: none; gap: var(--ui-spacing-sm); }
+#aoa-panel .aoa-debug-cluster .aoa-debug-option { flex: none; gap: var(--ui-spacing-xs); }
+#aoa-panel .aoa-debug-option > input { flex: none; }
+#aoa-panel .aoa-debug-option > span { flex: none; }
 .aoa-command-list {
     flex: 1;
     list-style: none;
@@ -294,7 +301,7 @@
 .aoa-command-row.aoa-command-calibrating > .aoa-command-actions { grid-column: 4 / 6; }
 .aoa-command-row:has(.aoa-command-editor) > .aoa-command-state,
 .aoa-command-row.aoa-command-calibrating > .aoa-command-state { visibility: hidden; }
-#aoa-panel input.aoa-command-comment { background: transparent; border-color: transparent; border-left-color: var(--border-color); color: var(--text-secondary); height: var(--ui-aoa-command-editor-height); padding: 1px 6px; text-overflow: ellipsis; }
+#aoa-panel input.aoa-command-comment { background: transparent; border-color: transparent; border-left-color: var(--border-color); color: var(--text-secondary); height: var(--ui-aoa-command-editor-height); padding-block: 1px; text-overflow: ellipsis; }
 #aoa-panel input.aoa-command-comment:focus { background: var(--darker-bg); border-color: var(--primary-color); color: var(--text-primary); }
 .aoa-command-index { color: var(--info-color); flex: none;  font-variant-numeric: tabular-nums;  line-height: 18px; min-width: 2ch; text-align: right; }
 #aoa-panel .aoa-command-row button { box-sizing: border-box; flex: none;  height: var(--ui-aoa-command-button-height); min-height: var(--ui-aoa-command-button-height); padding: 1px 4px; width: 36px; min-width: 0; }
@@ -304,7 +311,6 @@
 .aoa-command-list:has(> .aoa-command-empty) { display: grid; place-items: center; }
 .aoa-command-list .aoa-command-empty { border: 0; line-height: 1.8; padding: 24px 12px; }
 #aoa-panel .aoa-debug-option { align-items: center; cursor: pointer; display: inline-flex; gap: 6px; line-height: 20px; white-space: nowrap; }
-#aoa-panel input[type="checkbox"] { accent-color: var(--primary-color); flex: none; height: 14px; margin: 0; padding: 0; width: 14px; }
 #aoa-debug-end { flex: none; }
 
 @media (min-width: 761px) and (max-height: 800px) {
@@ -326,9 +332,9 @@
     .aoa-command-column { grid-column: auto; height: clamp(480px, 75dvh, 760px); }
 }
 @media (max-width: 480px) {
+    .aoa-command-list-header { height: auto; min-height: var(--ui-table-header-height); }
     .aoa-column-heading { align-items: flex-start; flex-wrap: wrap; }
     .aoa-device-selectors, .aoa-form-grid, .aoa-replay-runner { grid-template-columns: minmax(0, 1fr); }
-    .aoa-replay-actions { justify-content: flex-start; }
 }
 
 .aoa-command-state { flex: none;  color: var(--text-secondary); line-height: 22px; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; width: 5.5em; }
@@ -340,8 +346,8 @@
 .aoa-command-failed { background: color-mix(in srgb, var(--danger-color) 12%, transparent); border-left: 2px solid var(--danger-color); }
 
 .aoa-command-actions { display: flex; flex: none; flex-wrap: nowrap; gap: 4px; margin-left: auto; white-space: nowrap; }
-.aoa-command-editor { flex: 1; min-width: 0; width: 100%;  padding: 2px 4px; }
-#aoa-panel input.aoa-command-editor { height: var(--ui-aoa-command-editor-height); padding: 1px 6px; }
+.aoa-command-editor { flex: 1; min-width: 0; width: 100%; }
+#aoa-panel input.aoa-command-editor { height: var(--ui-aoa-command-editor-height); padding-block: 1px; }
 
 /* Three work areas keep their own scroll surfaces and existing control IDs. */
 #aoa-panel .aoa-screen-stage { background: var(--darker-bg); border-color: var(--border-color); }
@@ -366,17 +372,18 @@
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
 }
-.aoa-config-column :is(.aoa-save-block, .aoa-target-section) { background: var(--light-bg); }
-.aoa-config-column :is(label, .aoa-field) { gap: 2px; line-height: 15px; }
-.aoa-config-column .aoa-subheading { line-height: 16px; }
-.aoa-config-column .aoa-profile-summary {
-    overflow: hidden;
-    padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.aoa-config-column :is(.aoa-save-block, .aoa-profile-library, .aoa-target-section) {
+    background: var(--light-bg);
+    gap: var(--ui-spacing-sm);
 }
-@media (max-height: 820px) {
-    #aoa-panel .aoa-save-block > .aoa-muted { display: none; }
+.aoa-config-column .aoa-profile-summary {
+    padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
+}
+@media (min-width: 1181px) and (max-height: 800px) {
+    .aoa-config-column :is(.aoa-save-block, .aoa-profile-library, .aoa-target-section) {
+        padding-block: var(--ui-spacing-xs);
+        row-gap: var(--ui-spacing-xs);
+    }
 }
 /* Match the command column's compact status (24px) and table header (36px)
    without sharing flexible tracks across independent scroll containers. */

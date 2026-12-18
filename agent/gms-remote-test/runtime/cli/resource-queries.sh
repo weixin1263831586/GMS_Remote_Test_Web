@@ -104,9 +104,24 @@ gms-rt-devices-packages() {
 }
 
 gms-rt-devices-review-release() {
-    [ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] || return "$GMS_RT_EXIT_USAGE"
+    # Three arguments preview the current group; five submit only the
+    # exact group explicitly reviewed by the human operator.
+    { [ "$#" -eq 3 ] || [ "$#" -eq 5 ]; } && [ -n "$1" ] && [ -n "$2" ] &&
+        [[ "$3" =~ ^[1-9][0-9]*$ ]] || return "$GMS_RT_EXIT_USAGE"
     local payload
-    payload=$(jq -cn --arg device "$1" --arg reason "$2"         '{device_id:$device,reason:$reason,acknowledge_unconfirmed:true}') || return "$GMS_RT_EXIT_OPERATION"
+    if [ "$#" -eq 3 ]; then
+        payload=$(jq -cn --arg device "$1" --arg claim "$2" --argjson generation "$3" \
+            '{device_id:$device,claim_id:$claim,claim_generation:$generation,preview_only:true}') ||
+            return "$GMS_RT_EXIT_OPERATION"
+    else
+        [ -n "$4" ] || return "$GMS_RT_EXIT_USAGE"
+        jq -e 'type=="array" and length>0 and all(.[]; type=="object" and (.id|type=="string") and (.generation|type=="number"))' \
+            <<< "$5" >/dev/null || return "$GMS_RT_EXIT_USAGE"
+        payload=$(jq -cn --arg device "$1" --arg claim "$2" --argjson generation "$3" \
+            --arg reason "$4" --argjson group "$5" \
+            '{device_id:$device,claim_id:$claim,claim_generation:$generation,reason:$reason,expected_group:$group,acknowledge_unconfirmed:true}') ||
+            return "$GMS_RT_EXIT_OPERATION"
+    fi
     _gms_rt_resource_submit /devices/review-release "$payload"
 }
 

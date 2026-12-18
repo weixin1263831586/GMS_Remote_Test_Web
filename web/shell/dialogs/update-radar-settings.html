@@ -9,7 +9,7 @@
 <p class="tech-intro">设置雷达任务、检查时间和通知收件人。</p>
       <p class="radar-hint">每天按计划全量扫描所选任务。关闭浏览器后仍由平台服务执行，停机错过的计划恢复后补跑一次。开启每日扫描后，每周一和每月1日按相同执行时间自动发送上周及上月快照（无变更也发送）。</p>
       <p id="radar-smtp-status" class="radar-hint">复用系统级 SMTP：在「导航设置与使用帮助 → 系统配置 → 邮件发送方」配置。</p>
-      <form id="radar-settings-form">
+      <form id="radar-settings-form" class="ui-form--touch">
         <fieldset id="radar-settings-fields" disabled>
           <label class="radar-check"><input id="radar-enabled" type="checkbox">开启每日扫描</label>
           <div class="radar-form-row"><label>每日执行时间<input id="radar-time" type="time" value="04:00" required autofocus></label><label>时区<input id="radar-timezone" value="Asia/Shanghai" required maxlength="100"><small>使用 IANA 时区名称，例如 Asia/Shanghai</small></label></div>

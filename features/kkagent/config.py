@@ -25,6 +25,7 @@ from features.kkagent.health import is_local_provider, provider_api_key
 from features.kkagent.http_client import api_format_for
 from foundation.config import config_manager as _config_manager
 from foundation.runtime_env import env_get
+from foundation.security import parse_optional_int as _as_int
 
 
 @dataclass(frozen=True)
@@ -44,13 +45,6 @@ class ModelSpec:
     capabilities: list[str] = field(default_factory=list)
     max_context_size: int | None = None
     default_effort: str | None = None
-
-
-def _as_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _spec_from_provider(provider_name: str, provider: dict[str, Any]) -> ModelSpec | None:

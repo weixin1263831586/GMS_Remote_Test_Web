@@ -112,6 +112,34 @@ class AutomationOrchestratorTests(unittest.TestCase):
             self.assertEqual(store.get_run("run_stop")["status"], "cancelled")
             self.assertEqual(calls["cancel"], 3)
 
+    def test_unconfirmed_ssh_build_cancel_holds_resources_until_terminal(self):
+        from types import SimpleNamespace
+
+        from features.automation.executors import HttpAutomationExecutor
+
+        executor = HttpAutomationExecutor(base_url="http://127.0.0.1:5001")
+        run = {
+            "id": "run_ssh_cancel",
+            "status": "jenkins_building",
+            "jenkins_build_number": "job-ssh-1",
+            "test_plan_json": json.dumps({"build": {"provider": "ssh", "server_id": "srv-1"}}),
+        }
+        build_svc = SimpleNamespace(cancel_job=lambda _job_id: {"id": "job-ssh-1", "status": "running"})
+        with patch("features.build.get_build_service", return_value=build_svc), \
+             patch.object(executor, "release_resources") as release:
+            pending = executor.cancel(run)
+        self.assertTrue(pending["success"])
+        self.assertTrue(pending["stop_requested"])
+        self.assertEqual(pending["remote_confirmation"], "unconfirmed")
+        release.assert_not_called()
+
+        done_svc = SimpleNamespace(cancel_job=lambda _job_id: {"id": "job-ssh-1", "status": "cancelled"})
+        with patch("features.build.get_build_service", return_value=done_svc), \
+             patch.object(executor, "release_resources", return_value={"success": True}) as release:
+            confirmed = executor.cancel(run)
+        self.assertTrue(confirmed["success"])
+        release.assert_called_once_with(run)
+
     def test_expired_claim_cannot_execute_failure_side_effects_before_takeover(self):
         from features.automation.executors import StubAutomationExecutor
         from features.automation.models import AutomationRunCreateRequest

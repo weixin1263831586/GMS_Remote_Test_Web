@@ -77,7 +77,7 @@ async function setTrendStartDate(chartKey, title) {
   document.getElementById('trendStartDateInput').value = trendStartDate(chartKey);
   document.getElementById('trendEndDateInput').value = trendEndDate(chartKey);
   showModal('trendStartModal');
-  setTimeout(function() {
+  window.GmsResources.timeout(function() {
     var input = document.getElementById('trendStartDateInput');
     if (!input) return;
     input.focus();
@@ -713,7 +713,7 @@ async function waitForRun(runId, label, options) {
   const opts = options || {};
   const reload = opts.reload !== false;
   for (let i = 0; i < 240; i++) {
-    await new Promise(r => setTimeout(r, 1500));
+    await new Promise(r => window.GmsResources.timeout(r, 1500));
     try {
       const status = await api('/api/redmine-agent/status');
       if (!status.running) {

@@ -1,6 +1,8 @@
 import asyncio
+import base64
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -15,6 +17,7 @@ from features.build.executor import (
     PreparedCommand,
     SshTmuxBuildBackend,
     build_command_from_template,
+    build_environment_commands,
 )
 from features.build.repository import JOB_COLUMNS, BuildStore
 from features.build.service import BuildService
@@ -273,6 +276,52 @@ def test_remote_start_command_never_expands_hostile_workspace(
     assert any(
         str(workspace) in token for token in inner_tokens
     ), inner_tokens
+
+
+
+
+def test_remote_build_script_logs_setup_commands_and_redacts_credentials():
+    backend = SshTmuxBuildBackend()
+    captured = {}
+
+    def fake_run(_server, command, timeout=30):
+        match = re.search(r"printf %s '?([A-Za-z0-9+/=]+)'? \| base64 -d", command)
+        assert match, command
+        captured["script"] = base64.b64decode(match.group(1)).decode()
+        return 0, "", ""
+
+    backend._run = fake_run
+    setup = [
+        "export BUILD_NUMBER=202610",
+        "source build/envsetup.sh",
+        "lunch rk3588_a17-cp2a-user",
+    ]
+    backend.start(
+        server={},
+        job_id="job-log-context",
+        prepared=PreparedCommand(
+            command="./build.sh -UCKApud rk3588-evb1-lp4-v10 --token super-secret-token",
+            workspace="/srv/android",
+            artifact_patterns=[],
+            init_commands=setup,
+        ),
+        init_commands=setup,
+        timeout_sec=3600,
+    )
+
+    script = captured["script"]
+    assert "[build] workspace: /srv/android" in script
+    # 日志回显为交互式终端提示符样式：提示符函数取远端 id/主机名/工作区，
+    # 命令文本仍经脱敏后回显（凭据不得进入日志）。
+    assert "__ats_prompt() {\n    printf '%s@%s:%s$'" in script
+    assert '"$(__ats_prompt)"' in script
+    assert "'export BUILD_NUMBER=202610'" in script
+    assert "'source build/envsetup.sh'" in script
+    assert "'lunch rk3588_a17-cp2a-user'" in script
+    assert "'./build.sh -UCKApud rk3588-evb1-lp4-v10 --token <redacted>'" in script
+    assert "./build.sh -UCKApud rk3588-evb1-lp4-v10 --token super-secret-token" in script
+    assert "+ export" not in script
+    assert "set -x" not in script
 
 
 
@@ -942,3 +991,68 @@ def test_capacity_error_shows_only_the_requesting_owners_jobs(tmp_path):
         )
     assert "my-running-job" in str(raised.value)
     assert "other-running-job" not in str(raised.value)
+
+
+def test_workspace_discovery_rejects_symlink_escape_on_build_host(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    root = tmp_path / "authorized"
+    root.mkdir()
+    (root / "Android16").mkdir()
+    (root / "projects").mkdir()
+    (root / "projects" / "Android17").mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Android17").mkdir()
+    (root / "linked").symlink_to(outside, target_is_directory=True)
+    server = {"workspace_root": str(root)}
+
+    def run(_server, command, timeout):
+        completed = subprocess.run(["sh", "-c", command], capture_output=True,
+                                   text=True, timeout=timeout)
+        return completed.returncode, completed.stdout, completed.stderr
+
+    service = object.__new__(BuildService)
+    monkeypatch.setattr(service, "_get_server", lambda _id: server)
+    monkeypatch.setattr(service, "_with_runtime_password", lambda value, _password: value)
+    monkeypatch.setattr(service, "_backend", lambda _server: SimpleNamespace(_run=run))
+    assert service.discover_workspaces("server") == ["Android16"]
+    assert service.discover_workspaces("server", browse_directories=True) == ["Android16", "projects"]
+    assert service.discover_workspaces("server", base_dir="projects") == ["Android17"]
+    with pytest.raises(BuildExecutionError):
+        service.discover_workspaces("server", base_dir="linked")
+
+
+def test_custom_build_environment_shared_policy():
+    template = {"environment_schema": {"BUILD_NUMBER": {"pattern": "[0-9]{6}"}}}
+    assert build_environment_commands(template, {"environment": {
+        "BUILD_NUMBER": "202610", "CUSTOM_BUILD_FLAG": "enable feature",
+    }}) == ["export BUILD_NUMBER=202610", "export CUSTOM_BUILD_FLAG='enable feature'"]
+    for name in ("PATH", "LD_PRELOAD", "MAKEFLAGS", "BUILD_TOKEN", "OUT_DIR", "JAVA_HOME", "invalid-name"):
+        with pytest.raises(BuildExecutionError, match="not permitted"):
+            build_environment_commands(template, {"environment": {name: "value"}})
+    for value in ("bad;command", "bad\nvalue", "x" * 257):
+        with pytest.raises(BuildExecutionError, match="Invalid build environment value"):
+            build_environment_commands(template, {"environment": {"CUSTOM_BUILD_FLAG": value}})
+    with pytest.raises(BuildExecutionError, match="Invalid build environment value"):
+        build_environment_commands(template, {"environment": {"BUILD_NUMBER": "not-a-number"}})
+    with pytest.raises(BuildExecutionError, match="not permitted"):
+        build_environment_commands({**template, "allow_custom_environment": False},
+                                   {"environment": {"CUSTOM_BUILD_FLAG": "true"}})
+    with pytest.raises(BuildExecutionError, match="not permitted"):
+        build_environment_commands({"environment_schema": {}}, {"environment": {"CUSTOM_BUILD_FLAG": "true"}})
+    assert build_environment_commands({"environment_schema": {}, "allow_custom_environment": True},
+                                      {"environment": {"CUSTOM_BUILD_FLAG": "true"}}) == [
+        "export CUSTOM_BUILD_FLAG=true"
+    ]
+
+
+def test_custom_build_environment_prepared_command():
+    prepared = build_command_from_template(
+        {"workspace": "/srv/build", "command": "true", "init_commands": ["true"]},
+        {"workspace_root": "/srv/build"},
+        {"environment": {"BUILD_NUMBER": "202610", "CUSTOM_BUILD_FLAG": "enable feature"}},
+    )
+    assert prepared.init_commands == [
+        "export BUILD_NUMBER=202610", "export CUSTOM_BUILD_FLAG='enable feature'", "true",
+    ]

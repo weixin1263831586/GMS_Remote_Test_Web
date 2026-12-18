@@ -64,7 +64,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 
 .toolbar-actions,#console-toolbar{overflow-x:auto;overflow-y:hidden}
 #console-toolbar[hidden]{display:none}
-#console-toolbar .btn-group{display:flex;flex:0 0 auto;align-items:center;gap:var(--ui-spacing-xs);padding-left:9px;margin-left:1px;border-left:1px solid var(--border)}
+#console-toolbar .btn-group{display:flex;flex:0 0 auto;align-items:center;gap:var(--ui-spacing-sm);padding-left:9px;margin-left:1px;border-left:1px solid var(--border)}
 
 .terminal-column{border:1px solid var(--border);border-radius:var(--ui-radius-card);background:var(--darker-bg);overflow:hidden}
 .terminal{border:0;border-radius:0;min-height:260px}
@@ -76,7 +76,6 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .history-output{min-height:100px;height:120px;color:var(--muted)}
 .console-other-list{display:grid;gap:8px}.console-other-port{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .console-other-port>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.console-other-port button{flex-shrink:0;}
-@media(max-width:1000px){#console-toolbar .btn-group{gap:4px}}
 @media(max-width:850px){.history-column{flex:none}.input-dock{position:static}}
 
 
@@ -113,7 +112,6 @@ html,body{height:100%;min-height:0;overflow:hidden}
     border-color: var(--border); box-shadow: none;
 }
 :where(td) { border-color: var(--border); }
-::selection { background: var(--ui-filter-selected-bg); color: var(--text); }
 
 /* 设备串口（独立 iframe）：只对齐主题，终端字符网格由 xterm 自主管理。 */
 .page-shell, .view-panel { color: var(--text); }

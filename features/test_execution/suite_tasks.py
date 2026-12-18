@@ -50,8 +50,11 @@ from foundation.task_mirror import (
     bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
+    quarantined_outbox_head,
+    reconcile_task_outbox_conflict,
     register_task_outbox_path,
     stage_task_mirror,
+    summarize_task_outbox,
 )
 from foundation.task_registry import TaskRegistryError
 from foundation.tasks import run_owned_task
@@ -217,7 +220,7 @@ class SuiteTaskStore:
                 ),
             )
             self._stage(connection, payload)
-        flush_task_outbox(self.db_path)
+        self._deliver_outbox()
         return 1
 
     def reject_created(self, task_id: str, *, error: str) -> bool:
@@ -271,7 +274,7 @@ class SuiteTaskStore:
             if cursor.rowcount != 1:
                 return False
             self._stage(connection, closed)
-        flush_task_outbox(self.db_path)
+        self._deliver_outbox()
         return True
 
     def holds(self, task_id: str, generation: int) -> bool:
@@ -471,8 +474,33 @@ class SuiteTaskStore:
             if task.get("status") != current or (progress is not None and
                     (previous_progress is None or progress > previous_progress)):
                 self._stage(connection, task)
-        flush_task_outbox(self.db_path)
+        self._deliver_outbox()
+        if str(task.get("status") or "") in SUITE_TRANSFER.terminal and task.get("status") != current:
+            self._record_terminal_receipt(task)
         return task
+
+    @staticmethod
+    def _record_terminal_receipt(task: dict[str, Any]) -> None:
+        from features.diagnosis import record_diagnosis_observation
+
+        task_id = str(task.get("task_id") or "").strip()
+        record_diagnosis_observation(
+            str(task.get("owner_id") or ""),
+            str(task.get("actor_id") or ""),
+            "suite_transfer",
+            task_id,
+            fingerprint=task_id,
+            evidence_revision=str(task.get("execution_generation") or ""),
+            result={
+                "read_model": {
+                    "kind": "suite_transfer",
+                    "task_id": task_id,
+                    "status": task.get("status"),
+                },
+                "outcome": str(task.get("status") or ""),
+            },
+            context_label="Suite transfer",
+        )
 
     @staticmethod
     def _stage(connection: sqlite3.Connection, task: dict[str, Any]) -> None:
@@ -481,6 +509,58 @@ class SuiteTaskStore:
             owner_id=task["owner_id"], actor_id=str(task["actor_id"]),
             status=task["status"], progress=normalize_progress("suite_transfer", task),
         )
+
+    def _deliver_outbox(self) -> None:
+        """Flush new receipts, then repair a quarantined head this row can prove."""
+        flush_task_outbox(self.db_path)
+        for item in summarize_task_outbox(self.db_path).get("conflicts") or []:
+            self.repair_outbox_conflict(
+                seq=int(item["seq"]),
+                expected_reason=str(item.get("conflict_reason") or ""),
+            )
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver one quarantined suite receipt after its domain row is verified.
+
+        The receipt itself is not edited. A reason that does not match the
+        quarantine is refused. The transfer is delivered only while the stored
+        row still records the same committed status, identity and a real
+        execution generation; a creation that never reached execution stays
+        quarantined instead of being forced through.
+        """
+        reason = str(expected_reason or "").strip()
+        if not reason:
+            return False
+        row = quarantined_outbox_head(self.db_path, seq=seq, expected_reason=reason)
+        if row is None or row["kind"] != "suite_transfer":
+            return False
+        with sqlite_transaction(self._connect()) as connection:
+            stored = self._decode(
+                connection.execute(
+                    """SELECT payload_json, execution_generation, fence_token
+                       FROM suite_tasks WHERE task_id=? AND owner_id=?""",
+                    (str(row["task_id"]), str(row["owner_id"])),
+                ).fetchone()
+            )
+        if (
+            stored is None
+            or str(stored.get("status") or "") != str(row["status"])
+            or str(stored.get("owner_id") or "") != str(row["owner_id"] or "")
+            or str(stored.get("actor_id") or "") != str(row["actor_id"] or "")
+            or int(stored.get("execution_generation") or 0) < 1
+        ):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key("suite_transfer", row["task_id"], owner_id=row["owner_id"])
+        record = registry.get(durable_id, owner_id=row["owner_id"])
+        if record is None or record.actor_id != row["actor_id"]:
+            return False
+        target = str(row["status"])
+        if record.status != target and not validate_transition("suite_transfer", record.status, target):
+            return False
+        return reconcile_task_outbox_conflict(self.db_path, seq=int(seq), expected_reason=reason)
 
     def get(self, task_id: str, owner_id: str) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as connection:

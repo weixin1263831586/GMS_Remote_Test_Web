@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import logging
@@ -15,14 +16,20 @@ from features.auth import (
     automation_granted_capabilities,
     require_human_automation_creator,
 )
-from features.automation.build_inputs import build_parameters, patchset_request
+from features.automation.build_inputs import (
+    build_parameters,
+    firmware_sources,
+    patchset_requests,
+    resolve_run_patch_identity_sync,
+    run_plan_inputs,
+)
 from features.automation.executors import (
     HttpAutomationExecutor,
     StubAutomationExecutor,
 )
 from features.automation.models import TERMINAL_STATUSES, AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator
-from features.automation.plan_models import RetryPolicy, workflow_wifi_ssid
+from features.automation.plan_models import validate_persisted_execution_plan, workflow_wifi_ssid
 from features.automation.profiles import (
     load_profiles,
     match_profiles,
@@ -31,11 +38,10 @@ from features.automation.profiles import (
     upsert_profile,
 )
 from features.automation.repository import AutomationStore
-from features.automation.stage_retry import validate_stage_retries
 from foundation.cluster_port import worker_devices, worker_suites
 from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.test_execution_options import matches_device_selector, validate_execution_options
+from foundation.test_execution_options import matches_device_selector
 
 
 logger = logging.getLogger(__name__)
@@ -78,6 +84,7 @@ class AutomationService:
                 build_password_provider=self.get_build_password,
                 device_manager=self._device_manager,
                 authority_provider=self.run_authority,
+                automation_store=self.store,
             )
             if executor_name == 'http'
             else StubAutomationExecutor()
@@ -130,6 +137,7 @@ class AutomationService:
         principal: CurrentUser | None = None,
         elevated: bool = False,
         actor_id: str = "",
+        patch_resolution: dict | None = None,
     ) -> dict[str, Any]:
         """Queue one run; ``actor_id`` names a machine trigger that has no session.
 
@@ -139,7 +147,7 @@ class AutomationService:
         """
         run_data, encrypted_secrets = self.prepare_run(
             request, created_by=created_by, principal=principal, elevated=elevated,
-            actor_id=actor_id,
+            actor_id=actor_id, patch_resolution=patch_resolution,
         )
         run = self.store.create_run(run_data, encrypted_secrets=encrypted_secrets)
         self.store.append_event(
@@ -152,7 +160,7 @@ class AutomationService:
 
     def prepare_run(
         self, request: dict[str, Any], *, created_by: str = '', principal: CurrentUser | None = None,
-        elevated: bool = False, actor_id: str = '',
+        elevated: bool = False, actor_id: str = '', patch_resolution: dict | None = None,
     ) -> tuple[dict[str, Any], dict[str, str]]:
         """Validate and seal a run without scheduling or reserving any resources."""
         # 深拷贝后再移除密码，避免修改调用方请求。
@@ -160,12 +168,9 @@ class AutomationService:
         # these dictionaries after validation errors and for audit logging.
         body = copy.deepcopy(request or {})
         build_password = str(body.pop('build_server_password', '') or '')
-        test_plan = body.get('test_plan')
-        if isinstance(test_plan, dict):
-            build = test_plan.get('build')
-            if isinstance(build, dict):
-                build_password = build_password or str(build.pop('server_password', '') or '')
-        plan = test_plan if isinstance(test_plan, dict) else {}
+        plan, build_plan = run_plan_inputs(body.get('test_plan', {}))
+        nested_password = build_plan.pop('server_password', '')
+        build_password = build_password or str(nested_password or '')
         # ADR 0012 human-only creation boundary, enforced at the shared
         # service choke point (route checks alone do not cover the
         # conversational Agent path, which calls the service directly).
@@ -173,30 +178,31 @@ class AutomationService:
         owner_id = self._require_owner_id(created_by or (principal.resource_owner_id if principal else ''))
         if principal is not None and owner_id != principal.resource_owner_id:
             raise ValueError('Automation creator does not match authenticated owner')
-        retry_policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
-        validate_stage_retries(plan)
-        validate_execution_options(plan)
-        build_plan = plan.get('build') if isinstance(plan.get('build'), dict) else {}
+        retry_policy = validate_persisted_execution_plan(plan)
+        # A client or saved template cannot supply its own repository proof.
+        build_plan.pop('patch_resolution', None)
         flash_plan = plan.get('flash') if isinstance(plan.get('flash'), dict) else {}
-        has_build = bool(build_plan.get('provider') or build_plan.get('server_id') or build_plan.get('template_id'))
-        has_firmware_share = bool(str(flash_plan.get('firmware_share_id') or '').strip())
-        has_artifact = has_firmware_share or bool(
-            str(body.get('artifact_path') or body.get('artifact_url') or '').strip()
-        )
-        # build 与 firmware_share_id 互斥：带 build 的 run 固化 artifact 后
-        # flash 阶段优先使用 build 产物，share 会被静默忽略——入口拒绝，
-        # 不依赖隐式优先级。
-        if has_build and has_firmware_share:
-            raise ValueError(
-                'test_plan.build and test_plan.flash.firmware_share_id are mutually exclusive'
-            )
+        firmware_sources(body, build_plan, flash_plan)
         self._require_patch_authority(build_plan, principal)
+        self._require_partition_authority(plan, principal)
         if 'gerrit_patch' in build_plan:
-            patch = patchset_request(build_plan['gerrit_patch'])
-            body['gerrit_change_id'] = patch['change_id']
-            body['gerrit_patchset'] = patch['patchset']
-        if flash_plan.get('mode') != 'skip' and not (has_build or has_artifact or body.get('jenkins_job')):
-            raise ValueError('Firmware artifact or build configuration is required')
+            patches = patchset_requests(build_plan['gerrit_patch'])
+            if patch_resolution is not None:
+                if patchset_requests(patch_resolution.get('patches')) != patches:
+                    raise ValueError('Gerrit 补丁身份与任务配置不一致')
+                build_plan['patch_resolution'] = copy.deepcopy(patch_resolution)
+            if actor_id == GERRIT_TRIGGER_ACTOR and len(patches) != 1:
+                raise ValueError('Gerrit 自动触发只允许事件对应的单个补丁')
+            if len(patches) == 1:
+                build_plan['gerrit_patch'] = patches[0]
+                body['gerrit_change_id'] = patches[0]['change_id']
+                body['gerrit_patchset'] = patches[0]['patchset']
+            else:
+                # Multi-patch builds must not be attributed to a single change
+                # or vote on a single Gerrit event.
+                build_plan['gerrit_patch'] = patches
+                body['gerrit_change_id'] = ''
+                body['gerrit_patchset'] = ''
         # test_mode=skip 表示纯烧写/纯 AOA 工作流（私人助理 的 flash_only
         # 草案），测试阶段显式跳过，因此不要求 test_type；其余情况仍必填，
         # 避免把漏填静默降级成纯烧写。
@@ -217,6 +223,13 @@ class AutomationService:
 
         freeze_recovery(plan, owner_id)
         self._prepare_cluster_plan(body, plan, owner_id=owner_id)
+        if "gerrit_patch" in build_plan and patch_resolution is None:
+            resolution = resolve_run_patch_identity_sync(
+                {**body, "build_server_password": build_password}, owner_id,
+            )
+            if not resolution or patchset_requests(resolution["patches"]) != patchset_requests(build_plan["gerrit_patch"]):
+                raise ValueError("Gerrit 补丁身份未完成可信解析")
+            build_plan["patch_resolution"] = resolution
         create_request = AutomationRunCreateRequest(**body)
         run_data = create_request.to_run_dict(self.new_run_id())
         run_data["created_by"] = owner_id
@@ -232,49 +245,39 @@ class AutomationService:
     def preflight(
         self, request: dict[str, Any], *, principal: CurrentUser | None = None,
         elevated: bool = False,
+        report_stage: Callable[..., None] | None = None,
+        check_execution: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Validate a proposed run without creating it (ADR 0012: same capability compiler as create)."""
         body = copy.deepcopy(request or {})
         body.pop('build_server_password', None)
-        plan = body.get('test_plan') if isinstance(body.get('test_plan'), dict) else {}
+        plan, build = run_plan_inputs(body.get('test_plan', {}))
         # 与 create 同一 human-only 边界：预检结果不能比实际创建更宽松。
         require_human_automation_creator(principal)
-        RetryPolicy.model_validate(plan.get('retry_policy') or {})
-        validate_stage_retries(plan)
-        validate_execution_options(plan)
+        validate_persisted_execution_plan(plan)
         # test_mode=skip（纯烧写/纯 AOA）时不要求 test_type，语义同 create。
         if (
             str(plan.get('test_mode') or '').strip().lower() != 'skip'
             and not str(plan.get('test_type') or '').strip()
         ):
             raise ValueError('test_plan.test_type is required')
-        build = plan.get('build') if isinstance(plan.get('build'), dict) else {}
         flash = plan.get('flash') if isinstance(plan.get('flash'), dict) else {}
-        has_build = bool(
-            build.get('provider') or build.get('server_id') or build.get('template_id')
-        )
-        has_firmware_share = bool(str(flash.get('firmware_share_id') or '').strip())
-        has_artifact = has_firmware_share or bool(
-            str(body.get('artifact_path') or body.get('artifact_url') or '').strip()
-        )
-        # 与 create 同一互斥校验：预检就拒绝会被静默忽略的固件来源组合。
-        if has_build and has_firmware_share:
-            raise ValueError(
-                'test_plan.build and test_plan.flash.firmware_share_id are mutually exclusive'
-            )
+        has_build, has_artifact = firmware_sources(body, build, flash)
         self._require_patch_authority(build, principal)
-        if flash.get('mode') != 'skip' and not (
-            has_build or has_artifact or body.get('jenkins_job')
-        ):
-            raise ValueError('Firmware artifact or build configuration is required')
+        self._require_partition_authority(plan, principal)
         # ADR 0012: 与 create 同一 compiler；不可持有→ValueError→路由 409。
         granted_capabilities = automation_granted_capabilities(
             principal, plan, elevated=elevated
         )
         from .recovery_executor import freeze_recovery
 
+        if report_stage:
+            report_stage("recovery")
         freeze_recovery(plan, principal.resource_owner_id if principal else "")
-        cluster = self._prepare_cluster_plan(body, plan, owner_id=principal.resource_owner_id if principal else "")
+        cluster = self._prepare_cluster_plan(
+            body, plan, owner_id=principal.resource_owner_id if principal else "",
+            report_stage=report_stage, check_execution=check_execution,
+        )
         return {
             'ready': True,
             'worker_id': plan.get('worker_id', ''),
@@ -282,7 +285,7 @@ class AutomationService:
             'test_type': plan.get('test_type', ''),
             'devices': body.get('devices') or [],
             'flash_mode': flash.get('mode') or 'firmware',
-            'build_configured': has_build or bool(body.get('jenkins_job')),
+            'build_configured': has_build,
             'artifact_configured': has_artifact,
             'granted_capabilities': granted_capabilities,
             **cluster,
@@ -290,7 +293,40 @@ class AutomationService:
 
     def _prepare_cluster_plan(
         self, body: dict[str, Any], plan: dict[str, Any], *, owner_id: str = "",
+        report_stage: Callable[..., None] | None = None,
+        check_execution: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
+        artifact_path = str(body.get('artifact_path') or '').strip()
+        if artifact_path:
+            from features.firmware import assert_uploaded_firmware_owner
+
+            assert_uploaded_firmware_owner(Path(artifact_path).expanduser().resolve(), owner_id)
+        if plan.get("gsi") or plan.get("bootloader", "keep") != "keep":
+            selector = plan.get("device_selector") or {}
+            if len(body.get("devices") or []) > 1 or int(selector.get("min_count") or 1) != 1:
+                raise ValueError("Partition and Bootloader operations require exactly one device")
+        if plan.get("gsi"):
+            from features.automation.artifacts import (
+                hash_stream_and_rewind,
+                validated_controller_artifact,
+            )
+            from features.firmware import assert_uploaded_firmware_owner
+
+            gsi = plan["gsi"]
+            hashes = {}
+            for kind in ("system", "vendor"):
+                value = gsi.get(kind + "_path")
+                if value:
+                    path = validated_controller_artifact(value)
+                    assert_uploaded_firmware_owner(path, owner_id, kind)
+                    with path.open("rb") as image:
+                        hashes[kind] = hash_stream_and_rewind(image, check=check_execution)
+            if gsi.get("sha256") is not None and gsi["sha256"] != hashes:
+                raise ValueError("GSI images changed since the plan was sealed")
+            gsi["sha256"] = hashes
+            from .recovery_executor import freeze_gsi_recovery
+
+            freeze_gsi_recovery(plan, owner_id)
         wifi_ssid = workflow_wifi_ssid(plan)
         if wifi_ssid:
             from foundation.config import config_manager
@@ -299,7 +335,12 @@ class AutomationService:
             selector = plan.get('device_selector') or {}
             if len(body.get('devices') or []) > 1 or int(selector.get('min_count') or 1) != 1:
                 raise ValueError('Verified Wi-Fi workflow currently requires one device')
+        if report_stage:
+            report_stage("build", skipped=self._cluster_provider is None)
         if self._cluster_provider is None:
+            if report_stage:
+                for stage in ("artifact", "worker_suite", "device", "target_recovery"):
+                    report_stage(stage, skipped=True)
             return {'runtime_checked': False}
         try:
             cluster = self._cluster_provider()
@@ -330,6 +371,11 @@ class AutomationService:
             raise ValueError('test_plan.jenkins.base_url is required for a Jenkins build')
 
         artifact_url = str(body.get('artifact_url') or '').strip()
+        if report_stage:
+            flash_source = plan.get("flash") or {}
+            report_stage("artifact", skipped=not (
+                artifact_url or artifact_path or flash_source.get("firmware_share_id")
+            ))
         if artifact_url:
             artifact_origin = urlparse(artifact_url)
             jenkins_origin = urlparse(str(jenkins.get('base_url') or ''))
@@ -351,19 +397,20 @@ class AutomationService:
                 raise ValueError(f'Firmware share not found: {share_id}')
             if snapshot.get('expired'):
                 raise ValueError(f'Firmware share expired: {share_id}')
-        artifact_path = str(body.get('artifact_path') or '').strip()
-        if artifact_path and not build:
-            from features.automation.executors import _controller_artifact_roots
+        if artifact_path:
+            from features.automation.artifacts import controller_artifact_roots
 
             path = Path(artifact_path).expanduser().resolve()
             if not path.is_file() or not any(
                 path == root or path.is_relative_to(root)
-                for root in _controller_artifact_roots()
+                for root in controller_artifact_roots()
             ):
                 raise ValueError('Firmware artifact is missing or outside the configured firmware roots')
             if path.stat().st_size <= 0:
                 raise ValueError('Firmware artifact is empty')
 
+        if report_stage:
+            report_stage("worker_suite")
         test_type = str(plan.get('test_type') or '').strip().upper()
         test_mode_skip = str(plan.get('test_mode') or '').strip().lower() == 'skip'
         # 与主测试界面保持一致：GSI 运行 CTS 套件，GTS-ROOT/GTS-INTERACTIVE 运行 GTS 套件。
@@ -385,7 +432,8 @@ class AutomationService:
             raise ValueError('Shard count exceeds the selected or requested device count')
         flash = plan.get('flash') if isinstance(plan.get('flash'), dict) else {}
         aoa_enabled = (plan.get('aoa') or {}).get('mode') == 'user_build_recovery'
-        requires_local_usb = flash.get('mode') != 'skip' or aoa_enabled
+        bootloader_change = plan.get('bootloader', 'keep') != 'keep'
+        requires_local_usb = flash.get('mode') != 'skip' or aoa_enabled or bootloader_change
         full_suite = not (
             plan.get('retry_dir') or plan.get('test_module')
             or plan.get('test_case') or plan.get('modules')
@@ -507,6 +555,8 @@ class AutomationService:
         plan['test_suite'] = suite_path
         body['test_plan'] = plan
 
+        if report_stage:
+            report_stage("device")
         requested_devices = []
         for item in body.get('devices') or []:
             value = str(
@@ -583,7 +633,10 @@ class AutomationService:
                 )
         if requires_local_usb and requested_devices and len(requested_devices) != 1:
             raise ValueError('Firmware flashing and AOA require exactly one device')
-        if requested_devices and aoa_enabled:
+        check_target_recovery = bool(requested_devices and aoa_enabled)
+        if report_stage:
+            report_stage("target_recovery", skipped=not check_target_recovery)
+        if requested_devices and (aoa_enabled or bootloader_change):
             from .recovery_executor import RecoveryExecutorMixin
 
             device_check = RecoveryExecutorMixin()
@@ -676,15 +729,33 @@ class AutomationService:
         self.get_run(run_id)
         return self.store.list_events(run_id)
 
+    def list_system_events(
+        self, run_id: str, *, level: str = '', query: str = '',
+        limit: int = 100, offset: int = 0,
+    ):
+        """Return one bounded page of run-scoped system events."""
+        self.get_run(run_id)
+        return self.store.list_system_events(
+            run_id, level=level, query=query, limit=limit, offset=offset,
+        )
+
+    def record_system_event(self, **event):
+        return self.store.record_system_event(**event)
+
     def cancel_run(self, run_id: str, executor_name: str = 'http'):
         try:
             return self.orchestrator(executor_name).cancel_run(run_id)
         except ValueError as exc:
             raise AutomationNotFoundError('Automation run not found') from exc
 
-    def release_completed_resources(self, run_id: str, executor_name: str = 'http'):
+    def release_completed_resources(
+        self, run_id: str, executor_name: str = 'http', *,
+        operator_reviewed: bool = False, reviewer_id: str = '', reason: str = '',
+    ):
         self.get_run(run_id)
-        return self.orchestrator(executor_name).release_completed_resources(run_id)
+        return self.orchestrator(executor_name).release_completed_resources(
+            run_id, operator_reviewed=operator_reviewed, reviewer_id=reviewer_id, reason=reason,
+        )
 
     def retry_run(
         self,
@@ -705,15 +776,19 @@ class AutomationService:
         # Run 的授权依据——否则提权过期或权限收回后仍可通过 Retry 复用
         # 历史高权限快照。
         checkpoint = json.loads(old.get('result_json') or '{}').get('failure_checkpoint') or {}
-        if checkpoint.get('reconcile_required'):
-            raise ValueError('Previous run execution is not confirmed; reconcile before rerunning')
-        if old.get('device_reservation_id'):
-            from features.automation.orchestrator import cleanup_state
+        from features.automation.orchestrator import cleanup_state
 
-            if cleanup_state(old) in {'pending', 'reconcile_required'}:
-                raise ValueError('Previous run device cleanup is not confirmed; reconcile before rerunning')
-        retry_plan = json.loads(old['test_plan_json'])
-        self._require_patch_authority(retry_plan.get('build') or {}, principal)
+        cleanup = cleanup_state(old) if old.get('device_reservation_id') else ''
+        # 设备侧的不确定已经过自动确认或人工核对释放后，不再阻止重新执行；
+        # 其他阶段的未确认（例如构建调度回执缺失）仍需先完成对账。
+        if checkpoint.get('reconcile_required') and cleanup != 'released':
+            raise ValueError('Previous run execution is not confirmed; reconcile before rerunning')
+        if old.get('device_reservation_id') and cleanup in {'pending', 'reconcile_required'}:
+            raise ValueError('Previous run device cleanup is not confirmed; reconcile before rerunning')
+        retry_plan, retry_build = run_plan_inputs(json.loads(old['test_plan_json']))
+        retry_policy = validate_persisted_execution_plan(retry_plan)
+        self._require_patch_authority(retry_build, principal)
+        self._require_partition_authority(retry_plan, principal)
         granted_capabilities = automation_granted_capabilities(
             principal, retry_plan, elevated=elevated
         )
@@ -734,7 +809,12 @@ class AutomationService:
         )
         run_data = create_request.to_run_dict(self.new_run_id())
         run_data['devices_json'] = old['devices_json']
-        run_data['test_plan_json'] = old['test_plan_json']
+        # Credentials are inherited only from the encrypted run secret.
+        if 'server_password' in retry_build:
+            retry_build.pop('server_password')
+            run_data['test_plan_json'] = json.dumps(retry_plan, ensure_ascii=False, separators=(',', ':'))
+        else:
+            run_data['test_plan_json'] = old['test_plan_json']
         run_data['created_by'] = self._require_owner_id(old.get('created_by', ''))
         # A retry inherits the acting principal of the run it repeats when no
         # session is present; an unattributed original stays unattributed.
@@ -749,9 +829,7 @@ class AutomationService:
         )
         run_data['worker_id'] = old.get('worker_id', '')
         run_data['retry_of_run_id'] = old['id']
-        run_data['retry_limit'] = str(RetryPolicy.model_validate(
-            retry_plan.get('retry_policy') or {}
-        ).max_retries)
+        run_data['retry_limit'] = str(retry_policy.max_retries)
         run_data['granted_capabilities'] = ",".join(granted_capabilities)
         retry_password = self.get_build_password(run_id)
         encrypted_secrets = {}
@@ -791,10 +869,16 @@ class AutomationService:
         return actor
 
     @staticmethod
+    def _require_partition_authority(plan, principal):
+        if (plan.get("gsi") or plan.get("bootloader", "keep") != "keep") and (
+                principal is None or principal.role != "admin"):
+            raise ValueError("GSI and Bootloader operations require administrator authorization")
+
+    @staticmethod
     def _require_patch_authority(build: dict[str, Any], principal: CurrentUser | None) -> None:
         if 'gerrit_patch' not in build:
             return
-        patchset_request(build['gerrit_patch'])
+        patchset_requests(build['gerrit_patch'])
         if not principal or principal.role != 'admin':
             raise ValueError('Gerrit 补丁编译需要平台管理员授权')
         if not build.get('server_id') or not build.get('sdk_source_id'):
@@ -840,10 +924,8 @@ class AutomationService:
             for change in await self.gerrit_query(owner_id, query, limit):
                 event = self._gerrit_change_to_event(change)
                 events.append(event)
-                result = self._create_runs_for_event(
-                    event,
-                    [profile],
-                    created_by=owner_id,
+                result = await asyncio.to_thread(
+                    self._create_runs_for_event, event, [profile], created_by=owner_id,
                 )
                 created.extend(result['created'])
                 existing.extend(result['existing'])

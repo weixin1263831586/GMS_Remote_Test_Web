@@ -236,7 +236,7 @@ class ClusterObservabilityRepositoryMixin:
                         (now, error, attempt_id),
                     )
                 leases = conn.execute(
-                    """SELECT device_id FROM device_leases
+                    """SELECT device_id,id,generation FROM device_leases
                        WHERE job_id=? AND status IN ('active','orphaned')""",
                     (job_id,),
                 ).fetchall()
@@ -250,26 +250,13 @@ class ClusterObservabilityRepositoryMixin:
                        WHERE id=?""",
                     [(now, item["device_id"]) for item in leases],
                 )
-                held = [
-                    (
-                        str(item.get("device_key") or ""),
-                        str(item.get("id") or ""),
-                        int(item["generation"]),
-                    )
-                    for item in self.claims.list_by_source(f"job:{job_id}")
-                    if item.get("owner_id") == str(row["owner_id"] or "")
-                    and item.get("device_key") and item.get("id")
-                    and item.get("generation") is not None
-                ]
-                if held and self._abandoned_attempt_needs_review(conn, job_id, attempt_id):
-                    for device_key, lease_id, generation in held:
-                        self.claims.mark_review_required(
-                            f"job:{job_id}", lease_id=lease_id, generation=generation,
-                            device_keys=[device_key], reason="Tradefed exit unconfirmed after Worker loss",
-                        )
-                elif held:
-                    self.claims.release_source_if_current(
-                        f"job:{job_id}", held, status="failed",
+                anchors = [(item["device_id"], item["id"], item["generation"]) for item in leases]
+                if anchors:
+                    # A lost Worker cannot attest remote exit; keep surviving
+                    # original groups rather than snapshotting a reused source.
+                    self.claims.isolate_task_anchors(
+                        anchors, owner_id=row["owner_id"], source_id=f"job:{job_id}",
+                        reason="Tradefed exit unconfirmed after Worker loss",
                     )
         # Mirror transition_job(): notify the owner's frontend after commit.
         if notified:
@@ -349,29 +336,23 @@ class ClusterObservabilityRepositoryMixin:
 
 def _record_cluster_job_receipt(job: dict[str, Any]) -> None:
     """Best-effort diagnosis receipt after the job row has committed."""
-    try:
-        from features.diagnosis import bound_diagnosis_repository
+    from features.diagnosis import record_diagnosis_observation
 
-        repository = bound_diagnosis_repository()
-        if repository is None:
-            return
-        owner_id = str(job.get("owner_id") or "").strip()
-        actor_id = str(job.get("actor_id") or "").strip()
-        job_id = str(job.get("id") or "").strip()
-        revision = str(job.get("state_version") or "").strip()
-        if not owner_id or not actor_id or not job_id or not revision:
-            return
-        repository.record_observation(
-            owner_id, actor_id, "cluster_job", job_id,
-            fingerprint=job_id, evidence_revision=revision,
-            result={
-                "read_model": {
-                    "kind": "cluster_job",
-                    "job_id": job_id,
-                    "status": job.get("status"),
-                },
-                "outcome": str(job.get("status") or ""),
+    job_id = str(job.get("id") or "").strip()
+    record_diagnosis_observation(
+        str(job.get("owner_id") or ""),
+        str(job.get("actor_id") or ""),
+        "cluster_job",
+        job_id,
+        fingerprint=job_id,
+        evidence_revision=str(job.get("state_version") or ""),
+        result={
+            "read_model": {
+                "kind": "cluster_job",
+                "job_id": job_id,
+                "status": job.get("status"),
             },
-        )
-    except Exception:
-        logger.exception("Cluster job receipt was not stored for %s", job.get("id"))
+            "outcome": str(job.get("status") or ""),
+        },
+        context_label="Cluster job",
+    )

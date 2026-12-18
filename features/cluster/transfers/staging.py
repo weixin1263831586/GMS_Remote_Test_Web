@@ -34,11 +34,17 @@ from features.auth import (
 )
 from foundation.aoa_recovery_policy import require_firmware_digest
 from foundation.error_model import ApiError
+from foundation.files import controller_artifact_roots, sha256_file
+from foundation.firmware_flash_policy import validate_staged_firmware_options
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes
 from ..device_operations.execution import release_current_operation_claim
-from ..firmware_recovery import freeze_firmware_recovery, preflight_firmware_recovery
+from ..firmware_recovery import (
+    freeze_firmware_recovery,
+    freeze_manual_gsi_recovery,
+    preflight_firmware_recovery,
+)
 from ..models import FirmwareRecoveryPreflight
 from .support import (
     _firmware_root,
@@ -60,8 +66,51 @@ def preflight_worker_firmware(request: Request, body: FirmwareRecoveryPreflight)
         cluster = service()
     except RuntimeError as exc:
         raise ApiError.dependency_unavailable("Worker 清单服务尚未配置，无法检查 AOA 恢复条件") from exc
+    if body.recovery_scene == "gsi_launcher":
+        if not body.worker_id:
+            raise ApiError.conflict("GSI 自动恢复需要已升级的 Worker")
+        _online_worker(body.worker_id)
+        device_id = worker_device(body.worker_id, ",".join(body.devices), "GSI flashing",
+                                  require_local_usb=True)
+        snapshot = freeze_manual_gsi_recovery(
+            request, cluster.repository, body.worker_id, device_id,
+            body.aoa_profile_id, body.aoa_boot_wait_seconds, body.gki,
+        )
+        return {"success": True, "ready": True, "worker_id": body.worker_id,
+                "profile_id": snapshot["profile_id"], "profile_revision": snapshot["profile_revision"]}
     return preflight_firmware_recovery(request, cluster, body.worker_id, body.devices,
                                       body.aoa_profile_id, body.aoa_boot_wait_seconds)
+
+
+def _stage_local_firmware_source(
+    worker_id: str,
+    controller_source_path: str,
+    target: Path,
+    limit: int,
+) -> tuple[int, str]:
+    """Stage a Controller-resident firmware file for the same-host local Worker without HTTP upload."""
+    if worker_id != service().config.local_worker_id:
+        raise ApiError.conflict("Controller local firmware staging is restricted to the local Worker")
+    source = Path(controller_source_path).expanduser().resolve()
+    if not source.is_file() or not any(
+        source == root or source.is_relative_to(root) for root in controller_artifact_roots()
+    ):
+        raise ApiError.malformed_request("controller firmware source is missing or outside allowed roots")
+    source_size = source.stat().st_size
+    if source_size <= 0:
+        raise ApiError.malformed_request("firmware image is empty")
+    if source_size > limit:
+        raise ApiError.payload_too_large("firmware image is too large")
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copyfile(source, target)
+    actual_size = target.stat().st_size
+    if actual_size <= 0:
+        raise ApiError.malformed_request("firmware image is empty")
+    if actual_size > limit:
+        raise ApiError.payload_too_large("firmware image is too large")
+    return actual_size, sha256_file(target)
 
 
 @router.post("/firmware/stage")
@@ -76,14 +125,17 @@ async def stage_worker_firmware(
     aoa_firmware_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
     expected_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
     erase_flash: bool = Form(default=False),
-    firmware_file: UploadFile = File(...),
+    firmware_file: UploadFile | None = File(default=None),
+    controller_source_path: str = Form(default=""),
 ):
     # ADR 0012: a machine capability principal holding firmware.stage may
     # stage firmware for its own run; human sessions keep the elevation gate.
     if not machine_has_permission(request, "firmware.stage"):
         require_elevated_admin_when_auth_required(request)
-    if erase_flash:
-        raise ApiError.conflict("集群 Worker 暂不支持擦除 Flash，请使用单台本地 USB 烧写入口")
+    try:
+        validate_staged_firmware_options({"erase_flash": erase_flash})
+    except ValueError as exc:
+        raise ApiError.conflict("集群 Worker 暂不支持擦除 Flash，请使用单台本地 USB 烧写入口") from exc
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
     device_id = worker_device(
@@ -118,10 +170,17 @@ async def stage_worker_firmware(
                 "sha256": (existing.get("payload") or {}).get("sha256", ""),
                 "deduplicated": True,
             }
+    source_path_value = controller_source_path.strip()
+    if firmware_file is None and not source_path_value:
+        raise ApiError.malformed_request("firmware_file or controller_source_path is required")
+    if firmware_file is not None:
+        raw_name = Path(firmware_file.filename or "firmware.img").name
+    else:
+        raw_name = Path(source_path_value).name or "firmware.img"
     filename = re.sub(
         r"[^A-Za-z0-9._+-]",
         "_",
-        Path(firmware_file.filename or "firmware.img").name,
+        raw_name,
     )
     stage_id = "fw-" + os.urandom(16).hex()
     claim_payload = operation_claim_for_request(
@@ -134,27 +193,33 @@ async def stage_worker_firmware(
     directory = _firmware_root() / stage_id
     directory.mkdir(parents=True, exist_ok=False)
     target = directory / filename
-    digest = hashlib.sha256()
-    total = 0
     limit = configured_max_bytes(
         "GMS_CLUSTER_FIRMWARE_MAX_BYTES", service().config.firmware_max_bytes
     )
     try:
-        with target.open("wb") as output:
-            while chunk := await firmware_file.read(4 * 1024 * 1024):
-                total += len(chunk)
-                if total > limit:
-                    raise ApiError.payload_too_large("firmware image is too large")
-                digest.update(chunk)
-                output.write(chunk)
-        if not total:
-            raise ApiError.malformed_request("firmware image is empty")
-        if expected_sha256 and digest.hexdigest() != expected_sha256:
+        if firmware_file is not None:
+            digest = hashlib.sha256()
+            total = 0
+            with target.open("wb") as output:
+                while chunk := await firmware_file.read(4 * 1024 * 1024):
+                    total += len(chunk)
+                    if total > limit:
+                        raise ApiError.payload_too_large("firmware image is too large")
+                    digest.update(chunk)
+                    output.write(chunk)
+            if not total:
+                raise ApiError.malformed_request("firmware image is empty")
+            staged_sha256 = digest.hexdigest()
+        else:
+            total, staged_sha256 = _stage_local_firmware_source(
+                worker_id, source_path_value, target, limit,
+            )
+        if expected_sha256 and staged_sha256 != expected_sha256:
             raise ApiError.conflict("Uploaded firmware does not match the expected artifact SHA256")
         try:
-            require_firmware_digest((recovery or {}).get("firmware_compatibility"), digest.hexdigest())
+            require_firmware_digest((recovery or {}).get("firmware_compatibility"), staged_sha256)
             if aoa_firmware_sha256:
-                require_firmware_digest({"sha256": aoa_firmware_sha256}, digest.hexdigest())
+                require_firmware_digest({"sha256": aoa_firmware_sha256}, staged_sha256)
         except ValueError as exc:
             raise ApiError.conflict(str(exc)) from exc
         command = service().repository.create_command({
@@ -164,7 +229,7 @@ async def stage_worker_firmware(
             "payload": {
                 "stage_id": stage_id,
                 "filename": filename,
-                "sha256": digest.hexdigest(),
+                "sha256": staged_sha256,
                 "size_bytes": total,
                 "devices": [device_id],
                 "reservation_id": reservation_id,
@@ -186,7 +251,7 @@ async def stage_worker_firmware(
         "stage_id": stage_id,
         "command_id": command["id"],
         "size_bytes": total,
-        "sha256": digest.hexdigest(),
+        "sha256": staged_sha256,
     }
 
 
@@ -207,16 +272,55 @@ def download_staged_firmware(
     return FileResponse(path, filename=safe_name)
 
 
+def _gsi_recovery_intent(snapshot):
+    if not snapshot:
+        return {}
+    return {key: snapshot[key] for key in ("profile_id", "profile_revision", "boot_wait_seconds", "base_command_id")}
+
+
+def _manual_gsi_recovery_payload(request, worker_id, device_id, profile_id, wait, gki, files, local_sources=()):
+    if not profile_id:
+        return {}
+    snapshot = freeze_manual_gsi_recovery(request, service().repository, worker_id, device_id, profile_id, wait, gki)
+    expected = snapshot["gsi_compatibility"]["sha256"]
+    actual = {item["kind"]: item["sha256"] for item in files}
+    kinds = list(actual) + [item["kind"] for item in local_sources]
+    if (len(kinds) != len(set(kinds)) or set(kinds) != set(expected)
+            or any(expected[kind] != digest for kind, digest in actual.items())):
+        raise ApiError.conflict("GSI image set differs from the selected AOA compatibility declaration")
+    # Worker-local source bytes are checked before any destructive operation.
+    return {"aoa_recovery": snapshot, "usb_port_path": snapshot["usb_port_path"]}
+
+
 @router.post("/gsi/stage")
 async def stage_worker_gsi(
     request: Request,
-    _admin: CurrentUser | None = Depends(require_elevated_admin_when_auth_required),
     worker_id: str = Form(...),
     devices: str = Form(...),
     system_file: UploadFile | None = File(default=None),
     vendor_file: UploadFile | None = File(default=None),
     gki: bool = Form(default=True),
+    reservation_id: str = Form(default=""),
+    automation_run_id: str = Form(default=""),
+    system_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
+    vendor_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
+    usb_port_path: str = Form(default="", pattern=r"^(?:[0-9]+-[0-9]+(?:\\.[0-9]+)*)?$"),
+    aoa_profile_id: str = Form(default=""),
+    aoa_boot_wait_seconds: int = Form(default=60),
 ):
+    machine = machine_has_permission(request, "firmware.gsi")
+    if not machine:
+        require_elevated_admin_when_auth_required(request)
+        if automation_run_id or reservation_id:
+            raise ApiError.forbidden("ATS GSI staging requires run authority")
+    elif not automation_run_id or not reservation_id or principal_actor_id(request) != f"automation:{automation_run_id}":
+        raise ApiError.forbidden("GSI staging requires the current ATS run reservation")
+    if machine and aoa_profile_id:
+        raise ApiError.forbidden("ATS manages recovery through its own staged recovery contract")
+    expected = {kind: digest for kind, digest in (("system", system_sha256), ("vendor", vendor_sha256)) if digest}
+    kinds = {kind for kind, image in (("system", system_file), ("vendor", vendor_file)) if image is not None}
+    if machine and set(expected) != kinds:
+        raise ApiError.conflict("ATS GSI staging requires every image SHA256")
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
     if system_file is None and vendor_file is None:
@@ -225,11 +329,40 @@ async def stage_worker_gsi(
         worker_id,
         devices,
         "GSI flashing",
+        reservation_id,
+        automation_run_id,
         require_local_usb=True,
     )
+    if machine:
+        inventory = {item["id"]: item for item in service().repository.list_devices(worker_id)}
+        if (not usb_port_path or (inventory.get(device_id, {}).get("properties") or {}).get("usb") != usb_port_path):
+            raise ApiError.conflict("ATS GSI requires the frozen physical USB identity")
+    operation_id = f"automation:{automation_run_id}:flash_gsi" if machine else ""
+    def checked_receipt(command):
+        payload = command.get("payload") or {}
+        if (payload.get("reservation_id") != reservation_id
+                or payload.get("automation_run_id") != automation_run_id
+                or payload.get("devices") != [device_id]
+                or payload.get("gki") != gki
+                or payload.get("usb_port_path") != usb_port_path
+                or {item["kind"]: item["sha256"] for item in payload.get("files") or []} != expected):
+            raise ApiError.conflict("Existing GSI command does not match the approved images")
+        return {"success": True, "stage_id": payload["stage_id"],
+                "command_id": command["id"], "sha256": expected}
+    if machine:
+        reservation = service().repository.get_reservation(reservation_id)
+        if (not reservation or reservation.get("status") != "active"
+                or reservation.get("source_id") != automation_run_id
+                or reservation.get("owner_id") != principal_owner_id(request)
+                or reservation.get("worker_id") != worker_id
+                or {item["id"] for item in reservation.get("devices") or []} != {device_id}):
+            raise ApiError.conflict("GSI requires the active owned reservation")
+        existing = service().repository.get_command_by_operation(worker_id, operation_id)
+        if existing:
+            return checked_receipt(existing)
     stage_id = "fw-" + os.urandom(16).hex()
     claim_payload = operation_claim_for_request(
-        request, worker_id, device_id, stage_id
+        request, worker_id, device_id, stage_id, reservation_id=reservation_id
     )
     directory = _firmware_root() / stage_id
     directory.mkdir(parents=True, exist_ok=False)
@@ -256,6 +389,8 @@ async def stage_worker_gsi(
                     output.write(chunk)
             if not total:
                 raise ApiError.malformed_request(f"{kind} image is empty")
+            if machine and digest.hexdigest() != expected[kind]:
+                raise ApiError.conflict("GSI image differs from the approved SHA256")
             files.append({
                 "kind": kind,
                 "filename": name,
@@ -266,20 +401,32 @@ async def stage_worker_gsi(
             "worker_id": worker_id,
             "command_type": "flash_gsi",
             "actor_id": principal_actor_id(request),
+            **({"operation_id": operation_id} if operation_id else {}),
             "payload": {
                 "stage_id": stage_id,
                 "files": files,
                 "devices": [device_id],
                 "gki": gki,
+                **({"reservation_id": reservation_id, "automation_run_id": automation_run_id,
+                    "usb_port_path": usb_port_path} if machine else {}),
+                **_manual_gsi_recovery_payload(request, worker_id, device_id, aoa_profile_id,
+                                               aoa_boot_wait_seconds, gki, files),
                 **claim_payload,
             },
         })
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
-        release_current_operation_claim(
-            service().repository, claim_payload, status="failed"
-        )
+        if claim_payload["release_claim_on_terminal"]:
+            release_current_operation_claim(
+                service().repository, claim_payload, status="failed"
+            )
         raise
+    if machine:
+        # A concurrent retry can recover the same persisted command. Remove
+        # only this attempt's redundant upload, never its winner's staging.
+        if (command.get("payload") or {}).get("stage_id") != stage_id:
+            shutil.rmtree(directory, ignore_errors=True)
+        return checked_receipt(command)
     return {"success": True, "stage_id": stage_id, "command_id": command["id"]}
 
 
@@ -337,6 +484,8 @@ async def stage_worker_gsi_from_source(
     vendor_path: str = Form(default=""),
     vendor_file: UploadFile | None = File(default=None),
     gki: bool = Form(default=True),
+    aoa_profile_id: str = Form(default=""),
+    aoa_boot_wait_seconds: int = Form(default=60),
     _admin: CurrentUser | None = Depends(require_elevated_admin_when_auth_required),
 ):
     """Stage GSI images that already live on a Worker/Controller host.
@@ -366,14 +515,20 @@ async def stage_worker_gsi_from_source(
     local_worker_id = service().config.local_worker_id
     if source_worker_id == worker_id:
         return await _stage_gsi_from_local_sources(
-            request, worker_id, device_id, system_path, vendor_path, vendor_file, gki
+            request, worker_id, device_id, system_path, vendor_path, vendor_file, gki,
+            aoa_profile_id=aoa_profile_id, aoa_boot_wait_seconds=aoa_boot_wait_seconds,
         )
     if source_worker_id == local_worker_id:
         return await _stage_gsi_from_controller_files(
-            request, worker_id, device_id, system_path, vendor_path, vendor_file, gki
+            request, worker_id, device_id, system_path, vendor_path, vendor_file, gki,
+            aoa_profile_id=aoa_profile_id, aoa_boot_wait_seconds=aoa_boot_wait_seconds,
         )
+    snapshot = freeze_manual_gsi_recovery(
+        request, service().repository, worker_id, device_id, aoa_profile_id, aoa_boot_wait_seconds, gki,
+    ) if aoa_profile_id else None
     return _stage_gsi_pull_from_worker(
-        request, worker_id, device_id, source_worker_id, system_path, vendor_path, gki
+        request, worker_id, device_id, source_worker_id, system_path, vendor_path, gki,
+        recovery_intent=_gsi_recovery_intent(snapshot),
     )
 
 
@@ -385,6 +540,9 @@ async def _stage_gsi_from_local_sources(
     vendor_path: str,
     vendor_file: UploadFile | None,
     gki: bool,
+    *,
+    aoa_profile_id: str = "",
+    aoa_boot_wait_seconds: int = 60,
 ):
     limit = configured_max_bytes(
         "GMS_CLUSTER_FIRMWARE_MAX_BYTES", service().config.firmware_max_bytes
@@ -412,6 +570,8 @@ async def _stage_gsi_from_local_sources(
                 "local_sources": local_sources,
                 "devices": [device_id],
                 "gki": gki,
+                **_manual_gsi_recovery_payload(request, worker_id, device_id, aoa_profile_id,
+                                               aoa_boot_wait_seconds, gki, files, local_sources),
                 **claim_payload,
             },
         })
@@ -432,6 +592,9 @@ async def _stage_gsi_from_controller_files(
     vendor_path: str,
     vendor_file: UploadFile | None,
     gki: bool,
+    *,
+    aoa_profile_id: str = "",
+    aoa_boot_wait_seconds: int = 60,
 ):
     limit = configured_max_bytes(
         "GMS_CLUSTER_FIRMWARE_MAX_BYTES", service().config.firmware_max_bytes
@@ -462,6 +625,8 @@ async def _stage_gsi_from_controller_files(
                 "files": files,
                 "devices": [device_id],
                 "gki": gki,
+                **_manual_gsi_recovery_payload(request, worker_id, device_id, aoa_profile_id,
+                                               aoa_boot_wait_seconds, gki, files),
                 **claim_payload,
             },
         })
@@ -482,6 +647,8 @@ def _stage_gsi_pull_from_worker(
     system_path: str,
     vendor_path: str,
     gki: bool,
+    *,
+    recovery_intent: dict | None = None,
 ):
     pulls = []
     for kind, path_text in (("system", system_path), ("vendor", vendor_path)):
@@ -497,6 +664,7 @@ def _stage_gsi_pull_from_worker(
                 "kind": kind,
                 "source_path": path_text,
                 "gki": gki,
+                "aoa_intent": recovery_intent or {},
             },
         )
         command = service().repository.create_command({
@@ -526,6 +694,8 @@ async def finalize_worker_gsi_from_transfer(
     transfer_ids: str = Form(...),
     vendor_file: UploadFile | None = File(default=None),
     gki: bool = Form(default=True),
+    aoa_profile_id: str = Form(default=""),
+    aoa_boot_wait_seconds: int = Form(default=60),
     _admin: CurrentUser | None = Depends(require_elevated_admin_when_auth_required),
 ):
     """Stage pulled cross-Worker GSI images and create the flash command."""
@@ -552,6 +722,14 @@ async def finalize_worker_gsi_from_transfer(
         "GSI flashing",
         require_local_usb=True,
     )
+    for transfer in transfers:
+        metadata = transfer.get("metadata") or {}
+        if metadata.get("device_id") and metadata["device_id"] != device_id:
+            raise ApiError.conflict("GSI transfer targets a different device")
+        intent = metadata.get("aoa_intent") or {}
+        if (intent.get("profile_id", "") != aoa_profile_id
+                or (intent and intent.get("boot_wait_seconds") != aoa_boot_wait_seconds)):
+            raise ApiError.conflict("GSI recovery selection differs from source transfer")
     limit = configured_max_bytes(
         "GMS_CLUSTER_FIRMWARE_MAX_BYTES", service().config.firmware_max_bytes
     )
@@ -578,6 +756,13 @@ async def finalize_worker_gsi_from_transfer(
             if staged["sha256"] != str(transfer.get("sha256") or ""):
                 raise ApiError.conflict("transferred GSI image checksum mismatch")
             files.append(staged)
+        recovery_payload = _manual_gsi_recovery_payload(
+            request, worker_id, device_id, aoa_profile_id, aoa_boot_wait_seconds, gki, files,
+        )
+        for transfer in transfers:
+            if ((transfer.get("metadata") or {}).get("aoa_intent") or {}) != _gsi_recovery_intent(
+                    recovery_payload.get("aoa_recovery")):
+                raise ApiError.conflict("GSI recovery evidence or profile changed during transfer")
         command = service().repository.create_command({
             "worker_id": worker_id,
             "command_type": "flash_gsi",
@@ -587,6 +772,7 @@ async def finalize_worker_gsi_from_transfer(
                 "files": files,
                 "devices": [device_id],
                 "gki": gki,
+                **recovery_payload,
                 **claim_payload,
             },
         })

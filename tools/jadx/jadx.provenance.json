@@ -1,26 +1,36 @@
 {
   "artifacts": [
-    "tools/jadx/bin/",
-    "tools/jadx/lib/",
     "tools/jadx/LICENSE",
     "tools/jadx/NOTICE"
   ],
   "artifact_sha256": {
     "tools/jadx/LICENSE": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
-    "tools/jadx/NOTICE": "3f34304fa0b9da79fae989cca556d22bd3d08786d6ba171f529a00bfc880e365",
+    "tools/jadx/NOTICE": "3f34304fa0b9da79fae989cca556d22bd3d08786d6ba171f529a00bfc880e365"
+  },
+  "description": "APK/JAR 反编译器。平台 APK 分析首次执行时按需下载官方 v1.5.6 CLI 发行包；不随源码或二进制发布包分发。",
+  "source_repo": "skylot/jadx",
+  "source": "https://github.com/skylot/jadx/releases/tag/v1.5.6",
+  "upstream": "https://github.com/skylot/jadx",
+  "pinned_version": "1.5.6",
+  "license": "Apache-2.0（上游 v1.5.6 LICENSE/NOTICE；NOTICE 另声明 dx 等部分源自 AOSP。LICENSE/NOTICE 已随本目录分发）",
+  "license_ref": "tools/jadx/LICENSE、tools/jadx/NOTICE",
+  "artifacts_note": "Git 仅保留上游许可证、NOTICE 与溯源清单。首次执行 APK/JAR 分析时，从官方 v1.5.6 release 下载 jadx-1.5.6.zip；先验证整个发行包 SHA256，再仅提取 bin/jadx 和 lib/jadx-1.5.6-all.jar，最后原子安装到用户缓存 ~/.cache/gms-remote-test/tools/jadx/1.5.6；可用 GMS_JADX_CACHE_DIR 覆盖缓存根目录。previous_embedded_artifact_sha256 保留已从 Git 移除的旧二进制 SHA256 供审计，不用于校验官方发行包。",
+  "update_procedure": "更新时先选择并审查上游正式 release，记录精确下载 URL、资产大小和 GitHub Release API 公布的 SHA256 digest；同步更新本清单、features/apk/jadx_runtime.py 的版本/URL/哈希常量及测试。下载器先校验完整发行包 SHA256，再仅提取 bin/jadx 和 lib/jadx-<版本>-all.jar 并原子安装到用户缓存（默认 ~/.cache/gms-remote-test，可由 GMS_JADX_CACHE_DIR 覆盖）。previous_embedded_artifact_sha256 仅为旧仓库工件历史记录。LICENSE/NOTICE 随本目录保留。",
+  "release_archive": {
+    "filename": "jadx-1.5.6.zip",
+    "url": "https://github.com/skylot/jadx/releases/download/v1.5.6/jadx-1.5.6.zip",
+    "size_bytes": 72646741,
+    "sha256": "545ea2be9c242511bc145755cf4bda2485ade42966e096f8b4d3da2a230e8974"
+  },
+  "runtime_artifacts": [
+    "bin/jadx",
+    "lib/jadx-1.5.6-all.jar"
+  ],
+  "previous_embedded_artifact_sha256": {
     "tools/jadx/bin/jadx": "6b732b576bf8dc554278beb94ce006f9549ac898eff975d83548f87244961f13",
     "tools/jadx/bin/jadx-gui": "994672f5ffa9af6aac8f384b4b7eae5fbffd91f28874dfa3688d8177f52dd14d",
     "tools/jadx/bin/jadx-gui.bat": "0fabe4e2afa2498d3785ad99279d2946d51813a0e94e5ea1e8e1a6364737a01c",
     "tools/jadx/bin/jadx.bat": "54f498be8eedbe5fe25d8627dc90eddc7dba4cf1e435a4ea3481c89f3fef26eb",
     "tools/jadx/lib/jadx-1.5.6-all.jar": "fe3e12c45acf75f92369685fd02d1d7a7323385dc725680a9b98a0dac0ea554b"
-  },
-  "description": "dex/java 反编译器（skylot/jadx 的 GMS fork 发行包），平台 APK 分析链路使用其 CLI；fork 保留用于推送自有优化。",
-  "source_repo": "weixin1263831586/jadx",
-  "source": "https://github.com/weixin1263831586/jadx",
-  "upstream": "https://github.com/skylot/jadx",
-  "pinned_version": "1.5.6",
-  "license": "Apache-2.0（上游 v1.5.6 LICENSE/NOTICE；NOTICE 另声明 dx 等部分源自 AOSP。LICENSE/NOTICE 已随本目录分发）",
-  "license_ref": "tools/jadx/LICENSE、tools/jadx/NOTICE",
-  "artifacts_note": "bin/ 为启动脚本（jadx/jadx-gui 等，1.5.x 起不再提供 jadx-jdk11 变体），lib/ 自 1.5.x 起合并为单个 jadx-<版本>-all.jar；LICENSE/NOTICE 为上游 v1.5.6 原文（NOTICE 需从发行 tag 下载，zip 内已不含）。artifact_sha256 覆盖全部已跟踪工件，替换任何文件必须同步刷新（tests/architecture/test_tool_provenance.py 强制校验）。",
-  "update_procedure": "目录只保留 bin/ lib/ LICENSE NOTICE 与本清单，源码不入主仓库。更新：从 fork（或上游 release 页）下载新版 jadx-*.zip，用其中的 bin/ lib/ 覆盖（旧版多 jar 布局需先 git rm 再放新文件），重新下载对应 tag 的 LICENSE/NOTICE（NOTICE 在 raw.githubusercontent.com 的 tag 路径），刷新 pinned_version 并核对 lib/ 下 jadx-<版本>-all.jar 与发行 tag 一致，最后重算并更新 artifact_sha256（tools/scripts/maintenance/generate_tool_provenance_sha256.py）。"
+  }
 }

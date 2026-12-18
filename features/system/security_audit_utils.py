@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import Response
 
+from foundation.security import safe_int
 from foundation.security_audit import security_audit_logger
 
 
@@ -141,13 +142,6 @@ def sanitize_audit_path(path: str) -> str:
 
 def _is_credential_body_path(path: str) -> bool:
     return str(path or '') in _AUDIT_CREDENTIAL_BODY_PATHS
-
-
-def safe_int(value: str | None, default: int = 0) -> int:
-    try:
-        return int(value or default)
-    except (TypeError, ValueError):
-        return default
 
 
 async def summarize_audit_request(request: Request, should_audit: bool) -> dict[str, Any]:

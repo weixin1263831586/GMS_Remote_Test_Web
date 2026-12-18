@@ -94,3 +94,50 @@ def test_rework_styles_do_not_target_approved_workspaces() -> None:
     assert "#page-agent.page-ui-rework" not in source
     assert "#page-devices.page-ui-rework" not in source
     assert "@import" not in source
+
+# A deliberately small selector-level exception list, not a file exemption.
+# Any new suppression needs a concrete interaction rationale and review.
+_TEXT_SELECTION_EXCEPTIONS = {
+    ("web/static/css/common.css", ".drag-handle"): "drag gesture",
+    ("web/static/css/ui-foundations.css", ".ui-workspace-resizable.is-resizing"): "active splitter drag",
+    ("web/static/css/ui-foundations.css", ".ui-source-line-number"): "decorative source gutter",
+    ("web/static/css/markdown.css", ".markdown-code-gutter"): "decorative Markdown gutter",
+    ("web/static/css/aoa-workbench.css", ".aoa-screen-stage"): "remote device pointer surface",
+    ("features/redmine/ui/page.css", ".copy-btn"): "explicit copy action",
+}
+
+
+def test_readable_text_selection_has_one_owner_and_narrow_exceptions():
+    violations = []
+    selection_owners = []
+    no_selection = re.compile(r"(?<![\w-])(?:-(?:webkit|moz|ms)-)?user-select\s*:\s*none\b", re.I)
+    rules = re.compile(r"([^{}]+)\{([^{}]*)\}", re.S)
+    for base in (ROOT / "web", ROOT / "features"):
+        for path in sorted(base.rglob("*")):
+            if path.suffix not in {".css", ".html"} or not path.is_file():
+                continue
+            relative = path.relative_to(ROOT)
+            if {"vendor", "node_modules", "dist", "__pycache__"} & set(relative.parts):
+                continue
+            if base.name == "features" and "ui" not in relative.parts:
+                continue
+            name = relative.as_posix()
+            source = path.read_text(encoding="utf-8")
+            if path.suffix == ".html":
+                source = re.sub(r"<!--.*?-->", "", source, flags=re.S)
+                for match in re.finditer(r'\bstyle\s*=\s*(["\'])(.*?)\1', source, re.I | re.S):
+                    if no_selection.search(match[2]):
+                        violations.append((name, "inline style"))
+                blocks = re.findall(r"<style\b[^>]*>(.*?)</style\s*>", source, re.I | re.S)
+            else:
+                blocks = [source]
+            for block in blocks:
+                css = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
+                for match in rules.finditer(css):
+                    selector = " ".join(match[1].split())
+                    if no_selection.search(match[2]) and (name, selector) not in _TEXT_SELECTION_EXCEPTIONS:
+                        violations.append((name, selector))
+                    if "::selection" in selector or "::-moz-selection" in selector:
+                        selection_owners.append((name, selector))
+    assert not violations, violations
+    assert selection_owners == [("web/static/css/theme.css", "::selection")], selection_owners

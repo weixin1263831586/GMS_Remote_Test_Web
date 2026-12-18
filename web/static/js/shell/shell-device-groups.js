@@ -223,7 +223,8 @@
                     if (!g) return;
                     if (!await showConfirmDialog(
                         '删除设备分组',
-                        `确定删除分组「${g.name}」？\n组内设备将变为未分组。`
+                        {confirmLabel: '删除分组', sections: [{fields: [{label: '设备分组', value: g.name, fullWidth: true}]}],
+                            risks: ['组内设备将变为未分组。']}
                     )) return;
                     try {
                         await apiCall('/api/device-groups', 'POST', { action: 'delete', id: gid });
@@ -256,7 +257,7 @@
             const preset = selectedGroup ? selectedGroup.device_ids || [] : [];
             renderGroupDevicePicker(preset);
             ModalManager.open('device-group-modal');
-            setTimeout(() => document.getElementById('device-group-name').focus(), 50);
+            window.GmsResources.timeout(() => document.getElementById('device-group-name')?.focus(), 50);
         }
         window.openCreateGroupModal = openCreateGroupModal;
 
@@ -349,26 +350,62 @@
         }
         window.autoGroupDevices = autoGroupDevices;
 
-        async function forceReleaseDeviceLock(serialNo) {
+        async function forceReleaseDeviceLock(serialNo, mode = 'force') {
             if (!serialNo || serialNo === '-') {
                 showToast('设备序列号无效，无法释放', 'error');
                 return;
             }
-            const confirmed = await showConfirmDialog(
-                '释放设备',
-                `确定要强制释放设备 ${serialNo} 的占用锁吗？正在进行或暂停的本机 AOA 回放将终止，并释放相关 USB 端口锁。`
-            );
-            if (!confirmed) return;
-            const granted = await requestElevatedAccess(
-                `强制释放设备 ${serialNo}`
-            );
-            if (!granted) return;
+            const device = allDevices.find(item => !item.cluster_readonly && item.device_id === serialNo);
+            const review = mode === 'review';
+            if (!device?.locked_by || review !== (device.claim_status === 'review_required')) {
+                showToast('设备占用已变化，请刷新后重新操作', 'warning');
+                await loadDevicesManagement();
+                return;
+            }
+            const label = review ? '审核释放' : '强制释放';
+            const payload = { device_id: serialNo };
+            if (review) {
+                const { lease_id: claim_id, lease_generation: claim_generation } = device;
+                if (!claim_id || !claim_generation) {
+                    showToast('请用管理员会话刷新设备列表后再审核', 'warning');
+                    return;
+                }
+                if (!await requestElevatedAccess(`审核释放设备 ${serialNo}`)) return;
+                let preview;
+                try {
+                    preview = await apiCall('/api/devices/review-release', 'POST', {
+                        ...payload, claim_id, claim_generation, preview_only: true,
+                    });
+                } catch (error) {
+                    showToast(`获取关联资源失败: ${error.message}`, 'error');
+                    await loadDevicesManagement();
+                    return;
+                }
+                if (!preview.ready || !preview.claims?.length) {
+                    showToast('关联资源仍在执行或状态已变化，请核对原任务', 'warning');
+                    await loadDevicesManagement();
+                    return;
+                }
+                const resources = preview.claims.map(item => item.device_key + ' / ' + item.source_type).join('；');
+                const form = await GmsDialogs.form('审核释放', [
+                    { name: 'reason', label: '核对依据', required: true, multiline: true },
+                ], { message: `请确认下列 ${preview.claims.length} 项关联资源的旧任务和远端操作均已退出：${resources}。填写核对依据后将一次审核释放。`, danger: true });
+                if (!form) return;
+                if (!form.reason) return showToast('请填写核对依据', 'warning');
+                Object.assign(payload, { reason: form.reason, acknowledge_unconfirmed: true, claim_id, claim_generation,
+                    expected_group: preview.claims.map(({id, generation}) => ({id, generation})) });
+            } else if (!await showConfirmDialog('释放设备',
+                {confirmLabel: '强制释放', sections: [{fields: [{label: '设备', value: serialNo, fullWidth: true}]}],
+                    risks: ['正在进行或暂停的本机 AOA 回放将终止，并释放相关 USB 端口锁。']})) {
+                return;
+            }
+            if (!review && !await requestElevatedAccess(`${label}设备 ${serialNo}`)) return;
 
             try {
                 const result = await apiCall(
-                    '/api/devices/force-release',
+                    review ? '/api/devices/review-release' : '/api/devices/force-release',
                     'POST',
-                    { device_id: serialNo }
+                    payload
                 );
                 showToast(result.results?.find(item => item.device_id === serialNo)?.message || '设备占用锁已释放', 'success');
                 await loadDevicesManagement();
@@ -376,8 +413,8 @@
                     refreshDevices();
                 }
             } catch (error) {
-                console.error('[Devices] Force release failed:', error);
-                showToast(`释放设备失败: ${error.message}`, 'error');
+                showToast(`${label}设备失败: ${error.message}`, 'error');
+                if (error.status === 409) await loadDevicesManagement();
             }
         }
 

@@ -47,7 +47,7 @@ class DeploymentReviewBrowserTests(RuntimeUiHarness):
             page.goto(self.base_url + path + "/review")
             page.wait_for_function("!document.getElementById('approve').disabled")
             for selector in ("#approve", "#review-login-open"):
-                self.assertEqual(page.locator(selector).bounding_box()["height"], 36)
+                self.assertEqual(page.locator(selector).bounding_box()["height"], 24)
             page.set_viewport_size({"width": 390, "height": 844})
             for selector in ("#approve", "#review-login-open"):
                 self.assertEqual(page.locator(selector).bounding_box()["height"], 40)

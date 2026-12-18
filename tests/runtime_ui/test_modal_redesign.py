@@ -639,12 +639,14 @@ class ModalRedesignTests(RuntimeUiHarness):
                 const style = getComputedStyle(el);
                 return {id: el.id, height: el.getBoundingClientRect().height,
                     minimum: parseFloat(style.minHeight),
+                    touchFilter: Boolean(el.closest('.ui-workspace-toolbar--filter')),
                     multiline: el.classList.contains('ui-readonly-list')};
             })""")
             for field in dense:
-                self.assertAlmostEqual(field["minimum"], 24, delta=1, msg=str((key, field)))
+                expected_height = 40 if (page.viewport_size["width"] <= 560 and field["touchFilter"]) else 24
+                self.assertAlmostEqual(field["minimum"], expected_height, delta=1, msg=str((key, field)))
                 if not field["multiline"]:
-                    self.assertAlmostEqual(field["height"], 24, delta=1, msg=str((key, field)))
+                    self.assertAlmostEqual(field["height"], expected_height, delta=1, msg=str((key, field)))
 
         try:
             self.goto_shell(page)
@@ -1182,14 +1184,16 @@ class ModalRedesignTests(RuntimeUiHarness):
                 for modal_id, selectors in (
                     ("firmware-modal", [".firmware-target-card", ".firmware-artifact-card",
                                         "#firmware-target-devices", "#firmware-path"]),
+                    ("gsi-modal", [".firmware-target-card", ".firmware-artifact-card",
+                                   "#gsi-target-devices", "#gsi-script"]),
                     ("firmware-share-modal", [".firmware-share-form-grid > div:first-child",
                                               ".firmware-share-form-grid > div:last-child",
                                               "#firmware-share-remote", "#firmware-share-expire-days"]),
                 ):
                     with self.subTest(width=width, modal=modal_id):
                         page.evaluate("id => { ModalManager.closeAll(); ModalManager.open(id); }", modal_id)
-                        if modal_id == "firmware-modal":
-                            page.locator("#firmware-target-devices").evaluate(
+                        if modal_id in ("firmware-modal", "gsi-modal"):
+                            page.locator(f"#{modal_id.removesuffix('-modal')}-target-devices").evaluate(
                                 "el => { el.textContent = 'fixture-device-01'; }")
                         modal = page.locator("#" + modal_id)
                         boxes = [modal.locator(selector).bounding_box() for selector in selectors]
@@ -1197,14 +1201,19 @@ class ModalRedesignTests(RuntimeUiHarness):
                         a, b, x, y = boxes
                         self.assertAlmostEqual(x["height"], 24, delta=1, msg=str(boxes))
                         self.assertAlmostEqual(y["height"], 24, delta=1, msg=str(boxes))
-                        if width >= 1280:
+                        if modal_id != "firmware-share-modal":
+                            self.assertAlmostEqual(a["x"], b["x"], delta=1, msg=str(boxes))
+                            self.assertAlmostEqual(a["width"], b["width"], delta=1, msg=str(boxes))
+                            self.assertGreaterEqual(b["y"], a["y"] + a["height"] - 1, boxes)
+                            self.assertLessEqual(a["y"] + a["height"] - x["y"] - x["height"], 14, boxes)
+                        elif width >= 1280:
                             self.assertAlmostEqual(a["y"], b["y"], delta=1, msg=str(boxes))
                             self.assertAlmostEqual(a["y"] + a["height"], b["y"] + b["height"], delta=1, msg=str(boxes))
                             self.assertAlmostEqual(x["y"], y["y"], delta=1, msg=str(boxes))
                         else:
                             self.assertGreaterEqual(b["y"] + 1, a["y"] + a["height"], boxes)
-                        if modal_id == "firmware-modal":
-                            metrics = modal.locator("#firmware-target-devices").evaluate("""el => {
+                        if modal_id in ("firmware-modal", "gsi-modal"):
+                            metrics = modal.locator(f"#{modal_id.removesuffix('-modal')}-target-devices").evaluate("""el => {
                                 for (let i = 0; i < 30; i++) {
                                     const chip = document.createElement('span');
                                     chip.textContent = 'fixture-device-' + i + '-LongIdentifier';

@@ -36,6 +36,16 @@ _ADAPTER_ID = re.compile(r"[a-z][a-z0-9_]*")
 TOOL_RECORD_KEYS = ("name", "description", "inputSchema", "handler")
 NATIVE_RECORD_KEYS = (*TOOL_RECORD_KEYS, "native", "toolsets")
 ALLOWED_TOOLSETS = frozenset({"core", "admin", "test", "evidence", "device_evidence"})
+SAFETY_METADATA_FIELDS = (
+    "mode",
+    "requires_auth",
+    "requires_elevation",
+    "requires_explicit_authorization",
+    "human_session_required",
+    "agent_safe_unattended",
+    "external_side_effects",
+    "required_scope",
+)
 
 
 class ToolRegistry:
@@ -49,10 +59,23 @@ class ToolRegistry:
     command to its ``(method, endpoint)`` transport binding.
     """
 
-    def __init__(self, tools: list, toolsets: dict, routes: dict):
+    def __init__(
+        self,
+        tools: list,
+        toolsets: dict,
+        routes: dict,
+        *,
+        tool_commands: dict | None = None,
+        tool_safety: dict | None = None,
+    ):
         self.tools = tools
         self.toolsets = toolsets
         self.routes = routes
+        self.tool_commands = dict(tool_commands or {})
+        self.tool_safety = dict(tool_safety or {})
+
+    def safety_metadata(self, tool_name: str) -> dict | None:
+        return dict(self.tool_safety[tool_name]) if tool_name in self.tool_safety else None
 
 
 def _tool_records(shard_path: Path) -> list:
@@ -89,6 +112,13 @@ def _tool_records(shard_path: Path) -> list:
             or not isinstance(schema.get("required", []), list)
         ):
             raise ValueError(f"{name} needs an object inputSchema")
+        for param_name, param_spec in schema["properties"].items():
+            if not isinstance(param_spec, dict) or not any(
+                param_spec.get(key) for key in ("type", "enum", "oneOf", "anyOf")
+            ):
+                raise ValueError(f"{name} parameter {param_name!r} needs a declared JSON Schema type")
+            if not isinstance(param_spec.get("description"), str) or not param_spec["description"].strip():
+                raise ValueError(f"{name} parameter {param_name!r} needs a text description")
         required = schema.get("required", [])
         if (
             not all(isinstance(key, str) and key in schema["properties"] for key in required)
@@ -143,6 +173,8 @@ def load_tool_registry(path: Path) -> ToolRegistry:
     routes: dict = {}
     toolsets: dict = {}
     bound: list = []
+    tool_commands: dict = {}
+    tool_safety: dict = {}
     for entry in entries:
         name = entry["name"]
         tools = entry.get("mcp_tools", [])
@@ -164,6 +196,12 @@ def load_tool_registry(path: Path) -> ToolRegistry:
                 raise ValueError("Invalid or duplicate MCP tool group: " + tool)
             toolsets[tool] = set(values)
         bound.extend(tools)
+        safety_snapshot = {
+            field: entry[field] for field in SAFETY_METADATA_FIELDS if field in entry
+        }
+        for tool in tools:
+            tool_commands[tool] = name
+            tool_safety[tool] = dict(safety_snapshot)
         route = entry.get("sdk_route")
         if route is not None:
             if (
@@ -194,7 +232,13 @@ def load_tool_registry(path: Path) -> ToolRegistry:
     for tool in tools:
         if tool.get("native") is True:
             toolsets[tool["name"]] = set(tool["toolsets"])
-    return ToolRegistry(tools, toolsets, routes)
+    return ToolRegistry(
+        tools,
+        toolsets,
+        routes,
+        tool_commands=tool_commands,
+        tool_safety=tool_safety,
+    )
 
 
 def cli_command_names(cli: Path) -> set[str]:

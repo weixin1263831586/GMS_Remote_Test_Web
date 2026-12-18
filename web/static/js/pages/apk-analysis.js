@@ -266,7 +266,7 @@ async function handleApkFile(file) {
     } catch (e) {
         showToast(`上传失败: ${e.message}`, 'error');
     } finally {
-        setTimeout(() => {
+        window.GmsResources.timeout(() => {
             if (uploadProgress) {
                 uploadProgress.style.opacity = '0';
                 uploadProgress.setAttribute('aria-hidden', 'true');
@@ -424,7 +424,7 @@ async function pollApkStatus(pollSignal) {
             if (window.apkPendingOpenTarget?.filePath) {
                 const target = window.apkPendingOpenTarget;
                 window.apkPendingOpenTarget = null;
-                setTimeout(() => {
+                window.GmsResources.timeout(() => {
                     if (window.apkCurrentTaskId !== taskId) return;
                     openApkPendingSourceTarget(target)
                         .then(file => {
@@ -950,7 +950,7 @@ function scrollApkCodeToLine(line) {
 
     target.scrollIntoView({ block: 'center' });
     target.classList.add('apk-code-line-target');
-    setTimeout(() => target.classList.remove('apk-code-line-target'), 1800);
+    window.GmsResources.timeout(() => { if (target.isConnected) target.classList.remove('apk-code-line-target'); }, 1800);
 }
 
 function closeApkFileViewer() {

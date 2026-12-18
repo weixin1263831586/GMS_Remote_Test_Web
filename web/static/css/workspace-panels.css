@@ -37,8 +37,8 @@
 .agent-composer { display: flex; gap: var(--ui-spacing-sm); align-items: stretch; padding: var(--ui-spacing-sm); border-top: 1px solid var(--border-color); background: var(--card-bg); }
 /* 高度对齐右侧按钮列：textarea 的 rows 固有高度会让 flex stretch 失效，
    显式 height:100% 跟随按钮列撑满（70px），多行内容在框内滚动。 */
-#agent-input { flex: 1; height: 100%; min-height: 0; max-height: 220px; resize: none; line-height: 1.6; padding: var(--ui-spacing-sm); }
-.agent-send-actions { display: flex; flex-direction: column; gap: 6px; justify-content: flex-end; }
+#agent-input { flex: 1; height: 100%; min-height: 0; max-height: 220px; resize: none; line-height: 1.6; }
+.agent-send-actions { display: flex; flex-direction: column; gap: var(--ui-spacing-sm); justify-content: flex-end; }
 .agent-execute-action { border-color: color-mix(in srgb, var(--success-color) 55%, transparent); color: var(--success-color); }
 /* The execution timeline shares the workspace's compact spacing. */
 .agent-run-header { background: var(--card-bg); }

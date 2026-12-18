@@ -14,6 +14,24 @@ from .api_hardening_fixture import ClusterApiHardeningFixture
 
 
 class AoaOperationsTests(ClusterApiHardeningFixture, unittest.TestCase):
+    def test_review_required_claim_explains_aoa_conflict_without_dispatch(self):
+        source = "operation:aoa:unconfirmed"
+        self.repo.acquire_device_operation_claim(
+            "worker-246", ["worker-246:ABC"], owner_id="admin-id",
+            source_type="cluster-device-action", source_id=source, ttl_seconds=3600,
+        )
+        assert self.repo.claims.mark_review_required(source) == 1
+
+        response = self.client.post("/api/cluster/devices/actions", json={
+            "worker_id": "worker-246", "devices": ["ABC"], "action": "aoa_sequence",
+            "aoa_commands": ["home"],
+        })
+
+        assert response.status_code == 409, response.text
+        assert response.json()["details"]["reason"] == "device_claim_review_required"
+        assert "审核释放" in response.json()["next_actions"][0]["action"]
+        assert self.repo.poll_commands("worker-246") == []
+
     def test_local_action_closes_journal_and_preserves_borrowed_reservation(self):
         cluster_api.cluster_service.config = replace(
             cluster_api.cluster_service.config, local_worker_id="worker-246",
@@ -235,3 +253,22 @@ def test_local_failed_receipt_keeps_step_and_adb_state():
         "w:ABC", "lease", 1, "claim", status="released",
     )
     execute.assert_called_once()
+
+
+def test_confirmed_local_failure_does_not_require_reconcile():
+    """已确认退出的普通失败不需要人工对账，否则预约永远无法自动释放。"""
+    repo = Mock()
+    repo.claims.active_claim.return_value = {
+        "id": "lease", "generation": 1, "source_id": "claim",
+    }
+    command = {"id": "cmd", "worker_id": "w", "payload": {
+        "action": "aoa_sequence", "devices": ["w:ABC"], "claim_source_id": "claim",
+        "release_claim_on_terminal": True,
+        "lease_tokens": [{"device_id": "w:ABC", "lease_id": "lease", "generation": 1}]}}
+    error = RuntimeError("device is not attached to this worker: ABC")
+    execute_local_operation(repo, command, Mock(side_effect=error))
+    ack = repo.ack_command.call_args.args[2]
+    assert ack["status"] == "failed"
+    assert ack["result"]["success"] is False
+    assert ack["result"]["reconcile_required"] is False
+    assert ack["result"]["retain_device_lock"] is False

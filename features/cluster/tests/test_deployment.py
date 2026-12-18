@@ -366,9 +366,9 @@ class WorkerDeploymentTests(unittest.TestCase):
             "scripts/deployment/worker/configure_gms_host_tools.py",
             "scripts/deployment/worker/extract_zip_preserve_mode.py",
             "scripts/execution/fastboot_common.sh",
-            "tools/scrcpy-linux-x86_64-v3.3.4.tar.gz",
         ):
             self.assertIn(relative, WORKER_DEPLOY_FILES)
+        self.assertNotIn("tools/scrcpy-linux-x86_64-v3.3.4.tar.gz", WORKER_DEPLOY_FILES)
 
 
     def test_source_only_deployment_waits_for_adb_proxy_capability(self):

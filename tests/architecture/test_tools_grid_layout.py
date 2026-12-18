@@ -102,13 +102,8 @@ def test_shared_tools_and_websites_cards_use_square_dimensions():
     actions = re.search(r"\.tool-card > \.tool-actions\s*\{([^}]*)\}", css)
     assert actions and re.search(r"flex-wrap:\s*nowrap;", actions.group(1))
     assert re.search(r"justify-content:\s*center;", actions.group(1))
-    assert re.search(r"gap:\s*var\(--ui-spacing-xs\);", actions.group(1))
-    assert re.search(
-        r"\.tool-card > \.tool-actions:has\(> \.act-edit:first-child "
-        r"\+ \.act-danger:last-child\)\s*\{\s*gap:\s*6px;\s*\}",
-        css,
-    )
     assert "grid-template-columns" not in actions.group(1)
+    assert "tool-actions ui-action-group" in renderer
     assert re.search(
         r"\.tool-actions :is\(\.act-edit, \.act-danger\)\s*\{[^}]*"
         r"width:\s*var\(--ui-control-height-dense\);", css,

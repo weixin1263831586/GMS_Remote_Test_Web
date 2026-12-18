@@ -52,8 +52,11 @@
         node.textContent = message;
         node.className = `notice ${type}`;
         node.hidden = false;
-        clearTimeout(state.noticeTimer);
-        state.noticeTimer = setTimeout(() => { node.hidden = true; }, 4500);
+        state.noticeTimer?.();
+        state.noticeTimer = window.GmsResources.timeout(() => {
+            state.noticeTimer = null;
+            node.hidden = true;
+        }, 4500);
     }
 
     function element(tag, className, text) {
@@ -654,7 +657,9 @@
 
     async function clearLogs(session) {
         if (!session || session.closed) return;
-        if (!await GmsDialogs.confirm('清空串口日志', `清空控制台${session.id}（${session.title}）的全部历史日志？此操作不可恢复。`)) return;
+        if (!await GmsDialogs.confirm('清空串口日志', {confirmLabel: '清空日志',
+            sections: [{fields: [{label: '控制台', value: `${session.id}（${session.title}）`, fullWidth: true}]}],
+            risks: ['全部历史日志将被清空，此操作不可恢复。']})) return;
         try {
             await api(`/api/devices/console/ports/${encodeURIComponent(session.portKey)}/logs`, {method: 'DELETE',
                 elevation: '清空串口日志',
@@ -883,7 +888,7 @@
             if (action === 'reconnect') connectSocket(session);
             else if (action === 'clear') clearTerminal(session);
             else if (action === 'copy') {
-                try { await navigator.clipboard.writeText(terminalText(session)); notice('控制台内容已复制', 'success'); }
+                try { await copyTextToClipboard(terminalText(session)); notice('控制台内容已复制', 'success'); }
                 catch (error) { notice(`复制失败：${error.message}`, 'error'); }
             } else if (action === 'close') closeConsole(session.portKey);
             else if (action === 'pause') {

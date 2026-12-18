@@ -14,6 +14,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.contract.snapshot_tools import read_shell_fragment
+from tests.runtime_ui.button_geometry import BUTTON_GAP_INVENTORY
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
@@ -53,7 +55,12 @@ class _ModalDiscovery(HTMLParser):
 
 def discover(source: Path) -> list[str]:
     parser = _ModalDiscovery()
-    parser.feed(source.read_text(encoding="utf-8"))
+    content = (
+        read_shell_fragment("dialogs/burn.html")
+        if source.parent == SHELL_ROOT and source.name == "burn.html"
+        else source.read_text(encoding="utf-8")
+    )
+    parser.feed(content)
     parser.close()
     return parser.ids
 
@@ -110,6 +117,28 @@ GEOMETRY = r"""content => {
     return [{label:label.textContent.trim(), field:field.id || field.querySelector('input')?.id || '',
              gap:Math.round(input.left-text.right), labelWidth:Math.round(rect(label).width),
              inputWidth:Math.round(input.width)}];
+  });
+  const fieldInsets = [...content.querySelectorAll('input:not([type=hidden]),select,textarea')].map(el => {
+    const cs = getComputedStyle(el), type = el.type || '';
+    const insetException = el.id === 'kb-doc-content' ? 'document-editor' :
+        el.closest('.ui-icon-select') ? 'invisible-icon-select' :
+        el.closest('.ui-search-field')?.querySelector(':scope > .ui-icon') ? 'search-icon-inset' : '';
+    const actual = {start:parseFloat(cs.paddingInlineStart),end:parseFloat(cs.paddingInlineEnd),
+        top:parseFloat(cs.paddingTop),bottom:parseFloat(cs.paddingBottom)};
+    let expected = null;
+    if (!insetException) {
+      if (el.tagName === 'INPUT' && ['text','number','search','email','url','tel','password'].includes(type))
+        expected = {start:4};
+      else if (el.tagName === 'SELECT' && type === 'select-one')
+        expected = {start:cs.appearance === 'base-select' ? 4 : 0};
+      else if (el.tagName === 'TEXTAREA')
+        expected = {start:4,end:4,top:6,bottom:6};
+    }
+    const visible = active(el);
+    return {id:el.id,tag:el.tagName,type,classes:String(el.className),visible,
+        appearance:cs.appearance,insetException,actual,expected,
+        candidate:visible && expected !== null &&
+            Object.entries(expected).some(([key,value]) => Math.abs(actual[key]-value)>0.5)};
   });
   const leaked = [...content.querySelectorAll('button,input,select,textarea,[role=button]')]
       .filter(active).filter(el => {
@@ -184,7 +213,8 @@ GEOMETRY = r"""content => {
     footer:footer ? {bounds:rect(footer),
       justify:getComputedStyle(footer).justifyContent,
       position:getComputedStyle(footer).position,controls} : null,
-    nestedActions,leaked,labelGaps,
+    nestedActions,leaked,labelGaps,fieldInsets,
+    fieldInsetCandidates:fieldInsets.filter(field => field.candidate),
   };
 }"""
 
@@ -342,6 +372,7 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
             report["screenshot"] = screenshot.name
             metrics = content.evaluate(GEOMETRY)
             report["layout"] = metrics
+            report["buttonGapInventory"] = content.evaluate(BUTTON_GAP_INVENTORY)
             bounds = metrics["bounds"]
             width, height = viewport["width"], viewport["height"]
             self.assertGreater(bounds["width"], 140, key)
@@ -375,6 +406,10 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                 self.assertEqual(inventory.count(), 1, key)
                 self.assertEqual(inventory.get_attribute("size"), "8", key)
                 self.assertGreaterEqual(inventory.bounding_box()["height"], 180, key)
+                self.assertEqual(inventory.evaluate("""el => {
+                    const css = getComputedStyle(el);
+                    return [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft];
+                }"""), ["6px", "8px", "6px", "8px"], key)
                 if width >= 1200:
                     fields = content.locator(".device-routing-fields:not(.adb-proxy-host-grid) select")
                     first, second = [fields.nth(i).bounding_box() for i in range(2)]
@@ -389,7 +424,9 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                     self.assertAlmostEqual(rect["width"], 30, delta=1, msg=key)
                     self.assertAlmostEqual(rect["height"], 30, delta=1, msg=key)
             if modal_id == "gsi-modal":
-                self.assertEqual(content.locator(".tech-field-card.tech-field-stack").count(), 3, key)
+                self.assertEqual(content.locator(".firmware-preflight-grid").count(), 1, key)
+                self.assertEqual(content.locator(".firmware-target-card").count(), 1, key)
+                self.assertEqual(content.locator(".firmware-recovery-card").count(), 1, key)
             if modal_id == "firmware-share-modal":
                 self.assertEqual(content.locator(".firmware-share-form-grid > .tech-field-card.tech-field-stack").count(), 2, key)
                 self.assertEqual(content.locator(".firmware-share-footer button").all_text_contents(),

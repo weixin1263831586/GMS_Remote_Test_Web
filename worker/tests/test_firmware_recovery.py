@@ -350,3 +350,93 @@ def test_recover_after_flash_passes_gate_through_to_aoa():
     assert result["success"] is True
     assert captured["suppress_adb_daemon"] is True
     assert captured["suppress_adb_daemon_gate"] is gate
+
+
+def test_manual_gsi_preflash_rejects_changed_base_fingerprint():
+    from worker.firmware_recovery import validate_manual_gsi_preflash
+
+    frozen = snapshot()
+    declaration = {
+        "version": 1, "base_sha256": "a" * 64, "sha256": {"system": "b" * 64},
+        "gki": True, "system_fingerprint": "gsi", "validated_by": "test",
+        "validated_at": "2026-12-15T00:00:00+00:00", "evidence": "unit test",
+    }
+    frozen.update({"metadata": {"recovery_scene": "gsi_launcher", "gsi_compatibility": declaration},
+                   "gsi_compatibility": declaration,
+                   "base_image_evidence": {"sha256": "a" * 64, "serial": "ABC",
+                                           "usb_port_path": "1-6", "fingerprint": "base"}})
+    with pytest.raises(ValueError, match="Current base firmware fingerprint"):
+        validate_manual_gsi_preflash(frozen, ["w:ABC"], Mock(), lambda: [device()],
+                                     {"system": "b" * 64}, True,
+                                     Mock(return_value=Mock(ok=True, stdout="changed")))
+
+
+def test_manual_gsi_skips_replay_when_fingerprint_is_confirmed():
+    from worker.firmware_recovery import recover_manual_gsi
+
+    frozen = snapshot()
+    frozen["gsi_compatibility"] = {"system_fingerprint": "gsi"}
+    execute = Mock()
+    with patch("worker.firmware_recovery.wait_for_boot"), patch(
+        "worker.device_actions.probe_devices", return_value=[device()]), patch(
+        "foundation.processes.run_local_command", return_value=Mock(ok=True, stdout="gsi")):
+        result = recover_manual_gsi({"success": True}, frozen, ["w:ABC"], Mock(), execute)
+    assert result["success"] is True
+    assert result["aoa_recovery"]["replay_skipped"] is True
+    assert result["system_fingerprint"] == "gsi"
+    execute.assert_not_called()
+
+
+def test_aoa_recovery_flash_logs_suppress_completed_duplicates(tmp_path):
+    import hashlib
+    from unittest.mock import MagicMock
+
+    from foundation.aoa_recovery_policy import format_aoa_recovery_log_line
+    from worker.app import WorkerAgent
+    from worker.config import WorkerConfig
+
+    assert format_aoa_recovery_log_line({
+        "phase": "running", "index": 51, "total": 69, "command": "swipe 180 500 1200 180 100",
+    }) == "AOA running 51/69 swipe 180 500 1200 180 100"
+    assert format_aoa_recovery_log_line({
+        "phase": "completed", "index": 51, "total": 69, "command": "swipe 180 500 1200 180 100",
+    }) is None
+    assert format_aoa_recovery_log_line({
+        "phase": "failed", "index": 52, "total": 69, "command": "sleep 1000",
+    }) == "AOA failed 52/69 sleep 1000"
+
+    agent = WorkerAgent(WorkerConfig(worker_id="w", controller_url="https://controller",
+                                    token="test", data_root=tmp_path / "worker", suite_roots=[]))
+    agent.client = MagicMock()
+    agent.runtime = Mock()
+    agent.heartbeat = Mock()
+    image = b"firmware"
+    agent.client.download.side_effect = lambda endpoint, target, **_kw: target.write_bytes(image)
+    emitted = []
+    uploader = MagicMock()
+    uploader.submit.side_effect = lambda entry: emitted.append(entry["message"])
+    command = {"id": "cmd-log", "command_type": "flash_firmware", "payload": {
+        "stage_id": "fw-" + "c" * 32, "filename": "update.img", "size_bytes": len(image),
+        "sha256": hashlib.sha256(image).hexdigest(), "devices": ["w:ABC"],
+        "lease_tokens": [{"lease_id": "claim", "device_id": "w:ABC", "generation": 1, "attempt_id": "stage"}],
+        "aoa_recovery": snapshot(),
+    }}
+
+    def execute(_action, _devices, _options, progress_event_callback=None, **_kwargs):
+        progress_event_callback({"phase": "running", "index": 51, "total": 69, "command": "swipe 180 500 1200 180 100"})
+        progress_event_callback({"phase": "completed", "index": 51, "total": 69, "command": "swipe 180 500 1200 180 100"})
+        progress_event_callback({"phase": "running", "index": 52, "total": 69, "command": "sleep 1000"})
+        progress_event_callback({"phase": "completed", "index": 52, "total": 69, "command": "sleep 1000"})
+        return {"success": True, "adb_recovered": True}
+
+    with patch("worker.app.flash_firmware", return_value={"success": True, "output": "upgrade ok"}), \
+         patch("worker.app.execute_device_action", side_effect=execute), \
+         patch("worker.app.probe_devices", return_value=[device()]), \
+         patch("worker.app.CommandEventUploader", return_value=uploader):
+        agent.run_firmware_flash(command)
+
+    aoa_lines = [line for line in emitted if line.startswith("AOA ")]
+    assert aoa_lines == [
+        "AOA running 51/69 swipe 180 500 1200 180 100",
+        "AOA running 52/69 sleep 1000",
+    ]

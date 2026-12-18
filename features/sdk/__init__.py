@@ -3,6 +3,11 @@
 from pathlib import Path
 
 from . import source_api, source_manage_api
+from .preflight_index import (
+    cross_process_preflight_cached,
+    get_preflight_index_metrics,
+    invalidate_sdk_preflight_cache,
+)
 from .source_codesearch import (
     search_indexed_paths,
     search_indexed_source,
@@ -17,6 +22,7 @@ from .source_manifest import (
     workspace_binding,
     workspace_binding_conflict,
 )
+from .source_project_identity import project_probe_environment
 from .source_provider import (
     SourceProviderError,
     initialize_source_runtime,
@@ -73,6 +79,26 @@ def validate_workspace_source(
     return provider, binding
 
 
+def resolve_workspace_projects(
+    source_id: str,
+    *,
+    workspace: str,
+    expected_binding: dict,
+    requests: dict,
+    owner_id: str = "",
+    refresh: bool = False,
+) -> dict:
+    """Resolve repository identity only on the registered, bound SDK checkout."""
+    provider, _ = validate_workspace_source(
+        source_id, workspace, expected_binding, require_registered_root=True,
+    )
+    if provider.kind != "ssh_git":
+        raise SourceProviderError("补丁仓库解析需要已登记 SSH SDK", status_code=422)
+    return provider.read_project_identity(
+        workspace, requests, owner_id=owner_id, refresh=refresh,
+    )
+
+
 def pin_workspace_manifest(
     source_id: str, revision: str = "", *, workspace: str = "",
     expected_binding: dict | None = None,
@@ -120,13 +146,18 @@ __all__ = [
     "WorkspaceManifest",
     "configure_codesearch_hints",
     "configure_knowledge_hints",
+    "cross_process_preflight_cached",
+    "get_preflight_index_metrics",
     "initialize_source_runtime",
+    "invalidate_sdk_preflight_cache",
     "list_sdk_sources",
     "manifest_conflict",
     "manifest_identity",
     "pin_workspace_manifest",
+    "project_probe_environment",
     "public_workspace_binding",
     "registry_state",
+    "resolve_workspace_projects",
     "sdk_sources_available",
     "search_indexed_paths",
     "search_indexed_source",

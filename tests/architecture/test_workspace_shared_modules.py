@@ -22,8 +22,10 @@ _PROVIDERS = {
     "gmsCreateRequestScope": "/static/js/browser-session.js",
     "gmsStartPolling": "/static/js/browser-session.js",
     "GmsEmbeddedWorkspace": "/static/js/embedded-workspace.js",
+    "GmsResources": "/static/js/embedded-ui/resource-registry.js",
     "GmsMarkdown": "/static/js/markdown-renderer.js",
     "ModalLifecycle": "/static/js/modal-lifecycle.js",
+    "createWorkspaceNotifier": "/static/js/toast.js",
     "showDashboardToast": "/static/js/toast.js",
 }
 _USAGES = re.compile(r"\bwindow\.(" + "|".join(_PROVIDERS) + r")\s*[.(]")
@@ -60,6 +62,10 @@ def _dependency_violations(scripts: _Scripts, modules: dict[str, str], *, dashbo
             # The Redmine reader/settings documents share definitions whose
             # dashboard branches are never activated in those documents.
             if not dashboard and symbol == "GmsEmbeddedWorkspace" and path.startswith("/redmine-agent/assets/"):
+                continue
+            # browser-session.js boots before resource-registry.js and checks
+            # ``if (window.GmsResources?.document)`` with a timer fallback.
+            if symbol == "GmsResources" and path == _PROVIDERS["GmsApi"]:
                 continue
             provider = _PROVIDERS[symbol]
             if provider != path and (provider not in seen or provider in scripts.unordered):

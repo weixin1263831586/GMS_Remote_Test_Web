@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import re
 import shlex
 import subprocess
 from dataclasses import dataclass
 
+from foundation.common_utils import strip_ansi_codes
 from foundation.processes import run_checked_command
 
 
-_ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 _MAX_DIAGNOSTIC_CHARS = 1200
 
 
@@ -25,7 +24,7 @@ class FirmwareValidationResult:
 
 
 def _clean_output(value: str) -> str:
-    cleaned = _ANSI_ESCAPE_RE.sub("", value or "").replace("\r", "\n")
+    cleaned = strip_ansi_codes(value).replace("\r", "\n")
     lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
     return "\n".join(lines)[-_MAX_DIAGNOSTIC_CHARS:]
 

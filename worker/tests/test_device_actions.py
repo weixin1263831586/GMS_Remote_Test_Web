@@ -159,6 +159,27 @@ def test_factory_reset_fails_when_fastbootd_not_reachable():
     assert "fastbootd" in result["results"][0]["output"]
 
 
+def test_factory_reset_does_not_infer_reboot_from_disconnect_after_rejection():
+    responses = [
+        CommandResult(),
+        CommandResult(stdout="ABC\tfastboot\n"),
+        CommandResult(),
+        CommandResult(stdout="is-userspace: yes\n"),
+        CommandResult(),
+        CommandResult(),
+        CommandResult(code=1, stderr="FAILED (remote: reboot rejected)"),
+        CommandResult(),
+    ]
+    with patch("worker.device_actions.probe_devices", return_value=[{"serial": "ABC", "state": "available"}]), patch(
+        "worker.device_actions.run_local_command", side_effect=responses,
+    ) as run:
+        result = execute_device_action("factory_reset", ["worker-246:ABC"])
+
+    assert result["results"][0]["success"] is False
+    assert result["results"][0]["remote_exit_confirmed"] is False
+    assert run.call_count == len(responses)
+
+
 def test_factory_reset_stops_and_retains_lock_when_format_exit_is_unconfirmed():
     """format:f2fs 退出码 0 但远端退出未确认：不得继续 ext4/erase/cache/reboot。"""
     probe = [{"serial": "ABC", "state": "available"}]
@@ -891,6 +912,83 @@ def test_firmware_flash_accepts_device_already_in_fastboot(tmp_path):
     assert result["success"] is True
 
 
+def _flash_fixture(tmp_path):
+    data_root = tmp_path / "data"
+    image = data_root / "firmware" / "fw-1" / "update.img"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b"image")
+    tool = tmp_path / "upgrade_tool"
+    tool.write_text("tool")
+    tool.chmod(0o755)
+    config = WorkerConfig(worker_id="w", controller_url="https://controller", token="t",
+                          data_root=data_root, suite_roots=[tmp_path / "suites"])
+    return config, image, tool
+
+
+def test_firmware_flash_polls_until_loader_is_enumerated(tmp_path):
+    config, image, tool = _flash_fixture(tmp_path)
+    responses = [
+        CommandResult(stdout="", stderr=""),
+        CommandResult(stdout="List of rockusb connected(0)\n", stderr=""),
+        CommandResult(stdout="List of rockusb connected(0)\n", stderr=""),
+        CommandResult(stdout="List of rockusb connected(1)\n"
+                      "DevNo=1\tVid=0x2207,Pid=0x350a,LocationID=15\tMode=Loader\n", stderr=""),
+        CommandResult(stdout="Download Firmware Success", stderr=""),
+    ]
+    with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
+        "worker.device_actions.probe_devices", return_value=[{"serial": "ABC"}]
+    ), patch("worker.device_actions.time.sleep") as sleep, patch(
+        "worker.device_actions.run_local_command", side_effect=responses
+    ) as run:
+        result = flash_firmware(config, image, ["worker-246:ABC"])
+    assert result["success"] is True
+    ld_calls = [call for call in run.call_args_list if call.args[0][1:] == ["ld"]]
+    assert len(ld_calls) == 3
+    assert sleep.call_count >= 2
+    assert run.call_args_list[-1].args[0] == [str(tool), "uf", str(image)]
+
+
+def test_firmware_flash_rejects_multiple_loaders_with_their_listing(tmp_path):
+    config, image, tool = _flash_fixture(tmp_path)
+    responses = [
+        CommandResult(stdout="", stderr=""),
+        CommandResult(stdout="List of rockusb connected(2)\n"
+                      "DevNo=1\tVid=0x2207\tMode=Loader\n"
+                      "DevNo=2\tVid=0x2207\tMode=Loader\n", stderr=""),
+    ]
+    with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
+        "worker.device_actions.probe_devices", return_value=[{"serial": "ABC"}]
+    ), patch("worker.device_actions.time.sleep") as sleep, patch(
+        "worker.device_actions.run_local_command", side_effect=responses
+    ) as run, pytest.raises(RuntimeError) as exc:
+        flash_firmware(config, image, ["worker-246:ABC"])
+    message = str(exc.value)
+    assert "count=2" in message
+    assert "DevNo=2" in message
+    assert all(call.args[0][1:] != ["uf"] for call in run.call_args_list)
+    sleep.assert_not_called()
+
+
+def test_firmware_flash_reports_listing_when_loader_never_appears(tmp_path):
+    config, image, tool = _flash_fixture(tmp_path)
+    responses = [
+        CommandResult(stdout="", stderr=""),
+        CommandResult(stdout="List of rockusb connected(0)\n", stderr=""),
+    ]
+    with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
+        "worker.device_actions.probe_devices", return_value=[{"serial": "ABC"}]
+    ), patch("worker.device_actions.time.sleep"), patch(
+        "worker.device_actions.time.monotonic", side_effect=[0, 61],
+    ), patch("worker.device_actions.run_local_command", side_effect=responses) as run, pytest.raises(
+        RuntimeError) as exc:
+        flash_firmware(config, image, ["worker-246:ABC"])
+    message = str(exc.value)
+    assert "count=0" in message
+    assert "List of rockusb connected(0)" in message
+    ld_calls = [call for call in run.call_args_list if call.args[0][1:] == ["ld"]]
+    assert len(ld_calls) == 1
+
+
 def _getaddrinfo_response(address):
     import socket
 
@@ -1022,6 +1120,44 @@ def test_post_flash_boot_kick_disabled_while_adb_daemon_suppressed(monkeypatch):
     assert device_actions._post_flash_boot_kick() is None
     monkeypatch.setattr(device_actions, "_adb_daemon_suppressed", lambda: False)
     assert device_actions._post_flash_boot_kick() is device_actions._adb_reconnect
+
+
+def test_automation_aoa_sequence_waits_for_boot_before_probe():
+    """自动化主 AOA 恢复面对烧写后枚举竞态必须先等设备回位再回放。
+
+    设备烧写后重启期间按串号探测会缺席；一次缺席不得直接判
+    ``device is not attached``（真实故障：烧写完成 35 秒后 AOA 阶段即失败，
+    而设备随后自行恢复在线）。自动化链路改走与恢复阶段共用的
+    wait_for_boot_identity：缺席属于等待窗口内的预期状态。
+    """
+    gate = {}
+
+    def fake_gate(device_ids, port, delay, command_count, validate, probe, on_event=None, *, kick=None):
+        gate.update(port=port, delay=delay, serial=str(device_ids[0]).split(":", 1)[-1])
+        raise RuntimeError("gate sentinel")
+
+    with patch("worker.device_actions.probe_devices", return_value=[]), patch(
+        "worker.device_actions._post_flash_boot_kick", return_value=None,
+    ), patch("worker.firmware_recovery.wait_for_boot_identity", fake_gate), pytest.raises(
+        RuntimeError, match="gate sentinel"
+    ):
+        execute_device_action("aoa_sequence", ["worker-246:ABC"],
+                              {"automation_run_id": "ats_abc123", "usb_port_path": "1-13",
+                               "aoa_commands": ["sleep 100"]})
+    assert gate == {"port": "1-13", "delay": 60, "serial": "ABC"}
+
+
+def test_manual_aoa_sequence_without_run_id_keeps_attached_check():
+    """非自动化 aoa_sequence 保持一次性在场校验：不经过启动等待门。
+
+    手动 AOA 排查面对的设备本应在位，缺席即真实故障，立即报错更利于
+    人工定位；等待门只圈定自动化链路（automation_run_id 仅由其携带）。
+    """
+    with patch("worker.device_actions.probe_devices", return_value=[]), pytest.raises(
+        ValueError, match="device is not attached to this worker"
+    ):
+        execute_device_action("aoa_sequence", ["worker-246:ABC"],
+                              {"aoa_commands": ["sleep 100"]})
 
 
 class _BootloaderScript:

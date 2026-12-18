@@ -84,7 +84,7 @@ Worker 与 Controller 之间通过带 Token 的 HTTP(S) API 进行注册、Heart
 - **Agent → Controller**：`gms-rt` CLI / MCP，携带 Agent Service Token；破坏性操作需要一次性 Approval Token。
 - **Controller ↔ Worker**：带 Worker Token 的 REST 注册 / Heartbeat / 命令轮询 / ACK，按 session 与 generation 管理重连。Controller 将类型化命令入队，Worker 拉取后执行并回报；需要 SSH 的主机操作仍受 ADR 0004 的统一执行器约束。
 - **Worker ↔ Device**：USB/IP 导入后按本地 USB 设备语义访问（adb server / fastboot / upgrade_tool / Tradefed）。
-- **Controller ↔ 构建服务器**：SSH Backend + 受控 Build Template（见 [ADR-0004](adr/0004-ssh-execution-boundary.md)）。
+- **Controller ↔ 构建服务器**：SSH Backend + 受控 Build Template（见 [ADR-0004](adr/0004-ssh-execution-boundary.md)）；大产物 SHA-256 由 `features/build/evidence_reconcile.py` 在构建机侧后台封存对账，避免轮询路径回传整包镜像。
 - **诊断读模型**：Web / CLI / MCP / Assistant 消费统一的 DiagnosisReadModel（canonical 七节，serve-time 投影、不落库，见 [AI 治理](ai-governance.md)）。
 
 ## 知识与诊断边界
@@ -105,12 +105,12 @@ Foundation / Port
 Infrastructure
 ```
 
-- `features/`：业务 Feature（auth、cluster、devices、firmware、build、test_execution、gms、sdk 等），Feature 之间不互相 import 内部模块，共享逻辑下沉 `foundation/`（见 [ADR-0002](adr/0002-feature-foundation-boundary.md)）。
-- `foundation/`：公共基础设施与跨 Feature Port（配置、响应、安全、SSH 执行器、进程边界等）；`foundation/runtime_contracts.py` 定义运行时类型契约。
+- `features/`：业务 Feature（auth、cluster、devices、firmware、build、test_execution、gms、sdk 等），Feature 之间不互相 import 内部模块，共享逻辑下沉 `foundation/`（见 [ADR-0002](adr/0002-feature-foundation-boundary.md)）。其中 `features/build/` 拆分为编排服务（`service.py`）、工作区发现（`discovery.py`）与读模型投影（`projection.py`）；观察类诊断收据统一经 `features.diagnosis.record_diagnosis_observation` 落库。
+- `foundation/`：公共基础设施与跨 Feature Port（配置、响应、安全、SSH 执行器、进程边界、`files.sha256_file` 单源摘要、`system_event_port` 运行级系统事件端口、`outbound.open_pinned_outbound_url` 与 `pinned_runtime` / `scrcpy_runtime` 懒加载运行时等）；`foundation/runtime_contracts.py` 定义运行时类型契约。
 - `bootstrap/`：组合根、服务组装与运行时依赖注入；Port 是调用契约，不是另一个独立部署服务。
 - `agent/gms-remote-test/`：Agent Package 唯一手工维护源码树；`plugins/gms-remote-test/` 是生成结果。
-- `worker/`：Worker 侧执行与 Controller 通信。
-- `web/`：浏览器 Shell 与静态前端。
+- `worker/`：Worker 侧执行与 Controller 通信（流式镜像下载单趟校验 SHA-256）。
+- `web/`：浏览器 Shell 与静态前端；个人知识管理由 `shell-personal-knowledge.js` 协同 `shell-knowledge-external.js` 与 `shell-knowledge-upload.js` 承载，`features/*/ui/` 与 `web/static/js/{pages,shell}/` 定时器统一纳管于 `window.GmsResources`。
 
 ## 时间契约
 

@@ -633,7 +633,7 @@ class ReanalyzeMetadataTests(unittest.TestCase):
 
         async def scenario():
             with patch(
-                "features.redmine.api.get_redmine_service_for_owner",
+                "features.redmine.owner_services.get_redmine_service_for_owner",
                 lambda owner: SimpleNamespace(
                     repository=SimpleNamespace(get_issue=lambda iid: stored),
                 ),
@@ -685,7 +685,7 @@ class SyncDisplaySubjectsTests(unittest.TestCase):
 
         async def scenario():
             with patch(
-                "features.redmine.api.get_redmine_service_for_owner",
+                "features.redmine.owner_services.get_redmine_service_for_owner",
                 lambda owner: fake_redmine,
             ):
                 return await self.service.sync_display_subjects()
@@ -713,7 +713,7 @@ class SyncDisplaySubjectsTests(unittest.TestCase):
 
         async def scenario():
             with patch(
-                "features.redmine.api.get_redmine_service_for_owner",
+                "features.redmine.owner_services.get_redmine_service_for_owner",
                 side_effect=RuntimeError("no credentials"),
             ):
                 return await self.service.sync_display_subjects()

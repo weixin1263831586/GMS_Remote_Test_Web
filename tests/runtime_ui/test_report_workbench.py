@@ -704,3 +704,55 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                                            250, delta=1)
         finally:
             page.close()
+
+
+    def test_report_diagnosis_runs_while_minimized_and_close_rejects_late_response(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                window.currentReportAnalysisData = {
+                    report_name:'minimize-fixture', failures:[{name:'first'}, {name:'second'}]
+                };
+                const original = window.apiCall;
+                window.__diagnosisRequests = [];
+                window.__diagnosisRendered = [];
+                window.apiCall = (url, method, body, options) => {
+                    if (url !== '/api/reports/diagnose') return original(url, method, body, options);
+                    return new Promise(resolve => window.__diagnosisRequests.push({resolve, signal:options.signal}));
+                };
+                window.renderReportDiagnosis = data => {
+                    window.__diagnosisRendered.push(data.test_name);
+                    window.reportDiagnosis.data = data;
+                    document.getElementById('report-diagnostic-result').textContent = data.test_name;
+                };
+                window.notifyOperationResult = () => {};
+                openReportDiagnosisModal(0);
+            }""")
+            modal = page.locator("#report-diagnosis-modal")
+            chip = page.locator('[data-modal-for="report-diagnosis-modal"]')
+            modal.locator(".modal-window-minimize").click()
+            expect(chip).to_be_visible()
+            self.assertFalse(page.evaluate("window.__diagnosisRequests[0].signal.aborted"))
+            page.evaluate("""() => window.__diagnosisRequests[0].resolve(
+                {success:true, data:{test_name:'first'}})""")
+            page.wait_for_function("window.__diagnosisRendered.length === 1")
+            expect(modal).to_be_hidden()
+            chip.locator("button").first.click()
+            expect(modal).to_be_visible()
+            expect(page.locator("#report-diagnostic-result")).to_have_text("first")
+            page.evaluate("openReportDiagnosisModal(1)")
+            modal.locator(".modal-window-minimize").click()
+            chip.get_by_role("button", name="关闭", exact=True).click()
+            expect(chip).to_be_hidden()
+            self.assertTrue(page.evaluate("window.__diagnosisRequests[1].signal.aborted"))
+            page.evaluate("""async () => {
+                window.__diagnosisRequests[1].resolve({success:true, data:{test_name:'late'}});
+                await Promise.resolve();
+                await Promise.resolve();
+            }""")
+            self.assertEqual(page.evaluate("window.__diagnosisRendered"), ["first"])
+            self.assertEqual(page.evaluate("ModalLifecycle.minimizedIds()"), [])
+        finally:
+            page.close()

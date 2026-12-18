@@ -223,6 +223,24 @@
         "title": "ArtifactUploadInit",
         "type": "object"
       },
+      "AutomationReservationReleaseRequest": {
+        "description": "核对释放遗留预约的请求体。\n\n普通释放（空 body）只允许 completed 或待清理状态；明确核对\n（``acknowledge_unconfirmed``）方可解除 ``reconcile_required`` 的预留，\n此时必须填写核对依据。",
+        "properties": {
+          "acknowledge_unconfirmed": {
+            "default": false,
+            "title": "Acknowledge Unconfirmed",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "AutomationReservationReleaseRequest",
+        "type": "object"
+      },
       "BatchSearchRequest": {
         "additionalProperties": false,
         "description": "Page size controls the response only; every query scans all evidence.",
@@ -474,6 +492,16 @@
       },
       "Body_finalize_worker_gsi_from_transfer_api_cluster_gsi_stage_from_transfer_post": {
         "properties": {
+          "aoa_boot_wait_seconds": {
+            "default": 60,
+            "title": "Aoa Boot Wait Seconds",
+            "type": "integer"
+          },
+          "aoa_profile_id": {
+            "default": "",
+            "title": "Aoa Profile Id",
+            "type": "string"
+          },
           "devices": {
             "title": "Devices",
             "type": "string"
@@ -635,6 +663,11 @@
             "title": "Automation Run Id",
             "type": "string"
           },
+          "controller_source_path": {
+            "default": "",
+            "title": "Controller Source Path",
+            "type": "string"
+          },
           "devices": {
             "title": "Devices",
             "type": "string"
@@ -651,9 +684,16 @@
             "type": "string"
           },
           "firmware_file": {
-            "contentMediaType": "application/octet-stream",
-            "title": "Firmware File",
-            "type": "string"
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firmware File"
           },
           "reservation_id": {
             "default": "",
@@ -667,14 +707,28 @@
         },
         "required": [
           "worker_id",
-          "devices",
-          "firmware_file"
+          "devices"
         ],
         "title": "Body_stage_worker_firmware_api_cluster_firmware_stage_post",
         "type": "object"
       },
       "Body_stage_worker_gsi_api_cluster_gsi_stage_post": {
         "properties": {
+          "aoa_boot_wait_seconds": {
+            "default": 60,
+            "title": "Aoa Boot Wait Seconds",
+            "type": "integer"
+          },
+          "aoa_profile_id": {
+            "default": "",
+            "title": "Aoa Profile Id",
+            "type": "string"
+          },
+          "automation_run_id": {
+            "default": "",
+            "title": "Automation Run Id",
+            "type": "string"
+          },
           "devices": {
             "title": "Devices",
             "type": "string"
@@ -683,6 +737,11 @@
             "default": true,
             "title": "Gki",
             "type": "boolean"
+          },
+          "reservation_id": {
+            "default": "",
+            "title": "Reservation Id",
+            "type": "string"
           },
           "system_file": {
             "anyOf": [
@@ -696,6 +755,18 @@
             ],
             "title": "System File"
           },
+          "system_sha256": {
+            "default": "",
+            "pattern": "^(?:[a-f0-9]{64})?$",
+            "title": "System Sha256",
+            "type": "string"
+          },
+          "usb_port_path": {
+            "default": "",
+            "pattern": "^(?:[0-9]+-[0-9]+(?:\\\\.[0-9]+)*)?$",
+            "title": "Usb Port Path",
+            "type": "string"
+          },
           "vendor_file": {
             "anyOf": [
               {
@@ -707,6 +778,12 @@
               }
             ],
             "title": "Vendor File"
+          },
+          "vendor_sha256": {
+            "default": "",
+            "pattern": "^(?:[a-f0-9]{64})?$",
+            "title": "Vendor Sha256",
+            "type": "string"
           },
           "worker_id": {
             "title": "Worker Id",
@@ -722,6 +799,16 @@
       },
       "Body_stage_worker_gsi_from_source_api_cluster_gsi_stage_from_source_post": {
         "properties": {
+          "aoa_boot_wait_seconds": {
+            "default": 60,
+            "title": "Aoa Boot Wait Seconds",
+            "type": "integer"
+          },
+          "aoa_profile_id": {
+            "default": "",
+            "title": "Aoa Profile Id",
+            "type": "string"
+          },
           "devices": {
             "title": "Devices",
             "type": "string"
@@ -1300,6 +1387,16 @@
               }
             ],
             "title": "Aoa Touch Mapping"
+          },
+          "automation_recovery_stage": {
+            "default": "",
+            "enum": [
+              "",
+              "gsi_recovery",
+              "bootloader_recovery"
+            ],
+            "title": "Automation Recovery Stage",
+            "type": "string"
           },
           "automation_run_id": {
             "default": "",
@@ -2025,6 +2122,111 @@
         "title": "DeviceLockRequest",
         "type": "object"
       },
+      "DeviceReviewClaimFence": {
+        "properties": {
+          "generation": {
+            "minimum": 1,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "generation"
+        ],
+        "title": "DeviceReviewClaimFence",
+        "type": "object"
+      },
+      "DeviceReviewReleaseRequest": {
+        "properties": {
+          "acknowledge_unconfirmed": {
+            "default": false,
+            "title": "Acknowledge Unconfirmed",
+            "type": "boolean"
+          },
+          "action": {
+            "default": "lock",
+            "title": "Action",
+            "type": "string"
+          },
+          "claim_generation": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Generation"
+          },
+          "claim_id": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
+          "devices": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Devices"
+          },
+          "expected_group": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeviceReviewClaimFence"
+                },
+                "maxItems": 512,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Group"
+          },
+          "preview_only": {
+            "default": false,
+            "title": "Preview Only",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "DeviceReviewReleaseRequest",
+        "type": "object"
+      },
       "DeviceShellRequest": {
         "properties": {
           "serial_no": {
@@ -2234,6 +2436,17 @@
             "title": "Devices",
             "type": "array"
           },
+          "gki": {
+            "default": true,
+            "title": "Gki",
+            "type": "boolean"
+          },
+          "recovery_scene": {
+            "default": "firmware_wizard",
+            "pattern": "^(firmware_wizard|gsi_launcher)$",
+            "title": "Recovery Scene",
+            "type": "string"
+          },
           "worker_id": {
             "default": "",
             "maxLength": 128,
@@ -2250,6 +2463,16 @@
       },
       "GSIBurnRequest": {
         "properties": {
+          "aoa_boot_wait_seconds": {
+            "default": 60,
+            "title": "Aoa Boot Wait Seconds",
+            "type": "integer"
+          },
+          "aoa_profile_id": {
+            "default": "",
+            "title": "Aoa Profile Id",
+            "type": "string"
+          },
           "devices": {
             "description": "设备序列号列表",
             "items": {
@@ -3296,6 +3519,12 @@
           "gerrit_patchset": {
             "default": "",
             "title": "Gerrit Patchset",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "default": "",
+            "maxLength": 256,
+            "title": "Idempotency Key",
             "type": "string"
           },
           "local_server": {
@@ -7026,6 +7255,115 @@
         "summary": "Preflight Automation Run"
       }
     },
+    "/api/automation/runs/preflight/tasks": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Req",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Automation Preflight Task"
+      }
+    },
+    "/api/automation/runs/preflight/tasks/{task_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Automation Preflight Task"
+      }
+    },
+    "/api/automation/runs/preflight/tasks/{task_id}/cancel": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Automation Preflight Task"
+      }
+    },
     "/api/automation/runs/{run_id}": {
       "get": {
         "parameters": [
@@ -7183,6 +7521,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AutomationReservationReleaseRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -7240,6 +7595,89 @@
           }
         },
         "summary": "Retry Automation Run"
+      }
+    },
+    "/api/automation/runs/{run_id}/system-events": {
+      "get": {
+        "description": "Return run-scoped structured Controller/Worker system events.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 16,
+              "title": "Level",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 120,
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Automation Run System Events"
       }
     },
     "/api/automation/runs/{run_id}/timeline": {
@@ -7900,6 +8338,46 @@
           }
         },
         "summary": "Tail Build Log"
+      }
+    },
+    "/api/build/jobs/{job_id}/log/download": {
+      "get": {
+        "description": "Download the entire verified Controller archive, not the UI tail.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Archived Build Log"
       }
     },
     "/api/build/jobs/{job_id}/password": {
@@ -15725,7 +16203,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeviceLockRequest"
+                "$ref": "#/components/schemas/DeviceReviewReleaseRequest"
               }
             }
           },
@@ -27629,6 +28107,7 @@
     },
     "/api/test/suites/extract-start": {
       "post": {
+        "description": "Start a background local extraction; the transfer service owns the rest.",
         "requestBody": {
           "content": {
             "application/json": {

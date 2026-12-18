@@ -124,7 +124,7 @@ async function showDeviceScreen() {
         // Mirrored devices stay usable on a partial failure, so desktop is
         // entered whenever one is mirrored and missed only on total failure.
         if (follow) {
-            setTimeout(() => {
+            window.GmsResources.timeout(() => {
                 if (shouldFollow()) switchPage('desktop');
             }, 500);
         }

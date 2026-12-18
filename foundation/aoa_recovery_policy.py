@@ -4,9 +4,52 @@ from __future__ import annotations
 import copy
 import re
 from datetime import datetime
+from typing import Literal
 
 from .aoa_calibration import TouchMapping, complete_context, context_matches, convert_commands
 from .aoa_profile import parse_profile_commands
+
+
+# A scene describes the recorded initial UI, not a separate execution engine.
+RECOVERY_SCENES = {
+    "legacy": "未分类（V1 兼容）",
+    "firmware_wizard": "完整固件 / 开机向导",
+    "gsi_launcher": "GSI / Launcher",
+    "manual_only": "人工调试",
+}
+
+
+def recovery_scene(metadata):
+    if not isinstance(metadata, dict):
+        raise ValueError("AOA metadata must be an object")
+    scene = metadata.get("recovery_scene", "legacy")
+    if not isinstance(scene, str) or scene not in RECOVERY_SCENES:
+        raise ValueError("Invalid AOA recovery scene")
+    group = metadata.get("recovery_group", "")
+    if not isinstance(group, str) or len(group) > 120 or any(ord(ch) < 32 for ch in group):
+        raise ValueError("Invalid AOA recovery group")
+    if "gsi_compatibility" in metadata and scene not in ("legacy", "gsi_launcher"):
+        raise ValueError("GSI compatibility belongs to a GSI recovery scene")
+    return scene
+
+
+def recovery_stages(metadata, commands):
+    """Eligible selection stages, not a claim of physical compatibility.
+
+    Legacy V1 profiles remain usable in their original base stage, while
+    legacy profiles with an explicit GSI declaration remain GSI-only.
+    """
+    scene = recovery_scene(metadata)
+    if scene == "manual_only":
+        return []
+    if scene == "gsi_launcher" or "gsi_compatibility" in metadata:
+        return ["gsi_launcher"] if partition_recovery_compatibility(metadata, commands) else []
+    return ["firmware_wizard"]
+
+
+def require_recovery_scene(metadata, commands, stage):
+    if stage not in recovery_stages(metadata, commands):
+        raise ValueError("AOA profile is not eligible for this recovery scene; select and validate a matching profile")
 
 
 def has_touch(commands):
@@ -132,3 +175,123 @@ def recovery_failure_reason(result: dict, error: str = "") -> str:
         "ambiguous": "ADB 目标设备不唯一，请核对 USB 设备身份",
         "io_dead": "ADB 显示 device 但 I/O 无响应（adbd 半死）；请重启设备后再验证",
     }.get(result.get("adb_state"), "ADB 尚未恢复或尚未授权")
+
+
+# The base AOA operation retains its original identity for existing runs.
+PostMutationRecoveryStage = Literal["", "gsi_recovery", "bootloader_recovery"]
+POST_MUTATION_RECOVERY_STAGES = ("gsi_recovery", "bootloader_recovery")
+
+
+def recovery_correlation(run_id: str, stage: str) -> str:
+    if not run_id or stage not in POST_MUTATION_RECOVERY_STAGES:
+        raise ValueError("Invalid post-mutation recovery identity")
+    return f"{run_id}:{stage}"
+
+
+def confirmed_firmware_replay(
+    command: dict, *, run_id: str, worker_id: str, device: str, reservation_id: str,
+) -> bool:
+    """Prove a same-run flash success, not certification of screen coordinates."""
+    from .remote_execution import device_result_unconfirmed
+
+    payload = command.get("payload") or {}
+    result = command.get("result") or {}
+    return bool(
+        run_id and reservation_id and device and worker_id
+        and command.get("command_type") == "flash_firmware"
+        and command.get("worker_id") == worker_id
+        and command.get("actor_id") == f"automation:{run_id}"
+        and command.get("status") == "completed"
+        and payload.get("automation_run_id") == run_id
+        and payload.get("reservation_id") == reservation_id
+        and payload.get("devices") == [device]
+        and re.fullmatch(r"[a-f0-9]{64}", str(payload.get("sha256") or ""))
+        and result.get("success") is True
+        and not device_result_unconfirmed(result)
+    )
+
+
+def confirmed_bootloader_application(command: dict, device: str) -> bool:
+    """Distinguish confirmed mutation from Android readiness and unknown exit."""
+    from .remote_execution import device_result_unconfirmed
+
+    result = command.get("result") or {}
+    if command.get("status") not in {"completed", "failed"} or device_result_unconfirmed(result):
+        return False
+    items = result.get("results")
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        return command.get("status") == "completed" and result.get("success") is True
+    item = items[0]
+    if str(item.get("device") or "").split(":", 1)[-1] != device.split(":", 1)[-1]:
+        return False
+    if device_result_unconfirmed(item) or item.get("retain_lock"):
+        return False
+    if command.get("status") == "completed" and item.get("success") is True:
+        return True
+    return (item.get("applied_pending_boot") is True
+            and result.get("remote_confirmation") in {"completed", "failed"})
+
+
+def partition_recovery_compatibility(metadata, commands):
+    """An account-owned compatibility declaration for a particular partition set."""
+    raw = (metadata or {}).get("gsi_compatibility")
+    if raw is None:
+        return None
+    required = {"version", "base_sha256", "sha256", "gki", "system_fingerprint",
+                "validated_by", "validated_at", "evidence"}
+    if not isinstance(raw, dict) or set(raw) != required or type(raw.get("version")) is not int or raw["version"] != 1:
+        raise ValueError("Invalid GSI recovery compatibility declaration")
+    if not isinstance(raw["base_sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", raw["base_sha256"]):
+        raise ValueError("GSI recovery requires the exact base image SHA-256")
+    from .firmware_flash_policy import gsi_partition_targets
+
+    if not isinstance(raw["sha256"], dict):
+        raise ValueError("GSI recovery requires the partition image digests")
+    gsi_partition_targets(raw["sha256"], raw["gki"])
+    for key in ("validated_by", "validated_at", "evidence"):
+        if not isinstance(raw[key], str) or not raw[key].strip() or len(raw[key]) > 1024:
+            raise ValueError(f"GSI recovery requires {key}")
+    if (not isinstance(raw["system_fingerprint"], str) or len(raw["system_fingerprint"]) > 512
+            or ("system" in raw["sha256"] and not raw["system_fingerprint"].strip())):
+        raise ValueError("GSI recovery requires the expected System fingerprint")
+    try:
+        stamp = datetime.fromisoformat(raw["validated_at"].replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            raise ValueError()
+    except ValueError as exc:
+        raise ValueError("GSI recovery validation time must include a timezone") from exc
+    if has_touch(commands):
+        declaration = firmware_compatibility(metadata, commands)
+        if declaration is None or declaration["sha256"] != raw["base_sha256"]:
+            raise ValueError("GSI touch recovery requires verified target firmware context and base image binding")
+        if raw["system_fingerprint"] and declaration["context"].get("fingerprint") != raw["system_fingerprint"]:
+            raise ValueError("GSI touch recovery context does not match the declared System fingerprint")
+    return copy.deepcopy(raw)
+
+
+def require_partition_recovery_identity(declaration, *, base_sha256, hashes, gki, system_fingerprint):
+    if (not declaration or declaration["base_sha256"] != base_sha256
+            or declaration["sha256"] != hashes or declaration["gki"] != gki
+            or declaration["system_fingerprint"] != system_fingerprint):
+        raise ValueError("GSI recovery declaration does not match the actual base and partition image set")
+
+
+def format_aoa_recovery_log_line(event) -> str | None:
+    """Format one AOA recovery log line while suppressing per-step completion duplicates.
+
+    Active, diagnostic, waiting and failure phases (`running`, `checking`,
+    `verifying`, `waiting_boot`, `reconnecting`, `paused`, `resumed`,
+    `skipped`, `failed`, `cancelled`) emit so operators see live progress or
+    where execution stalled, while `completed` echoes are skipped to avoid
+    two near-identical lines per step.
+    """
+    if not isinstance(event, dict):
+        return None
+    phase = str(event.get("phase") or "").strip()
+    if phase == "completed":
+        return None
+    index = event.get("index", 0)
+    total = event.get("total", 0)
+    command = str(event.get("command") or "").strip()
+    prefix = f"AOA {phase}" if phase else "AOA"
+    return f"{prefix} {index}/{total} {command}".rstrip()

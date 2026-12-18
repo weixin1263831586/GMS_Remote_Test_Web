@@ -60,13 +60,9 @@ class TestLogsManagerTests(unittest.TestCase):
         self.assertNotIn("/", result["filename"])
 
     def test_save_current_log_names_file_by_test_type_and_timestamp(self):
-        class FixedDatetime(datetime):
-            @classmethod
-            def now(cls):
-                return cls(2026, 9, 5, 9, 20, 30)
-
         with TemporaryDirectory() as tmp, patch(
-            "features.test_execution.logs.datetime", FixedDatetime
+            "features.test_execution.logs.local_clock",
+            return_value=datetime(2026, 9, 5, 9, 20, 30),
         ):
             manager = GmsTestLogsManager()
             manager.saved_logs_dir = Path(tmp)
@@ -81,8 +77,10 @@ class TestLogsManagerTests(unittest.TestCase):
         self.assertEqual(second, "test_log_CTS_20260905_092030_1.log")
 
     def test_regular_user_cannot_list_or_download_another_owners_log(self):
-        with TemporaryDirectory() as tmp, patch("features.test_execution.logs.datetime") as clock:
-            clock.now.return_value = datetime(2026, 9, 5, 9, 20, 30)
+        with TemporaryDirectory() as tmp, patch(
+            "features.test_execution.logs.local_clock",
+            return_value=datetime(2026, 9, 5, 9, 20, 30),
+        ):
             manager = GmsTestLogsManager()
             manager.saved_logs_dir = Path(tmp) / "saved"
             manager.downloads_dir = Path(tmp) / "downloads"
@@ -115,8 +113,10 @@ class TestLogsManagerTests(unittest.TestCase):
         self.assertEqual(admin["file_count"], 2)
 
     def test_concurrent_saves_keep_every_log(self):
-        with TemporaryDirectory() as tmp, patch("features.test_execution.logs.datetime") as clock:
-            clock.now.return_value = datetime(2026, 9, 5, 9, 20, 30)
+        with TemporaryDirectory() as tmp, patch(
+            "features.test_execution.logs.local_clock",
+            return_value=datetime(2026, 9, 5, 9, 20, 30),
+        ):
             manager = GmsTestLogsManager()
             manager.saved_logs_dir = Path(tmp)
             contents = [f"log-{index}" for index in range(8)]

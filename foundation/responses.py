@@ -41,6 +41,17 @@ def error_response(
     return JSONResponse(content=content, status_code=status_code)
 
 
+def ssh_connection_failed_response() -> JSONResponse:
+    """Return a canonical semantic 502 failure for an unavailable SSH host."""
+    return ApiError.upstream_failure(
+        "SSH connection failed",
+        service="ssh",
+        next_actions=(
+            {"action": "verify host sshd", "command": "ping <host>"},
+            {"action": "retry after fixing SSH access"},
+        ),
+    ).to_response()
+
 
 class ApiResponse:
     @staticmethod

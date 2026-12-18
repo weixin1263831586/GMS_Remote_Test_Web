@@ -182,7 +182,7 @@
           <span class="daily-brief-title">🤖 每日晨报 · 待回复事项</span>
           <div id="dailyBriefRunControls" class="daily-brief-run-controls ui-toolbar-actions"></div>
         </div>
-        <div id="dailyBriefCard"><div class="muted" style="padding:16px">🤖 每日晨报加载中…</div></div>
+        <div id="dailyBriefCard"><div class="muted redmine-daily-brief-loading">🤖 每日晨报加载中…</div></div>
       </section>
     </div>
   </section>
@@ -218,8 +218,8 @@
       </div>
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
         <label for="addUserDepartment">所属部门</label>
-        <div class="select-with-add" style="width:100%">
-          <select id="addUserDepartment" style="width:100%"></select>
+        <div class="select-with-add">
+          <select id="addUserDepartment"></select>
           <button class="select-add-btn" type="button" data-click="showAddDepartmentModal" data-a0="addUserDepartment" title="添加部门">＋</button>
         </div>
       </div>
@@ -248,7 +248,7 @@
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
         <label for="addDepartmentId">部门 ID</label>
         <input type="text" id="addDepartmentId" placeholder="可选，例如：system-3">
-        <div style="color:var(--muted);margin-top:2px" data-ui-type-size="compact">留空时自动生成 dept-N</div>
+        <div class="muted redmine-field-hint" data-ui-type-size="compact">留空时自动生成 dept-N</div>
       </div>
 
     </div>
@@ -356,12 +356,12 @@
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="batchImportModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body modal-stack">
-      <div class="muted" style="margin-bottom:8px" data-ui-type-size="compact">粘贴工单号(每行一个,可带#号),或直接导入你名下最近的工单。</div>
-      <textarea id="batchImportIds" rows="6" placeholder="633454&#10;635211&#10;636612" style="width:100%;" data-ui-type-font="mono"></textarea>
-      <div style="display:flex;gap:16px;margin-top:8px">
+      <div class="muted redmine-modal-note" data-ui-type-size="compact">粘贴工单号(每行一个,可带#号),或直接导入你名下最近的工单。</div>
+      <textarea id="batchImportIds" rows="6" placeholder="633454&#10;635211&#10;636612" data-ui-type-font="mono"></textarea>
+      <div class="redmine-batch-import-options">
         <label><input type="checkbox" id="batchReanalyze" checked> 重新分析(忽略已缓存)</label>
       </div>
-      <div id="batchImportResult" class="muted" style="margin-top:8px;" data-ui-type-size="small"></div>
+      <div id="batchImportResult" class="muted" data-ui-type-size="small"></div>
 
     </div>
 
@@ -395,7 +395,7 @@
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="internalCreateModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body modal-stack">
-      <div class="muted" style="margin-bottom:8px">该操作会在 Redmine 上真实创建工单,请确认信息无误。</div>
+      <div class="muted redmine-modal-note">该操作会在 Redmine 上真实创建工单,请确认信息无误。</div>
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="internalProjectId">项目标识</label><input type="text" id="internalProjectId" value="fae"></div>
       <div class="redmine-internal-create-meta-grid">
         <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="internalTrackerId">Tracker ID</label><input type="number" id="internalTrackerId" value="1"></div>

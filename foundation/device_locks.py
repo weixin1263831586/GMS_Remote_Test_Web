@@ -113,6 +113,7 @@ class DeviceLockManager:
         source_type: str,
         ttl_seconds: int = LOCK_TTL_SECONDS,
         allow_existing_source: bool = True,
+        task_id: str = "",
     ) -> tuple[bool, list[dict[str, Any]]]:
         return self.registry.acquire(
             [self._device(device_id) for device_id in device_ids],
@@ -122,6 +123,7 @@ class DeviceLockManager:
             source_id=source_id,
             ttl_seconds=ttl_seconds,
             allow_existing_source=allow_existing_source,
+            task_id=task_id,
         )
 
     def unlock_device(

@@ -149,10 +149,7 @@ def _release_recorded_claim(claims, source: str, tokens) -> None:
         ):
             return
         matched.append((device_id, lease_id, int(generation)))
-    device_id, lease_id, generation = matched[0]
-    claims.release_operation_if_current(
-        device_id, lease_id, generation, source, status="released",
-    )
+    claims.release_source_if_current(source, matched, status="released")
 
 
 def approve(request, session_id):
@@ -293,7 +290,11 @@ def start_install(session, payload, config):
     operation = store().begin(session["id"], session["owner_id"], session["actor_id"], "install",
                               {"deployment_id": payload["id"], "sha256": payload["sha256"]})
     try:
-        deployment.store().start(payload["id"], session["owner_id"], session["approved_by"])
+        repository = deployment.store()
+        repository.start(payload["id"], session["owner_id"], session["approved_by"])
+        current = store().get(session["id"], session["owner_id"])
+        repository.record_claim_receipt(payload["id"], session["owner_id"], "",
+                                        current.get("_lease_tokens"))
     except Exception:
         finish(session, operation, "failed", {"error": "部署请求无法启动"})
         raise
@@ -351,6 +352,16 @@ def execute_install(payload):
             repository.heartbeat(payload["id"], execution_token)
             check_live(session)
 
+        receipt, _pending = repository.claim_receipt(payload["id"], payload["owner_id"])
+        if not receipt.get("tokens"):
+            raise ApiError.conflict("调试安装缺少原始租约")
+        def record_remote_pending(pending):
+            if pending:
+                deployment.arm_deployment_claims(
+                    cluster_port.get_cluster_service(), session["owner_id"], receipt["tokens"],
+                )
+            repository.set_remote_pending(payload["id"], execution_token, pending)
+        payload["_record_remote_pending"] = record_remote_pending
         with deployment.execution_lease(repository, payload["id"], execution_token):
             check()
             check_apk(session, payload)
@@ -375,6 +386,15 @@ def execute_install(payload):
             if current_deployment["status"] == "interrupted":
                 status = "interrupted"
                 result = current_deployment["result"]
+            receipt, pending = repository.claim_receipt(payload["id"], payload["owner_id"])
+            if pending:
+                status = "interrupted"
+                result = {**result, "remote_confirmation": "unconfirmed", "execution_phase": "running"}
+                deployment.isolate_deployment_claims(
+                    cluster_port.get_cluster_service(), session["owner_id"], receipt.get("tokens"),
+                    reason="Debug APK remote device command exit unconfirmed",
+                )
+                repository.finish(payload["id"], status, result, execution_token)
             try:
                 if status != "interrupted":
                     repository.finish(payload["id"], status, result, execution_token)
@@ -389,7 +409,8 @@ def execute_install(payload):
                     try:
                         finish(session, payload["_debug_operation"], status, result)
                     finally:
-                        shutil.rmtree(repository.root / payload["id"], ignore_errors=True)
+                        if not pending:
+                            shutil.rmtree(repository.root / payload["id"], ignore_errors=True)
 
 
 def action(request, session_id, body):

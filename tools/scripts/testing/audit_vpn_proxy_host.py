@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -54,10 +55,15 @@ def control_socket():
     return Path("/run") / f"{service}-vpn-proxy-control.sock"
 
 
-# The current vpn-proxy protocol serves the signed policy and answers the
-# retired executable installer endpoints with an explicit 410 Gone.
+# The current vpn-proxy protocol serves the signed policy and the one-line
+# client installer artifacts.  A host without signing material answers all
+# installer paths with 410 Gone instead of serving an unverifiable bundle.
 SIGNED_POLICY_PATH = "/policy.json"
-RETIRED_PATHS = ("/install.sh", "/install.ps1")
+INSTALLER_PATHS = ("/install.sh", "/install.ps1", "/client-bundle.zip")
+INSTALLER_PINS = {
+    "/install.sh": re.compile(rb"bundle_sha256=([0-9a-f]{64})"),
+    "/install.ps1": re.compile(rb"BundleSha256 = '([0-9a-f]{64})'"),
+}
 
 
 def cmd(*args):
@@ -137,10 +143,12 @@ def policy_service_report(session, host, port, config):
     """
     status, digest = expected_policy(config)
     details = {"expected_status": status, "expected_sha256": digest,
-               "served_sha256": None, "paths": {}}
+               "served_sha256": None, "paths": {}, "installer": None}
     base = f"http://{host}:{port}"
     ok = status is not None
-    for path in (*RETIRED_PATHS, SIGNED_POLICY_PATH):
+    installer_statuses = {}
+    installer_pins = {}
+    for path in (*INSTALLER_PATHS, SIGNED_POLICY_PATH):
         try:
             response = session.get(base + path, timeout=4)
         except (requests.RequestException, OSError):
@@ -150,9 +158,17 @@ def policy_service_report(session, host, port, config):
         body = response.content if response.status_code == 200 else b""
         served = hashlib.sha256(body).hexdigest() if body else None
         details["paths"][path] = {"status": response.status_code, "sha256": served}
-        if path in RETIRED_PATHS:
-            # An executable installer served over plain HTTP must stay retired.
-            ok = ok and response.status_code == 410
+        if path in INSTALLER_PATHS:
+            installer_statuses[path] = response.status_code
+            if response.status_code not in (200, 410):
+                ok = False
+            pin = INSTALLER_PINS.get(path)
+            if response.status_code == 200 and pin is not None:
+                match = pin.search(body)
+                if match is None:
+                    ok = False
+                else:
+                    installer_pins[path] = match.group(1).decode("ascii")
         else:
             details["served_sha256"] = served
             if status is None:
@@ -161,6 +177,19 @@ def policy_service_report(session, host, port, config):
                 ok = ok and response.status_code == 404
             else:
                 ok = ok and response.status_code == 200 and served == digest
+    states = set(installer_statuses.values())
+    if states == {200}:
+        pins = set(installer_pins.values())
+        bundle_digest = (details["paths"].get("/client-bundle.zip") or {}).get("sha256")
+        if (len(installer_pins) != len(INSTALLER_PINS) or len(pins) != 1
+                or bundle_digest not in pins):
+            ok = False
+        details["installer"] = {"mode": "pinned-bundle", "bundle_sha256": bundle_digest}
+    elif states == {410}:
+        details["installer"] = {"mode": "unavailable"}
+    else:
+        ok = False
+        details["installer"] = {"mode": "inconsistent", "statuses": installer_statuses}
     return ok, details
 
 

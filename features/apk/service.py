@@ -35,6 +35,7 @@ from foundation.task_registry import TaskExecution, TaskRegistryError
 from foundation.uploads import safe_upload_target_path
 
 from . import runtime
+from .jadx_runtime import JadxInstallError, ensure_jadx_installed
 
 
 logger = logging.getLogger(__name__)
@@ -409,6 +410,25 @@ def _resolve_jadx_path() -> str:
     return runtime.jadx_path
 
 
+def _is_managed_jadx_default(path: str) -> bool:
+    """Only the repository default is auto-provisioned; explicit overrides stay untouched."""
+    default_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'jadx', 'bin', 'jadx')
+    )
+    return os.path.abspath(os.path.expanduser(path)) == default_path
+
+
+def _ensure_jadx_runtime_path(path: str) -> str:
+    if not _is_managed_jadx_default(path):
+        return path
+    cache_root = env_get('GMS_JADX_CACHE_DIR', '').strip()
+    if not cache_root:
+        cache_root = os.path.join(
+            os.path.expanduser('~'), '.cache', 'gms-remote-test'
+        )
+    return ensure_jadx_installed(cache_root)
+
+
 def _resolve_jadx_java_home() -> str:
     """Resolve an explicit JAVA_HOME for JADX.
 
@@ -543,30 +563,25 @@ def _record_apk_receipt(
     output_dir: str,
 ) -> None:
     """Best-effort diagnosis receipt after the swapped sources are readable."""
-    try:
-        from features.diagnosis import bound_diagnosis_repository
+    from features.diagnosis import record_diagnosis_observation
 
-        repository = bound_diagnosis_repository()
-        if repository is None:
-            return
-        repository.record_observation(
-            owner_id,
-            actor_id,
-            'apk_analysis',
-            task_id,
-            fingerprint=task_id,
-            evidence_revision=str(generation),
-            result={
-                'read_model': {
-                    'kind': 'apk_analysis',
-                    'task_id': task_id,
-                    'output_dir': output_dir,
-                },
-                'outcome': 'completed',
+    record_diagnosis_observation(
+        owner_id,
+        actor_id,
+        'apk_analysis',
+        task_id,
+        fingerprint=task_id,
+        evidence_revision=str(generation),
+        result={
+            'read_model': {
+                'kind': 'apk_analysis',
+                'task_id': task_id,
+                'output_dir': output_dir,
             },
-        )
-    except Exception:
-        logger.exception('APK analysis receipt was not stored for %s', task_id)
+            'outcome': 'completed',
+        },
+        context_label='APK analysis',
+    )
 
 
 def _count_jadx_errors(stderr_text: str) -> int | None:
@@ -618,9 +633,11 @@ async def run_jadx_analysis(task_id: str, apk_path: str, output_dir: str, *, exe
         # 数万文件，删除放线程池）。
         await asyncio.to_thread(shutil.rmtree, tmp_output, ignore_errors=True)
 
+        # Download and verify this large optional tool only when APK analysis is requested.
+        jadx_path = await asyncio.to_thread(_ensure_jadx_runtime_path, _resolve_jadx_path())
         jadx_threads = min(max(os.cpu_count() or 2, 2), 8)
         cmd = [
-            _resolve_jadx_path(),
+            jadx_path,
             '-d',
             tmp_output,
             '-j',
@@ -731,6 +748,14 @@ async def run_jadx_analysis(task_id: str, apk_path: str, output_dir: str, *, exe
                 task_id,
                 code,
                 error_count,
+            )
+    except JadxInstallError as exc:
+        shutil.rmtree(tmp_output, ignore_errors=True)
+        logger.warning('JADX runtime provisioning failed for APK task %s: %s', task_id, exc)
+        with runtime.global_state.apk_analysis_tasks_lock:
+            transition_apk_task_locked(
+                task_id, 'error', execution=execution, partial=False,
+                jadx_exit_code=None, jadx_error_count=None, error=f'JADX {exc}',
             )
     except subprocess.TimeoutExpired:
         shutil.rmtree(tmp_output, ignore_errors=True)

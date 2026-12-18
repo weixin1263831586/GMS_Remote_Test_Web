@@ -2,7 +2,7 @@
 
 function traceField(label, value) {
     if (value === undefined || value === null || value === '') return '';
-    return `<div class="trace-key">${esc(label)}</div><div class="trace-val">${esc(value)}</div>`;
+    return `<div class="ui-detail-pair"><span class="ui-meta">${esc(label)}</span><span class="ui-name">${esc(value)}</span></div>`;
 }
 
 async function loadDashboard({signal} = {}) {
@@ -30,105 +30,135 @@ async function readDashboard(signal) {
 
 }
 
-async function loadTrace(runId) {
-    return withAtsRead('trace', undefined, signal => readTrace(runId, signal));
-}
+function renderRunTrace(run, data) {
+    const runId = run.id;
+    qs('ats-run-trace-sections').hidden = !data;
+    qs('ats-run-trace-empty').hidden = Boolean(data);
+    const reportActions = run.report_timestamp ? `<div class="ui-action-group"><button type="button" data-click="openRunReport" data-r0="event" data-a1="${esc(runId)}">报告详情</button><button type="button" class="primary" data-click="openRunAnalysis" data-r0="event" data-a1="${esc(runId)}">分析报告</button></div>` : '';
+    if (!data) {
+        qs('trace-evidence').replaceChildren();
+        qs('trace-report').innerHTML = (run.report_timestamp ? '<div class="ui-empty-state ui-empty-state--compact">报告证据暂不可用，请刷新任务。</div>' : '<div class="ui-empty-state ui-empty-state--compact">尚未生成测试报告。</div>') + reportActions;
+        return;
+    }
+    qs('trace-title').textContent = `运行链路 / ${runId}`;
+    const commit = data.commit || {};
+    const patch = commit.applied_patch || {};
+    qs('trace-commit').innerHTML = [
+        traceField('Change-Id', commit.gerrit_change_id),
+        traceField('Patchset', commit.gerrit_patchset ? `PS${commit.gerrit_patchset}` : ''),
+        traceField('分支', patch.branch || commit.branch),
+        traceField('项目', patch.project || commit.project),
+        traceField('已应用提交', patch.commit),
+        traceField('构建源码树', patch.tree),
+        traceField('主题', commit.gerrit_subject),
+        ...(Array.isArray(commit.applied_patches) && commit.applied_patches.length > 1
+            ? commit.applied_patches.flatMap((item, index) => [
+                traceField('补丁 ' + (index + 1), item.project + ' · ' + item.branch + ' · ' + item.change_id + '/' + item.patchset),
+                traceField('提交 SHA', item.commit),
+                traceField('源码树', item.tree),
+            ]) : []),
+    ].join('') || '<div class="ui-empty-state ui-empty-state--compact">无 Gerrit 提交信息（手动运行）。</div>';
 
-async function readTrace(runId, signal) {
-    try {
-        const data = await api(`/api/automation/runs/${encodeURIComponent(runId)}/trace`, {signal});
-        if (signal.aborted) return;
-        qs('trace-title').textContent = `运行链路 / ${data.run_id}`;
-        const commit = data.commit || {};
-        const patch = commit.applied_patch || {};
-        qs('trace-commit').innerHTML = [
-            traceField('Change-Id', commit.gerrit_change_id),
-            traceField('Patchset', commit.gerrit_patchset ? `PS${commit.gerrit_patchset}` : ''),
-            traceField('分支', patch.branch || commit.branch),
-            traceField('项目', patch.project || commit.project),
-            traceField('已应用提交', patch.commit),
-            traceField('构建源码树', patch.tree),
-            traceField('主题', commit.gerrit_subject),
-        ].join('') || '<div class="muted">无 Gerrit 提交信息（手动运行）。</div>';
+    const build = data.build_job;
+    qs('trace-build').innerHTML = build ? [
+        `<div class="ui-detail-pair"><span class="ui-meta">状态</span><div class="ui-name"><span class="ui-status ${automationStatusTone(build.status)}" title="${esc(build.status)}">${esc(statusLabel(build.status))}</span></div></div>`,
+        traceField('模板', build.template_id),
+        traceField('工作目录', build.remote_workspace),
+        ...(build.artifacts || []).map(item => traceField('构建候选产物', item.path)),
+        data.build_job_id ? `<div class="ui-detail-pair"><span class="ui-meta">任务</span><div class="ui-name"><a href="#" data-click="jumpToBuildLog" data-a0="${esc(data.build_job_id)}" data-prevent>${esc(data.build_job_id)}</a></div></div>` : '',
+    ].join('') : '<div class="ui-empty-state ui-empty-state--compact">无关联构建任务。</div>';
 
-        const build = data.build_job;
-        qs('trace-build').innerHTML = build ? [
-            `<div class="trace-key">状态</div><div class="trace-val"><span class="badge ui-status ${automationStatusTone(build.status)} ${esc(build.status)}" title="${esc(build.status)}">${esc(statusLabel(build.status))}</span></div>`,
-            traceField('模板', build.template_id),
-            traceField('工作目录', build.remote_workspace),
-            traceField('产物', (build.artifacts || [])[0]?.path || ''),
-            data.build_job_id ? `<div class="trace-key">任务</div><div class="trace-val"><a href="#" data-click="jumpToBuildLog" data-a0="${esc(data.build_job_id)}" data-prevent>${esc(data.build_job_id)}</a></div>` : '',
-        ].join('') : '<div class="muted">无关联构建任务。</div>';
+    qs('trace-artifact').innerHTML = [
+        traceField('产物路径', data.artifact_path),
+        traceField('产物 ID', data.build_artifact_id),
+        traceField('固件 SHA-256', data.firmware_sha256),
+        traceField('Worker', data.worker_id),
+        traceField('设备预约', data.device_reservation_id),
+        traceField('烧写暂存', data.flash_stage_id),
+        traceField('烧写命令', data.flash_command_id),
+    ].join('') || '<div class="ui-empty-state ui-empty-state--compact">（无固件产物）</div>';
 
-        qs('trace-artifact').innerHTML = [
-            traceField('产物路径', data.artifact_path),
-            traceField('产物 ID', data.build_artifact_id),
-            traceField('固件 SHA-256', data.firmware_sha256),
-            traceField('Worker', data.worker_id),
-            traceField('设备预约', data.device_reservation_id),
-            traceField('烧写暂存', data.flash_stage_id),
-            traceField('烧写命令', data.flash_command_id),
-        ].join('') || '<div class="muted">（无固件产物）</div>';
+    // GSI / Bootloader 设备准备凭据：仅在 run.result 存在对应记录时展示。
+    const prep = data.result_summary || {};
+    const gsiReceipt = prep.gsi_receipt || {};
+    const bootloaderReceipt = prep.bootloader_receipt || {};
+    const postFlash = prep.post_flash || {};
+    const vendorArtifact = (prep.build_receipt || {}).vendor_artifact || null;
+    const vendorFromBuild = Boolean(Object.keys(gsiReceipt.sha256 || {}).includes('vendor'));
+    qs('trace-prep').innerHTML = [
+        ...(Object.keys(postFlash).length ? [
+            traceField('基准指纹 (post_flash)', postFlash.fingerprint),
+            ...(postFlash.skipped ? [traceField('烧写校验', '已跳过')] : []),
+        ] : []),
+        ...(Object.keys(gsiReceipt).length ? [
+            traceField('GSI 命令', gsiReceipt.command_id),
+            ...Object.entries(gsiReceipt.sha256 || {}).map(([kind, hash]) => traceField(`GSI ${kind} SHA-256`, hash)),
+            ...(typeof gsiReceipt.gki === 'boolean'
+                ? [traceField('GKI', gsiReceipt.gki ? '开启' : '关闭（烧写 boot 分区）')] : []),
+            traceField('GSI 暂存', gsiReceipt.stage_id),
+        ] : []),
+        ...(vendorFromBuild && !vendorArtifact ? [traceField('Vendor Boot', '取同源构建产物')] : []),
+        ...(vendorArtifact ? [
+            traceField('Vendor Boot（同源构建）', vendorArtifact.path),
+            traceField('Vendor Boot SHA-256', vendorArtifact.sha256),
+        ] : []),
+        ...(Object.keys(bootloaderReceipt).length ? [
+            traceField('Bootloader 命令', bootloaderReceipt.command_id),
+            ...(bootloaderReceipt.skipped ? [traceField('Bootloader', '已满足目标状态，跳过操作')] : []),
+            ...(bootloaderReceipt.applied_pending_boot ? [traceField('Bootloader', '已应用 pending boot')] : []),
+        ] : []),
+    ].join('') || '<div class="ui-empty-state ui-empty-state--compact">无 GSI / Bootloader 准备记录。</div>';
 
-        const configuration = data.test_configuration || {};
-        qs('trace-test').innerHTML = [
-            traceField('测试类型', configuration.test_type),
-            traceField('测试套件', configuration.test_suite),
-            traceField('模块', configuration.test_module),
-            traceField('用例重试目录', configuration.retry_dir),
-            traceField('重跑来源', data.retry_of_run_id),
-            traceField('自动重试轮次 / 上限', `${data.retry_index || 0} / ${data.retry_limit || 0}`),
-            traceField('计划批次', data.plan_batch_id),
-            traceField('Trace ID', data.trace_id),
-            traceField('状态版本', data.state_version),
-            traceField('恢复次数', data.recovery_count),
-            traceField('Cluster Job', data.cluster_job_id),
-            traceField('Attempt', data.attempt_id),
-            traceField('任务状态', data.cluster_job?.status),
-            traceField('Worker', data.cluster_job?.assigned_worker_id),
-        ].join('') || '<div class="muted">尚未创建集群测试任务。</div>';
+    const configuration = data.test_configuration || {};
+    qs('trace-test').innerHTML = [
+        traceField('测试类型', configuration.test_type),
+        traceField('测试套件', configuration.test_suite),
+        traceField('模块', configuration.test_module),
+        traceField('用例重试目录', configuration.retry_dir),
+        traceField('重跑来源', data.retry_of_run_id),
+        traceField('自动重试轮次 / 上限', `${data.retry_index || 0} / ${data.retry_limit || 0}`),
+        traceField('计划批次', data.plan_batch_id),
+        traceField('Trace ID', data.trace_id),
+        traceField('状态版本', data.state_version),
+        traceField('恢复次数', data.recovery_count),
+        traceField('Cluster Job', data.cluster_job_id),
+        traceField('Attempt', data.attempt_id),
+        traceField('任务状态', data.cluster_job?.status),
+        traceField('Worker', data.cluster_job?.assigned_worker_id),
+    ].join('') || '<div class="ui-empty-state ui-empty-state--compact">尚未创建集群测试任务。</div>';
 
-        const summary = data.result_summary || {};
-        const reportRows = [
-            `<div class="trace-key">用例结果</div><div class="trace-val">${renderTestOutcome(data)}</div>`,
-            traceField('报告时间', compactTime(data.report_timestamp)),
-            traceField('报告 ID', data.report_id),
-            ...Object.entries(summary).slice(0, 8).map(([k, v]) => traceField(k, typeof v === 'object' ? JSON.stringify(v) : v)),
-        ].join('');
-        qs('trace-report').innerHTML = reportRows
-            + (data.report_timestamp ? `<div class="trace-link-row"><button type="button" data-click="closeTraceOpenReport" data-r0="event" data-a1="${esc(runId)}">报告详情</button> <button type="button" class="primary" data-click="closeTraceOpenAnalysis" data-r0="event" data-a1="${esc(runId)}">分析报告</button></div>` : '')
-            || '<div class="muted">尚未生成报告。</div>';
+    const summary = data.result_summary || {};
+    const buildReceipt = summary.build_receipt || {};
+    const failure = summary.failure_checkpoint || {};
+    const evidence = [
+        traceField('阶段开始时间', summary.stage_started_at ? compactTime(summary.stage_started_at) : ''),
+        traceField('构建任务 ID', buildReceipt.job_id),
+        traceField('固件 SHA-256', buildReceipt.artifact_sha256),
+        traceField('产物校验错误', buildReceipt.artifact_error),
+        traceField('失败阶段', failure.stage ? statusLabel(failure.stage) : ''),
+        traceField('失败原因', failure.error),
+        traceField('需要恢复对账', typeof failure.reconcile_required === 'boolean' ? (failure.reconcile_required ? '是' : '否') : ''),
+    ].join('');
+    qs('trace-evidence').innerHTML = evidence + (Object.keys(summary).length
+        ? `<details><summary>原始执行证据</summary><pre class="ui-log-content">${esc(JSON.stringify(summary, null, 2))}</pre></details>`
+        : '<div class="ui-empty-state ui-empty-state--compact">尚无执行证据。</div>');
+    const reportTimestamp = data.report_timestamp || run.report_timestamp;
+    const reportId = data.report_id || run.report_id;
+    const reportSummary = data.test_summary || run.test_summary || {};
+    const reportRows = [
+        `<div class="ui-detail-pair"><span class="ui-meta">用例结果</span><div class="ui-name">${renderTestOutcome(data)}</div></div>`,
+        traceField('报告时间', reportTimestamp ? compactTime(reportTimestamp) : ''),
+        traceField('报告 ID', reportId),
+        ...[['用例总数','total'],['通过','passed'],['失败','failed']].map(([label, key]) => traceField(label, reportSummary[key])),
+    ].join('');
+    qs('trace-report').innerHTML = reportTimestamp || reportId ? reportRows + reportActions
+        : '<div class="ui-empty-state">尚未生成测试报告。</div>';
 
-        openTrace();
-    } catch (err) { if (!signal.aborted) toast(err.message); }
+
+
 }
 
 function jumpToBuildLog(jobId) {
-    closeTrace();
-    switchWorkflowPane('build');
-    loadBuildLog(jobId).catch(err => toast(err.message));
-}
-
-function openTrace() {
-    const drawer = qs('ats-trace-drawer');
-    if (drawer.classList.contains('open')) return;
-    window.atsTraceFocusOrigin = document.activeElement;
-    drawer.classList.add('open');
-    if (qs('workflow-pane-events').classList.contains('show')) qs('workflow-pane-events').inert = true;
-    qs('ats-trace-backdrop').classList.add('open');
-    drawer.setAttribute('aria-hidden', 'false');
-    syncAutomationOverlayState();
-    drawer.focus({preventScroll: true});
-}
-function closeTrace() {
-    atsReads.cancel('trace');
-    qs('ats-trace-drawer').classList.remove('open');
-    qs('workflow-pane-events').inert = false;
-    qs('ats-trace-backdrop').classList.remove('open');
-    qs('ats-trace-drawer').setAttribute('aria-hidden', 'true');
-    syncAutomationOverlayState();
-    if (window.atsTraceFocusOrigin && window.atsTraceFocusOrigin.isConnected) {
-        window.atsTraceFocusOrigin.focus({preventScroll: true});
-    }
-    window.atsTraceFocusOrigin = null;
+    if (activeWorkflowPane !== 'events' || !selectedRunId || jobId !== selectedRunTrace?.build_job_id) return;
+    return selectRunView('build');
 }

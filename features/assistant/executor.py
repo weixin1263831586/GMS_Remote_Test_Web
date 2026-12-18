@@ -151,6 +151,18 @@ class ActionExecutor:
                 success=False, tool_name=tool_name, error=message,
                 formatted_text=message, page="automation",
             )
+        # ``POST /api/test/stop`` still picks the owner's single running job
+        # when ``job_id`` is omitted. An Agent turn cannot prove which job it
+        # stops, so only an explicitly named one reaches that legacy contract.
+        job_id = (params or {}).get("job_id")
+        if tool_name == "test_stop" and not (
+            isinstance(job_id, str) and job_id.strip()
+        ):
+            message = "请先查询测试状态，并指定要停止的测试 Job ID。"
+            return ToolResult(
+                success=False, tool_name=tool_name, error=message,
+                formatted_text=message, page="test",
+            )
 
         handler = self._handlers.get(tool_name)
         if handler:
@@ -381,7 +393,7 @@ class ActionExecutor:
         """
 
         result, payload = await self._fetch_router_json(
-            "features.devices.management_api",
+            "features.devices",
             "devices_management",
             tool_name_for_error="devices_list",
             request=request,
@@ -617,20 +629,55 @@ class ActionExecutor:
         devices = status["devices"]
         log_count = status["log_count"]
         tail = [str(item["msg"])[-120:] for item in status["logs"]]
+        active_jobs = [
+            {
+                "id": str(item.get("id") or ""),
+                "automation_run_id": str(item.get("automation_run_id") or ""),
+                "status": str(item.get("status") or ""),
+            }
+            for item in status.get("active_jobs") or []
+            if str(item.get("id") or "")
+        ]
 
         text = (
             f"测试状态：{'🔴 运行中' if running else '⚪ 未运行'}\n"
             f"占用设备：{', '.join(devices) or '无'}\n"
             f"日志条数：{log_count}\n"
+            + (
+                "运行任务：\n"
+                + "\n".join(
+                    f"- Job {item['id']}"
+                    + (f"（ATS Run {item['automation_run_id']}）" if item["automation_run_id"] else "")
+                    + (f" · {item['status']}" if item["status"] else "")
+                    for item in active_jobs
+                )
+                + "\n指定上述 Job ID 或 ATS Run ID 可停止或取消对应任务。\n"
+                if active_jobs else ""
+            )
             + ("\n最近日志：\n" + "\n".join(f"- {line}" for line in tail) if tail else "")
         )
+        # A shortcut only exists when exactly one running job was observed: it
+        # then carries that job's own identity, so the button can never stop a
+        # job the user did not see. ATS pipeline jobs are cancelled through the
+        # ATS run, standalone tests through the job id.
+        stop_action = None
+        if len(active_jobs) == 1:
+            target = active_jobs[0]
+            stop_action = (
+                {"label": "取消 ATS 运行", "action": "automation_run_cancel",
+                 "params": {"run_id": target["automation_run_id"]}}
+                if target["automation_run_id"] else
+                {"label": "停止测试", "action": "test_stop",
+                 "params": {"job_id": target["id"]}}
+            )
         return ToolResult(
             success=True, tool_name="test_status",
-            data={"running": running, "devices": devices, "log_count": log_count},
+            data={"running": running, "devices": devices, "log_count": log_count,
+                  "active_jobs": active_jobs},
             formatted_text=text, kind="status", page="test",
             quick_actions=[
                 {"label": "查看测试界面", "page": "test"},
-                {"label": "停止测试", "action": "test_stop"} if running else None,
+                stop_action,
             ],
         )
 
@@ -647,7 +694,7 @@ class ActionExecutor:
 
         require_role("admin")(request)
         result, payload = await self._fetch_router_json(
-            "features.users.users_api",
+            "features.users",
             "list_users",
             tool_name_for_error="users_list",
             request=request,
@@ -687,7 +734,7 @@ class ActionExecutor:
 
     async def _query_config(self, session, request, params) -> ToolResult:
         result, config = await self._fetch_router_json(
-            "features.users.config_api",
+            "features.users",
             "get_config",
             tool_name_for_error="config_read",
             request=request,
@@ -713,7 +760,7 @@ class ActionExecutor:
         # Preserve the browser principal to enforce the same human-only
         # route dependencies as GET /api/vpn/status.
         result, payload = await self._fetch_router_json(
-            "features.system.integrations", "get_vpn_status",
+            "features.system", "get_vpn_status",
             tool_name_for_error="vpn_status", request=request,
             api_path="/api/vpn/status", method="GET",
         )
@@ -732,7 +779,7 @@ class ActionExecutor:
 
     async def _query_vnc_status(self, session, request, params) -> ToolResult:
         result, payload = await self._fetch_router_json(
-            "features.system.host.desktop", "get_desktop_vnc_status", request=request
+            "features.system", "get_desktop_vnc_status", request=request
         )
         if result is not None:
             return result
@@ -745,7 +792,7 @@ class ActionExecutor:
 
     async def _query_terminal(self, session, request, params) -> ToolResult:
         result, payload = await self._fetch_router_json(
-            "features.system.host.terminal.api", "get_ssh_terminal_info", request=request
+            "features.system", "get_ssh_terminal_info", request=request
         )
         if result is not None:
             return result
@@ -758,7 +805,7 @@ class ActionExecutor:
 
     async def _query_usbip_status(self, session, request, params) -> ToolResult:
         result, payload = await self._fetch_router_json(
-            "features.devices.integrations_api", "get_usbip_status", request=request
+            "features.devices", "get_usbip_status", request=request
         )
         if result is not None:
             return result
@@ -770,7 +817,7 @@ class ActionExecutor:
 
     async def _query_apk_tasks(self, session, request, params) -> ToolResult:
         result, payload = await self._fetch_router_json(
-            "features.apk.api", "list_apk_tasks", request=request
+            "features.apk", "list_apk_tasks", request=request
         )
         if result is not None:
             return result
@@ -907,7 +954,7 @@ class ActionExecutor:
 
     async def _query_gerrit_dashboard_changes(self, session, request, params) -> ToolResult:
         result, payload = await self._fetch_router_json(
-            "features.gerrit.api", "list_gerrit_changes",
+            "features.gerrit", "list_gerrit_changes",
             tool_name_for_error="gerrit_dashboard_changes",
             request=request,
             profile_id=str(params.get("profile_id") or ""),
@@ -950,7 +997,7 @@ class ActionExecutor:
         except (TypeError, ValueError):
             limit = 8
         result, payload = await self._fetch_router_json(
-            "features.reports.api", "knowledgebase_search",
+            "features.reports", "knowledgebase_search",
             tool_name_for_error="knowledgebase_search", request=request,
             query=query, limit=limit,
         )
@@ -972,7 +1019,7 @@ class ActionExecutor:
     async def _query_knowledgebase_stats(self, session, request, params) -> ToolResult:
         """知识库统计。"""
         result, payload = await self._fetch_router_json(
-            "features.reports.api",
+            "features.reports",
             "knowledgebase_stats",
             request=request,
         )
@@ -994,7 +1041,7 @@ class ActionExecutor:
         if params.get("q"):
             kwargs["q"] = str(params.get("q"))
         result, payload = await self._fetch_router_json(
-            "features.system.audit", "list_security_audit_logs",
+            "features.system", "list_security_audit_logs",
             tool_name_for_error="security_audit_logs", request=request, **kwargs,
         )
         if result is not None:

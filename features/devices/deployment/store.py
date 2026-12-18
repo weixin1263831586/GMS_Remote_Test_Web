@@ -40,7 +40,16 @@ class DeploymentStore:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(deployments)")}
         if "execution_token" not in columns:
             conn.execute("ALTER TABLE deployments ADD COLUMN execution_token TEXT NOT NULL DEFAULT ''")
-        conn.execute('PRAGMA user_version = 1')
+        if "claim_receipt" not in columns:
+            conn.execute("ALTER TABLE deployments ADD COLUMN claim_receipt TEXT NOT NULL DEFAULT '{}'")
+        if "remote_pending" not in columns:
+            conn.execute("ALTER TABLE deployments ADD COLUMN remote_pending INTEGER NOT NULL DEFAULT 0")
+            # Legacy running rows never recorded a mutation receipt. Unknown
+            # is not equivalent to a confirmed exit after a schema upgrade.
+            conn.execute("""UPDATE deployments SET remote_pending=1
+                            WHERE status='running' OR (status='interrupted'
+                            AND COALESCE(json_extract(result,'$.execution_phase'),'running')!='queued')""")
+        conn.execute('PRAGMA user_version = 2')
 
     def connect(self):
         return open_initialized_sqlite(self.db, self._initialize_schema)
@@ -98,13 +107,49 @@ class DeploymentStore:
             if changed != 1:
                 raise ApiError.conflict("部署请求已审批、已过期或正在执行")
 
+    def record_claim_receipt(self, request_id, owner_id, source, tokens):
+        """Private immutable receipt: never expose it through the status payload."""
+        if not tokens:
+            raise ApiError.conflict("部署缺少原始设备租约")
+        receipt = json.dumps({"source": source, "tokens": tokens}, sort_keys=True)
+        with self.connect() as conn:
+            changed = conn.execute(
+                """UPDATE deployments SET claim_receipt=?
+                   WHERE id=? AND owner_id=? AND status='queued' AND claim_receipt='{}'""",
+                (receipt, request_id, owner_id),
+            ).rowcount
+            if changed != 1:
+                raise ApiError.conflict("部署租约凭证无法持久化")
+
+    def claim_receipt(self, request_id, owner_id):
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT claim_receipt,remote_pending FROM deployments WHERE id=? AND owner_id=?",
+                (request_id, owner_id),
+            ).fetchone()
+        if not row:
+            return {}, False
+        return json.loads(row["claim_receipt"]), bool(row["remote_pending"])
+
+    def set_remote_pending(self, request_id, execution_token, pending):
+        """Commit the mutation intent before dispatch; clear only after observed return."""
+        with self.connect() as conn:
+            changed = conn.execute(
+                """UPDATE deployments SET remote_pending=?
+                   WHERE id=? AND status='running' AND execution_token=? AND expires_at>?
+                     AND claim_receipt!='{}'""",
+                (int(pending), request_id, execution_token, time.time()),
+            ).rowcount
+            if changed != 1:
+                raise ApiError.conflict("部署远端执行凭证已失效")
+
     def reset_before_execution(self, request_id: str, owner_id: str):
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT payload FROM deployments WHERE id=? AND owner_id=?",
                                (request_id, owner_id)).fetchone()
             if row:
-                conn.execute("UPDATE deployments SET status='pending', result='{}', expires_at=? "
+                conn.execute("UPDATE deployments SET status='pending', result='{}', claim_receipt='{}', expires_at=? "
                              "WHERE id=? AND owner_id=? AND status='queued'",
                              (json.loads(row["payload"])["expires_at"], request_id, owner_id))
 

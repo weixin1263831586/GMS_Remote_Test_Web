@@ -3,7 +3,7 @@
 The audit is the only place where both repositories' revisions and the deployed
 bytes meet.  These checks keep it honest: an explicit SHA pair, a real digest
 comparison for every installed helper, a policy-service comparison against the
-deployed signed bundle, and retirement of the executable HTTP installer.
+deployed signed bundle, and pinned client installer artifacts.
 """
 from __future__ import annotations
 
@@ -50,33 +50,61 @@ def test_canonical_matches_the_published_policy_encoding():
     assert audit.expected_policy({}) == (404, None)
 
 
-def test_policy_service_requires_published_digest_and_retired_endpoints():
+def test_policy_service_requires_published_digest_and_pinned_installer():
+    bundle = {"version": 1, "policy": {"mode": "direct"}}
+    config = {"signed_routing_policy": bundle}
+    body = audit.canonical(bundle)
+    client_bundle = b"PK\x03\x04fixture"
+    digest = hashlib.sha256(client_bundle).hexdigest()
+    sh = ("#!/bin/bash\nbundle_sha256=" + digest + "\n").encode()
+    ps = ("#requires -Version 5.1\n$BundleSha256 = '" + digest + "'\n").encode()
+    session = FakeSession({"/policy.json": FakeResponse(200, body),
+                           "/install.sh": FakeResponse(200, sh),
+                           "/install.ps1": FakeResponse(200, ps),
+                           "/client-bundle.zip": FakeResponse(200, client_bundle)})
+    ok, details = audit.policy_service_report(session, "127.0.0.1", 8089, config)
+    assert ok is True
+    assert details["served_sha256"] == hashlib.sha256(body).hexdigest()
+    assert details["expected_status"] == 200
+    assert details["installer"]["mode"] == "pinned-bundle"
+    assert details["installer"]["bundle_sha256"] == digest
+    # Only GET requests are issued, and only to the audited paths.
+    assert session.requested == ["/install.sh", "/install.ps1", "/client-bundle.zip",
+                                 "/policy.json"]
+
+
+def test_policy_service_accepts_unprovisioned_installer_endpoints():
     bundle = {"version": 1, "policy": {"mode": "direct"}}
     config = {"signed_routing_policy": bundle}
     body = audit.canonical(bundle)
     session = FakeSession({"/policy.json": FakeResponse(200, body),
                            "/install.sh": FakeResponse(410),
-                           "/install.ps1": FakeResponse(410)})
+                           "/install.ps1": FakeResponse(410),
+                           "/client-bundle.zip": FakeResponse(410)})
     ok, details = audit.policy_service_report(session, "127.0.0.1", 8089, config)
-    assert ok is True
-    assert details["served_sha256"] == hashlib.sha256(body).hexdigest()
-    assert details["expected_status"] == 200
-    # Only GET requests are issued, and only to the three audited paths.
-    assert session.requested == ["/install.sh", "/install.ps1", "/policy.json"]
+    assert ok is True and details["installer"]["mode"] == "unavailable"
 
 
 @pytest.mark.parametrize("routes, reason", [
     ({"/policy.json": FakeResponse(200, b'{"version":2}'),
-      "/install.sh": FakeResponse(410), "/install.ps1": FakeResponse(410)},
+      "/install.sh": FakeResponse(410), "/install.ps1": FakeResponse(410),
+      "/client-bundle.zip": FakeResponse(410)},
      "wrong served bytes"),
     ({"/policy.json": FakeResponse(200, audit.canonical({"version": 1})),
-      "/install.sh": FakeResponse(200, b"#!/bin/sh"), "/install.ps1": FakeResponse(410)},
-     "executable installer still served"),
+      "/install.sh": FakeResponse(200, b"#!/bin/sh\nbundle_sha256=" + b"a" * 64 + b"\n"),
+      "/install.ps1": FakeResponse(200, b"#requires -Version 5.1\n$BundleSha256 = '" + b"a" * 64 + b"'\n"),
+      "/client-bundle.zip": FakeResponse(200, b"tampered")},
+     "installer pins the wrong bundle bytes"),
+    ({"/policy.json": FakeResponse(200, audit.canonical({"version": 1})),
+      "/install.sh": FakeResponse(200, b"#!/bin/sh"), "/install.ps1": FakeResponse(410),
+      "/client-bundle.zip": FakeResponse(410)},
+     "installer endpoints inconsistent"),
     ({"/policy.json": FakeResponse(404),
-      "/install.sh": FakeResponse(410), "/install.ps1": FakeResponse(410)},
+      "/install.sh": FakeResponse(410), "/install.ps1": FakeResponse(410),
+      "/client-bundle.zip": FakeResponse(410)},
      "published policy not served"),
 ])
-def test_policy_service_fails_on_digest_or_retirement_mismatch(routes, reason):
+def test_policy_service_fails_on_digest_or_pin_mismatch(routes, reason):
     config = {"signed_routing_policy": {"version": 1}}
     ok, _ = audit.policy_service_report(FakeSession(routes), "127.0.0.1", 8089, config)
     assert ok is False, reason
@@ -85,19 +113,22 @@ def test_policy_service_fails_on_digest_or_retirement_mismatch(routes, reason):
 def test_unpublished_policy_must_answer_404():
     session = FakeSession({"/policy.json": FakeResponse(404),
                            "/install.sh": FakeResponse(410),
-                           "/install.ps1": FakeResponse(410)})
+                           "/install.ps1": FakeResponse(410),
+                           "/client-bundle.zip": FakeResponse(410)})
     ok, details = audit.policy_service_report(session, "127.0.0.1", 8089, {})
     assert ok is True and details["expected_status"] == 404
     session = FakeSession({"/policy.json": FakeResponse(200, b"{}"),
                            "/install.sh": FakeResponse(410),
-                           "/install.ps1": FakeResponse(410)})
+                           "/install.ps1": FakeResponse(410),
+                           "/client-bundle.zip": FakeResponse(410)})
     assert audit.policy_service_report(session, "127.0.0.1", 8089, {})[0] is False
 
 
 def test_policy_service_reports_unreachable_endpoint_as_failure():
     session = FakeSession({"/policy.json": OSError("refused"),
                            "/install.sh": FakeResponse(410),
-                           "/install.ps1": FakeResponse(410)})
+                           "/install.ps1": FakeResponse(410),
+                           "/client-bundle.zip": FakeResponse(410)})
     ok, details = audit.policy_service_report(session, "127.0.0.1", 8089, {})
     assert ok is False and details["paths"]["/policy.json"] is None
 

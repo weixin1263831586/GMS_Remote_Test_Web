@@ -87,6 +87,20 @@ def device_serial_availability(
         if port.get("online") and not (port.get("binding") or {}).get("device_id")
     ]
     if not matches:
+        # 未绑定时给出候选端口键，让调用方拿到串口日志只需一次绑定调用，
+        # 不必再列一遍端口去猜哪个是目标的 FT232。
+        candidate_keys = [
+            str(item.get("port_key") or "") for item in candidates
+            if item.get("port_key")
+        ]
+        next_actions = [
+            {"action": "由人工核对线缆后，在设备串口页完成绑定"}
+        ]
+        if candidate_keys:
+            next_actions.append({
+                "action": "核对线缆后把该设备绑定到候选串口，再读取串口日志",
+                "port_keys": candidate_keys,
+            })
         return {
             "device_id": device_id,
             "worker_id": worker_id,
@@ -96,10 +110,10 @@ def device_serial_availability(
             "confidence": "none",
             "ports": [],
             "candidates": candidates,
-            "reason": "没有与该设备显式绑定的串口；USB-UART 与 ADB 序列号无法可靠自动关联。",
-            "next_actions": [
-                {"action": "由人工核对线缆后，在设备串口页完成绑定"}
-            ],
+            "reason": "没有与该设备显式绑定的串口；USB-UART 与 ADB 序列号无法可靠自动关联。"
+                      + (f"当前有 {len(candidate_keys)} 个在线未绑定端口可绑定。"
+                         if candidate_keys else ""),
+            "next_actions": next_actions,
         }
 
     summaries = [_port_availability(port) for port in matches]
@@ -238,12 +252,11 @@ def writer_claim_is_current(claim: SerialWriterClaim | None) -> bool:
 
 
 def renew_writer_claim(claim: SerialWriterClaim) -> bool:
-    if not writer_claim_is_current(claim):
+    if not claim.lease_id or not claim.generation:
         return False
-    return bool(
-        device_lock_manager.registry.renew(
-            claim.source_id, 120, device_keys=[claim.device_key]
-        )
+    return device_lock_manager.registry.renew_recorded_groups(
+        [(claim.device_key, claim.lease_id, claim.generation)],
+        owner_id=claim.owner_id, source_id=claim.source_id, ttl_seconds=120,
     )
 
 

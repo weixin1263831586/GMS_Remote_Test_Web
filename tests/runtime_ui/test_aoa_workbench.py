@@ -285,6 +285,77 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_debug_and_config_controls_do_not_overlap(self):
+        page = self.new_page()
+        try:
+            page.route('**/api/devices/aoa/**', lambda route: json_response(
+                route, {'success': True, 'profiles': []}))
+            self.goto_shell(page)
+            page.evaluate("switchPage('devices')")
+            page.wait_for_function("typeof aoaViewToggle === 'function'")
+            page.evaluate("aoaViewToggle(true)")
+            expect(page.locator('#aoa-panel')).to_be_visible()
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900),
+                                  (1280, 720), (960, 914), (390, 844)):
+                with self.subTest(width=width, height=height):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    result = page.evaluate("""async () => {
+                        await document.fonts.ready;
+                        const rect = el => el.getBoundingClientRect();
+                        const center = r => r.top + r.height / 2;
+                        const ordered = nodes => {
+                            const boxes = [...nodes].map(rect);
+                            return boxes.every((b, i) => b.width > 0 &&
+                                (!i || boxes[i - 1].right <= b.left + 1) &&
+                                Math.abs(center(b) - center(boxes[0])) <= 1);
+                        };
+                        const header = document.querySelector('.aoa-command-list-header');
+                        const actionLabel = header.querySelector('.aoa-actions-label');
+                        const debug = actionLabel.querySelector('.aoa-debug-option');
+                        const checkbox = debug.querySelector('input');
+                        const config = document.querySelector('.aoa-config-column');
+                        const fields = [...config.querySelectorAll(
+                            '.aoa-form-grid > label, .aoa-device-selectors > label, ' +
+                            '.aoa-replay-runner > label')];
+                        const name = config.querySelector('.aoa-config-name-row');
+                        const lefts = fields.map(f => rect(f.lastElementChild).left);
+                        lefts.push(rect(name.querySelector('input')).left);
+                        const cards = [...config.querySelectorAll(
+                            '.aoa-save-block, .aoa-profile-library, .aoa-target-section')];
+                        return {
+                            debugOrder: ordered([actionLabel.firstElementChild, checkbox,
+                                debug.querySelector('span'), document.getElementById('aoa-debug-end')]),
+                            debugContained: rect(actionLabel).left >= rect(header).left &&
+                                rect(document.getElementById('aoa-debug-end')).right <= rect(header).right + 1,
+                            checkboxSize: Math.abs(rect(checkbox).width -
+                                parseFloat(getComputedStyle(checkbox).getPropertyValue('--ui-choice-size'))) <= 1,
+                            fieldsAligned: fields.length === 10 &&
+                                fields.every(f => ordered(f.children) &&
+                                    rect(f.lastElementChild).height === 24) &&
+                                Math.max(...lefts) - Math.min(...lefts) <= 1,
+                            fieldInsets: [...fields.map(f => f.lastElementChild), name.querySelector('input')]
+                                .every(control => {
+                                    const css = getComputedStyle(control);
+                                    return parseFloat(css.paddingInlineStart) +
+                                        (control.tagName === 'SELECT' && css.appearance !== 'base-select' ? 4 : 0) === 4;
+                                }),
+                            nameAligned: ordered(name.children),
+                            cardsContained: cards.every(c => c.scrollWidth <= c.clientWidth + 1),
+                            groupsOrdered: rect(cards[0]).bottom <= rect(cards[1]).top &&
+                                rect(cards[1]).bottom <= rect(cards[2]).top,
+                            advancedHidden: config.querySelector('#aoa-compatibility-tools').hidden &&
+                                !config.querySelector('#aoa-semantic-template'),
+                            actionGroups: [...config.querySelectorAll(
+                                '.aoa-profile-actions, .aoa-replay-actions')].every(group =>
+                                [...group.children].every(button => rect(button).height === 24 &&
+                                    rect(button).left >= rect(group).left - 1 &&
+                                    rect(button).right <= rect(group).right + 1)),
+                        };
+                    }""")
+                    self.assertTrue(all(result.values()), result)
+        finally:
+            page.close()
+
     def test_screen_action_records_command_saves_and_replays_to_target(self):
         page = self.new_page()
         page_errors = []
@@ -1023,5 +1094,40 @@ class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
             page.evaluate('async () => { await aoaViewToggle(false); await aoaViewToggle(true); }')
             self.assertEqual(layout(), before)
             page.screenshot(path='/tmp/gms-aoa-stable-screen.png', full_page=True)
+        finally:
+            page.close()
+
+
+    def test_scene_library_copy_drops_evidence_and_keeps_v1_format(self):
+        page = self.new_page()
+        scenes = {"legacy": "未分类", "firmware_wizard": "完整固件", "gsi_launcher": "GSI", "manual_only": "人工调试"}
+        profiles = [
+            {"id": "base", "name": "wizard", "commands": ["home"], "wait_adb_seconds": 60,
+             "recovery_scene": "firmware_wizard",
+             "metadata": {"recovery_scene": "firmware_wizard", "recovery_group": "RK3588",
+                          "firmware_compatibility": {"sha256": "a" * 64}}},
+            {"id": "gsi", "name": "launcher", "commands": ["home"], "wait_adb_seconds": 60,
+             "recovery_scene": "gsi_launcher", "metadata": {"recovery_scene": "gsi_launcher"}},
+        ]
+        try:
+            page.route("**/api/devices/aoa/profiles", lambda route: json_response(
+                route, {"success": True, "profiles": profiles, "recovery_scenes": scenes}))
+            self.goto_shell(page)
+            page.evaluate("switchPage('devices')")
+            page.locator("#aoa-tab").click()
+            expect(page.locator('#aoa-recovery-scene option')).to_have_count(4)
+            page.locator("#aoa-scene-filter").select_option("firmware_wizard")
+            expect(page.locator('#aoa-replay-profile option[value="gsi"]')).to_have_count(0)
+            page.locator("#aoa-replay-profile").select_option("base")
+            page.locator('[data-click="aoaCopyProfileDraft"]').click()
+            expect(page.locator("#aoa-profile-name")).to_have_value("")
+            expect(page.locator("#aoa-recovery-group")).to_have_value("RK3588")
+            self.assertFalse(page.evaluate("Boolean(aoaHidMetadata().firmware_compatibility)"))
+            self.assertEqual(page.evaluate("aoaPanelState.editingProfileId"), "")
+            page.locator("#aoa-recovery-scene").select_option("gsi_launcher")
+            self.assertEqual(page.evaluate("aoaHidMetadata().recovery_scene"), "gsi_launcher")
+            expect(page.locator("#aoa-gsi-declaration-tools")).not_to_have_attribute("hidden", "")
+            page.locator("#aoa-scene-filter").select_option("gsi_launcher")
+            expect(page.locator('#aoa-replay-profile option[value="base"]')).to_have_count(0)
         finally:
             page.close()

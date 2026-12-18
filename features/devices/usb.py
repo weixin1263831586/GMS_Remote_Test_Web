@@ -4,6 +4,8 @@ import re
 from collections.abc import Iterable, Iterator
 from typing import Any
 
+from foundation.common_utils import strip_ansi_codes
+
 
 # Rockchip devices re-enumerate with different USB identities while crossing
 # ADB, bootloader Fastboot and Loader modes. Each mode has its own VID:PID:
@@ -30,7 +32,6 @@ ANDROID_USBIP_MARKERS = (
     'rockchip',
 )
 USBIPD_BUSID_RE = re.compile(r'^\d+(?:-\d+)+$')
-ANSI_ESCAPE_RE = re.compile(r'\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
 VID_PID_RE = re.compile(r'^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$')
 
 
@@ -55,14 +56,10 @@ def configured_usbip_vid_pids(config: dict[str, Any]) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*DEFAULT_ANDROID_USBIP_VID_PIDS, *legacy)))
 
 
-def _strip_ansi(text: str) -> str:
-    return ANSI_ESCAPE_RE.sub('', text or '')
-
-
 def _iter_connected_lines(output: str) -> Iterator[str]:
     in_connected = False
     saw_section = False
-    for line in _strip_ansi(output).splitlines():
+    for line in strip_ansi_codes(output).splitlines():
         stripped = line.strip()
         if not stripped:
             continue

@@ -504,13 +504,27 @@ class SkillCliTests(unittest.TestCase):
             ("gms-rt-suites-extract", "worker-a", "/suites/a.zip", "a"),
             ("gms-rt-knowledge-sync", "source-1"),
             ("gms-rt-knowledge-ask", "question"),
-            ("gms-rt-devices-review-release", "SERIAL-1", "verified remote exit"),
+            ("gms-rt-devices-review-release", "SERIAL-1", "claim-1", "1",
+             "verified remote exit", '[{"id":"claim-1","generation":1}]'),
         ):
             with self.subTest(command=args[0]):
                 _ApiHandler.requests.clear()
                 result = self._run(*args, "--json", "--non-interactive")
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertFalse(_ApiHandler.requests)
+
+    def test_review_release_requires_current_fences_even_in_dry_run(self):
+        _ApiHandler.requests.clear()
+        for args in (
+            ("SERIAL-1", "claim-1", "1"),
+            ("SERIAL-1", "claim-1", "1", "verified exit", '[{"id":"claim-1","generation":1}]'),
+        ):
+            preview = self._run("gms-rt-devices-review-release", *args, "--dry-run", "--json")
+            self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+            self.assertFalse(json.loads(preview.stdout)["data"]["request_sent"])
+        legacy = self._run("gms-rt-devices-review-release", "SERIAL-1", "old reason", "--dry-run", "--json")
+        self.assertEqual(legacy.returncode, 2, legacy.stdout + legacy.stderr)
+        self.assertFalse(_ApiHandler.requests)
 
     def test_worker_receipt_wait_and_digest_verification(self):
         result = self._run("gms-rt-cluster-command-status", "cmd-1", "--wait", "--json")

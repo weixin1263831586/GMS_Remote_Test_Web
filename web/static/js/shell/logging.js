@@ -53,7 +53,7 @@ function addNormalizedLogEntry(log) {
 }
 
 function getLogMaxEntries() {
-    return parseInt(localStorage.getItem('gms-log-max-entries')) || 1000;
+    return parseInt(window.gmsReadPrivateStorage('gms-log-max-entries')) || 1000;
 }
 
 // 集群测试日志游标统一重置：全局游标与 per-job 游标（按 job 记忆，
@@ -75,8 +75,9 @@ function addLogEntry(message, type = 'info', showTimestamp = true, source = 'sys
         timestamp: formatLocalTimestamp(observedAt || new Date(), {precision: 'time'})
     });
 
-    // 限制队列大小，避免 WebSocket 突发日志占满内存。
-    if (_logQueue.length > 500) _logQueue.splice(0, _logQueue.length - 500);
+    // Keep burst queue bounded to DOM capacity so multi-page job drains are not truncated before rAF flush.
+    const maxQueued = Math.max(500, getLogMaxEntries());
+    if (_logQueue.length > maxQueued) _logQueue.splice(0, _logQueue.length - maxQueued);
 
     // Schedule a flush if not already scheduled
     if (!_logFlushScheduled) {

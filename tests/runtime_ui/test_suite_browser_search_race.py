@@ -31,6 +31,7 @@ class SuiteBrowserSearchRaceTests(RuntimeUiHarness):
                         const box = node => node.getBoundingClientRect();
                         const headTop = box(head).top;
                         const headBottom = box(head).bottom;
+                        list.scrollTop = 0;
                         const rowTop = box(list.firstElementChild).top;
                         list.scrollTop = 150;
                         const rowAfterScroll = box(list.firstElementChild).top;

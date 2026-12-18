@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from foundation.error_model import ApiError
 from foundation.responses import error_response
+from foundation.responses import ssh_connection_failed_response as _ssh_connection_failed_response
 from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
 from foundation.websocket_registry import notification_targets, send_notification
@@ -136,13 +137,16 @@ def device_mutation_guard(
             finally:
                 if getattr(request.state, "retain_device_lock", False):
                     # Borrowed reservations have no operation source_id. Isolate the
-                    # exact leases used by the handler, never the entire reservation
-                    # or a newer claim that has since taken over the device.
+                    # exact acquisition groups used by the handler, never a
+                    # newer claim that has since taken over the device.
+                    groups = {}
                     for record in records:
-                        device_lock_manager.registry.mark_review_required(
-                            record["source_id"],
-                            lease_id=record["id"],
-                            generation=record["generation"],
+                        groups.setdefault((record["owner_id"], record["source_id"]), []).append(
+                            (record["device_key"], record["id"], record["generation"]),
+                        )
+                    for (owner_id, recorded_source), anchors in groups.items():
+                        device_lock_manager.registry.isolate_task_anchors(
+                            anchors, owner_id=owner_id, source_id=recorded_source,
                             reason=f"{operation}: remote exit unconfirmed",
                         )
                     logger.warning(
@@ -608,12 +612,9 @@ class DeviceSSHConnection:
 
 # ==================== 标准错误响应 ====================
 
-def ssh_connection_failed_response():
+def ssh_connection_failed_response() -> JSONResponse:
     """SSH连接失败的标准错误响应（502：远端依赖不可达，而非控制器缺陷）"""
-    return error_response(
-        'SSH connection failed',
-        status_code=502,
-    )
+    return _ssh_connection_failed_response()
 
 
 _FIELDS = {

@@ -127,7 +127,7 @@ async def test_reloaded_summary_run_reaches_analyzer_and_persists_unchanged(tmp_
     analyzer = SimpleNamespace(analyze=AsyncMock(return_value=KkAgentAnalysisResult(
         ok=True, result={"detailed_report": SUMMARY, "output_style": "summary"},
     )))
-    monkeypatch.setattr("features.redmine.api.get_redmine_service_for_owner", lambda _owner: SimpleNamespace(
+    monkeypatch.setattr("features.redmine.owner_services.get_redmine_service_for_owner", lambda _owner: SimpleNamespace(
         repository=SimpleNamespace(get_issue=lambda issue_id: {"issue_id": issue_id}),
     ))
     monkeypatch.setattr(daily_brief_service, "precollect_deep_evidence", AsyncMock())

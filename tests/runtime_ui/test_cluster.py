@@ -170,13 +170,24 @@ class RuntimeClusterTests(RuntimeUiHarness):
             # Job details remain accessible without reintroducing outer scroll.
             page.evaluate("document.querySelector('#detail').hidden = false")
             expect(page.locator("#close-job-detail")).to_be_visible()
-            overlay = page.locator("#detail").evaluate("""el => ({
-                top: el.getBoundingClientRect().top,
-                bottom: el.getBoundingClientRect().bottom,
-                paneBottom: document.querySelector('#tab-management')
-                    .getBoundingClientRect().bottom
-            })""")
-            self.assertLessEqual(overlay["bottom"], overlay["paneBottom"] + 1)
+            for width, height in ((1792, 856), (1440, 768), (640, 720), (390, 740)):
+                with self.subTest(detail_width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    overlay = page.locator("#detail").evaluate("""el => {
+                        const bounds = el.getBoundingClientRect();
+                        const pane = document.querySelector('#tab-management');
+                        const parent = pane.getBoundingClientRect();
+                        const edge = parseFloat(getComputedStyle(document.documentElement)
+                            .getPropertyValue('--ui-page-edge'));
+                        return {left: bounds.left, right: bounds.right,
+                            top: bounds.top, bottom: bounds.bottom, paneLeft: parent.left,
+                            paneRight: parent.right, paneTop: parent.top,
+                            paneBottom: parent.bottom, edge};
+                    }""")
+                    self.assertAlmostEqual(overlay["left"], overlay["paneLeft"], delta=1)
+                    self.assertAlmostEqual(overlay["right"], overlay["paneRight"], delta=1)
+                    self.assertAlmostEqual(overlay["bottom"], overlay["paneBottom"], delta=1)
+                    self.assertAlmostEqual(overlay["top"], overlay["paneTop"] + overlay["edge"], delta=1)
             page.locator("#close-job-detail").click()
             expect(page.locator("#detail")).to_be_hidden()
         finally:
@@ -440,12 +451,14 @@ class RuntimeClusterTests(RuntimeUiHarness):
             expect(cluster.locator("#dashboard-stats")).to_have_attribute(
                 "aria-busy", "true"
             )
-            expect(cluster.locator("#dash-gauges")).to_contain_text(
-                "正在读取主机资源"
+            expect(cluster.locator("#tab-dashboard .loading-orbit--stage")).to_have_count(1)
+            expect(cluster.locator("#tab-dashboard .loading-orbit--stage")).to_be_visible()
+            expect(cluster.locator("#tab-dashboard .loading-orbit-text")).to_have_text(
+                "正在加载主机集群数据…"
             )
-            expect(cluster.locator("#dashboard-tests")).to_contain_text(
-                "正在读取测试状态"
-            )
+            expect(cluster.locator("#dashboard")).to_be_hidden()
+            expect(cluster.locator("#tab-management")).to_be_hidden()
+            expect(page.locator("#page-cluster .embedded-frame-loading-chip")).to_be_hidden()
             expect(
                 page.locator(
                     ".embedded-frame-shell:has(#cluster-frame) > .embedded-frame-loading"
@@ -513,6 +526,8 @@ class RuntimeClusterTests(RuntimeUiHarness):
                 "document.querySelector('#dashboard-stats').getAttribute('aria-busy') === 'false'"
             )
             expect(page.locator("#dashboard-stats .dash-stat-card")).to_have_count(5)
+            expect(page.locator("#dashboard")).to_be_visible()
+            expect(page.locator("#tab-dashboard .loading-orbit")).to_have_count(0)
             expect(page.locator("#dash-gauges-chart .dash-resource-table tbody tr")).to_have_count(2)
             expect(page.locator("#dash-device-pie .dist-row")).to_have_count(2)
             expect(page.locator("#dash-device-pie .dist-track .dist-segment")).to_have_count(2)

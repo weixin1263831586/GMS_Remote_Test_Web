@@ -163,6 +163,9 @@ class AcceptedBurnTests(unittest.TestCase):
         self.assertEqual(task_contract.FAILED, record["status"])
         self.assertIn("not found", record["error"].lower())
         self.assertEqual(["D1"], record["devices"])
+        # 轮询方要能看出这次烧写已经跑了多久，而不是只能盲等。
+        self.assertIsInstance(record["elapsed_seconds"], int)
+        self.assertGreaterEqual(record["elapsed_seconds"], 0)
 
     def test_accepted_erase_option_is_recorded_and_invalid_options_are_rejected(self):
         for options in ({"erase_flash": "invalid"}, {"erase_flash": "true", "devices": "D1,D2"},

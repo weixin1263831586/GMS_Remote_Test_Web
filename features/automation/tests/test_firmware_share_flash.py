@@ -401,3 +401,21 @@ def test_report_missing_expected_build_or_worker_evidence_is_not_trusted():
         assert result["success"] is False
         assert missing_field in result["error"]
 
+
+
+def test_staged_flash_rejects_unsupported_destructive_and_partition_options():
+    import pytest
+
+    from features.automation.plan_models import validate_staged_flash_plan
+
+    validate_staged_flash_plan({"flash": {"mode": "firmware", "erase_flash": False}})
+    for options in ({"erase_flash": True}, {"erase_flash": "false"}, {"gki": False},
+                    {"vendor_img": "boot.img"}, {"system_img": "system.img"}):
+        with pytest.raises(ValueError):
+            validate_staged_flash_plan({"flash": {"mode": "firmware", **options}})
+        session = FakeSession()
+        run = {**_run(), "test_plan_json": json.dumps({"flash": {"mode": "firmware", **options}})}
+        result = HttpAutomationExecutor(session=session).flash(run)
+        assert not result["success"]
+        assert result["reconcile_required"]
+        assert session.calls == []

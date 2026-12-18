@@ -126,3 +126,13 @@ class AoaDebugTests(ClusterApiHardeningFixture, unittest.TestCase):
         assert command["result"]["retain_device_lock"] is True
         assert command["result"]["cleanup_errors"][0]["step"] == "reset_usb"
         assert self.repo.claims.active_claim("worker-246:ABC") is not None
+
+    def test_bootloader_and_props_reject_mismatched_usb_port_path(self):
+        for action in ("bootloader_lock", "bootloader_unlock", "props"):
+            response = self.client.post("/api/cluster/devices/actions", json={
+                "worker_id": "worker-246",
+                "devices": ["ABC"],
+                "action": action,
+                "usb_port_path": "9-9",
+            })
+            assert response.status_code == 409, (action, response.text)

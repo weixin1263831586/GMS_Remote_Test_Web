@@ -29,6 +29,22 @@ def prepared_run(monkeypatch, *, target=None):
     return run, repository, source, target
 
 
+def test_required_legacy_coordinate_replay_uses_shared_mapping_policy():
+    recovery = {
+        "run_when_adb_online": True,
+        "commands": ["wake", "sleep 5000", "click 180 550", "home"],
+        "metadata": {"hid_touch_mode": "pointer", "hid_session_mode": "continuous",
+                     "hid_settle_seconds": 2, "calibration": None},
+    }
+    options = HttpAutomationExecutor.recovery_mapping_options(recovery, {
+        "usb_port_path": "1-2",
+        "aoa_mapping_options": {"aoa_mapping_policy": "estimated"},
+        "aoa_firmware_compatibility": None,
+    })
+    assert options["aoa_mapping_policy"] == "estimated"
+    assert not options.get("aoa_semantic_plan")
+
+
 def test_automatic_recovery_dispatches_frozen_source_and_target_mapping(monkeypatch):
     run, repository, source, target = prepared_run(monkeypatch, target=verified_mapping(1200, 1920))
     session = FakeSession()

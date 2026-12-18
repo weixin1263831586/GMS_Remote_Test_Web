@@ -8,27 +8,10 @@ function copyDeployCommand() {
         'gpg --verify "${PKG}.sig" "${PKG}" && ' +
         'tar -xzf "${PKG}" && cd gms-web-app && sudo ./install.sh';
 
-    const clipboardWrite = navigator.clipboard && navigator.clipboard.writeText
-        ? navigator.clipboard.writeText(deployCommand)
-        : Promise.reject(new Error('Clipboard API unavailable'));
-
-    clipboardWrite.then(() => {
+    copyTextToClipboard(deployCommand).then(() => {
         showToast('✓ 已复制签名发布包部署命令', 'success');
     }).catch(() => {
-        // 备用复制方案
-        const textArea = document.createElement('textarea');
-        textArea.value = deployCommand;
-        textArea.style.position = 'fixed';
-        textArea.style.left = '-9999px';
-        document.body.appendChild(textArea);
-        textArea.select();
-        try {
-            document.execCommand('copy');
-            showToast('✓ 已复制签名发布包部署命令', 'success');
-        } catch (e) {
-            showToast('复制失败', 'error');
-        }
-        document.body.removeChild(textArea);
+        showToast('复制失败', 'error');
     });
 }
 let tailscaleAccessUrl = '';
@@ -72,7 +55,7 @@ function goToTestCase(testType, moduleName, testCaseName) {
         switchPage('test');
 
         // 等待页面切换完成后填充数据
-        setTimeout(() => {
+        window.GmsResources.timeout(() => {
             debugLog(`[goToTestCase] 填充数据: testType=${testType}, module=${moduleName}, testCase=${testCaseName}`);
 
             const testTypeSelect = document.getElementById('test-type');
@@ -273,7 +256,7 @@ async function confirmAndSendRedmineReply(modalId) {
             const attachMsg = replyData.attachments ? `，携带 ${replyData.attachments} 个附件` : '';
             showToast(`✅ 回复已成功发送到 Redmine #${issueId}${attachMsg}`, 'success');
             if (replyData.issue_url) {
-                setTimeout(() => window.open(replyData.issue_url, '_blank', 'noopener'), 800);
+                window.GmsResources.timeout(() => window.open(replyData.issue_url, '_blank', 'noopener'), 800);
             }
         } else {
             showToast('❌ 发送失败：' + (result.error || result.detail || '未知错误'), 'error');
@@ -437,10 +420,11 @@ function filterByCategory(category) {
 /**
  * Debounce wrapper for search input
  */
-let debounceTimer;
+let debounceTimer = null;
 function debounceFilterApiDocs() {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
+    if (debounceTimer) debounceTimer();
+    debounceTimer = window.GmsResources.timeout(() => {
+        debounceTimer = null;
         filterApiDocs();
     }, 300);
 }
@@ -1020,8 +1004,8 @@ function copyText(text, options = {}) {
         if (element) {
             const originalColor = element.style.color;
             element.style.color = 'var(--success-color)';
-            setTimeout(() => {
-                if (element) {
+            window.GmsResources.timeout(() => {
+                if (element && element.isConnected) {
                     element.style.color = originalColor || 'var(--primary-color)';
                 }
             }, 500);
@@ -1093,17 +1077,11 @@ window._actClickById = function (elementId) {
 
 window.copyPreWithFlash = function (pre) {
     const text = pre.textContent;
-    // navigator.clipboard 仅在安全上下文存在；HTTP 部署下为 undefined，
-    // 直接调用会抛 TypeError。失败/缺失时回退到带 execCommand 降级的
-    // copyText（与 copyDeployCommand 同一约定）。
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(() => copyText(text));
-    } else {
-        copyText(text);
-    }
+    copyTextToClipboard(text).catch(() => showToast('复制失败，请手动复制', 'error'));
     pre.style.background = 'var(--success-color)';
     pre.style.color = 'var(--darker-bg)';
-    setTimeout(() => {
+    window.GmsResources.timeout(() => {
+        if (!pre.isConnected) return;
         pre.style.background = 'var(--darker-bg)';
         pre.style.color = 'var(--success-color)';
     }, 200);

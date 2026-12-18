@@ -58,6 +58,7 @@ def test_service_does_not_mirror_repository_method_names():
             'reservation_record', 'reservation_by_source', 'reserve_devices',
             'renew_reservation', 'release_reservation', 'acquire_operation_claim',
             'claim_fencing_tokens', 'force_release_local_aoa_operation',
+            'claim_aliases',
             'correlated_command', 'command_record', 'cluster_data_root',
         )
         if hasattr(ClusterService, name)

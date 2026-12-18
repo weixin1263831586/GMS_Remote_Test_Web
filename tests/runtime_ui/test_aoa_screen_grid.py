@@ -181,7 +181,9 @@ class RuntimeAoaScreenGridTests(RuntimeUiHarness):
             expect(page.locator('#aoa-screen-grid')).to_be_visible()
             assert page.evaluate("aoaScreenGridState().hover") is None
             # 窄视口制造左右黑边：Y 刻度文字必须落在画面外的左侧黑边。
-            page.set_viewport_size({'width': 900, 'height': 900})
+            # 720px 让竖屏画面按高度适配后左右留出足够黑边；900px 时舞台
+            # 恰好是宽高比接近竖屏的中断点，黑边只剩十几像素。
+            page.set_viewport_size({'width': 720, 'height': 900})
             page.wait_for_timeout(150)  # ResizeObserver 异步触发后再断言
             marks = page.evaluate("""() => {
                 const overlay = document.getElementById('aoa-screen-grid');

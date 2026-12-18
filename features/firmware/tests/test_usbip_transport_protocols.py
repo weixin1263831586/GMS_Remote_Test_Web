@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from features.firmware import runtime as firmware_runtime
 from features.firmware.usbip_transport import (
+    USB_ACCESS_PENDING,
     device_flash_protocols,
     partition_devices_by_flash_state,
     wait_for_rockusb_loader_exit,
@@ -77,6 +78,8 @@ class FlashProtocolTests(unittest.TestCase):
         ])
 
         def execute_command(_ssh, cmd, timeout=None):
+            if cmd.startswith("target="):
+                return CommandResult(stdout="ready", code=0)
             if cmd.startswith("adb devices"):
                 return CommandResult(stdout="List of devices attached\n", code=0)
             return CommandResult(stdout=next(probes), code=0)
@@ -124,6 +127,8 @@ class FlashProtocolTests(unittest.TestCase):
         ])
 
         def execute_command(_ssh, cmd, timeout=None):
+            if cmd.startswith("target="):
+                return CommandResult(stdout="ready", code=0)
             if cmd.startswith("adb devices"):
                 return CommandResult(stdout="List of devices attached\n", code=0)
             return CommandResult(stdout=next(probes), code=0)
@@ -154,6 +159,8 @@ class FlashProtocolTests(unittest.TestCase):
         ])
 
         def execute_command(_ssh, cmd, timeout=None):
+            if cmd.startswith("target="):
+                return CommandResult(stdout="ready", code=0)
             if cmd.startswith("adb devices"):
                 return CommandResult(stdout="List of devices attached\n", code=0)
             return CommandResult(stdout=next(probes), code=0)
@@ -170,6 +177,30 @@ class FlashProtocolTests(unittest.TestCase):
                 )
             )
         self.assertTrue(ready)
+
+    def test_loader_waits_for_usbfs_permissions(self):
+        access = iter(["", "ready"])
+
+        def execute_command(_ssh, cmd, timeout=None):
+            if cmd.startswith("target="):
+                return CommandResult(stdout=next(access), code=0)
+            return CommandResult(stdout="" if cmd == "adb devices" else PROBE_OUTPUT, code=0)
+
+        with patch.object(firmware_runtime, "ssh_manager", SimpleNamespace(execute_command=execute_command)):
+            ready, _ = asyncio.run(wait_for_single_rockusb_loader(object(), "RK3562GMS7", interval=0))
+        self.assertTrue(ready)
+        self.assertEqual(list(access), [])
+
+    def test_loader_permission_timeout_blocks_flash(self):
+        def execute_command(_ssh, cmd, timeout=None):
+            if cmd.startswith("target="):
+                return CommandResult(stdout="", code=1)
+            return CommandResult(stdout="" if cmd == "adb devices" else PROBE_OUTPUT, code=0)
+
+        with patch.object(firmware_runtime, "ssh_manager", SimpleNamespace(execute_command=execute_command)):
+            ready, detail = asyncio.run(wait_for_single_rockusb_loader(object(), "RK3562GMS7", timeout=1, interval=0))
+        self.assertFalse(ready)
+        self.assertEqual(detail, USB_ACCESS_PENDING)
 
     def test_gate_fails_closed_when_worker_probe_errors(self):
         """Worker 探测失败时烧写门必须保持关闭（fail-closed）。

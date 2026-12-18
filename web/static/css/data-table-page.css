@@ -5,7 +5,7 @@ header { background:var(--card); border-bottom:1px solid var(--border); display:
 /* 标题行高与动作区一致，剩余空间由公共 flex 布局分配。 */
 h1 { margin:0 12px 0 0;  line-height:var(--ui-workspace-toolbar-height); white-space:nowrap; }
 .summary { color:var(--muted);  line-height:1.7; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+.actions { display:flex; gap:var(--ui-spacing-sm); flex-wrap:wrap; justify-content:flex-end; }
 header { flex:0 0 auto; }
 main { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; overflow:hidden; }
 main > :is(.filters,.pager) { flex:0 0 auto; }
@@ -22,7 +22,6 @@ td.wrap { white-space:normal; overflow:visible; text-overflow:unset; }
 /* 单一表格工作区：表头、表体、分页在文档流中分配空间。 */
 .table-wrap, .tables-area { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
 .table-split { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; border:1px solid var(--border); border-radius:var(--ui-radius-control); overflow:hidden; background:var(--card); }
-.table-split > .table-head-table { flex:0 0 auto; }
 .table-split .table-head-table { border:0; }
 .table-split .table-head-table th { border-bottom:1px solid var(--border); }
 .table-split .table-scroll { flex:1; min-height:0; min-width:0; overflow:auto; }

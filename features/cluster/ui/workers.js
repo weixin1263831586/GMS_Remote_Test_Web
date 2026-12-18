@@ -54,7 +54,7 @@ async function autoDeployWorker(){
  try{
   const scan=await api('/api/cluster/workers/ssh-host-key/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssh_host:body.ssh_host})});
   const fingerprints=(scan.keys||[]).map(key=>`${key.key_type}  ${key.fingerprint}`).join('\n');
-  if(!await confirmAction('确认 SSH 主机指纹',`请通过目标主机控制台或运维目录核对以下 SSH 指纹：\n\n${fingerprints}\n\n确认这些指纹属于 ${scan.host}:${scan.port} 后继续。`))throw new Error('管理员取消了 SSH 主机指纹确认');
+  if(!await confirmAction('确认 SSH 主机指纹',{confirmLabel:'确认指纹',message:'请通过目标主机控制台或运维目录核对以下 SSH 指纹。',sections:[{fields:[{label:'目标主机',value:`${scan.host}:${scan.port}`,fullWidth:true},{label:'SSH 指纹',value:fingerprints,fullWidth:true}]}],risks:['仅在确认这些指纹属于目标主机后继续。']}))throw new Error('管理员取消了 SSH 主机指纹确认');
   await api('/api/cluster/workers/ssh-host-key/trust',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssh_host:body.ssh_host,keys:scan.keys})});
   setActionButtonBusy(button,true,'安装并等待注册…');
   await api('/api/cluster/workers/deploy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});

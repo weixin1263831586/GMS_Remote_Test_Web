@@ -112,7 +112,14 @@ class ModalGlobalConsistencyTests(RuntimeUiHarness):
                         # At desktop widths all five fields must fit without X-scrolling.
                         self.assertLessEqual(metrics["scrollW"], metrics["clientW"] + 2)
                         last_header = modal.locator(".firmware-share-col-actions").bounding_box()
+                        name_header = modal.locator(".firmware-share-col-name").bounding_box()
+                        path_header = modal.locator(".firmware-share-col-path").bounding_box()
+                        size_header = modal.locator(".firmware-share-col-size").bounding_box()
+                        downloads_header = modal.locator(".firmware-share-col-downloads").bounding_box()
                         panel = table_area.bounding_box()
+                        self.assertGreater(path_header["width"], name_header["width"] + 40)
+                        self.assertLessEqual(size_header["width"], 100)
+                        self.assertLessEqual(downloads_header["width"], 92)
                         self.assertLessEqual(last_header["x"] + last_header["width"], panel["x"] + panel["width"] + 1)
                     else:
                         self.assertGreater(metrics["scrollW"], metrics["clientW"] + 30)
@@ -167,6 +174,13 @@ class ModalGlobalConsistencyTests(RuntimeUiHarness):
                             scrollHeight: body.scrollHeight, clientHeight: body.clientHeight
                         };
                     }""")
+                    expected_height = 40 if viewport["width"] <= 560 else 24
+                    fields = modal.locator("#radar-time, #radar-timezone, #radar-notify, #radar-url")
+                    self.assertEqual(fields.count(), 4)
+                    self.assertEqual(fields.evaluate_all(
+                        "nodes => nodes.map(el => el.getBoundingClientRect().height)"
+                    ), [expected_height] * 4)
+                    self.assertEqual(modal.locator("#radar-enabled").bounding_box()["height"], 16)
                     self.assertEqual(metrics["justify"], "flex-end")
                     self.assertEqual(metrics["overflow"], "auto")
                     self.assertLessEqual(metrics["body"]["bottom"], metrics["footer"]["top"] + 1)

@@ -167,5 +167,70 @@ class AgentLauncherSingleSourceTests(unittest.TestCase):
         self.assertIn("launcher: runtime/mcp_launcher.py", text)
 
 
+class SharedUtilityOwnershipTests(unittest.TestCase):
+    def test_ansi_stripping_stays_single_source_in_foundation(self):
+        offenders: list[str] = []
+        pattern = re.compile(r"^\s*def\s+(?:strip_ansi_codes|_strip_ansi)\s*\(")
+        for scan_dir in SCAN_DIRS:
+            base = ROOT / scan_dir
+            if not base.is_dir():
+                continue
+            for path in sorted(base.rglob("*.py")):
+                relative = path.relative_to(ROOT).as_posix()
+                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/common_utils.py":
+                    continue
+                for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                    if pattern.match(line):
+                        offenders.append(f"{relative}:{lineno}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "Use foundation.common_utils.strip_ansi_codes instead of redefining ANSI strippers:\n"
+            + "\n".join(offenders),
+        )
+
+    def test_integer_coercion_helpers_stay_single_source_in_foundation(self):
+        offenders: list[str] = []
+        pattern = re.compile(r"^\s*def\s+(?:safe_int|_as_int|_positive_int)\s*\(")
+        for scan_dir in SCAN_DIRS:
+            base = ROOT / scan_dir
+            if not base.is_dir():
+                continue
+            for path in sorted(base.rglob("*.py")):
+                relative = path.relative_to(ROOT).as_posix()
+                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/security.py":
+                    continue
+                for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                    if pattern.match(line):
+                        offenders.append(f"{relative}:{lineno}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "Use foundation.security (safe_int / parse_int / parse_optional_int / positive_int) "
+            "instead of redefining integer coercion helpers:\n" + "\n".join(offenders),
+        )
+
+    def test_file_sha256_helpers_stay_single_source_in_foundation(self):
+        offenders: list[str] = []
+        pattern = re.compile(r"^\s*def\s+_?sha256_file\s*\(")
+        for scan_dir in SCAN_DIRS:
+            base = ROOT / scan_dir
+            if not base.is_dir():
+                continue
+            for path in sorted(base.rglob("*.py")):
+                relative = path.relative_to(ROOT).as_posix()
+                if "__pycache__" in path.parts or "/tests/" in relative or relative == "foundation/files.py":
+                    continue
+                for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                    if pattern.match(line):
+                        offenders.append(f"{relative}:{lineno}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "Use foundation.files.sha256_file instead of redefining file SHA-256 helpers:\n"
+            + "\n".join(offenders),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

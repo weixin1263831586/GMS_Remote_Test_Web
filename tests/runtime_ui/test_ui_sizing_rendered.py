@@ -59,6 +59,73 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
         finally:
             page.close()
 
+    def test_migrated_business_controls_inherit_shared_height(self):
+        """Business layout CSS must not be needed to size ordinary controls."""
+        page = self.new_page()
+        css = CSS_ROOT
+        feature_css = css.parents[2] / "features/redmine/ui/page.css"
+        cases = (
+            (
+                '<div class="ui-dashboard"><div class="redmine-advanced-sync-body ui-toolbar">'
+                '<input id="field" type="text"><button class="secondary">同步</button></div></div>',
+                feature_css,
+                "input, button",
+            ),
+            (
+                '<div class="host-workspace-surface"><div class="host-workspace-pane-header ui-workspace-toolbar">'
+                '<select id="field" class="host-pane-select ui-control ui-control--dense"><option>主机</option></select></div></div>',
+                css / "host-workspace.css",
+                "select",
+            ),
+            (
+                '<div id="aoa-panel"><input id="field" type="text" class="ui-control ui-control--dense">'
+                '<select class="ui-control ui-control--dense"><option>Worker</option></select></div>',
+                css / "aoa-workbench.css",
+                "input, select",
+            ),
+            (
+                '<div class="modal-content tech-dialog tech-dialog--vpn-proxy">'
+                '<div class="vpn-proxy-install-row"><label>Ubuntu</label>'
+                '<input id="field" class="entry-field" readonly>'
+                '<button class="btn-xxs tech-row-action">复制</button></div></div>',
+                css / "vpn-proxy-panel.css",
+                "input, button",
+            ),
+            (
+                '<main class="ui-standalone-controls"><button id="field">登录</button>'
+                '<button class="primary" disabled>批准</button></main>',
+                css / "device-deployment-review.css",
+                "button",
+            ),
+        )
+        try:
+            for markup, business_css, selector in cases:
+                widths = (390, 1280, 1920) if business_css.name == "device-deployment-review.css" else (1280, 1920)
+                for width in widths:
+                    with self.subTest(css=business_css.name, width=width):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        page.set_content(markup)
+                        for filename in (
+                            css / "theme.css", business_css, css / "form-controls.css",
+                            css / "modal.css", css / "ui-foundations.css",
+                            css / "modal-tech-dialogs.css", css / "ui-sizing.css",
+                        ):
+                            page.add_style_tag(content=filename.read_text(encoding="utf-8"))
+                        add_typography(page, css)
+                        for state in ("default", "focused", "disabled"):
+                            field = page.locator("#field")
+                            if state == "focused":
+                                field.focus()
+                            elif state == "disabled":
+                                field.evaluate("el => { el.disabled = true; }")
+                            heights = page.locator(selector).evaluate_all(
+                                "nodes => nodes.map(el => el.getBoundingClientRect().height)"
+                            )
+                            expected = 40 if width == 390 else 24
+                            self.assertEqual(heights, [expected] * len(heights), (state, business_css.name))
+        finally:
+            page.close()
+
     def test_shared_control_content_insets_in_chromium(self):
         """Exercise the shared styles for Shell, standalone and modal roles."""
         page = self.new_page()
@@ -93,7 +160,7 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
                 <div class="modal-form-row" data-pair="legacy-dialog">
                     <input type="text" value="Android"><select><option>Android</option></select>
                 </div>
-                <div class="tech-dialog" data-pair="dialog">
+                <div class="modal-content tech-dialog" data-pair="dialog">
                     <input value="Android"><select><option>Android</option></select>
                 </div>
                 <div class="input-with-btn" id="compound">
@@ -120,6 +187,7 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
                     const rect = node.getBoundingClientRect();
                     return {start: parseFloat(css.paddingInlineStart),
                         top: parseFloat(css.paddingTop), bottom: parseFloat(css.paddingBottom),
+                        end: parseFloat(css.paddingInlineEnd),
                         height: rect.height, center: (rect.top + rect.bottom) / 2, appearance: css.appearance};
                 };
                 return {
@@ -140,11 +208,11 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
             for pair in result["pairs"]:
                 with self.subTest(role=pair["role"]):
                     field, select = pair["input"], pair["select"]
-                    self.assertEqual(field["start"], 4 if pair["role"] == "compact" else 8, pair)
+                    self.assertEqual(field["start"], 4, pair)
                     self.assertEqual(select["start"] + (0 if select["appearance"] == "base-select" else 4), 4, pair)
                     self.assertEqual(field["top"], field["bottom"], pair)
                     self.assertEqual(select["top"], select["bottom"], pair)
-                    expected_height = 24 if pair["role"] == "compact" else 36
+                    expected_height = 24
                     self.assertEqual(field["height"], expected_height, pair)
                     self.assertEqual(select["height"], expected_height, pair)
                     self.assertEqual(field["center"], select["center"])
@@ -155,6 +223,8 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
             for node in result["dialogCompound"]:
                 self.assertEqual(node["height"], 24)
             self.assertEqual(result["dialogCompound"][0]["center"], result["dialogCompound"][1]["center"])
+            self.assertEqual(result["multiline"]["start"], 4)
+            self.assertEqual(result["multiline"]["end"], 4)
             self.assertEqual(result["multiline"]["top"], 6)
             self.assertEqual(result["multiline"]["bottom"], 6)
             self.assertEqual(result["multiple"]["start"], 8)
@@ -166,8 +236,38 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
                 self.assertEqual(control["bottom"], 0)
             self.assertEqual(result["pager"][0]["center"], result["pager"][1]["center"])
             for key in ("time", "number"):
-                self.assertEqual(result[key]["height"], 36)
-                self.assertEqual(result[key]["start"], 8)
+                self.assertEqual(result[key]["height"], 24)
+                self.assertEqual(result[key]["start"], 4 if key == "number" else 8)
+            # Measure painted foreground, not merely the shared CSS token.
+            from io import BytesIO
+
+            from PIL import Image
+
+            page.evaluate("""() => {
+                const row = document.querySelector('[data-pair="normal"]');
+                row.querySelector('input').value = '111';
+                row.querySelector('select').options[0].textContent = '111';
+                document.getElementById('number').value = '111';
+                for (const el of [row.querySelector('input'), row.querySelector('select'),
+                                  document.getElementById('number')]) {
+                    el.style.color = 'white';
+                    el.style.backgroundColor = 'black';
+                    el.style.borderColor = '#444';
+                    el.style.font = '12px/1.4 sans-serif';
+                }
+            }""")
+            page.evaluate("document.fonts.ready")
+            ink_starts = []
+            for selector in ('[data-pair="normal"] input', '[data-pair="normal"] select', '#number'):
+                image = Image.open(BytesIO(page.locator(selector).screenshot(scale="css"))).convert("RGB")
+                xs = [x for x in range(2, min(40, image.width - 2))
+                      for y in range(4, image.height - 4)
+                      if min(image.getpixel((x, y))) >= 180]
+                self.assertTrue(xs, selector)
+                ink_starts.append(min(xs))
+            self.assertLessEqual(max(ink_starts) - min(ink_starts), 1, ink_starts)
+            self.assertGreaterEqual(min(ink_starts), 4, ink_starts)
+            self.assertLessEqual(max(ink_starts), 8, ink_starts)
             # Insert controls after the styles have loaded, as business renderers
             # do after an async response. Rebuild the row and check disabled,
             # selected and busy-label states without relying on equal heights.
@@ -197,7 +297,7 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
             }""")
             self.assertEqual(len(dynamic), 4)
             for row in dynamic:
-                expected_height = 24 if row["compact"] else 36
+                expected_height = 24
                 self.assertEqual(row["heights"], [expected_height] * 3, row)
                 self.assertEqual(len(set(row["centers"])), 1, row)
         finally:
@@ -1070,8 +1170,7 @@ class UiSizingRenderedTests(ButtonGeometryMixin, ChoiceGeometryMixin, WorkspaceI
                                 self.assertTrue(action[key], action)
                             self.assertTrue(all(width == 24 for width in action["iconWidths"]), action)
                             self.assertTrue(all(width >= 24 for width in action["primaryWidths"]), action)
-                            expected_gap = 6 if action["count"] == 2 and not action["primaryWidths"] else 4
-                            self.assertTrue(all(gap == expected_gap for gap in action["gaps"]), action)
+                            self.assertTrue(all(gap == 8 for gap in action["gaps"]), action)
                         self.assertEqual(geometry["overflow"], 0, geometry)
         finally:
             page.close()

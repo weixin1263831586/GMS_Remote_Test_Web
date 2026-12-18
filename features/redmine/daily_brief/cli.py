@@ -31,9 +31,9 @@ LOCK_RELATIVE_PATH = "redmine/daily_brief_cli.lock"
 
 def _owner_service(owner_id: str):
     """取 owner 的 DailyBriefService（config 走该 owner 的 runtime config）。"""
-    from features.redmine.api import get_redmine_service_for_owner
     from features.redmine.daily_brief.service import DailyBriefService
     from features.redmine.daily_brief.worker import SCHEDULER_ACTOR
+    from features.redmine.owner_services import get_redmine_service_for_owner
 
     service = get_redmine_service_for_owner(owner_id)
     return DailyBriefService(

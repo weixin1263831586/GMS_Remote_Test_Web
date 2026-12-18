@@ -1,4 +1,5 @@
 """Routing mutations must use the existing privileged publisher contract."""
+import re
 from unittest.mock import MagicMock, patch
 
 from features.system import vpn_proxy_api as mod
@@ -56,14 +57,16 @@ def test_managed_install_is_default_only_with_verified_signed_release():
     assert mod._install_scripts(cfg, {}) == {"linux": "", "windows": ""}
     with patch.object(mod, "_run_proxy_socket", return_value={
             "action": "routing-get", "policy": {"mode": "smart"},
-            "revision": "a" * 64, "policy_version": "7"}):
+            "revision": "a" * 64, "policy_version": "7"}), \
+            patch.object(mod, "_install_script_hashes", return_value={
+                "linux": "b" * 64, "windows": "c" * 64}):
         routing = mod._routing_status(cfg, {"routing-get", "routing-set"})
-    commands = mod._install_scripts(cfg, routing)
-    for command in commands.values():
-        assert "client/mihomo-client.py service-install" in command
-        assert "trusted-public.pem" in command
-        assert "http://proxy.internal:8089/policy.json" in command
-        assert "curl" not in command
+        commands = mod._install_scripts(cfg, routing)
+    assert "http://proxy.internal:8089/install.sh" in commands["linux"]
+    assert "http://proxy.internal:8089/install.ps1" in commands["windows"]
+    assert "b" * 64 in commands["linux"] and "c" * 64 in commands["windows"]
+    assert "sha256sum --check --status" in commands["linux"]
+    assert "Get-FileHash" in commands["windows"]
 
 
 def test_signed_receipt_summary_never_claims_actual_application():
@@ -91,18 +94,21 @@ def test_signed_receipt_summary_never_claims_actual_application():
             cfg, {"routing-get", "routing-set"})["receipt_summary"] is None
 
 
-def test_install_commands_never_reintroduce_remote_script_execution():
-    """The generated command must stay a signed-policy client invocation."""
+def test_install_commands_pin_the_installer_bytes_before_execution():
+    """The generated command may fetch only the hash-pinned installer."""
     cfg = {"advertise_host": "proxy.internal", "installer_enabled": True,
            "routing_policy": {"mode": "smart"}}
     routing = {"available": True, "revision": "a" * 64, "policy_version": "7",
                "signed_policy_url": "http://proxy.internal:8089/policy.json"}
-    commands = mod._install_scripts(cfg, routing)
+    commands = mod._install_scripts(cfg, routing, {"linux": "b" * 64, "windows": "c" * 64})
     assert set(commands) == {"linux", "windows"}
+    assert "sha256sum --check --status" in commands["linux"]
+    assert "b" * 64 in commands["linux"]
+    assert "Get-FileHash" in commands["windows"]
+    assert "c" * 64 in commands["windows"]
     for command in commands.values():
-        # Only the policy document is fetched, by the signed client runtime.
-        assert "/policy.json" in command
-        for retired in ("install.sh", "install.ps1", "/mihomo.json", "| sh", "| bash",
-                        "Invoke-Expression", "iex "):
+        for retired in ("/mihomo.json", "Invoke-Expression", "iex "):
             assert retired not in command
-        assert command.count("curl") == 0 and command.count("wget") == 0
+        assert re.search(r"\|\s*(?:sh|ba" + r"sh)\b", command) is None
+        assert command.count("wget") == 0
+        assert "policy.json" not in command

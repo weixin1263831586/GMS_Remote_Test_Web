@@ -12,6 +12,7 @@ import uuid
 from typing import Any
 
 from features.automation.artifacts import artifact_progress_callback
+from features.automation.build_inputs import has_build_config
 from features.automation.execution_fence import fence_is_current, fence_task_id, issue_fence
 from features.automation.executors import AutomationExecutor
 from features.automation.models import (
@@ -22,6 +23,8 @@ from features.automation.models import (
     RUN_STATUS_ARTIFACT_FETCHING,
     RUN_STATUS_ARTIFACT_MISSING,
     RUN_STATUS_ARTIFACT_READY,
+    RUN_STATUS_BOOTLOADER_PREPARING,
+    RUN_STATUS_BOOTLOADER_VERIFYING,
     RUN_STATUS_CANCELLED,
     RUN_STATUS_COMPLETED,
     RUN_STATUS_DEVICE_LOCKED,
@@ -30,6 +33,8 @@ from features.automation.models import (
     RUN_STATUS_FLASH_FAILED,
     RUN_STATUS_FLASH_VERIFIED,
     RUN_STATUS_FLASHING,
+    RUN_STATUS_GSI_FLASHING,
+    RUN_STATUS_GSI_VERIFYING,
     RUN_STATUS_JENKINS_BUILDING,
     RUN_STATUS_JENKINS_FAILED,
     RUN_STATUS_JENKINS_QUEUED,
@@ -59,6 +64,11 @@ from foundation.timestamps import utc_iso, utc_now
 
 logger = logging.getLogger(__name__)
 
+# The domain lease lives 120s; renewing three times per window keeps a single
+# transient failure from letting another attempt reclaim a live run.
+HEARTBEAT_INTERVAL_SECONDS = 20
+HEARTBEAT_FAILURE_LIMIT = 3
+
 
 def _run_has_build(run: dict[str, Any]) -> bool:
     try:
@@ -66,7 +76,7 @@ def _run_has_build(run: dict[str, Any]) -> bool:
     except json.JSONDecodeError:
         return False
     build = plan.get("build") if isinstance(plan.get("build"), dict) else {}
-    return bool(build.get("provider") or build.get("server_id") or build.get("template_id"))
+    return has_build_config(build)
 
 
 def _run_flash_plan(run: dict[str, Any]) -> dict[str, Any]:
@@ -110,27 +120,74 @@ class AutomationOrchestrator:
         finally:
             self.store.release_claim(run_id, claimed.get("lease_owner") or "")
 
+    def _record_heartbeat_event(
+        self, run: dict[str, Any], *, message: str, payload: dict[str, Any],
+    ) -> None:
+        """Surface lease-renewal trouble in the run's system stream, best effort."""
+        try:
+            self.store.record_system_event(
+                run_id=str(run["id"]),
+                component='controller',
+                stage=str(run.get("status") or ''),
+                level='warning',
+                source='lease',
+                message=message,
+                payload=payload,
+                trace_id=str(run.get("trace_id") or run["id"]),
+                dedup_key=(
+                    f"heartbeat:{run['id']}:{int(run.get('execution_generation') or 0)}:"
+                    f"{payload.get('failures') or 'lost'}"
+                ),
+            )
+        except Exception:
+            logger.warning(
+                "Failed to record automation lease event for %s", run.get("id"), exc_info=True,
+            )
+
     def _advance_with_heartbeat(self, run: dict[str, Any]) -> dict[str, Any]:
         """Keep the run claim alive during long build, upload and analysis calls.
 
-        A heartbeat that observes the claim is gone marks this attempt dead:
-        its side effects must stop and the current owner keeps the row.
+        A heartbeat observes a lost claim or stops after repeated renewal
+        failures: either way the attempt is marked dead, its side effects must
+        stop and the current row owner stays authoritative. Failed renewals are
+        recorded in the run's system log so a silent lease loss is explainable.
         """
         stopped = threading.Event()
         fence_token = run["lease_owner"]
         claim_lost = threading.Event()
 
         def renew() -> None:
-            while not stopped.wait(30):
+            failures = 0
+            while not stopped.wait(HEARTBEAT_INTERVAL_SECONDS):
                 try:
-                    if not self.store.renew_claim(run["id"], fence_token):
-                        claim_lost.set()
-                        return
-                except Exception:
+                    renewed = self.store.renew_claim(run["id"], fence_token)
+                except Exception as exc:
+                    failures += 1
                     logger.warning(
                         "Failed to renew automation claim for %s", run["id"],
                         exc_info=True,
                     )
+                    if failures < HEARTBEAT_FAILURE_LIMIT:
+                        continue
+                    claim_lost.set()
+                    self._record_heartbeat_event(
+                        run,
+                        message='自动化执行租约续期连续失败，本次推进停止',
+                        payload={'failures': failures, 'error': str(exc)[:200]},
+                    )
+                    return
+                failures = 0
+                if not renewed:
+                    claim_lost.set()
+                    self._record_heartbeat_event(
+                        run,
+                        message='自动化执行租约已失效或被其他执行者接管',
+                        payload={
+                            'generation': int(run.get('execution_generation') or 0),
+                            'status': str(run.get('status') or ''),
+                        },
+                    )
+                    return
 
         heartbeat = threading.Thread(
             target=renew,
@@ -263,9 +320,20 @@ class AutomationOrchestrator:
             return self._transition(run, RUN_STATUS_WAITING_DEVICE, "Run is waiting for device selection")
         if status == RUN_STATUS_ARTIFACT_FETCHING:
             claim_owner = run["lease_owner"]
-            result = self.executor.resolve_firmware_share(
-                run, on_progress=artifact_progress_callback(self.store, run["id"], claim_owner),
-            )
+            flash_plan = _run_flash_plan(run)
+            share_id = str(flash_plan.get("firmware_share_id") or "").strip()
+            progress_cb = artifact_progress_callback(self.store, run["id"], claim_owner)
+            if share_id:
+                result = self.executor.resolve_firmware_share(run, on_progress=progress_cb)
+            else:
+                stage_fn = getattr(self.executor, "stage_build_artifact", None)
+                if not callable(stage_fn):
+                    return self._fail(
+                        run,
+                        RUN_STATUS_ARTIFACT_MISSING,
+                        "executor does not support controller artifact staging",
+                    )
+                result = stage_fn(run, on_progress=progress_cb)
             # Callbacks may update counters or observe cancellation/claim loss.
             # Reload before merging results so the final snapshot survives.
             run = self.store.get_run(run["id"]) or run
@@ -278,14 +346,23 @@ class AutomationOrchestrator:
                     )
                 return self._fail(
                     run, RUN_STATUS_ARTIFACT_MISSING,
-                    result.get("error", "firmware share unavailable"), result,
+                    result.get("error", "firmware artifact staging failed"), result,
                 )
+            transition_kwargs: dict[str, Any] = {
+                "result_json": self._merged_result_json(run, result),
+            }
+            if share_id:
+                transition_kwargs["artifact_url"] = result.get("artifact_url", "")
+                transition_kwargs["artifact_path"] = result.get("artifact_path", "")
+            stage_label = (
+                "Firmware share staged on Controller"
+                if share_id
+                else "Build artifact staged on Controller"
+            )
             return self._transition(
                 run, RUN_STATUS_WAITING_DEVICE,
-                "Firmware share staged on Controller", result,
-                artifact_url=result.get("artifact_url", ""),
-                artifact_path=result.get("artifact_path", ""),
-                result_json=self._merged_result_json(run, result),
+                stage_label, result,
+                **transition_kwargs,
             )
         if status == RUN_STATUS_JENKINS_QUEUED:
             plan = json.loads(run.get("test_plan_json") or "{}")
@@ -370,8 +447,12 @@ class AutomationOrchestrator:
                     or (result.get("artifact") or {}).get("id", ""),
                     "artifact_sha256": (result.get("artifact") or {}).get("sha256", ""),
                     "artifact_error": result.get("artifact_error", ""),
+                    **({"vendor_artifact": result["vendor_artifact"]} if result.get("vendor_artifact") else {}),
                     "applied_gerrit_patch": (
                         ((result.get("build") or {}).get("manifest") or {}).get("applied_gerrit_patch")
+                    ),
+                    "applied_gerrit_patches": (
+                        ((result.get("build") or {}).get("manifest") or {}).get("applied_gerrit_patches") or []
                     ),
                 }}),
                 build_artifact_id=(
@@ -387,6 +468,21 @@ class AutomationOrchestrator:
             result = self.executor.select_artifact(run)
             if not result.get("success"):
                 return self._fail(run, RUN_STATUS_ARTIFACT_MISSING, result.get("error", "artifact missing"), result)
+            staged_run = {
+                **run,
+                "artifact_url": result.get("artifact_url", run.get("artifact_url", "")),
+                "artifact_path": result.get("artifact_path", run.get("artifact_path", "")),
+            }
+            needs_staging = getattr(self.executor, "needs_controller_artifact_staging", None)
+            if callable(needs_staging) and needs_staging(staged_run):
+                return self._transition(
+                    run,
+                    RUN_STATUS_ARTIFACT_FETCHING,
+                    "Staging build artifact on Controller",
+                    result,
+                    artifact_url=staged_run["artifact_url"],
+                    artifact_path=staged_run["artifact_path"],
+                )
             return self._transition(
                 run,
                 RUN_STATUS_WAITING_DEVICE,
@@ -419,6 +515,9 @@ class AutomationOrchestrator:
             return self._transition(run, RUN_STATUS_FLASHING, "Starting firmware flash")
         if status == RUN_STATUS_FLASHING:
             result = self.executor.flash(run)
+            # Staging the firmware reports progress under the same run lease;
+            # reload so the final transition merges the current counters.
+            run = self.store.get_run(run["id"]) or run
             if not result.get("success"):
                 return self._fail(run, RUN_STATUS_FLASH_FAILED, result.get("error", "flash failed"), result)
             flash_updates = {
@@ -451,6 +550,14 @@ class AutomationOrchestrator:
                 plan = json.loads(run.get("test_plan_json") or "{}")
                 from features.automation.plan_models import workflow_wifi_ssid
 
+                if plan.get("gsi") and previous.get("gsi_verified", {}).get("verified") is not True:
+                    if (previous.get("aoa_result", {}).get("adb_recovered") is not True
+                            or previous.get("aoa_result", {}).get("adb_state") != "device"):
+                        return self._fail(run, RUN_STATUS_FLASH_FAILED, "GSI requires confirmed AOA USB debugging")
+                    return self._transition(run, RUN_STATUS_GSI_FLASHING, "Applying GSI partition images")
+                if (plan.get("bootloader", "keep") != "keep"
+                        and previous.get("bootloader_verified", {}).get("verified") is not True):
+                    return self._transition(run, RUN_STATUS_BOOTLOADER_PREPARING, "Preparing Bootloader state")
                 if workflow_wifi_ssid(plan):
                     return self._transition(run, RUN_STATUS_WIFI_CONNECTING, "Connecting and verifying Wi-Fi")
                 if str(plan.get("test_mode") or "").strip().lower() == "skip":
@@ -496,9 +603,11 @@ class AutomationOrchestrator:
             if (aoa_result.get("success") is not True
                     or aoa_result.get("adb_recovered") is not True
                     or aoa_result.get("adb_state") != "device"):
+                # 命令已退出且确认时可直接释放设备；只有退出未确认才需要对账。
                 return self._fail(run, RUN_STATUS_AOA_FAILED,
                                   "AOA recovery did not verify ADB online",
-                                  {**result, "reconcile_required": True})
+                                  {**result, "reconcile_required":
+                                   device_result_unconfirmed(result) or device_result_unconfirmed(aoa_result)})
             skipped = aoa_result.get("skipped") is True
             if skipped and (json.loads(run["test_plan_json"]).get("aoa") or {}).get("run_when_adb_online"):
                 return self._fail(run, RUN_STATUS_AOA_FAILED, "Required AOA sequence was not played", result)
@@ -509,6 +618,57 @@ class AutomationOrchestrator:
                 result_json=self._merged_result_json(run, {"aoa_result": aoa_result}),
                 aoa_command_id=result.get("command_id", run.get("aoa_command_id", "")),
             )
+        if status in {RUN_STATUS_GSI_FLASHING, RUN_STATUS_BOOTLOADER_PREPARING}:
+            gsi = status == RUN_STATUS_GSI_FLASHING
+            execute = self.executor.flash_partitions if gsi else self.executor.prepare_bootloader
+            result = execute(run)
+            receipt_key = "gsi_receipt" if gsi else "bootloader_receipt"
+            if result.get("success") is not True:
+                return self._fail(run, RUN_STATUS_FLASH_FAILED, result.get("error", "Device preparation failed"),
+                                  {**result, "reconcile_required": device_result_unconfirmed(result)})
+            updates = {"result_json": self._merged_result_json(run, {receipt_key: result})}
+            if result.get("running"):
+                if result.get("dispatch_pending"):
+                    from datetime import timedelta
+
+                    from foundation.timestamps import utc_iso, utc_now
+
+                    updates["not_before"] = utc_iso(utc_now() + timedelta(seconds=10))
+                return self._stay(run, "Waiting for device preparation command", result, **updates)
+            return self._transition(run, RUN_STATUS_GSI_VERIFYING if gsi else RUN_STATUS_BOOTLOADER_VERIFYING,
+                                    "Device preparation command completed", result, **updates)
+        if status in {RUN_STATUS_GSI_VERIFYING, RUN_STATUS_BOOTLOADER_VERIFYING}:
+            recovery_key = "gsi_recovery" if status == RUN_STATUS_GSI_VERIFYING else "bootloader_recovery"
+            previous = self._result_object(run)
+            aoa_enabled = getattr(self.executor, "aoa_enabled", None)
+            if callable(aoa_enabled) and aoa_enabled(run) and not (previous.get(recovery_key) or {}).get("verified"):
+                result = self.executor.aoa_recover(run, stage=recovery_key)
+                if result.get("success") is not True:
+                    return self._fail(run, RUN_STATUS_FLASH_FAILED, result.get("error", "Device recovery failed"),
+                                      {**result, "reconcile_required": device_result_unconfirmed(result)})
+                checkpoint = {**(previous.get(recovery_key) or {}), **result}
+                if result.get("running"):
+                    return self._stay(run, "Waiting for post-mutation AOA recovery", result,
+                                      result_json=self._merged_result_json(run, {recovery_key: checkpoint}))
+                receipt = result.get("aoa_result") or {}
+                if (receipt.get("success") is not True or receipt.get("adb_recovered") is not True
+                        or receipt.get("adb_state") != "device"):
+                    return self._fail(run, RUN_STATUS_FLASH_FAILED, "Post-mutation ADB recovery not verified",
+                                      {**result, "reconcile_required":
+                                       device_result_unconfirmed(result) or device_result_unconfirmed(receipt)})
+                return self._stay(run, "Post-mutation device recovery verified", result,
+                                  result_json=self._merged_result_json(run, {
+                                      recovery_key: {**checkpoint, "verified": True}}))
+            result = self.executor.verify_partition_environment(run)
+            if result.get("retry") is True:
+                return self._retry_stage(run, result, RUN_STATUS_FLASH_FAILED,
+                                         max_attempts=30, delay=10, reconcile_on_exhaustion=True)
+            if result.get("success") is not True or result.get("verified") is not True:
+                return self._fail(run, RUN_STATUS_FLASH_FAILED, result.get("error", "Device identity not verified"),
+                                  {**result, "reconcile_required": device_result_unconfirmed(result)})
+            key = "gsi_verified" if status == RUN_STATUS_GSI_VERIFYING else "bootloader_verified"
+            return self._transition(run, RUN_STATUS_FLASH_VERIFIED, "Device preparation verified", result,
+                                    result_json=self._merged_result_json(run, {key: result}))
         if status == RUN_STATUS_WIFI_CONNECTING:
             result = self.executor.connect_wifi(run)
             if result.get("retry") is True:
@@ -681,18 +841,36 @@ class AutomationOrchestrator:
         finally:
             self.store.release_claim(run_id, fence_token)
 
-    def release_completed_resources(self, run_id: str) -> dict[str, Any]:
+    def release_completed_resources(
+        self, run_id: str, *, operator_reviewed: bool = False,
+        reviewer_id: str = "", reason: str = "",
+    ) -> dict[str, Any]:
+        """Release a terminal run's leftover reservation.
 
+        Automatic cleanup only touches ``completed`` runs and terminal runs
+        whose cleanup is durably ``pending``. A run whose cleanup is
+        ``reconcile_required`` is a dead end unless an operator reviewed the
+        device state and confirms it, which is the only path that overrides
+        the uncertain receipt. That explicit path requires a reviewer and
+        their reconciliation note.
+        """
         run = self.store.get_run(run_id)
-        if not run or (run["status"] != RUN_STATUS_COMPLETED and
-                       (run["status"] not in TERMINAL_STATUSES or cleanup_state(run) != "pending")):
+        if operator_reviewed and not (reviewer_id.strip() and reason.strip()):
+            raise ValueError("核对释放需要填写核对依据")
+        reviewed = bool(
+            operator_reviewed and run and run.get("status") in TERMINAL_STATUSES
+            and run.get("device_reservation_id"),
+        )
+        if not run or (run["status"] != RUN_STATUS_COMPLETED and not reviewed
+                       and (run["status"] not in TERMINAL_STATUSES or cleanup_state(run) != "pending")):
             raise ValueError("仅已完成或已确认失败且待清理的 Run 可释放遗留预约")
-        token = self.store.lease_terminal_run(run_id)
+        token = self.store.lease_terminal_run(run_id, include_reconcile=reviewed)
         if not token:
             raise RuntimeError("Run 正在由其他进程处理，请稍后重试")
         try:
             return cleanup_completed_run(
                 self.store, self.executor, self.store.get_run(run_id) or run, lease_owner=token,
+                operator_reviewed=reviewed, reviewer_id=reviewer_id.strip(), reason=reason.strip(),
             )
         finally:
             self.store.release_claim(run_id, token)
@@ -828,10 +1006,27 @@ class AutomationOrchestrator:
             })
         deadline = utc_iso(eligible, timespec="microseconds")
         checkpoint = {"stage": run["status"], "attempts": attempts, "next_at": deadline}
-        return self._stay(
+        updated = self._stay(
             run, error, result, not_before=deadline,
             result_json=self._merged_result_json(run, {"stage_retry": checkpoint}),
         )
+        self.store.record_system_event(
+            run_id=run["id"],
+            component='orchestrator',
+            stage=str(run["status"]),
+            level='warning',
+            source='stage_retry',
+            message=f"阶段重试 {attempts}/{policy.max_attempts}: {error}",
+            payload={
+                'stage': run["status"],
+                'attempts': attempts,
+                'max_attempts': policy.max_attempts,
+                'next_at': deadline,
+            },
+            trace_id=str(run.get('trace_id') or run['id']),
+            dedup_key=f"retry:{run['id']}:{run['status']}:{attempts}",
+        )
+        return updated
 
     def _stay(
         self, run: dict[str, Any], message: str,
@@ -880,6 +1075,12 @@ class AutomationOrchestrator:
             "reconcile_required": bool(failure_payload.get("reconcile_required")),
             "error": error,
         }}
+        if stage in {RUN_STATUS_GSI_FLASHING, RUN_STATUS_BOOTLOADER_PREPARING}:
+            key = "gsi_receipt" if stage == RUN_STATUS_GSI_FLASHING else "bootloader_receipt"
+            checkpoint[key] = {**(self._result_object(run).get(key) or {}), **failure_payload}
+        if stage in {RUN_STATUS_GSI_VERIFYING, RUN_STATUS_BOOTLOADER_VERIFYING} and command_id:
+            key = "gsi_recovery" if stage == RUN_STATUS_GSI_VERIFYING else "bootloader_recovery"
+            checkpoint[key] = {**(self._result_object(run).get(key) or {}), **failure_payload, "verified": False}
         if stage == RUN_STATUS_WIFI_CONNECTING and command_id:
             checkpoint["wifi_connection"] = {"command_id": command_id, "verified": False}
         release_run = {**run, **references, "result_json": self._merged_result_json(run, checkpoint)}
@@ -956,18 +1157,23 @@ def cleanup_state(run: dict) -> str:
         return ""
 
 
-def cleanup_completed_run(store, executor, run: dict, *, lease_owner: str) -> dict:
+def cleanup_completed_run(
+    store, executor, run: dict, *, lease_owner: str,
+    operator_reviewed: bool = False, reviewer_id: str = "", reason: str = "",
+) -> dict:
     current = store.get_run(run["id"]) or run
     if (current.get("status") not in TERMINAL_STATUSES or not current.get("device_reservation_id")
-            or cleanup_state(current) in {"released", "reconcile_required"}
-            or (current.get("status") != "completed" and cleanup_state(current) != "pending")
-            or current.get("lease_owner") != lease_owner):
+            or current.get("lease_owner") != lease_owner
+            or cleanup_state(current) == "released"
+            or (cleanup_state(current) == "reconcile_required" and not operator_reviewed)
+            or (not operator_reviewed and current.get("status") != "completed"
+                and cleanup_state(current) != "pending")):
         return current
     release = getattr(executor, "release_resources", None)
     if not callable(release):
         return current
     try:
-        result = release(current)
+        result = (release(current, operator_reviewed=True) if operator_reviewed else release(current))
         code = "" if result.get("success") else ApiError.conflict("").code
     except ValueError as exc:
         result, code = {"success": False, "error": str(exc)}, ApiError.conflict("").code
@@ -986,6 +1192,9 @@ def cleanup_completed_run(store, executor, run: dict, *, lease_owner: str) -> di
     cleanup = {"state": "released" if result.get("success") else "pending", "code": code,
                "error": str(result.get("error") or ""), "checked_at": utc_now_iso(),
                "reservation_id": current["device_reservation_id"]}
+    if operator_reviewed:
+        cleanup.update({"reviewed_by": reviewer_id, "review_reason": reason,
+                        "reviewed_at": utc_now_iso()})
     snapshot["resource_cleanup"] = cleanup
     updated, applied = store.update_run_if_status(
         current["id"], current["status"], expected_lease_owner=lease_owner,

@@ -371,6 +371,18 @@ def device_claims(service: ClusterServiceContract) -> DeviceClaimRegistry:
     return service.claims
 
 
+def device_claim_aliases(
+    service: ClusterServiceContract, worker_id: str, device_keys: list[str],
+) -> dict[str, list[dict[str, Any]]]:
+    """Claims fencing each device, including its physical USB/proxy aliases.
+
+    A device can report "not occupied" on its own key while an alias the same
+    acquisition also claimed is isolated for review. Read models use this one
+    call instead of matching serials or reaching into cluster internals.
+    """
+    return service.devices.claim_aliases(worker_id, device_keys)
+
+
 def cancel_durable_job(job_id: str, request: Request) -> dict[str, Any]:
     """Cancel a durable cluster job via the registered callable."""
     if _cancel_job is None:
@@ -425,11 +437,11 @@ def authenticate_worker(worker_id: str, authorization: str | None) -> None:
     return _authenticate_worker(worker_id, authorization)
 
 
-def prepare_local_firmware_recovery(request: Request, client_id: str, devices: list[str], profile_id: str, boot_wait_seconds: int | str = 60) -> PreparedFirmwareRecovery | None:
+def prepare_local_firmware_recovery(request: Request, client_id: str, devices: list[str], profile_id: str, boot_wait_seconds: int | str = 60, *, source_id: str) -> PreparedFirmwareRecovery | None:
     """Prepare a burn+AOA continuation via the registered cluster boundary."""
     if _prepare_local_firmware_recovery is None:
         raise RuntimeError("local firmware recovery is not configured")
-    return _prepare_local_firmware_recovery(request, client_id, devices, profile_id, boot_wait_seconds=boot_wait_seconds)
+    return _prepare_local_firmware_recovery(request, client_id, devices, profile_id, boot_wait_seconds=boot_wait_seconds, source_id=source_id)
 
 
 def run_local_firmware_recovery(prepared: PreparedFirmwareRecovery, on_event: Callable[[dict[str, Any]], None] | None = None) -> Awaitable[FirmwareRecoveryResult]:

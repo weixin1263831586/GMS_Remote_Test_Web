@@ -4,7 +4,6 @@
 /* Identity: connection summary first, then editable credentials. */
 .tech-dialog--device-password #device-host-display,
 .tech-dialog--firmware-share-password #firmware-share-password-host {  color: var(--primary-light); }
-.tech-dialog--elevate #elevate-action-label { border-color: color-mix(in srgb, var(--warning-color) 25%, transparent); background: color-mix(in srgb, var(--warning-color) 9%, var(--card-bg)); }
 .tech-dialog--device-group .group-picklist { grid-column: 1 / -1; width: 100%; min-width: 0; max-height: 240px; overflow-y: auto; box-sizing: border-box; padding: var(--ui-spacing-md); background: var(--tech-input); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 /* Account choices first; keep help below as a quiet two-line note, not warning cards. */
 .tech-dialog--client-account-switch .client-account-switch-help {
@@ -17,28 +16,33 @@
 .tech-dialog--client-account-switch .client-account-switch-help strong {
   color: var(--text-primary); overflow-wrap: anywhere;
 }
-/* Firmware: source and targets across the top; AOA configuration spans the width. */
-.tech-dialog .firmware-preflight-grid { grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); }
-.firmware-preflight-grid .modal-fieldset { margin: 0; }
-/* The target header reserves the same 24px control row as the erase-checkbox header. */
+/* Shared burn composition: target, image fields and recovery each own a row. */
+.tech-dialog--firmware .firmware-preflight-grid { grid-template-columns: minmax(0,1fr); }
+.tech-dialog--firmware .firmware-preflight-grid > .tech-section { border-color: var(--ui-modal-border); }
+.tech-dialog--firmware .firmware-preflight-grid .modal-form-row { margin-bottom: 0; }
+.tech-dialog--firmware .firmware-preflight-grid .modal-fieldset { margin: 0; }
 .tech-dialog--firmware .firmware-preflight-grid > .tech-section > .tech-section-title {
   min-height: calc(var(--ui-control-height-dense) + var(--ui-spacing-sm) + 1px);
 }
-.firmware-preflight-grid .firmware-recovery-card { grid-column: 1 / -1; }
 .tech-dialog--firmware .firmware-target-card .modal-form-row { display: block; }
-.tech-dialog--firmware .firmware-target-card .modal-form-row > label,
-.tech-dialog--firmware .firmware-artifact-card .tech-field-glyph,
-.tech-dialog--firmware .firmware-artifact-card .modal-form-row > label { display: none; }
 .tech-dialog--firmware .firmware-target-list { color: var(--primary-light); max-height: 90px; overflow: auto; align-content: safe center; }
-.tech-dialog--firmware #firmware-path { flex: 1 1 0; width: 0; }
-.tech-dialog--firmware .firmware-aoa-options { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px 12px; align-items: center; padding: 6px 0; }
-.tech-dialog--firmware .firmware-aoa-options .tech-field-card { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; padding: 0; margin: 0; border: 0; background: transparent; }
+.tech-dialog--firmware .firmware-artifact-fields { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: var(--ui-spacing-sm); align-items: center; }
+.tech-dialog--firmware .firmware-artifact-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-width: 0; }
+.tech-dialog--firmware .firmware-artifact-row > label { margin: 0; min-width: 0; white-space: nowrap; }
+.tech-dialog--firmware .firmware-artifact-row .input-with-btn { width: 100%; min-width: 0; }
+.tech-dialog--firmware .input-with-btn > input { flex: 1 1 0; min-width: 0; width: 0; }
+.tech-dialog--firmware .input-with-btn > button { flex: none; }
+.tech-dialog--firmware .firmware-aoa-options { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--ui-spacing-sm) var(--ui-spacing-md); align-items: center; padding: var(--ui-spacing-xs) 0; }
+.tech-dialog--firmware .firmware-aoa-options .tech-field-card { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--ui-spacing-sm); padding: 0; margin: 0; border: 0; background: transparent; }
 .tech-dialog--firmware .firmware-aoa-options .tech-field-card > label { flex: none; min-width: 0; padding: 0; border: 0; white-space: nowrap; }
 .tech-dialog--firmware .firmware-aoa-options .tech-field-glyph { display: none; }
-.tech-dialog--firmware .firmware-aoa-options select { width: auto; flex: 1 1 0; }
-.tech-dialog--firmware .firmware-aoa-options input { width: 72px; flex: 0 0 72px; }
-.tech-dialog--gsi .input-with-btn { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; }
-.tech-dialog--gsi .input-with-btn > input { flex: 1 1 240px; }
+.tech-dialog--firmware .firmware-aoa-options select { width: auto; flex: 1 1 0; min-width: 0; }
+.tech-dialog--firmware .firmware-aoa-options input[type="number"] { width: var(--ui-action-width-plain); min-width: var(--ui-action-width-plain); flex: 0 0 var(--ui-action-width-plain); }
+.tech-dialog--firmware .firmware-aoa-hint { border-left: 3px solid var(--primary-color); background: var(--ui-nav-selected-bg); padding: var(--ui-spacing-sm); margin: var(--ui-spacing-sm) 0; }
+@media (max-width: 570px) {
+  .tech-dialog--firmware .firmware-artifact-fields { grid-template-columns: minmax(0,1fr); }
+  .tech-dialog--firmware .firmware-artifact-row > label { white-space: normal; }
+}
 /* Report transfer has a directional center rail, each side owns three fields. */
 .tech-dialog--report-copy .report-transfer-grid { display: grid; grid-template-columns: minmax(0,1fr) 30px minmax(0,1fr); gap: 10px; align-items: stretch; }
 .tech-dialog--report-copy .report-transfer-panel { padding: 14px; }
@@ -80,7 +84,7 @@
 }
 .device-routing-modal-content.tech-dialog .device-routing-inventory > label { min-width: 0; }
 .device-routing-modal-content.tech-dialog .device-routing-inventory > select {
-  grid-column: 1 / -1; width: 100%; height: 184px; min-height: 184px; padding: 4px 8px;
+  grid-column: 1 / -1; width: 100%; height: 184px; min-height: 184px;
 }
 .device-routing-modal-content.tech-dialog :is(.device-routing-fields,.device-routing-inventory) .tech-field-glyph {
   width: 22px; height: 22px; border-radius: 5px;
@@ -183,7 +187,6 @@
 .tech-dialog--serial-binding #binding-port { overflow-wrap: anywhere; margin: 0; }
 .tech-dialog--serial-binding .modal-hint { margin: 0; }
 @media(max-width: 800px) {
-  .tech-dialog .firmware-preflight-grid { grid-template-columns: 1fr; }
   .tech-dialog--report-diagnosis .report-diagnosis-body { grid-template-columns: 1fr; overflow-y: auto; }
   .tech-dialog--report-diagnosis :is(.report-diagnosis-summary,.report-diagnosis-result) { overflow: visible; }
   .tech-dialog--sidebar-visibility .sidebar-visibility-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -246,7 +249,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 @media(max-width: 800px) {
  .dx-summary-cards { grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); }
 }
-#report-copy-modal select.combo-box { min-height: var(--ui-control-height-dialog-field); }
 .tech-dialog .firmware-share-form-grid { grid-template-columns: minmax(0,1fr) 200px; }
 /* Shared-firmware uses modal-workspace geometry; keep its footer outside the scrolling grid. */
 #firmware-share-modal .firmware-share-body {
@@ -267,6 +269,8 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
   outline: 2px solid var(--tech-bright); outline-offset: -2px;
 }
 #firmware-share-modal .firmware-share-table {
+  --firmware-share-size-column-width: 92px;
+  --firmware-share-downloads-column-width: 84px;
   --firmware-share-action-column-width: calc(3 * var(--ui-action-width-short) + 2 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
   width: 100%; min-width: 0; max-width: 100%;
   border-collapse: separate; border-spacing: 0; table-layout: fixed;
@@ -280,11 +284,11 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 
   text-align: left;
 }
-/* Desktop: all five fields remain visible. Full paths and names stay available in title tooltips. */
-#firmware-share-modal .firmware-share-col-name { width: calc((100% - var(--firmware-share-action-column-width)) * 19 / 77); min-width: 0; }
-#firmware-share-modal .firmware-share-col-path { width: calc((100% - var(--firmware-share-action-column-width)) * 35 / 77); min-width: 0; }
-#firmware-share-modal .firmware-share-col-size { width: calc((100% - var(--firmware-share-action-column-width)) * 11 / 77); min-width: 0; }
-#firmware-share-modal .firmware-share-col-downloads { width: calc((100% - var(--firmware-share-action-column-width)) * 12 / 77); min-width: 0; }
+/* Fixed table layout ignores mixed calc(% - px) on th; use pure % for name and auto for remote path. */
+#firmware-share-modal .firmware-share-col-name { width: 30%; min-width: 0; }
+#firmware-share-modal .firmware-share-col-path { width: auto; min-width: 0; }
+#firmware-share-modal .firmware-share-col-size { width: var(--firmware-share-size-column-width); min-width: 0; }
+#firmware-share-modal .firmware-share-col-downloads { width: var(--firmware-share-downloads-column-width); min-width: 0; }
 #firmware-share-modal .firmware-share-col-actions {
   width: var(--firmware-share-action-column-width);
 }
@@ -292,8 +296,11 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
   max-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 #firmware-share-modal .firmware-share-actions { overflow: visible; white-space: nowrap; }
-@media (max-width: 920px) {
-  #firmware-share-modal .firmware-share-table { width: 800px; min-width: 800px; max-width: none; }
+/* Below the desktop breakpoint the fixed columns stop fitting the viewport:
+   the table keeps a wide single-line layout and the scroll container pans it.
+   880px comfortably exceeds the narrowest tested viewport content width. */
+@media (max-width: 999.98px) {
+  #firmware-share-modal .firmware-share-table { width: 880px; min-width: 880px; max-width: none; }
 }
 #firmware-share-modal .firmware-share-table :is(.firmware-share-col-size, .firmware-share-number) { text-align: right; font-variant-numeric: tabular-nums; }
 #firmware-share-modal .firmware-share-table :is(.firmware-share-col-downloads, .firmware-share-downloads, .firmware-share-col-actions, .firmware-share-actions) { text-align: center; }
@@ -314,7 +321,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 @media(max-width: 700px) {
  .tech-dialog--firmware .firmware-aoa-options { grid-template-columns: 1fr; }
  .tech-dialog--firmware .firmware-aoa-options .tech-field-card > :is(select,input) { flex-basis: auto; }
- .tech-dialog--firmware .firmware-aoa-options input { flex: 0 0 72px; }
 }
 
 .tech-dialog--tool #emoji-picker-row { grid-column: 1 / -1; display: block; min-width: 0; }
@@ -323,7 +329,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 .tech-dialog--tool #emoji-picker { width: 100%; box-sizing: border-box; grid-template-columns: repeat(auto-fill,minmax(28px,1fr)); max-height: 88px; overflow-y: auto; }
 .tech-dialog--firmware-share #firmware-share-validation:empty { display: none; }
 
-.tech-dialog--firmware .firmware-aoa-options #firmware-aoa-boot-wait { width: 72px; min-width: 72px; flex: 0 0 72px; }
 
 
 /* Reference composition refinements — preserve real controls and API behaviors. */
@@ -345,7 +350,7 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 #tailscale-info-modal .tech-field-glyph :is(.ui-icon,.tech-brand-icon) { width: 20px; height: 20px; }
 #tailscale-info-modal .tech-tailscale-row > label { display: flex; align-items: center; min-width: 0; gap: 12px; margin: 0; color: var(--text-primary); white-space: nowrap; }
 #tailscale-info-modal .tech-tailscale-row > label::before { content: ''; width: 1px; height: 20px; background: var(--tech-edge); flex: none; }
-#tailscale-info-modal .tech-tailscale-row > input { width: 100%; min-width: 0; height: var(--ui-control-height); }
+#tailscale-info-modal .tech-tailscale-row > input { width: 100%; min-width: 0; }
 #tailscale-info-modal .tech-row-action { justify-self: end; gap: var(--ui-control-icon-gap); }
 #tailscale-info-modal .tech-row-action .ui-icon { width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); }
 #tailscale-info-modal .tech-tailscale-help { display: flex; align-items: flex-start; min-height: 0; gap: 7px; margin: 5px 0 0; padding: 3px 2px; line-height: 1.35; background: transparent; border: 0; color: var(--text-secondary); }
@@ -361,17 +366,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
   #tailscale-info-modal .tech-tailscale-row > label { grid-area: label; }
   #tailscale-info-modal .tech-tailscale-row > input { grid-area: input; }
   #tailscale-info-modal .tech-tailscale-row > .tech-row-action { grid-area: action; }
-}
-#firmware-modal .firmware-preflight-grid > .tech-section { border-color: var(--ui-modal-border); }
-#firmware-modal .tech-dialog--firmware .firmware-artifact-card .tech-field-card {
-  display: flex; flex-wrap: wrap; gap: 8px; border: none; padding: 0; background: transparent;
-}
-#firmware-modal .tech-dialog--firmware .input-with-btn { width: 100%; }
-#firmware-modal .firmware-recovery-card .modal-hint-text {
-  border-left: 3px solid var(--primary-color); background: var(--ui-nav-selected-bg); padding: 7px 9px;
-}
-#firmware-modal .modal-info-text.tech-notice {
-  background: color-mix(in srgb, var(--warning-color) 9%, var(--card-bg)); border-color: var(--warning-color); color: var(--warning-color);
 }
 #report-copy-modal .report-transfer-panel {
   border: 1px solid var(--ui-modal-border); border-radius: var(--ui-radius-card); background: var(--card-bg);
@@ -401,12 +395,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 
 
 
-
-/* Compact preflight cards follow the input height. */
-#firmware-modal .firmware-preflight-grid .modal-form-row { margin-bottom: 0; }
-#firmware-modal .firmware-artifact-card .tech-field-card { min-height: 0; }
-#firmware-modal .input-with-btn > button { flex: none; }
-#firmware-modal #firmware-aoa-hint { margin: 6px 0; }
 
 /* Stable workspace shell during capture and refresh. */
 .tech-dialog--ui-control .ui-control-body { display: flex; flex-direction: column; gap: 8px; }
@@ -457,80 +445,55 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 }
 .tech-dialog--ui-control .ui-ctrl-el-meta { color: var(--text-secondary);  margin-top: 2px; }
 
-/* The file inventory is the primary content. Keep directory actions compact
-   and let the file list claim all height not used by the modal chrome. */
-#file-browser-modal .file-browser-location-toolbar {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 7px;
-  min-width: 0;
+/* Shared server picker; only tbody owns vertical scrolling. */
+.tech-dialog--file-browser .file-browser-location-toolbar {
+  display: flex; align-items: center; flex: none; gap: var(--ui-spacing-sm); min-width: 0;
 }
-#file-browser-modal .file-browser-location-label {
-  flex: none;
-  color: var(--text-secondary);
-
-
+.tech-dialog--file-browser .file-browser-location-label { flex: none; color: var(--text-secondary); }
+.tech-dialog--file-browser .file-browser-path {
+  flex: 1 1 auto; width: 0; min-width: 0; height: var(--ui-workspace-toolbar-height);
+  box-sizing: border-box; margin: 0; padding: 0 var(--ui-field-inset);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text;
 }
-#file-browser-modal .file-browser-path {
-  flex: 1 1 auto;
-  width: 0;
-  min-width: 0;
-  height: 34px;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0 9px;
-  line-height: 18px;
-
+.tech-dialog--file-browser .file-browser-nav-actions {
+  display: flex; flex: none; align-items: center; flex-wrap: nowrap; gap: var(--ui-spacing-sm);
+}
+.tech-dialog--file-browser .file-browser-worker-row {
+  flex: none; margin: 0; padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
+}
+.tech-dialog--file-browser .file-browser-worker-row > label { min-width: 0; white-space: nowrap; }
+.tech-dialog--file-browser .file-browser-worker-row > select { flex: 1; min-width: 0; }
+.tech-dialog--file-browser .file-browser-filter {
+  flex: none; padding: 0; gap: var(--ui-spacing-sm); justify-content: space-between;
+}
+.tech-dialog--file-browser .file-browser-filter > input { flex: 1 1 0; min-width: 0; }
+.tech-dialog--file-browser .file-browser-table-frame {
+  flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden;
+  border: 1px solid var(--border-color); border-radius: var(--ui-radius-control);
+  background: var(--darker-bg);
+}
+/* Share spare width across all three columns (60/15/25 on XL).
+   Keep metadata legible as the modal shrinks; the narrow-screen rule below
+   preserves the compact layout. The shared table owns row geometry. */
+.file-browser-table { --ui-scroll-table-columns: minmax(0,3fr) minmax(90px,.75fr) minmax(140px,1.25fr); }
+.file-browser-table :is(th,td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-browser-table .file-browser-header > th:first-child { text-align: left; }
+.file-browser-table .file-browser-header-number { text-align: right; }
+.file-browser-table .file-browser-sort {
+  display: inline-flex; align-items: center; gap: var(--ui-spacing-xs);
+  max-width: 100%; min-width: 0; padding: 0; border: 0;
+  background: transparent; color: inherit; cursor: pointer;
   white-space: nowrap;
-  word-break: normal;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  user-select: text;
 }
-#file-browser-modal .file-browser-nav-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 4px;
-  margin: 0;
-}
-#file-browser-modal .file-browser-worker-row {
-  flex: none;
-  min-height: 38px;
-  margin: 0;
-  padding: 6px 8px;
-}
-#file-browser-modal .file-browser-worker-row > label {
-  min-width: 0;
-  white-space: nowrap;
-
-}
-#file-browser-modal .file-browser-worker-row > select {
-  flex: 1;
-  min-width: 0;
-}
-#file-browser-modal .file-browser-header {
-  flex: none;
-  padding: 5px 9px;
-}
-#file-browser-modal .file-browser-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: none;
-  padding: 3px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-#file-browser-modal .file-browser-header-number { text-align: right; }
-#file-browser-modal .file-browser-item {
-  padding: 6px 8px;
-}
-@media (max-width: 480px) {
-  #file-browser-modal .file-browser-location-label { display: none; }
-  #file-browser-modal .file-browser-location-toolbar { gap: 5px; }
-  #file-browser-modal .file-browser-nav-actions { gap: 3px; }
+.file-browser-table .file-browser-sort:hover { color: var(--primary-light); background: transparent; }
+.file-browser-table .file-browser-sort [data-sort-indicator] { color: var(--text-muted); }
+.file-browser-table th[aria-sort] .file-browser-sort [data-sort-indicator] { color: var(--primary-light); }
+.file-browser-table .file-browser-item { cursor: pointer; }
+.file-browser-table .file-browser-status { white-space: normal; height: auto; min-height: var(--ui-table-row-height); }
+@media (max-width: 560px) {
+  .tech-dialog--file-browser .file-browser-location-label { display: none; }
+  .tech-dialog--file-browser .file-browser-location-toolbar { gap: var(--ui-spacing-xs); }
+  .file-browser-table { --ui-scroll-table-columns: minmax(0,1fr) 64px 100px; }
 }
 /* System settings has one scroll owner below the primary tabs. */
 #sidebar-visibility-modal .modal-body:has(> #sidebar-settings-panel-system:not([hidden])) {
@@ -565,11 +528,10 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
     overflow-x: hidden;
     overscroll-behavior: contain;
   }
-  #file-browser-modal .file-browser-list {
+  .tech-dialog--file-browser .file-browser-table-frame {
     flex: 0 0 auto;
-    min-height: 128px;
-    max-height: 180px;
-    overflow-y: auto;
+    min-height: calc(4 * var(--ui-table-row-height));
+    height: calc(5 * var(--ui-table-row-height));
   }
 }
 

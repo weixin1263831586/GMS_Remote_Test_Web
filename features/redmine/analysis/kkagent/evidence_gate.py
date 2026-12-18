@@ -22,6 +22,7 @@ from foundation.diagnosis_gate import (
     causal_links_from_claims,
     confirmed_source_errors,
 )
+from foundation.security import positive_int as _positive_int
 
 from .trace import KkAgentTrace, expected_module, module_matches
 
@@ -261,14 +262,6 @@ def evaluate_evidence_gate(
         "session_id": trace.session_id,
         "tool_call_count": len(trace.tool_calls),
     }
-
-
-def _positive_int(value: Any) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return 0
-    return parsed if parsed > 0 else 0
 
 
 def _snapshot_issue_ids(trace: KkAgentTrace, target_issue_id: int) -> set[str]:

@@ -57,6 +57,19 @@ function renderNotificationList() {
     updateNotificationBadge();
 }
 
+function syncUnreadNotifications() {
+    state.unreadNotifications = state.notifications.filter(item => !item.read).length;
+    renderNotificationList();
+}
+
+async function postNotificationOp(path, body, label) {
+    try {
+        await apiCall(path, 'POST', body);
+    } catch (error) {
+        debugLog(`[Notification] ${label} failed:`, error);
+    }
+}
+
 function mergeNotification(notification) {
     const normalized = normalizeNotification(notification);
     const existingIndex = state.notifications.findIndex(item => item.id === normalized.id);
@@ -66,8 +79,7 @@ function mergeNotification(notification) {
         state.notifications.unshift(normalized);
         state.notifications = state.notifications.slice(0, 200);
     }
-    state.unreadNotifications = state.notifications.filter(item => !item.read).length;
-    renderNotificationList();
+    syncUnreadNotifications();
     return normalized;
 }
 
@@ -103,19 +115,11 @@ function handleRealtimeNotification(notification, options = {}) {
     if (options.browser !== false) {
         showBrowserNotification(item, options.forceBrowser === true);
     }
-    // Sync to backend so it survives panel reloads
     if (!options.skipSync) {
-        // apiCall 返回 Promise：必须显式 .catch，否则 rejection 不会被
-        // 外层 try/catch 捕获（unhandled rejection）。
-        apiCall('/api/notifications', 'POST', {
-            title: item.title,
-            message: item.message,
-            level: item.level,
-            category: item.category,
+        void postNotificationOp('/api/notifications', {
+            title: item.title, message: item.message, level: item.level, category: item.category,
             data: { ...item.data, _synced_id: item.id, _synced_read: item.read }
-        }).catch(error => {
-            debugLog('[Notification] Sync to backend failed:', error);
-        });
+        }, 'Sync to backend');
     }
 }
 
@@ -137,25 +141,10 @@ async function loadNotifications() {
             timeoutMs: 10000, silentToast: true
         });
         if (generation !== notificationLoadGeneration || clearNotificationsPromise) return;
-        const payload = result.data || {};
-        const serverRecords = (payload.records || []).map(normalizeNotification);
-
+        const serverRecords = ((result.data || {}).records || []).map(normalizeNotification);
         const serverIds = new Set(serverRecords.map(r => r.id));
-        const localOnly = state.notifications.filter(item => !serverIds.has(item.id));
-        const mergedMap = new Map();
-
-        // Add server records first (authoritative)
-        for (const record of serverRecords) {
-            mergedMap.set(record.id, record);
-        }
-        // Add local-only records that server doesn't have
-        for (const record of localOnly) {
-            mergedMap.set(record.id, record);
-        }
-
-        state.notifications = Array.from(mergedMap.values());
-        state.unreadNotifications = state.notifications.filter(item => !item.read).length;
-        renderNotificationList();
+        state.notifications = [...serverRecords, ...state.notifications.filter(item => !serverIds.has(item.id))];
+        syncUnreadNotifications();
     } catch (error) {
         debugLog('[Notification] Load failed:', error);
     }
@@ -164,39 +153,25 @@ async function loadNotifications() {
 function toggleNotificationPanel() {
     const panel = $('notification-panel');
     if (!panel) return;
-    if (panel.classList.contains('show')) {
-        closeNotificationPanel();
-        return;
-    }
+    if (panel.classList.contains('show')) { closeNotificationPanel(); return; }
     panel.classList.add('show');
     $('notification-dismiss-layer')?.classList.add('show');
     loadNotifications();
-    if (notificationPanelEscHandler) {
-        notificationPanelEscHandler();
-    }
-    notificationPanelEscHandler = window.GmsResources.listen(document, 'keydown', (e) => {
-        if (e.key === 'Escape') {
-            closeNotificationPanel();
-        }
+    notificationPanelEscHandler?.();
+    notificationPanelEscHandler = window.GmsResources.listen(document, 'keydown', e => {
+        if (e.key === 'Escape') closeNotificationPanel();
     });
 }
 
 function closeNotificationPanel() {
-    const panel = $('notification-panel');
-    if (panel) panel.classList.remove('show');
+    $('notification-panel')?.classList.remove('show');
     $('notification-dismiss-layer')?.classList.remove('show');
-    if (notificationPanelEscHandler) {
-        notificationPanelEscHandler();
-        notificationPanelEscHandler = null;
-    }
+    notificationPanelEscHandler?.();
+    notificationPanelEscHandler = null;
 }
 
 function dismissNotificationPanelFromPointer(event) {
-    const panel = $('notification-panel');
-    if (!panel?.classList.contains('show')) return;
-    // The bell owns explicit toggling, while every interaction inside the
-    // notification surface must remain usable without dismissing the panel.
-    // Only pointer events outside both regions close it.
+    if (!$('notification-panel')?.classList.contains('show')) return;
     if (event.target?.closest?.('#notification-toggle, #notification-panel')) return;
     closeNotificationPanel();
 }
@@ -233,8 +208,7 @@ async function requestBrowserNotificationPermission() {
     }
 }
 
-// Navigation relies on immutable IDs from the notification payload, never
-// on localized titles or user-supplied free-form URLs.
+// Route using immutable payload IDs, never titles or free-form URLs.
 function notificationDestination(item) {
     if (!item) return null;
     const data = item.data && typeof item.data === 'object' ? item.data : {};
@@ -242,16 +216,11 @@ function notificationDestination(item) {
     const text = key => typeof data[key] === 'string' ? data[key].trim() : '';
     const jobId = text('cluster_job_id') || text('job_id');
     const reportId = text('report_id');
-    // A generic event timestamp is not a report timestamp and must not
-    // redirect unrelated notifications to report management.
     const timestamp = text('report_timestamp')
         || ((category === 'report' || category === 'reports') ? text('timestamp') : '');
     const attemptId = text('attempt_id');
     const workerId = text('worker_id');
-    const runCandidate = text('automation_run_id') || (
-        category === 'automation' ? text('run_id') : ''
-    );
-    // Agent idempotency keys are not ATS Run IDs.
+    const runCandidate = text('automation_run_id') || (category === 'automation' ? text('run_id') : '');
     const automationRunId = runCandidate.startsWith('agent-op:') ? '' : runCandidate;
     const taskId = text('task_id');
     const issues = text('redmine_issue_id') || text('issue_id');
@@ -260,12 +229,9 @@ function notificationDestination(item) {
         cluster_job_id: jobId, attempt_id: attemptId,
         automation_run_id: automationRunId, worker_id: workerId
     };
-
     const isTestCompletion = category === 'cluster'
-        && text('command_type') === 'start_test'
-        && text('status') === 'completed';
-    if (reportId || timestamp || isTestCompletion
-        || ((category === 'report' || category === 'reports') && jobId)) {
+        && text('command_type') === 'start_test' && text('status') === 'completed';
+    if (reportId || timestamp || isTestCompletion || ((category === 'report' || category === 'reports') && jobId)) {
         return {kind: 'report', anchor};
     }
     if (category === 'report-analysis') return {kind: 'page', page: 'report-analysis'};
@@ -278,28 +244,16 @@ function notificationDestination(item) {
     if (jobId) return {kind: 'workspace', page: 'cluster', context: {
         scope_mode: 'cluster', worker_id: workerId, cluster_job_id: jobId, attempt_id: attemptId
     }};
-    if (issues) return {kind: 'workspace', page: 'redmine-agent', context: {
-        redmine_issue_id: issues
+    if (issues) return {kind: 'workspace', page: 'redmine-agent', context: {redmine_issue_id: issues}};
+    if (category === 'cluster' && workerId) return {kind: 'workspace', page: 'cluster', context: {
+        scope_mode: 'cluster', worker_id: workerId, cluster_job_id: ''
     }};
-    if (category === 'cluster' && workerId) return {
-        kind: 'workspace', page: 'cluster', context: {
-            scope_mode: 'cluster', worker_id: workerId, cluster_job_id: ''
-        }
-    };
     if (['suite-download', 'suite-extract', 'suite', 'report-copy'].includes(category)) {
-        return {kind: 'workspace', page: 'test-suites', context: {
-            // A downloaded ZIP is not a deployed suite tools_path. Do not
-            // write archive_path into the global test execution selection.
-            worker_id: workerId
-        }};
+        return {kind: 'workspace', page: 'test-suites', context: {worker_id: workerId}};
     }
     if (['firmware', 'gsi-burn', 'device', 'devices'].includes(category)) {
-        const devices = Array.isArray(data.devices)
-            ? data.devices.filter(value => typeof value === 'string').slice(0, 16)
-            : [];
-        return {kind: 'workspace', page: 'devices', context: {
-            worker_id: workerId, device_ids: devices
-        }};
+        const devices = Array.isArray(data.devices) ? data.devices.filter(v => typeof v === 'string').slice(0, 16) : [];
+        return {kind: 'workspace', page: 'devices', context: {worker_id: workerId, device_ids: devices}};
     }
     if (category === 'redmine') return {kind: 'page', page: 'redmine-agent'};
     return null;
@@ -390,27 +344,14 @@ document.getElementById('notification-list')?.addEventListener('keydown', event 
 
 async function markNotificationRead(id) {
     const item = state.notifications.find(notification => notification.id === id);
-    if (item && !item.read) {
-        item.read = true;
-        state.unreadNotifications = Math.max(0, state.unreadNotifications - 1);
-        renderNotificationList();
-    }
-    try {
-        await apiCall('/api/notifications/mark-read', 'POST', { ids: [id] });
-    } catch (error) {
-        debugLog('[Notification] Mark read failed:', error);
-    }
+    if (item && !item.read) { item.read = true; syncUnreadNotifications(); }
+    await postNotificationOp('/api/notifications/mark-read', { ids: [id] }, 'Mark read');
 }
 
 async function markAllNotificationsRead() {
     state.notifications.forEach(item => { item.read = true; });
-    state.unreadNotifications = 0;
-    renderNotificationList();
-    try {
-        await apiCall('/api/notifications/mark-read', 'POST', {});
-    } catch (error) {
-        debugLog('[Notification] Mark all read failed:', error);
-    }
+    syncUnreadNotifications();
+    await postNotificationOp('/api/notifications/mark-read', {}, 'Mark all read');
 }
 
 function clearNotifications() {
@@ -423,8 +364,7 @@ function clearNotifications() {
             });
             notificationLoadGeneration++;
             state.notifications = state.notifications.filter(item => !visibleIds.has(item.id));
-            state.unreadNotifications = state.notifications.filter(item => !item.read).length;
-            renderNotificationList();
+            syncUnreadNotifications();
         } catch (error) {
             if (!isApiRequestCancelled(error)) showToast('清空通知失败：' + error.message, 'error');
         } finally {

@@ -499,3 +499,28 @@ def summarize_task_outbox(path: Path, *, limit: int = 50) -> dict[str, Any]:
     except (OSError, sqlite3.Error):
         logger.exception('Task outbox inspection failed: %s', path)
         return empty
+
+
+def quarantined_outbox_head(path: Path, *, seq: int, expected_reason: str) -> dict[str, Any] | None:
+    """Return the oldest conflicted outbox row matching ``(seq, expected_reason)``."""
+    reason = str(expected_reason or '').strip()
+    target = Path(path)
+    if not reason or not target.is_file():
+        return None
+    try:
+        with connect_readonly(target) as conn:
+            row = conn.execute(
+                """SELECT o.seq, o.kind, o.task_id, o.owner_id, o.actor_id, o.status, o.progress
+                   FROM task_status_outbox o
+                   WHERE o.seq=? AND o.conflict_reason=?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM task_status_outbox prior
+                         WHERE prior.kind=o.kind AND prior.task_id=o.task_id
+                           AND prior.owner_id=o.owner_id AND prior.seq<o.seq
+                     )""",
+                (int(seq), reason),
+            ).fetchone()
+        return dict(row) if row is not None else None
+    except (OSError, sqlite3.Error):
+        logger.exception('Task outbox conflict lookup failed: %s', target)
+        return None

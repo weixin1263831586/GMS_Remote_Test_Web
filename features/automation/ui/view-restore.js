@@ -4,8 +4,11 @@ function toast(message) {
     if (!el) return;
     el.textContent = String(message || '').slice(0, 600);
     el.classList.add('show');
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
+    if (toastTimer) toastTimer();
+    toastTimer = window.GmsResources.timeout(() => {
+        toastTimer = null;
+        el.classList.remove('show');
+    }, 4200);
 }
 function compactTime(value) {
     return value ? formatLocalTimestamp(value) : '-';

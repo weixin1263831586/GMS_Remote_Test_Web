@@ -325,7 +325,7 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
         lock_calls = []
         release_calls = []
 
-        async def _capture_lock(_request, lock_owner_id, devices, _prefix=""):
+        async def _capture_lock(_request, lock_owner_id, devices, _prefix="", **_kwargs):
             lock_calls.append((lock_owner_id, list(devices)))
             return list(devices), None
 

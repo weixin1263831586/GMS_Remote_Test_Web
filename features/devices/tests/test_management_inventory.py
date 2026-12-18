@@ -146,7 +146,8 @@ def test_endpoint_bypasses_live_probes_and_sanitizes_current_ownership(cluster, 
     monkeypatch.setattr('features.users.auto_assign_new_devices', lambda *_: [])
     monkeypatch.setattr('features.users.build_device_group_map', lambda *_: {})
     monkeypatch.setattr(management_api.device_lock_manager, 'get_all_locks', lambda: {
-        'LOCAL': {'client_id': 'bob', 'username': 'bob', 'lease_id': 'private-lease', 'generation': 7},
+        'LOCAL': {'client_id': 'bob', 'username': 'bob', 'lease_id': 'private-lease',
+                  'generation': 7, 'status': 'review_required'},
     })
     probe = Mock(side_effect=AssertionError('A list request must not probe devices'))
     monkeypatch.setattr(management_api.runtime.get_runtime(), 'run_local_shell_command', probe)
@@ -158,6 +159,7 @@ def test_endpoint_bypasses_live_probes_and_sanitizes_current_ownership(cluster, 
     device = payload['devices'][0]
     assert device['model'] == 'Box' and device['android_version'] == '16'
     assert device['locked_by'] == 'occupied'
+    assert device['claim_status'] == 'review_required'
     assert device['locked_client_id'] == device['lease_id'] == ''
     assert device['lease_generation'] == 0
 

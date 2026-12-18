@@ -18,10 +18,7 @@
         return request(url, 'POST');
     }
 
-    // The scan endpoint requires an elevated admin session. Asking first keeps
-    // an un-elevated session from sending a request that is guaranteed to be
-    // refused: browsers log every 4xx response, so the expected 403 reads as a
-    // failure even though the elevation prompt then succeeds.
+    // The scan endpoint requires an elevated admin session; asking first avoids a request guaranteed to be refused, because browsers log every 4xx and the expected 403 reads as a failure even though the elevation prompt then succeeds.
     function elevationScope() {
         if (window.parent !== window && window.parent.location.origin === window.location.origin) {
             return window.parent;
@@ -31,8 +28,7 @@
 
     async function ensureScanElevation(label) {
         const scope = elevationScope();
-        // 管理员会话在服务端恒为 elevated（is_elevated 对 role=admin 直接
-        // 通过），不需要额外确认请求。
+        // 管理员会话在服务端恒为 elevated（is_elevated 对 role=admin 直接通过），无需额外确认请求。
         if (scope.state?.currentUser?.role === 'admin') return true;
         const request = scope.requestElevatedAccess;
         if (typeof request !== 'function') return true;
@@ -108,8 +104,7 @@
             keys.forEach(key => starting.add(key));
             emit();
             try {
-                // 先提权后发请求：未提权会话直接 POST 必得 403（浏览器固定
-                // 记录一行，看起来像故障）。用户取消提权视为放弃本次扫描。
+                // 先提权后发请求：未提权会话直接 POST 必得 403（浏览器固定记录一行，看起来像故障）；用户取消提权视为放弃本次扫描。
                 if (!(await ensureScanElevation(title ? `执行「${title}」扫描` : '执行 GMS 更新扫描'))) {
                     return null;
                 }

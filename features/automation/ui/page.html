@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="automation" data-refresh-workspace="automation" data-refresh-query="tab run">
+<html class="ui-workspace-viewport" lang="zh-CN" data-ui-type-root="automation" data-refresh-workspace="automation" data-refresh-query="tab run view">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -64,7 +64,7 @@
                         <button type="submit">筛选</button><button type="button" data-click="resetPlanFilters" data-busy-size="plain">重置筛选</button>
                         <span id="plan-selection-count" class="muted" aria-live="polite">已选 0 项</span>
                     </form>
-                    <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table ats-plan-table"><thead><tr><th><input type="checkbox" id="plan-select-page" aria-label="选择本页计划" data-change="selectVisiblePlans"></th><th>计划名称 / 标签</th><th>测试步骤</th><th>执行周期</th><th>下次执行</th><th>上次执行</th><th>状态</th><th>操作</th></tr></thead><tbody id="test-plan-list"></tbody></table><div id="plan-list-empty" class="ui-empty-state"><span id="plan-list-empty-message">正在加载定时计划…</span><button type="button" id="plan-empty-create" aria-label="从空列表新建计划" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button></div></div>
+                    <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table ats-plan-table"><thead><tr><th><input type="checkbox" id="plan-select-page" aria-label="选择本页计划" data-change="selectVisiblePlans"></th><th>计划名称 / 标签</th><th>测试步骤</th><th>执行周期</th><th>下次执行</th><th>上次执行</th><th>状态</th><th>操作</th></tr></thead><tbody id="test-plan-list"></tbody></table><div id="plan-list-empty" class="ui-empty-state"><div data-list-loading data-loading-orbit="正在加载定时计划…" data-loading-orbit-stage></div><span id="plan-list-empty-message" hidden></span><button type="button" id="plan-empty-create" aria-label="从空列表新建计划" data-click="newTestPlan" hidden data-busy-size="plain">新建计划</button></div></div>
                     <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="定时计划分页"><span id="plan-page-label" aria-live="polite">共 0 项</span><label>每页<select id="plan-page-limit" data-change="applyPlanFilters"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label><button type="button" id="plan-page-prev" data-click="changePlanPage" data-a0="-1" disabled>上一页</button><button type="button" id="plan-page-next" data-click="changePlanPage" data-a0="1" disabled>下一页</button></nav>
                 </div>
             </section>
@@ -84,7 +84,17 @@
                     <label class="history-report-filter ui-choice-row"><input id="history-reports-only-runs" type="checkbox" data-change="applyRunHistoryFilters" data-a0="runs">仅已生成报告</label><div class="ui-toolbar-actions"><button type="submit" class="primary" data-busy-size="short">筛选</button><button type="button" data-click="clearRunHistoryFilters" data-a0="runs" data-busy-size="plain">重置筛选</button></div>
                 </form>
 
-                <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table task-table"><thead><tr><th>任务 / 运行 ID</th><th>设备 / 主机</th><th>测试范围</th><th>当前阶段</th><th title="执行完成不代表用例全部通过；无可靠统计的记录显示结果待确认">执行状态 / 结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="automation-runs"></tbody></table><div id="task-list-empty" class="ui-empty-state"><span id="task-list-empty-message">正在加载自动化任务…</span><button type="button" id="task-empty-create" aria-label="从空列表新建任务" data-click="switchWorkflowPane" data-a0="create" hidden>新建任务</button></div></div>
+                <div class="list-table-wrap task-table-scroll ui-workspace-scroll ui-panel-frame"><table class="ui-table list-table task-table"><colgroup>
+                    <col class="task-col-identity" />
+                    <col class="task-col-start-time" />
+                    <col class="task-col-device" />
+                    <col class="task-col-host" />
+                    <col class="task-col-scope" />
+                    <col class="task-col-progress" />
+                    <col class="task-col-result" />
+                    <col class="task-col-time" />
+                    <col class="task-col-actions" />
+                </colgroup><thead><tr><th>任务信息</th><th>启动时间</th><th>设备</th><th>主机</th><th>测试范围</th><th>执行进度</th><th title="测试用例统计来自归档报告，不等同于流水线执行状态">用例结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="automation-runs"></tbody></table><div id="task-list-empty" class="ui-empty-state"><div data-list-loading data-loading-orbit="正在加载自动化任务…" data-loading-orbit-stage></div><span id="task-list-empty-message" hidden></span><button type="button" id="task-empty-create" aria-label="从空列表新建任务" data-click="switchWorkflowPane" data-a0="create" hidden>新建任务</button></div></div>
                 <nav class="history-pager ui-pagination ui-pagination-footer" aria-label="运行记录分页">
                     <span id="history-page-runs" aria-live="polite">第 1 页</span>
                     <label>每页<select id="history-limit-runs" data-change="applyRunHistoryFilters" data-a0="runs"><option value="25">25 条</option><option value="50">50 条</option><option value="100">100 条</option></select></label>
@@ -113,23 +123,129 @@
                     <div class="section-label">构建任务</div>
                     <div id="build-jobs" class="stack muted"></div>
                 </aside>
-                <div class="build-log-pane">
-                    <div class="build-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
-                        <span id="build-log-title" class="muted">未选择任务</span>
-                        <div class="log-actions log-toolbar-actions ui-toolbar-actions">
-                            <input id="build-log-search" class="log-search" type="search" placeholder="搜索构建日志" data-input="renderBuildLog">
+                <div id="ats-independent-build-host" class="ats-run-view"><div id="ats-shared-build-log" class="build-log-pane">
+                    <div id="ats-build-toolbar-home" class="build-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
+                        <div id="ats-build-log-actions" class="ui-log-actions ui-toolbar-actions">
+                            <input id="build-log-search" class="ui-toolbar-search--bounded ui-control ui-control--dense" type="search" placeholder="搜索构建日志" aria-label="搜索构建日志" data-input="renderBuildLog">
                             <label class="auto-follow ui-choice-row"><input id="build-log-auto-follow" type="checkbox" checked> 跟随最新</label>
                             <button type="button" data-click="copyBuildLog" data-busy-size="short">复制</button>
                             <button type="button" data-click="downloadBuildLog" data-busy-size="short">下载</button>
                             <button type="button" data-click="refreshSelectedBuildLog" data-busy-size="plain">刷新日志</button>
                         </div>
                     </div>
-                    <pre id="build-log" class="log-view ui-log-content ui-scroll--stable">选择构建任务查看日志。</pre>
-                </div>
+                    <pre id="build-log" class="log-view ui-log-content ui-task-detail-content ui-scroll--stable">选择构建任务查看日志。</pre>
+                </div></div>
             </div>
         </section>
     </section>
 
+    <section id="workflow-pane-events" class="workflow-pane" aria-hidden="true" aria-labelledby="workflow-pane-events-title">
+        <section class="ui-workspace-panel stage-panel ats-run-workspace">
+            <div class="ui-panel-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" role="toolbar" aria-label="任务操作">
+                <div class="stage-title-block"><strong id="workflow-pane-events-title">任务运行详情</strong><span id="ats-run-status" class="ui-status"></span></div>
+                <div class="ui-toolbar-actions"><div class="ui-action-group" id="ats-run-actions"></div><button type="button" data-click="refreshSelectedEvents" data-busy-size="plain">刷新任务</button><button type="button" id="ats-run-back" class="primary" data-click="switchWorkflowPane" data-a0="runs" data-busy-size="long">返回任务列表</button></div>
+            </div>
+            <div class="ui-workspace-stack ats-run-overview">
+                <div id="task-detail-summary" class="ui-panel-frame ui-task-detail-summary ui-workspace-toolbar" role="group" aria-label="任务基本信息"><div id="ats-run-summary-fields" class="ui-detail-strip" tabindex="0" aria-label="任务基本信息（可横向滚动）"></div></div>
+                <p id="ats-run-error" class="ui-task-detail-error" role="status" hidden></p>
+                <div id="events-source-strip" class="ui-workspace-toolbar ui-workspace-divider" hidden></div>
+                <div id="events-related-alerts" class="ui-workspace-toolbar ui-workspace-divider" hidden></div>
+            </div>
+            <div id="ats-run-tabbar" class="workspace-header workspace-header--content ats-run-tabbar" tabindex="0" aria-label="任务视图和日志操作（可横向滚动）"><nav id="ats-run-tabs" class="workspace-tabs" role="tablist" aria-label="任务运行视图">
+                <button id="ats-run-tab-timeline" type="button" class="workspace-tab active" role="tab" aria-selected="true" aria-controls="ats-run-view-timeline" tabindex="0" data-click="selectRunView" data-a0="timeline">运行日志</button>
+                <button id="ats-run-tab-build" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-build" tabindex="-1" data-click="selectRunView" data-a0="build">构建日志</button>
+                <button id="ats-run-tab-system" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-system" tabindex="-1" data-click="selectRunView" data-a0="system">系统日志</button>
+                <button id="ats-run-tab-trace" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-trace" tabindex="-1" data-click="selectRunView" data-a0="trace">运行链路</button>
+                <button id="ats-run-tab-progress" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-progress" tabindex="-1" data-click="selectRunView" data-a0="progress">测试进度</button>
+                <button id="ats-run-tab-report" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-report" tabindex="-1" data-click="selectRunView" data-a0="report">测试报告</button>
+            </nav>
+                <div id="ats-run-tab-actions" class="workspace-actions" role="group" aria-label="当前日志操作" hidden></div>
+            </div>
+            <section id="ats-run-view-timeline" class="ats-run-view" role="tabpanel" aria-labelledby="ats-run-tab-timeline">
+                <div id="ats-timeline-toolbar-home" class="ui-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" hidden>
+                    <div class="stage-title-block ui-toolbar-grow"><span id="run-log-links" class="ui-task-artifacts"></span></div>
+                    <div id="ats-timeline-log-actions" class="ui-log-actions ui-toolbar-actions">
+                        <input id="events-search" class="ui-toolbar-search--bounded ui-control ui-control--dense" type="search" placeholder="搜索日志" aria-label="搜索运行日志" data-input="renderEventLog">
+                        <select id="events-level" class="ui-toolbar-select--compact ui-control ui-control--dense" aria-label="日志级别" data-change="renderEventLog">
+                            <option value="">全部级别</option>
+                            <option value="error">ERROR</option>
+                            <option value="warning">WARN</option>
+                            <option value="info">INFO</option>
+                        </select>
+                        <label class="auto-follow ui-choice-row"><input id="events-auto-follow" type="checkbox" checked> 跟随最新</label>
+                        <button type="button" data-click="copyEventLog" data-busy-size="short">复制</button>
+                        <button type="button" data-click="downloadEventLog" data-busy-size="short">下载</button>
+                    </div>
+                </div>
+
+                <div id="automation-events" class="events log-console muted ui-log-content ui-scroll--stable ui-task-detail-content">选择一条运行查看 Controller、Worker 与 Cluster Job 时间线。</div>
+            </section>
+            <section id="ats-run-view-build" class="ats-run-view" role="tabpanel" aria-labelledby="ats-run-tab-build" hidden>
+                <div id="ats-run-build-empty" class="ui-empty-state">尚无关联构建任务。</div>
+                <div id="ats-run-build-host" class="ats-run-view" hidden></div>
+            </section>
+            <section id="ats-run-view-system" class="ats-run-view" role="tabpanel" aria-labelledby="ats-run-tab-system" hidden>
+                <div id="ats-system-toolbar-home" class="ui-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" hidden>
+                    <div id="ats-system-log-actions" class="ui-log-actions ui-toolbar-actions">
+                        <input id="system-events-search" class="ui-toolbar-search--bounded ui-control ui-control--dense" type="search" placeholder="搜索系统日志" aria-label="搜索系统日志" data-input="applySystemEventFilters">
+                        <select id="system-events-level" class="ui-toolbar-select--compact ui-control ui-control--dense" aria-label="系统日志级别" data-change="applySystemEventFilters">
+                            <option value="">全部级别</option>
+                            <option value="error">ERROR</option>
+                            <option value="warning">WARN</option>
+                            <option value="info">INFO</option>
+                        </select>
+                        <button type="button" data-click="copySystemEventLog" data-busy-size="short">复制</button>
+                        <button type="button" data-click="downloadSystemEventLog" data-busy-size="short">下载</button>
+                    </div>
+                </div>
+                <div id="system-events" class="events log-console muted ui-log-content ui-scroll--stable ui-task-detail-content">选择一条运行查看系统日志。</div>
+                <div id="system-events-footer" class="ui-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
+                    <div class="stage-title-block ui-toolbar-grow"><span id="system-events-count" class="ui-meta" aria-live="polite"></span></div>
+                    <div class="ui-toolbar-actions">
+                        <button type="button" id="system-events-jump-trace" data-click="selectRunView" data-a0="trace">运行链路</button>
+                        <button type="button" id="system-events-jump-build" data-click="jumpToRunBuildFromSystem" hidden>构建日志</button>
+                        <button type="button" id="system-events-more" data-click="loadMoreSystemEvents" hidden>加载更多</button>
+                    </div>
+                </div>
+            </section>
+            <section id="ats-run-view-trace" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-trace" hidden>
+                <div class="ui-panel-heading"><strong id="trace-title">运行链路</strong></div>
+                <div id="ats-run-trace-empty" class="ui-empty-state" hidden>运行链路暂不可用，请刷新任务。</div>
+                <div id="ats-run-trace-sections" class="ats-trace-cards">
+<section class="ui-workspace-panel">
+                <div class="ui-panel-heading"><strong>提交 (Gerrit)</strong></div>
+                <div id="trace-commit" class="ats-trace-fields">-</div>
+            </section>
+<section class="ui-workspace-panel">
+                <div class="ui-panel-heading"><strong>构建任务</strong></div>
+                <div id="trace-build" class="ats-trace-fields">-</div>
+            </section>
+<section class="ui-workspace-panel">
+                <div class="ui-panel-heading"><strong>固件产物</strong></div>
+                <div id="trace-artifact" class="ats-trace-fields">-</div>
+            </section>
+<section class="ui-workspace-panel">
+                <div class="ui-panel-heading"><strong>GSI / Bootloader 准备</strong></div>
+                <div id="trace-prep" class="ats-trace-fields">-</div>
+            </section>
+<section class="ui-workspace-panel">
+                <div class="ui-panel-heading"><strong>集群测试</strong></div>
+                <div id="trace-test" class="ats-trace-fields">-</div>
+            </section>
+            <section class="ui-workspace-panel">
+                <div class="ui-panel-heading"><strong>执行证据</strong></div>
+                <div id="trace-evidence" class="ats-trace-fields"></div>
+            </section>
+                </div>
+            </section>
+            <section id="ats-run-view-progress" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-progress" hidden>
+                <section class="ui-workspace-panel"><div class="ui-panel-heading"><strong>模块与准备进度</strong></div><div id="ats-run-progress-note" class="ui-meta ats-content-inset" hidden></div><div id="automation-live-progress" aria-live="polite"></div></section>
+            </section>
+            <section id="ats-run-view-report" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-report" hidden>
+                <section class="ui-workspace-panel"><div class="ui-panel-heading"><strong>测试报告</strong></div><div id="trace-report" class="ats-trace-fields"><div class="ui-empty-state">尚未生成报告。</div></div></section>
+            </section>
+        </section>
+    </section>
     <section id="workflow-pane-ops" class="workflow-pane" aria-hidden="true">
         <section class="panel stage-panel">
             <div class="ui-panel-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" role="toolbar" aria-label="运行告警操作">
@@ -145,6 +261,13 @@
         </section>
     </section>
 </section>
+        <div class="modal-minimized-dock">
+            <div id="ats-create-minimized" class="modal-minimized-chip" data-modal-for="workflow-pane-create" style="display:none;">
+                <span class="modal-minimized-title">新建自动化任务</span>
+                <button type="button" class="btn-primary" data-click="restoreAtsCreateDialog" data-busy-size="plain">恢复</button>
+                <button type="button" class="btn-xxs" data-click="discardMinimizedAtsCreate" data-busy-size="short">关闭</button>
+            </div>
+        </div>
     </main>
     <div id="automation-toast" class="toast" role="status" aria-live="polite"></div>
 <div id="workflow-pane-plan-editor" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="workflow-pane-plan-editor-title">
@@ -179,57 +302,65 @@
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-plan-history-title">计划执行历史</h2></div><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body ats-modal-body"><div id="test-plan-batches" class="run-list" aria-live="polite"></div></div></div></div>
 <div id="workflow-pane-create" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="workflow-pane-create-title">
-  <div class="modal-content modal-xl tech-dialog modal-pin">
+  <div class="modal-content modal-xl modal-pin tech-dialog">
     <svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-create-title">新建自动化任务</h2></div><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body ats-modal-body"><nav class="ui-segmented task-wizard-steps" aria-label="任务创建步骤"><button type="button" class="btn-xs active" aria-current="step" data-click="setTaskWizardStep" data-a0="1">1 任务来源</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="2">2 执行环境</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="3" disabled>3 测试策略</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="4" disabled>4 确认执行</button></nav><section class="task-wizard" data-wizard-step="1">
+    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-create-title">新建自动化任务</h2></div><div class="tech-header-actions modal-window-header-actions" role="group" aria-label="自动化任务窗口操作"><button type="button" id="ats-create-minimize" class="modal-window-minimize" data-click="minimizeAtsCreateDialog" aria-label="缩小新建自动化任务" title="缩小新建自动化任务"><span class="modal-window-minimize-glyph" aria-hidden="true">−</span></button><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#close"></use></svg></button></div><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+    <div class="modal-body ats-modal-body modal-body--nested-scroll">
+        <div class="task-wizard-toolbar">
+            <nav class="ui-segmented task-wizard-steps" aria-label="任务创建步骤">
+                <button type="button" class="btn-xs active" aria-current="step" data-click="setTaskWizardStep" data-a0="1">1 固件</button>
+                <button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="2">2 设备</button>
+                <button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="3" disabled>3 测试</button>
+                <button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="4" disabled>4 执行</button>
+            </nav>
+            <nav class="task-section-links" aria-label="快速定位">
+                <button type="button" class="btn-xxs" data-click="jumpTaskField" data-a0="automation-flash-mode">准备方式</button>
+                <button type="button" class="btn-xxs" data-click="jumpTaskField" data-a0="build-server" hidden>编译参数</button>
+                <button type="button" class="btn-xxs" data-click="jumpTaskField" data-a0="automation-firmware-source" hidden>选择固件</button>
+            </nav>
+        </div>
+        <section class="task-wizard ui-scroll--stable" data-wizard-step="1">
         <div class="create-layout">
             <div class="create-fields">
-            <section class="panel profile-panel" data-task-step="1">
+            <section class="panel profile-panel" data-task-step="1" aria-label="运行配置">
                 <div class="panel-header ui-panel-heading guided-header">
-                    <span class="step-index" id="step-1">1</span>
-                    <div class="guided-copy">
-                        <div>运行配置</div>
-                        <div class="panel-description">选择自动完成的工作；运行模板可按需复用</div>
-                    </div>
-
+                    <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#package"></use></svg>
+                    <strong>固件选择与基础配置</strong>
                 </div>
                 <div class="panel-body compact-stack profile-body">
                     <div class="ui-form-grid ui-form-grid--wide task-intent-fields">
-                        <label>任务类型
-                            <select id="automation-flash-mode" data-change="handleFlashModeChange">
-                                <option value="skip">仅执行 GMS 测试</option>
-                                <option value="firmware">使用已有固件，烧写后测试</option>
-                                <option value="build">编译 SDK 固件，烧写后测试</option>
+                        <label>固件准备
+                            <select class="ui-control ui-control--dense" id="automation-flash-mode" data-change="handleFlashModeChange">
+                                <option value="skip">设备当前固件</option>
+                                <option value="firmware">烧写已有固件</option>
+                                <option value="build">编译新的固件</option>
                             </select>
                             <span id="flash-mode-hint" class="field-hint">烧写模式只允许选择 1 台本地 USB / USB-IP 设备</span>
                         </label>
-                    <label class="profile-selector">运行模板（可选）
-                        <select id="automation-profile"></select>
-                        <span id="automation-profile-summary" class="field-hint">模板自动回填参数，可在本次任务中调整</span>
-                    </label></div>
-                    <details class="profile-dryrun">
-                        <summary>Gerrit 匹配调试（只匹配，不触发构建）</summary>
+                        <label>运行模板（可选）
+                            <select class="ui-control ui-control--dense" id="automation-profile"><option value="">手动配置（不使用模板）</option></select>
+                            <span id="automation-profile-summary" class="field-hint">未加载模板</span>
+                        </label>
+                    </div>
+                    <details class="profile-dryrun" hidden>
+                        <summary>Gerrit 提交匹配（可选）</summary>
                         <div class="compact-stack">
-                            <div class="ui-form-grid ui-form-grid--wide">
-                                <label>项目<input id="dryrun-project" placeholder="如 rk3576_android16"></label>
-                                <label>分支<input id="dryrun-branch" placeholder="如 master"></label>
-                                <label>Change-Id<input id="dryrun-change-id" placeholder="Change-Id / change number"></label>
-                                <label>Patchset<input id="dryrun-patchset" placeholder="如 7"></label>
+                            <div id="dryrun-links" class="compact-stack"></div>
+                            <div class="ats-dryrun-actions">
+                                <div id="dryrun-result" class="muted" aria-live="polite"></div>
+                                <button type="button" data-click="dryRunProfile" data-busy-size="plain">匹配试运行</button>
                             </div>
-                            <p class="field-hint">这里只按运行模板的 Gerrit 规则试算是否匹配，不访问 Gerrit、不创建运行；真实触发由「轮询 Gerrit」或后端 Webhook 完成。</p>
-                            <div class="ats-dryrun-actions"><div id="dryrun-result" class="muted" aria-live="polite"></div><button type="button" data-click="dryRunProfile" data-busy-size="plain">匹配试运行</button></div>
                         </div>
                     </details>
                 </div>
             </section>
-            <section class="panel build-panel" data-task-step="2">
+            <section class="panel build-panel" data-task-step="1">
                 <div class="panel-header ui-panel-heading guided-header build-panel-header">
                     <div class="guided-title">
-                        <span class="step-index" id="step-2">2</span>
+                        <span class="task-section-status" id="step-2"></span>
                         <div class="guided-copy">
                             <div>固件与构建</div>
-                            <div class="panel-description">已有固件或 SDK 源码二选一</div>
+                            <div class="panel-description">按所选方式准备完整升级固件</div>
                         </div>
                     </div>
                     <div class="build-panel-actions">
@@ -237,140 +368,259 @@
                     </div>
                 </div>
                 <div class="panel-body compact-stack">
-                    <div class="form-row" data-firmware-input>
-                        <label>已有固件
-                            <input id="automation-artifact" placeholder="/path/to/update.img 或 Jenkins URL" data-input="syncArtifactMode">
-                            <span id="artifact-mode-hint" class="field-hint">输入已有固件路径或受支持的下载 URL</span>
+                    <div class="form-row ui-form-grid ui-form-grid--wide ats-firmware-source-grid" data-firmware-input>
+                        <label>固件来源
+                            <select class="ui-control ui-control--dense" id="automation-firmware-source" data-change="onFirmwareSourceChange">
+                                <option value="direct">本机 / Controller 文件 / 下载 URL</option>
+                                <option value="share">已登记的远端固件分享</option>
+                            </select>
+                        </label>
+                        <label id="automation-firmware-direct">已有固件
+                            <div class="inline-field">
+                                <input class="ui-control ui-control--dense" id="automation-artifact" placeholder="/path/to/update.img 或 Jenkins URL" data-input="onAutomationArtifactInput">
+                                <div class="ui-action-group">
+                                    <button id="automation-artifact-browse" type="button" data-click="browseLocalAutomationFirmware" data-a0="automation-artifact" data-busy-size="short">本机</button>
+                                    <button type="button" data-click="browseAutomationFirmware" data-busy-size="plain">服务器</button>
+                                </div>
+                            </div>
+                            <span id="artifact-mode-hint" class="field-hint">选择本机固件上传、Controller 固件文件，或输入受支持的下载 URL</span>
+                        </label>
+                        <label id="automation-firmware-share-field" hidden>远端固件分享
+                            <div class="inline-field">
+                                <select class="ui-control ui-control--dense" id="automation-firmware-share" data-change="invalidateRunPreflight"><option value="">请加载授权分享</option></select>
+                                <button type="button" data-click="loadAutomationFirmwareShares" data-busy-size="plain">加载分享</button>
+                            </div>
+                            <span class="field-hint">仅使用已登记、未过期的分享；由服务端下载及校验，不传递 SSH 凭据。</span>
                         </label>
                     </div>
                     <div id="build-config-section" class="build-config-section">
                     <div id="automation-build-fields" class="build-config-fields">
                         <div class="form-row ui-form-grid ui-form-grid--wide build-source-row">
                             <label>编译服务器
-                                <select id="build-server"></select>
-                                <span class="field-hint">使用构建服务已配置的 SSH 主机</span>
+                                <select class="ui-control ui-control--dense" id="build-server"></select>
                             </label>
-                            <label>编译模板
-                                <select id="build-template"></select>
-                                <span id="build-template-hint" class="field-hint">模板限定初始化、编译超时和产物规则</span>
-                            </label>
-                        </div>
-                        <div class="form-row ui-form-grid ui-form-grid--wide build-sdk-row">
                             <label>SDK 来源
-                                <select id="build-sdk-source"></select>
-                                <span id="build-sdk-source-status" class="field-status">不绑定 SDK 来源；仍按源码目录与 Lunch Target 执行</span>
-                            </label>
-                            <label>SDK Revision
-                                <input id="build-sdk-revision" maxlength="128" placeholder="留空使用来源默认 Revision" data-input="invalidateRunPreflight">
+                                <div class="inline-field">
+                                    <select class="ui-control ui-control--dense" id="build-sdk-source"></select>
+                                    <button id="build-sdk-source-refresh" type="button" data-click="refreshBuildSources" data-busy-size="short">刷新</button>
+                                </div>
+                                <span id="build-sdk-source-status" class="field-status">请选择当前编译服务器的 SDK 来源</span>
                             </label>
                         </div>
-                        <div class="compact-stack build-target-row">
-                            <label>源码目录
-                                <div class="inline-field">
-                                    <select id="build-workspace"></select>
-                                    <button id="build-workspace-refresh" type="button" data-click="refreshBuildWorkspaces" data-busy-size="plain">重新扫描</button>
-                                </div>
-                                <span id="build-workspace-status" class="field-status">优先复用 SDK 配置中的源码目录，必要时重新扫描</span>
-                            </label>
+                        <label id="build-template-field" hidden>编译模板
+                            <select class="ui-control ui-control--dense" id="build-template"></select>
+                            <span id="build-template-hint" class="field-hint"></span>
+                        </label>
+                        <div class="form-row ui-form-grid ui-form-grid--wide build-target-row">
                             <label>Lunch Target
                                 <div class="inline-field">
-                                    <select id="build-lunch-target" data-change="onLunchTargetChange" disabled></select>
+                                    <select class="ui-control ui-control--dense" id="build-lunch-target" data-change="onLunchTargetChange" disabled></select>
                                     <button id="build-lunch-refresh" type="button" data-click="refreshLunchOptionsForced" disabled data-busy-size="plain">重新扫描</button>
                                 </div>
-                                <span id="build-lunch-status" class="field-status">选择源码目录后自动读取该目录的 Lunch Target</span>
+                                <span id="build-lunch-status" class="field-status" hidden></span>
+                            </label>
+                            <label class="build-command-field">编译命令
+                                <input class="ui-control ui-control--dense" id="build-command" type="text" list="ats-build-command-suggestions" value="./build.sh -UCKApu -J 8" autocomplete="off" spellcheck="false">
+                                <datalist id="ats-build-command-suggestions">
+                                    <option value="./build.sh -UCKApu -J 8"></option>
+                                    <option value="./build.sh -UACKu -J 8"></option>
+                                    <option value="./build.sh -UCKApu"></option>
+                                    <option value="./build.sh -UACKu"></option>
+                                </datalist>
                             </label>
                         </div>
                         <div id="gerrit-patch-section" class="compact-stack gerrit-patch-section" hidden>
-                            <label class="ui-choice-row"><input type="checkbox" id="build-gerrit-enabled" data-change="toggleGerritPatchInputs"> 应用 Gerrit 补丁（编译前检出指定 Change / Patchset）</label>
-                            <div id="gerrit-patch-fields" class="form-row ui-form-grid ui-form-grid--wide" hidden>
-                                <label>Change（必填数字）<input id="build-gerrit-change" inputmode="numeric" maxlength="16" placeholder="Gerrit change 编号" data-input="invalidateRunPreflight"></label>
-                                <label>Patchset（必填数字）<input id="build-gerrit-patchset" inputmode="numeric" maxlength="8" placeholder="补丁集编号" data-input="invalidateRunPreflight"></label>
-                                <div class="inline-field">
-                                    <button type="button" data-click="resolveGerritPatchset" data-busy-size="short">查询补丁</button>
-                                    <span id="build-gerrit-patch-info" class="field-status" aria-live="polite"></span>
+                            <label class="ui-choice-row"><input type="checkbox" id="build-gerrit-enabled" data-change="toggleGerritPatchInputs"> 应用 Gerrit 补丁（可选）</label>
+                            <div id="gerrit-patch-fields" class="compact-stack" hidden>
+                                <span>Gerrit 提交链接（按排列顺序应用）</span>
+                                <div data-gerrit-row class="compact-stack">
+                                    <div class="inline-field">
+                                        <input class="ui-control ui-control--dense" id="build-gerrit-url" data-patch-url type="url" maxlength="2048" aria-label="Gerrit 提交链接" placeholder="https://gerrit.example/c/project/+/123456" data-input="onBuildGerritLinkInput" data-change="resolveGerritPatchset" data-r0="el" autocomplete="off" spellcheck="false">
+                                        <div class="ui-action-group">
+                                            <button type="button" data-click="moveBuildGerritPatch" data-r0="el" data-a1="-1" data-busy-size="short" aria-label="上移补丁">↑</button>
+                                            <button type="button" data-click="moveBuildGerritPatch" data-r0="el" data-a1="1" data-busy-size="short" aria-label="下移补丁">↓</button>
+                                            <button type="button" data-click="removeBuildGerritPatch" data-r0="el" data-busy-size="short" aria-label="移除补丁">−</button>
+                                            <button type="button" data-click="addBuildGerritPatch" data-busy-size="short" aria-label="添加补丁">+</button>
+                                        </div>
+                                    </div>
+                                    <input id="build-gerrit-change" data-patch-change type="hidden">
+                                    <input id="build-gerrit-patchset" data-patch-set type="hidden">
+                                    <span id="build-gerrit-patch-info" data-patch-status class="field-status" aria-live="polite" hidden></span>
                                 </div>
                             </div>
-                            <p class="field-hint">仅提交数字 Change 与 Patchset；commit 由构建服务在编译前解析校验，客户端不提交 SHA。自动触发仍由服务端配置管理。</p>
                         </div>
-                        <label class="build-command-field">编译命令
-                            <input id="build-command" type="text" list="ats-build-command-suggestions" value="./build.sh -UCKApu -J 8" autocomplete="off" spellcheck="false">
-                            <datalist id="ats-build-command-suggestions">
-                                <option value="./build.sh -UCKApu -J 8"></option>
-                                <option value="./build.sh -UACKu -J 8"></option>
-                                <option value="./build.sh -UCKApu"></option>
-                                <option value="./build.sh -UACKu"></option>
-                            </datalist>
-                            <span class="field-hint">可直接输入或选择常用命令；仍由构建模板校验，禁止越过命令安全规则</span>
-                        </label>
                     </div>
                     </div>
                 </div>
             </section>
-            <section class="panel test-panel" data-task-step="2">
+            <section class="panel firmware-settings-panel" data-task-step="1" aria-labelledby="ats-firmware-settings-title" hidden>
                 <div class="panel-header ui-panel-heading guided-header">
-                    <span class="step-index" id="step-3">2</span>
+                    <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg>
+                    <strong id="ats-firmware-settings-title">固件与构建设置</strong>
+                </div>
+                <div class="panel-body compact-stack">
+                    <div id="build-extra-settings" class="compact-stack" hidden>
+                        <div class="compact-stack" role="group" aria-labelledby="build-environment-heading">
+                            <div class="build-environment-header">
+                                <span><span id="build-environment-heading">编译环境变量（可选）</span> <span id="build-environment-availability" class="field-hint" aria-live="polite"></span> <span class="field-hint">仅填写非敏感编译参数</span></span>
+                                <button id="build-environment-add" class="ui-icon-button ui-icon-button--dense" type="button" data-click="addBuildEnvironment" aria-label="添加编译环境变量" title="添加编译环境变量"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg></button>
+                            </div>
+                            <div id="build-environment-fields" class="compact-stack"></div>
+                            <span id="build-environment-status" class="field-status error" role="alert" hidden></span>
+                        </div>
+                        <div class="inline-field ats-artifact-rule-row">
+                            <span>预期编译产物规则</span>
+                            <div id="build-artifact-rules" class="field-hint" aria-live="polite">等待构建服务加载产物规则</div>
+                        </div>
+                    </div>
+                    <div class="compact-stack">
+                        <div class="ui-action-group">
+                            <label class="ui-choice-row"><input type="checkbox" id="automation-gsi-enabled" data-change="syncPartitionFields"><span id="automation-gsi-caption">GSI / Vendor Boot 烧写（可选）</span></label>
+                            <label class="ui-choice-row" id="automation-gki-field" hidden><input type="checkbox" id="automation-gsi-gki" checked data-change="invalidateRunPreflight">GKI（关闭时烧写 boot 分区）</label>
+                        </div>
+                        <div id="automation-gsi-fields" class="ui-form-grid ui-form-grid--wide ats-gsi-image-grid" hidden>
+                            <label>Google System 镜像（可选）
+                                <div class="inline-field">
+                                    <input class="ui-control ui-control--dense" id="automation-gsi-system" placeholder="Controller system.img" data-input="onPartitionImageInput">
+                                    <div class="ui-action-group">
+                                        <button type="button" data-click="browseLocalAutomationFirmware" data-a0="automation-gsi-system" data-busy-size="short">本机</button>
+                                        <button type="button" data-click="browsePartitionImage" data-a0="automation-gsi-system" data-busy-size="plain">服务器</button>
+                                    </div>
+                                </div>
+                                <span id="automation-gsi-system-hint" class="field-hint" aria-live="polite">选择本机上传或 Controller 镜像</span>
+                            </label>
+                            <label>预期 System Fingerprint
+                                <input class="ui-control ui-control--dense" id="automation-gsi-fingerprint" placeholder="ro.system.build.fingerprint" data-input="invalidateRunPreflight">
+                            </label>
+                        </div>
+                    </div>
+                    <div class="compact-stack" data-stage-retry-options="firmware" role="group" aria-label="固件与构建阶段重试" hidden>
+                        <span>固件与构建阶段重试（可选）</span>
+                        <div class="ui-form-grid ui-form-grid--wide" data-stage-retry-fields="firmware"></div>
+                    </div>
+                </div>
+            </section>
+            <div class="device-execution-column" data-task-step="2">
+                <section class="panel test-panel" aria-labelledby="ats-execution-device-heading">
+                    <div class="panel-header ui-panel-heading guided-header">
+                        <span class="task-section-status" id="step-3"></span>
+                        <div class="guided-copy">
+                            <div id="ats-execution-device-heading">执行设备</div>
+                        </div>
+                    </div>
+                    <div class="panel-body compact-stack">
+                        <label>测试主机
+                            <select class="ui-control ui-control--dense" id="automation-worker" data-change="onAutomationWorkerChange">
+                                <option value="ats-worker-controller">Controller / Local Worker</option>
+                            </select>
+                        </label>
+                        <fieldset class="device-field" aria-labelledby="device-selection-label">
+                            <div class="device-field-header">
+                                <div class="device-field-copy">
+                                    <span id="device-selection-label" class="device-field-title">目标设备（烧写模式限选 1 台）</span>
+                                    <span class="field-hint">未勾选时自动选择空闲设备</span>
+                                </div>
+                                <button type="button" data-click="loadDevices" data-a0="true" data-busy-size="short">刷新</button>
+                            </div>
+                            <div id="automation-device-list" class="checkbox-list device-checkbox-grid ui-scroll--stable"></div>
+                        </fieldset>
+                    </div>
+                </section>
+                <section class="panel test-panel" aria-labelledby="ats-device-environment-heading">
+                    <div class="panel-header ui-panel-heading guided-header">
+                        <div class="guided-copy"><div id="ats-device-environment-heading">测试前设备环境（可选）</div></div>
+                    </div>
+                    <div class="panel-body compact-stack">
+                        <div class="compact-stack">
+                            <div class="ui-action-group" id="automation-preparations">
+                                <label class="ui-choice-row"><input type="checkbox" value="stay_awake" data-change="changePreparation" data-r0="el">充电时常亮</label>
+                                <label class="ui-choice-row"><input type="checkbox" value="animations_off" data-change="changePreparation" data-r0="el">关闭系统动画</label>
+                                <label class="ui-choice-row"><input type="checkbox" value="wifi_on" data-change="changePreparation" data-r0="el">启用 Wi-Fi（已有网络）</label>
+                            </div>
+                            <div id="automation-preparation-order" class="ats-preparation-order" role="list" aria-label="设备准备执行顺序"></div>
+                            <p class="ats-help field-hint">按列表顺序执行；连接并验证 Wi-Fi 时不重复启用已有网络。</p>
+                        </div>
+                        <div class="inline-field">
+                            <label class="ui-choice-row"><input type="checkbox" id="automation-wifi-enabled" data-change="onWorkflowWifiChange">连接并验证 Wi-Fi（可选）</label>
+                            <button type="button" data-click="useDefaultWorkflowWifi" data-busy-size="long">使用默认 Wi-Fi</button>
+                        </div>
+                        <div id="automation-wifi-ssid-field">
+                            <input class="ui-control ui-control--dense" id="automation-wifi-ssid" maxlength="32" aria-label="已配置的 Wi-Fi SSID" data-input="invalidateRunPreflight" placeholder="请输入已配置的 SSID" disabled>
+                        </div>
+                        <div class="compact-stack" data-stage-retry-options="device" role="group" aria-label="Wi-Fi 连接重试">
+                            <div class="compact-stack" data-stage-retry-fields="device"></div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+            <section class="panel test-panel device-preparation-panel" data-task-step="2">
+                <div class="panel-header ui-panel-heading guided-header">
                     <div class="guided-copy">
-                        <div>设备与连接</div>
-                        <div class="panel-description">选择执行主机与设备，按需配置恢复及网络</div>
+                        <div>设备准备</div>
                     </div>
                 </div>
                 <div class="panel-body compact-stack">
-                    <label>测试主机
-                        <select id="automation-worker" data-change="onAutomationWorkerChange">
-                            <option value="ats-worker-controller">Controller / Local Worker</option>
+                    <label>Bootloader 状态
+                        <select class="ui-control ui-control--dense" id="automation-bootloader" data-change="syncPartitionFields">
+                            <option value="keep">保持当前状态（GSI 烧写按需解锁）</option>
+                            <option value="unlock">解锁设备</option>
+                            <option value="lock">锁定设备</option>
+                        </select>
+                        <span class="field-hint">实际改变锁定状态前须配置 AOA 恢复；状态已满足时跳过操作。</span>
+                    </label>
+                    <label><span id="automation-aoa-caption">设备 AOA（可选）</span>
+                        <select class="ui-control ui-control--dense" id="automation-aoa-profile" data-change="onAoaProfileChange">
+                            <option value="off">不执行 AOA</option>
                         </select>
                     </label>
-                    <fieldset class="device-field" aria-labelledby="device-selection-label">
-                        <div class="device-field-header">
-                            <div class="device-field-copy">
-                                <span id="device-selection-label" class="device-field-title">目标设备（烧写模式限选 1 台）</span>
-                                <span class="field-hint">未勾选时按 Profile 规则自动选择空闲设备</span>
-                            </div>
-                            <button type="button" data-click="loadDevices" data-a0="true" data-busy-size="short">刷新</button>
-                        </div>
-                        <div id="automation-device-list" class="checkbox-list device-checkbox-grid ui-scroll--stable"></div>
-                    </fieldset>
-                    <div class="form-row ui-form-grid ui-form-grid--wide">
-                        <label><span id="automation-aoa-caption">AOA 恢复（可选）</span>
-                            <select id="automation-aoa-profile" data-change="onAoaProfileChange">
-                                <option value="">沿用任务模板</option>
-                                <option value="off">不执行 AOA</option>
-                            </select>
-                        </label>
-                        <label>ADB 恢复等待（秒，0 沿用配置）
-                            <input id="automation-aoa-wait" type="number" min="0" max="600" value="0" data-input="invalidateRunPreflight">
-                        </label>
+                    <label>ADB 恢复等待（秒，0 沿用配置）
+                        <input class="ui-control ui-control--dense" id="automation-aoa-wait" type="number" min="0" max="600" value="0" data-input="invalidateRunPreflight">
+                    </label>
+                    <label id="automation-aoa-replay-field">AOA 执行策略
+                        <select class="ui-control ui-control--dense" id="automation-aoa-replay" data-change="onAoaReplayChange">
+                            <option value="auto">ADB 不可用时恢复</option>
+                            <option value="always">烧写后强制回放</option>
+                        </select>
+                    </label>
+                    <label id="automation-gsi-recovery-field" hidden>GSI 后 AOA
+                        <select class="ui-control ui-control--dense" id="automation-gsi-recovery-profile" data-change="invalidateRunPreflight">
+                            <option value="">不执行 AOA（仅检测 ADB）</option>
+                        </select>
+                    </label>
+                </div>
+            </section>
+            <section class="panel device-selector-panel" data-task-step="2">
+                <div class="panel-header ui-panel-heading guided-header">
+                    <div class="guided-copy"><div>自动选设备规则（可选）</div></div>
+                </div>
+                <div class="panel-body compact-stack">
+                    <div class="ui-form-grid ui-form-grid--wide ats-device-rule-grid">
+                        <label>设备数量<input class="ui-control ui-control--dense" id="automation-selector-count" type="number" min="1" max="32" value="1" data-input="invalidateRunPreflight"></label>
+                        <label>产品<input class="ui-control ui-control--dense" id="automation-selector-product" maxlength="128" data-input="invalidateRunPreflight"></label>
+                        <label>Android 版本<input class="ui-control ui-control--dense" id="automation-selector-android_version" maxlength="128" data-input="invalidateRunPreflight"></label>
+                        <label>板型包含<input class="ui-control ui-control--dense" id="automation-selector-board" maxlength="128" data-input="invalidateRunPreflight"></label>
+                        <label>设备变体<input class="ui-control ui-control--dense" id="automation-selector-variant" maxlength="128" data-input="invalidateRunPreflight"></label>
+                        <label>构建版本<input class="ui-control ui-control--dense" id="automation-selector-build_id" maxlength="128" data-input="invalidateRunPreflight"></label>
+                        <label>序列号前缀<input class="ui-control ui-control--dense" id="automation-selector-serial_prefix" maxlength="128" data-input="invalidateRunPreflight"></label>
                     </div>
-                    <label id="automation-aoa-replay-field" class="ui-choice-row"><input id="automation-aoa-replay" type="checkbox" data-change="onAoaReplayChange"> 烧写后必须回放（默认仅在 ADB 不可用时恢复）</label>
-                    <p class="field-hint">AOA 配置从当前账号的 AOA 工作台读取；烧写后仅在设备 ADB 不可用时触发恢复，由服务器冻结并校验配置、固件兼容声明及 USB 物理身份。</p>
-                    <label for="automation-wifi-ssid">连接并验证 Wi-Fi（可选）</label>
-                    <div class="inline-field">
-                        <input id="automation-wifi-ssid" maxlength="32" data-input="invalidateRunPreflight" placeholder="留空跳过 Wi-Fi">
-                        <button type="button" data-click="useDefaultWorkflowWifi" data-busy-size="long">使用默认 Wi-Fi</button>
-                    </div>
-                    <p class="field-hint ats-help">复用测试界面保存的 SSID 和密码；仅保存 SSID，执行时由服务端读取凭据。仅支持单设备，验证失败不会启动测试。</p>
                 </div>
             </section>
             <section class="panel test-panel" data-task-step="3">
                 <div class="panel-header ui-panel-heading guided-header">
-                    <span class="step-index">3</span>
                     <div class="guided-copy">
                         <div>测试配置</div>
-                        <div class="panel-description">测试范围、失败 Retry 与高级参数</div>
+                        <div class="panel-description">配置测试范围与重试策略</div>
                     </div>
+                    <label class="ui-choice-row ats-test-enable"><input type="checkbox" id="automation-test-enabled" checked data-change="onAutomationTestModeChange">执行测试</label>
                 </div>
                 <div class="panel-body compact-stack">
+                    <input type="hidden" id="automation-test-mode" value="normal">
+                    <p class="field-hint ats-help" data-test-skipped hidden>仅执行已配置的固件及设备准备操作，不启动测试。</p>
+                    <div class="compact-stack" data-test-config>
                     <div class="form-row ui-form-grid ui-form-grid--wide">
-                        <label>测试执行方式
-                            <select id="automation-test-mode" data-change="onAutomationTestModeChange">
-                                <option value="">沿用模板（模板含历史报告时按 Retry 执行）</option>
-                                <option value="normal">正常测试（重跑选定的测试范围）</option>
-                                <option value="retry">指定历史报告 Retry（只重跑报告内失败用例）</option>
-                                <option value="skip">不执行测试（仅固件准备）</option>
-                            </select>
-                        </label>
-                        <label>测试类型
-                            <select id="automation-test-type" data-change="onTestTypeChange">
+                        <div class="modal-form-row">
+                            <label for="automation-test-type">测试类型</label>
+                            <select class="ui-control ui-control--dense" id="automation-test-type" data-change="onTestTypeChange">
                                 <option value="CTS">CTS</option>
                                 <option value="GSI">GSI</option>
                                 <option value="GTS">GTS</option>
@@ -380,78 +630,78 @@
                                 <option value="VTS">VTS</option>
                                 <option value="APTS">APTS</option>
                             </select>
-                        </label>
-                    </div>
-                    <label>测试套件
-                            <select id="automation-test-suite" data-change="onTestSuiteChange">
+                        </div>
+                        <div class="modal-form-row">
+                            <label for="automation-test-suite">测试套件</label>
+                            <select class="ui-control ui-control--dense" id="automation-test-suite" data-change="onTestSuiteChange">
                                 <option value="">自动匹配最新套件</option>
                             </select>
-                    </label>
-                    <label>测试模块
-                        <input id="automation-test-module" data-input="invalidateRunPreflight">
-                    </label>
-                    <div class="compact-stack" id="automation-retry-fields" hidden>
-                        <label for="automation-retry-dir">历史报告目录（原始结果目录名）</label>
-                        <div class="inline-field">
-                            <input id="automation-retry-dir" maxlength="256" readonly placeholder="通过「选择报告」挑选历史报告目录" aria-describedby="automation-retry-summary">
-                            <button type="button" data-click="browseRetryReports" data-busy-size="long"><span aria-hidden="true">📁</span> 选择报告</button>
                         </div>
-                        <select id="automation-retry-report-options" aria-label="选择原始报告文件夹" data-change="selectRetryReport" hidden></select>
+                    </div>
+                    <div class="modal-form-row">
+                        <label for="automation-test-module">测试模块</label>
+                        <input type="text" id="automation-test-module" class="ui-control ui-control--dense ui-mono" placeholder="请输入测试模块" spellcheck="false" autocomplete="off" data-input="onAutomationTestScopeInput">
+                    </div>
+                    <div class="modal-form-row">
+                        <label for="automation-test-case">测试用例</label>
+                        <input type="text" id="automation-test-case" class="ui-control ui-control--dense ui-mono" placeholder="请输入测试用例" spellcheck="false" autocomplete="off" data-input="onAutomationTestScopeInput">
+                    </div>
+                    <div class="compact-stack" id="automation-retry-fields">
+                        <div class="modal-form-row">
+                            <label for="automation-retry-dir">测试报告</label>
+                            <div class="inline-field ats-retry-report-row">
+                                <input type="text" id="automation-retry-dir" class="ui-control ui-control--dense ui-mono" maxlength="256" autocomplete="off" spellcheck="false" data-input="onRetryReportInput" placeholder="输入或选择历史报告，仅用于 Retry" aria-describedby="automation-retry-summary">
+                                <div class="ui-action-group">
+                                    <button type="button" data-click="browseRetryReports" data-busy-size="long"><span aria-hidden="true">📁</span> 选择报告</button>
+                                    <button type="button" data-click="clearRetryReportSelection" data-a0="true" data-busy-size="short" hidden>清除</button>
+                                </div>
+                            </div>
+                        </div>
                         <input id="automation-retry-source" type="hidden">
                         <p id="automation-retry-summary" class="field-hint" aria-live="polite">选择历史报告后，使用当前测试主机与套件重跑其中的失败用例；不重新构建或烧写。</p>
                     </div>
-                    <div class="ui-panel-heading"><strong>失败用例自动 Retry</strong></div>
-                    <div class="form-row ui-form-grid ui-form-grid--wide">
-                        <label>失败用例自动重试上限<input id="automation-max-retries" type="number" min="0" max="5" value="0" data-input="invalidateRunPreflight"></label>
-                        <label>重试间隔（秒）<input id="automation-retry-delay" type="number" min="10" max="3600" value="60" data-input="invalidateRunPreflight"></label>
+                    <section class="ui-panel-frame" data-auto-retry>
+                        <div class="ui-panel-heading"><strong>自动 Retry</strong></div>
+                        <div class="ats-wizard-group-body compact-stack">
+                        <div class="form-row ui-form-grid ui-form-grid--wide">
+                            <label>Retry 次数（0 关闭）<input class="ui-control ui-control--dense" id="automation-max-retries" type="number" min="0" max="5" value="0" data-input="syncAutoRetryState"></label>
+                            <label>重试间隔（秒）<input class="ui-control ui-control--dense" id="automation-retry-delay" type="number" min="10" max="3600" value="60" data-input="invalidateRunPreflight"></label>
+                        </div>
+                        <p class="field-hint ats-help">仅重试本次报告的失败用例，不重复编译或烧写；异常、未知结果及取消不重试。</p>
+                        </div>
+                    </section>
+                    <section class="ui-panel-frame" data-advanced-test-options>
+                        <div class="ui-panel-heading"><strong>高级测试参数（可选）</strong></div>
+                        <div class="ats-wizard-group-body compact-stack">
+                        <div class="ui-form-grid ui-form-grid--wide ats-test-advanced-grid">
+                            <label>分片数（0 跟随设备）<input class="ui-control ui-control--dense" id="automation-shard-count" type="number" min="0" max="32" value="0" data-input="invalidateRunPreflight"></label>
+                            <label>测试执行超时（秒，0 使用默认）<input class="ui-control ui-control--dense" id="automation-execution-timeout" type="number" min="0" max="604800" value="0" data-input="invalidateRunPreflight"></label>
+                            <label>无输出超时（秒，0 关闭）<input class="ui-control ui-control--dense" id="automation-idle-timeout" type="number" min="0" max="86400" value="0" data-input="invalidateRunPreflight"></label>
+                        </div>
+                        <p class="field-hint ats-help">超时非零值至少 60 秒；分片由同一 Worker 的 Tradefed 统一分配和汇总。</p>
+                        </div>
+                    </section>
                     </div>
-                    <p class="field-hint ats-help">0 表示关闭。失败用例自动 Retry 仅针对本次任务归档的失败用例，沿用主机及套件，不重复构建或烧写；执行异常、未知结果及取消不重试。需要按历史报告重跑失败用例时，请在上方选择「指定历史报告 Retry」。</p>
-                    <details class="advanced-test-options">
-                        <summary>高级测试参数（可选）</summary>
-                        <div class="plan-options" id="automation-preparations">
-                            <label><input type="checkbox" value="stay_awake" data-change="changePreparation" data-r0="el">充电时常亮</label>
-                            <label><input type="checkbox" value="animations_off" data-change="changePreparation" data-r0="el">关闭系统动画</label>
-                            <label><input type="checkbox" value="wifi_on" data-change="changePreparation" data-r0="el">启用 Wi-Fi（已有网络）</label>
-                        </div>
-                        <div id="automation-preparation-order" class="history-help"></div>
-                        <div class="history-filters">
-                            <label>分片数（0 跟随设备）<input id="automation-shard-count" type="number" min="0" max="32" value="0" data-input="invalidateRunPreflight"></label>
-                            <label>排队超时（秒，0 使用默认）<input id="automation-queue-timeout" type="number" min="0" max="604800" value="0" data-input="invalidateRunPreflight"></label>
-                            <label>测试执行超时（秒，0 使用默认）<input id="automation-execution-timeout" type="number" min="0" max="604800" value="0" data-input="invalidateRunPreflight"></label>
-                            <label>无输出超时（秒，0 关闭）<input id="automation-idle-timeout" type="number" min="0" max="86400" value="0" data-input="invalidateRunPreflight"></label>
-                        </div>
-                        <p class="history-help">超时非零值至少 60 秒；准备动作按勾选顺序在执行测试前进行。分片由同一 Worker 的 Tradefed 统一分配和汇总。</p>
-                        <div class="history-filters">
-                            <label>自动选择设备数量<input id="automation-selector-count" type="number" min="1" max="32" value="1" data-input="invalidateRunPreflight"></label>
-                            <label>产品<input id="automation-selector-product" maxlength="128" data-input="invalidateRunPreflight"></label>
-                            <label>设备变体<input id="automation-selector-variant" maxlength="128" data-input="invalidateRunPreflight"></label>
-                            <label>构建版本<input id="automation-selector-build_id" maxlength="128" data-input="invalidateRunPreflight"></label>
-                            <label>Android 版本<input id="automation-selector-android_version" maxlength="128" data-input="invalidateRunPreflight"></label>
-                            <label>板型包含<input id="automation-selector-board" maxlength="128" data-input="invalidateRunPreflight"></label>
-                            <label>序列号前缀<input id="automation-selector-serial_prefix" maxlength="128" data-input="invalidateRunPreflight"></label>
-                        </div>
-                        <label>附加 test_plan JSON
-                            <textarea id="automation-test-plan" placeholder='{"retry": false}' data-input="invalidateRunPreflight"></textarea>
-                        </label>
-                    </details>
                 </div>
             </section>
             </div>
-            <section class="panel launch-panel" data-task-step="4">
-                <div class="panel-header ui-panel-heading guided-header launch-panel-header">
-                    <span class="step-index" id="step-4">4</span>
-                    <div class="guided-copy">
-                        <div>确认与启动</div>
-                        <div class="panel-description">预检通过后才创建任务</div>
-                    </div>
-                </div>
-                <div class="panel-body launch-body">
-                    <p class="field-hint" id="task-review-flow" aria-live="polite"></p>
-                    <div class="task-review" id="task-review" aria-live="polite"></div>
-                    <div id="automation-preflight" class="preflight-result idle">
-                        <strong>等待预检</strong>
-                        <span>启动前会检查执行主机、命令 Agent、磁盘/内存、套件、设备通道和固件来源。</span>
-                    </div>
+            <section class="launch-panel" data-task-step="4" aria-label="确认与启动">
+                <div class="launch-body">
+                    <div class="task-review ui-form-grid ui-form-grid--wide" id="task-review" aria-live="polite"></div>
+                    <section id="automation-preflight" class="ui-panel-frame preflight-result idle" aria-labelledby="automation-preflight-title" aria-live="polite">
+                        <div class="ui-panel-heading ats-preflight-heading">
+                            <strong id="automation-preflight-title">执行预检</strong>
+                            <div class="ui-toolbar-actions">
+                                <span class="ui-meta" data-preflight-metrics hidden></span>
+                                <span class="ui-status" data-preflight-status>等待预检</span>
+                                <button type="button" id="automation-preflight-cancel" class="btn-xs" data-click="cancelCurrentPreflightTask" data-busy-size="short" hidden>取消预检</button>
+                            </div>
+                        </div>
+                        <div class="ats-wizard-group-body" data-preflight-progress aria-live="off" hidden></div>
+                        <div class="ats-wizard-group-body" data-preflight-body>
+                            <p class="ats-help field-hint">服务端将检查主机及 Agent、资源、套件、设备与固件；创建任务时再次校验。</p>
+                        </div>
+                    </section>
 
                 </div>
             </section>
@@ -460,92 +710,19 @@
     <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" data-click="closeAtsDialog" data-busy-size="short">取消</button><button type="button" id="task-wizard-back" data-click="moveTaskWizardStep" data-a0="-1" disabled data-busy-size="plain">上一步</button><button type="button" id="task-wizard-next" class="primary" data-click="moveTaskWizardStep" data-a0="1" data-busy-size="plain">下一步</button><button type="button" data-task-final hidden id="automation-preflight-run" data-click="preflightRunOnly" data-busy-size="plain">运行预检</button><button type="button" id="automation-add-plan-step" data-task-final hidden data-click="addCurrentRunToPlan" data-busy-size="long">加入定时计划</button><button type="button" data-task-final hidden id="automation-create-run" class="primary create-run-button" data-click="createRun" data-busy-size="long">预检并启动</button></div>
   </div>
 </div>
-<div id="workflow-pane-events" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="workflow-pane-events-title">
-  <div class="modal-content modal-xl modal-pin tech-dialog">
-    <svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-events-title">任务运行详情</h2></div><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body ats-modal-body"><section class="monitor-detail-pane">
-        <section class="panel stage-panel">
-            <div class="panel-header ui-panel-heading stage-header">
-                <div class="stage-title-block">
-                    <span class="stage-nav-label">运行详情</span>
-                    <span class="panel-description">选中 Run 的日志、阶段与证据</span>
-                </div>
-                <div class="log-actions">
-
-                    <button id="events-trace-button" type="button" data-click="loadTraceSelected" disabled data-busy-size="plain">链路详情</button>
-                    <button type="button" data-click="refreshSelectedEvents" data-busy-size="plain">刷新事件</button>
-                </div>
-            </div>
-
-            <div class="stage-pane monitor-events-body"><div id="task-detail-summary" class="ui-panel-frame task-detail-summary"></div>
-                <div id="events-source-strip" class="events-toolbar" hidden></div>
-                <div id="events-related-alerts" class="events-toolbar" hidden></div>
-                <div class="events-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
-                    <div class="events-heading">
-                        <span id="events-title">运行日志</span>
-                        <span id="run-log-links" class="event-columns-hint">时间 · 级别 · 来源 · 阶段 · 消息</span>
-                    </div>
-                    <div class="log-actions log-toolbar-actions ui-toolbar-actions">
-                        <input id="events-search" class="log-search" type="search" placeholder="搜索日志" data-input="renderEventLog">
-                        <select id="events-level" class="log-level" data-change="renderEventLog">
-                            <option value="">全部级别</option>
-                            <option value="error">ERROR</option>
-                            <option value="warning">WARN</option>
-                            <option value="info">INFO</option>
-                        </select>
-                        <label class="auto-follow ui-choice-row"><input id="events-auto-follow" type="checkbox" checked> 跟随最新</label>
-                        <button type="button" data-click="copyEventLog" data-busy-size="short">复制</button>
-                        <button type="button" data-click="downloadEventLog" data-busy-size="short">下载</button>
-                    </div>
-                </div>
-                <details class="live-progress" open><summary>模块与准备进度（日志观测，最终结果以归档报告为准）</summary><div id="automation-live-progress" aria-live="polite">尚无模块进度</div></details>
-                <div id="automation-events" class="events log-console muted ui-scroll--stable">选择一条运行查看 Controller、Worker 与 Cluster Job 时间线。</div>
-            </div>
-        </section>
-    </section></div>
-
-  </div>
-</div>
-    <div id="ats-trace-backdrop" class="trace-backdrop" data-click="closeTrace"></div>
-    <aside id="ats-trace-drawer" class="trace-drawer" role="dialog" aria-modal="true" aria-labelledby="trace-title" aria-hidden="true" tabindex="-1">
-        <div class="trace-header">
-            <span id="trace-title" class="muted">运行链路</span>
-            <button type="button" data-click="closeTrace" data-busy-size="short">关闭</button>
-        </div>
-        <div class="trace-body">
-            <section class="trace-section">
-                <div class="trace-section-title">提交 (Gerrit)</div>
-                <div id="trace-commit" class="trace-grid muted">-</div>
-            </section>
-            <section class="trace-section">
-                <div class="trace-section-title">构建任务</div>
-                <div id="trace-build" class="trace-grid muted">-</div>
-            </section>
-            <section class="trace-section">
-                <div class="trace-section-title">固件产物</div>
-                <div id="trace-artifact" class="trace-grid muted">-</div>
-            </section>
-            <section class="trace-section">
-                <div class="trace-section-title">集群测试</div>
-                <div id="trace-test" class="trace-grid muted">-</div>
-            </section>
-            <section class="trace-section">
-                <div class="trace-section-title">报告</div>
-                <div id="trace-report" class="trace-grid muted">-</div>
-            </section>
-        </div>
-    </aside>
-
     <script src="/static/js/utils.js"></script>
+    <script src="/static/js/embedded-ui/task-progress.js"></script>
+    <script src="/static/js/chunk-upload.js"></script>
     <script src="/static/js/shell/act-bridge.js"></script>
     <script src="/automation/state.js"></script>
     <script src="/automation/patch-utils.js"></script>
     <script src="/automation/view-restore.js"></script>
     <script src="/automation/build-config.js"></script>
+    <script src="/automation/build-env.js"></script>
     <script src="/automation/devices.js"></script>
     <script src="/automation/runs.js"></script>
     <script src="/automation/events.js"></script>
+    <script src="/automation/system-events.js"></script>
     <script src="/automation/build-jobs.js"></script>
     <script src="/automation/run-launch.js"></script>
     <script src="/automation/plans.js"></script>

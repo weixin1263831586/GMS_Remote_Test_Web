@@ -7,7 +7,7 @@
 - `GET /api/tools/vpn-proxy/status`：本机 systemd 的 `is-active` 检查 + 已部署 `/etc/rk-vpn-proxy/config.json` + **仅回环** `127.0.0.1:<stats_port>/api/stats` 客户端统计。统计接口来自上游 `client-stats.sh web` 对应的 `scripts/client_stats.py --serve`，安装服务通常为 `rk-vpn-proxy-stats.service`。
 - 客户端的“当前接入”来自代理端口 TCP ESTABLISHED 连接；“最近活跃”来自 Squid 日志最近 300 秒请求。两者不同；如果 `ss` 或日志不可读，UI 显示数据源不可用，**不能把失败当成无客户端**。
 - `POST /api/tools/vpn-proxy/control`：需要管理员二次验证，只能 `start` / `stop`。不接受任意命令、服务名、Host/URL。启动先运行防火墙服务再运行代理；停止仅停止代理，**不停止 kill-switch**。
-- 安装命令从已部署配置的 `advertise_host`、`installer_port`、`installer_enabled` 生成。前端只复制命令，不会直接在其他客户端执行。执行前必须把目标客户端 IP 纳入 `allowed_clients`；客户端代码及初始公钥必须从可信渠道取得，不执行 HTTP 下载的脚本。
+- 安装命令从已部署配置的 `advertise_host`、`installer_port`、`installer_enabled` 及已安装安装脚本的 SHA-256 生成。前端只复制命令，不会直接在其他客户端执行。执行前必须把目标客户端 IP 纳入 `allowed_clients`；命令下载安装脚本后先校验固定 SHA-256，安装脚本再下载并校验内置根公钥的客户端包（`/client-bundle.zip`）。
 
 ## 主机部署前提
 
@@ -47,10 +47,16 @@ DIRECT 流量不经过 Controller，监控数据仅代表服务端可见流量�
 
 域名后缀增删通过原有 routing-control 提权 API 及 Controller 固定域名操作完成，每次只变更一条规则；旧控制器未宣告能力时禁用编辑。发布历史展示 Controller 返回的最近版本元数据，不替代签名归档或客户端生效证明。
 
-GMS 在已配置分流且签名发布版本确认时默认提供本地可信运行时安装命令（从已验证 checkout 根目录执行，需独立取得 trusted-public.pem）。配置未迁移或未确认签名版本时均拒绝生成安装命令；vpn-proxy 的可执行 HTTP 安装入口（`/install.sh`、`/install.ps1`）对授权来源返回 410，GMS 也不再生成远程下载执行命令。GMS 只从 routing-get 读取已批准身份及当前版本签名监听观测数量，不能将客户端自报等同于实际规则验证。
+GMS 在已配置分流且签名发布版本确认时默认提供 Linux/Windows 一键安装命令。命令只下载授权安装服务上的 `/install.sh` 或 `/install.ps1` 并校验 Controller 固定的 SHA-256 后执行；安装脚本内固定客户端包 `/client-bundle.zip` 的 SHA-256，包内包含已审核根公钥 `trusted-public.pem` 与客户端运行时，安装脚本校验后调用 `service-install --bootstrap-proxy <部署代理> --configure-proxy`。未准备签名材料时安装服务返回 410，GMS 拒绝生成安装命令。配置未迁移或未确认签名版本时同样拒绝。GMS 从 routing-get 读取已批准身份及当前版本签名监听观测数量，不能将客户端自报等同于实际规则验证。
 
 回执的状态接口在 `routing.receipt_summary` 之外返回 `receipt_evidence`
 （固定为 `owned-child-listener-observed`）和 `receipt_scope`
 （固定为 `controlled-listener-observation`），只有在证据类型、注册数与观测数都通过校验时才出现。
 它表示受控客户端子进程报告了当前发布版本的监听状态，不表示客户端已下载、业务域名分流正确、
 内核防火墙或限速策略已生效；面板文案同样只说“监听回执”，并同时显示“实际规则生效未知”。
+
+## 客户端身份审核
+
+安装客户端后，管理员在代理管理弹框展开“客户端身份审核”，点击“加载 / 刷新列表”。通过独立可信渠道核对客户端安装输出或 status 中的完整 SHA-256 指纹，再批准申请。IP 仅供定位，不能代替指纹。已登记的客户端保留原身份，未登记且不携带公钥的旧客户端需要升级。
+
+列表和审批通过需要管理员二次验证的 `/api/tools/vpn-proxy/identities` 接口访问本机控制套接字。拒绝申请或吊销身份都会阻止后续回执。解除屏蔽后仍需批准。回执身份与网络白名单独立，停用代理访问请在客户端列表中操作。

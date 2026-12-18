@@ -155,6 +155,8 @@ class AnalysisEventStoreTests(unittest.TestCase):
         self.assertEqual(mask_secrets("api_key=abcd1234 后续说明"), "api_key=*** 后续说明")
         # 无凭据文本原样保留。
         self.assertEqual(mask_secrets("no secrets here"), "no secrets here")
+        self.assertNotIn("secretpass", mask_secrets("https://alice:secretpass@example.test/api"))
+        self.assertNotIn("sk-live-999999", mask_secrets("failed with sk-live-999999"))
 
     def test_describe_tool_call_includes_keywords_before_path(self):
         """codesearch 类检索：keywords 是比 path 更强的身份信号，排在前面。"""

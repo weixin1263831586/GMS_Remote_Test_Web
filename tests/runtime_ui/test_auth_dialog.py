@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
@@ -252,17 +253,25 @@ class AuthDialogTests(RuntimeUiHarness):
                         page.evaluate("ModalManager.closeAll(); state.authGateDismissed = false")
                         if mode == 'elevation':
                             page.locator('#auth-close').click()
+                            expect(page.locator('#auth-gate')).to_be_hidden()
                             page.evaluate("ModalManager.open('elevate-modal')")
+                            expect(page.locator('#elevate-modal')).to_have_class(re.compile(r'\bshow\b'))
+                            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
                             selector = '#elevate-password'
                         else:
-                            page.evaluate("state.authBootstrapTokenRequired = true; showAuthGate(" + (
-                                'true' if mode == 'setup' else 'false') + ")")
+                            page.evaluate(
+                                "async setup => { state.authBootstrapTokenRequired = true; await showAuthGate(setup); }",
+                                mode == 'setup',
+                            )
+                            expect(page.locator('#auth-gate')).to_be_visible()
                             selector = '#auth-password'
                         field = page.locator(selector)
+                        expect(field).to_be_visible()
                         wrapper = field.locator('..')
                         toggle = wrapper.locator('button.password-visibility-toggle')
                         expect(toggle).to_have_count(1)
                         field.fill('isolated-render-fixture-long-password')
+                        expect(field).to_have_value('isolated-render-fixture-long-password')
                         for kind in ('password', 'text'):
                             expect(field).to_have_attribute('type', kind)
                             geometry = wrapper.evaluate("""el => {

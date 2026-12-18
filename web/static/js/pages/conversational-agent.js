@@ -659,7 +659,7 @@ function renderAgentMessages(session) {
     if (lastAutoOpen) {
         agentHandledAutoOpenMessageIds.add(lastAutoOpen.id);
         if (lastAutoOpen.data.page !== getCurrentPageName()) {
-            setTimeout(() => switchPage(lastAutoOpen.data.page, null), 0);
+            window.GmsResources.timeout(() => switchPage(lastAutoOpen.data.page, null), 0);
         }
     }
 }
@@ -669,7 +669,9 @@ function renderAgentMessages(session) {
 const AGENT_PIPELINE_STAGES = [
     'queued', 'jenkins_queued', 'jenkins_building', 'artifact_ready', 'artifact_fetching',
     'waiting_device', 'device_locked', 'flashing', 'flash_completed',
-    'aoa_recovering', 'post_flash_verifying', 'flash_verified', 'wifi_connecting',
+    'aoa_recovering', 'post_flash_verifying', 'flash_verified',
+    'gsi_flashing', 'gsi_verifying', 'bootloader_preparing', 'bootloader_verifying',
+    'wifi_connecting',
     'testing', 'test_running', 'report_collecting', 'analyzing', 'reporting', 'completed',
 ];
 const AGENT_STAGE_LABELS_ZH = {
@@ -677,7 +679,10 @@ const AGENT_STAGE_LABELS_ZH = {
     artifact_fetching: '固件下载中',
     artifact_ready: '固件就绪', waiting_device: '等待设备', device_locked: '设备已锁',
     flashing: '刷机中', flash_completed: '刷机完成', aoa_recovering: '恢复 USB 调试',
-    post_flash_verifying: '固件校验中', flash_verified: '固件已校验', wifi_connecting: '连接并验证 Wi-Fi', testing: '启动测试',
+    post_flash_verifying: '固件校验中', flash_verified: '固件已校验',
+    gsi_flashing: 'GSI 镜像烧写中', gsi_verifying: 'GSI 版本校验中',
+    bootloader_preparing: 'Bootloader 准备中', bootloader_verifying: 'Bootloader 校验中',
+    wifi_connecting: '连接并验证 Wi-Fi', testing: '启动测试',
     test_running: '测试中', report_collecting: '收集报告', analyzing: '分析中',
     reporting: '上报中', completed: '完成',
 };
@@ -749,13 +754,7 @@ function agentArtifactDownloadHtml(download) {
 }
 
 function formatAgentDuration(seconds) {
-    const value = Number(seconds);
-    if (!Number.isFinite(value) || value < 0) return '';
-    if (value > 0 && value < 1) return '不足 1 秒';
-    if (value < 60) return `${Math.round(value)} 秒`;
-    const minutes = Math.floor(value / 60);
-    const rest = Math.round(value % 60);
-    return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分钟`;
+    return formatDuration(seconds, {unit: 's', style: 'agent', fallback: ''});
 }
 
 // The running analysis owns the latest execution state, not later read-only queries.
@@ -1461,7 +1460,7 @@ function initAgentPage() {
                     }
                     event.preventDefault();
                     input.value = agentInputHistory[agentHistoryIndex];
-                    setTimeout(() => { input.selectionStart = input.selectionEnd = input.value.length; }, 0);
+                    window.GmsResources.timeout(() => { if (input.isConnected) input.selectionStart = input.selectionEnd = input.value.length; }, 0);
                 } else if (event.key === 'ArrowDown') {
                     if (agentHistoryIndex === -1) return;
                     event.preventDefault();
@@ -1472,7 +1471,7 @@ function initAgentPage() {
                         agentHistoryIndex = -1;
                         input.value = agentDraftInput;
                     }
-                    setTimeout(() => { input.selectionStart = input.selectionEnd = input.value.length; }, 0);
+                    window.GmsResources.timeout(() => { if (input.isConnected) input.selectionStart = input.selectionEnd = input.value.length; }, 0);
                 }
             });
 

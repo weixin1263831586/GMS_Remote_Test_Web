@@ -156,7 +156,7 @@ class BurnErrorSemanticsTests(unittest.TestCase):
         """A failed upload-lock cleanup still runs the device release callback."""
         released = []
 
-        async def track_release(owner, devices):
+        async def track_release(owner, devices, **_kwargs):
             released.append((owner, devices))
 
         runtime.configure_runtime(

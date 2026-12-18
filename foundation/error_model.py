@@ -108,6 +108,10 @@ class ApiError(Exception):
             payload['next_actions'] = list(self.next_actions)
         return payload
 
+    def task_failure(self) -> dict[str, Any]:
+        """JSON-safe error contract for a failed durable task (not an HTTP response)."""
+        return {**self.envelope(), "status": self.status_code}
+
     def to_response(self) -> JSONResponse:
         from fastapi.responses import JSONResponse
 

@@ -14,7 +14,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -32,7 +32,7 @@ from features.redmine.utils import (
 )
 from foundation.cache import TTLCache
 from foundation.outbound_aiohttp import create_async_http_session
-from foundation.timestamps import as_utc, instant_order_key, local_calendar_date, try_parse_utc, utc_iso
+from foundation.timestamps import as_utc, instant_order_key, local_calendar_date, local_clock, try_parse_utc, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -547,7 +547,7 @@ class RedmineClient:
     ) -> list[dict[str, Any]]:
         """Fetch recent open issues with journals for live reply statistics."""
         max_items = max(1, min(int(limit or 500), 1000))
-        cutoff = datetime.now() - timedelta(days=int(window_days)) if int(window_days or 0) > 0 else None
+        cutoff = local_clock() - timedelta(days=int(window_days)) if int(window_days or 0) > 0 else None
         filters: dict[str, Any] = {}
         if cutoff:
             filters["updated_on"] = f">={cutoff.date().isoformat()}"
@@ -561,7 +561,7 @@ class RedmineClient:
         candidates = []
         for issue in issues:
             updated = try_parse_utc(getattr(issue, "updated_on", None))
-            if cutoff and (not updated or updated < as_utc(cutoff, naive_timezone=None)):
+            if cutoff and (not updated or updated < as_utc(cutoff)):
                 continue
             candidates.append(issue)
 
@@ -682,7 +682,7 @@ class RedmineClient:
         }
         label_keys = {"day": "date", "week": "week", "month": "month", "year": "year"}
 
-        cutoff_date = (datetime.now() - timedelta(days=int(freshness_days))).date()
+        cutoff_date = (local_clock() - timedelta(days=int(freshness_days))).date()
 
         # 近期和较早数据共用区间查询，并用谓词再次校验边界。
         cutoff_iso = cutoff_date.isoformat()

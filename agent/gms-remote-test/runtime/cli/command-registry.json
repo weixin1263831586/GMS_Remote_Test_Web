@@ -1428,7 +1428,7 @@
   {
     "name": "gms-rt-devices-review-release",
     "summary": "Review release of an isolated claim after verifying remote exit",
-    "usage": "gms-rt-devices-review-release <device_id> <review_reason> --yes [--dry-run]",
+    "usage": "gms-rt-devices-review-release <device_id> <claim_id> <generation> [<review_reason> <expected_group_json>] --yes [--dry-run]",
     "category": "devices",
     "mode": "mutating",
     "requires_auth": true,

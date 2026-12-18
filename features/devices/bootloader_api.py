@@ -23,6 +23,7 @@ from foundation.remote_execution import (
 from foundation.responses import error_response, success_response
 from foundation.security import sanitize_device_ids
 from foundation.ssh_connection import open_sftp_channel
+from foundation.tasks import run_owned_thread
 
 from . import runtime
 from .locks import device_lock_manager
@@ -38,6 +39,7 @@ from .support import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+_BOOTLOADER_ANDROID_WAIT_SECONDS = 120
 
 
 def _api_success(data=None, message="操作成功"):
@@ -49,9 +51,7 @@ def _api_error(message, status_code=500):
 
 
 def _help_or_continue(help_requested: bool, method: str, path: str):
-    if runtime.generate_help_or_continue is None:
-        return None
-    return runtime.generate_help_or_continue(help_requested, method, path)
+    return runtime.help_or_continue(help_requested, method, path)
 
 
 def _adb_state_is_ready(output: str, code: int) -> bool:
@@ -151,7 +151,7 @@ async def _manage_bootloader_lock(
 
         valid_device_pattern = re.compile(r"^[a-zA-Z0-9.:-]+$")
         for device_id in devices:
-            if not valid_device_pattern.match(device_id):
+            if not valid_device_pattern.fullmatch(device_id):
                 return _api_error(
                     f"Invalid device ID format: {device_id}", status_code=400
                 )
@@ -159,11 +159,11 @@ async def _manage_bootloader_lock(
         tokens = list(getattr(request.state, "device_lease_tokens", None) or []) if request else []
         source_id = str(getattr(request.state, "device_claim_source_id", "") or "") if request else ""
         config = runtime.config_manager.load_config()
-        # 整个 SSH 块（SFTP 上传 + 脚本执行 + 60s 轮询）都是阻塞
+        # 整个 SSH 块（SFTP 上传 + 脚本执行 + 120s 轮询）都是阻塞
         # 调用，必须整体放进线程池执行，不能在 async 路由里直接跑。
         result_holder: dict = {}
         try:
-            return await asyncio.to_thread(
+            return await run_owned_thread(
                 _run_bootloader_lock_block, config, devices, action,
                 tokens, source_id, result_holder,
             )
@@ -223,7 +223,7 @@ def _run_bootloader_lock_block(
         for device_id in devices:
             device_key = f"{device_lock_manager.local_worker_id}:{device_id}"
             token = next(
-                (item for item in tokens or [] if item.get("device_id") in {device_key, device_id}),
+                (item for item in tokens or [] if item.get("device_id") == device_key),
                 {},
             )
             remote_fields: dict[str, object] = {}
@@ -293,17 +293,19 @@ def _run_bootloader_lock_block(
                 output, error = result.stdout, result.stderr
                 boot_pending = False
                 if code == 0:
-                    start_time = time.time()
+                    deadline = time.monotonic() + _BOOTLOADER_ANDROID_WAIT_SECONDS
                     adb_ready = False
                     last_state = ""
-                    while time.time() - start_time < 60:
+                    while time.monotonic() < deadline:
                         check_result = runtime.ssh_manager.execute_command(
                             ssh, f"adb -s {device_id} get-state"
                         )
                         last_state = (
                             check_result.stdout or check_result.stderr or ""
                         ).strip()
-                        if _adb_state_is_ready(check_result.stdout, check_result.code):
+                        if not remote_work_unconfirmed(check_result) and _adb_state_is_ready(
+                            check_result.stdout, check_result.code,
+                        ):
                             # get-state=device 只说明 adbd 已注册；系统仍在
                             # 初始化时 shell 通道会立即关闭。与
                             # usbip.wait_for_adb_serial_ready 保持一致，必须
@@ -312,7 +314,10 @@ def _run_bootloader_lock_block(
                             shell_result = runtime.ssh_manager.execute_command(
                                 ssh, f"adb -s {device_id} shell echo ready"
                             )
-                            if shell_result.code == 0 and "ready" in shell_result.stdout:
+                            if (
+                                shell_result.ok and not remote_work_unconfirmed(shell_result)
+                                and shell_result.stdout.strip() == "ready"
+                            ):
                                 adb_ready = True
                                 break
                         time.sleep(1)
@@ -326,7 +331,7 @@ def _run_bootloader_lock_block(
                         error = (
                             f"{error}\n" if error else ""
                         ) + (
-                            "设备操作命令已生效，但设备未在 60 秒内启动到 "
+                            f"设备操作命令已生效，但设备未在 {_BOOTLOADER_ANDROID_WAIT_SECONDS} 秒内启动到 "
                             f"Android（当前 adb 状态: {last_state or 'unknown'}）"
                         )
                 else:
@@ -339,6 +344,8 @@ def _run_bootloader_lock_block(
                     error = "\n".join(filter(None, (
                         error, reboot.output, f"设备 {device_id} 的操作命令已生效，需核对重启状态",
                     )))
+                if boot_pending and result_holder is not None:
+                    result_holder["retain_lock"] = True
                 time.sleep(2)
                 result_output = "\n".join(
                     part.strip()
@@ -349,13 +356,15 @@ def _run_bootloader_lock_block(
                     "device": device_id,
                     "success": not boot_pending,
                     "output": result_output[-500:],
-                    **({"error": result_output[-500:], "applied_pending_boot": True}
-                       if boot_pending else {}),
+                    **({"error": result_output[-500:], "applied_pending_boot": True,
+                        "reconcile_required": True} if boot_pending else {}),
                     **remote_fields,
                 })
             except Exception as exc:
                 message = str(exc)
                 if oem_applied:
+                    if result_holder is not None:
+                        result_holder["retain_lock"] = True
                     message = f"设备 {device_id} 的操作命令已生效，需核对重启状态: {message}"
                 results.append({
                     "device": device_id, "success": False, "error": message,

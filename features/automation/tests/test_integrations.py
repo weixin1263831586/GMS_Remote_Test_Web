@@ -234,7 +234,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
             image.write_bytes(b"firmware")
 
             class StagingExecutor(HttpAutomationExecutor):
-                def _stage_http_artifact(self, run, artifact_url):
+                def _stage_http_artifact(self, run, artifact_url, *, on_progress=None):
                     self.staged_url = artifact_url
                     return {"success": True, "firmware_path": str(image)}
 
@@ -270,6 +270,48 @@ class HttpAutomationExecutorTests(unittest.TestCase):
             self.assertEqual(executor.staged_url, run["artifact_url"])
             self.assertIn("/api/cluster/firmware/stage", session.calls[0][1])
             self.assertIn("multipart/form-data", session.calls[0][2]["headers"]["Content-Type"])
+
+    def test_local_worker_flash_uses_controller_source_path_without_multipart(self):
+        from features.automation.executors import HttpAutomationExecutor
+
+        with TemporaryDirectory() as tmp:
+            image = Path(tmp) / "ats_local.img"
+            image.write_bytes(b"local-firmware")
+            expected_sha = hashlib.sha256(b"local-firmware").hexdigest()
+            session = FakeSession()
+            session.queue(FakeResponse(json_data={
+                "success": True, "stage_id": "fw-local", "command_id": "cmd-local", "sha256": expected_sha
+            }))
+            executor = HttpAutomationExecutor(base_url="http://127.0.0.1:5001", session=session)
+            run = {
+                "id": "run_local_fast",
+                "artifact_path": str(image),
+                "worker_id": "ats-worker-controller",
+                "device_reservation_id": "reservation-local",
+                "devices_json": '[{"serial":"ats-worker-controller:ABC123"}]',
+                "test_plan_json": '{"worker_id":"ats-worker-controller"}',
+            }
+            cluster = service_double(
+                config=SimpleNamespace(local_worker_id="ats-worker-controller"),
+                repository=SimpleNamespace(
+                    renew_reservation=lambda _reservation_id: True,
+                    find_correlated_command=lambda *a: None,
+                ),
+            )
+            with patch("features.cluster.get_cluster_service", return_value=cluster), patch(
+                "foundation.config.config_manager.load_config",
+                return_value={"firmware_shares": {"allowed_prefixes": [tmp]}},
+            ):
+                result = executor.flash(run)
+
+            self.assertTrue(result["success"])
+            self.assertEqual(result["stage_id"], "fw-local")
+            endpoint = session.calls[0][1]
+            kwargs = session.calls[0][2]
+            self.assertIn("/api/cluster/firmware/stage", endpoint)
+            self.assertNotIn("Content-Type", kwargs.get("headers", {}))
+            self.assertEqual(kwargs["data"]["controller_source_path"], str(image.resolve()))
+            self.assertEqual(kwargs["data"]["expected_sha256"], expected_sha)
 
     def test_http_executor_uses_embedded_jenkins_config_and_selects_artifact(self):
         from features.automation.executors import HttpAutomationExecutor

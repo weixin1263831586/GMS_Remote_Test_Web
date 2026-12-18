@@ -1,6 +1,10 @@
 /* Shared multi-select dropdown; rows remain full-width touch targets. */
 button.ui-multi-select-trigger {
     position: relative;
+    box-sizing: border-box;
+    height: var(--ui-filter-control-height, var(--ui-control-height-dense));
+    min-height: var(--ui-filter-control-height, var(--ui-control-height-dense));
+    line-height: var(--ui-control-line-height);
     text-align: start;
     padding-inline-end: var(--ui-control-height-icon);
     overflow: hidden;

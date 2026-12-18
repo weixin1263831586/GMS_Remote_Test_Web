@@ -142,8 +142,6 @@ def test_third_party_tool_dirs_track_artifacts_only():
             "jadx.provenance.json",
             "LICENSE",
             "NOTICE",
-            "bin/*",
-            "lib/*",
         ),
     }
     for prefix, patterns in allowed_patterns.items():

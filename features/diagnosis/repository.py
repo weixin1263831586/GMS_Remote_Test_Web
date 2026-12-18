@@ -722,3 +722,40 @@ class DiagnosisRepository:
         record["result"] = json.loads(record.pop("result_json"))
         record["historical"] = True
         return record
+
+
+def record_diagnosis_observation(
+    owner_id: str,
+    actor_id: str,
+    subject_type: str,
+    subject_id: str,
+    *,
+    fingerprint: str,
+    evidence_revision: str,
+    result: dict[str, Any],
+    context_label: str = "",
+    repository: DiagnosisRepository | None = None,
+) -> str | None:
+    """Best-effort write of one non-model observation receipt to the diagnosis store."""
+    import logging
+
+    try:
+        target_repo = repository if repository is not None else bound_diagnosis_repository()
+        if target_repo is None:
+            return None
+        owner = str(owner_id or "").strip()
+        actor = str(actor_id or "").strip()
+        subject = str(subject_id or "").strip()
+        revision = str(evidence_revision or "").strip()
+        fp = str(fingerprint or "").strip()
+        if not owner or not actor or not subject or not revision or not fp:
+            return None
+        return target_repo.record_observation(
+            owner, actor, subject_type, subject,
+            fingerprint=fp, evidence_revision=revision, result=result,
+        )
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "%s receipt was not stored for %s", context_label or subject_type, subject_id,
+        )
+        return None

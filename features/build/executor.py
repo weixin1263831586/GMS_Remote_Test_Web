@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
+from features.build.models import build_environment_policy, default_build_environment_schema
 from foundation.processes import run_local_shell_command
 from foundation.runtime_env import env_get
 from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
@@ -19,6 +20,11 @@ from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+# SFTP 通道的按次读取不活动上限：正常传输每次 recv 都会返回数据，不受
+# 此值约束；对端假死/链路静默时在读阻塞超过该秒数后失败，保证 automation
+# tick 的推进线程不会无限冻结在产物/日志流式读取上（真实故障形态：构建
+# 已完成后 tick 卡死近 100 分钟）。
+SFTP_IO_TIMEOUT_SECONDS = 60
 
 
 class BuildExecutionError(RuntimeError):
@@ -182,6 +188,20 @@ class PreparedCommand:
     init_commands: list[str]
 
 
+_SECRET_ASSIGNMENT_RE = re.compile(
+    r"""(?i)\b((?:[A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY)[A-Z0-9_]*)\s*=\s*)("[^"]*"|'[^']*'|[^\s;&|]+)"""
+)
+_SECRET_OPTION_RE = re.compile(
+    r"""(?i)(--(?:password|passwd|token|secret|api[-_]key|access[-_]key|private[-_]key)(?:=|\s+))("[^"]*"|'[^']*'|[^\s;&|]+)"""
+)
+
+
+def _redact_build_command_for_log(command: str) -> str:
+    """Keep useful command context without copying common inline credentials to logs."""
+    value = _SECRET_ASSIGNMENT_RE.sub(r"\1<redacted>", str(command))
+    return _SECRET_OPTION_RE.sub(r"\1<redacted>", value)
+
+
 def safe_id(value: str, fallback: str = "job") -> str:
     cleaned = _SAFE_ID_RE.sub("_", str(value or "").strip())[:120]
     return cleaned or fallback
@@ -199,6 +219,45 @@ def validate_workspace(workspace: str, workspace_root: str) -> str:
     if root and normalized != root and not normalized.startswith(root.rstrip("/") + "/"):
         raise BuildExecutionError("workspace escapes server workspace_root")
     return normalized
+
+
+def build_environment_commands(template: dict[str, Any], parameters: dict[str, Any]) -> list[str]:
+    """Validate structured non-secret build variables before rendering shell exports."""
+    values = parameters.get("environment", {})
+    schema = template.get("environment_schema", default_build_environment_schema())
+    policy = build_environment_policy(template)
+    if not isinstance(values, dict) or not isinstance(schema, dict) or len(values) > policy["max_variables"]:
+        raise BuildExecutionError("Invalid build environment")
+    if any(not isinstance(name, str) for name in values):
+        raise BuildExecutionError("Invalid build environment variable name")
+    commands = []
+    for name, value in sorted(values.items()):
+        if (
+            not re.fullmatch(policy["name_pattern"], name)
+            or name.startswith(tuple(policy["blocked_prefixes"]))
+            or name in policy["blocked_names"]
+            or re.search(policy["secret_name_pattern"], name)
+            or (name not in schema and not policy["allow_custom"])
+        ):
+            raise BuildExecutionError(f"Build environment variable is not permitted by template: {name}")
+        spec = schema.get(name, {
+            "pattern": policy["custom_value_pattern"],
+            "max_length": policy["custom_max_length"],
+        })
+        if not isinstance(spec, dict) or not isinstance(value, str):
+            raise BuildExecutionError(f"Invalid build environment value: {name}")
+        if len(value) > min(4096, int(spec.get("max_length") or 256)) or any(
+            ord(char) < 32 or ord(char) == 127 for char in value
+        ):
+            raise BuildExecutionError(f"Invalid build environment value: {name}")
+        pattern = spec.get("pattern")
+        choices = spec.get("choices")
+        if not pattern and not choices:
+            raise BuildExecutionError(f"Build environment requires pattern or choices: {name}")
+        if (pattern and not re.fullmatch(str(pattern), value)) or (choices and value not in choices):
+            raise BuildExecutionError(f"Invalid build environment value: {name}")
+        commands.append(f"export {name}={shlex.quote(value)}")
+    return commands
 
 
 def build_command_from_template(template: dict[str, Any], server: dict[str, Any], parameters: dict[str, Any]) -> PreparedCommand:
@@ -295,7 +354,9 @@ def build_command_from_template(template: dict[str, Any], server: dict[str, Any]
         raise BuildExecutionError("template command is required")
     command = render_shell("command", command_template)
     workspace = validate_workspace(render("workspace", str(template.get("workspace") or "")), str(server.get("workspace_root") or ""))
-    init_commands = [render_shell("init command", str(item)) for item in template.get("init_commands") or []]
+    init_commands = build_environment_commands(template, parameters) + [
+        render_shell("init command", str(item)) for item in template.get("init_commands") or []
+    ]
     patterns = list(template.get("artifact_patterns") or server.get("artifact_patterns") or [])
     return PreparedCommand(
         command=command,
@@ -396,10 +457,33 @@ class SshTmuxBuildBackend:
         commands = [
             "#!/usr/bin/env bash",
             "set -o pipefail",
+            "# 命令回显用交互式终端提示符样式（id@短主机名:~缩写工作区$），与手动登录构建服务器执行的记录一致。",
+            "__ats_prompt() {\n"
+            "    printf '%s@%s:%s$' \"$(id -un)\" \"${HOSTNAME%%.*}\" \"${PWD/#$HOME/~}\"\n"
+            "}",
+            f"printf '%s\\n' {shlex.quote('[build] workspace: ' + prepared.workspace)}",
             f"cd {shlex.quote(prepared.workspace)} || exit $?",
-            *["{\n" + str(cmd) + "\n} || exit $?" for cmd in init_commands or [] if str(cmd).strip()],
-            prepared.command,
         ]
+        for command in init_commands or []:
+            command = str(command).strip()
+            if not command:
+                continue
+            display = _redact_build_command_for_log(command)
+            commands.extend([
+                f"printf '%s %s\\n' \"$(__ats_prompt)\" {shlex.quote(display)}",
+                "{\n" + command + "\n} || exit $?",
+                "printf '%s\\n' \"$(__ats_prompt)\"",
+            ])
+        build_command = str(prepared.command).strip()
+        commands.extend([
+            f"printf '%s %s\\n' \"$(__ats_prompt)\" {shlex.quote(_redact_build_command_for_log(build_command))}",
+            build_command,
+            # 构建命令是最后一条业务命令：先取它的退出码再补提示符行，
+            # 保证脚本最终以构建结果退出（timeout 的 rc 原样落入 rc_path）。
+            "rc=$?",
+            "printf '%s\\n' \"$(__ats_prompt)\"",
+            "exit \"$rc\"",
+        ])
         script = "\n".join(commands) + "\n"
         script_b64 = base64.b64encode(script.encode()).decode()
         # Build the inner command as a complete string FIRST, then quote it
@@ -479,23 +563,120 @@ class SshTmuxBuildBackend:
         if patch:
             if rc:
                 return {"status": "failed", "error": "补丁准备或固件编译失败，请查看构建日志"}
-            from .gerrit_workspace import GERRIT_BUILD_MARKER, patch_source_receipt
-
-            marker = str(PurePosixPath(workspace) / GERRIT_BUILD_MARKER)
-            code, evidence, _ = self._run(
-                server, shlex.join(["head", "-c", "512", "--", marker]), timeout=10,
+            from .gerrit_workspace import (
+                GERRIT_BUILD_MARKER,
+                compatibility_receipt,
+                patch_identities,
+                patch_series_receipt,
             )
-            receipt = patch_source_receipt(evidence, patch) if code == 0 else None
-            if not receipt:
-                return {"status": "failed", "error": "缺少已应用 Gerrit Patchset 的构建回执"}
+
+            patches = patch_identities(patch)
+            marker = str(PurePosixPath(workspace) / GERRIT_BUILD_MARKER)
+            # At most ten rows of four 64-character hashes plus separators.
+            code, evidence, _ = self._run(
+                server, shlex.join(["head", "-c", "4096", "--", marker]), timeout=10,
+            )
+            project_identity = json.loads(job.get("manifest_json") or "{}").get("project_identity")
+            receipts = patch_series_receipt(evidence, patches, project_identity) if code == 0 else None
+            if not receipts:
+                return {"status": "failed", "error": "缺少完整有序 Gerrit Patchset 构建回执"}
+            compatibility = json.loads(job.get("manifest_json") or "{}").get("patch_compatibility")
+            if compatibility is not None and compatibility_receipt(evidence, patches, project_identity) != compatibility:
+                return {"status": "failed", "error": "构建补丁结果与预检结果树不一致"}
             artifacts = self.discover_artifacts(
                 server=server, workspace=workspace, patterns=artifact_patterns, newer_than=marker,
             )
-            return {"status": "completed", "artifacts": artifacts, "applied_gerrit_patch": receipt}
-        artifacts = self.discover_artifacts(server=server, workspace=workspace, patterns=artifact_patterns)
+            artifacts = self._ats_partition_artifacts(server, job, artifacts, marker)
+            result = {"status": "completed", "artifacts": artifacts, "applied_gerrit_patches": receipts}
+            if len(receipts) == 1:
+                result["applied_gerrit_patch"] = receipts[0]
+            return result
+        # The launch script is written before the build runs, so `-newer` on
+        # it keeps only outputs of this attempt — the same freshness discipline
+        # the Gerrit flow applies above. Without it, a stale sibling backup
+        # (for example a renamed `Image-*/update.img`) re-enters the list and
+        # the flash stage can no longer tell the fresh image from an old one.
+        marker = str(PurePosixPath(log_path).with_suffix(".sh")) if log_path else ""
+        patterns = self._resolve_image_product_patterns(
+            server, workspace, artifact_patterns, marker,
+        )
+        artifacts = self.discover_artifacts(
+            server=server, workspace=workspace, patterns=patterns, newer_than=marker,
+        )
         if rc == 0:
+            if marker:
+                artifacts = self._ats_partition_artifacts(server, job, artifacts, marker)
             return {"status": "completed", "artifacts": artifacts}
         return {"status": "failed", "error": f"build exited with code {rc}", "artifacts": artifacts}
+
+    def _resolve_image_product_patterns(
+        self, server: dict[str, Any], workspace: str, patterns: list[str], marker: str,
+    ) -> list[str]:
+        """Resolve a Rockchip ``Image-*`` wildcard to the products this build made.
+
+        The lunch target decides which product builds, and the SDK packs its
+        firmware into ``rockdev/Image-<product>`` where ``<product>`` is the
+        same TARGET_PRODUCT that owns ``out/target/product/<product>``. The
+        fresh product directories in ``out/target/product`` are therefore the
+        authoritative record of this attempt's lunch result. Resolving the
+        wildcard to that product keeps sibling backups such as
+        ``Image-<product>-before-keymint-fix-<date>`` out of discovery even
+        when a build step refreshes them; without a fresh product directory
+        the patterns are returned unchanged and the caller's freshness filter
+        still applies.
+        """
+        if not any("Image-*" in PurePosixPath(str(pattern)).parts for pattern in patterns):
+            return list(patterns)
+        product_root = str(PurePosixPath(workspace) / "out/target/product")
+        freshness = f"-newer {shlex.quote(marker)} " if marker else ""
+        code, out, _err = self._run(
+            server,
+            f"find {shlex.quote(product_root)} -mindepth 1 -maxdepth 1 -type d {freshness}"
+            "-printf '%f\\n' 2>/dev/null || true",
+            timeout=10,
+        )
+        if code not in (0, 1):
+            return list(patterns)
+        products = [line.strip() for line in out.splitlines() if line.strip()]
+        if not products:
+            return list(patterns)
+        resolved: list[str] = []
+        for pattern in patterns:
+            if "Image-*" not in PurePosixPath(str(pattern)).parts:
+                resolved.append(str(pattern))
+                continue
+            resolved.extend(
+                str(pattern).replace("Image-*", f"Image-{product}", 1)
+                for product in products[:10]
+            )
+        return resolved[:20]
+
+    def _ats_partition_artifacts(self, server, job, artifacts, marker):
+        """Register fresh sibling images via the existing job artifact discovery."""
+        if not (job.get("automation_run_id") and
+                json.loads(job.get("manifest_json") or "{}").get("require_vendor_boot") is True):
+            return artifacts
+        workspace = PurePosixPath(job["remote_workspace"])
+        updates = [PurePosixPath(item["path"]) for item in artifacts
+                   if PurePosixPath(item["path"]).name == "update.img"]
+        if len(updates) != 1:
+            return artifacts
+        update = updates[0]
+        if not update.is_relative_to(workspace) or ".." in update.parts:
+            return artifacts
+        candidates = [update, update.with_name("vendor_boot-debug.img")]
+        # find -path is a glob; do not reinterpret a literal workspace filename.
+        if any(any(char in str(path) for char in "*?[") for path in candidates):
+            return artifacts
+        patterns = [str(path.relative_to(workspace)) for path in candidates]
+        fresh = self.discover_artifacts(
+            server=server, workspace=str(workspace), patterns=patterns, newer_than=marker,
+        )
+        merged = {item["path"]: item for item in artifacts}
+        for item in fresh:
+            if PurePosixPath(item["path"]) in candidates:
+                merged[item["path"]] = {**item, "fresh_for_attempt": True}
+        return list(merged.values())
 
     def _session_gone(self, server: dict[str, Any], session: str) -> bool:
         """Identify an absent exact session or tmux server from its diagnostic."""
@@ -546,7 +727,10 @@ class SshTmuxBuildBackend:
         ssh = None
         try:
             ssh = open_ssh_connection(**self._connect_kwargs(server))
-            sftp = open_sftp_channel(ssh)
+            # 有界不活动超时：正常大文件传输的 recv 是连续的，不受影响；
+            # TCP 停滞（对端假死/链路静默）时单次读超过 60 秒即失败，防止
+            # automation tick 的推进线程无限冻结在 SFTP 流式读取上。
+            sftp = open_sftp_channel(ssh, timeout=SFTP_IO_TIMEOUT_SECONDS)
             try:
                 try:
                     size = int(sftp.stat(path).st_size or 0)
@@ -555,6 +739,11 @@ class SshTmuxBuildBackend:
                 if require_content and size <= 0:
                     raise BuildExecutionError("构建产物文件为空")
                 with sftp.open(path, "rb") as stream:
+                    if isinstance(stream, paramiko.SFTPFile) and size > 0:
+                        # Pipeline bounded read requests so a multi-gigabyte
+                        # artifact does not pay one round trip per 32 KiB
+                        # chunk. max_concurrent_requests bounds memory.
+                        stream.prefetch(size, max_concurrent_requests=64)
                     yield stream, size
             finally:
                 sftp.close()
@@ -599,7 +788,8 @@ class SshTmuxBuildBackend:
         stream = None
         try:
             ssh = open_ssh_connection(**self._connect_kwargs(server))
-            sftp = open_sftp_channel(ssh)
+            # 与 open_binary_file 同款有界不活动超时，理由见其注释。
+            sftp = open_sftp_channel(ssh, timeout=SFTP_IO_TIMEOUT_SECONDS)
             version = sftp_build_file_version(sftp, path)
             if version is None:
                 raise BuildFileMissingError("构建文件不存在")

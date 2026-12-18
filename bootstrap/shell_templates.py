@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from jinja2 import FileSystemLoader, TemplateNotFound, TemplateSyntaxError, meta, nodes
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFound, TemplateSyntaxError, meta, nodes
+from markupsafe import Markup
 from starlette.templating import Jinja2Templates
 
 from bootstrap.shell_assets import ShellRuntimeBundle, ShellStylesBundle
@@ -13,6 +14,116 @@ from foundation.browser_assets import StaticAssetVersioner
 
 
 _INCLUDE = re.compile(r"{%\s*include\s+(['\"])([^'\"]+)\1\s*%}")
+
+
+STATIC_SHELL_FRAGMENT = "<!-- shell-static -->"
+
+_BURN_DIALOGS = (
+    {
+        "kind": "firmware",
+        "icon": "chip",
+        "title": "固件烧写",
+        "close": "closeFirmwareModal",
+        "submit": "submitFirmwareBurn",
+        "toggle": "toggleFirmwareAoa",
+        "open_profile": "openFirmwareAoaProfile",
+        "declaration": "固件",
+        "aoa_label": "自动完成开机向导并开启 USB 调试",
+        "aoa_hint": "一次一台本地 USB 设备；开机后自动回放并验证 ADB。",
+        "artifact_title": "镜像与脚本",
+        "header_action_html": Markup(
+            '<label class="ui-choice-row" data-ui-type-weight="regular">'
+            '<input type="checkbox" id="firmware-erase-flash" '
+            'data-change="updateFirmwareEraseNotice" aria-describedby="firmware-erase-notice" />'
+            "擦除 Flash</label>"
+        ),
+        "primary_field_id": "firmware-path",
+        "primary_field_label": "固件文件",
+        "primary_field_placeholder": "选择本机文件或输入服务器固件路径",
+        "primary_local_html": Markup(
+            '<button class="btn-small" data-click="browseLocalFileForFirmware" '
+            'data-busy-size="short" aria-label="本机选择 固件文件">本机</button>\n'
+        ),
+        "primary_remote_action": "browseRemoteFileForFirmware",
+        "extra_fields_html": Markup(""),
+        "notice_html": Markup(
+            '<div class="ui-confirm-risk tech-notice tech-notice--warning" '
+            'id="firmware-erase-notice" role="status">固件烧写可能清除数据，请确认目标设备。</div>'
+        ),
+    },
+    {
+        "kind": "gsi",
+        "icon": "package",
+        "title": "烧写GSI镜像",
+        "close": "closeGsiModal",
+        "submit": "submitGsiBurn",
+        "toggle": "toggleGsiAoa",
+        "open_profile": "openGsiAoaProfile",
+        "declaration": " GSI ",
+        "aoa_label": "GSI 启动后按需恢复 USB 调试",
+        "aoa_hint": "仅支持具备可信基础固件回执的 Worker 本地 USB 设备；验证镜像后按需恢复 ADB。",
+        "artifact_title": "镜像与脚本",
+        "header_action_html": Markup(
+            '<label class="ui-choice-row" data-ui-type-weight="regular">'
+            '<input type="checkbox" id="gsi-gki" checked aria-label="GKI" '
+            'data-change="syncGsiBootMode" />GKI</label>'
+        ),
+        "primary_field_id": "gsi-script",
+        "primary_field_label": "GSI 烧写脚本",
+        "primary_field_placeholder": "请选择 GSI 烧写脚本",
+        "primary_local_html": Markup(""),
+        "primary_remote_action": "browseLocalFileForGsiScript",
+        "extra_fields_html": Markup(
+            '\n                            <div class="firmware-artifact-row">\n'
+            '                                <label for="gsi-system">System 镜像</label>\n'
+            '                                <div class="input-with-btn">\n'
+            '                                    <input class="ui-control ui-control--dense" type="text" '
+            'id="gsi-system" placeholder="请选择 System 镜像" />\n'
+            '                                    <button class="btn-small" data-click="pickLocalGsiSystemFile" '
+            'data-busy-size="short" aria-label="本机选择 System 镜像">本机</button>\n'
+            '                                    <button class="btn-small" data-click="browseLocalFileForGsiSystem" '
+            'data-busy-size="plain" aria-label="选择 System 镜像">服务器</button>\n'
+            "                                </div>\n"
+            "                            </div>\n"
+            '                            <div class="firmware-artifact-row">\n'
+            '                                <label for="gsi-vendor" id="gsi-boot-label">Vendor Boot 镜像:</label>\n'
+            '                                <div class="input-with-btn">\n'
+            '                                    <input class="ui-control ui-control--dense" type="text" '
+            'id="gsi-vendor" placeholder="选择 Vendor Boot 镜像（可选）" />\n'
+            '                                    <button class="btn-small" data-click="browseLocalFileForGsiVendor" '
+            'data-busy-size="short" aria-label="本机选择 Vendor Boot 镜像:">本机</button>\n'
+            '                                    <button class="btn-small" data-click="browseRemoteFileForGsiVendor" '
+            'data-busy-size="plain" aria-label="选择 Vendor Boot 镜像:">服务器</button>\n'
+            "                                </div>\n"
+            "                            </div>"
+        ),
+        "notice_html": Markup(
+            '<div class="ui-confirm-risk tech-danger-message" role="status">'
+            "GSI 烧写会在需要时自动解锁 Bootloader（通常会清除设备数据），并处理分区删除、镜像烧写和设备重启。</div>"
+        ),
+    },
+)
+_BURN_DIALOG_KEYS = frozenset(_BURN_DIALOGS[0].keys())
+
+
+def render_static_shell_fragment(source: str, name: str) -> str:
+    """Expand literal-only component descriptors without freezing request data."""
+    environment = Environment(autoescape=True, undefined=StrictUndefined, keep_trailing_newline=True)
+    environment.globals.clear()
+    tree = environment.parse(source, name=name)
+    undeclared = meta.find_undeclared_variables(tree)
+    if list(meta.find_referenced_templates(tree)):
+        raise TemplateSyntaxError("static Shell fragment must be self-contained", 1, name=name)
+    if Path(name).as_posix() == "dialogs/burn.html" and undeclared and undeclared <= _BURN_DIALOG_KEYS:
+        template = environment.from_string(source)
+        rendered = "".join(template.render(**dialog) for dialog in _BURN_DIALOGS)
+    elif undeclared:
+        raise TemplateSyntaxError("static Shell fragment must be self-contained", 1, name=name)
+    else:
+        rendered = environment.from_string(source).render()
+    if any(delimiter in rendered for delimiter in ("{{", "{%", "{#")):
+        raise TemplateSyntaxError("static Shell fragment cannot emit template directives", 1, name=name)
+    return rendered
 
 
 class _ScopedTemplateError(Exception):
@@ -50,10 +161,12 @@ class ShellTemplateLoader(FileSystemLoader):
             tree = environment.parse(source, name=name, filename=filename)
             includes = list(tree.find_all(nodes.Include))
             matches = list(_INCLUDE.finditer(source))
-            # Flatten only output-only HTML fragments. Assignments, loops,
-            # macros and special include forms retain their normal Jinja scope.
+            # Literal component descriptors are context-free; other scoped
+            # Jinja statements retain normal include semantics.
+            static_fragment = source.startswith(STATIC_SHELL_FRAGMENT)
             if (not name.endswith(".html")
-                    or any(not isinstance(node, (nodes.Output, nodes.Include)) for node in tree.body)
+                    or (not static_fragment and
+                        any(not isinstance(node, (nodes.Output, nodes.Include)) for node in tree.body))
                     or len(includes) != len(matches)
                     or any(not isinstance(node.template, nodes.Const)
                            or node.template.value != match.group(2)
@@ -65,6 +178,12 @@ class ShellTemplateLoader(FileSystemLoader):
                 # file. Preserve that rule when composing their source text.
                 source = re.sub(r"(?:\r\n|\r|\n)\Z", "", source)
             assembled = _INCLUDE.sub(lambda match: expand(match.group(2), (*stack, name)), source)
+            if static_fragment:
+                assembled = render_static_shell_fragment(assembled, name)
+                # A loop may emit a final newline even when its source has
+                # none. Preserve that output at the end of the parent file.
+                if name != template:
+                    assembled += "{# static Shell fragment boundary #}"
             sources[name] = (assembled, filename)
             return assembled
 

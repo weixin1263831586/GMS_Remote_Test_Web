@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from features.automation.artifacts import artifact_download_progress
+from features.automation.artifacts import artifact_download_progress, flash_staging_progress
 from foundation import cluster_port
 from foundation.timestamps import parse_utc, utc_now
 
 
+# A running module whose last report is older than this is shown as stale: the
+# log stream stopped confirming it, so its row must not look live forever.
+MODULE_STALE_SECONDS = 600
+
+
 def run_progress(run: dict, cluster) -> dict:
     download = artifact_download_progress(run)
-    base = {'modules': [], 'preparations': [], 'available': bool(download), 'artifact_download': download}
+    staging = flash_staging_progress(run)
+    base = {'modules': [], 'preparations': [], 'available': bool(download or staging),
+            'artifact_download': download, 'flash_staging_progress': staging}
     if not run.get('cluster_job_id'):
         return base
     job = cluster_port.job_record(cluster, run['cluster_job_id'])
@@ -30,14 +37,26 @@ def run_progress(run: dict, cluster) -> dict:
         elif progress.get('kind') == 'preparation':
             key = (str(progress.get('action') or '')[:64], str(progress.get('device') or '')[:256])
             preparations[key] = {k: progress.get(k, '') for k in ('action', 'device', 'state')}
+    now = utc_now()
     for module in modules.values():
+        # Observed duration is the span the log actually reported, not time
+        # since the last report; silence is reported separately as staleness.
         try:
             started = parse_utc(module['first_reported_at'])
-            ended = utc_now() if module.get('state') == 'running' else parse_utc(module['last_reported_at'])
-            module['observed_seconds'] = max(0, int((ended - started).total_seconds()))
+            reported = parse_utc(module['last_reported_at'])
+            module['observed_seconds'] = max(0, int((reported - started).total_seconds()))
+            module['since_report_seconds'] = max(0, int((now - reported).total_seconds()))
         except (ValueError, TypeError):
             module['observed_seconds'] = None
+            module['since_report_seconds'] = None
+        since = module['since_report_seconds']
+        module['stale'] = bool(
+            module.get('state') == 'running'
+            and since is not None and since > MODULE_STALE_SECONDS
+        )
     return {'modules': list(modules.values()), 'preparations': list(preparations.values()),
-            'available': bool(modules or preparations or download), 'artifact_download': download,
+            'available': bool(modules or preparations or download or staging),
+            'artifact_download': download, 'flash_staging_progress': staging,
             'last_output_at': cluster_port.job_last_output_at(cluster, job['id'], run['attempt_id']),
-            'observed_module_count': len(modules), 'partial': True}
+            'observed_module_count': len(modules), 'partial': True,
+            'module_stale_seconds': MODULE_STALE_SECONDS}

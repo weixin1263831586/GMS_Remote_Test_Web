@@ -4,7 +4,29 @@ import json
 import os
 from pathlib import Path
 
-from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.button_geometry import BUTTON_GAP_INVENTORY, summarize_button_gaps
+from tests.runtime_ui.harness import RuntimeUiHarness, expect
+
+
+def _field_inset_candidates(records):
+    """Report computed deviations; retain intentional non-form surfaces separately."""
+    result = []
+    for item in records:
+        if not item.get("visible", True) or item.get("insetException"):
+            continue
+        tag, kind = item["tag"], item.get("type", "")
+        if tag == "INPUT" and kind in {"text", "number", "search", "email", "url", "tel", "password"}:
+            expected = {"start": 4}
+        elif tag == "SELECT" and kind == "select-one":
+            expected = {"start": 4 if item.get("appearance") == "base-select" else 0}
+        elif tag == "TEXTAREA":
+            expected = {"start": 4, "end": 4, "top": 6, "bottom": 6}
+        else:
+            continue
+        if any(abs(float(item[key].removesuffix("px")) - value) > 0.5
+               for key, value in expected.items()):
+            result.append({**item, "expectedPadding": expected})
+    return result
 
 
 class UiControlsMatrixTests(RuntimeUiHarness):
@@ -167,7 +189,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             directory = os.getenv("GMS_UI_PREVIEW_DIR")
             if directory:
                 Path(directory).mkdir(parents=True, exist_ok=True)
-            for width, height in ((1920, 1080), (1280, 720), (1440, 900), (1792, 900), (390, 844)):
+            for width, height in ((1920, 1080), (1280, 720), (1440, 900), (1792, 900), (768, 900), (390, 844)):
                 page.set_viewport_size({"width": width, "height": height})
                 evidence[str(width)] = {}
                 for name in ids:
@@ -189,7 +211,13 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                                 const style = getComputedStyle(node);
                                 const r = node.getBoundingClientRect();
                                 return {
-                                    tag: node.tagName, id: node.id, classes: node.className,
+                                    tag: node.tagName, id: node.id, classes: node.className, type: node.type || '',
+                                    appearance: style.appearance,
+                                    start: style.paddingInlineStart, end: style.paddingInlineEnd,
+                                    top: style.paddingTop, bottom: style.paddingBottom,
+                                    insetException: node.id === 'kb-doc-content' ? 'document-editor' :
+                                        node.closest('.ui-icon-select') ? 'invisible-icon-select' :
+                                        node.closest('.ui-search-field')?.querySelector(':scope > .ui-icon') ? 'search-icon-inset' : '',
                                     label: (node.innerText || node.getAttribute('aria-label') || '').trim().slice(0, 48),
                                     role: node.dataset.busySize || '',
                                     width: r.width, height: r.height,
@@ -211,35 +239,255 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                                 };
                             });
                         return {
-                            controls: records('button,input:not([type=hidden]),select'),
+                            controls: records('button,input:not([type=hidden]),select,textarea'),
                             panels: records('.ui-workspace-stack,.ui-workspace-grid,.ui-workspace-panel,.ui-panel-frame,.page-stat-row,.ui-pagination-footer'),
                             headers: records('table > thead th,.suite-file-table-head'),
                             statuses: records('.ui-status'),
                         };
                     }""", name)
+                    sample["buttonGapInventory"] = page.locator("#" + name).evaluate(BUTTON_GAP_INVENTORY)
+                    sample["fieldInsetCandidates"] = _field_inset_candidates(sample["controls"])
+                    # Static activation does not load iframes or establish remote
+                    # sessions; an empty inventory is not a passing geometry check.
+                    sample["coverage"] = "sampled" if sample["controls"] else "not-exercised"
+                    sample["coverageReason"] = (
+                        "" if sample["controls"] else "no visible controls in static shell state"
+                    )
                     evidence[str(width)][name] = sample
+                    if name not in {
+                        "page-desktop", "page-terminal", "page-automation", "page-cluster",
+                        "page-devices-console", "page-redmine-agent",
+                        "page-gerrit-dashboard", "page-architecture",
+                    }:
+                        self.assertTrue(sample["controls"], (width, name, sample["coverageReason"]))
                     if directory and width == 1792:
                         page.screenshot(path=str(Path(directory) / f"geometry-{name}-{width}.png"))
+        finally:
+            directory = os.getenv("GMS_UI_PREVIEW_DIR")
             if directory:
+                Path(directory).mkdir(parents=True, exist_ok=True)
                 (Path(directory) / "all-shell-geometry.json").write_text(
                     json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
+                summary = summarize_button_gaps(
+                    (f"{width}:{state}", sample["buttonGapInventory"])
+                    for width, states in evidence.items() for state, sample in states.items()
+                )
+                (Path(directory) / "button-gap-shell-summary.json").write_text(
+                    json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            page.close()
+
+    def test_standalone_cluster_and_radar_share_mobile_control_geometry(self):
+        """Check rendered page controls, not business CSS declarations."""
+        page = self.new_page()
+        try:
+            for route, selectors in (
+                ("/cluster?tab=management", ("#refresh", "#cluster-search", "#job-status-filter")),
+                ("/gms-update-radar", ("#refresh", "#scan", "#radar-history-kind")),
+            ):
+                page.goto(self.base_url + route, wait_until="domcontentloaded")
+                page.evaluate("document.fonts.ready")
+                for width in (1280, 701, 600, 561, 560, 390):
+                    with self.subTest(route=route, width=width):
+                        page.set_viewport_size({"width": width, "height": 900})
+                        expected = 40 if width <= 560 else 24
+                        for selector in selectors:
+                            control = page.locator(selector)
+                            control.wait_for(state="visible")
+                            self.assertEqual(control.bounding_box()["height"], expected, selector)
+                        tab = page.locator(".workspace-tab").first
+                        self.assertEqual(tab.bounding_box()["height"], 36)
+                        if route == "/gms-update-radar":
+                            pager = page.locator("#runs-prev")
+                            pager.wait_for(state="visible")
+                            self.assertEqual(pager.bounding_box()["height"], expected)
         finally:
             page.close()
+
+    def test_readonly_script_path_keeps_mobile_form_contained_and_selectable(self):
+        """An internally scrolling long path is not a clipped form control."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({"width": 390, "height": 844})
+            field = page.locator("#script-path")
+            field.wait_for(state="visible")
+            result = field.evaluate("""el => {
+                const original = el.value;
+                const fixture = '/isolated/' + 'long-directory/'.repeat(20) + 'run.sh';
+                try {
+                    el.value = fixture;
+                    el.focus();
+                    el.select();
+                    const r = el.getBoundingClientRect();
+                    const parent = el.parentElement.getBoundingClientRect();
+                    return {readonly:el.readOnly, height:r.height,
+                        inside:r.left >= parent.left - 1 && r.right <= parent.right + 1,
+                        viewport:r.left >= -1 && r.right <= innerWidth + 1,
+                        selected:el.selectionStart === 0 && el.selectionEnd === fixture.length};
+                } finally {
+                    el.value = original;
+                    el.blur();
+                }
+            }""")
+            self.assertTrue(result["readonly"], result)
+            self.assertTrue(result["inside"], result)
+            self.assertTrue(result["viewport"], result)
+            self.assertTrue(result["selected"], result)
+            self.assertIn(result["height"], (24, 40), result)
+        finally:
+            page.close()
+
+    def test_remaining_height_records_on_rendered_pages(self):
+        """Persist focused height evidence without submitting any business action."""
+        page = self.new_page()
+        output = Path(os.environ.get("GMS_UI_PREVIEW_DIR", "/tmp/gms-ui-height-review"))
+        output.mkdir(parents=True, exist_ok=True)
+        evidence = {}
+        failures = []
+
+        def record(key, selector, verify):
+            item = {"selector": selector, "status": "failed"}
+            evidence[key] = item
+            try:
+                target = page.locator(selector)
+                target.wait_for(state="visible")
+                self.assertEqual(target.count(), 1)
+                page.evaluate("document.fonts.ready")
+                item["geometry"] = target.evaluate("""el => {
+                    const css = getComputedStyle(el);
+                    const rect = node => {
+                        const r = node.getBoundingClientRect();
+                        return {x:r.x, y:r.y, width:r.width, height:r.height,
+                            right:r.right, bottom:r.bottom};
+                    };
+                    const input = el.parentElement.querySelector('input');
+                    return {box:rect(el), height:css.height, minHeight:css.minHeight,
+                        maxHeight:css.maxHeight, fontSize:css.fontSize,
+                        lineHeight:css.lineHeight, whiteSpace:css.whiteSpace,
+                        overflowX:css.overflowX, textOverflow:css.textOverflow,
+                        position:css.position, boxSizing:css.boxSizing,
+                        dense:parseFloat(css.getPropertyValue('--ui-control-height-dense')),
+                        multiple:el.multiple || false, size:el.size || null,
+                        rows:el.rows || null, type:el.type || null,
+                        input:input ? rect(input) : null,
+                        inputType:input?.type || null};
+                }""")
+                self.assertGreater(item["geometry"]["box"]["height"], 0)
+                verify(item["geometry"])
+                item["status"] = "passed"
+            except Exception as exc:
+                item["error"] = f"{type(exc).__name__}: {exc}"
+                failures.append(f"{key}: {item['error']}")
+            finally:
+                try:
+                    screenshot = output / f"height-review-{key}.png"
+                    page.screenshot(path=str(screenshot), animations="disabled")
+                    item["screenshot"] = screenshot.name
+                except Exception as exc:
+                    item["status"] = "failed"
+                    item["screenshotError"] = str(exc)
+                    failures.append(f"{key}: screenshot: {exc}")
+
+        def summary(g):
+            self.assertEqual(g["whiteSpace"], "nowrap")
+            self.assertEqual(g["textOverflow"], "ellipsis")
+            self.assertAlmostEqual(float(g["lineHeight"].removesuffix("px")),
+                                   1.7 * float(g["fontSize"].removesuffix("px")), delta=0.1)
+            self.assertEqual(page.locator(".table-split > .table-head-table").count(), 0)
+
+        def password(g, expected_type):
+            self.assertEqual(g["inputType"], expected_type)
+            self.assertEqual(g["position"], "absolute")
+            self.assertGreater(g["box"]["height"], 0)
+            self.assertLessEqual(g["box"]["height"], g["dense"] + 1)
+            self.assertIsNotNone(g["input"])
+            self.assertGreaterEqual(g["box"]["y"], g["input"]["y"] + 1)
+            self.assertLessEqual(g["box"]["bottom"], g["input"]["bottom"] - 1)
+            self.assertAlmostEqual(g["box"]["y"] + g["box"]["height"] / 2,
+                                   g["input"]["y"] + g["input"]["height"] / 2, delta=1)
+
+        def inventory(g):
+            self.assertTrue(g["multiple"])
+            self.assertEqual(g["size"], 8)
+            self.assertGreaterEqual(g["box"]["height"], 180)
+            self.assertEqual(g["minHeight"], "184px")
+
+        def textarea(g):
+            self.assertEqual(g["rows"], 6)
+            self.assertGreaterEqual(g["box"]["height"], 159)
+            self.assertEqual(g["minHeight"], "160px")
+
+        try:
+            for width, height in ((1920, 1080), (1440, 900), (1280, 720), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.goto(self.base_url + "/gms-update-center", wait_until="domcontentloaded")
+                record(f"{width}-summary", "#summary.summary", summary)
+                self.goto_shell(page)
+                page.evaluate("ModalManager.closeAll(); ModalManager.open('wifi-modal')")
+                field = page.locator("#wifi-password")
+                field.fill("isolated-height-review-fixture")
+                toggle = page.locator("#wifi-modal .password-visibility-toggle")
+                for state, expected_type in (("concealed", "password"), ("revealed", "text")):
+                    record(f"{width}-password-{state}", "#wifi-modal .password-visibility-toggle",
+                           lambda g, expected=expected_type: password(g, expected))
+                    toggle.click()
+                self.assertEqual(field.get_attribute("type"), "password")
+                for modal_id in ("adb-proxy-modal", "usbip-attach-modal"):
+                    page.evaluate("(id) => { ModalManager.closeAll(); ModalManager.open(id); }", modal_id)
+                    record(f"{width}-{modal_id}", f"#{modal_id} .device-routing-inventory > select", inventory)
+                page.goto(self.base_url + "/redmine-agent", wait_until="domcontentloaded")
+                page.evaluate("""() => {
+                    if (window.EmbeddedModalController?.open) {
+                        EmbeddedModalController.open('batchImportModal');
+                    } else {
+                        document.getElementById('batchImportModal').classList.add('show');
+                    }
+                }""")
+                record(f"{width}-redmine-batch", "#batchImportIds", textarea)
+        finally:
+            (output / "remaining-height-records.json").write_text(
+                json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+            page.close()
+        self.assertEqual(failures, [], "\n".join(failures))
 
     def test_embedded_control_content_coverage(self):
         """Measure live standalone documents; retain unclassified/hidden controls as gaps."""
         page = self.new_page()
         evidence = {}
-        routes = ("/cluster", "/redmine-agent", "/gerrit-dashboard", "/devices-console",
-                  "/gms-update-center", "/gms-update-radar")
+        # Select actual read-only views on the isolated runtime, rather than
+        # manually unhiding panels or executing any business operation.
+        states = (
+            ("/cluster", ""), ("/cluster", '[data-dash-tab="management"]'),
+            ("/redmine-agent", ""),
+            *(
+                ("/redmine-agent", f'.workspace-tab[data-tab="{tab}"]')
+                for tab in ("department", "stats", "project", "daily-brief", "issues", "cases", "runs")
+            ),
+            ("/gerrit-dashboard", ""),
+            *(
+                ("/gerrit-dashboard", f'.workspace-tab[data-tab="{tab}"]')
+                for tab in ("department", "personal", "query")
+            ),
+            ("/devices-console", ""), ("/gms-update-center", ""), ("/gms-update-radar", ""),
+            ("/automation", ""),
+            ("/automation", '.workspace-tab[data-workflow="plans"]'),
+            ("/automation", '.workspace-tab[data-workflow="ops"]'),
+        )
         try:
-            for width, height in ((1792, 900), (1440, 900), (390, 844)):
+            for width, height in ((1920, 1080), (1792, 900), (1440, 900), (1280, 720), (768, 900), (390, 844)):
                 page.set_viewport_size({"width": width, "height": height})
                 evidence[str(width)] = {}
-                for route in routes:
+                for route, tab_selector in states:
+                    key = f"{route}::{tab_selector}" if tab_selector else route
                     page.goto(self.base_url + route, wait_until="domcontentloaded")
                     page.locator("body").wait_for(state="visible")
+                    if tab_selector:
+                        tab = page.locator(tab_selector)
+                        tab.wait_for(state="visible")
+                        tab.click()
+                        expect(tab).to_have_attribute("aria-selected", "true")
                     page.evaluate("document.fonts.ready")
                     sample = page.evaluate("""() => {
                         const roles = '.entry-field,.combo-box,.ui-control,.ui-workspace-control,.btn-xxs,.btn-xs,.btn-small,.btn-primary,.btn-danger,.ui-icon-button,.ui-status,.device-status,.suite-type-badge';
@@ -258,6 +506,10 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                             const pagerMatches = pager ? Math.abs(rect.height - pagerHeight) <= 1 &&
                                 parseFloat(css.paddingTop) === 0 && parseFloat(css.paddingBottom) === 0 : null;
                             return {id: node.id, tag: node.tagName, type: node.type || '',
+                                appearance: css.appearance,
+                                insetException: node.id === 'kb-doc-content' ? 'document-editor' :
+                                        node.closest('.ui-icon-select') ? 'invisible-icon-select' :
+                                        node.closest('.ui-search-field')?.querySelector(':scope > .ui-icon') ? 'search-icon-inset' : '',
                                 classes: typeof node.className === 'string' ? node.className : '',
                                 visible, publicRole, explicitRole, scopeRole, pager, pagerMatches, width: rect.width, height: rect.height,
                                 start: css.paddingInlineStart, end: css.paddingInlineEnd,
@@ -280,19 +532,33 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     }""")
                     self.assertGreater(sample["visible"], 0, route)
                     self.assertGreater(sample["publicRoleVisible"], 0, route)
-                    evidence[str(width)][route] = sample
+                    sample["buttonGapInventory"] = page.locator("body").evaluate(BUTTON_GAP_INVENTORY)
+                    sample["fieldInsetCandidates"] = _field_inset_candidates(sample["records"])
+                    sample["route"] = route
+                    sample["activatedTab"] = tab_selector or None
+                    sample["coverage"] = "visible-state-only"
+                    evidence[str(width)][key] = sample
                     directory = os.getenv("GMS_UI_PREVIEW_DIR")
                     if directory:
                         Path(directory).mkdir(parents=True, exist_ok=True)
-                        page.screenshot(path=str(Path(directory) / f"control-insets-{route.strip('/')}-{width}.png"))
-            directory = os.getenv("GMS_UI_PREVIEW_DIR")
-            if directory:
-                (Path(directory) / "embedded-control-inset-coverage.json").write_text(
-                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+                        state_index = len(evidence[str(width)])
+                        page.screenshot(path=str(Path(directory) / f"control-insets-{route.strip('/')}-{state_index}-{width}.png"))
             for width, routes_data in evidence.items():
                 for route, sample in routes_data.items():
                     self.assertEqual(sample["failedPager"], [], (width, route, sample["failedPager"]))
         finally:
+            directory = os.getenv("GMS_UI_PREVIEW_DIR")
+            if directory:
+                Path(directory).mkdir(parents=True, exist_ok=True)
+                (Path(directory) / "embedded-control-inset-coverage.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+                summary = summarize_button_gaps(
+                    (f"{width}:{state}", sample["buttonGapInventory"])
+                    for width, states in evidence.items() for state, sample in states.items()
+                )
+                (Path(directory) / "button-gap-embedded-summary.json").write_text(
+                    json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
             page.close()
 
     def test_delegated_refresh_keeps_geometry_until_request_finishes(self):

@@ -12,6 +12,7 @@ import sys
 import tarfile
 from pathlib import Path
 
+
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 ARCHIVE_PREFIX = "gms-web-app-"

@@ -189,17 +189,14 @@ def release_recorded_operation(cluster, source: str, tokens) -> bool:
     if not source:
         return False
     claims = device_claims(cluster)
-    released = False
+    recorded = []
     for token in tokens or []:
-        if (token.get("source_id") != source or not token.get("lease_id")
-                or token.get("generation") is None or not token.get("device_id")):
-            continue
-        if claims.release_operation_if_current(
-            str(token["device_id"]), str(token["lease_id"]), int(token["generation"]), source,
-            status="released",
-        ):
-            released = True
-    return released
+        if (not isinstance(token, dict) or token.get("source_id") != source
+                or not token.get("lease_id") or token.get("generation") is None
+                or not token.get("device_id")):
+            return False
+        recorded.append((str(token["device_id"]), str(token["lease_id"]), int(token["generation"])))
+    return bool(recorded and claims.release_source_if_current(source, recorded))
 
 
 def check_claim_tokens(tokens, owner_id):
@@ -265,6 +262,7 @@ def approve(request, request_id: str):
     source = ""
     try:
         source = claim(request, payload)
+        repository.record_claim_receipt(request_id, payload["owner_id"], source, payload["_lease_tokens"])
         def observe_installed():
             check_claim_tokens(payload.get("_lease_tokens"), payload["owner_id"])
             with connection(payload["worker_id"], approved_config) as ssh:
@@ -304,6 +302,33 @@ def approve(request, request_id: str):
     return payload, source
 
 
+def isolate_deployment_claims(cluster, owner_id, tokens, *, reason):
+    groups = {}
+    for token in tokens or []:
+        if token.get("source_id") and token.get("device_id") and token.get("lease_id") and token.get("generation") is not None:
+            groups.setdefault(token["source_id"], []).append(
+                (token["device_id"], token["lease_id"], token["generation"]),
+            )
+    for source, anchors in groups.items():
+        device_claims(cluster).isolate_task_anchors(
+            anchors, owner_id=owner_id, source_id=source, reason=reason,
+        )
+
+
+def arm_deployment_claims(cluster, owner_id, tokens):
+    check_claim_tokens(tokens, owner_id)
+    claims = device_claims(cluster)
+    records = [claims.active_claim(token["device_id"]) for token in tokens]
+    if any(not record or record["id"] != token["lease_id"]
+           or record["generation"] != token["generation"]
+           or record["source_id"] != token["source_id"]
+           or record["owner_id"] != owner_id
+           for record, token in zip(records, tokens, strict=True)):
+        raise ApiError.conflict("APK 安装原始租约已变化")
+    if not claims.require_exit_confirmation(records):
+        raise ApiError.conflict("APK 安装关联资源已失效")
+
+
 def execute(payload: dict, source: str):
     cluster = cluster_port.get_cluster_service()
     repository = store()
@@ -318,7 +343,12 @@ def execute(payload: dict, source: str):
         claims = device_claims(cluster)
         check_claim_tokens(payload.get("_lease_tokens"), payload["owner_id"])
         if source:
-            claims.renew(source, 1200)
+            anchors = [(token["device_id"], token["lease_id"], token["generation"])
+                       for token in payload["_lease_tokens"]]
+            if not claims.renew_recorded_groups(
+                anchors, owner_id=payload["owner_id"], source_id=source, ttl_seconds=1200,
+            ):
+                raise ApiError.conflict("APK 部署关联资源租约已失效")
 
     try:
         started = repository.begin_execution(payload["id"], execution_token)
@@ -327,6 +357,14 @@ def execute(payload: dict, source: str):
             status = "interrupted"
             result = repository.get(payload["id"], payload["owner_id"])["result"]
         else:
+            receipt, _pending = repository.claim_receipt(payload["id"], payload["owner_id"])
+            if receipt != {"source": source, "tokens": payload.get("_lease_tokens")}:
+                raise ApiError.conflict("部署原始审批租约缺失或不匹配")
+            def record_remote_pending(pending):
+                if pending:
+                    arm_deployment_claims(cluster, payload["owner_id"], payload["_lease_tokens"])
+                repository.set_remote_pending(payload["id"], execution_token, pending)
+            payload["_record_remote_pending"] = record_remote_pending
             with execution_lease(repository, payload["id"], execution_token):
                 check_claim()
                 with connection(payload["worker_id"], payload["_ssh_config"]) as ssh:
@@ -351,15 +389,26 @@ def execute(payload: dict, source: str):
             if current["status"] == "interrupted":
                 status = "interrupted"
                 result = current["result"]
+            receipt, pending = repository.claim_receipt(payload["id"], payload["owner_id"])
+            if pending:
+                status = "interrupted"
+                result = {**result, "remote_confirmation": "unconfirmed", "execution_phase": "running"}
+                isolate_deployment_claims(
+                    cluster, payload["owner_id"], receipt.get("tokens"),
+                    reason="APK remote device command exit unconfirmed",
+                )
+                repository.finish(payload["id"], status, result, execution_token)
             try:
                 if status != "interrupted":
                     repository.finish(payload["id"], status, result, execution_token)
             finally:
                 invalidate_installed_identity(payload["worker_id"], payload["serial"], payload["package"])
                 try:
-                    release_recorded_operation(cluster, source, payload.get("_lease_tokens"))
+                    if not pending:
+                        release_recorded_operation(cluster, source, receipt.get("tokens"))
                 finally:
-                    shutil.rmtree(repository.root / payload["id"], ignore_errors=True)
+                    if not pending:
+                        shutil.rmtree(repository.root / payload["id"], ignore_errors=True)
 
 
 @contextlib.contextmanager
@@ -395,22 +444,12 @@ def cleanup_expired_queue(payload):
     token = uuid.uuid4().hex
     if not repository.claim_expired_queue_cleanup(payload["id"], payload["owner_id"], token):
         return False
-    source = "operation:apk-deploy:" + payload["id"]
-    claims = device_claims(cluster)
-    device_key = payload["worker_id"] + ":" + payload["serial"]
-    active = claims.active_claim(device_key)
-    # The snapshot is not authority by itself: only that lease id and
-    # generation may be released, so a newer generation keeps the device.
-    if (active and active.get("owner_id") == payload["owner_id"]
-            and active.get("source_id") == source and active.get("source_type") == "apk-deploy"
-            and active.get("id") and active.get("generation") is not None):
-        claims.release_operation_if_current(
-            str(active.get("device_key") or device_key),
-            str(active["id"]),
-            int(active["generation"]),
-            source,
-            status="released",
-        )
+    receipt, pending = repository.claim_receipt(payload["id"], payload["owner_id"])
+    if pending:
+        isolate_deployment_claims(cluster, payload["owner_id"], receipt.get("tokens"),
+                                  reason="Interrupted deployment has unconfirmed remote work")
+        return False
+    release_recorded_operation(cluster, receipt.get("source", ""), receipt.get("tokens"))
     shutil.rmtree(repository.root / payload["id"], ignore_errors=True)
     return True
 
@@ -419,6 +458,15 @@ def reconcile_interrupted(request, payload):
     """Status reads reconcile observed installation; interrupted work is never replayed."""
     cluster = cluster_port.get_cluster_service()
     target(request, payload["worker_id"], payload["serial"], "devices.use_leased")
+    receipt, pending = store().claim_receipt(payload["id"], payload["owner_id"])
+    if pending or not receipt.get("tokens"):
+        isolate_deployment_claims(cluster, payload["owner_id"], receipt.get("tokens"),
+                                  reason="Controller restart: APK remote exit or original fencing unconfirmed")
+        # Installed identity cannot attest that the original package manager
+        # command exited. Keep the interrupted state and original isolation.
+        return {**payload, "result": {**payload.get("result", {}),
+                                       "remote_confirmation": "unconfirmed",
+                                       "reconcile_required": True}}
     if not payload.get("package") or not payload.get("signers"):
         return payload  # Older approvals cannot establish an installed identity.
     claim = device_claims(cluster).active_claim(payload["worker_id"] + ":" + payload["serial"])

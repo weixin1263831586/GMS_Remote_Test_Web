@@ -279,7 +279,7 @@ window.closeReportCopyModal = function closeReportCopyModal() {
 
 async function pollReportCopyTransfer(transferId) {
     while (true) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, 1000));
         const payload = await apiCall(`/api/cluster/transfers/${encodeURIComponent(transferId)}`);
         const transfer = payload.transfer || {};
         if (transfer.status === 'completed') return transfer;
@@ -297,7 +297,7 @@ async function pollReportCopyTransfer(transferId) {
 
 async function pollReportCopyCommand(commandId) {
     while (true) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, 1000));
         const payload = await apiCall(`/api/cluster/commands/${encodeURIComponent(commandId)}`);
         const command = payload.command || {};
         if (command.status === 'completed') return command.result || {};

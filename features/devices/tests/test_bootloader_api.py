@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +61,9 @@ def _patch_lock_runtime(monkeypatch, tmp_path: Path, manager) -> None:
         lambda config, user: str(tmp_path),
     )
     monkeypatch.setattr("time.sleep", lambda *_args: None)
+    monkeypatch.setattr(bootloader_api, "time", SimpleNamespace(
+        monotonic=itertools.count(step=20).__next__, sleep=lambda *_args: None,
+    ))
 
 
 def test_failed_lock_script_records_failure_and_recovers_device(
@@ -86,17 +90,12 @@ def test_failed_lock_script_records_failure_and_recovers_device(
         source_type="firmware",
     )
     assert locked, records
-    claim = records[0]
     try:
         response = bootloader_api._run_bootloader_lock_block(
             {},
             ["RK3562GMS1"],
             "lock",
-            tokens=[{
-                "device_id": "RK3562GMS1",
-                "lease_id": str(claim["id"]),
-                "generation": int(claim["generation"]),
-            }],
+            tokens=_lease_tokens(records),
         )
     finally:
         device_lock_manager.registry.release(
@@ -153,17 +152,12 @@ def test_unlock_that_leaves_the_device_in_recovery_is_reported_as_applied(
         source_type="firmware",
     )
     assert locked, records
-    claim = records[0]
     try:
         response = bootloader_api._run_bootloader_lock_block(
             {},
             ["RK3588GMS2"],
             "unlock",
-            tokens=[{
-                "device_id": "RK3588GMS2",
-                "lease_id": str(claim["id"]),
-                "generation": int(claim["generation"]),
-            }],
+            tokens=_lease_tokens(records),
         )
     finally:
         device_lock_manager.registry.release(
@@ -177,6 +171,7 @@ def test_unlock_that_leaves_the_device_in_recovery_is_reported_as_applied(
     assert results[0]["success"] is False
     assert "已生效" in results[0]["error"]
     assert "recovery" in results[0]["error"]
+    assert results[0]["reconcile_required"] is True
     # 响应语义：已生效 + 设备未启动，而不是命令失败。
     assert "applied but the device did not reach Android" in payload["error"]
     assert "unlock failed" not in payload["error"]
@@ -199,8 +194,12 @@ def test_adb_ready_requires_exact_successful_device_state() -> None:
     assert not bootloader_api._adb_state_is_ready("device\n", 1)
 
 
+@pytest.mark.parametrize("shell_result", [
+    CommandResult(stderr="error: closed", code=1),
+    CommandResult(stdout="ready\n", remote_exit_confirmed=False),
+])
 def test_registered_adbd_without_a_usable_shell_is_not_ready(
-    monkeypatch, tmp_path,
+    monkeypatch, tmp_path, shell_result,
 ) -> None:
     """get-state=device 但 shell 连接即关闭时不能判定为解锁完成。
 
@@ -217,7 +216,7 @@ def test_registered_adbd_without_a_usable_shell_is_not_ready(
             if cmd.endswith("get-state"):
                 return CommandResult(stdout="device\n", code=0)
             if "shell echo ready" in cmd:
-                return CommandResult(stderr="error: closed", code=1)
+                return shell_result
             return CommandResult(code=0)
 
     manager = _ShellClosedManager(
@@ -234,17 +233,12 @@ def test_registered_adbd_without_a_usable_shell_is_not_ready(
         source_type="firmware",
     )
     assert locked, records
-    claim = records[0]
     try:
         response = bootloader_api._run_bootloader_lock_block(
             {},
             ["RK3588GMS2"],
             "unlock",
-            tokens=[{
-                "device_id": "RK3588GMS2",
-                "lease_id": str(claim["id"]),
-                "generation": int(claim["generation"]),
-            }],
+            tokens=_lease_tokens(records),
         )
     finally:
         device_lock_manager.registry.release(

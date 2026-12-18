@@ -62,11 +62,17 @@ class FakeSocket:
 
 
 @pytest.fixture
-def fake_adb_env(monkeypatch):
+def fake_adb_env(monkeypatch, tmp_path):
     """桩掉 adb/Popen/socket：状态推进按真实协议（socket 名/握手/帧头）。"""
     state = SimpleNamespace(popen_cmds=[], push_calls=0, failed_once=False,
                             adb_calls=[],
                             socket=SimpleNamespace(closed=False))
+    server_jar = tmp_path / "scrcpy-server"
+    server_jar.write_bytes(b"fake-scrcpy-server")
+    monkeypatch.setattr(
+        "foundation.scrcpy_runtime.ensure_scrcpy_server_jar",
+        lambda _cache_dir: server_jar,
+    )
 
     def fake_adb(serial, *args, timeout=15):
         state.adb_calls.append(" ".join(args))
@@ -118,12 +124,16 @@ def teardown_function(_):
     scrcpy_stream.stop_all()
 
 
-def test_server_jar_extracts_from_tools_tarball_into_data_cache():
-    jar = server_jar_path()
-    assert jar.is_file() and jar.stat().st_size > 0
-    assert jar.name == "scrcpy-server"
-    # tools/ 只保留分发 tarball；解包产物落在 data 缓存，不回写 tools/。
-    assert "tools" not in jar.parts
+def test_server_jar_is_resolved_through_lazy_runtime(monkeypatch, tmp_path):
+    jar = tmp_path / "scrcpy-server"
+    jar.write_bytes(b"verified-server")
+    monkeypatch.setattr(
+        "foundation.scrcpy_runtime.ensure_scrcpy_server_jar",
+        lambda _cache_dir: jar,
+    )
+    monkeypatch.setattr(scrcpy_stream, "_server_cache_dir", lambda: tmp_path)
+    assert server_jar_path() == jar
+    assert jar.read_bytes() == b"verified-server"
 
 
 def test_start_stream_lifecycle_and_protocol(fake_adb_env):
@@ -616,7 +626,7 @@ def test_session_death_with_full_queue_still_closes_ws(fake_adb_env):
     asyncio.run(scenario())
 
 
-def test_start_repushes_the_server_jar_removed_by_the_test_harness(monkeypatch):
+def test_start_repushes_the_server_jar_removed_by_the_test_harness(monkeypatch, tmp_path):
     """CTS/GTS 卫生清理会删 /data/local/tmp 里的散落文件。
 
     jar 一旦在启动期间消失，``app_process`` 就以 ClassNotFoundException
@@ -624,7 +634,14 @@ def test_start_repushes_the_server_jar_removed_by_the_test_harness(monkeypatch):
     编码器故障。每个候选启动前都必须重新确认并补推 jar。
     """
     state = SimpleNamespace(push_calls=0, jar_present=False, launch_attempts=0)
-    jar = server_jar_path()
+    jar = tmp_path / "scrcpy-server"
+    jar.write_bytes(b"fake-scrcpy-server")
+    monkeypatch.setattr(
+        "foundation.scrcpy_runtime.ensure_scrcpy_server_jar",
+        lambda _cache_dir: jar,
+    )
+    monkeypatch.setattr(scrcpy_stream, "_server_cache_dir", lambda: tmp_path)
+    assert server_jar_path() == jar
 
     def fake_adb(serial, *args, timeout=15):
         joined = " ".join(args)

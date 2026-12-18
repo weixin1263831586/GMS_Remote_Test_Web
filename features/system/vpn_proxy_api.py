@@ -1,6 +1,7 @@
 """Elevated local rk-vpn-proxy control and loopback-only statistics bridge."""
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import logging
@@ -33,6 +34,7 @@ from foundation.runtime_env import env_get
 router = APIRouter(prefix="/api/tools/vpn-proxy", tags=["vpn-proxy"])
 DEPLOYED_CONFIG = Path("/etc/rk-vpn-proxy/config.json")
 DISABLED_CLIENTS = Path("/etc/rk-vpn-proxy/disabled_clients.json")
+INSTALLER_BUILD_DIR = Path("/usr/local/lib/rk-vpn-proxy/build")
 SYSTEMCTL = shutil.which("systemctl") or "/usr/bin/systemctl"
 CONTROL_SOCKET = Path("/run") / f"{env_get('GMS_SERVICE_NAME', 'gms-web-app')}-vpn-proxy-control.sock"
 SERVICES = {
@@ -179,18 +181,45 @@ def _host(config: dict) -> str:
     return hostname if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", hostname) else ""
 
 
-def _signed_policy_endpoint(config: dict) -> str:
+def _installer_base(config: dict) -> str:
     host = _host(config)
-    if not host or config.get("installer_enabled") is not True or not isinstance(config.get("routing_policy"), dict):
+    if not host or config.get("installer_enabled") is not True:
         return ""
-    return f"http://{host}:{_port(config.get('installer_port'), 8089)}/policy.json"
+    return f"http://{host}:{_port(config.get('installer_port'), 8089)}"
 
 
-def _install_scripts(config: dict, routing: dict | None = None) -> dict:
-    """Only generate commands for a signed managed deployment; never execute downloaded scripts.
+def _signed_policy_endpoint(config: dict) -> str:
+    base = _installer_base(config)
+    if not base or not isinstance(config.get("routing_policy"), dict):
+        return ""
+    return base + "/policy.json"
 
-    The command runs a locally obtained client runtime against the signed policy
-    endpoint, so no remote script download or execution can reappear here.
+
+def _install_script_hashes() -> dict[str, str]:
+    """Digest the deployed one-line installers so the copied command pins them."""
+    hashes: dict[str, str] = {}
+    for platform, name in (("linux", "client-install.sh"), ("windows", "client-install.ps1")):
+        path = INSTALLER_BUILD_DIR / name
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            if path.stat().st_size > 65536:
+                continue
+            hashes[platform] = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            continue
+    return hashes
+
+
+def _install_scripts(config: dict, routing: dict | None = None,
+                     script_hashes: dict[str, str] | None = None) -> dict:
+    """Generate hash-pinned commands for a signed managed deployment.
+
+    The installer service is reached over plain HTTP on the authorized client
+    network, so the copied command pins the exact installer bytes by SHA-256
+    before executing them.  The installer itself pins the client bundle digest
+    and embeds the reviewed root public key; no script or policy is executed
+    without matching a digest known to the Controller.
     """
     endpoint = _signed_policy_endpoint(config)
     if (not endpoint or not routing or routing.get("available") is not True
@@ -199,13 +228,32 @@ def _install_scripts(config: dict, routing: dict | None = None) -> dict:
             or not isinstance(routing.get("revision"), str)
             or not re.fullmatch(r"[0-9a-f]{64}", routing["revision"])):
         return {'linux': '', 'windows': ''}
-    return {
-        'linux': f'python3 client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
-        'windows': f'python.exe client/mihomo-client.py service-install --profile-url "{endpoint}" --public-key trusted-public.pem --configure-proxy',
-    }
+    hashes = _install_script_hashes() if script_hashes is None else script_hashes
+    if (set(hashes) != {'linux', 'windows'}
+            or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+                   for value in hashes.values())):
+        return {'linux': '', 'windows': ''}
+    base = _installer_base(config)
+    linux_hash = hashes['linux']
+    windows_hash = hashes['windows']
+    linux = (
+        f"tmp=$(mktemp) && curl --noproxy '*' -fsSL \"{base}/install.sh\" -o \"$tmp\" && "
+        f"printf '%s  %s\\n' '{linux_hash}' \"$tmp\" | "
+        "sha256sum --check --status - && bash \"$tmp\""
+    )
+    windows = (
+        "$p = Join-Path ([IO.Path]::GetTempPath()) 'rk-vpn-install.ps1'; "
+        f"curl.exe --noproxy \"*\" -fsSL \"{base}/install.ps1\" -o $p; "
+        "if ($LASTEXITCODE -ne 0) { throw \"Installer download failed\" }; "
+        f"if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() -ne \"{windows_hash}\") "
+        "{ throw \"Installer SHA-256 mismatch\" }; "
+        "& ([scriptblock]::Create((Get-Content -LiteralPath $p -Raw -Encoding UTF8))) -SystemProxy"
+    )
+    return {'linux': linux, 'windows': windows}
 
 
-_PROXY_ACTIONS = frozenset(("start", "stop", "enable", "disable", "allow-add", "allow-remove",
+_PROXY_ACTIONS = frozenset(("identity-list", "identity-approve", "identity-reject", "identity-revoke",
+                            "identity-unblock", "start", "stop", "enable", "disable", "allow-add", "allow-remove",
                             "bandwidth-set", "client-limit", "routing-set", "routing-get",
                             "routing-domain-add", "routing-domain-remove"))
 
@@ -227,10 +275,11 @@ def _run_proxy_socket(action: str, client: str | None = None) -> dict | None:
             connection.sendall(frame)
             phase = "receive"
             with connection.makefile("rb") as reply:
-                response = reply.readline(65537)
+                limit = 131072 if action == "identity-list" else 65536
+                response = reply.readline(limit + 1)
                 if action in ("start", "stop") and response == b"OK\n":
                     return None
-                if response.endswith(b"\n") and len(response) <= 65536:
+                if response.endswith(b"\n") and len(response) <= limit:
                     result = json.loads(response)
                     if isinstance(result, dict):
                         if result.get("ok") is False and result.get("action") == action:
@@ -701,5 +750,48 @@ def proxy_routing_control(
                 or not re.fullmatch(r"[0-9a-f]{64}", reported["revision"])):
             raise ApiError.dependency_unavailable("策略发布结果未确认，请刷新状态，不要直接重试")
         return {"success": True, "data": reported}
+    finally:
+        _CONTROL_LOCK.release()
+
+
+class ProxyIdentityReview(BaseModel):
+    client_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    action: Literal["approve", "reject", "revoke", "unblock"]
+
+
+@router.get("/identities", include_in_schema=False)
+@handle_api_errors
+def proxy_identities(_admin: CurrentUser = Depends(require_elevated_admin)) -> dict:
+    if "identity-list" not in _control_capabilities():
+        raise ApiError.dependency_unavailable("客户端身份管理未部署，请升级 vpn-proxy")
+    report = _run_proxy_socket("identity-list")
+    items = report.get("items") if isinstance(report, dict) else None
+    if (not isinstance(items, list) or len(items) > 576 or report.get("action") != "identity-list"
+            or any(not isinstance(row, dict)
+                   or set(row) != {"client_id", "status", "source_ip", "last_seen", "current"}
+                   or not isinstance(row["client_id"], str)
+                   or not re.fullmatch("[a-f0-9]{64}", row["client_id"])
+                   or row["status"] not in ("pending", "registered", "blocked")
+                   or type(row["current"]) is not bool
+                   or (row["last_seen"] is not None and type(row["last_seen"]) is not int)
+                   or (row["source_ip"] is not None and not isinstance(row["source_ip"], str))
+                   for row in items)):
+        raise ApiError.dependency_unavailable("客户端身份列表无效")
+    return {"success": True, "data": {"items": items}}
+
+
+@router.post("/identities", include_in_schema=False)
+@handle_api_errors
+def review_proxy_identity(body: ProxyIdentityReview, _admin: CurrentUser = Depends(require_elevated_admin)) -> dict:
+    action = "identity-" + body.action
+    if not _CONTROL_LOCK.acquire(blocking=False):
+        raise ApiError.conflict("已有代理控制操作进行中")
+    try:
+        if action not in _control_capabilities():
+            raise ApiError.dependency_unavailable("客户端身份管理未部署，请升级 vpn-proxy")
+        result = _run_proxy_socket(action, body.client_id)
+        if result != {"action": action, "client": body.client_id}:
+            raise ApiError.dependency_unavailable("身份审核结果未确认，请刷新列表核对")
+        return {"success": True, "data": result}
     finally:
         _CONTROL_LOCK.release()

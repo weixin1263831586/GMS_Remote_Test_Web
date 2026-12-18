@@ -58,7 +58,6 @@ REQUIRED_SOFTWARE_ASSETS = (
     "scripts/native/install_gms_worker_native.sh",
     "scripts/execution/gms_worker_usbip.sh",
     "tools/misc.img",
-    "tools/scrcpy-linux-x86_64-v3.3.4.tar.gz",
     "tools/GMS-Host-Tools/env.sh",
     "tools/GMS-Host-Tools/verify.sh",
     "tools/GMS-Host-Tools/README.md",

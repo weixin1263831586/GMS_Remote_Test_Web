@@ -191,3 +191,32 @@ def test_copy_image_into_rejects_sources_outside_allowed_roots(tmp_path: Path) -
     with pytest.raises(ValueError, match="outside Worker-allowed roots"):
         copy_image_into(secret, tmp_path / "out2.img", 1024, allowed_roots=[allowed])
     assert not (tmp_path / "out2.img").exists()
+
+
+def test_ats_gsi_execution_receipt_binds_bytes_and_target(tmp_path):
+    from foundation.firmware_flash_policy import validate_gsi_execution_receipt
+
+    firmware_dir = tmp_path / "firmware"
+    firmware_dir.mkdir()
+    vendor = firmware_dir / "vendor.img"
+    vendor.write_bytes(b"vendor")
+    hashes = {"vendor": hashlib.sha256(b"vendor").hexdigest()}
+    prepared = SimpleNamespace(oem_argument=lambda action: "board:unlock")
+    with (
+        patch("worker.device_actions.probe_devices",
+              return_value=[{"serial": "ABC", "properties": {"usb": "1-2"}}]),
+        patch("worker.device_actions.FastbootPreparer") as preparer,
+        patch("worker.device_actions.run_local_command", return_value=CommandResult(stdout="done")),
+    ):
+        preparer.return_value.prepare_gsi_fastbootd.return_value = prepared
+        result = flash_gsi(SimpleNamespace(data_root=tmp_path), None, vendor, ["w:ABC"], gki=False,
+                           usb_port_path="1-2", expected_sha256=hashes, validate_fencing=lambda: None)
+    receipt = validate_gsi_execution_receipt(result, hashes, False, "w:ABC", "1-2")
+    assert receipt["targets"] == {"vendor": "boot"}
+    assert receipt["verification"] == "fastboot_exit_confirmed"
+    import pytest
+
+    with pytest.raises(ValueError, match="execution evidence"):
+        validate_gsi_execution_receipt(result, hashes, True, "w:ABC", "1-2")
+    with pytest.raises(ValueError, match="execution evidence"):
+        validate_gsi_execution_receipt(result, hashes, False, "w:ABC", "1-3")

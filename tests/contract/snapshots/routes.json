@@ -439,6 +439,24 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/runs/preflight/tasks"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/automation/runs/preflight/tasks/{task_id}"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/runs/preflight/tasks/{task_id}/cancel"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/automation/runs/{run_id}"
@@ -472,6 +490,12 @@
       "POST"
     ],
     "path": "/api/automation/runs/{run_id}/retry"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/automation/runs/{run_id}/system-events"
   },
   {
     "methods": [
@@ -562,6 +586,12 @@
       "GET"
     ],
     "path": "/api/build/jobs/{job_id}/log"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/build/jobs/{job_id}/log/download"
   },
   {
     "methods": [
@@ -3514,6 +3544,18 @@
       "POST"
     ],
     "path": "/api/tools/vpn-proxy/control"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/tools/vpn-proxy/identities"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/tools/vpn-proxy/identities"
   },
   {
     "methods": [

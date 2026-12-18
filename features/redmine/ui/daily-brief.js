@@ -77,13 +77,7 @@ function dailyBriefMetricNumber(value) {
 }
 
 function dailyBriefDuration(value) {
-  var milliseconds = Number(value || 0);
-  if (!Number.isFinite(milliseconds) || milliseconds < 0) return '—';
-  if (milliseconds < 1000) return Math.round(milliseconds) + ' ms';
-  var seconds = Math.round(milliseconds / 1000);
-  if (seconds < 60) return seconds.toLocaleString('zh-CN') + ' 秒';
-  var minutes = Math.floor(seconds / 60);
-  return minutes.toLocaleString('zh-CN') + ' 分 ' + (seconds % 60) + ' 秒';
+  return formatDuration(value, {unit: 'ms', style: 'ms', fallback: '—'});
 }
 
 // 每日晨报行的 meta 标签：与「Redmine 单号分析」行同构（分析时间 / 实机
@@ -552,7 +546,7 @@ async function startDailyBriefRun() {
 function pollDailyBriefRun(runId, attempt) {
   var n = attempt || 0;
   if (n > 120) { dailyBriefManualPoll = false; loadDailyBrief(); return; }
-  setTimeout(async function () {
+  window.GmsResources.timeout(async function () {
     try {
       // 每个周期都刷新卡片：状态徽标、按钮与逐条 issue 状态实时可见
       await loadDailyBrief();

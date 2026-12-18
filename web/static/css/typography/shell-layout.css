@@ -106,9 +106,7 @@ html[data-ui-type-root="shell"] .file-browser-header { font-size: var(--ui-type-
 html[data-ui-type-root="shell"] .file-browser-item { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .file-browser-icon { font-size: var(--ui-type-size-dialog); }
 html[data-ui-type-root="shell"] .file-browser-meta { font-size: var(--ui-type-size-small); }
-/* Error help and history counts are auxiliary copy, not compact status annotations. */
-html[data-ui-type-root="shell"] .file-browser-error-host,
-html[data-ui-type-root="shell"] .file-browser-error-help,
+/* History counts are auxiliary copy, not compact status annotations. */
 html[data-ui-type-root="shell"] .history-mail-count { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .toast { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .notification-panel-header { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-bold); }

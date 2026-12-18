@@ -22,7 +22,7 @@
 }
 
 /* Opt-in compact form rows align labels with the shared dense controls. */
-.ui-form--dense .form-row { min-height: var(--ui-control-height-dense); --ui-field-content-inset: var(--ui-field-inset-compact); }
+.ui-form--dense .form-row { min-height: var(--ui-control-height-dense); --ui-field-content-inset: var(--ui-field-inset-compact); --ui-row-control-height: var(--ui-control-height-dense); }
 .ui-form--dense .form-row label { line-height: var(--ui-control-height-dense); flex-shrink: 0; }
 .ui-form--dense .form-row > :is(.entry-field, .combo-box) { min-width: 0; }
 
@@ -279,7 +279,7 @@ select option {
     gap: 10px;
 }
 
-.device-routing-toggle { gap: var(--ui-spacing-xs); user-select: none; }
+.device-routing-toggle { gap: var(--ui-spacing-xs); }
 .adb-proxy-section-head .adb-proxy-section-title {
     margin-bottom: 0;
 }
@@ -331,7 +331,7 @@ select option {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(56px, auto);
-    gap: 6px;
+    gap: var(--ui-spacing-sm);
     flex: 0 0 auto;
 }
 
@@ -396,7 +396,7 @@ select option {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     color: var(--text-secondary);
 
 }
@@ -407,7 +407,6 @@ select option {
     flex: 1;
     width: 100%;
     min-width: 0;
-    padding: 6px 8px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
     background: var(--card-bg);
@@ -649,7 +648,7 @@ select option {
 /* ===== override tab (RRO config override) ===== */
 #device-config-modal .dcfg-ovr-toolbar {
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--ui-spacing-sm);
 }
 
 #device-config-modal .dcfg-ovr-status {
@@ -808,8 +807,8 @@ select option {
 .config-section-accent-routes { --accent: var(--ui-icon-cyan); }
 
 /* 烧写弹框：目标设备回显 */
-#firmware-modal #firmware-aoa-hint { max-height: 6em; overflow: auto; }
-#firmware-modal #firmware-aoa-hint[data-state="error"] { color: var(--warning-color); }
+.tech-dialog--firmware .firmware-aoa-hint { max-height: 6em; overflow: auto; }
+.tech-dialog--firmware .firmware-aoa-hint[data-state="error"] { color: var(--warning-color); }
 
 /* A compact read-only list shares the field surface and dense minimum,
    but grows for multiple values instead of clipping them to a single line. */
@@ -857,84 +856,33 @@ select option {
     overflow-wrap: anywhere;
 }
 
-/* ==================== File Browser ==================== */
+/* File picker: table geometry, row colors and scrolling are owned by ui-table. */
 .file-browser-path {
-    padding: 10px;
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
-    border-radius: 4px;
-    color: var(--text-primary);
-
-
-    margin-bottom: 10px;
-    word-break: break-all;
-}
-
-.file-browser-list {
-    max-height: 400px;
-    overflow-y: auto;
-    background: var(--darker-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    padding: 5px;
-}
-
-.file-browser-header {
-    display: grid;
-    grid-template-columns: 30px minmax(0, 1fr) 90px 140px;
-    align-items: center;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--border-color);
-
-
-    color: var(--text-secondary);
-}
-
-.file-browser-item {
-    display: grid;
-    grid-template-columns: 30px minmax(0, 1fr) 90px 140px;
-    align-items: center;
-    padding: 8px 10px;
-    cursor: pointer;
-    border-radius: 4px;
-    transition: background 0.2s;
-    color: var(--text-primary);
-
-}
-
-.file-browser-item.file-browser-error {
-    display: flex;
-    cursor: default;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--ui-spacing-sm);
-}
-.file-browser-route-action { margin-top: var(--ui-spacing-xs); }
-
-.file-browser-item:hover {
-    background: var(--light-bg);
-}
-
-.file-browser-item.selected {
-    background: var(--ui-nav-selected-bg);
+    border-radius: var(--ui-radius-control);
     color: var(--text-primary);
 }
-
-
-
-.file-browser-name {
-    min-width: 0;
+.file-browser-name-cell {
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding-right: 16px;
 }
-
+.file-browser-name-cell > .file-browser-icon {
+    margin-inline-end: var(--ui-spacing-sm);
+}
+.file-browser-name {
+    vertical-align: middle;
+}
 .file-browser-meta {
     color: var(--text-muted);
-
     white-space: nowrap;
+    text-align: right;
 }
+.file-browser-status {
+    grid-column: 1 / -1;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+.file-browser-route-action { margin-top: var(--ui-spacing-xs); }
 
 /* ==================== Toast Notification ==================== */
 .toast {
@@ -966,6 +914,10 @@ select option {
     opacity: 1;
     visibility: visible;
     transform: translate(-50%, -50%) scale(1);
+    /* Visible toasts sit inside the modal stack and must be hit-testable:
+       keep pointer-events only off while hidden so hit tests and clicks
+       never land on a dismissed notification, but always reach a shown one. */
+    pointer-events: auto;
 }
 
 .toast.success {
@@ -990,14 +942,22 @@ select option {
 
 .notification-panel {
     position: fixed;
-    bottom: 12px;
-    left: 142px;
-    width: min(420px, calc(100vw - 160px));
-    max-height: calc(100vh - 24px);
+    /* Share the Shell page perimeter, including the compact sidebar width. */
+    bottom: var(--ui-page-edge);
+    left: calc(var(--shell-sidebar-width) + var(--ui-page-edge));
+    width: min(420px, calc(100vw - var(--shell-sidebar-width) - 2 * var(--ui-page-edge)));
+    max-height: calc(100dvh - 2 * var(--ui-page-edge));
     background: var(--card-bg);
     border: 1px solid var(--border-color);
+    /* Flush to the page bottom edge: no bottom border or radius, so the panel
+       and Shell frame share one painted line instead of a doubled offset. */
+    border-bottom: none;
     border-radius: var(--ui-radius-card);
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    /* Elevation only on the top and sides; clip away any bottom shadow bleed. */
     box-shadow: var(--shadow-lg);
+    clip-path: inset(-24px -24px 0 -24px);
     z-index: 10020;
     display: none;
     flex-direction: column;
@@ -1021,6 +981,7 @@ select option {
 }
 
 .notification-panel-header {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1048,15 +1009,17 @@ select option {
 }
 
 .notification-actions {
+    flex-shrink: 0;
     display: flex;
-    gap: 6px;
+    gap: var(--ui-spacing-sm);
     padding: 8px 10px;
     border-bottom: 1px solid var(--border-color);
 }
 
 .notification-list {
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
-    max-height: calc(100vh - 120px);
 }
 
 .notification-item {
@@ -1153,43 +1116,20 @@ select option {
     transition: opacity 0.16s ease;
 }
 
-/* 初次加载（无内容）：状态角标锚在星轨系统下方（簇底 = --stage/2 =
-   min(29vmin, 310px)，与骨架侧的 --stage 定义保持一致）；
-   星轨本身已是动态指示，角标内的小 spinner 冗余，隐藏。
-   动画层裁剪：环/星云永不画到嵌入区边界之外。 */
+/* 初次加载时裁剪动画层；无可用内容的错误提示位于星轨下方。 */
 .embedded-frame-shell:not([data-frame-has-content="true"]) > .embedded-frame-loading {
     overflow: hidden;
 }
 
-.embedded-frame-shell:not([data-frame-has-content="true"]) .embedded-frame-loading-chip {
+.embedded-frame-shell:is(:not([data-frame-has-content="true"]), .embedded-frame-shell--orbit) .embedded-frame-loading-chip {
     top: calc(50% + min(29vmin, 310px) + 30px);
     top: calc(50% + min(29cqh, 310px) + 30px);
 }
 
-.embedded-frame-shell:not([data-frame-has-content="true"]) .embedded-frame-loading-chip .embedded-frame-loading-spinner {
-    display: none;
-}
-
-/* 快速页面只经过结构骨架，不闪现重复的“正在加载某页面”文案。
-   只有超过短阈值仍未就绪，或明确失败时，才提升文字状态。 */
-.embedded-frame-shell[data-frame-progress="visible"] .embedded-frame-loading-chip,
+/* Normal progress is shown by the shared orbit text row, not a chip. */
 .embedded-frame-shell[data-frame-state="error"] .embedded-frame-loading-chip {
     opacity: 1;
     visibility: visible;
-}
-
-.embedded-frame-loading-spinner {
-    width: 12px;
-    height: 12px;
-    flex: 0 0 auto;
-    border: 2px solid color-mix(in srgb, var(--primary-color) 24%, transparent);
-    border-top-color: var(--primary-color);
-    border-radius: 50%;
-    animation: embedded-frame-loading-spin 0.8s linear infinite;
-}
-
-@keyframes embedded-frame-loading-spin {
-    to { transform: rotate(360deg); }
 }
 
 

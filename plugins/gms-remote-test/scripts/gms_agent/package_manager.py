@@ -26,7 +26,6 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from gms_agent import profile_store
-from gms_agent.version import CLI_SOURCE_LINE, render_cli, render_manifest, version_in
 from gms_agent.http_transport import open_request
 from gms_agent.installation_health import (
     _controller_url_valid,
@@ -36,6 +35,7 @@ from gms_agent.installation_health import (
     mcp_registration_status,
     running_runtimes,
 )
+from gms_agent.version import CLI_SOURCE_LINE, render_cli, render_manifest, version_in
 
 
 # SCRIPT_DIR in the module context = the runtime/ directory (parent of the

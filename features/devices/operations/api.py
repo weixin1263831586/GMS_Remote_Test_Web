@@ -35,6 +35,7 @@ from foundation.security_audit import security_audit_logger
 from foundation.tasks import run_owned_task
 
 from .. import reconnect, runtime
+from ..inventory.management import aliased_device_claims, claim_alias_for_review
 from ..locks import device_lock_manager
 from ..management_api import (
     known_usbip_device_ids,
@@ -43,7 +44,13 @@ from ..management_api import (
     router as management_router,
 )
 from ..manager import device_manager
-from ..models import DeviceActionRequest, DeviceLockRequest, DeviceShellRequest, WifiConnectRequest
+from ..models import (
+    DeviceActionRequest,
+    DeviceLockRequest,
+    DeviceReviewReleaseRequest,
+    DeviceShellRequest,
+    WifiConnectRequest,
+)
 from ..screens_api import router as screens_router
 from ..support import (
     AsyncSSHConnection,
@@ -101,14 +108,30 @@ def force_release_device_lock(device_id: str) -> tuple[bool, str | None]:
     return device_lock_manager.force_unlock_device(serial)
 
 
-def _resolve_review_claim(device_id: str):
-    worker_id = device_lock_manager.local_worker_id
+def _resolve_review_claim(device_id: str, *, worker_id: str = ""):
+    worker_id = worker_id or device_lock_manager.local_worker_id
     serial = device_id.removeprefix(f"{worker_id}:")
     local_key = f"{worker_id}:{serial}"
     claim = device_lock_manager.registry.held_claim(local_key)
     if claim is None and ":" in device_id:
         claim = device_lock_manager.registry.held_claim(device_id)
     return claim, local_key
+
+
+def _resolve_review_fence(device_id: str, lease_id: str, generation: int):
+    """Resolve the exact isolated claim an operator selected for this device.
+
+    The reviewer identifies one claim id and generation, as the management page
+    listed them. A direct fence of the device is checked first and needs no
+    cluster read; only then is an alias claim accepted, and only while it still
+    belongs to this device. A stale record therefore cannot release a successor.
+    """
+    claim, _ = _resolve_review_claim(device_id)
+    if claim is not None and (claim.get("id"), int(claim.get("generation"))) == (
+        lease_id, int(generation),
+    ):
+        return claim
+    return claim_alias_for_review(device_id, lease_id, generation)
 
 
 def _review_release_claim(
@@ -118,11 +141,20 @@ def _review_release_claim(
     actor_id: str,
     reason: str,
     acknowledge_unconfirmed: bool,
+    expected_fence: tuple[str, int] | None = None,
+    expected_group: list[dict] | None = None,
 ) -> tuple[bool, str | None, dict | None]:
     if not acknowledge_unconfirmed:
         return False, f"设备 {device_id} 的远端工作未确认，释放前需要明确审核确认", None
-    claim, _ = _resolve_review_claim(device_id)
+    if expected_fence is not None:
+        claim = _resolve_review_fence(device_id, *expected_fence)
+        if claim is None:
+            return False, f"设备 {device_id} 占用已变化，请刷新后重新审核", None
+    else:
+        claim, _ = _resolve_review_claim(device_id)
     if claim is None:
+        if aliased_device_claims([device_id]).get(device_id):
+            return False, f"设备 {device_id} 仍有关联占用，请刷新后按锁凭证审核", None
         return True, f"设备 {device_id} 未锁定", None
     if claim.get("status") != "review_required":
         return False, f"设备 {device_id} 仍由执行中的操作占用，请先停止该操作", None
@@ -133,10 +165,14 @@ def _review_release_claim(
         actor_id=actor_id,
         reason=reason,
         task_id=str(claim.get("task_id") or claim.get("source_id") or ""),
+        expected_group=expected_group,
     )
     if released is None:
         return False, f"设备 {device_id} 占用已变化，请刷新后重试", None
-    return True, f"设备 {device_id} 已审核释放", released
+    remaining, _ = _resolve_review_claim(device_id)
+    if remaining or aliased_device_claims([device_id]).get(device_id):
+        return False, f"设备 {device_id} 原资源已审核，但仍有其他占用，请刷新核对", released
+    return True, f"设备 {device_id} 已审核释放关联资源", released
 
 
 def review_release_device_lock(
@@ -160,18 +196,18 @@ def review_release_device_lock(
 
 @router.post("/api/devices/review-release")
 async def review_release_device_locks(
-    req: DeviceLockRequest,
+    req: DeviceReviewReleaseRequest,
     request: Request,
     admin: CurrentUser = Depends(require_elevated_admin),
 ):
     """Release locks isolated after an unconfirmed or expired risky operation."""
-    if not req.acknowledge_unconfirmed:
+    if not req.preview_only and not req.acknowledge_unconfirmed:
         return ApiError.conflict(
             "远端工作未确认，释放前需要明确审核确认",
             next_actions=({"action": "Confirm remote exit state and resend with acknowledge_unconfirmed=true"},),
         ).to_response()
     reason = str(req.reason or "").strip()
-    if not reason:
+    if not req.preview_only and not reason:
         return ApiError.malformed_request(
             "审核释放隔离锁必须提供原因（reason）",
             next_actions=({"action": "Provide a non-empty review reason describing device verification"},),
@@ -189,6 +225,26 @@ async def review_release_device_locks(
             "No devices selected",
             next_actions=({"action": "Provide device_id or devices in the review-release request"},),
         ).to_response()
+    expected_fence = None
+    if req.claim_id or req.claim_generation is not None:
+        if not req.claim_id or req.claim_generation is None or len(device_ids) != 1:
+            return ApiError.malformed_request("请为单台设备同时提供占用 ID 和世代").to_response()
+        expected_fence = (req.claim_id, req.claim_generation)
+    if expected_fence is None:
+        return ApiError.malformed_request("审核必须提供当前锁 ID 和世代；请刷新设备列表后重新审核").to_response()
+    if req.preview_only:
+        claim = _resolve_review_fence(device_ids[0], *expected_fence)
+        if claim is None:
+            return ApiError.conflict("设备占用已变化，请刷新后重试").to_response()
+        group = device_lock_manager.registry.review_group_snapshot(claim["device_key"], expected_claim=claim)
+        if not group:
+            return ApiError.conflict("资源组已变化或有后继占用，请刷新核对").to_response()
+        return JSONResponse(content={"success": True, "claims": [
+            {key: item[key] for key in ("id", "generation", "device_key", "source_type", "status")}
+            for item in group
+        ], "ready": all(item["status"] == "review_required" for item in group)})
+    if not req.expected_group:
+        return ApiError.malformed_request("请先预览并确认全部关联资源的锁 ID 和世代").to_response()
     actor_id = admin.actor_id
     results = []
     for device_id in device_ids:
@@ -198,6 +254,8 @@ async def review_release_device_locks(
             actor_id=actor_id,
             reason=reason,
             acknowledge_unconfirmed=True,
+            expected_fence=expected_fence,
+            expected_group=[item.model_dump() for item in req.expected_group] if req.expected_group is not None else None,
         )
         results.append({
             "device_id": device_id,
@@ -210,6 +268,10 @@ async def review_release_device_locks(
             "source_id": released.get("source_id") if released else None,
             "generation": released.get("generation") if released else None,
             "review_id": released.get("review_id") if released else None,
+            "released_claims": [
+                {key: item[key] for key in ("id", "generation", "device_key", "status", "review_id")}
+                for item in (released or {}).get("released_claims", [])
+            ],
         })
     await broadcast_device_lock_update(device_ids)
     security_audit_logger.log_event({

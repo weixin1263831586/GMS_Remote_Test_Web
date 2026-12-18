@@ -195,7 +195,7 @@ class FirmwareApiTests(unittest.TestCase):
     def test_unexpected_error_after_lock_releases_devices(self):
         released = []
 
-        async def record_release(client_id, devices):
+        async def record_release(client_id, devices, **_kwargs):
             released.append((client_id, devices))
 
         runtime.configure_runtime(release_firmware_devices=record_release)

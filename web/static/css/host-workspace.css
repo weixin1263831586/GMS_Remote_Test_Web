@@ -55,7 +55,6 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
     flex: 0 1 210px;
     min-width: 105px;
     max-width: 210px;
-    height: var(--ui-control-height-dense);
     padding: 0 var(--ui-field-inset);
     padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-inset));
     border-radius: var(--ui-radius-control);
@@ -114,7 +113,7 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: 4px;
+    gap: var(--ui-spacing-sm);
     margin-left: auto;
 }
 

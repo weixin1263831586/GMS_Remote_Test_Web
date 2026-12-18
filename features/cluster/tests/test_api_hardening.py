@@ -419,7 +419,10 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 409)
-        self.assertIn("already claimed", response.json()["error"])
+        body = response.json()
+        # 结构化冲突原因才是稳定契约；文案会随语言/细节调整。
+        self.assertEqual(body["details"]["reason"], "device_claim_active")
+        self.assertIn("占用", body["error"])
 
     def test_plain_user_can_act_on_free_worker_device(self):
         """普通用户对空闲设备的常规操作放行，不再有 use_leased 403 门。
@@ -840,3 +843,80 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         payload = response.json()["command"]["payload"]
         self.assertEqual(payload["password"], "***redacted***")
         self.assertEqual(payload["ssid"], "corp-net")
+
+    def test_local_worker_firmware_stage_fast_path_links_and_enforces_boundaries(self):
+        local_id = cluster_api.cluster_service.config.local_worker_id
+        self.repo.register_worker({
+            "worker_id": local_id,
+            "name": "local",
+            "hostname": "localhost",
+            "address": "127.0.0.1",
+            "agent_version": "1",
+            "max_jobs": 1,
+            "capabilities": {"adb": True},
+        })
+        self.repo.heartbeat(local_id, {
+            "agent_version": "1",
+            "running_jobs": [],
+            "devices": [{"serial": "LOCAL1", "state": "available"}],
+            "suites": [],
+        })
+        allowed_dir = Path(self.temp.name) / "allowed"
+        allowed_dir.mkdir()
+        outside_dir = Path(self.temp.name) / "outside"
+        outside_dir.mkdir()
+        image = allowed_dir / "update.img"
+        image.write_bytes(b"same-host-firmware")
+        outside = outside_dir / "escape.img"
+        outside.write_bytes(b"outside")
+        expected_sha = hashlib.sha256(b"same-host-firmware").hexdigest()
+
+        with patch.object(cluster_api.cluster_service, "has_command_agent", return_value=True), \
+             patch("foundation.config.config_manager.load_config",
+                   return_value={"firmware_shares": {"allowed_prefixes": [str(allowed_dir)]}}):
+            remote_refused = self.client.post(
+                "/api/cluster/firmware/stage",
+                data={
+                    "worker_id": "worker-246",
+                    "devices": "ABC",
+                    "controller_source_path": str(image),
+                },
+            )
+            self.assertEqual(remote_refused.status_code, 409)
+
+            outside_refused = self.client.post(
+                "/api/cluster/firmware/stage",
+                data={
+                    "worker_id": local_id,
+                    "devices": "LOCAL1",
+                    "controller_source_path": str(outside),
+                },
+            )
+            self.assertEqual(outside_refused.status_code, 400)
+
+            bad_hash = self.client.post(
+                "/api/cluster/firmware/stage",
+                data={
+                    "worker_id": local_id,
+                    "devices": "LOCAL1",
+                    "expected_sha256": "0" * 64,
+                    "controller_source_path": str(image),
+                },
+            )
+            self.assertEqual(bad_hash.status_code, 409)
+
+            staged = self.client.post(
+                "/api/cluster/firmware/stage",
+                data={
+                    "worker_id": local_id,
+                    "devices": "LOCAL1",
+                    "expected_sha256": expected_sha,
+                    "controller_source_path": str(image),
+                },
+            )
+        self.assertEqual(staged.status_code, 200, staged.text)
+        body = staged.json()
+        self.assertEqual(body["sha256"], expected_sha)
+        staged_file = self.repo.db_path.parent / "firmware" / body["stage_id"] / "update.img"
+        self.assertTrue(staged_file.is_file())
+        self.assertEqual(staged_file.stat().st_ino, image.stat().st_ino)

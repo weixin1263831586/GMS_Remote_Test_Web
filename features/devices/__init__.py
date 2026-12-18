@@ -1,7 +1,23 @@
 from importlib import import_module
 
+from .adb.api import adb_forward_status as adb_forward_status
 from .aoa.service import profile_store
+from .api import get_connected_devices as get_connected_devices
+from .bootloader_api import (
+    check_bootloader_status as check_bootloader_status,
+)
+from .bootloader_api import (
+    get_device_info as get_device_info,
+)
+from .bootloader_api import (
+    lock_bootloader as lock_bootloader,
+)
+from .bootloader_api import (
+    unlock_bootloader as unlock_bootloader,
+)
+from .integrations_api import get_usbip_status as get_usbip_status
 from .locks import DeviceLockManager, device_lock_manager
+from .management_api import devices_management as devices_management
 from .manager import device_manager
 from .models import (
     ADBForwardStartRequest,
@@ -15,6 +31,13 @@ from .models import (
     WifiConnectRequest,
 )
 from .monitor import get_usb_monitor
+from .operations.api import (
+    connect_wifi as connect_wifi,
+)
+from .operations.api import (
+    reboot_devices as reboot_devices,
+)
+from .screens_api import show_device_screens as show_device_screens
 from .support import (
     DeviceSSHConnection,
     broadcast_device_lock_update,
@@ -34,7 +57,6 @@ _LAZY_API_EXPORTS = {
     'AoaCertificationStore': '.aoa.certifications',
     'authorize_semantic_options': '.aoa.mapping_service',
     'annotate_cluster_usbip_devices': '.integrations_api',
-    'connect_wifi': '.operations.api',
     'create_pair_grant': '.adb.proxy_security',
     'DeviceUtils': '.utils',
     'replay_mapping_options': '.aoa.mapping_service',

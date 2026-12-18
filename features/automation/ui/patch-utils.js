@@ -40,7 +40,7 @@ async function applyAutomationWorkspaceContext(next, navigate = false, {signal} 
         const expectedJobId = atsWorkspaceContext.cluster_job_id || '';
         return withAtsRead('workspace-navigation', signal, async currentSignal => {
             try {
-                await loadEvents(runId, {signal:currentSignal, open:true, exact:true, expectedJobId});
+                await loadEvents(runId, {signal:currentSignal, open:true, expectedJobId});
             } catch (error) {
                 if (currentSignal.aborted) return false;
                 selectedRunId = '';
@@ -83,8 +83,6 @@ async function readAutomationWorkspaceContext(navigate, signal) {
             setSelectValue('automation-test-suite', atsWorkspaceContext.suite_path);
         }
         restoreAtsDeviceSelection();
-        if (qs('dryrun-change-id')) qs('dryrun-change-id').value = atsWorkspaceContext.gerrit_change_id || '';
-        if (qs('dryrun-patchset')) qs('dryrun-patchset').value = atsWorkspaceContext.gerrit_patchset || '';
         updateStepIndicators();
     } finally {
         if (contextReadSignal === signal) {

@@ -1,4 +1,11 @@
-// Shared browser utilities used by page-level scripts.
+// Shared page-level browser utilities.
+
+// Scope selection shared by manual tests and ATS; callers own report identity, async reads, preflight.
+function clearOpposingTestScope(mode, {moduleField, caseField, reportField}) {
+    const fields = mode === 'retry' ? [moduleField, caseField]
+        : mode === 'module_case' ? [reportField] : [];
+    for (const field of fields) if (field) field.value = '';
+}
 
 function normalizeTimestampInput(value) {
     return String(value ?? '').trim().replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T')
@@ -9,13 +16,12 @@ function parseTimestampMillis(value) {
     if (value == null || value === '') return NaN;
     if (value instanceof Date) return value.getTime();
     const normalized = normalizeTimestampInput(value);
-    // Unqualified wall times are not absolute instants.
+    // Wall times without an offset are not absolute instants.
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(normalized)) return NaN;
     return Date.parse(normalized);
 }
 
-// Offset-aware instants use browser time unless a schedule zone is specified.
-// Offset-free wall text can be displayed, but is not used for instant arithmetic.
+// Offset-aware instants use browser time unless a schedule zone is given; offset-free wall text is display-only, never instant math.
 function formatLocalTimestamp(value, {precision = 'second', timeZone, fallback} = {}) {
     if (value == null || value === '') return fallback ?? '';
     const raw = String(value).trim();
@@ -69,7 +75,7 @@ const HTML_ENTITIES = Object.freeze({
     "'": '&#039;'
 });
 
-// Only presentation is normalized; report and suite execution types stay intact.
+// Only presentation is normalized; report/suite execution types stay intact.
 function suiteTypeColorKey(value) {
     const type = String(value ?? '').trim().toLowerCase();
     if (type === 'cts-verifier') return 'cts-v';
@@ -77,28 +83,54 @@ function suiteTypeColorKey(value) {
     return /^[a-z0-9-]+$/.test(type) ? type : '';
 }
 
+// Native suite selects keep full path values, keyboard nav + grouped ordering; presentation keys use the suite-badge palette.
+function renderGroupedSuiteOptions(select, suites, {compare, emptyLabel = '', includeEmpty = false} = {}) {
+    const groups = new Map();
+    for (const suite of suites) {
+        const rawType = String(suite.test_type || suite.suite_type || '').trim().toUpperCase();
+        const type = rawType === 'GTS-ROOT' ? 'GTS' : rawType;
+        const path = suite.tools_path || suite.full_path || '';
+        if (!type || !path) continue;
+        if (!groups.has(type)) groups.set(type, []);
+        groups.get(type).push(suite);
+    }
+    const nodes = [];
+    if (includeEmpty || !groups.size) {
+        const empty = new Option(emptyLabel, '');
+        empty.disabled = true;
+        empty.selected = true;
+        nodes.push(empty);
+    }
+    for (const type of [...groups.keys()].sort()) {
+        const group = document.createElement('optgroup');
+        group.label = type === 'CTS-VERIFIER' ? 'CTS-V' : type;
+        group.className = 'suite-type-option';
+        group.dataset.type = suiteTypeColorKey(type);
+        const entries = groups.get(type);
+        if (compare) entries.sort(compare);
+        for (const suite of entries) {
+            const path = suite.tools_path || suite.full_path;
+            const option = new Option(path, path);
+            option.className = 'suite-type-option';
+            option.dataset.type = group.dataset.type;
+            group.append(option);
+        }
+        nodes.push(group);
+    }
+    select.replaceChildren(...nodes);
+}
+
 function escapeHtml(text) {
     if (text === null || text === undefined) return '';
     return String(text).replace(/[&<>"']/g, char => HTML_ENTITIES[char]);
 }
 
-// 数据区加载占位：超新星动画（.loading-orbit 舞台，样式见 loading-orbit.css）
-// + 说明文字。redmine/gerrit 看板等慢接口的首屏占位复用同一实现。
-// stage=true 启用视口锚定舞台（.loading-orbit--stage，fixed 居中），
-// 用于整页 Tab 主内容区：页头/工具栏行显隐增高不再牵动动画位置。
+// 数据区加载占位（.loading-orbit，样式见 loading-orbit.css）；stage=true 时固定视口居中。
 function loadingOrbitHtml(text, stage) {
-    return '<div class="loading-orbit' + (stage ? ' loading-orbit--stage' : '') + '" role="status" aria-label="' + escapeHtml(text) + '">'
-        + '<div class="loading-orbit-bar" aria-hidden="true"></div>'
-        + '<div class="loading-orbit-cards" aria-hidden="true">'
-        + '<div class="loading-orbit-card"></div><div class="loading-orbit-card"></div>'
-        + '<div class="loading-orbit-card"></div><div class="loading-orbit-card"></div></div>'
-        + '<div class="loading-orbit-panels" aria-hidden="true">'
-        + '<div class="loading-orbit-panel"></div><div class="loading-orbit-panel"></div></div>'
-        + '<span class="loading-orbit-text">' + escapeHtml(text) + '</span></div>';
+    return `<div class="loading-orbit${stage ? ' loading-orbit--stage' : ''}" role="status" aria-label="${escapeHtml(text)}"><div class="loading-orbit-bar" aria-hidden="true"></div><div class="loading-orbit-cards" aria-hidden="true"><div class="loading-orbit-card"></div><div class="loading-orbit-card"></div><div class="loading-orbit-card"></div><div class="loading-orbit-card"></div></div><div class="loading-orbit-panels" aria-hidden="true"><div class="loading-orbit-panel"></div><div class="loading-orbit-panel"></div></div><span class="loading-orbit-text">${escapeHtml(text)}</span></div>`;
 }
 
-// 幂等写入：容器已渲染动画时只改文案、不重建 DOM——重复加载（如 tab
-// 初始化 + force 刷新）不会让动画从头重播或移位；返回是否新注入。
+// 幂等更新已有动画容器文案，避免重复刷新重播；返回是否新注入。
 function setLoadingOrbit(box, text, stage) {
     if (!box) return false;
     const existing = box.querySelector(':scope > .loading-orbit');
@@ -113,15 +145,53 @@ function setLoadingOrbit(box, text, stage) {
     return true;
 }
 
+// Declarative first-paint hosts reuse the business-read renderer.
+function mountDeclaredLoadingOrbits(root = document) {
+    for (const host of root.querySelectorAll('[data-loading-orbit]')) {
+        setLoadingOrbit(host, host.dataset.loadingOrbit, host.hasAttribute('data-loading-orbit-stage'));
+    }
+}
+// Mount before business chunks so declared hosts never flash raw text.
+mountDeclaredLoadingOrbits();
+
 function formatBytes(bytes, hideIfZero = false) {
     if (hideIfZero && (!bytes || bytes === '0')) return '';
     const numBytes = parseInt(bytes) || 0;
     if (numBytes === 0) return '0 B';
-
-    const k = 1024;
     const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(numBytes) / Math.log(k));
-    return parseFloat((numBytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    const i = Math.floor(Math.log(numBytes) / Math.log(1024));
+    return parseFloat((numBytes / Math.pow(1024, i)).toFixed(2)) + ' ' + sizes[i];
+}
+
+function formatBinaryBytes(value, {decimals = 1, fallback = '-', maxUnitIndex = 4} = {}) {
+    if (value === null || value === undefined || value === '') return fallback;
+    const count = Number(value);
+    if (!Number.isFinite(count) || count < 0) return fallback;
+    if (count === 0) return '0 B';
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    const cap = Math.min(Math.max(0, maxUnitIndex), units.length - 1);
+    const scale = Math.min(Math.floor(Math.log(count) / Math.log(1024)), cap);
+    return (count / Math.pow(1024, scale)).toFixed(scale === 0 ? 0 : decimals) + ' ' + units[scale];
+}
+
+function formatDuration(v, {unit = 's', style = 'compact', fallback = ''} = {}) {
+    const n = Number(unit === 'ms' ? v || 0 : v);
+    if (style === 'ms' || unit === 'ms') {
+        if (!Number.isFinite(n) || n < 0) return fallback || '—';
+        if (n < 1000) return `${Math.round(n)} ms`;
+        const s = Math.round(n / 1000), m = Math.floor(s / 60);
+        return s < 60 ? `${s.toLocaleString('zh-CN')} 秒` : `${m.toLocaleString('zh-CN')} 分 ${s % 60} 秒`;
+    }
+    if (style === 'agent') {
+        if (!Number.isFinite(n) || n < 0) return fallback;
+        if (n > 0 && n < 1) return '不足 1 秒';
+        if (n < 60) return `${Math.round(n)} 秒`;
+        const m = Math.floor(n / 60), r = Math.round(n % 60);
+        return r ? `${m} 分 ${r} 秒` : `${m} 分钟`;
+    }
+    const s = Math.max(0, Math.floor(Number.isFinite(n) ? n : 0));
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    return d ? `${d}天${h ? `${h}小时` : ''}` : h ? `${h}小时${m ? `${m}分钟` : ''}` : m ? `${m}分钟` : `${s}秒`;
 }
 
 function triggerDownload(url, filename, isBlobUrl = false) {
@@ -131,25 +201,18 @@ function triggerDownload(url, filename, isBlobUrl = false) {
     link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
-
     if (isBlobUrl) {
         (window.GmsResources?.timeout || setTimeout)(() => {
             link.remove();
             window.URL.revokeObjectURL(url);
         }, 100);
-    } else {
-        link.remove();
-    }
+    } else link.remove();
 }
 
-// 剪贴板写入统一入口：优先异步 Clipboard API（仅安全上下文可用），
-// 失败或缺失时回退到隐藏 textarea + execCommand。返回 Promise：
-// 成功 resolve，失败（含 execCommand 返回 false）reject。
-// api-docs / automation / redmine 各有同名不同签名的页面级 copyText，
-// 共享助手必须用独立命名，避免无条件导出 window.copyText 造成覆盖。
+// Clipboard API 不可用或被拒时回退隐藏 textarea + execCommand；独立命名以免覆盖页面级 copyText。
 function copyTextToClipboard(text) {
     const value = String(text ?? '');
-    if (navigator.clipboard && navigator.clipboard.writeText) {
+    if (navigator.clipboard?.writeText) {
         return navigator.clipboard.writeText(value).catch(() => copyTextViaExecCommand(value));
     }
     return Promise.resolve().then(() => copyTextViaExecCommand(value));
@@ -158,22 +221,14 @@ function copyTextToClipboard(text) {
 function copyTextViaExecCommand(value) {
     const textArea = document.createElement('textarea');
     textArea.value = value;
-    textArea.style.position = 'fixed';
-    textArea.style.left = '0';
-    textArea.style.top = '0';
-    textArea.style.width = '1px';
-    textArea.style.height = '1px';
-    textArea.style.opacity = '0';
-    textArea.style.pointerEvents = 'none';
+    Object.assign(textArea.style, {
+        position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none'
+    });
     document.body.appendChild(textArea);
     textArea.focus();
     textArea.select();
     let copied = false;
-    try {
-        copied = document.execCommand('copy');
-    } finally {
-        document.body.removeChild(textArea);
-    }
+    try { copied = document.execCommand('copy'); } finally { document.body.removeChild(textArea); }
     if (!copied) throw new Error('浏览器未允许复制，请手动复制');
     return value;
 }

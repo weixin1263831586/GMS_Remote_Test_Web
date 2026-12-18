@@ -492,7 +492,8 @@ async function deleteReport(timestamp, reportId = '', reportName = '') {
     const displayName = reportName || timestamp;
     const confirmed = await showConfirmDialog(
         '删除报告',
-        `确定要删除报告 ${displayName} 吗？此操作不可恢复。`
+        {confirmLabel: '删除报告', sections: [{fields: [{label: '报告', value: displayName, fullWidth: true}]}],
+            risks: ['此操作不可恢复。']}
     );
 
     if (!confirmed) return;
@@ -670,7 +671,7 @@ async function analyzeReport(timestamp, reportId = '') {
         );
         // Keep the status visible during page navigation and throughout the
         // potentially long-running server request.
-        setTimeout(async () => {
+        window.GmsResources.timeout(async () => {
             if (!isReportAnalysisActivityCurrent(activity)) return;
             const controller = new AbortController();
             currentReportAnalysisFetch = controller;
@@ -758,7 +759,7 @@ async function autoInstallUsbipd() {
 
             addLogEntry('usbipd 自动安装成功', 'success');
 
-            setTimeout(() => {
+            window.GmsResources.timeout(() => {
                 closeInstallGuide();
                 // 直接调用 refreshDevices 而不是 debouncedRefreshDevices，避免防抖延迟
                 refreshDevices();

@@ -13,73 +13,61 @@ from features.auth import (
     AutomationCapabilityError,
     CurrentUser,
     MachineAuthorityError,
+    automation_granted_capabilities,
     browser_session_page,
     get_authenticated_user,
     is_elevated,
     is_machine_principal,
     principal_owner_id,
+    request_owner_scope,
     require_authenticated_user,
     require_authenticated_user_when_auth_required,
     require_human_principal,
     require_human_principal_when_auth_required,
     require_role,
 )
-from features.automation.build_inputs import resolve_build_patchset
-from features.automation.repository import AutomationStore
+from features.automation.build_inputs import (
+    build_parameters,
+    resolve_build_patchset,
+    resolve_gerrit_match_links,
+    resolve_run_patch_identity,
+    run_plan_inputs,
+)
+from features.automation.preflight import PreflightReceiptError, preflight_coordinator
 from features.automation.service import (
     AutomationNotFoundError,
     AutomationService,
 )
+from features.build import BuildExecutionError, BuildNotFoundError, get_build_service
 from features.cluster import get_cluster_service
 from features.gerrit import GerritSourceError
 from features.users import owner_id_from_request
 from foundation import cluster_port
 from foundation.browser_assets import business_asset_response
-from foundation.config import settings
-from foundation.config_paths import automation_profiles_path
 from foundation.error_model import ApiError
 from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response
 from foundation.runtime_env import env_get
 from foundation.security import secrets_equal
 
+from .models import AutomationReservationReleaseRequest
 from .orchestrator import cleanup_state
 from .plan_api import router as plans_router
 from .profiles import mask_profile_secrets
 from .run_history import decorate_run_summary, run_configuration
+from .runtime import get_automation_service
 
 
 router = APIRouter(prefix='/api/automation')
 router.include_router(plans_router)
 page_router = APIRouter()
 
-
-def _default_profiles_path() -> Path:
-    return automation_profiles_path(settings.project_root)
-
-
-automation_service = AutomationService(
-    store=AutomationStore(settings.data_root / 'automation/automation.sqlite3'),
-    profiles_path=_default_profiles_path(),
-    cluster_provider=get_cluster_service,
-)
+automation_service = get_automation_service()
 
 
 def _request_owner(request: Request) -> tuple[str, bool]:
-    """Return the resource owner and administrator authority for mutations.
-
-    Ownership compares against the resource-owner ACCOUNT (ADR 0010): an
-    agent token sees runs created by its enrolling account, so token
-    rotation never orphans a run.
-    """
-    user = get_authenticated_user(request)
-    if user is None:
-        user = require_authenticated_user_when_auth_required(request)
-    if user is None:
-        return owner_id_from_request(request), False
-    if user.role == "admin":
-        return "", True
-    return user.resource_owner_id, False
+    """Return the resource owner and administrator authority for mutations (ADR 0010)."""
+    return request_owner_scope(request, anonymous_owner_resolver=owner_id_from_request)
 
 
 def _is_human_run_user(request: Request, user: CurrentUser | None) -> bool:
@@ -160,7 +148,7 @@ def automation_ui_asset(ui_asset: str):
     if ui_asset not in {
         # tab-boot.js: 头部 boot 脚本，embedded-workspace.js 揭示 frame 前选中首帧面板。
         'tab-boot.js', 'page.js', 'state.js', 'devices.js',
-        'build-config.js', 'build-jobs.js', 'events.js', 'runs.js',
+        'build-config.js', 'build-env.js', 'build-jobs.js', 'events.js', 'system-events.js', 'runs.js',
         'run-launch.js', 'trace.js',
         'patch-utils.js', 'view-restore.js', 'plans.js',
         'ops-panel.js',
@@ -176,9 +164,12 @@ async def list_automation_profiles(
     enabled_only: bool = Query(False),
     _user: CurrentUser | None = Depends(require_authenticated_user_when_auth_required),
 ):
+    from features.automation.stage_retry import stage_retry_configuration
+
     return {
         'success': True,
         'data': {
+            'stage_retry_configuration': stage_retry_configuration(),
             # 读回表面一律遮蔽凭据；真实值只在服务端存储与执行路径。
             'items': [
                 mask_profile_secrets(profile)
@@ -229,9 +220,26 @@ async def dry_run_automation_profile(
     _user: CurrentUser = Depends(require_authenticated_user),
 ):
     try:
+        if 'change_urls' in req:
+            changes = await resolve_gerrit_match_links(_user.resource_owner_id, req['change_urls'])
+            results = []
+            for change in changes:
+                preview = automation_service.dry_run_profile(profile_id, change)
+                results.append({
+                    'change_id': change['change_id'],
+                    'patchset': change['patchset'],
+                    'project': change['project'],
+                    'branch': change['branch'],
+                    'matched': preview['matched'],
+                })
+            return {'success': True, 'data': {'results': results}}
         data = automation_service.dry_run_profile(profile_id, req)
     except AutomationNotFoundError as exc:
         return error_response(str(exc), 404)
+    except ValueError as exc:
+        raise ApiError.invalid_semantics(str(exc)) from exc
+    except GerritSourceError as exc:
+        raise ApiError.from_status("无法确认 Gerrit 提交，请检查链接及账号的 Gerrit 配置", exc.status_code) from exc
     return {'success': True, 'data': mask_profile_secrets(data)}
 
 
@@ -247,10 +255,42 @@ async def create_automation_run(
     try:
         principal = require_human_principal(request)
         owner = principal_owner_id(request)
-        run = automation_service.create_run(
-            req, created_by=owner, principal=principal,
-            elevated=is_elevated(request),
+        elevated = is_elevated(request)
+        patch_resolution = None
+        _, build = run_plan_inputs(req.get('test_plan', {}))
+        receipt_id = str(req.get('preflight_receipt_id') or '').strip()
+        if receipt_id:
+            try:
+                patch_resolution = await asyncio.to_thread(
+                    preflight_coordinator.verify_receipt_patch_resolution,
+                    receipt_id,
+                    req,
+                    owner_id=owner,
+                    actor_id=str(getattr(principal, 'id', '') or owner),
+                    elevated=elevated,
+                )
+            except PreflightReceiptError as exc:
+                return error_response(str(exc), 409)
+            await asyncio.to_thread(
+                automation_service.preflight, req, principal=principal, elevated=elevated,
+            )
+        elif 'gerrit_patch' in build:
+            await asyncio.to_thread(
+                automation_service.preflight, req, principal=principal, elevated=elevated,
+            )
+            patch_resolution = await resolve_run_patch_identity(req, owner)
+        expected = req.get('expected_patch_resolution')
+        if expected is not None and expected != patch_resolution:
+            return error_response('SDK 仓库或 Gerrit 补丁身份已变化，请重新预检', 409)
+        kwargs = {'patch_resolution': patch_resolution} if patch_resolution is not None else {}
+        run = await asyncio.to_thread(
+            automation_service.create_run, req, created_by=owner, principal=principal,
+            elevated=elevated, **kwargs,
         )
+    except GerritSourceError as exc:
+        raise ApiError.from_status(str(exc), exc.status_code) from exc
+    except (BuildExecutionError, BuildNotFoundError) as exc:
+        return error_response(str(exc), 409)
     except AutomationCapabilityError as exc:
         raise _automation_capability_error(exc) from exc
     except ValueError as exc:
@@ -268,27 +308,73 @@ async def preflight_automation_run(
         # ADR 0012: 预检与创建共用同一 capability compiler（审计：Preflight
         # 必须代表“权限层面确实能跑”，不能出现预检✅创建❌）。提权判定与
         # create 一致，避免提权会话预检通过、创建被拒（或反向）。
-        data = automation_service.preflight(
-            req, principal=principal, elevated=is_elevated(request)
+        data = await preflight_coordinator.run_sync_preflight(
+            automation_service,
+            req,
+            principal=principal,
+            elevated=is_elevated(request),
+            refresh=bool(req.get('refresh')),
         )
-        build = (req.get('test_plan') or {}).get('build') or {}
-        if 'gerrit_patch' in build:
-            data['gerrit_patch'] = await resolve_build_patchset(principal.resource_owner_id, build['gerrit_patch'])
     except GerritSourceError as exc:
         raise ApiError.from_status(str(exc), exc.status_code) from exc
     except AutomationCapabilityError as exc:
         raise _automation_capability_error(exc) from exc
-    except ValueError as exc:
+    except (ValueError, BuildExecutionError, BuildNotFoundError) as exc:
         return error_response(str(exc), 409)
     return {'success': True, 'data': data}
 
 
+@router.post('/runs/preflight/tasks')
+def start_automation_preflight_task(
+    req: dict[str, Any],
+    request: Request,
+    principal: CurrentUser | None = Depends(require_human_principal_when_auth_required),
+):
+    elevated = is_elevated(request)
+    try:
+        # Reject missing capabilities before scheduling remote probes or registering
+        # a durable task. The worker and create path still revalidate the plan.
+        plan, _ = run_plan_inputs(req.get('test_plan', {}))
+        automation_granted_capabilities(principal, plan, elevated=elevated)
+        task = preflight_coordinator.submit_preflight_task(
+            automation_service, req, principal=principal, elevated=elevated,
+            refresh=bool(req.get('refresh')),
+        )
+    except AutomationCapabilityError as exc:
+        raise exc.to_api_error() from exc
+    except ValueError as exc:
+        return error_response(str(exc), 409)
+    return {'success': True, 'data': task}
+
+
+@router.get('/runs/preflight/tasks/{task_id}')
+def get_automation_preflight_task(
+    task_id: str,
+    request: Request,
+    principal: CurrentUser | None = Depends(require_human_principal_when_auth_required),
+):
+    owner = str(getattr(principal, 'resource_owner_id', '') or '')
+    task = preflight_coordinator.get_preflight_task(task_id, owner_id=owner)
+    if task is None:
+        return error_response('预检任务不存在', 404)
+    return {'success': True, 'data': task}
+
+
+@router.post('/runs/preflight/tasks/{task_id}/cancel')
+def cancel_automation_preflight_task(
+    task_id: str,
+    request: Request,
+    principal: CurrentUser | None = Depends(require_human_principal_when_auth_required),
+):
+    owner = str(getattr(principal, 'resource_owner_id', '') or '')
+    task = preflight_coordinator.cancel_preflight_task(task_id, owner_id=owner)
+    if task is None:
+        return error_response('预检任务不存在', 404)
+    return {'success': True, 'data': task}
+
+
 def _automation_capability_error(exc: AutomationCapabilityError) -> ApiError:
-    return ApiError.forbidden(
-        str(exc),
-        details={'elevation_required': True, 'missing_capabilities': exc.missing},
-        next_actions=({'action': '使用管理员凭据临时提权，或请管理员授予所需权限'},),
-    )
+    return exc.to_api_error()
 
 
 @router.post('/gerrit/patchset/resolve')
@@ -297,8 +383,27 @@ async def resolve_automation_patchset(
     admin: CurrentUser = Depends(require_role("admin")),
 ):
     try:
-        data = await resolve_build_patchset(admin.resource_owner_id, req)
-    except ValueError as exc:
+        if 'change_url' in req:
+            data = (await resolve_gerrit_match_links(
+                admin.resource_owner_id, [req['change_url']],
+            ))[0]
+        else:
+            data = await resolve_build_patchset(admin.resource_owner_id, req)
+        if 'build' in req:
+            build = req['build']
+            if not isinstance(build, dict):
+                raise ValueError("build must be an object")
+            if req.get('repo_path'):
+                from features.automation.build_inputs import patchset_request
+
+                data.update(patchset_request({**data, 'repo_path': req['repo_path']}))
+            data['project_identity'] = await asyncio.to_thread(
+                get_build_service().resolve_patch_projects,
+                str(build.get('server_id') or ''), str(build_parameters(build).get('workspace') or ''),
+                sdk_source_id=str(build.get('sdk_source_id') or ''), patches=[data],
+                **({'discover': True} if req.get('discover_candidates') is True else {}),
+            )
+    except (ValueError, BuildExecutionError, BuildNotFoundError) as exc:
         raise ApiError.invalid_semantics(str(exc)) from exc
     except GerritSourceError as exc:
         raise ApiError.from_status(str(exc), exc.status_code) from exc
@@ -402,6 +507,54 @@ async def get_automation_run_events(
     return {'success': True, 'data': {'items': redact_sensitive_data(events)}}
 
 
+def _project_run_timeline(items: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Collapse consecutive identical polling observations without deleting audit rows."""
+    projected: list[dict[str, Any]] = []
+    fields = ('stage', 'level', 'message', 'operation_id', 'from_status', 'to_status', 'payload')
+    for item in items:
+        previous = projected[-1] if projected else None
+        if (
+            previous
+            and previous.get('domain') == item.get('domain') == 'automation'
+            and previous.get('event_type') == item.get('event_type') == 'stage.poll'
+            and all(previous.get(field) == item.get(field) for field in fields)
+        ):
+            projected[-1] = {
+                **item,
+                'first_observed_at': previous.get('first_observed_at', previous.get('created_at')),
+                'observation_count': previous.get('observation_count', 1) + 1,
+            }
+        else:
+            projected.append(item)
+    return projected[-limit:]
+
+
+@router.get('/runs/{run_id}/system-events')
+async def get_automation_run_system_events(
+    run_id: str,
+    request: Request,
+    level: str = Query(default='', max_length=16),
+    query: str = Query(default='', max_length=120),
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+):
+    """Return run-scoped structured Controller/Worker system events."""
+    try:
+        _readable_run(run_id, request)
+        clean_level = {
+            'error': 'error', 'err': 'error', 'critical': 'error',
+            'warning': 'warning', 'warn': 'warning', 'info': 'info',
+        }.get(str(level or '').strip().lower(), '')
+        if level and not clean_level:
+            raise ApiError.malformed_request('日志级别必须是 error、warning 或 info')
+        data = automation_service.list_system_events(
+            run_id, level=clean_level, query=query, limit=limit, offset=offset,
+        )
+    except AutomationNotFoundError as exc:
+        return error_response(str(exc), 404)
+    return {'success': True, 'data': redact_sensitive_data(data)}
+
+
 @router.get('/runs/{run_id}/timeline')
 async def get_automation_run_timeline(
     run_id: str,
@@ -434,13 +587,18 @@ async def get_automation_run_timeline(
         for event in cluster_events:
             items.append({**event, 'domain': 'cluster'})
     items.sort(key=lambda item: (str(item.get('created_at') or ''), int(item.get('id') or 0)))
+    observed_stages = list(dict.fromkeys(
+        stage for item in items if item.get('domain') == 'automation'
+        for stage in (item.get('from_status'), item.get('stage'), item.get('to_status')) if stage
+    ))
     return {
         'success': True,
         'data': {
             'trace_id': run.get('trace_id') or run_id,
             'run_id': run_id,
             'cluster_job_id': cluster_job_id,
-            'items': redact_sensitive_data(items[:effective_limit]),
+            'observed_stages': observed_stages,
+            'items': redact_sensitive_data(_project_run_timeline(items, effective_limit)),
         },
     }
 
@@ -519,6 +677,10 @@ async def get_automation_run_trace(
                     (result_summary.get('build_receipt') or {}).get('applied_gerrit_patch')
                     or (result_summary.get('retry_origin') or {}).get('applied_gerrit_patch')
                 ),
+                'applied_patches': (
+                    (result_summary.get('build_receipt') or {}).get('applied_gerrit_patches')
+                    or (result_summary.get('retry_origin') or {}).get('applied_gerrit_patches') or []
+                ),
             },
             'firmware_sha256': (
                 (result_summary.get('flash_receipt') or {}).get('firmware_sha256')
@@ -561,26 +723,43 @@ async def cancel_automation_run(
 
 
 @router.post('/runs/{run_id}/release-reservation')
-async def release_automation_run_reservation(run_id: str, request: Request):
+async def release_automation_run_reservation(
+    run_id: str, request: Request,
+    body: AutomationReservationReleaseRequest | None = None,
+):
+    _require_human_run_access(run_id, request)
+    reviewed = bool(body and body.acknowledge_unconfirmed)
+    reason = (body.reason if body else '').strip()
+    if reviewed and not reason:
+        raise ApiError.malformed_request('核对释放需要填写核对依据')
+    reviewer = require_human_principal(request) if reviewed else None
     try:
-        _require_human_run_access(run_id, request)
-        run = await asyncio.to_thread(automation_service.release_completed_resources, run_id)
+        if reviewed:
+            run = await asyncio.to_thread(
+                automation_service.release_completed_resources, run_id,
+                operator_reviewed=True, reviewer_id=principal_owner_id(request), reason=reason,
+            )
+        else:
+            run = await asyncio.to_thread(automation_service.release_completed_resources, run_id)
     except AutomationNotFoundError as exc:
         raise ApiError.not_found('Automation run not found') from exc
     except (ValueError, RuntimeError) as exc:
         raise ApiError.conflict(str(exc)) from exc
-    if cleanup_state(run) == 'pending':
+    if cleanup_state(run) in {'pending', 'reconcile_required'}:
         cleanup = json.loads(run.get('result_json') or '{}').get('resource_cleanup') or {}
         if cleanup.get('code') == 'DEPENDENCY_UNAVAILABLE':
             raise ApiError.dependency_unavailable(cleanup.get('error') or '预约服务暂不可用')
         raise ApiError.conflict(cleanup.get('error') or '预约尚未释放，请稍后重试')
     from foundation.security_audit import security_audit_logger
 
-    user = require_human_principal(request)
+    user = reviewer or require_human_principal(request)
     security_audit_logger.log_event({
-        'action_type': 'api', 'source': 'web', 'operation': 'release_completed_run_reservation',
+        'action_type': 'api', 'source': 'web',
+        'operation': 'release_reviewed_run_reservation' if reviewed
+        else 'release_completed_run_reservation',
         'client_id': principal_owner_id(request), 'username': user.username, 'run_id': run_id,
-        'device_reservation_id': run.get('device_reservation_id') or '', 'status_code': 200,
+        'device_reservation_id': run.get('device_reservation_id') or '',
+        'review_reason': reason, 'status_code': 200,
     })
     return {'success': True, 'data': _public_run(run, request)}
 
@@ -600,6 +779,8 @@ async def retry_automation_run(
         )
     except AutomationNotFoundError as exc:
         return error_response(str(exc), 404)
+    except AutomationCapabilityError as exc:
+        raise exc.to_api_error() from exc
     except MachineAuthorityError as exc:
         return error_response(str(exc), 403)
     except ValueError as exc:
@@ -647,9 +828,8 @@ async def handle_gerrit_webhook(
         raise ApiError.dependency_unavailable('GMS_AUTOMATION_OWNER_ID is required')
     return {
         'success': True,
-        'data': automation_service.handle_gerrit_webhook(
-            payload,
-            created_by=owner_id,
+        'data': await asyncio.to_thread(
+            automation_service.handle_gerrit_webhook, payload, created_by=owner_id,
         ),
     }
 

@@ -24,6 +24,7 @@ from typing import Any
 import pyudev
 
 from foundation.config import settings
+from foundation.timestamps import local_clock
 
 from .storage import (
     SUPPORTED_NEWLINES,
@@ -631,7 +632,7 @@ class SerialConsoleService:
         with runtime.log_lock:
             directory = self._port_log_dir(port_key)
             directory.mkdir(parents=True, exist_ok=True)
-            path = directory / f"{datetime.now().strftime('%Y%m%d')}.log"
+            path = directory / f"{local_clock().strftime('%Y%m%d')}.log"
             with open(path, "ab") as stream:
                 stream.write(data)
             now = time.monotonic()
@@ -653,7 +654,7 @@ class SerialConsoleService:
         directory = self._port_log_dir(port_key)
         if not directory.exists():
             return
-        cutoff = datetime.now().date() - timedelta(days=self.retention_days)
+        cutoff = local_clock().date() - timedelta(days=self.retention_days)
         files = sorted(path for path in directory.glob("*.log") if DATE_RE.fullmatch(path.stem))
         for path in list(files):
             try:
@@ -700,7 +701,7 @@ class SerialConsoleService:
 
     def log_path(self, port_key: str, date: str | None = None) -> Path:
         dates = self.list_log_dates(port_key)
-        selected = str(date or (dates[0] if dates else datetime.now().strftime("%Y%m%d")))
+        selected = str(date or (dates[0] if dates else local_clock().strftime("%Y%m%d")))
         if not DATE_RE.fullmatch(selected):
             raise ValueError("日志日期格式必须是 yyyymmdd")
         return self._port_log_dir(port_key) / f"{selected}.log"

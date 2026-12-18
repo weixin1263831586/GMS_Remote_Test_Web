@@ -89,7 +89,6 @@ WORKER_DEPLOY_FILES = (
     "scripts/execution/run_GMS_Test_Auto.sh",
     "tools/upgrade_tool",
     "tools/misc.img",
-    "tools/scrcpy-linux-x86_64-v3.3.4.tar.gz",
 )
 WORKER_HOST_TOOL_FILES = (
     "platform-tools-gms-linux.zip", "env.sh", "verify.sh", "README.md", "jdk-11",
@@ -860,11 +859,9 @@ def add_worker_native_runtime(
                 raise RuntimeError(
                     f"native Worker checksum is missing for {binary_name}"
                 )
-            digest = hashlib.sha256()
-            with binary.open("rb") as binary_file:
-                for chunk in iter(lambda: binary_file.read(1024 * 1024), b""):
-                    digest.update(chunk)
-            if digest.hexdigest() != expected:
+            from foundation.files import sha256_file
+
+            if sha256_file(binary) != expected:
                 raise RuntimeError(
                     f"native Worker checksum mismatch for {binary_name}"
                 )

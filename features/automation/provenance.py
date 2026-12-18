@@ -15,6 +15,66 @@ from typing import Any
 _SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 
 
+def device_preparation_evidence(run: dict[str, Any]) -> dict[str, Any]:
+    """One proof gate for test admission and final report collection."""
+    from foundation.firmware_flash_policy import validate_gsi_execution_receipt
+
+    from .plan_models import partition_expected_hashes
+
+    plan = json.loads(run.get("test_plan_json") or "{}")
+    state = json.loads(run.get("result_json") or "{}")
+    gsi = plan.get("gsi")
+    bootloader = plan.get("bootloader", "keep")
+    if not gsi and bootloader == "keep":
+        return {}
+    devices = json.loads(run.get("devices_json") or "[]")
+    if len(devices) != 1 or not devices[0].get("serial") or not devices[0].get("usb_port_path"):
+        raise ValueError("ATS preparation has no frozen physical device identity")
+    base = state.get("post_flash") or {}
+    final = state.get("bootloader_verified") or state.get("gsi_verified") or base
+    keys = ("fingerprint", "system_fingerprint", "vendor_fingerprint", "bootloader_locked")
+    if (base.get("verified") is not True or final.get("verified") is not True
+            or any(not final.get(key) for key in keys)
+            or final["bootloader_locked"] not in {"0", "1"}
+            or not base.get("vendor_fingerprint")
+            or final["vendor_fingerprint"] != base["vendor_fingerprint"]):
+        raise ValueError("ATS final device identity missing or inconsistent")
+    evidence = {"device_identity": {key: devices[0][key] for key in ("serial", "usb_port_path")},
+                "environment": {key: final[key] for key in keys[1:]},
+                "device_fingerprint": final["fingerprint"]}
+    if gsi:
+        expected_hashes = partition_expected_hashes(plan, state)
+        partition = state.get("gsi_receipt") or {}
+        verified = state.get("gsi_verified") or {}
+        recovery = state.get("gsi_recovery") or {}
+        expected_system = gsi.get("system_fingerprint") if gsi.get("system_path") else base.get("system_fingerprint")
+        if (not partition.get("command_id") or partition.get("sha256") != expected_hashes
+                or partition.get("gki") != gsi.get("gki", True)
+                or verified.get("verified") is not True or recovery.get("verified") is not True
+                or not expected_system or final["system_fingerprint"] != expected_system
+                or final["bootloader_locked"] != "0"):
+            raise ValueError("ATS GSI command, recovery or final environment proof is missing")
+        receipt = validate_gsi_execution_receipt(partition.get("operation_result") or {},
+                    expected_hashes, gsi.get("gki", True),
+                    devices[0]["serial"], devices[0]["usb_port_path"])
+        evidence["gsi_receipt"] = {"command_id": partition["command_id"], "sha256": partition["sha256"],
+                                   "gki": partition["gki"], "partition_execution": receipt}
+    if bootloader != "keep":
+        verified = state.get("bootloader_verified") or {}
+        receipt = state.get("bootloader_receipt") or {}
+        recovery = state.get("bootloader_recovery") or {}
+        target = "1" if bootloader == "lock" else "0"
+        if (verified.get("verified") is not True or final["bootloader_locked"] != target
+                or (not gsi and final["system_fingerprint"] != base.get("system_fingerprint"))
+                or (receipt.get("skipped") is not True and
+                    (not receipt.get("command_id") or recovery.get("verified") is not True))):
+            raise ValueError("ATS Bootloader operation or recovery proof is missing")
+        evidence["bootloader_receipt"] = {"command_id": receipt.get("command_id", ""),
+                                          "skipped": receipt.get("skipped") is True,
+                                          "bootloader_locked": target}
+    return evidence
+
+
 def report_provenance(run: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
     """Bind exact run/attempt/report to verified firmware and device identity.
 
@@ -58,6 +118,30 @@ def report_provenance(run: dict[str, Any], report: dict[str, Any]) -> dict[str, 
     for name in ("automation_run_id", "cluster_job_id", "attempt_id"):
         if str(report.get(name) or "") != evidence[name]:
             raise ValueError(f"ATS report identity mismatch: {name}")
+    # Multi-patch identity is correlated to the same artifact and report.
+    # Old single-patch records keep their original compatibility shape.
+    requested = (plan.get("build") or {}).get("gerrit_patch")
+    if isinstance(requested, list):
+        from .build_inputs import patchset_requests
+
+        expected = patchset_requests(requested)
+        applied = build.get("applied_gerrit_patches")
+        if not isinstance(applied, list) or len(applied) != len(expected):
+            raise ValueError("ATS report lacks the complete ordered patch receipts")
+        heads = {}
+        for patch, proof in zip(expected, applied, strict=True):
+            if (not isinstance(proof, dict)
+                    or any(proof.get(key) != value for key, value in patch.items())
+                    or any(not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", str(proof.get(key) or ""))
+                           for key in ("commit", "base_commit", "head_commit", "tree"))
+                    or not proof.get("project") or not proof.get("branch")
+                    or proof["base_commit"] == proof["head_commit"]
+                    or (proof["project"] in heads and heads[proof["project"]] != proof["base_commit"])):
+                raise ValueError("ATS report patch receipt identity or order mismatch")
+            heads[proof["project"]] = proof["head_commit"]
+        evidence["applied_gerrit_patches"] = applied
+    preparation = device_preparation_evidence(run)
+    evidence.update(preparation)
     if not flashed:
         if str(run.get("source_type") or "") == "auto_retry":
             # An automatic Retry is test-only, but cannot be detached from
@@ -84,6 +168,16 @@ def report_provenance(run: dict[str, Any], report: dict[str, Any]) -> dict[str, 
                 name: str(origin.get(name) or "") for name in
                 (*required, "fingerprint", "firmware_sha256")
             }
+            if plan.get("retry_environment"):
+                environment = plan["retry_environment"]
+                if (origin.get("environment") != environment or verified.get("verified") is not True
+                        or any(verified.get(key) != value for key, value in environment.items())):
+                    raise ValueError("ATS Retry partition identity is not verified")
+                evidence["retry_origin"]["environment"] = environment
+                if origin.get("gsi_receipt"):
+                    evidence["retry_origin"]["gsi_receipt"] = origin["gsi_receipt"]
+            if origin.get("applied_gerrit_patches"):
+                evidence["retry_origin"]["applied_gerrit_patches"] = origin["applied_gerrit_patches"]
         return evidence
     if receipt.get("skipped") is True:
         raise ValueError("ATS requested flash but execution receipt is marked skipped")
@@ -106,6 +200,9 @@ def report_provenance(run: dict[str, Any], report: dict[str, Any]) -> dict[str, 
     fingerprint = str(verified.get("fingerprint") or "").strip()
     if verified.get("verified") is not True or not fingerprint or verified.get("skipped") is True:
         raise ValueError("ATS flashed device fingerprint is not positively verified")
+    if preparation:
+        evidence["base_fingerprint"] = fingerprint
+        fingerprint = preparation["device_fingerprint"]
     evidence.update({
         "firmware_sha256": fingerprints[0],
         "flash_command_id": command_id,

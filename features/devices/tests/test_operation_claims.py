@@ -412,7 +412,7 @@ def test_machine_principal_borrows_only_its_run_reservation():
     assert records[0]["source_id"] == "reservation:res-run-1"
 
 
-def test_unconfirmed_borrowed_operation_isolates_only_its_device(tmp_path):
+def test_unconfirmed_borrowed_operation_isolates_its_acquisition_group(tmp_path):
     manager = DeviceLockManager(tmp_path / "claims.sqlite3", local_worker_id="ats-worker-controller")
     alice = authenticated_request("user-alice", "alice")
     ok, records = manager.lock_devices(
@@ -435,7 +435,8 @@ def test_unconfirmed_borrowed_operation_isolates_only_its_device(tmp_path):
     second = manager.registry.held_claim("ats-worker-controller:SERIAL-2")
     assert first["id"] == records[0]["id"]
     assert first["status"] == "review_required"
-    assert second["status"] == "active"
+    assert second["claim_group_id"] == first["claim_group_id"]
+    assert second["status"] == "review_required"
 
 
 def test_cancelled_device_operation_does_not_release_unconfirmed_claim(tmp_path):
@@ -527,7 +528,7 @@ def _bootloader_borrow_env(tmp_path):
 
     Worker 在册设备 SERIAL-A(usb 1-3)/SERIAL-B(usb 1-4) 由同一 owner 的
     预约 run-1 持有；直连 Bootloader 操作应只借用被请求的设备并连同
-    物理端口别名一起预启用到期隔离。
+    同组设备和物理端口一起预启用到期隔离。
     """
     claims_path = tmp_path / "claims.sqlite3"
     manager = DeviceLockManager(claims_path, local_worker_id="ats-worker-controller")
@@ -606,7 +607,7 @@ def test_factory_reset_borrow_shares_bootloader_target_and_alias_protection(tmp_
         )["expiry_risk"] == "confirm_exit"
         assert manager.registry.active_claim(
             "ats-worker-controller:SERIAL-B"
-        )["expiry_risk"] != "confirm_exit"
+        )["expiry_risk"] == "confirm_exit"
 
     with sqlite3.connect(tmp_path / "claims.sqlite3") as conn:
         conn.execute("UPDATE device_claims SET expires_at='2000-01-01T00:00:00Z'")
@@ -616,6 +617,8 @@ def test_factory_reset_borrow_shares_bootloader_target_and_alias_protection(tmp_
     } == {
         "ats-worker-controller:SERIAL-A": "review_required",
         "ats-worker-controller:@usb:1-3": "review_required",
+        "ats-worker-controller:SERIAL-B": "review_required",
+        "ats-worker-controller:@usb:1-4": "review_required",
     }
 
 
@@ -642,8 +645,7 @@ def test_factory_reset_borrow_without_alias_lease_is_refused(tmp_path):
 def test_bootloader_borrow_arms_exit_confirmation_before_expiry(tmp_path):
     """直连 Bootloader 借用预约：目标与物理别名先进入到期隔离。
 
-    预约 TTL 过期后，只有被借用的目标（SERIAL-A）及其物理端口别名
-    进入 review_required；未被请求的 SERIAL-B 按普通预约安全过期。
+    预约 TTL 过期后，同组设备与端口一起隔离，操作授权仍限于 SERIAL-A。
     """
     manager, repository, claim_source = _bootloader_borrow_env(tmp_path)
     alice = authenticated_request("user-alice", "alice")
@@ -662,7 +664,6 @@ def test_bootloader_borrow_arms_exit_confirmation_before_expiry(tmp_path):
             "generation": records[0]["generation"],
             "owner_id": "user-alice",
         }]
-        # 目标与物理别名已预启用退出确认（到期隔离），B 未被提升。
         assert manager.registry.active_claim(
             "ats-worker-controller:SERIAL-A"
         )["expiry_risk"] == "confirm_exit"
@@ -671,7 +672,7 @@ def test_bootloader_borrow_arms_exit_confirmation_before_expiry(tmp_path):
         )["expiry_risk"] == "confirm_exit"
         assert manager.registry.active_claim(
             "ats-worker-controller:SERIAL-B"
-        )["expiry_risk"] != "confirm_exit"
+        )["expiry_risk"] == "confirm_exit"
 
     with sqlite3.connect(tmp_path / "claims.sqlite3") as conn:
         conn.execute("UPDATE device_claims SET expires_at='2000-01-01T00:00:00Z'")
@@ -679,9 +680,9 @@ def test_bootloader_borrow_arms_exit_confirmation_before_expiry(tmp_path):
     assert {row["device_key"]: row["status"] for row in isolated} == {
         "ats-worker-controller:SERIAL-A": "review_required",
         "ats-worker-controller:@usb:1-3": "review_required",
+        "ats-worker-controller:SERIAL-B": "review_required",
+        "ats-worker-controller:@usb:1-4": "review_required",
     }
-    # 未借用的 B 按预约安全过期，设备回到空闲。
-    assert manager.registry.active_claim("ats-worker-controller:SERIAL-B") is None
 
 
 def test_bootloader_protect_failure_releases_only_the_new_occupation(tmp_path):

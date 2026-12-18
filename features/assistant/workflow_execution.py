@@ -106,7 +106,10 @@ RUN_STAGE_LABELS_ZH = {
     "artifact_fetching": "固件下载中",
     "artifact_ready": "固件就绪", "waiting_device": "等待设备", "device_locked": "设备已锁",
     "flashing": "刷机中", "flash_completed": "刷机完成", "aoa_recovering": "恢复 USB 调试",
-    "post_flash_verifying": "固件校验中", "flash_verified": "固件已校验", "wifi_connecting": "连接并验证 Wi-Fi", "testing": "启动测试",
+    "post_flash_verifying": "固件校验中", "flash_verified": "固件已校验",
+    "gsi_flashing": "GSI 镜像烧写中", "gsi_verifying": "GSI 版本校验中",
+    "bootloader_preparing": "Bootloader 准备中", "bootloader_verifying": "Bootloader 校验中",
+    "wifi_connecting": "连接并验证 Wi-Fi", "testing": "启动测试",
     "test_running": "测试中", "report_collecting": "收集报告", "analyzing": "分析中",
     "reporting": "上报中", "completed": "完成",
     "failed": "失败", "cancelled": "已取消", "jenkins_failed": "编译失败",
@@ -519,8 +522,8 @@ async def execute_workflow_plan(
         from features.auth import MachineAuthorityError, is_elevated
 
         principal = get_authenticated_user(request)
-        run = automation_service.create_run(
-            body,
+        run = await asyncio.to_thread(
+            automation_service.create_run, body,
             created_by=str(session.get("owner_id") or ""),
             principal=principal,
             elevated=is_elevated(request),

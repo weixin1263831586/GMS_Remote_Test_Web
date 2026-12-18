@@ -16,7 +16,12 @@ from foundation.networking import is_local_host
 from foundation.ssh_connection import acquire_ssh_async
 
 from . import runtime
-from .inventory.management import local_management_inventory
+from .inventory.host import run_on_test_host_command as _run_on_test_host
+from .inventory.management import (
+    aliased_device_claims,
+    local_management_inventory,
+    merged_lock_view,
+)
 from .locks import device_lock_manager
 from .manager import device_manager, has_blocked_adb_process
 from .support import SSHConnection, device_fencing_owner_id
@@ -85,19 +90,6 @@ def _active_usbip_source_hosts(config: dict[str, Any]) -> set[str] | None:
             hosts.add(match.group(1).strip())
         hosts.update(re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", line))
     return hosts
-
-
-def _run_on_test_host(
-    config: dict[str, Any], command: str, timeout: int = 10,
-) -> CommandResult:
-    """在测试主机上执行命令，本地与 SSH 两条路径统一返回
-    :class:`CommandResult`。"""
-    if is_local_host(runtime.config_manager.get_ubuntu_host(config)):
-        return runtime.run_local_shell_command(command, timeout)
-    with SSHConnection(config) as ssh:
-        return runtime.ssh_manager.execute_command(
-            ssh, command, timeout=timeout,
-        )
 
 
 def _active_usbip_serials(config: dict[str, Any]) -> set[str] | None:
@@ -263,6 +255,12 @@ def _build_devices_management_payload(
 ) -> dict[str, Any]:
     client_id = client_id or runtime.client_manager.get_client_id("127.0.0.1")
     locks = device_lock_manager.get_all_locks()
+    # The local key alone can be free while an alias this acquisition also
+    # fences (USB port, ADB Proxy source) is isolated. One page-wide call.
+    for serial, claim in aliased_device_claims(device_ids).items():
+        merged = merged_lock_view(locks.get(serial), claim)
+        if merged is not None:
+            locks[serial] = merged
     ubuntu_host = runtime.config_manager.get_ubuntu_host(config)
     ubuntu_user = runtime.config_manager.get_ubuntu_user(config)
 
@@ -348,6 +346,7 @@ def _build_devices_management_payload(
                 "locked_username": lock_info.get("username", ""),
                 "locked_client_id": lock_info.get("client_id", ""),
                 "locked_by_self": lock_info.get("client_id") == client_id,
+                "claim_status": lock_info.get("status", ""),
                 "lease_id": lock_info.get("lease_id", ""),
                 "lease_generation": lock_info.get("generation", 0),
                 "groups": group_map.get(device_id, []),
@@ -369,6 +368,19 @@ def _cached_management_payload(client_id: str) -> dict[str, Any] | None:
     local_worker_id = get_local_worker_id()
     sources = known_usbip_sources()
     visible = set(filter_suppressed_usbip_devices(device.get('device_id', '') for device in cached_devices))
+    visible_ids = [device_id for device_id in (
+        device.get("device_id") or device.get("serial_no") or device.get("serial")
+        for device in cached_devices if isinstance(device, dict)
+    ) if device_id in visible]
+    # One batch read replaces a per-device lookup: the lock facade already lists
+    # every local claim, and the alias read adds the isolated USB/proxy rows.
+    locks = dict(device_lock_manager.get_all_locks())
+    for serial, claim in aliased_device_claims(visible_ids, local_worker_id).items():
+        merged = merged_lock_view(locks.get(serial), claim)
+        if merged is not None:
+            locks[serial] = merged
+    for claim in locks.values():
+        claim.setdefault("locked_by", claim.get("username", ""))
     devices_info = []
     for device in cached_devices:
         if not isinstance(device, dict):
@@ -376,7 +388,7 @@ def _cached_management_payload(client_id: str) -> dict[str, Any] | None:
         device_id = device.get("device_id") or device.get("serial_no") or device.get("serial")
         if device_id not in visible:
             continue
-        lock = device_lock_manager.get_lock_status(device_id) or {}
+        lock = locks.get(device_id) or {}
         is_adb_proxy = device.get("transport") == "adb_proxy"
         usbip_source = sources.get(device_id, {}).get('source') or ''
         is_usbip = bool(usbip_source)
@@ -421,6 +433,7 @@ def _cached_management_payload(client_id: str) -> dict[str, Any] | None:
                 "locked_username": lock.get("username") or "",
                 "locked_client_id": lock.get("client_id") or "",
                 "locked_by_self": lock.get("client_id") == client_id,
+                "claim_status": lock.get("status", ""),
                 "lease_id": lock.get("lease_id", ""),
                 "lease_generation": lock.get("generation", 0),
             }

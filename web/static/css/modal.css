@@ -152,6 +152,11 @@
     min-height: 0;
     scrollbar-gutter: stable;
 }
+/* A pinned body with an inner scroll owner must not reserve a second gutter. */
+.modal-content.modal-pin > .modal-body.modal-body--nested-scroll {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+}
 
 .modal-header {
     display: flex;

@@ -38,6 +38,7 @@ import secrets
 import time
 from typing import Any
 
+from foundation.error_model import ApiError
 from foundation.secrets import derive_application_key
 
 from .constants import AGENT_ROLE, CurrentUser
@@ -69,6 +70,9 @@ AUTOMATION_PLAN_CAPABILITIES: tuple[str, ...] = (
     "tests.execute",
     "tests.cancel",
     "firmware.stage",
+    "firmware.gsi",
+    "firmware.bootloader_lock",
+    "firmware.bootloader_unlock",
 )
 
 
@@ -82,6 +86,14 @@ class AutomationCapabilityError(MachineAuthorityError):
         super().__init__(
             "Automation plan requires capabilities the caller does not hold: "
             + ", ".join(self.missing)
+        )
+
+    def to_api_error(self) -> ApiError:
+        """One authorization error for HTTP and durable task failure results."""
+        return ApiError.forbidden(
+            "当前操作需要管理员临时授权",
+            details={"elevation_required": True, "missing_capabilities": self.missing},
+            next_actions=({"action": "使用管理员凭据临时提权，或请管理员授予所需权限"},),
         )
 
 
@@ -103,8 +115,12 @@ def automation_required_capabilities(test_plan: dict[str, Any] | None) -> list[s
     # agree through this single compiler, ADR 0012).
     flash = plan.get("flash")
     flash_mode = flash.get("mode") if isinstance(flash, dict) else None
-    if flash_mode != "skip":
+    if flash_mode != "skip" or plan.get("gsi") or plan.get("bootloader", "keep") != "keep":
         granted.append("firmware.stage")
+    if plan.get("gsi"):
+        granted.append("firmware.gsi")
+    if plan.get("bootloader") in ("lock", "unlock"):
+        granted.append("firmware.bootloader_" + plan["bootloader"])
     # Build 门控镜像 orchestrator._run_has_build：只有 build 配置真正给出
     # provider/server_id/template_id 之一才会进入 build 阶段——空 build
     # 字典（如私人助理 生成的占位）不得要求/授予 build 能力。
@@ -363,3 +379,17 @@ def machine_has_permission(request: Any, permission: str) -> bool:
     except AttributeError:
         return False
     return is_machine_principal(user) and user.has_permission(permission)
+
+
+def sign_scoped_payload(purpose: str, payload: str) -> str:
+    """Sign an internal Controller payload for tamper-proof reuse."""
+    message = f"{purpose}\0{payload}".encode()
+    return hmac.new(_signing_key(), message, hashlib.sha256).hexdigest()
+
+
+def verify_scoped_payload(purpose: str, payload: str, signature: str) -> bool:
+    """Constant-time check for an internal HMAC signature."""
+    if not signature:
+        return False
+    expected = sign_scoped_payload(purpose, payload)
+    return hmac.compare_digest(expected, str(signature))

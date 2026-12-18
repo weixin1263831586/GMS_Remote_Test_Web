@@ -130,8 +130,11 @@ async function deployAdbProxyUbuntuSource() {
         if (!fingerprints) throw new Error('目标主机没有返回可校验的SSH指纹');
         if (!await showConfirmDialog(
             '确认 SSH 主机指纹',
-            `请核对 ${scan.host}:${scan.port} 的SSH指纹：\n\n`
-            + `${fingerprints}\n\n确认无误后继续安装。`
+            {confirmLabel: '确认指纹', message: '核对以下 SSH 主机指纹，确认无误后继续安装。',
+                sections: [{fields: [
+                    {label: '目标主机', value: `${scan.host}:${scan.port}`, fullWidth: true},
+                    {label: 'SSH 指纹', value: fingerprints, fullWidth: true},
+                ]}], risks: ['仅在确认主机身份可信后继续。']}
         )) {
             throw new Error('已取消Ubuntu来源主机安装');
         }

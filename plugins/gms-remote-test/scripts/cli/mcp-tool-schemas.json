@@ -159,7 +159,8 @@
               },
               "minItems": 1
             }
-          ]
+          ],
+          "description": "Target device serial(s) or worker:serial selector (string or non-empty list)."
         }
       },
       "required": [
@@ -189,7 +190,8 @@
               },
               "minItems": 1
             }
-          ]
+          ],
+          "description": "Target device serial(s) or worker:serial selector to wait for (string or non-empty list)."
         },
         "state": {
           "type": "string",
@@ -198,22 +200,26 @@
             "fastboot",
             "any"
           ],
-          "default": "online"
+          "default": "online",
+          "description": "Expected device state: online (ADB), fastboot, or any."
         },
         "interval": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60
+          "maximum": 60,
+          "description": "Polling interval in seconds (1-60)."
         },
         "max_wait": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 86400
+          "maximum": 86400,
+          "description": "Maximum wait time in seconds (1-86400)."
         },
         "timeout": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 86500
+          "maximum": 86500,
+          "description": "Overall tool/CLI timeout in seconds (1-86500)."
         }
       },
       "required": [
@@ -271,7 +277,8 @@
         "username": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Operator username for the interactive Controller login session."
         },
         "password_stdin": {
           "type": "string",
@@ -515,7 +522,8 @@
         "job_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Durable test job ID to inspect."
         }
       },
       "required": [
@@ -534,12 +542,14 @@
         "job_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Durable test job ID to wait on."
         },
         "max_wait": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 21600
+          "maximum": 21600,
+          "description": "Maximum wait duration in seconds before returning current state (0-21600)."
         }
       },
       "required": [
@@ -558,7 +568,8 @@
         "job_id": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 256
+          "maxLength": 256,
+          "description": "Durable test job ID to cancel."
         }
       },
       "required": [
@@ -577,17 +588,20 @@
         "job_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Durable test job ID to stream events from."
         },
         "after": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 1000000000
+          "maximum": 1000000000,
+          "description": "Cursor event sequence/ID; return only events strictly after this value."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 400
+          "maximum": 400,
+          "description": "Maximum number of events to return (1-400)."
         }
       },
       "required": [
@@ -606,7 +620,8 @@
         "job_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Durable test job ID to follow."
         },
         "after": {
           "type": "integer",
@@ -886,7 +901,8 @@
         "task_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Completed APK analysis task ID."
         },
         "permissions": {
           "type": "boolean",
@@ -909,7 +925,8 @@
         "task_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Completed APK analysis task ID to search."
         },
         "query": {
           "type": "string",
@@ -927,7 +944,8 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 400
+          "maximum": 400,
+          "description": "Maximum number of matching files or source hits to return (1-400)."
         },
         "path": {
           "type": "string",
@@ -956,7 +974,8 @@
         "task_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Completed APK analysis task ID whose decompiled tree is browsed."
         },
         "path": {
           "type": "string",
@@ -1002,12 +1021,14 @@
           "description": "Only validate preconditions (base_url + credentials); do not create a snapshot."
         },
         "wait": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Wait for the background snapshot download and extraction to finish before returning."
         },
         "max_wait": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 21600
+          "maximum": 21600,
+          "description": "Maximum seconds to wait when wait=true (0-21600)."
         }
       },
       "required": [
@@ -1026,7 +1047,8 @@
         "snapshot_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Redmine evidence snapshot ID."
         }
       },
       "required": [
@@ -1045,11 +1067,13 @@
         "snapshot_id": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 256
+          "maxLength": 256,
+          "description": "Redmine evidence snapshot ID used to extract issue anchors."
         },
         "query": {
           "type": "string",
-          "maxLength": 256
+          "maxLength": 256,
+          "description": "Optional search keyword override when looking up official references."
         }
       },
       "required": [
@@ -1074,14 +1098,17 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 20
+          "maximum": 20,
+          "description": "Maximum number of historical Redmine issues to return (1-20)."
         },
         "exclude_issue_id": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Optional Redmine issue ID to exclude from results (typically the current issue)."
         },
         "resolved_only": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Restrict results to resolved or closed historical issues when true."
         }
       },
       "required": [
@@ -1128,17 +1155,20 @@
         "snapshot_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Redmine evidence snapshot ID."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 400
+          "maximum": 400,
+          "description": "Maximum journal entries per page (1-400)."
         },
         "cursor": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 512
+          "maxLength": 512,
+          "description": "Pagination cursor returned by the previous journals page."
         }
       },
       "required": [
@@ -1157,7 +1187,8 @@
         "snapshot_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Redmine evidence snapshot ID."
         }
       },
       "required": [
@@ -1176,7 +1207,8 @@
         "artifact_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Evidence artifact ID to download locally."
         },
         "output_path": {
           "type": "string",
@@ -1201,16 +1233,19 @@
         "artifact_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Test-report evidence artifact ID to parse."
         },
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Zero-based failure row offset for pagination."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 200
+          "maximum": 200,
+          "description": "Maximum failure rows to return (1-200)."
         }
       },
       "required": [
@@ -1229,21 +1264,25 @@
         "snapshot_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Redmine evidence snapshot ID."
         },
         "query": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 256
+          "maxLength": 256,
+          "description": "Case-insensitive fixed-string query to search across evidence text."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 200
+          "maximum": 200,
+          "description": "Maximum search hits to return (1-200)."
         },
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Zero-based hit offset for pagination."
         },
         "artifact": {
           "type": "string",
@@ -1285,7 +1324,8 @@
         "snapshot_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Redmine evidence snapshot ID."
         },
         "queries": {
           "type": "array",
@@ -1294,16 +1334,19 @@
             "maxLength": 256
           },
           "minItems": 1,
-          "maxItems": 16
+          "maxItems": 16,
+          "description": "Non-empty list of up to 16 fixed-string queries evaluated in one pass."
         },
         "per_query_limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 100
+          "maximum": 100,
+          "description": "Maximum hits returned per query (1-100)."
         },
         "per_query_offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Zero-based hit offset applied to each query."
         },
         "artifact": {
           "type": "string",
@@ -1345,7 +1388,8 @@
         "artifact_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Text or log evidence artifact ID to read."
         },
         "offset": {
           "type": "integer",
@@ -1356,7 +1400,8 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 262144
+          "maximum": 262144,
+          "description": "Maximum number of characters to return (1-262144)."
         }
       },
       "required": [
@@ -1397,7 +1442,8 @@
         "artifact_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Image evidence artifact ID to fetch as MCP image content."
         },
         "as_file": {
           "type": "boolean",
@@ -1420,12 +1466,14 @@
         "snapshot_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Redmine evidence snapshot ID owning the APK attachment."
         },
         "artifact_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "APK attachment artifact ID to decompile."
         }
       },
       "required": [
@@ -1445,17 +1493,20 @@
         "task_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Completed APK analysis task ID."
         },
         "query": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 256
+          "maxLength": 256,
+          "description": "Fixed-string query to match inside decompiled source file contents."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 400
+          "maximum": 400,
+          "description": "Maximum matching source hits to return (1-400)."
         },
         "path": {
           "type": "string",
@@ -1479,16 +1530,19 @@
         "task_id": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Completed APK analysis task ID."
         },
         "path": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 512
+          "maxLength": 512,
+          "description": "Task-relative path inside the decompiled APK source tree."
         },
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Zero-based starting line or byte offset."
         },
         "limit": {
           "type": "integer",
@@ -1501,11 +1555,13 @@
           "enum": [
             "lines",
             "bytes"
-          ]
+          ],
+          "description": "Window unit for offset/limit: lines or bytes."
         },
         "expected_sha256": {
           "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Expected 64-char hex SHA-256 of the source file to guard against stale reads."
         }
       },
       "required": [
@@ -1535,7 +1591,8 @@
         "source": {
           "type": "string",
           "minLength": 0,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "SDK source ID from gms_rt_sdk_sources."
         },
         "revision": {
           "type": "string",
@@ -1606,11 +1663,13 @@
         "result_id": {
           "type": "string",
           "minLength": 8,
-          "maxLength": 2048
+          "maxLength": 2048,
+          "description": "Opaque commit-pinned result_id returned by gms_rt_sdk_search."
         },
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Zero-based starting line or byte offset."
         },
         "limit": {
           "type": "integer",
@@ -1623,11 +1682,13 @@
           "enum": [
             "lines",
             "bytes"
-          ]
+          ],
+          "description": "Window unit for offset/limit: lines or bytes."
         },
         "expected_sha256": {
           "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Expected 64-char hex SHA-256 of the SDK file revision."
         }
       },
       "required": [
@@ -1652,7 +1713,8 @@
         "limit": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 10
+          "maximum": 10,
+          "description": "Maximum number of knowledge snippets to return (1-10)."
         },
         "android_api_level": {
           "type": "integer",
@@ -1683,15 +1745,18 @@
           "description": "Exact device serial."
         },
         "apk_file": {
-          "type": "string"
+          "type": "string",
+          "description": "Local path on the agent host to the APK file to upload and deploy."
         },
         "replace_existing": {
           "type": "boolean",
-          "default": true
+          "default": true,
+          "description": "Reinstall using pm install -r semantics when the package is already installed."
         },
         "debug_session_id": {
           "type": "string",
-          "pattern": "^[a-f0-9]{32}$"
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "Optional 32-hex active debug session ID bound to this Agent and target."
         }
       },
       "required": [
@@ -1711,7 +1776,8 @@
       "properties": {
         "request_id": {
           "type": "string",
-          "pattern": "^[a-f0-9]{32}$"
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "32-hex APK deployment request ID."
         }
       },
       "required": [
@@ -1736,36 +1802,43 @@
           "description": "Exact device serial."
         },
         "package": {
-          "type": "string"
+          "type": "string",
+          "description": "Target Android application package name."
         },
         "database": {
-          "type": "string"
+          "type": "string",
+          "description": "App database name or relative path inside the package data directory."
         },
         "debug_session_id": {
           "type": "string",
-          "pattern": "^[a-f0-9]{32}$"
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "32-hex active debug session ID authorizing database read access."
         },
         "table": {
-          "type": "string"
+          "type": "string",
+          "description": "SQLite table name to query."
         },
         "columns": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "maxItems": 32
+          "maxItems": 32,
+          "description": "Optional subset of column names to project (up to 32 columns)."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 500,
-          "default": 100
+          "default": 100,
+          "description": "Maximum number of rows to return (1-500, default 100)."
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000,
-          "default": 0
+          "default": 0,
+          "description": "Zero-based row offset for pagination (0-1000000)."
         }
       },
       "required": [
@@ -1786,27 +1859,33 @@
       "type": "object",
       "properties": {
         "worker_id": {
-          "type": "string"
+          "type": "string",
+          "description": "Target Worker ID owning the physical test device."
         },
         "device": {
-          "type": "string"
+          "type": "string",
+          "description": "Target device serial attached to the specified Worker."
         },
         "package": {
-          "type": "string"
+          "type": "string",
+          "description": "Target Android application package name for the debug session."
         },
         "apk_file": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Local path to the APK whose signing identity/package binds the session."
         },
         "installed": {
           "type": "boolean",
-          "default": false
+          "default": false,
+          "description": "Set true if the target APK is already installed on the device."
         },
         "duration_minutes": {
           "type": "integer",
           "minimum": 15,
           "maximum": 120,
-          "default": 60
+          "default": 60,
+          "description": "Requested debug session lifetime in minutes (15-120, default 60)."
         },
         "operations": {
           "type": "array",
@@ -1824,7 +1903,8 @@
               "keyevent",
               "database_read"
             ]
-          }
+          },
+          "description": "Allowed operations in the session (install, launch, stop, tap, swipe, text, keyevent, database_read)."
         }
       },
       "required": [
@@ -1844,7 +1924,8 @@
       "properties": {
         "session_id": {
           "type": "string",
-          "pattern": "^[a-f0-9]{32}$"
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "32-hex debug session ID to query."
         }
       },
       "required": [
@@ -1862,7 +1943,8 @@
       "properties": {
         "session_id": {
           "type": "string",
-          "pattern": "^[a-f0-9]{32}$"
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "32-hex debug session ID to revoke."
         }
       },
       "required": [
@@ -1880,7 +1962,8 @@
       "properties": {
         "session_id": {
           "type": "string",
-          "pattern": "^[a-f0-9]{32}$"
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "32-hex active debug session ID."
         },
         "action": {
           "type": "string",
@@ -1891,40 +1974,48 @@
             "swipe",
             "text",
             "keyevent"
-          ]
+          ],
+          "description": "Bounded UI/app action: launch, stop, tap, swipe, text, or keyevent."
         },
         "activity": {
-          "type": "string"
+          "type": "string",
+          "description": "Component or Activity name for launch action."
         },
         "x": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 10000
+          "maximum": 10000,
+          "description": "Start X screen coordinate in pixels for tap or swipe (0-10000)."
         },
         "y": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 10000
+          "maximum": 10000,
+          "description": "Start Y screen coordinate in pixels for tap or swipe (0-10000)."
         },
         "end_x": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 10000
+          "maximum": 10000,
+          "description": "End X screen coordinate in pixels for swipe (0-10000)."
         },
         "end_y": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 10000
+          "maximum": 10000,
+          "description": "End Y screen coordinate in pixels for swipe (0-10000)."
         },
         "duration_ms": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 2000
+          "maximum": 2000,
+          "description": "Swipe duration in milliseconds (1-2000)."
         },
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 200
+          "maxLength": 200,
+          "description": "Bounded ASCII/UTF-8 input text for text action (1-200 chars)."
         },
         "key": {
           "type": "string",
@@ -1938,7 +2029,8 @@
             "DPAD_LEFT",
             "DPAD_RIGHT",
             "DPAD_CENTER"
-          ]
+          ],
+          "description": "Android keyevent name for key action (BACK, ENTER, DEL, TAB, DPAD_*)."
         }
       },
       "required": [

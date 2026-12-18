@@ -1,5 +1,4 @@
 // Cluster suite library and deployment chunk; loaded by page.html in dependency order.
-function formatBytes(v){const n=Number(v)||0;if(n>=1073741824)return `${(n/1073741824).toFixed(2)} GB`;if(n>=1048576)return `${(n/1048576).toFixed(1)} MB`;return `${n} B`}
 function archiveFolder(name){return String(name).replace(/\.(tar\.gz|tar\.bz2|zip|tgz|tar)$/i,'').replace(/[^A-Za-z0-9._+-]+/g,'_')}
 function renderLibrary(){
  const body=document.querySelector('#library');if(!body)return;
@@ -24,7 +23,7 @@ function renderLibrary(){
   const key=archiveKey(a);
   // 同时保留 id（library-worker-${i}）与 class：既有冒烟测试与
   // deployArchive 兼容旧 id 选择器；草稿保存/恢复已改用 archive key。
-  return `<tr data-archive-key="${esc(key)}"><td title="${esc(a.name)}">${esc(a.name)}${a.complete===false?' <span style="color:var(--danger-color)" title="压缩包不完整（可能下载中断），无法下发">不完整</span>':''}</td><td>${formatBytes(a.size)}</td><td>${formatLocalTimestamp(new Date(a.modified*1000),{fallback:'-'})}</td><td><select id="library-worker-${i}" class="library-worker">${workers.map(w=>`<option value="${esc(w.id)}">${esc(w.name||w.id)}</option>`).join('')}</select></td><td><input id="library-folder-${i}" class="library-folder" value="${esc(archiveFolder(a.name))}"></td><td><div class="ui-table-actions"><button class="primary" data-busy-size="long" data-action="deploy-archive" data-archive-key="${esc(key)}" ${workers.length&&a.complete!==false?'':'disabled title="没有可接收命令的在线 Worker 或压缩包不完整"'}>下发并解压</button> <button type="button" data-busy-size="plain" data-action="fingerprint-archive" data-archive-key="${esc(key)}" ${a.complete===false?'disabled':''} title="${esc(verifiedLibraryFingerprint(a)?.sha256 || '计算 SHA-256')}">校验 / 指纹</button> <button type="button" data-busy-size="long" data-action="warm-archive" data-archive-key="${esc(key)}" ${verifiedLibraryFingerprint(a)&&workers.some(w=>w.capabilities?.suite_cache_sha256_v1)?'':'disabled'}>预热到 Worker</button></div><span class="progress-wrap"><span class="progress-track"><span class="progress-bar"></span></span><span class="deploy-progress"></span></span></td></tr>`;
+  return `<tr data-archive-key="${esc(key)}"><td title="${esc(a.name)}">${esc(a.name)}${a.complete===false?' <span style="color:var(--danger-color)" title="压缩包不完整（可能下载中断），无法下发">不完整</span>':''}</td><td>${formatBytes(a.size)}</td><td>${formatLocalTimestamp(new Date(a.modified*1000),{fallback:'-'})}</td><td><select id="library-worker-${i}" class="library-worker">${workers.map(w=>`<option value="${esc(w.id)}">${esc(w.name||w.id)}</option>`).join('')}</select></td><td><input id="library-folder-${i}" class="library-folder" value="${esc(archiveFolder(a.name))}"></td><td><div class="ui-table-actions"><button class="primary" data-busy-size="long" data-action="deploy-archive" data-archive-key="${esc(key)}" ${workers.length&&a.complete!==false?'':'disabled title="没有可接收命令的在线 Worker 或压缩包不完整"'}>下发并解压</button> <button type="button" data-busy-size="plain" data-action="fingerprint-archive" data-archive-key="${esc(key)}" ${a.complete===false?'disabled':''} title="${esc(verifiedLibraryFingerprint(a)?.sha256 || '计算 SHA-256')}">校验 / 指纹</button> <button type="button" data-busy-size="long" data-action="warm-archive" data-archive-key="${esc(key)}" ${verifiedLibraryFingerprint(a)&&workers.some(w=>w.capabilities?.suite_cache_sha256_v1)?'':'disabled'}>预热到 Worker</button></div></td></tr>`;
  }).join('')||clusterLoadFailureRow('library','测试套件压缩包',6)||'<tr><td colspan="6" class="empty table-placeholder">Controller 套件目录中没有压缩包</td></tr>';
  body.setAttribute('aria-busy','false');
  // 恢复草稿：仅当条目仍存在且选项仍然有效。
@@ -50,6 +49,37 @@ function renderLibrary(){
 
 }
 function archiveKey(a){return `${a.name}|${a.size}`}
+// Progress belongs to the library toolbar, not to rows that refresh/reorder.
+const libraryProgress = new Map();
+function renderLibraryProgress() {
+ const status = document.querySelector('#library-progress');
+ if (!status) return;
+ const entries = Array.from(libraryProgress.values());
+ const running = entries.filter(entry => !entry.finished);
+ const visible = running.length ? running : entries;
+ status.textContent = visible.length > 1
+  ? `${visible.length} 项 · ${visible.map(entry => entry.text).join(' / ')}`
+  : (visible[0]?.text || '');
+ status.title = entries.map(entry => `${entry.label}: ${entry.detail}`).join('\n');
+}
+function setLibraryProgress(key, label, text, detail = text, finished = false) {
+ libraryProgress.set(key, {label, text, detail, finished});
+ renderLibraryProgress();
+}
+function finishLibraryOperation(key) {
+ window.GmsResources.timeout(() => {
+  libraryProgress.delete(key);
+  activeDeployments.delete(key);
+  renderLibraryProgress();
+  renderLibrary();
+ }, 15000);
+}
+function libraryDownloadPercent(result, size, limit) {
+ const total = Number(result.total_bytes || size);
+ const downloaded = Number(result.downloaded_bytes);
+ if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(downloaded)) return null;
+ return Math.round(Math.max(0, Math.min(downloaded / total, 1)) * limit);
+}
 const libraryFingerprints = new Map();
 function verifiedLibraryFingerprint(archive) {
  const fingerprint = libraryFingerprints.get(archiveKey(archive));
@@ -66,39 +96,49 @@ async function warmArchive(key) {
  const archive = state.library.find(a => archiveKey(a) === key); if (!archive || archive.complete===false || activeDeployments.has(key)) return;
  const row = document.querySelector(`#library tr[data-archive-key="${cssEscape(key)}"]`);
  const worker = row?.querySelector('select.library-worker')?.value;
- const progress = row?.querySelector('.deploy-progress');
  const fingerprint = verifiedLibraryFingerprint(archive);
- if (!worker || !fingerprint || !progress || !commandWorkers().some(w => w.id === worker && w.capabilities?.suite_cache_sha256_v1)) { toast('请选择支持 SHA-256 缓存的在线 Worker，并先校验指纹'); return; }
+ if (!worker || !fingerprint || !commandWorkers().some(w => w.id === worker && w.capabilities?.suite_cache_sha256_v1)) { toast('请选择支持 SHA-256 缓存的在线 Worker，并先校验指纹'); return; }
  activeDeployments.add(key);
+ const label = `${archive.name} → ${worker}`;
+ setLibraryProgress(key, label, '预热 0%', '准备缓存预热');
  try {
   const safe = archive.name.replace(/[^A-Za-z0-9._+-]/g, '_');
   const url = `${location.origin}/api/cluster/suite-library-download/${encodeURIComponent(safe)}/${encodeURIComponent(archive.name)}?worker_id=${encodeURIComponent(worker)}`;
   const response = await api('/api/cluster/suites/download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({worker_id:worker,url,filename:archive.name,size_bytes:fingerprint.size,sha256:fingerprint.sha256})});
   const accepted = response.data ?? response;
-  progress.textContent = '缓存预热中';
-  const result = await waitCommand(accepted.command_id, progress);
-  progress.textContent = result.cache_hit ? '缓存命中' : '预热完成'; toast(progress.textContent);
- } catch (error) { progress.textContent = error.message; toast(error.message); }
- finally { setTimeout(()=>{activeDeployments.delete(key);renderLibrary()},15000); }
+  const result = await waitCommand(accepted.command_id, p => {
+   const percent = libraryDownloadPercent(p, archive.size, 100);
+   if (percent !== null) setLibraryProgress(key, label, `预热 ${Math.min(percent, 99)}%`, `缓存预热 ${formatBytes(p.downloaded_bytes)} / ${formatBytes(p.total_bytes || archive.size)}`);
+  });
+  const message = result.cache_hit ? '缓存命中' : '预热完成';
+  setLibraryProgress(key, label, `${message} 100%`, message, true); toast(message);
+ } catch (error) { setLibraryProgress(key, label, '预热失败', error.message, true); toast(error.message); }
+ finally { finishLibraryOperation(key); }
 }
 function cssEscape(value){return window.CSS&&CSS.escape?CSS.escape(String(value)):String(value).replace(/([^\w-])/g,'\\$1')}
 async function loadLibrary(){const button=document.querySelector('#reload-library');if(button){button.disabled=true;button.setAttribute('aria-busy','true')}try{const d=await api('/api/cluster/suite-library');state.library=d.archives||[];renderLibrary();toast('测试套件已更新')}catch(e){toast(e.message)}finally{if(button){button.disabled=false;button.removeAttribute('aria-busy')}}}
-async function waitCommand(id,progress,onProgress){for(let i=0;i<7200;i++){const d=await api(`/api/cluster/commands/${encodeURIComponent(id)}`),c=d.command;if(c.status==='completed')return c.result||{};if(['failed','cancelled'].includes(c.status))throw new Error(c.error||`${c.command_type}失败`);if(onProgress&&c.result?.downloaded_bytes)onProgress(c.result);else if(i%10===0)progress.textContent=`处理中 ${Math.floor(i/10)}s`;await new Promise(r=>setTimeout(r,1000))}throw new Error('操作超时')}
+async function waitCommand(id,onProgress){for(let i=0;i<7200;i++){const d=await api(`/api/cluster/commands/${encodeURIComponent(id)}`),c=d.command;if(c.status==='completed')return c.result||{};if(['failed','cancelled'].includes(c.status))throw new Error(c.error||`${c.command_type}失败`);if(onProgress&&c.result?.downloaded_bytes!=null)onProgress(c.result);await new Promise(r=>window.GmsResources.timeout(r,1000))}throw new Error('操作超时')}
 async function deployArchive(key){
  // 定位下发条目用稳定 archive key，不再用数组下标（清单刷新
  // 重排后下标会指向另一份压缩包）。
  const archive=state.library.find(a=>archiveKey(a)===key);
- if(!archive)return;
+ if(!archive||archive.complete===false||activeDeployments.has(key))return;
  const row=document.querySelector(`#library tr[data-archive-key="${cssEscape(key)}"]`);
- const worker=row?.querySelector('select.library-worker')?.value,folder=row?.querySelector('input.library-folder')?.value.trim(),progress=row?.querySelector('.deploy-progress'),bar=row?.querySelector('.progress-bar');if(!worker||!folder)return;activeDeployments.add(key);
+ const worker=row?.querySelector('select.library-worker')?.value,folder=row?.querySelector('input.library-folder')?.value.trim();if(!worker||!folder)return;activeDeployments.add(key);
+ const label = `${archive.name} → ${worker}`;
+ setLibraryProgress(key, label, '部署 0%', `准备下发 ${formatBytes(archive.size)}`);
  try{
-  bar.className='progress-bar';bar.style.width='2%';progress.textContent=`准备下发 ${formatBytes(archive.size)}…`;
   const ext=archive.name.toLowerCase().endsWith('.tar.gz')?'.tar.gz':(archive.name.match(/\.[A-Za-z0-9]+$/)?.[0]||'.zip'),safe=`suite-${Math.abs([...archive.name].reduce((a,c)=>((a<<5)-a+c.charCodeAt(0))|0,0))}${ext}`;
   const url=`${location.origin}/api/cluster/suite-library-download/${safe}/${encodeURIComponent(archive.name)}?worker_id=${encodeURIComponent(worker)}`;
   const accepted=await api('/api/cluster/suites/download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({worker_id:worker,url,filename:archive.name,size_bytes:archive.size})});
-  const downloaded=await waitCommand(accepted.command_id,progress,p=>{const total=p.total_bytes||archive.size,ratio=total?Math.min(p.downloaded_bytes/total,1):0;bar.style.width=`${Math.max(2,Math.round(ratio*80))}%`;progress.textContent=`正在下发 ${formatBytes(p.downloaded_bytes)} / ${formatBytes(total)} (${Math.round(ratio*100)}%)`});
-  bar.style.width='82%';progress.textContent='下载完成，正在解压…';
+  const downloaded=await waitCommand(accepted.command_id,p=>{
+   const percent=libraryDownloadPercent(p,archive.size,80);
+   if(percent!==null)setLibraryProgress(key,label,`部署 ${percent}%`,`正在下发 ${formatBytes(p.downloaded_bytes)} / ${formatBytes(p.total_bytes||archive.size)}`);
+  });
+  // Retain the existing download/extraction weighting. Extraction has no
+  // measured byte progress: stay at the phase boundary until confirmed.
+  setLibraryProgress(key,label,'解压 82%','下载完成，正在解压…');
   const extracted=await api('/api/cluster/suites/extract',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({worker_id:worker,archive_path:downloaded.archive_path,target_dir_name:folder})});
-  await waitCommand(extracted.command_id,progress);bar.style.width='';bar.className='progress-bar done';progress.textContent='部署完成';toast(`${archive.name} 已部署到 ${worker}`)
- }catch(e){bar.style.width='';bar.className='progress-bar failed';progress.textContent=`失败：${e.message}`;toast(e.message)}finally{setTimeout(()=>{activeDeployments.delete(key);renderLibrary()},15000)}
+  await waitCommand(extracted.command_id);setLibraryProgress(key,label,'部署完成 100%','部署完成',true);toast(`${archive.name} 已部署到 ${worker}`)
+ }catch(e){setLibraryProgress(key,label,'部署失败',e.message,true);toast(e.message)}finally{finishLibraryOperation(key)}
 }

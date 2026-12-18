@@ -90,59 +90,75 @@ window.ArchitectureSceneData = Object.freeze({
   ]
  },
  firmware:{
-  h:550,nodes:[
-   ['firmware','固件库 / 共享固件','固件来源','package','access',28,26,218,139,['固件选择','机型 / 版本','路径 / 校验']],
-   ['controller','Controller 调度','权限 / 归属 / 烧写编排','server','control',383,26,320,139,['任务创建','设备租约','来源路由','状态 / 回执']],
-   ['worker','本地 USB Worker','本地 USB 执行','server','worker',859,26,218,139,['本地 USB',['Fastboot','Fastboot / RK'],'执行 / 日志']],
-   ['source','Windows Source Agent','交还后在 Source 执行','monitor','channel',28,225,218,135,['解除 USB/IP','RKDevTool','重建 USB/IP']],
-   ['source-device','Source 物理设备','Android / USB','device','resource',365,225,218,135,[['烧写模式','Loader / MaskROM'],['枚举 / 重启','重枚举 / 重启']]],
-   ['loader','本地烧写工具','Loader / RockUSB / Fastboot','tool','worker',859,225,218,135,[['upgrade','upgrade_tool'],'fastboot','模式 / 镜像校验']],
-   ['aoa','可选 AOA 恢复','向导 / 调试授权','settings','channel',365,420,218,105,['HID 回放','ADB 就绪']],
-   ['device','本地 Android 设备','重启 / 实际结果','device','resource',859,420,218,105,['启动 / 版本','ADB 校验']]
+ h:635,nodes:[
+   ['firmware','固件库 / 共享固件','固件来源','package','access',28,26,225,139,['固件选择','机型 / 版本','路径 / 校验']],
+   ['controller','Controller 调度','权限 / 归属 / 烧写编排','server','control',470,26,330,139,['任务创建','设备租约','来源路由','状态 / 回执']],
+   ['worker','本地 USB Worker','本地 USB 执行','server','worker',1110,26,250,139,['本地 USB',['Fastboot','Fastboot / Fastbootd / RK'],'GSI / Bootloader']],
+   ['source','Windows Source Agent','交还后在 Source 执行','monitor','channel',28,225,225,135,['解除 USB/IP','RKDevTool','重建 USB/IP']],
+   ['source-device','Source 物理设备','Android / USB','device','resource',420,225,225,135,[['烧写模式','Loader / MaskROM'],['枚举 / 重启','重枚举 / 重启']]],
+   ['loader','本地烧写工具','Loader / Fastbootd / Bootloader','tool','worker',1110,225,250,135,[['upgrade','upgrade_tool'],'fastboot / GSI','vendor_boot / 校验']],
+   ['gsi','GSI System / Vendor 烧写·校验','gsi_flashing / gsi_verifying','package','worker',28,420,275,145,['system.img','vendor_boot-debug.img','GKI · 指纹校验']],
+   ['boot','Bootloader 准备 / 校验','bootloader_preparing / bootloader_verifying','shield','worker',405,420,275,155,['解锁 · 锁定','AOA 恢复','启动身份校验']],
+   ['aoa','AOA USB 恢复（整包 / GSI 后）','向导 / 调试授权','settings','channel',780,420,210,135,['HID 回放（整包 / GSI 后）','ADB 就绪']],
+   ['device','本地 Android 设备','重启 / 实际结果','device','resource',1120,420,240,135,['启动 / 版本','ADB 校验']]
   ],
   edges:[
-   ['M246 95 H383','command','上传 / 校验',314,77],
-   ['M703 84 H859','command','Poll / 烧写',781,66],
-   ['M859 138 H703','report','状态 / ACK',781,155],
-   ['M423 165 V193 H137 V225','command','交还 / 调度',280,184],
-   ['M190 225 V208 H485 V165','report','结果 / 回执',537,187],
-   ['M246 292 H365','data','RKDevTool',305,274],
-   ['M968 165 V225','command','本地烧写',1021,195],
-   ['M968 360 V420','data','重启 / 校验',1031,390],
-   ['M900 165 V195 H750 V390 H474 V420','command','可选 AOA',610,378],
-   ['M583 472 H859','data','ADB 校验',715,454]
+   ['M253 95 H470','command','上传 / 校验',361,77],
+   ['M800 84 H1110','command','Poll / 烧写',955,66],
+   ['M1110 138 H800','report','状态 / ACK',955,155],
+   ['M510 165 V192 H140 V225','command','交还 / 调度',325,184],
+   ['M190 225 V206 H570 V165','report','结果 / 回执',610,187],
+   ['M253 292 H420','data','RKDevTool',336,274],
+   ['M1235 165 V225','command','本地烧写',1290,195],
+   ['M1240 360 V420','data','重启 / 校验',1295,390],
+   ['M1180 165 V195 H885 V420','command','可选 AOA',885,385],
+   ['M990 488 H1120','data','ADB 校验',1055,468],
+   ['M1110 130 H1030 V388 H165 V420','command','GSI 烧写 / 校验',580,388],
+   ['M303 492 H405','command','解锁 · 锁定',354,472],
+   ['M542 575 V598 H1240 V555','data','启动 / 校验',890,598]
   ],
   legend:[['access','固件输入'],['control','Controller / 调度'],['worker','本地 Worker / 工具'],['channel','Source / AOA'],['resource','物理设备']],
-  boundary:['本地 Worker / Windows Source 是两条整包烧写路径；USB/IP 设备须先交还 Source。','Linux USB/IP 整包烧写不支持；ADB Proxy 不提供 Fastboot / RockUSB。','Loader / MaskROM 重枚举须重识别；烧写结束不等于启动与 ADB 校验成功。'],
+  boundary:['本地 Worker / Windows Source 是两条整包烧写路径；USB/IP 设备须先交还 Source。','Linux USB/IP 整包烧写不支持；ADB Proxy 不提供 Fastboot / RockUSB。','ATS 准备链：update.img → AOA USB 恢复 → GSI 烧写·校验 → Bootloader 准备·校验；每步都要回执，成功后才释放设备租约。','Loader / MaskROM 重枚举须重识别；烧写结束不等于启动与 ADB 校验成功。'],
   cards:[
-   ['烧写阶段说明','access',[['1','固件选择与校验'],['2','权限、租约及来源确认'],['3','本地 Worker 或 Windows Source'],['4','模式识别 / 镜像写入'],['5','重启、校验与回执']]],
-   ['执行与所有权','worker',[['本地 USB','Worker / upgrade_tool / Fastboot'],['Windows Source','交还 USB/IP / RKDevTool'],['Linux Source','整包烧写拒绝'],['AOA','按需恢复 / ADB 检查']]],
+   ['烧写阶段说明','access',[['1','固件选择与校验'],['2','权限、租约及来源确认'],['3','本地 Worker 或 Windows Source'],['4','模式识别 / 镜像写入'],['5','GSI System / Vendor 或 Bootloader 准备'],['6','重启、校验与回执']]],
+   ['执行与所有权','worker',[['本地 USB','Worker / upgrade_tool / Fastboot'],['Windows Source','交还 USB/IP / RKDevTool'],['Linux Source','整包烧写拒绝'],['AOA','按需恢复 / ADB 检查'],['GSI / Bootloader','管理员授权 / 物理 ports 绑定']]],
    ['风险与恢复','risk',[['模式切换','Loader / MaskROM 重枚举'],['设备失联','重新识别稳定设备身份'],['来源烧写','重建 USB/IP 连接'],['验证','真实启动、版本与 ADB 状态']]]
   ]
  },
  'test-flow':{
-  w:1546,h:680,nodes:[
-   ['plan','测试计划 / 任务创建','测试入口','test','access',48,45,337,160,['测试计划管理','套件 / 用例选择','设备要求']],
-   ['control','Controller 调度','任务与资源','server','control',552,48,389,151,['权限 / 预检','Claim / Lease',['任务队列','ATS / Cluster Job'],'状态审计']],
+ w:1830,h:765,nodes:[
+   ['plan','测试计划 / 任务创建','测试入口','test','access',142,45,265,160,['测试计划管理','套件 / 用例选择','设备要求']],
+   ['control','Controller 调度','任务与资源','server','control',542,48,389,151,['权限 / 预检','Claim / Lease',['任务队列','ATS / Cluster Job'],'状态审计']],
    ['worker','Worker 执行','Tradefed 测试运行','server','worker',1163,45,325,160,['任务领取','Tradefed 执行','异常上报']],
-   ['repair','修复验证 / Gerrit','回归验证','branch','channel',52,299,329,162,['修复变更','构建 / 再测试','结果比对']],
-   ['prep','设备准备','执行前检查','shield','resource',542,260,406,120,['设备租约','镜像 / 环境','能力 / 健康检查']],
+   ['repair','修复验证 / Gerrit','回归验证','branch','channel',142,299,265,162,['修复变更','构建 / 再测试','结果比对']],
+   ['prep','设备准备','执行前检查','shield','resource',542,260,406,120,['设备租约','整包 / GSI / Bootloader','能力 / 健康检查']],
    ['engines','测试套件生态','Tradefed','package','control',542,444,406,118,['CTS','GTS','VTS','STS']],
    ['logs','Worker 原生结果','results / logs','chart','channel',1158,340,327,165,[['Tradefed 日志','Logcat / Tradefed'],'Pass / Fail','原生 Workdir']],
    ['report','报告浏览 / 登记','按需汇总与分析','book','control',1158,564,327,104,['结果查看',['按需登记 / 分析','单测诊断：公开 CDD 背景候选、来源版本及适用性限制']]],
-   ['redmine','缺陷流转','工单 / 回归','workflow','access',58,564,317,104,['Redmine 工单','缺陷与版本关联']]],
+   ['redmine','缺陷流转','工单 / 回归','workflow','access',142,564,265,104,['Redmine 工单','缺陷与版本关联']],
+   ['build','预检·构建 update.img','preflight / build','package','access',1535,10,260,156,[['预检','设备 · 套件 · 参数校验'],'update.img','vendor_boot-debug.img']],
+   ['recover','AOA USB 恢复','GSI / Bootloader 准备链','plug','worker',1535,221,260,145,['AOA USB 恢复',['GSI 烧写·校验','GSI System / Vendor 烧写·校验'],'Bootloader 准备 / 校验']],
+   ['wifi','校验 Wi-Fi 连接','verified Wi-Fi','network','worker',1535,421,260,96,['已配置 Wi-Fi','测试前确认连接']],
+   ['cleanup','产物归档 / 租约清理','artifact / claim cleanup','workflow','control',1535,572,260,178,['产物归档','租约释放','命令回执']]
+  ],
   edges:[
-   ['M385 125 H552','command','创建任务',466,108],['M941 125 H1163','command','Poll / 任务',1052,107],
-   ['M1357 205 V340','data','执行日志',1357,273],['M1163 175 H941','report','事件 / ACK',1052,193],
+   ['M407 125 H542','command','创建任务',474,108],['M931 125 H1163','command','Poll / 任务',1047,107],
+   ['M1357 205 V340','data','执行日志',1357,273],['M1163 175 H931','report','事件 / ACK',1047,193],
    ['M744 199 V260','command','预检 / 租约',832,230],['M745 380 V444','data','套件准备',745,412,{segment:0,side:'right'}],
    ['M948 487 H1090 V235 H1283 V205','data','本地套件',1032,465],['M1322 505 V564','report','结果索引',1322,534,{segment:0,side:'right'}],
-   ['M1158 616 H375','data','按需提单',762,593],['M217 564 V461','data','按需修复',217,512],
-   ['M217 299 V205','report','回归反馈',217,252]
+   ['M1158 616 H407','data','按需提单',782,593],['M274 564 V461','data','按需修复',274,512],
+   ['M274 299 V205','report','回归反馈',274,252],
+   ['M1325 45 V16 H1535','command','预检 / 构建',1430,16],
+   ['M1380 205 V293 H1535','command','设备准备',1458,273],
+   ['M1665 166 V221','data','update.img',1715,194],
+   ['M1665 366 V421','data','Wi-Fi 校验',1715,394],
+   ['M1665 517 V572','report','完成 / 清理',1715,544],
+   ['M1535 630 H1510 V705 H1322 V668','report','清理归档',1420,705]
   ],
   legend:[['access','任务入口 / 缺陷'],['control','Controller / 套件'],['worker','Worker 执行'],['resource','设备与环境']],
-  boundary:['任务与设备租约、原生工作目录均有明确属主。','Worker 失联不自动等于任务可跨主机续跑。','原生 results / logs 与 Controller 已登记报告分开；诊断按需进行。','修复应关联 Gerrit 变更和真实的回归验证结果。'],
+  boundary:['任务与设备租约、原生工作目录均有明确属主；关键故障与恢复事实经 system_event_port 写入有界脱敏系统日志。','Worker 失联不自动等于任务可跨主机续跑。','原生 results / logs 与 Controller 已登记报告分开；大构建产物摘要由构建机侧后台封存对账，诊断按需进行。','修复应关联 Gerrit 变更和真实的回归验证结果。','固件准备链：预检·构建 update.img → AOA USB 恢复 → GSI System / Vendor 烧写·校验 → Bootloader 准备 / 校验 → 校验 Wi-Fi 连接；需管理员授权。'],
   cards:[
-   ['闭环阶段','access',[['计划','套件 / 设备 / 用例'],['调度','租约 / 能力预检'],['执行','Worker 跑 CTS / GTS / VTS / STS'],['分析','原生结果 / 失败项'],['修复','Redmine + Gerrit'],['回归','重跑并归档']]],
+   ['闭环阶段','access',[['计划','套件 / 设备 / 用例'],['调度','租约 / 能力预检'],['准备','构建 / AOA / GSI / Bootloader / Wi-Fi'],['执行','Worker 跑 CTS / GTS / VTS / STS'],['分析','原生结果 / 失败项'],['修复','Redmine + Gerrit'],['回归','重跑并归档']]],
    ['角色边界','worker',[['测试工程师','任务配置 / 结果分析'],['Controller','资源、队列、状态'],['Worker','测试、日志、回执'],['开发 / 质量','修复 / 构建 / 验证']]],
    ['关键输出物','risk',[['报告','查看原生结果 / 已登记报告'],['Workdir','原生 Tradefed 结果'],['Redmine','工单证据与状态'],['Gerrit','代码变更与审查'],['知识','经验、规则与配置']]]
   ]

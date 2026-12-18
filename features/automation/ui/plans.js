@@ -22,9 +22,14 @@ function renderTestPlanDraft() {
 }
 
 async function addCurrentRunToPlan() {
+    if (activeWorkflowPane !== 'create' || atsWizardStep !== ATS_WIZARD_STEP.EXECUTE) return;
     try {
         if (atsPlanDraft.length >= 20) throw new Error('每个计划最多 20 个步骤');
+        const signature = runFormSignature();
         const {payload} = await collectRunPayload();
+        if (signature !== runFormSignature() || activeWorkflowPane !== 'create' || atsWizardStep !== ATS_WIZARD_STEP.EXECUTE) {
+            throw new Error('任务配置已变更，请重新确认');
+        }
         if (payload.test_plan.test_mode !== 'skip' && !payload.test_plan.test_suite) throw new Error('请先选择测试套件');
         atsPlanDraft.push(payload);
         renderTestPlanDraft();
@@ -147,7 +152,7 @@ function renderPlanTable() {
 }
 
 async function loadTestPlans({signal} = {}) {
-    return withAtsRead('plans', signal, readTestPlans);
+    return withAtsRead('plans', signal, currentSignal => readAtsList('plan', currentSignal, readTestPlans));
 }
 
 async function readTestPlans(signal) {
@@ -159,8 +164,7 @@ async function readTestPlans(signal) {
 }
 
 async function confirmTestPlanAction(title, message) {
-    return typeof window.parent?.showConfirmDialog === 'function'
-        ? window.parent.showConfirmDialog(title, message) : GmsDialogs.confirm(title, message);
+    return GmsDialogs.confirm(title, message);
 }
 
 async function saveTestPlan() {
@@ -181,7 +185,17 @@ async function saveTestPlan() {
             }, version: atsEditingPlan?.version || 0,
         };
         if (atsPlanDraft.length) body.runs = atsPlanDraft;
-        if (!await confirmTestPlanAction('保存测试计划', `计划：${body.name}\n步骤：${atsPlanDraft.length || atsEditingPlan.step_count}\n调度：${testPlanScheduleLabel(body.schedule)}\n${body.enabled ? '启用后将按计划自动执行已配置的构建、烧写和测试。' : '保存后保持暂停，执行一次需点击计划按钮。'}`)) return;
+        if (!await confirmTestPlanAction('保存测试计划', {
+            confirmLabel: '保存计划',
+            danger: Boolean(body.enabled),
+            sections: [{fields: [
+                {label: '计划', value: body.name, fullWidth: true},
+                {label: '步骤', value: atsPlanDraft.length || atsEditingPlan.step_count},
+                {label: '调度', value: testPlanScheduleLabel(body.schedule), fullWidth: true},
+            ]}],
+            message: body.enabled ? '' : '保存后保持暂停，执行一次需点击计划按钮。',
+            risks: body.enabled ? ['启用后将按计划自动执行已配置的构建、烧写和测试。'] : [],
+        })) return;
         const suffix = atsEditingPlan ? `/${encodeURIComponent(atsEditingPlan.id)}${body.runs ? '' : '/settings'}` : '';
         await api('/api/automation/plans' + suffix, {method: atsEditingPlan ? 'PUT' : 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
         clearTestPlanDraft();
@@ -196,7 +210,14 @@ async function toggleTestPlan(planId) {
     const plan = atsTestPlans.find(item => item.id === planId);
     if (!plan || plan.schedule.kind === 'manual') return;
     try {
-        if (!plan.enabled && !await confirmTestPlanAction('启用自动调度', `将按「${testPlanScheduleLabel(plan.schedule)}」执行此计划的 ${plan.step_count} 个步骤，包含已配置的构建、烧写和测试。`)) return;
+        if (!plan.enabled && !await confirmTestPlanAction('启用自动调度', {
+            confirmLabel: '启用调度',
+            sections: [{fields: [
+                {label: '调度', value: testPlanScheduleLabel(plan.schedule), fullWidth: true},
+                {label: '步骤', value: plan.step_count},
+            ]}],
+            risks: ['将自动执行此计划，包含已配置的构建、烧写和测试。'],
+        })) return;
         await api(`/api/automation/plans/${encodeURIComponent(planId)}/enabled`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({enabled: !plan.enabled, version: plan.version})});
         await loadTestPlans();
     } catch (error) { toast(error.message); }
@@ -257,7 +278,11 @@ async function bulkTestPlanChanges(changes) {
         const selected = selectedPlanIds;
         const selections = atsTestPlans.filter(plan => selected.has(plan.id)).map(plan => ({id: plan.id, version: plan.version}));
         if (!selections.length) throw new Error('请先选择计划');
-        if (!await confirmTestPlanAction('批量修改计划', `将修改选中的 ${selections.length} 个计划。启用的计划会按修改后的调度执行，当前批次保留原配置。是否继续？`)) return;
+        if (!await confirmTestPlanAction('批量修改计划', {
+            confirmLabel: '批量修改',
+            sections: [{fields: [{label: '计划数量', value: selections.length}]}],
+            risks: ['启用的计划会按修改后的调度执行，当前批次保留原配置。'],
+        })) return;
         await api('/api/automation/plans/bulk-settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({selections, changes})});
         await loadTestPlans();
         selectedPlanIds.clear();

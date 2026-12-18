@@ -90,10 +90,11 @@ def test_codesearch_client_forbids_http_redirects_and_oversized_body():
 
 def test_codesearch_server_version_uses_manifest_as_only_owner(tmp_path):
     import json
+
     import pytest
 
     manifest = MODULE.parents[1] / "kk.plugin.json"
-    assert adapter.SERVER_VERSION == json.loads(manifest.read_text())["version"]
+    assert json.loads(manifest.read_text())["version"] == adapter.SERVER_VERSION
     specimen = tmp_path / "kk.plugin.json"
     specimen.write_text(json.dumps({"name": "codesearch", "version": "9.8.7"}))
     assert adapter.read_package_version(specimen) == "9.8.7"

@@ -1,11 +1,34 @@
 """ATS-inspired history controls with real browser navigation and read-only load."""
 
+import base64
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
+
+
+def _build_log_page_response(url: str, text: str, *, complete: bool = False) -> dict:
+    raw = text.encode("utf-8")
+    query = parse_qs(urlsplit(url).query)
+    start = int(query.get("byte_offset", ["0"])[0])
+    limit = int(query.get("byte_limit", [str(len(raw) or 1)])[0])
+    end = min(len(raw), start + max(limit, 0))
+    return {
+        "success": True,
+        "data": {
+            "content": base64.b64encode(raw[start:end]).decode("ascii"),
+            "coverage": {
+                "start": start,
+                "end": end,
+                "total": len(raw),
+                "source_complete": complete,
+                "next_offset": end,
+            },
+        },
+    }
 
 
 class RuntimeAutomationHistoryTests(RuntimeUiHarness):
@@ -41,7 +64,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             elif url.path.endswith('/timeline'):
                 data = {'items': []}
             elif url.path.endswith('/trace'):
-                data = {'run_id': 'run-parent', 'profile_id': 'nightly', 'status': 'completed'}
+                data = {'run_id': url.path.split('/')[-2], 'profile_id': 'nightly', 'status': 'completed'}
             elif url.path.endswith('/retry'):
                 data = {'id': 'run-retry', 'status': 'queued'}
             elif '/runs/' in url.path:
@@ -60,6 +83,35 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
         page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
         expect(page.locator('#automation-runs .task-row')).to_have_count(1)
 
+    def test_task_loading_survives_statistics_and_settles_on_list_response(self):
+        page = self.new_page()
+        self.mock_history(page)
+        pending = []
+        page.route('**/api/automation/runs?*', lambda route: pending.append(route))
+        try:
+            page.set_viewport_size({"width": 1792, "height": 856})
+            with page.expect_request(lambda request: '/api/automation/runs?' in request.url):
+                page.goto(f'{self.base_url}/automation?tab=runs', wait_until='domcontentloaded')
+            expect(page.locator('#dashboard-stats .stat-card')).to_have_count(4)
+            expect(page.locator('#task-list-empty .loading-orbit--stage')).to_be_visible()
+            expect(page.locator('#task-list-empty-message')).to_be_hidden()
+            self.assertEqual(page.locator('#workflow-pane-runs .loading-orbit').count(), 1)
+            self.assertEqual(page.locator('html').get_attribute('data-layout-state'), 'ready')
+            self.assertEqual(len(pending), 1)
+            pending.pop().fulfill(status=200, content_type='application/json', body=json.dumps({
+                'success': True, 'data': {'items': [], 'has_more': False}
+            }))
+            expect(page.locator('#task-list-empty .loading-orbit')).to_have_count(0)
+            expect(page.locator('#task-list-empty-message')).to_have_text('暂无自动化任务')
+            expect(page.locator('#task-list-empty-message')).to_be_visible()
+        finally:
+            for route in pending:
+                try:
+                    route.abort()
+                except Exception:
+                    pass
+            page.close()
+
     def test_task_table_and_detail_evidence(self):
         page = self.new_page()
         calls = self.mock_history(page)
@@ -67,7 +119,18 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             page.set_viewport_size({"width": 1792, "height": 856})
             self.open_history(page)
             row = page.locator("#automation-runs .task-row")
-            self.assertEqual(page.locator(".task-table thead th").count(), 7)
+            self.assertEqual(page.locator(".task-table thead th").all_text_contents(), [
+                "任务信息", "启动时间", "设备", "主机", "测试范围", "执行进度", "用例结果", "更新时间", "操作",
+            ])
+            self.assertEqual(row.locator("td").count(), 9)
+            expect(row.locator(".task-identity-cell")).to_contain_text("nightly")
+            expect(row.locator(".task-run-id")).to_contain_text("run-new")
+            expect(row.locator(".task-identity-cell")).to_have_attribute("title", re.compile(r"创建者 alice"))
+            expect(row.locator(".task-start-time-cell")).not_to_be_empty()
+            expect(row.locator(".task-device-cell")).to_contain_text("ABC")
+            expect(row.locator(".task-host-cell")).to_contain_text("worker-1")
+            expect(row.locator(".task-progress-status")).to_contain_text("完成")
+            expect(row.locator(".task-result-cell .test-outcome")).to_contain_text("用例失败")
             self.assertAlmostEqual(page.locator(".task-table thead").bounding_box()["height"], 36, delta=1)
             self.assertGreaterEqual(row.bounding_box()["height"], 35)
             target = os.environ.get("GMS_UI_PREVIEW_DIR")
@@ -78,11 +141,196 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             row.get_by_role("button", name="详情", exact=True).click()
             expect(page.locator("#workflow-pane-events")).to_be_visible()
             expect(page.locator("#task-detail-summary")).to_contain_text("run-new")
+            page.locator('#ats-run-tab-trace').click()
+            expect(page.locator('#ats-run-view-trace')).to_be_visible()
+            expect(page.locator('#task-detail-summary')).to_contain_text('run-new')
+            page.locator('#ats-run-tab-build').click()
+            expect(page.locator('#ats-run-build-empty')).to_be_visible()
+            page.locator('#ats-run-tab-progress').click()
+            expect(page.locator('#ats-run-view-progress')).to_be_visible()
+            page.locator('#ats-run-tab-report').click()
+            expect(page.locator('#ats-run-view-report')).to_be_visible()
+            page.locator('#ats-run-tab-timeline').click()
+            expect(page.locator('#automation-events')).to_be_visible()
             if folder:
                 page.screenshot(path=str(folder / "08-run-detail.png"))
-            page.locator("#workflow-pane-events .modal-close").click()
+            page.locator("#ats-run-back").click()
             expect(page.locator("#workflow-pane-events")).to_be_hidden()
             self.assertFalse([call for call in calls if call[0] != "GET"])
+        finally:
+            page.close()
+
+    def test_run_build_log_stays_bound_to_run_and_restores_tab(self):
+        page = self.new_page()
+        self.mock_history(page)
+        try:
+            page.route('**/api/automation/runs/run-new', lambda route: route.fulfill(
+                json={'success': True, 'data': {'id': 'run-new', 'status': 'jenkins_building',
+                      'current_stage': 'jenkins_building', 'permissions': {'can_manage': True}}}))
+            page.route('**/api/automation/runs/run-new/trace', lambda route: route.fulfill(
+                json={'success': True, 'data': {'run_id': 'run-new', 'build_job_id': 'build-one',
+                      'build_job': {'id': 'build-one', 'status': 'running'}}}))
+            page.route('**/api/build/jobs/build-one', lambda route: route.fulfill(
+                json={'success': True, 'data': {'id': 'build-one', 'status': 'running',
+                      'automation_run_id': 'run-new'}}))
+            page.route('**/api/build/jobs/build-one/log?*', lambda route: route.fulfill(
+                json=_build_log_page_response(route.request.url, 'RUN NEW BUILD LOG')))
+            self.open_history(page)
+            page.locator('#automation-runs button[data-click="loadEvents"]').click()
+            expect(page.locator('#ats-run-tab-build')).to_have_attribute('aria-selected', 'true')
+            expect(page.locator('#build-log')).to_contain_text('RUN NEW BUILD LOG')
+            expect(page.locator('#ats-run-build-host #build-log')).to_have_count(1)
+            expect(page.locator('#workflow-pane-build')).to_be_hidden()
+            page.locator('#ats-run-tab-trace').click()
+            expect(page.locator('#trace-build')).to_contain_text('build-one')
+            page.locator('#trace-build a').click()
+            expect(page.locator('#ats-run-view-build')).to_be_visible()
+            expect(page.locator('#task-detail-summary')).to_contain_text('run-new')
+            page.locator('#ats-run-tab-timeline').click()
+            page.reload(wait_until='domcontentloaded')
+            expect(page.locator('#ats-run-view-timeline')).to_be_visible()
+            expect(page.locator('#task-detail-summary')).to_contain_text('run-new')
+            page.locator('#ats-run-tab-build').click()
+            expect(page.locator('#build-log')).to_contain_text('RUN NEW BUILD LOG')
+            page.locator('#ats-run-back').click()
+            expect(page.locator('#ats-independent-build-host #build-log')).to_have_count(1)
+            expect(page.locator('#ats-build-toolbar-home #ats-build-log-actions')).to_have_count(1)
+            expect(page.locator('#build-log')).not_to_contain_text('RUN NEW BUILD LOG')
+        finally:
+            page.close()
+
+    def test_run_views_geometry_and_stage_changes_preserve_selection(self):
+        page = self.new_page()
+        self.mock_history(page)
+        state = {'stage': 'jenkins_building', 'job': 'build-one', 'owner': 'run-new', 'suite': '/opt/cts'}
+
+        def detail(route):
+            route.fulfill(json={'success': True, 'data': {
+                'id': 'run-new', 'status': state['stage'], 'current_stage': state['stage'],
+                'test_type': 'CTS', 'test_suite': state['suite'],
+                'permissions': {'can_manage': True},
+            }})
+
+        def timeline(route):
+            route.fulfill(json={'success': True, 'data': {
+                'run_id': 'run-new', 'observed_stages': ['queued', state['stage']],
+                'items': [{'id': i, 'stage': state['stage'], 'message': 'event ' + str(i),
+                           'level': 'info'} for i in range(100)],
+            }})
+
+        def trace(route):
+            route.fulfill(json={'success': True, 'data': {
+                'run_id': 'run-new', 'build_job_id': state['job'],
+                'build_job': {'id': state['job'], 'status': 'running'},
+            }})
+
+        def build(route):
+            route.fulfill(json={'success': True, 'data': {
+                'id': route.request.url.rsplit('/', 1)[-1], 'status': 'running',
+                'automation_run_id': state['owner'],
+            }})
+
+        def log(route):
+            route.fulfill(json=_build_log_page_response(
+                route.request.url,
+                ('line ' + route.request.url.split('?', 1)[0] + '\n') * 200,
+            ))
+
+        try:
+            page.route('**/api/automation/runs/run-new', detail)
+            page.route('**/api/automation/runs/run-new/timeline', timeline)
+            page.route('**/api/automation/runs/run-new/trace', trace)
+            for job in ('build-one', 'build-two'):
+                page.route('**/api/build/jobs/' + job, build)
+                page.route('**/api/build/jobs/' + job + '/log?*', log)
+            self.open_history(page)
+            page.locator('#automation-runs button[data-click="loadEvents"]').click()
+            expect(page.locator('#ats-run-view-build')).to_be_visible()
+            expect(page.locator('#build-log')).to_contain_text('build-one')
+            for width, height in ((1792, 856), (1280, 720), (900, 800)):
+                page.set_viewport_size({'width': width, 'height': height})
+                for view in ('timeline', 'build', 'trace', 'progress', 'report'):
+                    page.locator('#ats-run-tab-' + view).click()
+                    panel = page.locator('#ats-run-view-' + view)
+                    expect(panel).to_be_visible()
+                    geometry = panel.bounding_box()
+                    self.assertGreater(geometry['height'], 20)
+                    self.assertLessEqual(geometry['y'] + geometry['height'], height + 2)
+                    self.assertEqual(page.locator('#ats-run-tabs [aria-selected="true"]').count(), 1)
+                    self.assertAlmostEqual(page.locator('#task-detail-summary').bounding_box()['height'], 36, delta=1)
+                    self.assertAlmostEqual(page.locator('#ats-run-tabbar').bounding_box()['height'], 36, delta=1)
+                    expect(page.locator('#ats-run-stages')).to_have_count(0)
+                    if view in ('timeline', 'build'):
+                        action_id = '#ats-timeline-log-actions' if view == 'timeline' else '#ats-build-log-actions'
+                        expect(page.locator('#ats-run-tab-actions ' + action_id)).to_be_visible()
+                        self.assertTrue(page.locator(action_id).evaluate("node => [...node.children].every(child => Math.abs(child.getBoundingClientRect().top + child.getBoundingClientRect().height / 2 - node.getBoundingClientRect().top - node.getBoundingClientRect().height / 2) < 2)"))
+                    else:
+                        expect(page.locator('#ats-run-tab-actions')).to_be_hidden()
+                    if view in ('timeline', 'build'):
+                        log_node = page.locator('#automation-events' if view == 'timeline' else '#build-log')
+                        if view == 'build':
+                            expect(log_node).to_contain_text('build-one')
+                        self.assertTrue(log_node.evaluate('node => node.scrollHeight > node.clientHeight'))
+            page.locator('#ats-run-tab-trace').click()
+            summary_height = page.locator('#task-detail-summary').bounding_box()['height']
+            tabbar_y = page.locator('#ats-run-tabbar').bounding_box()['y']
+            state['suite'] = '/very/long/' + 'android-cts-suite/' * 32 + 'tools'
+            page.evaluate('refreshSelectedEvents()')
+            expect(page.locator('#ats-run-summary-fields')).to_contain_text(state['suite'])
+            self.assertAlmostEqual(page.locator('#task-detail-summary').bounding_box()['height'], summary_height, delta=1)
+            self.assertAlmostEqual(page.locator('#ats-run-tabbar').bounding_box()['y'], tabbar_y, delta=1)
+            for stage, label in (('flashing', '刷机中'), ('aoa_recovering', '恢复 USB 调试'),
+                                 ('test_running', '测试中')):
+                state['stage'] = stage
+                page.evaluate('refreshSelectedEvents()')
+                expect(page.locator('#ats-run-status')).to_have_text(label)
+                expect(page.locator('#ats-run-tab-trace')).to_have_attribute('aria-selected', 'true')
+            state['job'] = 'build-two'
+            page.evaluate('refreshSelectedEvents()')
+            self.assertEqual(page.evaluate('filteredBuildLog()'), '')
+            page.locator('#ats-run-tab-build').click()
+            expect(page.locator('#build-log')).to_contain_text('build-two')
+            expect(page.locator('#build-log')).not_to_contain_text('build-one')
+            state['owner'] = 'another-run'
+            page.evaluate('refreshSelectedEvents()')
+            expect(page.locator('#build-log')).to_contain_text('关联不匹配')
+            self.assertEqual(page.evaluate('filteredBuildLog()'), '')
+        finally:
+            page.close()
+
+    def test_run_detail_uses_shared_ui_roles_and_semantic_empty_states(self):
+        page = self.new_page()
+        self.mock_history(page)
+        try:
+            page.route('**/api/automation/runs/run-new', lambda route: route.fulfill(
+                json={'success': True, 'data': {'id': 'run-new', 'status': 'artifact_missing',
+                      'worker_id': 'worker-1', 'error': 'Missing update.img'}}))
+            page.route('**/api/automation/runs/run-new/trace', lambda route: route.fulfill(
+                json={'success': True, 'data': {'run_id': 'run-new',
+                      'test_configuration': {'test_type': 'CTS', 'test_suite': '/opt/cts'},
+                      'result_summary': {'build_receipt': {'artifact_error': 'Missing update.img'}}}}))
+            page.route('**/api/automation/runs/run-new/progress', lambda route: route.fulfill(
+                json={'success': True, 'data': {'modules': [], 'preparations': [], 'artifact_download': {}}}))
+            self.open_history(page)
+            page.locator('#automation-runs button[data-click="loadEvents"]').click()
+            expect(page.locator('#task-detail-summary.ui-workspace-toolbar')).to_contain_text('CTS')
+            expect(page.locator('#ats-run-error.ui-task-detail-error')).to_contain_text('Missing update.img')
+            expect(page.locator('#task-detail-summary')).not_to_contain_text('Missing update.img')
+            page.locator('#ats-run-tab-trace').click()
+            expect(page.locator('#trace-evidence')).to_contain_text('Missing update.img')
+            page.locator('#ats-run-tab-progress').click()
+            expect(page.locator('#automation-live-progress .ui-empty-state')).to_be_visible()
+            page.locator('#ats-run-tab-report').click()
+            expect(page.locator('#trace-report .ui-empty-state')).to_have_text('尚未生成测试报告。')
+            expect(page.locator('#trace-report')).not_to_contain_text('build_receipt')
+            page.locator('#ats-run-tab-timeline').click()
+            for selector in ('#ats-run-back', '#events-search', '#events-level'):
+                height = page.locator(selector).evaluate('node => node.getBoundingClientRect().height')
+                self.assertAlmostEqual(height, 24, delta=1)
+            self.assertAlmostEqual(page.locator('#ats-run-tab-timeline').bounding_box()['height'], 36, delta=1)
+            self.assertAlmostEqual(page.locator('#ats-run-tab-timeline').bounding_box()['width'], 110, delta=1)
+            self.assertEqual(page.locator('#task-detail-summary .ui-name').first.evaluate(
+                'node => getComputedStyle(node).fontSize'), '12px')
         finally:
             page.close()
 
@@ -181,11 +429,11 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
         calls = self.mock_history(page)
         try:
             self.open_history(page)
-            page.get_by_role('button', name='重跑流水线', exact=True).click()
+            page.get_by_role('button', name='重新执行', exact=True).click()
             expect(page.locator('dialog[open]')).to_contain_text('构建、烧写和测试')
             page.locator('dialog[open] [data-cancel]').click()
             self.assertFalse([call for call in calls if call[0] == 'POST'])
-            page.get_by_role('button', name='重跑流水线', exact=True).click()
+            page.get_by_role('button', name='重新执行', exact=True).click()
             with page.expect_request(lambda r: r.method == 'POST' and r.url.endswith('/run-new/retry')):
                 page.locator('dialog[open] button[type=submit]').click()
             expect(page.locator('#workflow-pane-events')).to_have_attribute('aria-hidden', 'false')
@@ -216,10 +464,11 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             expect(cards).to_have_count(3)
             for run_id in ['peer-queued', 'peer-finished']:
                 card = cards.filter(has=page.locator(f'button[data-click="loadEvents"][data-a0="{run_id}"]'))
-                expect(card).to_contain_text('创建者 bob')
+                expect(card.locator('.task-identity-cell')).to_have_attribute('title', re.compile(r'创建者 bob'))
                 expect(card).to_contain_text('只读')
                 expect(card.locator('button[data-click="cancelRun"], button[data-click="retryRun"]')).to_have_count(0)
-                expect(card.locator('button[data-click="loadTrace"]')).to_be_enabled()
+                expect(card.locator('button[data-click="loadEvents"]')).to_be_enabled()
+                expect(card.locator('button[data-click="loadTrace"]')).to_have_count(0)
             expect(page.locator('button[data-click="cancelRun"][data-a0="own-queued"]')).to_be_enabled()
             # Directly invoking the UI handler must also leave foreign runs untouched.
             page.evaluate("async () => {await cancelRun('peer-queued'); await retryRun('peer-finished');}")
@@ -274,5 +523,130 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             page.reload(wait_until='domcontentloaded')
             page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             self.assertEqual(len(released), 1)
+        finally:
+            page.close()
+
+    def test_failed_run_offers_reviewed_reservation_release_with_a_note(self):
+        page = self.new_page()
+        self.mock_history(page)
+        released = []
+        records = [
+            {'id': 'own-aoa-failed', 'status': 'aoa_failed', 'created_by': 'alice',
+             'permissions': {'can_manage': True}, 'device_reservation_id': 'reservation-stuck',
+             'resource_cleanup_state': 'reconcile_required'},
+            {'id': 'peer-aoa-failed', 'status': 'aoa_failed', 'created_by': 'bob',
+             'permissions': {'can_manage': False}, 'device_reservation_id': 'reservation-peer',
+             'resource_cleanup_state': 'reconcile_required'},
+        ]
+
+        def runs(route):
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({
+                'success': True, 'data': {'items': records, 'has_more': False, 'next_cursor': ''},
+            }))
+
+        def release(route):
+            released.append((route.request.url, route.request.post_data))
+            records[0]['resource_cleanup_state'] = 'released'
+            route.fulfill(status=200, content_type='application/json',
+                          body=json.dumps({'success': True, 'data': records[0]}))
+
+        try:
+            page.route('**/api/automation/runs?*', runs)
+            page.route('**/api/automation/runs/*/release-reservation', release)
+            page.goto(f'{self.base_url}/automation?tab=runs', wait_until='domcontentloaded')
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
+            button = page.locator('button[data-click="releaseReconciledReservation"]')
+            expect(button).to_have_count(1)
+            expect(button).to_have_attribute('data-a0', 'own-aoa-failed')
+            self.assertEqual(released, [])
+            page.evaluate("releaseReconciledReservation('peer-aoa-failed')")
+            self.assertEqual(released, [])
+            button.click()
+            dialog = page.locator('dialog[open]')
+            expect(dialog).to_contain_text('核对依据')
+            dialog.locator('textarea').fill('现场确认设备无残留操作')
+            dialog.locator('button[type=submit]').click()
+            expect(page.locator('#automation-toast')).to_contain_text('设备预约已核对释放')
+            expect(button).to_have_count(0)
+            self.assertEqual(len(released), 1)
+            url, body = released[0]
+            self.assertTrue(url.endswith('/own-aoa-failed/release-reservation'))
+            self.assertEqual(json.loads(body), {
+                'acknowledge_unconfirmed': True, 'reason': '现场确认设备无残留操作',
+            })
+        finally:
+            page.close()
+    def test_run_detail_system_log_pages_filters_and_uses_shared_actions(self):
+        page = self.new_page()
+        self.mock_history(page)
+        requests = []
+        all_items = [
+            {'id': 3, 'created_at': '2026-12-17T12:00:03Z', 'component': 'worker',
+             'stage': 'flashing', 'level': 'error', 'source': 'command_ack',
+             'message': 'Worker 命令 flash_firmware failed: device disconnected',
+             'payload': {'command_id': 'cmd-3'}},
+            {'id': 2, 'created_at': '2026-12-17T12:00:02Z', 'component': 'controller',
+             'stage': 'flashing', 'level': 'warning', 'source': 'command_queue',
+             'message': '已派发 Worker 命令 flash_firmware 到 worker-1',
+             'payload': {'command_id': 'cmd-2'}},
+            {'id': 1, 'created_at': '2026-12-17T12:00:01Z', 'component': 'controller',
+             'stage': 'recovery', 'level': 'info', 'source': 'lease',
+             'message': 'Controller 回收了过期的自动化执行租约', 'payload': {}},
+        ]
+
+        def system_events(route):
+            url = urlsplit(route.request.url)
+            query = parse_qs(url.query)
+            requests.append((url.path, query))
+            limit = int(query.get('limit', ['50'])[0])
+            offset = int(query.get('offset', ['0'])[0])
+            level = query.get('level', [''])[0]
+            text = query.get('query', [''])[0].lower()
+            items = [item for item in all_items
+                     if (not level or item['level'] == level)
+                     and (not text or text in item['message'].lower())]
+            page_limit = min(limit, 2) if not level and not text else limit
+            sliced = items[offset:offset + page_limit]
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({
+                'success': True,
+                'data': {
+                    'items': sliced,
+                    'total': len(items),
+                    'limit': page_limit,
+                    'offset': offset,
+                    'has_more': offset + len(sliced) < len(items),
+                    'max_events': 500,
+                },
+            }))
+
+        try:
+            page.route('**/api/automation/runs/run-new/system-events?*', system_events)
+            self.open_history(page)
+            page.locator('#automation-runs button[data-click="loadEvents"]').click()
+            expect(page.locator('#ats-run-tab-system')).to_be_visible()
+            page.locator('#ats-run-tab-system').click()
+            expect(page.locator('#ats-run-view-system')).to_be_visible()
+            expect(page.locator('#ats-run-tab-actions #ats-system-log-actions')).to_be_visible()
+            expect(page.locator('#system-events .event-line')).to_have_count(2)
+            expect(page.locator('#system-events')).to_contain_text('已派发 Worker 命令')
+            expect(page.locator('#system-events-count')).to_contain_text('已加载 2 / 共 3 条')
+            expect(page.locator('#system-events-more')).to_be_visible()
+            page.locator('#system-events-more').click()
+            expect(page.locator('#system-events .event-line')).to_have_count(3)
+            expect(page.locator('#system-events')).to_contain_text('Controller 回收了过期的自动化执行租约')
+            expect(page.locator('#system-events-more')).to_be_hidden()
+
+            page.locator('#system-events-level').select_option('warning')
+            expect(page.locator('#system-events .event-line')).to_have_count(1)
+            expect(page.locator('#system-events')).to_contain_text('已派发 Worker 命令')
+            self.assertTrue(any(query.get('level') == ['warning'] for _path, query in requests))
+            page.locator('#system-events-search').fill('flashing')
+            page.wait_for_function(
+                "() => document.querySelectorAll('#system-events .event-line').length === 1"
+            )
+
+            page.locator('#system-events-jump-trace').click()
+            expect(page.locator('#ats-run-view-trace')).to_be_visible()
+            expect(page.locator('#ats-run-tab-actions')).to_be_hidden()
         finally:
             page.close()

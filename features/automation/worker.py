@@ -65,11 +65,11 @@ def _load_worker_config() -> dict[str, Any]:
 def _resolve_services():
     """惰性解析模块级 service 单例。"""
     try:
-        from features.automation.api import automation_service
+        from features.automation.runtime import get_automation_service
         from features.build import get_build_service
     except Exception:  # pragma: no cover - import guard
         return None, None
-    return automation_service, get_build_service()
+    return get_automation_service(), get_build_service()
 
 
 def run_options(run: dict) -> dict:
@@ -393,6 +393,22 @@ def run_maintenance_sync(
             run_disk_hygiene(dry_run=False, include_stage=False)
         except Exception:
             logger.exception('[AutomationWorker] ops disk hygiene failed')
+        try:
+            from features.automation.build_artifact_transfer import sweep_stale_artifact_staging
+            from features.automation.models import TERMINAL_STATUSES
+
+            active_runs = {
+                str(run.get("id") or "") for run in auto_svc.list_runs(limit=500)
+                if run.get("status") not in TERMINAL_STATUSES
+            }
+            report = sweep_stale_artifact_staging(active_run_ids=active_runs)
+            if report["removed_files"]:
+                logger.info(
+                    "[AutomationWorker] removed %d stale staging partial(s), %d bytes",
+                    report["removed_files"], report["freed_bytes"],
+                )
+        except Exception:
+            logger.exception('[AutomationWorker] staging cleanup failed')
 
     return {
         "polled_builds": polled_builds,
@@ -490,8 +506,8 @@ def run_tick_sync(
 
 async def _tick_once(cfg: dict[str, Any]) -> None:
     global _advancement_task, _last_tick_at, _last_tick_result
-    # 维护任务持续运行，同时长推进任务（如刷机/分析）占用单航班通道
-    maintenance = await asyncio.to_thread(run_maintenance_sync, cfg)
+    # 推进任务先于维护通道启动：维护里的构建轮询、告警外发和磁盘清扫可能
+    # 被慢速网络 I/O 拖住数十秒，而 run 推进只读持久化状态，不能被它们阻塞。
     completed_advancement: dict[str, Any] = {}
     if _advancement_task and _advancement_task.done():
         try:
@@ -506,6 +522,8 @@ async def _tick_once(cfg: dict[str, Any]) -> None:
         _advancement_task = asyncio.create_task(
             asyncio.to_thread(advance_runs_sync, cfg, stop_requested=_advancement_stop)
         )
+    # 维护任务持续运行，同时长推进任务（如刷机/分析）占用单航班通道
+    maintenance = await asyncio.to_thread(run_maintenance_sync, cfg)
     _last_tick_at = asyncio.get_event_loop().time()
     _last_tick_result = {
         **maintenance,

@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tarfile
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -520,6 +521,7 @@ def aoa_capabilities() -> dict[str, Any]:
     return {**capture_capabilities(), "aoa_record_input_v1": shutil.which("adb") is not None,
             "aoa_usb_hid_v1": has_pyusb, "aoa_identity_fencing_v1": True,
             "aoa_playback_control_v1": True, "firmware_aoa_recovery_v1": True,
+            "aoa_stage_recovery_v1": True, "gsi_execution_evidence_v1": True,
             "aoa_hid_modes_v1": True, "aoa_per_command_v1": True,
             "aoa_affine_mapping_v2": True, "aoa_calibration_focus_v1": True, "aoa_semantic_v1": True}
 
@@ -680,6 +682,23 @@ def execute_device_action(
         wait_for_boot(options["post_flash_recovery"], device_ids,
                       options.get("_validate_fencing"), probe_devices, progress_event_callback,
                       kick=_post_flash_boot_kick())
+    elif action == "aoa_sequence" and options.get("automation_recovery_stage"):
+        from .firmware_recovery import wait_for_boot_identity
+
+        wait_for_boot_identity(device_ids, str(options.get("usb_port_path") or ""), 60,
+                               len(options.get("aoa_commands") or []), options.get("_validate_fencing"),
+                               probe_devices, progress_event_callback, kick=_post_flash_boot_kick())
+    elif action == "aoa_sequence" and options.get("automation_run_id"):
+        # 自动化主 AOA 恢复与恢复阶段面对同样的烧写后枚举竞态：设备正在
+        # 重启时按串号探测会缺席，一次缺席不应直接判 aoa_failed。与恢复
+        # 阶段共用 wait_for_boot_identity：等设备回到冻结的物理端口再回放
+        # （物理身份变化仍然拦截）。automation_run_id 只由自动化链路携带，
+        # 手动 AOA 排查不受影响。
+        from .firmware_recovery import wait_for_boot_identity
+
+        wait_for_boot_identity(device_ids, str(options.get("usb_port_path") or ""), 60,
+                               len(options.get("aoa_commands") or []), options.get("_validate_fencing"),
+                               probe_devices, progress_event_callback, kick=_post_flash_boot_kick())
     attached = {item["serial"]: item for item in probe_devices()}
     if action == "wake_screen":
         results = []
@@ -724,12 +743,15 @@ def execute_device_action(
 
         return execute_inspection_action(action, serials[0], options)
     if action == "scrcpy_start":
-        bundled_scrcpy = Path(__file__).resolve().parent.parent / "tools" / "scrcpy-linux-x86_64-v3.3.4" / "scrcpy"
         executable = env_get("GMS_WORKER_SCRCPY_PATH") or shutil.which("scrcpy")
-        if not executable and bundled_scrcpy.is_file() and os.access(bundled_scrcpy, os.X_OK):
-            executable = str(bundled_scrcpy)
         if not executable:
-            raise RuntimeError("scrcpy is not installed on this Worker")
+            from foundation.scrcpy_runtime import ensure_scrcpy_binary
+
+            tools_dir = Path(env_get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parent.parent) / "tools"
+            try:
+                executable = str(ensure_scrcpy_binary(tools_dir))
+            except (OSError, RuntimeError, tarfile.TarError) as error:
+                raise RuntimeError(f"scrcpy first-use download/install failed: {error}") from error
         display = str(options.get("display") or os.getenv("DISPLAY") or ":0")
         # 与 Controller 使用相同的 scrcpy 窗口布局。
         screen_width = 1920
@@ -1046,6 +1068,34 @@ def _run_with_output_stream(
     return run_local_stream(argv, timeout=timeout, on_line=lambda line: on_output(line, False))
 
 
+def _loader_listing_error(listed: CommandResult, match: re.Match[str] | None) -> str:
+    """Preserve the raw rkdeveloptool listing in loader-count failures."""
+    count = match.group(1) if match else "unknown"
+    listing = ((listed.stdout or "").strip() or (listed.stderr or "").strip())[:800]
+    return (f"expected exactly one RockUSB loader device on Worker "
+            f"(count={count}, rkdeveloptool_ok={listed.ok}):\n{listing or '(no rkdeveloptool output)'}")
+
+
+def _wait_until_single_loader(tool: Path) -> None:
+    """Poll the RockUSB listing until exactly one loader enumerates.
+
+    Re-entering loader re-enumerates USB and can take tens of seconds, so a
+    bounded poll replaces the previous fixed sleep. More than one loader can
+    never become flashable — refuse immediately with the raw listing.
+    """
+    deadline = time.monotonic() + 60
+    while True:
+        listed = run_local_command([str(tool), "ld"], timeout=20)
+        match = re.search(r"List of rockusb connected\((\d+)\)", listed.stdout or "")
+        if listed.ok and match and int(match.group(1)) == 1:
+            return
+        if match and int(match.group(1)) > 1:
+            raise RuntimeError(_loader_listing_error(listed, match))
+        if time.monotonic() >= deadline:
+            raise RuntimeError(_loader_listing_error(listed, match))
+        time.sleep(3)
+
+
 def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
                    on_output=None) -> dict[str, Any]:
     """Flash exactly one locally attached device using a Worker-local image."""
@@ -1085,13 +1135,9 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
     reboot = run_local_command(["adb", "-s", serial, "reboot", "loader"], timeout=30)
     if not reboot.ok:
         raise RuntimeError((reboot.stderr or reboot.stdout or "failed to enter loader").strip())
-    time.sleep(8)
     # 固定 argv 调用 Worker 本机 rkdeveloptool，无 shell；tool 为服务端
     # 解析的本地工具路径，非用户自由输入。
-    listed = run_local_command([str(tool), "ld"], timeout=20)
-    match = re.search(r"List of rockusb connected\((\d+)\)", listed.stdout or "")
-    if not listed.ok or not match or int(match.group(1)) != 1:
-        raise RuntimeError("expected exactly one RockUSB loader device on Worker")
+    _wait_until_single_loader(tool)
     completed = _run_with_output_stream([str(tool), "uf", str(firmware)], timeout=1800,
                                         on_output=on_output)
     return {"device": serial, "success": completed.ok,
@@ -1099,7 +1145,9 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
 
 
 def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | None,
-              device_ids: list[str], on_output=None, *, gki: bool | None = None) -> dict[str, Any]:
+              device_ids: list[str], on_output=None, *, gki: bool | None = None,
+              usb_port_path: str = "", expected_sha256: dict | None = None,
+              validate_fencing: Callable[[], None] | None = None) -> dict[str, Any]:
     if len(device_ids) != 1:
         raise ValueError("GSI flashing requires exactly one device")
     partition = vendor_partition(str(vendor_img), gki=gki) if vendor_img else ""
@@ -1122,7 +1170,28 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
     misc_img = install_root / "tools" / "misc.img"
     if not misc_img.is_file():
         raise RuntimeError("misc.img is not installed on Worker")
-    prepared = FastbootPreparer(subprocess_runner).prepare_gsi_fastbootd(serial)
+    hashes = {}
+    targets = {}
+    if expected_sha256 is not None:
+        from foundation.files import sha256_file
+        from foundation.firmware_flash_policy import gsi_partition_targets
+
+        if not usb_port_path or not callable(validate_fencing):
+            raise ValueError("ATS GSI requires a frozen USB port and active fencing")
+        if (attached[serial].get("properties") or {}).get("usb") != usb_port_path:
+            raise ValueError("GSI device physical identity changed")
+        hashes = {kind: sha256_file(image) for kind, image in
+                  (("system", system_img), ("vendor", vendor_img)) if image is not None}
+        if hashes != expected_sha256:
+            raise ValueError("GSI Worker input differs from sealed image digest")
+        targets = gsi_partition_targets(hashes, gki)
+
+    def fenced_runner(argv, timeout):
+        if callable(validate_fencing):
+            validate_fencing()
+        return subprocess_runner(argv, timeout)
+
+    prepared = FastbootPreparer(fenced_runner if validate_fencing else subprocess_runner).prepare_gsi_fastbootd(serial)
     argv = [
         str(script),
         serial,
@@ -1132,9 +1201,19 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
     ]
     if vendor_img:
         argv.extend([partition, str(vendor_img)])
+    if callable(validate_fencing):
+        validate_fencing()
     completed = _run_with_output_stream(argv, timeout=1800, on_output=on_output)
-    return {"device": serial, "success": completed.ok,
-            "exit_code": completed.code, "output": completed.output[-20000:]}
+    confirmed = completed.ok and not remote_work_unconfirmed(completed)
+    result = {"device": serial, "success": confirmed,
+              "exit_code": completed.code, "output": completed.output[-20000:],
+              **_unconfirmed_exit(completed)}
+    if confirmed and expected_sha256 is not None:
+        result["partition_execution"] = {
+            "version": 1, "serial": serial, "usb_port_path": usb_port_path,
+            "sha256": hashes, "targets": targets, "verification": "fastboot_exit_confirmed",
+        }
+    return result
 
 
 def host_metrics(config: WorkerConfig) -> dict[str, float | int | None]:

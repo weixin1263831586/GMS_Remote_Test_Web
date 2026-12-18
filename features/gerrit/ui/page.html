@@ -88,7 +88,6 @@
     border-color: var(--border); box-shadow: none;
 }
 :where(td) { border-color: var(--border); }
-::selection { background: var(--ui-filter-selected-bg); color: var(--text); }
 
 /* Gerrit 保留已有各视图/列表/对话框交互，只对齐公共视觉。 */
 
@@ -197,7 +196,7 @@
       <div class="form-grid tech-form-grid">
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="addPersonalName">显示名</label><input id="addPersonalName" placeholder="例如：张三"></div>
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><label for="addPersonalOwner">Owner 邮箱/账号</label><input id="addPersonalOwner" placeholder="name@rock-chips.com"></div>
-        <div class="field full tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="addPersonalDepartment">所属部门</label><div class="select-with-add" style="width:100%"><select id="addPersonalDepartment" style="width:100%;min-width:0"></select><button class="select-add-btn" type="button" data-click="showAddDepartmentModal" data-a0="addPersonalDepartment" title="添加部门">＋</button></div></div>
+        <div class="field full tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="addPersonalDepartment">所属部门</label><div class="select-with-add"><select id="addPersonalDepartment"></select><button class="select-add-btn" type="button" data-click="showAddDepartmentModal" data-a0="addPersonalDepartment" title="添加部门">＋</button></div></div>
       </div>
     </div>
     <div class="modal-actions tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button class="secondary" data-click="hideAddPersonalModal" data-busy-size="short">取消</button><button data-click="savePersonalProfile" data-busy-size="short">保存</button></div>

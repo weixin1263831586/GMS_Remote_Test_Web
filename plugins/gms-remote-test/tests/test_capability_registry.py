@@ -318,6 +318,7 @@ def test_public_cli_catalog_hides_tool_declarations(tmp_path):
     ("native_without_groups", "native toolsets"),
     ("stray_native_key", "must carry exactly"),
     ("bad_handler", "adapter identifier"),
+    ("missing_param_desc", "needs a text description"),
 ])
 def test_declarations_and_bindings_must_agree(tmp_path, mutate, message):
     commands = json.loads(REGISTRY.read_text(encoding="utf-8"))
@@ -333,6 +334,8 @@ def test_declarations_and_bindings_must_agree(tmp_path, mutate, message):
         record.update(native=True, toolsets=[])
     elif mutate == "stray_native_key":
         record["native"] = False
+    elif mutate == "missing_param_desc":
+        record["inputSchema"]["properties"]["apk_file"].pop("description", None)
     else:
         record["handler"] = "../mcp_server.run_cli"
     registry = _copy_registry(tmp_path, commands=commands, shard=shard)
@@ -360,3 +363,13 @@ def test_missing_or_malformed_shard_fails_closed(tmp_path):
         registry.with_name(cli_inventory.TOOL_SCHEMA_SHARD).write_text(content, encoding="utf-8")
         with pytest.raises(ValueError):
             cli_inventory.load_tool_registry(registry)
+
+
+def test_tool_registry_derives_command_bindings_safety_and_typed_parameters():
+    registry = cli_inventory.load_tool_registry(REGISTRY)
+    assert registry.tool_commands["gms_rt_devices"] == "gms-rt-devices-list"
+    safety = registry.safety_metadata("gms_rt_devices")
+    assert safety is not None
+    assert safety["mode"] == "read_only"
+    assert safety["agent_safe_unattended"] is True
+    assert registry.safety_metadata("gms_rt_unknown_tool") is None

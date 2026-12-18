@@ -23,10 +23,6 @@ UTILITY_TOOL_MANIFEST = {
         'path': 'scripts/utilities/gerrit_patch_export_and_apply.sh',
         'download_name': 'gerrit_patch_export_and_apply_tool.sh',
     },
-    'scrcpy': {
-        'path': 'scrcpy-linux-x86_64-v3.3.4.tar.gz',
-        'download_name': 'scrcpy-linux-x86_64-v3.3.4.tar.gz',
-    },
     'upgrade-tool': {
         'path': 'upgrade_tool',
         'download_name': 'upgrade_tool',

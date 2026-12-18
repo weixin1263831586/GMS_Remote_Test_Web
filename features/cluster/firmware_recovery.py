@@ -13,7 +13,12 @@ from features.auth import principal_actor_id, principal_owner_id, require_human_
 from features.devices import profile_store, usbip_source_host_for_device
 from foundation.aoa_hid_mode import profile_hid_options
 from foundation.aoa_profile import commands_digest, parse_profile_commands
-from foundation.aoa_recovery_policy import firmware_compatibility, require_verified_recovery, target_firmware_context
+from foundation.aoa_recovery_policy import (
+    firmware_compatibility,
+    require_recovery_scene,
+    require_verified_recovery,
+    target_firmware_context,
+)
 from foundation.cluster_port import (
     ClusterServiceContract,
     FirmwareRecoveryResult,
@@ -58,7 +63,7 @@ def preflight_firmware_recovery(
 
 def freeze_firmware_recovery(
     request: Request, repository: ClusterRepository, worker_id: str, devices: list[str],
-    profile_id: str, boot_wait_seconds: int | str = 60,
+    profile_id: str, boot_wait_seconds: int | str = 60, *, stage: str = "firmware_wizard",
 ) -> FrozenFirmwareRecovery | None:
     if not profile_id:
         return None
@@ -98,6 +103,7 @@ def freeze_firmware_recovery(
     commands = list(profile["commands"])
     try:
         parse_profile_commands(commands)
+        require_recovery_scene(profile.get("metadata") or {}, commands, stage)
         options = profile_hid_options(profile.get("metadata"))
     except ValueError as exc:
         raise ApiError.invalid_semantics(str(exc)) from exc
@@ -150,20 +156,73 @@ def freeze_firmware_recovery(
     }
 
 
+def _port_claim_conflict(
+    aliases: list[dict[str, Any]], conflicts: list[dict[str, Any]],
+) -> ApiError:
+    """Explain which physical USB port alias blocked the recovery claim.
+
+    An isolated ``review_required`` lease from an earlier operation on the same
+    physical port never expires on its own, so the conflict must name the port
+    and tell the operator to review-release instead of retrying. Only claim
+    state leaves the transaction: never the holder's account id or username.
+    """
+    ports = sorted({
+        key.split("@usb:", 1)[1]
+        for key in (str(item.get("device_key") or "") for item in aliases)
+        if "@usb:" in key
+    })
+    held = [row for row in conflicts if isinstance(row, dict)]
+    isolated = [
+        row for row in held if str(row.get("status") or "") == "review_required"
+    ]
+    blocked = [
+        {
+            "device_key": str(row.get("device_key") or ""),
+            "status": str(row.get("status") or ""),
+            "source_type": str(row.get("source_type") or ""),
+        }
+        for row in held
+    ]
+    port_label = "、".join(f"@usb:{port}" for port in ports) or "USB 端口"
+    target = f"目标 {port_label}" if ports else port_label
+    if isolated:
+        message = (
+            f"{target} 存在隔离待审核的旧占用，固件无法锁定该端口；"
+            "请管理员核对旧操作已退出后审核释放"
+        )
+        action = "在设备管理中核对旧操作已退出后审核释放隔离租约，再重新烧写"
+    else:
+        message = f"{target} 已被其他操作占用"
+        action = "等待占用该 USB 端口的操作结束或取消后重新烧写"
+    logger.warning(
+        "[Firmware] recovery port claim conflict ports=%s blocked=%s",
+        ports, blocked,
+    )
+    return ApiError.conflict(
+        message,
+        details={
+            "reason": "firmware_port_claim_conflict",
+            "usb_ports": ports,
+            "blocked_claims": blocked,
+        },
+        next_actions=({"action": action},),
+    )
+
+
 def prepare_local_firmware_recovery(
     request: Request, client_id: str, devices: list[str],
-    profile_id: str, boot_wait_seconds: int | str = 60,
+    profile_id: str, boot_wait_seconds: int | str = 60, *, source_id: str,
 ) -> PreparedFirmwareRecovery | None:
     if not profile_id:
         return None
-    from .api import service
+    from foundation.cluster_port import get_cluster_service as service
 
     cluster = service()
     repository, worker_id = cluster.repository, cluster.config.local_worker_id
     snapshot = freeze_firmware_recovery(
         request, repository, worker_id, devices, profile_id, boot_wait_seconds)
     device = repository.resolve_worker_device(worker_id, devices[0])
-    source = f"firmware:{client_id}"
+    source = source_id
     claim = repository.claims.active_claim(device["id"])
     if not claim or claim["source_id"] != source or claim["owner_id"] != client_id:
         raise ApiError.conflict("固件设备锁已变化，请刷新设备后重试")
@@ -174,9 +233,9 @@ def prepare_local_firmware_recovery(
                if item["device_key"] != device["id"]]
     acquired, extra = repository.claims.acquire(
         aliases, owner_id=client_id, username=claim["username"], source_type="firmware",
-        source_id=extra_source, ttl_seconds=3600)
+        source_id=extra_source, ttl_seconds=3600, parent_claim=claim, task_id=claim["task_id"])
     if not acquired:
-        raise ApiError.conflict("目标 USB 端口已被其他操作占用")
+        raise _port_claim_conflict(aliases, extra)
     records = [claim, *extra]
     return {"worker_id": worker_id, "device_id": device["id"], "snapshot": snapshot,
             "owner_id": principal_owner_id(request),
@@ -195,7 +254,8 @@ def release_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -
     """
     if not prepared:
         return
-    from .api import service
+    from foundation.cluster_port import get_cluster_service as service
+
     from .device_operations.execution import release_current_operation_claim
 
     source = str(prepared.get("extra_claim_source_id") or "")
@@ -208,13 +268,14 @@ def release_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -
         return
     release_current_operation_claim(
         service().repository,
-        {"claim_source_id": source, "lease_tokens": tokens},
+        {"claim_source_id": source, "release_claim_fences": tokens},
     )
 
 
 def validate_local_firmware_recovery(prepared: PreparedFirmwareRecovery | None) -> None:
     if prepared:
-        from .api import service
+        from foundation.cluster_port import get_cluster_service as service
+
         from .device_operations.api import validate_local_firmware_identity
         from .device_operations.execution import fenced_local_payload
 
@@ -247,7 +308,8 @@ async def run_local_firmware_recovery(
     prepared: PreparedFirmwareRecovery, on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> FirmwareRecoveryResult:
     """Continue the frozen burn claim, with a durable receipt before HID input."""
-    from .api import service
+    from foundation.cluster_port import get_cluster_service as service
+
     from .device_operations.api import execute_local_firmware_aoa
     from .device_operations.execution import execute_local_operation, fenced_local_payload, request_digest
 
@@ -314,3 +376,30 @@ async def run_local_firmware_recovery(
             "error": "" if success else recovery_failure_reason(result, current.get("error") or ""),
             "replay_completed": result.get("replay_completed") is True,
             "reconcile_required": not success}
+
+
+def freeze_manual_gsi_recovery(request, repository, worker_id, device_id, profile_id, boot_wait_seconds, gki):
+    """Bind manual GSI recovery to a preceding full-image Worker receipt."""
+    if not profile_id:
+        return None
+    if (repository.get_worker(worker_id) or {}).get("capabilities", {}).get("manual_gsi_aoa_v1") is not True:
+        raise ApiError.conflict("目标 Worker 尚不支持 GSI 自动恢复，请升级 Worker")
+    snapshot = freeze_firmware_recovery(
+        request, repository, worker_id, [device_id], profile_id, boot_wait_seconds, stage="gsi_launcher",
+    )
+    from foundation.aoa_recovery_policy import partition_recovery_compatibility
+
+    declaration = partition_recovery_compatibility(snapshot["metadata"], snapshot["commands"])
+    command = repository.latest_image_command(worker_id, device_id) or {}
+    evidence = (command.get("result") or {}).get("base_image_evidence") or {}
+    if (command.get("command_type") != "flash_firmware" or command.get("status") != "completed"
+            or repository.command_owner(command["id"]) != principal_owner_id(request)
+            or (command.get("result") or {}).get("success") is not True
+            or evidence.get("sha256") != declaration["base_sha256"]
+            or evidence.get("usb_port_path") != snapshot["usb_port_path"]
+            or evidence.get("serial") != device_id.split(":", 1)[-1]
+            or not evidence.get("fingerprint") or declaration["gki"] != gki
+            or (command.get("payload") or {}).get("sha256") != evidence["sha256"]):
+        raise ApiError.conflict("缺少同设备、同账号且匹配的基础固件烧写回执；请先通过 Worker 完整烧写并恢复 ADB，或使用 ATS")
+    return {**snapshot, "gsi_compatibility": declaration,
+            "base_image_evidence": evidence, "base_command_id": command["id"]}

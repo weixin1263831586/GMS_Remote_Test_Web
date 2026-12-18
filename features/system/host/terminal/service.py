@@ -218,12 +218,14 @@ def close_websocket_terminal(websocket: WebSocket) -> None:
         device_key=str(getattr(websocket.state, "terminal_claim_device_key", "") or ""),
         lease_id=str(getattr(websocket.state, "terminal_claim_id", "") or ""),
         generation=getattr(websocket.state, "terminal_claim_generation", None),
+        remote_pending=bool(getattr(websocket.state, "terminal_remote_pending", False)),
     )
     websocket.state.terminal_claim_registry = None
     websocket.state.terminal_claim_source_id = ""
     websocket.state.terminal_claim_device_key = ""
     websocket.state.terminal_claim_id = ""
     websocket.state.terminal_claim_generation = 0
+    websocket.state.terminal_remote_pending = False
     websocket.state.terminal_connection_id = ""
 
 
@@ -377,7 +379,12 @@ async def handle_adb_shell_connect(
         for cmd in ('\n\n\n', 'clear\n'):
             channel.send(cmd)
             await _wait_for_shell_prompt(channel)
-        channel.send(f'{shlex.quote(adb_cmd)} -s {shlex.quote(serial_no)} shell\n')
+        if not claim_registry.require_exit_confirmation([claim]):
+            raise RuntimeError("ADB terminal claim changed before dispatch")
+        websocket.state.terminal_remote_pending = True
+        # Replace the host shell: its exit status must be that of adb itself,
+        # rather than a later host-shell command or a transport close.
+        channel.send(f'exec {shlex.quote(adb_cmd)} -s {shlex.quote(serial_no)} shell\n')
 
         loop = asyncio.get_event_loop()
         session_id = connection_id
@@ -402,10 +409,14 @@ async def handle_adb_shell_connect(
                 'claim_source_id': claim_source_id,
                 'claim_id': claim['id'],
                 'claim_generation': claim['generation'],
+                'remote_pending': True,
                 'connected_at': time.time(),
                 'websocket': websocket,
                 'event_loop': loop
             }
+            # Transfer cleanup authority to the registered session. A second
+            # WebSocket close cannot release/isolate it independently of the pump.
+            websocket.state.terminal_claim_registry = None
         registered = True
         if stale_session is not None:
             try:
@@ -424,11 +435,11 @@ async def handle_adb_shell_connect(
         })
 
         def renew_claim(_session: dict[str, Any]) -> bool:
-            return claim_registry.renew(
-                claim_source_id,
-                TERMINAL_CLAIM_TTL_SECONDS,
-                device_keys=[claim['device_key']],
-            ) == 1
+            return claim_registry.renew_recorded_groups(
+                [(claim["device_key"], claim["id"], claim["generation"])],
+                owner_id=owner_id, source_id=claim_source_id,
+                ttl_seconds=TERMINAL_CLAIM_TTL_SECONDS,
+            )
 
         start_terminal_output_pump(
             session_id,
@@ -519,6 +530,7 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
             websocket.state.terminal_claim_device_key = claim['device_key']
             websocket.state.terminal_claim_id = claim['id']
             websocket.state.terminal_claim_generation = claim['generation']
+            websocket.state.terminal_remote_pending = False
             adb_config = dict(config)
             adb_config.update({
                 'ubuntu_host': host,

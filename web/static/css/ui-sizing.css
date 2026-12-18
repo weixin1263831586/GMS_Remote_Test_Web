@@ -6,7 +6,7 @@
     --ui-page-edge: 8px;
     /* Canonical desktop heading and ordinary control sizes. */
     --ui-compact-heading-height: 24px;
-    --ui-control-height: var(--ui-workspace-toolbar-height);
+    --ui-control-height: var(--ui-control-height-dense);
     --ui-control-height-dense: var(--ui-compact-heading-height);
     /* Content geometry is independent of the outer control height. */
     --ui-field-inset: 8px;
@@ -141,7 +141,7 @@ input:is([type=checkbox],[type=radio]):focus-visible {
 .ui-control:is(select) { white-space: nowrap; }
 
 /* One desktop search/filter/action role: 24px controls in a 36px row.
-   Standalone form controls use 36px; dense forms use the compact role. */
+   Standalone form controls also use the ordinary 24px role. */
 .ui-workspace-toolbar.ui-workspace-toolbar--filter {
     --ui-filter-control-height: var(--ui-control-height-dense);
     min-height: var(--ui-workspace-toolbar-height);
@@ -186,7 +186,7 @@ input:is([type=checkbox],[type=radio]):focus-visible {
 .ui-toolbar-select--regular { flex: 0 1 185px; min-width: 125px; max-width: 210px; }
 .ui-toolbar-search--grow { flex: 1 1 240px; min-width: 150px; }
 .ui-workspace-toolbar--filter > button,
-.ui-workspace-toolbar--filter .ui-toolbar-actions > button { flex: 0 1 auto; }
+.ui-workspace-toolbar--filter .ui-toolbar-actions > button { flex: 0 1 auto; white-space: nowrap; }
 .ui-search-field { position: relative; display: flex; align-items: center; flex: 1 1 180px; min-width: 0; }
 .ui-search-field > .ui-icon { position: absolute; inset-inline-start: calc(var(--ui-field-inset) + 1px); width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); color: var(--text-muted); pointer-events: none; }
 .ui-search-field > :is(input.combo-box, input.entry-field) { width: 100%; min-width: 0; padding-inline-start: calc(var(--ui-field-inset) + var(--ui-control-icon-size) + var(--ui-control-icon-gap)); }
@@ -310,6 +310,14 @@ input:is([type=checkbox],[type=radio]):focus-visible {
    header background, text ellipsis and native inline/control layout. */
 table.ui-table--scroll-rows > :is(thead, tbody) > tr > :is(th, td) {
     align-content: center;
+}
+/* Grid cells are blockified: a fixed height would clip multi-line content and
+   shift it off the vertical center. Data rows keep the 36px pitch through
+   min-height and grow naturally when a cell holds more than one line; the
+   header row keeps its fixed 36px heading height above the scroll lane. */
+table.ui-table--scroll-rows > tbody > tr > :is(td, th) {
+    height: auto;
+    min-height: var(--ui-table-row-height);
 }
 
 /* A data row keeps its 36px height whether a cell holds text or a row action;
@@ -448,10 +456,10 @@ html.ui-workspace-viewport > body {
     background: var(--border-color);
 }
 /* Compact horizontal navigation remains scrollable without a painted track. */
-:is(.workspace-tabs, .workspace-tabs--files, .page-header-actions, .ui-detail-strip) {
+:is(.workspace-tabs, .workspace-tabs--files, .page-header-actions, .ui-detail-strip, .ats-run-tabbar, div.ui-detail-table) {
     scrollbar-width: none;
 }
-:is(.workspace-tabs, .workspace-tabs--files, .page-header-actions, .ui-detail-strip)::-webkit-scrollbar {
+:is(.workspace-tabs, .workspace-tabs--files, .page-header-actions, .ui-detail-strip, .ats-run-tabbar, div.ui-detail-table)::-webkit-scrollbar {
     display: none;
 }
 

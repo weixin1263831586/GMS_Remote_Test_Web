@@ -10,6 +10,20 @@ from tests.runtime_ui.harness import REPO_ROOT, RuntimeUiHarness, expect
 
 class RuntimeNavigationTests(RuntimeUiHarness):
 
+    def test_shared_dialog_title_supports_native_text_selection(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("ModalManager.open('confirm-modal')")
+            title = page.locator('#confirm-title')
+            self.assert_native_text_selection(page, title)
+            self.assert_native_text_selection(page, page.locator('#confirm-message'))
+            expect(page.locator('#confirm-modal')).to_be_visible()
+            page.locator('#confirm-modal .modal-close').click()
+            expect(page.locator('#confirm-modal')).to_be_hidden()
+        finally:
+            page.close()
+
     def test_inactive_view_never_falls_back_to_document_scope(self):
         page = self.new_page()
         try:
@@ -323,6 +337,89 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             page.reload()
             page.evaluate("switchPage('tools', null)")
             expect(report).to_have_count(1)
+        finally:
+            page.close()
+
+    def test_vpn_proxy_identity_review_requires_explicit_action(self):
+        page = self.new_page()
+        fingerprint = "abcdef01" * 8
+        state = "pending"
+        reviews = []
+
+        def identities(route):
+            nonlocal state
+            if route.request.method == "POST":
+                body = route.request.post_data_json
+                reviews.append(body)
+                state = {"approve": "registered", "revoke": "blocked", "unblock": "pending",
+                         "reject": "blocked"}[body["action"]]
+                route.fulfill(json={"success": True, "data": {}})
+                return
+            row = {"client_id": fingerprint, "status": state, "source_ip": "192.0.2.10",
+                   "last_seen": 1700000000, "current": state == "registered"}
+            route.fulfill(json={"success": True, "data": {"items": [row]}})
+
+        try:
+            self.goto_shell(page)
+            page.route("**/api/tools/vpn-proxy/status", lambda route: route.fulfill(
+                json={"success": True, "data": {"installed": True, "services": {}}}))
+            page.route("**/api/tools/vpn-proxy/identities", identities)
+            page.evaluate("openVpnProxyPanel()")
+            page.locator("#vpn-proxy-identities-details summary").click()
+            page.locator("#vpn-proxy-identities-refresh").click()
+            table = page.locator("#vpn-proxy-identities")
+            expect(table).to_contain_text(fingerprint)
+            page.evaluate("() => { window.showConfirmDialog = async () => false; }")
+            table.get_by_role("button", name="批准").click()
+            self.assertEqual(reviews, [])
+            page.evaluate("() => { window.showConfirmDialog = async () => true; }")
+            for label, action, result in (("批准", "approve", "已注册"), ("吊销", "revoke", "已屏蔽"),
+                                          ("解除屏蔽", "unblock", "待审核"), ("拒绝", "reject", "已屏蔽")):
+                table.get_by_role("button", name=label).click()
+                expect(table).to_contain_text(result)
+                self.assertEqual(reviews[-1], {"client_id": fingerprint, "action": action})
+            self.assertEqual(len(reviews), 4)
+            page.locator("#vpn-proxy-close").click()
+            expect(table).not_to_contain_text(fingerprint)
+        finally:
+            page.close()
+
+    def test_vpn_proxy_signed_deployment_copy_controls_follow_live_status(self):
+        page = self.new_page()
+        snapshot = {
+            'installed': True,
+            'services': {'proxy': 'active', 'installer': 'active'},
+            'config': {'installer_enabled': True},
+            'routing': {'available': True, 'mode': 'smart', 'revision': 'a' * 64},
+            'install': {'linux': '', 'windows': ''},
+        }
+        fail = False
+
+        def status(route):
+            route.fulfill(status=503 if fail else 200, content_type='application/json',
+                          body=json.dumps({'success': not fail, 'data': snapshot}))
+
+        try:
+            self.goto_shell(page)
+            page.route('**/api/tools/vpn-proxy/status', status)
+            page.evaluate('openVpnProxyPanel()')
+            ids = ('signed-policy-url', 'linux-command', 'windows-command')
+            expect(page.locator('#vpn-proxy-install-state')).to_have_text('签名策略未确认，请先发布策略')
+            for field in ids:
+                expect(page.locator('#vpn-proxy-' + field)).to_have_value('')
+                expect(page.locator('#vpn-proxy-' + field + '-copy')).to_be_disabled()
+            snapshot['routing'].update(policy_version='7', signed_policy_url='http://proxy.internal:8089/policy.json')
+            snapshot['install'] = {'linux': 'python3 client/mihomo-client.py service-install', 'windows': 'python.exe client/mihomo-client.py service-install'}
+            page.evaluate('refreshVpnProxyPanel()')
+            expect(page.locator('#vpn-proxy-install-state')).to_have_text('安装命令已就绪')
+            for field in ids:
+                expect(page.locator('#vpn-proxy-' + field + '-copy')).to_be_enabled()
+            fail = True
+            page.evaluate('refreshVpnProxyPanel()')
+            expect(page.locator('#vpn-proxy-install-state')).to_have_text('状态读取失败，安装命令未确认')
+            for field in ids:
+                expect(page.locator('#vpn-proxy-' + field)).to_have_value('')
+                expect(page.locator('#vpn-proxy-' + field + '-copy')).to_be_disabled()
         finally:
             page.close()
 
@@ -981,21 +1078,41 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                 """() => {
                   const {shell, frame} = window.__deferredFrameFixture;
                   const chip = shell.querySelector('.embedded-frame-loading-chip');
-                  const result = {
+                  const orbit = shell.querySelector('.embedded-frame-skeleton');
+                  const label = orbit.querySelector('.loading-orbit-text');
+                  const snapshot = () => ({
                     progress: shell.dataset.frameProgress,
-                    chipVisibility: getComputedStyle(chip).visibility,
-                    text: chip.querySelector('.embedded-frame-loading-text').textContent,
-                  };
-                  shell.remove();
+                    chipDisplay: getComputedStyle(chip).display,
+                    orbitDisplay: getComputedStyle(orbit).display,
+                    labelVisibility: getComputedStyle(label).visibility,
+                    text: label.textContent,
+                  });
+                  const cold = snapshot();
+                  const parent = document.createElement('div');
+                  parent.className = 'page-content';
+                  parent.dataset.layoutState = 'painted';
+                  document.body.appendChild(parent);
+                  parent.appendChild(shell);
+                  shell.dataset.frameHasContent = 'true';
+                  const painted = snapshot();
+                  parent.dataset.layoutState = 'loading';
+                  const retained = snapshot();
+                  parent.remove();
                   delete window.__deferredFrameFixture;
-                  return result;
+                  return {cold, painted, retained};
                 }"""
             )
-            self.assertEqual(visible, {
+            expected_orbit = {
                 "progress": "visible",
-                "chipVisibility": "visible",
+                "chipDisplay": "none",
+                "orbitDisplay": "grid",
+                "labelVisibility": "visible",
                 "text": "页面仍在准备中…",
-            })
+            }
+            self.assertEqual(visible["cold"], expected_orbit)
+            self.assertEqual(visible["painted"], expected_orbit)
+            self.assertEqual(visible["retained"]["chipDisplay"], "none")
+            self.assertEqual(visible["retained"]["orbitDisplay"], "none")
         finally:
             page.close()
 
@@ -1563,7 +1680,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                             frame = self.frame_for(page, '#' + frame_id)
                             frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
                             active_tab = page.frame_locator('#' + frame_id).locator(
-                                '.workspace-header .workspace-tabs [role="tab"][aria-selected="true"]')
+                                '.workspace-header:not(.workspace-header--content) > .workspace-tabs [role="tab"][aria-selected="true"]')
                             expect(active_tab).to_be_focused()
         finally:
             page.close()
@@ -1737,7 +1854,10 @@ def test_vpn_proxy_installer_single_line_markup_contract():
     from pathlib import Path
     root = Path(__file__).resolve().parents[2] / 'web' / 'shell' / 'dialogs'
     html = (root / 'vpn-proxy.html').read_text(encoding='utf-8')
-    assert html.count('class="vpn-proxy-install-row"') == 2
+    # One single-line row per client platform. The shared row class is also used
+    # by the routing section, so scope the count to the deployment section.
+    deploy = html.split('aria-label="新客户端接入"', 1)[1].split('</section>', 1)[0]
+    assert deploy.count('class="vpn-proxy-install-row"') == 2
     assert '<textarea id="vpn-proxy-linux-command"' not in html
     assert 'data-click="copyVpnProxyLinux"' in html
     assert 'data-click="copyVpnProxyWindows"' in html

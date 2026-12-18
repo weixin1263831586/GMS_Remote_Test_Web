@@ -154,3 +154,30 @@ def test_default_system_scope_supports_period_rollup_before_settings_save(tmp_pa
         assert all(record.owner_id == '' and record.actor_id == '' for record in records)
     finally:
         bind_task_registry(None)
+
+
+def test_radar_repair_outbox_conflict_verifies_run_and_redelivers(tmp_path):
+    registry = TaskRegistry(tmp_path / 'tasks.db')
+    bind_task_registry(registry)
+    try:
+        store = RadarStore(tmp_path / 'radar.sqlite3')
+        run_id = store.claim('manual', owner_id='owner-a', actor_id='actor-a', scope=ACCOUNT_SCOPE)
+        with store.connect() as conn, conn:
+            conn.execute(
+                """INSERT INTO task_status_outbox(
+                    kind, task_id, owner_id, actor_id, status, retry_at, conflict_reason
+                ) VALUES (?, ?, ?, ?, ?, 0, ?)""",
+                (
+                    'radar_scan', str(run_id), 'owner-a', 'actor-a', 'running', 'test-conflict',
+                ),
+            )
+            seq = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+
+        assert not store.repair_outbox_conflict(seq=seq, expected_reason='wrong-reason')
+        assert store.repair_outbox_conflict(seq=seq, expected_reason='test-conflict')
+
+        with store.connect() as conn:
+            remaining = conn.execute('SELECT COUNT(*) FROM task_status_outbox WHERE seq=?', (seq,)).fetchone()[0]
+        assert remaining == 0
+    finally:
+        bind_task_registry(None)

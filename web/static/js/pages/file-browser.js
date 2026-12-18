@@ -99,31 +99,6 @@ async function handleUploadFile() {
 /**
  * 保存固件上传状态到 sessionStorage
  */
-async function getFirmwareUploadFingerprint(file) {
-    const sampleSize = 64 * 1024;
-    const offsets = [
-        0,
-        Math.max(0, Math.floor((file.size - sampleSize) / 2)),
-        Math.max(0, file.size - sampleSize),
-    ];
-    const samples = await Promise.all(
-        offsets.map(offset => file.slice(offset, Math.min(file.size, offset + sampleSize)).arrayBuffer())
-    );
-    const metadata = new TextEncoder().encode(
-        `${file.name}\0${file.size}\0${file.lastModified || 0}\0`
-    );
-    const totalLength = metadata.byteLength + samples.reduce((sum, sample) => sum + sample.byteLength, 0);
-    const input = new Uint8Array(totalLength);
-    input.set(metadata, 0);
-    let cursor = metadata.byteLength;
-    for (const sample of samples) {
-        input.set(new Uint8Array(sample), cursor);
-        cursor += sample.byteLength;
-    }
-    const digest = await crypto.subtle.digest('SHA-256', input);
-    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
 async function getReusableFirmwareUploadId(file) {
     const fingerprint = await getFirmwareUploadFingerprint(file);
     const savedName = window.gmsPrivateSessionStorage.getItem('firmwareUploadFileName');
@@ -199,93 +174,247 @@ function updateUploadProgress(percentage, filename, uploadedSize, totalSize) {
 }
 
 // ==================== Browse Remote File ====================
+// Controller firmware selection uses the existing shell file browser. The
+// optional consumer callback avoids changing firmware-burn form state for ATS.
+let serverFileSelection = null;
+let scopedReportPickerCleanup = null;
+let fileBrowserRead = null;
+let fileBrowserReadRevision = 0;
+let fileBrowserEntries = [];
+let fileBrowserSort = null;
+let fileBrowserListedContext = '';
+let fileBrowserRequestedPath = '';
+let fileBrowserRoot = '';
+let fileBrowserRememberScope = '';
+const fileBrowserModes = Object.freeze({
+    firmware: {suffix: '.img', label: '镜像文件 (*.img)'},
+    'firmware-share': {label: '固件文件'},
+    gsi: {suffix: '.img', label: '镜像文件 (*.img)'},
+    'gsi-system': {suffix: '.img', label: '镜像文件 (*.img)'},
+    'gsi-system-worker': {suffix: '.img', label: '镜像文件 (*.img)'},
+    'gsi-vendor': {suffix: '.img', label: '镜像文件 (*.img)'},
+    'gsi-script': {suffix: '.sh', label: '脚本文件 (*.sh)'},
+    'local-suite': {directory: true, label: '目录'},
+    retry: {label: '原始测试报告'},
+    'suite-retry': {label: '原始测试报告目录', directory: true},
+    'utility-tool': {label: '可下载工具'},
+});
+function fileBrowserPolicy() {
+    return fileBrowserModes[state.fileBrowser.mode] || {label: '全部文件'};
+}
+function fileBrowserContext() {
+    const s = state.fileBrowser;
+    return JSON.stringify([s.mode, s.targetInputId, fileBrowserRememberScope,
+        s.mode === 'gsi-system-worker' ? s.workerBrowseId : '',
+        ['retry', 'suite-retry'].includes(s.mode) ? [s.clusterWorkerId, s.clusterSuitePath] : '',
+        s.mode === 'firmware-share' ? [s.remoteHost, s.remoteUser] : '']);
+}
+function fileBrowserCanSelect(file) {
+    if (!file) return false;
+    const policy = fileBrowserPolicy();
+    if (state.fileBrowser.mode === 'suite-retry') return file.type === 'directory'
+        && /^\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}(?:\.\d+)?(?:_\d+)?$/.test(file.name);
+    if (file.type === 'directory') return policy.directory === true || state.fileBrowser.mode === 'retry';
+    return file.type === 'file' && !policy.directory &&
+        (!policy.suffix || file.name.toLowerCase().endsWith(policy.suffix));
+}
+function fileBrowserPath(name) {
+    const path = String(state.fileBrowser.currentPath || '').replace(/\/+$/, '');
+    return path ? path + '/' + name :
+        (state.fileBrowser.mode === 'utility-tool' || (state.fileBrowser.mode === 'retry' && state.fileBrowser.clusterWorkerId) ? name : '/' + name);
+}
+function syncFileBrowserSelection() {
+    const file = state.fileBrowser.selectedFile;
+    const valid = fileBrowserListedContext === fileBrowserContext() &&
+        !fileBrowserRead && fileBrowserCanSelect(file) && fileBrowserEntries.includes(file);
+    const button = document.querySelector('#file-browser-modal [data-click="confirmFileSelection"]');
+    if (button) button.disabled = !valid;
+}
+function cancelFileBrowserRead() {
+    fileBrowserReadRevision += 1;
+    fileBrowserRead?.abort();
+    fileBrowserRead = null;
+}
+
+function rememberedFileBrowserPath(fallback) {
+    if (!fileBrowserRememberScope) return fallback;
+    return window.gmsPrivateSessionStorage.getItem('file-picker-directory:' + fileBrowserContext()) || fallback;
+}
+function rememberFileBrowserPath() {
+    if (fileBrowserRememberScope && state.fileBrowser.currentPath) {
+        window.gmsPrivateSessionStorage.setItem('file-picker-directory:' + fileBrowserContext(),
+            state.fileBrowser.currentPath);
+    }
+}
+function resetServerFileBrowser() {
+    cancelFileBrowserRead();
+    const cleanup = scopedReportPickerCleanup;
+    scopedReportPickerCleanup = null;
+    cleanup?.();
+    serverFileSelection = null;
+    fileBrowserSort = null;
+    fileBrowserEntries = [];
+    fileBrowserListedContext = '';
+    fileBrowserRememberScope = '';
+    fileBrowserRoot = '';
+    fileBrowserRequestedPath = '';
+    state.fileBrowser.selectedFile = null;
+    document.getElementById('file-browser-worker-row').style.display = 'none';
+    document.getElementById('file-browser-list').removeAttribute('aria-busy');
+    syncFileBrowserSelection();
+}
+async function openServerFileBrowser({mode, title, targetInputId = '', path = '', workerId = '',
+        suiteWorkerId = '', suitePath = '', remoteHost = '', remoteUser = '', onSelect = null,
+        rememberScope = ''}) {
+    resetServerFileBrowser();
+    Object.assign(state.fileBrowser, {mode, targetInputId, currentPath: '', selectedFile: null,
+        workerBrowseId: workerId, clusterWorkerId: suiteWorkerId, clusterSuitePath: suitePath,
+        remoteHost, remoteUser});
+    syncFileBrowserSortHeading();
+    serverFileSelection = typeof onSelect === 'function' ? onSelect : null;
+    fileBrowserRememberScope = rememberScope;
+    fileBrowserRoot = path;
+    document.getElementById('file-browser-title').textContent = title;
+    ModalManager.onClose('file-browser-modal', resetServerFileBrowser);
+    ModalManager.open('file-browser-modal');
+    const revision = fileBrowserReadRevision;
+    const context = fileBrowserContext();
+    if (mode === 'gsi-system-worker') {
+        renderFileBrowserStatus('正在加载主机…');
+        await populateFileBrowserWorkerSelect(workerId);
+        if (revision !== fileBrowserReadRevision || context !== fileBrowserContext() ||
+                !ModalManager.isOpen('file-browser-modal')) return;
+    }
+    await loadFileDirectory(rememberedFileBrowserPath(path));
+}
+async function browseControllerFirmware({onSelect = null, scope = 'firmware'} = {}) {
+    return openServerFileBrowser({mode: 'firmware', title: '选择 Controller 固件',
+        targetInputId: onSelect ? '' : 'firmware-path', path: getDefaultSuitesPath(),
+        onSelect, rememberScope: scope});
+}
+// Use the existing shell file browser, but restrict selection to immediate
+// report folders under the authorized Worker/suite results root.
+async function browseSuiteRetryReport({workerId, suitePath, local = false, signal, isCurrent, onSelect}) {
+    if (!workerId || !suitePath || typeof onSelect !== 'function' || signal?.aborted ||
+            (isCurrent && !isCurrent())) return;
+    let settle;
+    const closed = new Promise(resolve => { settle = resolve; });
+    const abort = () => {
+        if (scopedReportPickerCleanup === cleanup) closeFileBrowserModal();
+    };
+    const cleanup = () => {
+        signal?.removeEventListener('abort', abort);
+        settle();
+    };
+    const opening = openServerFileBrowser({mode: 'suite-retry', title: '选择测试报告',
+        path: 'results', suiteWorkerId: local ? '' : workerId, suitePath,
+        onSelect: name => {
+            if (!signal?.aborted && (!isCurrent || isCurrent())) onSelect(name);
+        }});
+    scopedReportPickerCleanup = cleanup;
+    signal?.addEventListener('abort', abort, {once: true});
+    try {
+        await opening;
+        if (signal?.aborted || (isCurrent && !isCurrent())) abort();
+        await closed;
+    } catch (error) {
+        abort();
+        throw error;
+    }
+}
+
 async function browseRemoteFile(mode) {
     if (mode !== 'retry') {
         showToast('该功能暂不支持', 'warning');
         return;
     }
-
-    const targetInputId = 'retry-result';
-    const title = '选择测试报告';
-
-    state.fileBrowser.mode = mode;
-    state.fileBrowser.targetInputId = targetInputId;
-    state.fileBrowser.selectedFile = null;
-    state.fileBrowser.clusterWorkerId = '';
-    state.fileBrowser.clusterSuitePath = '';
-
-    const testSuiteSelect = document.getElementById('test-suite');
-    const toolsPath = testSuiteSelect?.value || '';
+    const toolsPath = document.getElementById('test-suite')?.value || '';
     const workerId = workspaceWorkerId();
-
-    if (!toolsPath && !isLocalWorkspaceWorker(workerId)) {
+    const remote = !isLocalWorkspaceWorker(workerId);
+    if (!toolsPath && remote) {
         showToast('请先选择当前 Worker 上的测试套件', 'warning');
         return;
     }
-
-    document.getElementById('file-browser-title').textContent = title;
-
-    ModalManager.open('file-browser-modal');
-
-    let defaultPath = getDefaultSuitesPath();
-
-    if (!toolsPath) {
-        addLogEntry(`未选择测试套件，使用默认路径: ${defaultPath}`, 'info');
-        await loadFileDirectory(defaultPath);
-        return;
-    }
-
-    if (!isLocalWorkspaceWorker(workerId)) {
-        state.fileBrowser.clusterWorkerId = workerId;
-        state.fileBrowser.clusterSuitePath = toolsPath;
-        addWorkerLog(workerId, `自动导航到 ${workerId} 测试套件 results 目录`, 'info');
-        await loadFileDirectory('results');
-        return;
-    }
-
-    // Convert tools path to results path
-    if (toolsPath.includes('/tools')) {
-        defaultPath = toolsPath.replace('/tools', '/results');
-        addLogEntry(`自动导航到测试套件results目录: ${defaultPath}`, 'info');
-    } else {
-        addLogEntry(`测试套件路径格式异常，使用默认路径: ${defaultPath}`, 'warning');
-    }
-
-    await loadFileDirectory(defaultPath);
+    const path = remote ? 'results' : toolsPath.includes('/tools')
+        ? toolsPath.replace('/tools', '/results') : getDefaultSuitesPath();
+    return openServerFileBrowser({mode, title: '选择测试报告', targetInputId: 'retry-result', path,
+        suiteWorkerId: remote ? workerId : '', suitePath: toolsPath});
 }
 
 async function loadFileDirectory(path) {
+    if (state.fileBrowser.mode === 'suite-retry') path = 'results';
+    cancelFileBrowserRead();
+    fileBrowserRequestedPath = path;
+    const controller = new AbortController();
+    fileBrowserRead = controller;
+    const signal = AbortSignal.any([controller.signal, window.GmsDocumentAbort.signal]);
+    const revision = fileBrowserReadRevision;
+    const browser = state.fileBrowser;
+    const mode = browser.mode;
+    const context = fileBrowserContext();
+    const active = () => revision === fileBrowserReadRevision && !signal.aborted &&
+        ModalManager.isOpen('file-browser-modal') && fileBrowserContext() === context;
+    const options = {signal, silentToast: true};
+    browser.selectedFile = null;
+    fileBrowserEntries = [];
+    fileBrowserListedContext = '';
+    syncFileBrowserSelection();
+    const filter = document.getElementById('file-browser-filter');
+    if (filter) filter.value = '';
+    const type = document.getElementById('file-browser-type');
+    if (type) type.textContent = fileBrowserPolicy().label;
+    const list = document.getElementById('file-browser-list');
+    list.setAttribute('aria-busy', 'true');
+    window.GmsFileNavigation.renderPath(document.getElementById('file-browser-current-path'), path);
+    renderFileBrowserStatus('正在加载目录…');
+    let routeHost = '';
     try {
-        if (state.fileBrowser.mode === 'firmware-share') {
-            await loadFirmwareShareRemoteDirectory(path);
-            return;
-        }
-        if (state.fileBrowser.mode === 'gsi-system-worker') {
-            await loadWorkerFileDirectory(path);
-            return;
-        }
-        if (state.fileBrowser.mode === 'retry' && state.fileBrowser.clusterWorkerId) {
-            const params = new URLSearchParams({
-                worker_id: state.fileBrowser.clusterWorkerId,
-                suite_path: state.fileBrowser.clusterSuitePath,
-                path: path || '',
-            });
-            const result = await apiCall(`/api/cluster/suites/files?${params.toString()}`);
-            const data = result.data || {};
-            state.fileBrowser.currentPath = data.path || '';
-            renderFileList(data.items || []);
-            return;
-        }
-        const result = await apiCall('/api/files/list', 'POST', { path });
-
-        if (result.success) {
-            state.fileBrowser.currentPath = result.path;
-            renderFileList(result.files);
+        let data;
+        if (mode === 'firmware-share') {
+            const defaults = firmwareShareDefaults();
+            const host = browser.remoteHost || defaults.host;
+            const user = browser.remoteUser || defaults.user;
+            routeHost = host;
+            if (!host || !user) throw new Error('未配置共享固件主机');
+            const result = await firmwareShareApiWithAuth('/api/firmware-shares/browse', {host, user, path}, host, signal);
+            data = result.data || {};
+            if (!active()) return;
+            browser.remoteHost = data.host || host;
+            browser.remoteUser = data.user || user;
+        } else if (mode === 'utility-tool') {
+            data = await apiCall('/api/tools/browse', 'POST', {path}, options);
+        } else if (mode === 'suite-retry') {
+            const params = new URLSearchParams({suite_path: browser.clusterSuitePath, path: 'results'});
+            if (browser.clusterWorkerId) params.set('worker_id', browser.clusterWorkerId);
+            const endpoint = browser.clusterWorkerId ? '/api/cluster/suites/files' : '/api/test/suites/files';
+            data = (await apiCall(endpoint + '?' + params, 'GET', null, options)).data || {};
+        } else if (mode === 'retry' && browser.clusterWorkerId) {
+            const params = new URLSearchParams({worker_id: browser.clusterWorkerId,
+                suite_path: browser.clusterSuitePath, path: path || ''});
+            data = (await apiCall('/api/cluster/suites/files?' + params, 'GET', null, options)).data || {};
+        } else if (mode === 'gsi-system-worker' && !isLocalWorkspaceWorker(browser.workerBrowseId)) {
+            const params = new URLSearchParams({worker_id: browser.workerBrowseId, path: path || ''});
+            data = (await apiCall('/api/cluster/files/browse?' + params, 'GET', null, options)).data || {};
         } else {
-            showToast('加载文件列表失败: ' + result.error, 'error');
+            data = await apiCall('/api/files/list', 'POST', {path}, options);
         }
+        if (revision !== fileBrowserReadRevision || signal.aborted || !ModalManager.isOpen('file-browser-modal') ||
+                (mode !== 'firmware-share' && !active())) return;
+        if (data.success === false) throw new Error(data.error || '加载目录失败');
+        browser.currentPath = data.path ?? path ?? '';
+        fileBrowserRead = null;
+        renderFileList(data.files || data.items || []);
     } catch (error) {
-        showToast('加载文件列表失败: ' + error.message, 'error');
+        if (!active()) return;
+        fileBrowserRead = null;
+        if (routeHost) renderFirmwareShareBrowseError(routeHost, error.message);
+        else renderFileBrowserStatus('无法加载目录：' + error.message);
+    } finally {
+        if (revision === fileBrowserReadRevision) {
+            fileBrowserRead = null;
+            list.removeAttribute('aria-busy');
+            syncFileBrowserSelection();
+        }
     }
 }
 
@@ -294,8 +423,11 @@ async function populateFileBrowserWorkerSelect(selectedWorkerId) {
     const row = document.getElementById('file-browser-worker-row');
     const select = document.getElementById('file-browser-worker-select');
     if (!row || !select) return;
+    const revision = fileBrowserReadRevision;
+    const context = fileBrowserContext();
     row.style.display = 'flex';
-    select.innerHTML = '';
+    select.disabled = true;
+    select.replaceChildren();
     let workers = [];
     try {
         if (typeof window.GmsWorkspace?.loadClusterWorkers === 'function') {
@@ -306,6 +438,7 @@ async function populateFileBrowserWorkerSelect(selectedWorkerId) {
     } catch (error) {
         console.warn('[FileBrowser] Worker list unavailable:', error);
     }
+    if (revision !== fileBrowserReadRevision || context !== fileBrowserContext() || !ModalManager.isOpen('file-browser-modal')) return;
     const localId = workspaceLocalWorkerId();
     const options = [{value: localId, label: `${localId} (Controller)`}];
     for (const worker of workers || []) {
@@ -324,6 +457,7 @@ async function populateFileBrowserWorkerSelect(selectedWorkerId) {
         fragment.appendChild(element);
     }
     select.replaceChildren(fragment);
+    select.disabled = false;
 }
 
 async function onFileBrowserWorkerChange() {
@@ -332,188 +466,203 @@ async function onFileBrowserWorkerChange() {
     state.fileBrowser.workerBrowseId = select.value;
     state.fileBrowser.currentPath = '';
     state.fileBrowser.selectedFile = null;
-    await loadFileDirectory('');
+    await loadFileDirectory(rememberedFileBrowserPath(''));
 }
 
-async function loadWorkerFileDirectory(path) {
-    const workerId = state.fileBrowser.workerBrowseId;
-    if (!workerId) {
-        showToast('未选择要浏览的 Worker 主机', 'warning');
-        return;
-    }
-    try {
-        if (isLocalWorkspaceWorker(workerId)) {
-            const result = await apiCall('/api/files/list', 'POST', { path });
-            if (!result.success) throw new Error(result.error || '加载目录失败');
-            state.fileBrowser.currentPath = result.path;
-            renderFileList(result.files || []);
-            return;
-        }
-        const params = new URLSearchParams({worker_id: workerId, path: path || ''});
-        const result = await apiCall(`/api/cluster/files/browse?${params.toString()}`);
-        const data = result.data || {};
-        state.fileBrowser.currentPath = data.path || '';
-        renderFileList(data.files || []);
-    } catch (error) {
-        showToast(`加载 Worker ${workerId} 目录失败: ` + error.message, 'error');
-    }
-}
-
-async function loadFirmwareShareRemoteDirectory(path) {
-    const defaults = firmwareShareDefaults();
-    const host = state.fileBrowser.remoteHost || defaults.host;
-    const user = state.fileBrowser.remoteUser || defaults.user;
-    if (!host || !user) {
-        renderFirmwareShareBrowseError('', '未配置共享固件主机');
-        return;
-    }
-    try {
-        const result = await firmwareShareApiWithAuth('/api/firmware-shares/browse', {
-            host,
-            user,
-            path,
-        }, host);
-        const data = result.data || {};
-        state.fileBrowser.currentPath = data.path || path;
-        state.fileBrowser.remoteHost = data.host || state.fileBrowser.remoteHost || host;
-        state.fileBrowser.remoteUser = data.user || user;
-        renderFileList(data.files || []);
-    } catch (error) {
-        showToast('加载远端固件目录失败: ' + error.message, 'error');
-        renderFirmwareShareBrowseError(host, error.message);
-    }
-}
-
-function renderFirmwareShareBrowseError(host, message) {
+function renderFileBrowserStatus(message, host = '') {
     const list = document.getElementById('file-browser-list');
-    if (!list) return;
-    const routeBtn = host
-        ? `<button class="btn-xxs file-browser-route-action" data-action="check-routing" data-host="${escapeHtml(host)}" data-busy-size="icon">📡 检查路由</button>`
-        : '';
-    list.innerHTML = `
-        <div class="file-browser-item file-browser-error">
-            <div style="color: var(--danger-color);">⚠️ 无法加载远端固件目录</div>
-            <div class="file-browser-error-host" style="color: var(--text-secondary);">主机 ${escapeHtml(host || '')}：${escapeHtml(message || '')}</div>
-            <div class="file-browser-error-help" style="color: var(--text-muted);">请确认主机可达且 SSH 凭据正确；若仍失败可关闭后重试。</div>
-            ${routeBtn}
-        </div>
-    `;
-    const routeButton = list.querySelector('[data-action="check-routing"]');
-    if (routeButton) {
-        routeButton.addEventListener('click', () => checkRouting(host));
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.className = 'file-browser-status';
+    cell.colSpan = 3;
+    row.append(cell);
+    cell.textContent = message;
+    if (host) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn-xxs file-browser-route-action';
+        button.textContent = '📡 检查路由';
+        button.addEventListener('click', () => checkRouting(host));
+        cell.append(' ', button);
     }
+    list.replaceChildren(row);
+}
+function renderFirmwareShareBrowseError(host, message) {
+    renderFileBrowserStatus('无法加载远端固件目录：' + (host || '') + ' ' + message, host);
+}
+
+function fileBrowserTimestamp(timestamp) {
+    if (timestamp == null || (typeof timestamp !== 'number' && typeof timestamp !== 'string') ||
+        String(timestamp).trim() === '') return null;
+    const ts = Number(timestamp);
+    return Number.isFinite(ts) && Number.isFinite(new Date(ts * 1000).getTime()) ? ts : null;
 }
 
 function formatFileBrowserDate(timestamp) {
-    const ts = Number(timestamp);
-    if (!ts) return '';
+    const ts = fileBrowserTimestamp(timestamp);
+    if (ts === null) return '';
     return formatLocalTimestamp(new Date(ts * 1000), {precision: 'minute', fallback: ''});
 }
 
+function currentFileBrowserSort() {
+    return fileBrowserSort || {key: 'name', direction: state.fileBrowser.mode === 'suite-retry' ? -1 : 1};
+}
+
+function syncFileBrowserSortHeading() {
+    const {key, direction} = currentFileBrowserSort();
+    document.querySelectorAll('#file-browser-modal [data-file-sort]').forEach(th => {
+        const active = th.dataset.fileSort === key;
+        if (active) th.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+        else th.removeAttribute('aria-sort');
+        th.querySelector('[data-sort-indicator]').textContent = active ? (direction === 1 ? '↑' : '↓') : '↕';
+    });
+}
+
+function sortFileBrowser(key) {
+    if (!['name', 'modified'].includes(key) || fileBrowserRead ||
+        fileBrowserListedContext !== fileBrowserContext() || !ModalManager.isOpen('file-browser-modal')) return;
+    const current = currentFileBrowserSort();
+    fileBrowserSort = {key, direction: current.key === key ? -current.direction : (key === 'modified' ? -1 : 1)};
+    syncFileBrowserSortHeading();
+    filterFileBrowser({preserveSelection: true});
+}
+
+function compareFileBrowserEntries(a, b) {
+    const {key, direction} = currentFileBrowserSort();
+    if ((a.type === 'directory') !== (b.type === 'directory')) return a.type === 'directory' ? -1 : 1;
+    const nameOrder = a.name.localeCompare(b.name, undefined, {numeric: true}) ||
+        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    if (key === 'modified') {
+        const left = fileBrowserTimestamp(a.modified ?? a.mtime);
+        const right = fileBrowserTimestamp(b.modified ?? b.mtime);
+        if ((left === null) !== (right === null)) return left === null ? 1 : -1;
+        if (left !== null && left !== right) return direction * (left - right);
+        return nameOrder;
+    }
+    return direction * nameOrder;
+}
+
 function renderFileList(files) {
-    const listContainer = document.getElementById('file-browser-list');
-    const pathDisplay = document.getElementById('file-browser-current-path');
-
-    window.GmsFileNavigation.renderPath(pathDisplay, state.fileBrowser.currentPath);
-
-    if (files.length === 0) {
-        listContainer.innerHTML = '<div class="file-browser-item" style="cursor: default; color: var(--text-muted);">空目录</div>';
+    fileBrowserEntries = files.filter(file => file && typeof file.name === 'string' &&
+        (state.fileBrowser.mode === 'suite-retry' ? fileBrowserCanSelect(file) :
+            (file.type === 'directory' || fileBrowserCanSelect(file))));
+    syncFileBrowserSortHeading();
+    fileBrowserListedContext = fileBrowserContext();
+    window.GmsFileNavigation.renderPath(document.getElementById('file-browser-current-path'),
+        state.fileBrowser.mode === 'utility-tool' ? '可下载工具清单' : state.fileBrowser.currentPath);
+    const filter = document.getElementById('file-browser-filter');
+    if (filter) filter.value = '';
+    const type = document.getElementById('file-browser-type');
+    if (type) type.textContent = fileBrowserPolicy().label;
+    filterFileBrowser();
+}
+function filterFileBrowser({preserveSelection = false} = {}) {
+    if (fileBrowserRead || fileBrowserListedContext !== fileBrowserContext()) return;
+    const query = (document.getElementById('file-browser-filter')?.value || '').trim().toLowerCase();
+    const list = document.getElementById('file-browser-list');
+    const files = fileBrowserEntries.filter(file => file.name.toLowerCase().includes(query))
+        .sort(compareFileBrowserEntries);
+    const selected = preserveSelection && files.includes(state.fileBrowser.selectedFile)
+        ? state.fileBrowser.selectedFile : null;
+    state.fileBrowser.selectedFile = selected;
+    syncFileBrowserSelection();
+    if (!files.length) {
+        renderFileBrowserStatus(query ? '没有匹配文件' : '空目录或没有符合类型的文件');
         return;
     }
-
-    listContainer.innerHTML = '';
-    files.forEach(file => {
-        const item = document.createElement('div');
+    const fragment = document.createDocumentFragment();
+    for (const file of files) {
+        const item = document.createElement('tr');
         item.className = 'file-browser-item';
-        item.addEventListener('click', (event) => selectFileForSelection(file.name, file.type, event));
-        item.addEventListener('dblclick', () => openFileOrDirectory(file.name, file.type));
-
+        item.tabIndex = file === selected ? 0 : -1;
+        item.setAttribute('aria-selected', String(file === selected));
+        item.addEventListener('click', () => selectFileBrowserEntry(file, item));
+        item.addEventListener('dblclick', () => openFileBrowserEntry(file, item));
+        item.addEventListener('keydown', event => {
+            const rows = Array.from(list.querySelectorAll('.file-browser-item'));
+            const index = rows.indexOf(item);
+            let next;
+            if (event.key === 'ArrowDown') next = rows[Math.min(index + 1, rows.length - 1)];
+            else if (event.key === 'ArrowUp') next = rows[Math.max(index - 1, 0)];
+            else if (event.key === 'Home') next = rows[0];
+            else if (event.key === 'End') next = rows.at(-1);
+            else if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); openFileBrowserEntry(file, item); return; }
+            else if (event.key === ' ') { event.preventDefault(); selectFileBrowserEntry(file, item); return; }
+            else return;
+            event.preventDefault();
+            event.stopPropagation();
+            rows.forEach(row => { row.tabIndex = row === next ? 0 : -1; });
+            next?.focus();
+        });
+        const nameCell = document.createElement('td');
+        nameCell.className = 'file-browser-name-cell';
         const icon = document.createElement('span');
         icon.className = 'file-browser-icon';
+        icon.setAttribute('aria-hidden', 'true');
         icon.textContent = file.type === 'directory' ? '📁' : '📄';
-        item.appendChild(icon);
-
         const name = document.createElement('span');
         name.className = 'file-browser-name';
-        name.textContent = file.name;
-        item.appendChild(name);
-
-        const sizeInfo = document.createElement('span');
-        sizeInfo.className = 'file-browser-meta';
-        sizeInfo.style.textAlign = 'right';
-        sizeInfo.textContent = file.type === 'file' ? formatBytes(file.size, true) : '—';
-        item.appendChild(sizeInfo);
-
-        const mtime = document.createElement('span');
+        name.textContent = name.title = file.name;
+        nameCell.append(icon, name);
+        const size = document.createElement('td');
+        size.className = 'file-browser-meta';
+        size.textContent = file.type === 'directory' ? '未统计' :
+            file.size != null && Number.isFinite(Number(file.size)) && Number(file.size) >= 0
+                ? formatBytes(Number(file.size), true) : '—';
+        if (file.type === 'directory') size.title = '目录容量未递归统计，避免扫描大型工程或套件';
+        const mtime = document.createElement('td');
         mtime.className = 'file-browser-meta';
-        mtime.style.textAlign = 'right';
-        mtime.textContent = (file.modified || file.mtime) ? formatFileBrowserDate(file.modified || file.mtime) : '';
-        item.appendChild(mtime);
-
-        listContainer.appendChild(item);
-    });
-}
-
-function selectFileForSelection(name, type, sourceEvent) {
-    state.fileBrowser.selectedFile = { name, type };
-
-    document.querySelectorAll('.file-browser-item').forEach(item => {
-        item.classList.remove('selected');
-    });
-
-    const eventSource = sourceEvent || window.event;
-    if (eventSource && eventSource.currentTarget) {
-        eventSource.currentTarget.classList.add('selected');
+        mtime.textContent = formatFileBrowserDate(file.modified ?? file.mtime) || '—';
+        item.append(nameCell, size, mtime);
+        fragment.append(item);
     }
+    list.replaceChildren(fragment);
+    if (!selected) list.firstElementChild.tabIndex = 0;
 }
-
-function openFileOrDirectory(name, type) {
-    if (type === 'directory') {
-        if (state.fileBrowser.mode === 'utility-tool') {
-            const current = state.fileBrowser.currentPath;
-            const newPath = current ? current + '/' + name : name;
-            ut_loadToolDir(newPath);
-        } else {
-            const newPath = state.fileBrowser.currentPath === '/'
-                ? `/${name}`
-                : `${state.fileBrowser.currentPath}/${name}`;
-            loadFileDirectory(newPath);
-        }
-    } else {
-        // 双击文件：先选中再直接确认回填，省去手动点"确认"。
-        selectFileForSelection(name, type);
-        confirmFileSelection();
-    }
+function selectFileBrowserEntry(file, row) {
+    if (fileBrowserRead || fileBrowserListedContext !== fileBrowserContext() || !ModalManager.isOpen('file-browser-modal')) return;
+    state.fileBrowser.selectedFile = file;
+    document.querySelectorAll('#file-browser-list .file-browser-item').forEach(item => {
+        item.setAttribute('aria-selected', String(item === row));
+        item.tabIndex = item === row ? 0 : -1;
+    });
+    syncFileBrowserSelection();
+}
+function openFileBrowserEntry(file, row) {
+    selectFileBrowserEntry(file, row);
+    if (state.fileBrowser.selectedFile !== file) return;
+    if (state.fileBrowser.mode === 'suite-retry') confirmFileSelection();
+    else if (file.type === 'directory') loadFileDirectory(fileBrowserPath(file.name));
+    else if (fileBrowserCanSelect(file)) confirmFileSelection();
 }
 
 function closeFileBrowserModal() {
+    // ModalManager also calls this reset on Escape, closeAll and page teardown.
     ModalManager.close('file-browser-modal');
-    state.fileBrowser.selectedFile = null;
-    const workerRow = document.getElementById('file-browser-worker-row');
-    if (workerRow) {
-        workerRow.style.display = 'none';
-    }
+    resetServerFileBrowser();
 }
 
 function confirmFileSelection() {
     const targetInput = document.getElementById(state.fileBrowser.targetInputId);
 
-    if (!state.fileBrowser.selectedFile) {
+    if (!ModalManager.isOpen('file-browser-modal') || fileBrowserRead || fileBrowserListedContext !== fileBrowserContext() ||
+            !fileBrowserCanSelect(state.fileBrowser.selectedFile) ||
+            !fileBrowserEntries.includes(state.fileBrowser.selectedFile)) {
         showToast('请先选择一个文件', 'warning');
         return;
     }
 
     const selectedItem = state.fileBrowser.selectedFile;
     const isDirectory = selectedItem.type === 'directory';
+    rememberFileBrowserPath();
 
     let fullPath;
-    if (state.fileBrowser.mode === 'retry') {
-        if (isDirectory) {
-            // 重试模式选择目录时使用当前路径。
-            fullPath = state.fileBrowser.currentPath;
-        } else {
-            fullPath = `${state.fileBrowser.currentPath}/${selectedItem.name}`;
-        }
+    if (state.fileBrowser.mode === 'suite-retry') {
+        const onSelect = serverFileSelection;
+        closeFileBrowserModal();
+        onSelect?.(selectedItem.name);
+    } else if (state.fileBrowser.mode === 'retry') {
+        fullPath = fileBrowserPath(selectedItem.name);
 
         if (targetInput) {
             targetInput.value = fullPath;
@@ -537,7 +686,7 @@ function confirmFileSelection() {
             showToast('请选择一个镜像文件，而非文件夹', 'warning');
             return;
         }
-        fullPath = `${state.fileBrowser.currentPath}/${selectedItem.name}`;
+        fullPath = fileBrowserPath(selectedItem.name);
         if (targetInput) {
             targetInput.value = fullPath;
             state.gsiSystemFile = null;
@@ -551,7 +700,7 @@ function confirmFileSelection() {
             showToast('请选择一个镜像文件，而非文件夹', 'warning');
             return;
         }
-        fullPath = `${state.fileBrowser.currentPath}/${selectedItem.name}`;
+        fullPath = fileBrowserPath(selectedItem.name);
         if (targetInput) {
             targetInput.value = fullPath;
             state.gsiSystemWorkerSource = {
@@ -568,14 +717,14 @@ function confirmFileSelection() {
         closeFileBrowserModal();
     } else if (state.fileBrowser.mode === 'gsi-script') {
         // For GSI script, use the selected path directly
-        fullPath = `${state.fileBrowser.currentPath}/${selectedItem.name}`;
+        fullPath = fileBrowserPath(selectedItem.name);
         if (targetInput) {
             targetInput.value = fullPath;
             addLogEntry(`已选择GSI脚本: ${fullPath}`, 'info');
         }
         closeFileBrowserModal();
     } else if (state.fileBrowser.mode === 'gsi-vendor') {
-        fullPath = `${state.fileBrowser.currentPath}/${selectedItem.name}`;
+        fullPath = fileBrowserPath(selectedItem.name);
         if (targetInput) {
             targetInput.value = fullPath;
             state.gsiVendorFile = null;
@@ -587,7 +736,17 @@ function confirmFileSelection() {
         }
         closeFileBrowserModal();
     } else if (state.fileBrowser.mode === 'firmware') {
-        fullPath = `${state.fileBrowser.currentPath}/${selectedItem.name}`;
+        if (isDirectory || !/\.img$/i.test(selectedItem.name)) {
+            showToast('请选择 .img 固件文件，而非文件夹', 'warning');
+            return;
+        }
+        fullPath = String(state.fileBrowser.currentPath || '').replace(/\/+$/, '') + '/' + selectedItem.name;
+        const onSelect = serverFileSelection;
+        if (onSelect) {
+            closeFileBrowserModal();
+            onSelect(fullPath);
+            return;
+        }
         if (targetInput) {
             targetInput.value = fullPath;
             // Preserve input notifications for any other path consumers.
@@ -604,7 +763,7 @@ function confirmFileSelection() {
             showToast('请选择一个固件文件，而非文件夹', 'warning');
             return;
         }
-        fullPath = `${state.fileBrowser.currentPath}/${selectedItem.name}`;
+        fullPath = fileBrowserPath(selectedItem.name);
         if (targetInput) {
             const defaults = firmwareShareDefaults();
             const user = state.fileBrowser.remoteUser || defaults.user;
@@ -643,7 +802,7 @@ function confirmFileSelection() {
         }
         closeFileBrowserModal();
     } else {
-        fullPath = `${state.fileBrowser.currentPath}/${selectedItem.name}`;
+        fullPath = fileBrowserPath(selectedItem.name);
         if (targetInput) {
             targetInput.value = fullPath;
             addLogEntry(`已选择文件: ${fullPath}`, 'info');
@@ -653,7 +812,8 @@ function confirmFileSelection() {
 }
 
 function navigateToParent() {
-    const currentPath = state.fileBrowser.currentPath;
+    if (state.fileBrowser.mode === 'suite-retry') return;
+    const currentPath = String(state.fileBrowser.currentPath || '').replace(/\/+$/, '');
 
     if (state.fileBrowser.mode === 'utility-tool') {
         if (!currentPath || !currentPath.includes('/')) {
@@ -661,7 +821,7 @@ function navigateToParent() {
             return;
         }
         const parentPath = currentPath.substring(0, currentPath.lastIndexOf('/'));
-        ut_loadToolDir(parentPath);
+        loadFileDirectory(parentPath);
         return;
     }
 
@@ -675,40 +835,8 @@ function navigateToParent() {
 }
 
 function navigateToRoot() {
-    if (state.fileBrowser.mode === 'utility-tool') {
-        ut_loadToolDir('');
-        return;
-    }
-
-    if (state.fileBrowser.mode === 'gsi-system-worker') {
-        loadFileDirectory('');
-        addLogEntry('导航到 Worker 套件目录 (GMS-Suite)', 'info');
-        return;
-    }
-
-    if (state.fileBrowser.mode === 'retry' && state.fileBrowser.clusterWorkerId) {
-        loadFileDirectory('results');
-        addLogEntry('导航到 Worker 测试报告目录: results', 'info');
-        return;
-    }
-
-    const rootPath = getDefaultSuitesPath();
-
-    // Always navigate to GMS-Suite root directory
-    loadFileDirectory(rootPath);
-    addLogEntry(`导航到根目录: ${rootPath}`, 'info');
+    loadFileDirectory(fileBrowserRoot);
 }
-
 function refreshCurrentDirectory() {
-    const currentPath = state.fileBrowser.currentPath;
-    if (state.fileBrowser.mode === 'utility-tool') {
-        ut_loadToolDir(currentPath || '');
-        return;
-    }
-    if (currentPath) {
-        loadFileDirectory(currentPath);
-        addLogEntry(`刷新目录: ${currentPath}`, 'info');
-    } else {
-        showToast('没有可刷新的目录', 'warning');
-    }
+    loadFileDirectory(fileBrowserRequestedPath);
 }

@@ -113,7 +113,7 @@ async def test_vpn_status_handler_forwards_request_to_human_only_route(monkeypat
     assert result.success
     assert "已连接" in result.formatted_text
     assert len(calls) == 1
-    assert calls[0][0] == ("features.system.integrations", "get_vpn_status")
+    assert calls[0][0] == ("features.system", "get_vpn_status")
     assert calls[0][1]["request"] is request
     assert calls[0][1]["api_path"] == "/api/vpn/status"
     assert calls[0][1]["method"] == "GET"

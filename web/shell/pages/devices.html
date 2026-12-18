@@ -158,16 +158,16 @@
                         <input id="aoa-command-file" type="file" accept="application/json,.json" hidden>
                         <div id="aoa-calibration-status" class="aoa-calibration-status" title="触摸映射状态：未标定时按屏幕显示分辨率把投屏坐标换算为 HID 触摸轴，可能存在偏移（未验证）；点击左侧“触摸标定”可实测修正。">触摸映射：未标定，使用显示分辨率按轴换算</div>
                         <div class="aoa-command-table">
-                            <div class="aoa-command-list-header ui-scroll--stable">
+                            <div class="aoa-command-list-header ui-table-fixed-head ui-scroll--stable">
                                 <span class="aoa-command-label">命令</span>
                                 <span class="aoa-comment-label">注释</span>
                                 <span class="aoa-actions-label">
                                     <span>操作</span>
                                     <span class="aoa-debug-cluster">
-                                        <label class="aoa-debug-option" title="单条调试复用整段回放相同的 HID 通道；空闲 2 分钟或会话满 15 分钟后清理">
+                                        <label class="aoa-debug-option ui-choice-row" title="单条调试复用整段回放相同的 HID 通道；空闲 2 分钟或会话满 15 分钟后清理">
                                             <input id="aoa-debug-keep" type="checkbox" checked data-change="aoaDebugKeepChanged"><span>保持连接</span>
                                         </label>
-                                        <button id="aoa-debug-end" class="btn-xxs" type="button" data-click="aoaDebugEnd" disabled data-busy-size="plain">结束调试</button>
+                                        <button id="aoa-debug-end" class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaDebugEnd" disabled data-busy-size="plain">结束调试</button>
                                     </span>
                                 </span>
                             </div>
@@ -206,12 +206,14 @@
                                         <button class="ui-control ui-control--dense btn-xxs btn-primary" type="button" data-click="aoaSaveRecording" data-aoa-edit aria-label="保存当前命令" title="保存当前命令" data-busy-size="short">保存</button>
                                     </div>
                                 </div>
-                                <label>输入模式<select id="aoa-hid-touch-mode" class="ui-control ui-control--dense btn-xxs" data-change="aoaHidModeChanged">
+                                <label><span>恢复场景</span><select id="aoa-recovery-scene" class="ui-control ui-control--dense" data-change="aoaRecoverySceneChanged"></select></label>
+                                <label><span>恢复方案</span><input id="aoa-recovery-group" class="ui-control ui-control--dense" maxlength="120" data-aoa-edit placeholder="同设备两阶段使用相同方案名"></label>
+                                <label><span>输入模式</span><select id="aoa-hid-touch-mode" class="ui-control ui-control--dense btn-xxs" data-change="aoaHidModeChanged">
                                     <option value="direct" selected>直接触摸（标准映射优先）</option>
                                     <option value="pointer">兼容鼠标（旧配置兼容）</option>
                                 </select></label>
-                                <label>稳定等待(秒)<input class="ui-control ui-control--dense" id="aoa-hid-settle" type="number" min="0" max="10" step="0.5" value="2" title="每条输入后等待输入法/输入设备注册稳定的秒数" data-change="aoaHidSettleChanged" data-aoa-edit></label>
-                                <label class="aoa-field-wide">回放方式<select id="aoa-hid-session-mode" class="ui-control ui-control--dense btn-xxs" data-change="aoaSessionModeChanged">
+                                <label><span>稳定等待(秒)</span><input class="ui-control ui-control--dense" id="aoa-hid-settle" type="number" min="0" max="10" step="0.5" value="2" title="每条输入后等待输入法/输入设备注册稳定的秒数" data-change="aoaHidSettleChanged" data-aoa-edit></label>
+                                <label><span>回放方式</span><select id="aoa-hid-session-mode" class="ui-control ui-control--dense btn-xxs" data-change="aoaSessionModeChanged">
                                     <option value="continuous">连续回放（保持 USB/HID 连接，较快）</option>
                                     <option value="per_command">按单条方式回放（每条恢复 USB，较慢）</option>
                                 </select></label>
@@ -219,58 +221,26 @@
                             <div class="aoa-muted">兼容鼠标会显示 Mouse；输入设备注册后等待稳定。</div>
                         </div>
                         <div class="aoa-config-group aoa-profile-library">
-                            <div class="aoa-field">
-                                <label for="aoa-replay-profile">已保存配置</label>
-                                <div class="aoa-profile-picker">
-                                    <select id="aoa-replay-profile" class="ui-control ui-control--dense btn-xxs" data-change="aoaProfileSelectionChanged"></select>
-                                    <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaLoadSelectedProfile" data-aoa-edit aria-label="载入选中配置" title="载入选中配置" data-busy-size="short">载入</button>
-                                    <button class="ui-control ui-control--dense btn-xxs btn-danger-quiet" type="button" data-click="aoaProfileDeleteSelected" data-aoa-edit aria-label="删除配置" title="删除配置" data-busy-size="short">删除</button>
-                                </div>
+                            <strong class="aoa-subheading">加载配置</strong>
+                            <div class="aoa-form-grid">
+                                <label for="aoa-scene-filter"><span>场景筛选</span><select id="aoa-scene-filter" class="ui-control ui-control--dense" data-change="aoaRenderProfiles"></select></label>
+                                <label for="aoa-replay-profile"><span>配置选择</span><select id="aoa-replay-profile" class="ui-control ui-control--dense btn-xxs" data-change="aoaProfileSelectionChanged"></select></label>
                             </div>
                             <div id="aoa-profile-summary" class="aoa-profile-summary">暂无配置</div>
+                            <div class="aoa-inline-actions aoa-profile-actions">
+                                <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaLoadSelectedProfile" data-aoa-edit aria-label="载入选中配置" title="载入选中配置" data-busy-size="short">载入</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaCopyProfileDraft" data-aoa-edit data-busy-size="long">复制为新配置</button>
+                                <button class="ui-control ui-control--dense btn-xxs btn-danger-quiet" type="button" data-click="aoaProfileDeleteSelected" data-aoa-edit aria-label="删除配置" title="删除配置" data-busy-size="short">删除</button>
+                            </div>
                         </div>
-                        <details class="aoa-config-group aoa-semantic-tools">
-                            <summary>类别认证 / 语义模板 / 固件声明</summary>
-                            <p class="aoa-muted">在安装安全标定应用的参考设备上验证；同类至少两台独立设备的 Worker 回执才能签发认证。只复用已验证的固件和显示配置。</p>
-                            <label class="aoa-field">参考显示器 ID<input class="ui-control ui-control--dense" id="aoa-reference-display" type="number" min="0" max="255" value="0" data-aoa-edit></label>
-                            <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaVerifyClassReference" data-aoa-run data-busy-size="long">验证录制设备 direct 输入</button>
-                            <label class="aoa-field">参考验证命令 ID（每行一条）<textarea id="aoa-reference-receipts" rows="2" data-aoa-edit></textarea></label>
-                            <label class="aoa-field">认证名称<input class="ui-control ui-control--dense" id="aoa-certificate-label" type="text" maxlength="128" data-aoa-edit></label>
-                            <div class="aoa-inline-actions">
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaIssueClassCertificate" data-aoa-run data-busy-size="plain">签发认证</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaRefreshClassCertificates" data-aoa-run data-busy-size="plain">刷新认证</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaRevokeClassCertificate" data-aoa-run data-busy-size="long">撤销选中认证</button>
-                            </div>
-                            <select id="aoa-class-certificates" class="ui-control ui-control--dense btn-xxs" aria-label="设备类别认证"></select>
-                            <label class="aoa-field">模板使用的认证 ID<textarea id="aoa-template-certificates" rows="2" data-aoa-edit></textarea></label>
-                            <label class="aoa-field">目标显示器 ID<input class="ui-control ui-control--dense" id="aoa-template-display" type="number" min="0" max="255" value="0" data-aoa-edit></label>
-                            <label class="aoa-field">语义模板 JSON<textarea id="aoa-semantic-template" rows="6" maxlength="65536" spellcheck="false" data-aoa-edit></textarea></label>
-                            <div class="aoa-inline-actions">
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaTemplateRead" data-aoa-edit data-busy-size="long">读取当前模板</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaTemplateApply" data-aoa-edit data-busy-size="long">应用到当前命令</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaResolveSemanticTemplate" data-aoa-run data-busy-size="long">按目标匹配模板</button>
-                            </div>
-                            <p class="aoa-muted">语义回放逐步检查页面；无 ADB 时须使用已绑定的外部画面源。配置可随 JSON 导入导出。</p>
-                            <label class="aoa-field">画面参考区域（左,上,右,下，0..1）<input class="ui-control ui-control--dense" id="aoa-reference-roi" type="text" value="0,0,1,1" data-aoa-edit></label>
-                            <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaCapturePageReference" data-aoa-run data-busy-size="long">采集目标页面参考</button>
-                            <textarea id="aoa-frame-reference" rows="3" readonly aria-label="页面参考断言 JSON"></textarea>
-                            <strong class="aoa-subheading">目标固件兼容声明</strong>
-                            <p class="aoa-muted">填写已实测的目标固件 SHA-256、刷后环境及验证记录；无声明时「读取固件声明」会按烧写目标设备生成环境草稿。源设备环境不能替代刷后环境；触摸恢复还需有效标定或类别认证。</p>
-                            <label class="aoa-field">固件声明 JSON<textarea id="aoa-firmware-declaration" rows="6" maxlength="8192" spellcheck="false" data-aoa-edit></textarea></label>
-                            <div class="aoa-inline-actions">
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaFirmwareDeclarationRead" data-aoa-edit data-busy-size="long">读取固件声明</button>
-                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaFirmwareDeclarationApply" data-aoa-edit data-busy-size="long">应用固件声明</button>
-                            </div>
-                        </details>
-                        <div id="aoa-result" class="aoa-result" tabindex="0" aria-label="AOA 执行结果" hidden></div>
                         <div class="aoa-target-section">
-                            <div class="aoa-subheading">回放</div>
+                            <strong class="aoa-subheading">设备回放</strong>
                             <div class="aoa-device-selectors">
-                                <label>Worker<select id="aoa-replay-worker" class="ui-control ui-control--dense btn-xxs" data-change="aoaReplayWorkerChanged"></select></label>
-                                <label>目标设备<select id="aoa-replay-device" class="ui-control ui-control--dense ui-device-select"></select></label>
+                                <label><span>Worker</span><select id="aoa-replay-worker" class="ui-control ui-control--dense btn-xxs" data-change="aoaReplayWorkerChanged"></select></label>
+                                <label><span>目标设备</span><select id="aoa-replay-device" class="ui-control ui-control--dense ui-device-select"></select></label>
                             </div>
                             <div class="aoa-replay-runner">
-                                <label>ADB 等待(秒)<input class="ui-control ui-control--dense" id="aoa-replay-wait" type="number" min="1" max="600" value="60" title="回放结束后等待 ADB 恢复的秒数"></label>
+                                <label><span>ADB等待(秒)</span><input class="ui-control ui-control--dense" id="aoa-replay-wait" type="number" min="1" max="600" value="60" title="回放结束后等待 ADB 恢复的秒数"></label>
                                 <div class="aoa-inline-actions aoa-replay-actions">
                                     <button class="ui-control ui-control--dense btn-xxs" type="button" data-click="aoaProbeStart" data-aoa-run data-busy-size="plain">探测 AOA</button>
                                     <button class="ui-control ui-control--dense btn-xs btn-primary" type="button" data-click="aoaReplaySelected" data-aoa-run data-busy-size="plain">开始回放</button>
@@ -278,6 +248,26 @@
                             </div>
                             <div class="aoa-muted">回放期间 ADB 会断开；若恢复后显示 unauthorized，请在设备上确认“允许 USB 调试”。</div>
                         </div>
+                        <div id="aoa-result" class="aoa-result" tabindex="0" aria-label="AOA 执行结果" hidden></div>
+                        <details class="aoa-config-group aoa-compatibility-tools" id="aoa-compatibility-tools" hidden>
+                            <summary>固件 / GSI 兼容声明</summary>
+                            <strong class="aoa-subheading">目标固件兼容声明</strong>
+                            <p class="aoa-muted">填写已实测的目标固件 SHA-256、刷后环境及验证记录；无声明时「读取固件声明」会按烧写目标设备生成环境草稿。源设备环境不能替代刷后环境；触摸恢复还需有效标定或类别认证。</p>
+                            <label class="aoa-field">固件声明 JSON<textarea id="aoa-firmware-declaration" rows="6" maxlength="8192" spellcheck="false" data-aoa-edit></textarea></label>
+                            <div class="aoa-inline-actions">
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaFirmwareDeclarationRead" data-aoa-edit data-busy-size="long">读取固件声明</button>
+                                <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaFirmwareDeclarationApply" data-aoa-edit data-busy-size="long">应用固件声明</button>
+                            </div>
+                            <div id="aoa-gsi-declaration-tools" hidden>
+                                <strong class="aoa-subheading">GSI 镜像兼容声明</strong>
+                                <p class="aoa-muted">仅填入实机验证的镜像摘要和证据；草稿不能用于自动恢复。</p>
+                                <label class="aoa-field">GSI 声明 JSON<textarea id="aoa-gsi-declaration" rows="6" maxlength="8192" spellcheck="false" data-aoa-edit></textarea></label>
+                                <div class="aoa-inline-actions">
+                                    <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaGsiDeclarationRead" data-aoa-edit data-busy-size="long">读取声明</button>
+                                    <button class="ui-control ui-control--dense btn-xs" type="button" data-click="aoaGsiDeclarationApply" data-aoa-edit data-busy-size="long">应用声明</button>
+                                </div>
+                            </div>
+                        </details>
                     </section>
                 </div>
             </div>

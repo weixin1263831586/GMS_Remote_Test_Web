@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from features.automation import register_worker_status_port
+from features.automation import register_run_system_event_port, register_worker_status_port
 from features.cluster import register_cluster_port
 from features.devices.inventory.host import register_devices_port
 from features.email import (
@@ -140,6 +140,7 @@ def _wire_cross_feature_services(runtime_settings: RuntimeSettings = settings) -
     """
     register_cluster_port()
     register_worker_status_port()
+    register_run_system_event_port()
     register_devices_port()
     from features.gerrit import gerrit_config_manager, query_gerrit_dual_mode
     from features.gms.mainline_queries import configure_gerrit_match_access

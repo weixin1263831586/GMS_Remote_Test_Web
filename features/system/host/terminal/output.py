@@ -48,6 +48,7 @@ class LocalPtyChannel:
         self.pid, self.fd = pty.fork()
         self.closed = False
         self._reaped = False
+        self._exit_status: int | None = None
 
         if self.pid == 0:
             try:
@@ -96,6 +97,14 @@ class LocalPtyChannel:
         packed = struct.pack("HHHH", height, width, 0, 0)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, packed)
 
+    def exit_status_ready(self) -> bool:
+        if not self.closed:
+            self._reap_child(block=False)
+        return self._exit_status is not None
+
+    def recv_exit_status(self) -> int:
+        return self._exit_status if self._exit_status is not None else -1
+
     def close(self) -> None:
         if self.closed:
             return
@@ -133,8 +142,10 @@ class LocalPtyChannel:
         self._reap_child(block=True)
 
     def _reap_child(self, *, block: bool) -> bool:
+        if self._reaped:
+            return True
         try:
-            waited_pid, _status = os.waitpid(
+            waited_pid, status = os.waitpid(
                 self.pid, 0 if block else os.WNOHANG
             )
         except ChildProcessError:
@@ -144,6 +155,7 @@ class LocalPtyChannel:
             return False
         if waited_pid == self.pid:
             self._reaped = True
+            self._exit_status = os.waitstatus_to_exitcode(status)
             return True
         return False
 
@@ -155,6 +167,7 @@ def release_recorded_terminal_claim(
     device_key: str = "",
     lease_id: str = "",
     generation: Any = None,
+    remote_pending: bool = False,
 ) -> None:
     """Release one terminal claim only while the recorded lease is still current.
 
@@ -167,15 +180,40 @@ def release_recorded_terminal_claim(
     lease = str(lease_id or "")
     if not device or not lease or generation is None or generation == "":
         return
+    if remote_pending:
+        current = registry.active_claim(device)
+        if current and (current["id"], current["generation"], current["source_id"]) == (
+            lease, int(generation), str(source_id),
+        ):
+            registry.isolate_task_anchors(
+                [(device, lease, int(generation))], owner_id=current["owner_id"],
+                source_id=str(source_id), reason="ADB terminal remote exit unconfirmed",
+            )
+        return
     registry.release_operation_if_current(
         device, lease, int(generation), str(source_id), status="released",
     )
+
+
+def _terminal_exit_confirmed(channel: Any) -> bool:
+    # Only read an already observed process status, never block waiting for
+    # a broken SSH connection. A close without status (Paramiko -1) is not proof.
+    try:
+        return bool(channel and channel.exit_status_ready() is True
+                    and type(code := channel.recv_exit_status()) is int and code == 0)
+    except Exception:
+        return False
 
 
 def close_terminal_session_resources(session_info: dict[str, Any]) -> None:
     mode = session_info.get("mode")
     channel = session_info.get("channel")
     ssh = session_info.get("ssh")
+    # The ADB process replaces the host shell. Sample its natural exit
+    # status before closing/killing the transport; never use a forced reap.
+    pending = bool(session_info.get("remote_pending"))
+    if pending:
+        pending = not _terminal_exit_confirmed(channel)
     try:
         if channel:
             channel.close()
@@ -196,6 +234,7 @@ def close_terminal_session_resources(session_info: dict[str, Any]) -> None:
             device_key=str(session_info.get("device_key") or ""),
             lease_id=str(session_info.get("claim_id") or ""),
             generation=session_info.get("claim_generation"),
+            remote_pending=pending,
         )
     except Exception:
         logger.exception(

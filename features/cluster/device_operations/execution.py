@@ -12,7 +12,7 @@ from foundation.remote_execution import (
     finalize_device_execution,
 )
 
-from ..operation_guards import release_current_operation_claim
+from ..operation_guards import DeviceClaimConflictError, release_current_operation_claim
 from ..operation_guards import (
     release_source_for_owner as release_source_for_owner,
 )
@@ -29,6 +29,13 @@ def device_action_claim_payload(
     owner_id: str, *, username: str = "",
 ) -> dict:
     """Fence every target while preserving the lifetime of borrowed claims.
+
+    ``lease_tokens`` carry only the requested execution targets, so a Worker
+    validates the fencing of devices it actually runs. ``release_claim_fences``
+    records every lease this call acquired, including physical siblings on
+    another Worker (an ADB Proxy target also locks its source device), and is
+    released only when this call actually acquired claims. Borrowed reservation
+    rows are never in that list: their umbrella holder owns them.
 
     Only reservation claims may be borrowed (the holder's flash→test
     workflow umbrella). cluster-job claims are NOT borrowable: mutating a
@@ -53,6 +60,8 @@ def device_action_claim_payload(
                 source_type="cluster-device-action", source_id=source_id,
                 ttl_seconds=3600, username=username,
             ))
+        except DeviceClaimConflictError as exc:
+            raise exc.to_api_error() from exc
         except ValueError as exc:
             raise ApiError.conflict(
                 str(exc),
@@ -64,8 +73,16 @@ def device_action_claim_payload(
         "claim_source_id": source_id,
         "release_claim_on_terminal": bool(missing),
         "lease_tokens": tokens,
-        "release_lease_tokens": [token for token in tokens if token["device_id"] in missing],
     }
+    if missing:
+        # Physical siblings can live on another Worker (an ADB Proxy target also
+        # locks its source device). They must not fence the Worker, but they are
+        # this operation's leases and would otherwise stay locked after a clean
+        # exit. Borrowed reservation rows are excluded: their umbrella owns them.
+        payload["release_claim_fences"] = repository.claim_fencing_tokens(
+            [record for record in records if record.get("source_id") == source_id],
+            operation_id,
+        )
     try:
         if borrowed:
             repository.protect_borrowed_claims(worker_id, borrowed)
@@ -100,31 +117,43 @@ def operation_claim_payload(
         repository.protect_borrowed_claims(worker_id, records)
         claim_source = expected_source
         release_on_terminal = False
-    else:
-        claim_source = f"operation:{operation_id}"
-        try:
-            records = repository.acquire_device_operation_claim(
-                worker_id,
-                [device_id],
-                owner_id=owner_id,
-                source_type="cluster-firmware",
-                source_id=claim_source,
-                ttl_seconds=6 * 60 * 60,
-                username=username,
-            )
-        except ValueError as exc:
-            raise ApiError.conflict(
-                str(exc),
-                next_actions=({"action": "Wait for the active device claim to finish or review-release it"},),
-            ) from exc
-        release_on_terminal = True
+        return {
+            "owner_id": owner_id,
+            "claim_source_id": claim_source,
+            "release_claim_on_terminal": release_on_terminal,
+            "lease_tokens": repository.claim_fencing_tokens(
+                records, operation_id, device_ids={device_id}
+            ),
+        }
+    claim_source = f"operation:{operation_id}"
+    try:
+        records = repository.acquire_device_operation_claim(
+            worker_id,
+            [device_id],
+            owner_id=owner_id,
+            source_type="cluster-firmware",
+            source_id=claim_source,
+            ttl_seconds=6 * 60 * 60,
+            username=username,
+        )
+    except DeviceClaimConflictError as exc:
+        raise exc.to_api_error() from exc
+    except ValueError as exc:
+        raise ApiError.conflict(
+            str(exc),
+            next_actions=({"action": "Wait for the active device claim to finish or review-release it"},),
+        ) from exc
     return {
         "owner_id": owner_id,
         "claim_source_id": claim_source,
-        "release_claim_on_terminal": release_on_terminal,
+        "release_claim_on_terminal": True,
         "lease_tokens": repository.claim_fencing_tokens(
             records, operation_id, device_ids={device_id}
         ),
+        # Every row this acquire created (USB-port and ADB Proxy source
+        # siblings included) is released on terminal; the fencing tokens stay
+        # restricted to the requested execution target.
+        "release_claim_fences": repository.claim_fencing_tokens(records, operation_id),
     }
 
 
@@ -327,14 +356,15 @@ def execute_local_operation(repository, command: dict, execute) -> None:
             stop_requested=stop_requested,
         )
         cleanup_errors = outcome["cleanup_errors"]
-        cancelled = outcome["cancelled"]
         retain_lock = outcome["retain_lock"]
         remote_fields = outcome["remote_fields"]
         repository.ack_command(command["worker_id"], command["id"], {
             "status": status, "error": str(exc),
             "result": {**getattr(exc, "aoa_result", {}),
                        "success": False,
-                       "reconcile_required": bool(cleanup_errors) or not cancelled or retain_lock,
+                       # 只有退出未确认或清理失败才需要人工对账；已确认的普通失败
+                       # 必须能自动释放设备锁与预约，不能因失败本身永久占用设备。
+                       "reconcile_required": bool(cleanup_errors) or retain_lock,
                        "retain_device_lock": retain_lock,
                        "cleanup_errors": cleanup_errors,
                        **remote_fields},

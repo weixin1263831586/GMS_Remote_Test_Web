@@ -149,9 +149,6 @@ install -m 755 "${PROJECT_ROOT}/tools/upgrade_tool" \
     "${INSTALL_ROOT}/tools/upgrade_tool"
 install -m 644 "${PROJECT_ROOT}/tools/misc.img" \
     "${INSTALL_ROOT}/tools/misc.img"
-rm -rf "${INSTALL_ROOT}/tools/scrcpy-linux-x86_64-v3.3.4"
-tar -xzf "${PROJECT_ROOT}/tools/scrcpy-linux-x86_64-v3.3.4.tar.gz" \
-    -C "${INSTALL_ROOT}/tools"
 for platform_tool in adb fastboot; do
     install -m 755 "${SOFTWARE_ROOT}/platform-tools/${platform_tool}" \
         "${INSTALL_ROOT}/tools/${platform_tool}"

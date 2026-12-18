@@ -8,6 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 
+
 ROOT = Path(__file__).resolve().parents[2]
 # Every tracked package declaration must be classified. A new component needs
 # an explicit ownership decision; do not silently add a second version source.

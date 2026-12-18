@@ -1,6 +1,6 @@
 from .access import can_access_report, filter_accessible_reports
 from .analysis_agent import ReportAnalysisAgent, ReportScanIncompleteError
-from .api import diagnose_report_failure
+from .api import diagnose_report_failure, knowledgebase_search, knowledgebase_stats
 from .api_helpers import ReportDiagnosisRequest, resolve_redmine_knowledge_service
 from .archive import ReportAnalyzer
 from .diagnosis_service import ReportDiagnosisPermissionError, diagnose_report
@@ -29,6 +29,8 @@ __all__ = [
     "diagnose_report",
     "diagnose_report_failure",
     "filter_accessible_reports",
+    "knowledgebase_search",
+    "knowledgebase_stats",
     "report_client_display_id",
     "report_name_from_result_dir",
     "resolve_redmine_knowledge_service",

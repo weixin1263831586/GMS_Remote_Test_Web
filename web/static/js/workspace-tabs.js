@@ -6,9 +6,7 @@
     function hasModal() {
         return Array.from(document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]'))
             .some(node => {
-                // Animated drawers may retain a layout box while closed.
-                // Respect the modal lifecycle's semantic visibility, including
-                // inactive dialogs in a stack, before checking rendered geometry.
+                // Animated drawers may retain a layout box while closed; honour modal-lifecycle semantic visibility (incl. inactive stacked dialogs) before rendered geometry.
                 if (node.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
                 return node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible';
             });
@@ -40,8 +38,7 @@
         return target === document.body || target === document.documentElement
             || !!(row && target?.matches?.('[role="tab"]') && target.parentElement === row && available(target));
     }
-    // One policy for all primary workspace tabs, including dynamic sessions.
-    // Keyboard activation follows the same click path as pointer activation.
+    // One policy for all primary workspace tabs incl. dynamic sessions; keyboard activation uses the same click path as pointer activation.
     function navigatePrimary(key, {fromShell = false} = {}) {
         if (!isTabNavigationKey(key) || hasModal()) return false;
         const row = primaryRow();
@@ -77,8 +74,7 @@
         if (target.left < bounds.left) row.scrollLeft += target.left - bounds.left;
         else if (target.right > bounds.right) row.scrollLeft += target.right - bounds.right;
     }
-    // Programmatic selection (e.g. profile restore) may update the selected
-    // tab, but may only transfer focus if the tab row already owns it.
+    // Programmatic selection (e.g. profile restore) may update the selected tab but moves focus only when the tab row already owns it.
     function reconcileSelection(row = primaryRow()) {
         if (!row) return;
         const tabs = Array.from(row.querySelectorAll(':scope > [role="tab"]'));
@@ -107,8 +103,7 @@
         if (!tab) return;
         revealTab(tab);
     });
-    /* Use one close target and Delete behavior for file and console sessions.
-       The caller owns session disposal and returns the live focus target. */
+    /* One close target and Delete behavior for file/console sessions; callers own session disposal and return the live focus target. */
     function appendClosable(tab, {label, title, onClose}) {
         const caption = tab.querySelector('.workspace-file-tab-label') || document.createElement('span');
         caption.className = 'workspace-file-tab-label';
@@ -133,8 +128,7 @@
         if (!close.parentElement) tab.append(close);
         return {caption, close};
     }
-    // Rehydrate a declared dynamic collection without opening resources. The
-    // owner later reconciles these nodes with authorized server results.
+    // Rehydrate a declared dynamic collection without opening resources; owner reconciles these nodes with authorized server results later.
     function restoreCollection(group) {
         const data = group.dataset;
         const saved = window.GmsPageRefresh.tabs.readState(data.collectionStateKey, {

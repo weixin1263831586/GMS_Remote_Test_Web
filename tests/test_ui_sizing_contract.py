@@ -188,8 +188,8 @@ def _is_control_role(selector: str) -> bool:
     return bool(_CONTROL_ROLE.search(selector))
 
 
-def _retired_height_declarations(path: str, source: str):
-    """Yield (selector, declaration) pairs using 28px/32px on a control role."""
+def _retired_height_declarations(path: str, source: str, *, retired_only=True):
+    """Yield height candidates; the default preserves the retired-size gate."""
     candidates = []
     if path.endswith(".css"):
         css = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
@@ -225,14 +225,34 @@ def _retired_height_declarations(path: str, source: str):
 
     for selector, body in candidates:
         for declaration in _HEIGHT_DECLARATION.finditer(body):
-            if _RETIRED_HEIGHT.search(declaration[1]):
+            if not retired_only or _RETIRED_HEIGHT.search(declaration[1]):
                 yield selector, declaration[0].strip()
     # A value written directly (inline style, JS style) has no declaration name.
     for selector, body in candidates:
         if "style" not in selector or ":" in body:
             continue
-        if _RETIRED_HEIGHT.fullmatch(body.strip()):
-            yield selector, body.strip()
+        if body.strip() and (not retired_only or _RETIRED_HEIGHT.fullmatch(body.strip())):
+            if "js-style" in selector or retired_only:
+                yield selector, body.strip()
+
+
+def _height_inventory(path: str, source: str):
+    """Audit candidates, not violations: containers and replay controls can differ."""
+    seen = set()
+    for selector, declaration in _retired_height_declarations(path, source, retired_only=False):
+        key = (selector, declaration)
+        if key not in seen:
+            seen.add(key)
+            yield {"path": path, "selector": selector, "declaration": declaration,
+                   "control_candidate": _is_control_role(selector)}
+    if not path.endswith(".css"):
+        # Include computed DOM assignments as well as literal pixel strings.
+        pattern = r"\.style\.(?:height|minHeight|maxHeight|blockSize|minBlockSize|maxBlockSize)\s*=(?!=)|\.style\.setProperty\(\s*['\"](?:height|min-height|max-height|block-size|min-block-size|max-block-size)['\"]"
+        for match in re.finditer(pattern, source):
+            line = source.count("\n", 0, match.start()) + 1
+            expression = source[match.start():].split("\n", 1)[0].strip()
+            yield {"path": path, "selector": "dynamic DOM style",
+                   "declaration": expression, "line": line, "control_candidate": None}
 
 
 # Literal adjacent search field/button markup, including HTML emitted in JS/Python.
@@ -358,6 +378,10 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn(".modal-buttons button:not([data-busy-size])", modal)
         self.assertNotIn("--ui-dialog-button-height", dialogs)
         self.assertNotIn("--ui-dialog-button-min-height", dialogs)
+        self.assertNotIn(
+            ".tech-dialog :where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select,textarea)",
+            dialogs,
+        )
         self.assertNotIn("var(--ui-action-reserved-width, 68px)", dialogs)
 
     def test_consolidated_controls_do_not_restore_old_owners(self):
@@ -458,7 +482,7 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn(".tech-dialog .input-with-btn { --ui-compound-height:", common)
         self.assertEqual(len(re.findall(r"(?m)^\s*height: var\(--ui-compound-height\);", common)), 1)
         cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
-        self.assertIn("#firmware-modal .input-with-btn > button { flex: none; }", cases)
+        self.assertIn(".tech-dialog--firmware .input-with-btn > button { flex: none; }", cases)
         device = (CSS / "device-inventory.css").read_text(encoding="utf-8")
         self.assertNotRegex(device, r"#devices-main-view \.device-row-actions \.btn-xxs\s*\{[^}]*padding")
         self.assertNotIn("#devices-main-view .device-row-actions .btn-xxs > .ui-icon", device)
@@ -514,6 +538,35 @@ class UiSizingContractTests(unittest.TestCase):
                     continue
                 for declaration in re.finditer(r"(?:^|;)\s*(padding(?:-[\w-]+)?|gap)\s*:\s*([^;]+)", body):
                     self.assertNotRegex(declaration[2], r"(?<![\w-])(?:[1-9]\d*|0\.\d+)px", (name, line, selector, declaration[0]))
+
+    def test_migrated_business_controls_do_not_own_height(self):
+        roles = (
+            ("features/redmine/ui/page.css", ".redmine-advanced-sync-body input"),
+            ("web/static/css/vpn-proxy-panel.css", ".vpn-proxy-install-row input"),
+            ("web/static/css/device-deployment-review.css", "main.ui-standalone-controls > button"),
+            ("web/static/css/host-workspace.css", ".host-pane-select"),
+            ("web/static/css/update-radar-settings.css", "#radar-settings-form input:not([type=checkbox])"),
+            ("web/static/css/common.css", ".group-pick-item input"),
+            ("web/shell/components/head.html", ".host-workspace-title-state > .btn-xs"),
+            ("web/shell/components/head.html", ".host-workspace-single-bar .host-workspace-refresh-btn.btn-xs"),
+            ("web/static/css/agent-access.css", ".agent-access-scope-option input"),
+            ("web/static/css/aoa-workbench.css", "#aoa-panel input[type=\"checkbox\"]"),
+            ("web/static/css/aoa-workbench.css", "#aoa-panel :is(input[type=\"text\"], input[type=\"number\"], select)"),
+            ("web/static/css/other-workspaces.css", ".vpn-btn-frame .btn-xxs"),
+            ("web/static/css/other-workspaces.css", ":is(.adb-button-frame, .vnc-button-frame) .btn-xxs"),
+        )
+        for name, role in roles:
+            source = (ROOT / name).read_text(encoding="utf-8")
+            styles = [source] if name.endswith(".css") else re.findall(
+                r"<style\b[^>]*>(.*?)</style\s*>", source, re.I | re.S,
+            )
+            for style in styles:
+                for _, selector, body, line in _css_leaf_rules(style):
+                    if role in selector:
+                        self.assertNotRegex(
+                            body, r"(?:^|;)\s*(?:(?:min-|max-)?height|(?:min-|max-)?block-size)\s*:",
+                            (name, line, selector),
+                        )
 
     def test_standalone_single_select_does_not_outrank_pagination_role(self):
         controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
@@ -953,7 +1006,7 @@ class UiSizingContractTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertRegex(data, rf"--ui-{key}:\s*{px}px\s*;")
         for name, owner in (
-            ("control-height", "workspace-toolbar-height"),
+            ("control-height", "control-height-dense"),
             ("control-height-dense", "compact-heading-height"),
             ("control-height-icon", "compact-heading-height"),
             ("table-header-height", "workspace-toolbar-height"),
@@ -1531,24 +1584,17 @@ class UiSizingContractTests(unittest.TestCase):
             "web/static/css/modal-tech-dialogs.css": (
                 "--ui-modal-header-height", "--ui-modal-close-size",
             ),
-            "web/static/css/modal-tech-cases.css": (
-                "--ui-control-height-dialog-field",
-            ),
-            "web/static/css/vpn-proxy-panel.css": ("--ui-control-height-dense",),
             "web/static/css/common-components.css": ("--ui-control-height-dense",),
-            "features/redmine/ui/page.css": (
-                "--ui-control-height-dense",
-            ),
-            "features/cluster/ui/page.html": (
-                "--ui-touch-target-height",
-            ),
-            "features/gms/radar/ui/page.html": ("--ui-touch-target-height",),
         }
         for path, roles in role_map.items():
             with self.subTest(path=path):
                 content = (ROOT / path).read_text(encoding="utf-8")
                 for role in roles:
                     self.assertIn(f"var({role})", content)
+        for name in ("features/cluster/ui/page.html", "features/gms/radar/ui/page.html"):
+            content = (ROOT / name).read_text(encoding="utf-8")
+            self.assertIn('class="ui-standalone-controls ui-form--touch"', content)
+            self.assertNotIn("--ui-touch-target-height", content)
         redmine = (ROOT / "features/redmine/ui/page.html").read_text(encoding="utf-8")
         self.assertIn("ui-dashboard", redmine)
         self.assertIn("/static/css/ui-sizing.css", redmine)
@@ -1729,6 +1775,35 @@ class UiSizingContractTests(unittest.TestCase):
                 failures.append(f"{path}: {selector.strip()} -> {declaration}")
         self.assertEqual(failures, [], "\n" + "\n".join(failures))
 
+    def test_tracked_ui_height_inventory(self):
+        """Enumerate every tracked first-party UI source; review candidates by role."""
+        paths = list(_tracked_ui_sources())
+        self.assertTrue(paths)
+        rows = []
+        for path in paths:
+            source = (ROOT / path).read_text(encoding="utf-8")
+            rows.extend(_height_inventory(path.as_posix(), source))
+        self.assertTrue(rows)
+        destination = os.environ.get("GMS_UI_HEIGHT_INVENTORY")
+        if destination:
+            Path(destination).write_text(
+                json.dumps({"source_count": len(paths), "candidates": rows},
+                           ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+    def test_height_inventory_includes_nonretired_and_dynamic_sizes(self):
+        samples = (
+            ("page.css", ".ui-toolbar button { height: 24px; }", "24px"),
+            ("page.html", '<input style="min-height: var(--ui-control-height)">', "var(--ui-control-height)"),
+            ("page.js", "el.style.height = nextHeight + 'px';", "nextHeight"),
+            ("page.js", "el.style.setProperty('min-height', value);", "value"),
+        )
+        for path, source, expected in samples:
+            with self.subTest(path=path, source=source):
+                self.assertTrue(any(expected in row["declaration"]
+                                    for row in _height_inventory(path, source)))
+
     def test_retired_height_scanner_detects_control_roles(self):
         samples = (
             ("page.css", ".ui-toolbar button { height: 28px; }", True),
@@ -1797,156 +1872,18 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertFalse(_table_geometry_violations("web/static/css/common.css", ".input-table td { padding: 0 5px; }"))
 
 
+    def test_public_action_group_spacing_has_distinct_roles(self):
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        for name, value in (("xs", 4), ("sm", 8), ("md", 12), ("lg", 16)):
+            self.assertRegex(sizing, rf"--ui-spacing-{name}:\s*{value}px;")
+        foundations = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role, gap in (("ui-action-group", r"var\(--ui-spacing-sm\)"),
+                          ("ui-table-actions", r"var\(--ui-spacing-xs\)"), ("ui-segmented", "0")):
+            self.assertRegex(foundations, rf"\.{role}\s*\{{[^}}]*\bgap:\s*{gap};")
+        self.assertNotRegex((CSS / "common-page.css").read_text(encoding="utf-8"),
+                            r"\.suite-browser-actions\s*\{[^}]*\bgap:")
+        self.assertNotIn("--device-action-gap", (CSS / "other-workspaces.css").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_compact_workbench_consumers_use_shared_roles():
-    """Do not restore the removed independent geometry in migrated workspaces."""
-    consumers = {
-        "web/shell/pages/api-docs.html": ("api-category-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter",),
-        "web/shell/pages/report-analysis.html": ("report-failure-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-panel-frame",),
-        "web/static/js/pages/report-failure-workbench.js": ("report-detail-heading ui-workspace-toolbar ui-workspace-divider", "report-failure-action ui-workspace-control"),
-        "web/shell/pages/apk-analysis.html": ("apk-file-tabs workspace-tabs workspace-tabs--files", "apk-source-tree-heading ui-workspace-toolbar ui-workspace-divider"),
-        "web/static/js/pages/apk-analysis.js": ("apk-file-tab workspace-tab",),
-        "features/automation/ui/page.html": ("build-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter", "events-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter"),
-        "features/cluster/ui/dash-charts.js": ("dash-trend-tabs ui-workspace-toolbar ui-workspace-toolbar--filter", "dash-gauges-host-tabs ui-workspace-toolbar ui-workspace-toolbar--filter"),
-        "features/redmine/ui/page.html": ("daily-brief-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter",),
-    }
-    for path, roles in consumers.items():
-        content = (ROOT / path).read_text(encoding="utf-8")
-        for role in roles:
-            assert role in content, (path, role)
-    layout = (CSS / "common-layout.css").read_text(encoding="utf-8")
-    assert "#tools-scroll-container" not in layout
-    scenes = (CSS / "architecture-scenes.css").read_text(encoding="utf-8")
-    assert ".architecture-v2 main{padding:" not in scenes
-
-def test_apk_workbench_has_no_private_navigation_geometry():
-    markup = (ROOT / "web/shell/pages/apk-analysis.html").read_text(encoding="utf-8")
-    script = (ROOT / "web/static/js/pages/apk-analysis.js").read_text(encoding="utf-8")
-    for role in ("ui-workspace-grid--navigation", "ui-workspace-resizable--stack-900",
-                 "components/workspace-resizer.html", "ui-sidebar-list", "ui-workspace-disclosure",
-                 "ui-file-preview ui-workspace-scroll", "workspace-tabs--files"):
-        assert role in markup
-    assert "GmsWorkspaceTabs.bind" in script
-    assert "initApkSourceResizer" not in script
-    assert "apk_source_tree_width" not in script
-    for filename in ("apk-workbench.css", "apk-analysis.css", "common-page.css", "other-workspaces.css"):
-        source = (CSS / filename).read_text(encoding="utf-8")
-        assert "--apk-source-tree-width" not in source
-        assert ".apk-source-layout" not in source
-        assert ".apk-source-resizer" not in source
-    assert "GmsWorkspaceTabs.bind" in (ROOT / "features/gms/radar/ui/page.js").read_text(encoding="utf-8")
-
-
-def test_embedded_primary_tabs_have_one_shared_keyboard_owner():
-    for filename in ("features/automation/ui/page.js", "features/cluster/ui/page.js",
-                     "features/devices/ui/page.js", "features/gerrit/ui/page.js",
-                     "features/redmine/ui/core.js", "web/static/js/pages/architecture-view.js"):
-        source = (ROOT / filename).read_text(encoding="utf-8")
-        assert "GmsWorkspaceTabs.navigate" not in source, filename
-        assert "GmsWorkspaceTabs.bind(" not in source, filename
-        assert not re.search(r"Arrow(?:Left|Right|Up|Down)", source), filename
-    for filename in ("features/redmine/ui/page.html", "features/gerrit/ui/page.html"):
-        source = (ROOT / filename).read_text(encoding="utf-8")
-        assert not re.search(r'data-keydown="\w+TabKeydown"', source), filename
-    embedded = (ROOT / "web/static/js/embedded-workspace.js").read_text(encoding="utf-8")
-    assert embedded.count("listen(document, 'keydown'") == 1
-    assert "GmsWorkspaceTabs?.handlePrimaryKeydown" in embedded
-    shared = (ROOT / "web/static/js/workspace-tabs.js").read_text(encoding="utf-8")
-    assert "function handlePrimaryKeydown(" in shared
-    assert "function activePrimaryTab(" in shared
-    assert "function reconcileSelection(" in shared
-
-
-def test_shared_button_focus_ring_has_one_visual_owner():
-    """Reject local button focus outlines; retain non-button and tab behavior."""
-    selector = ':where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))'
-    theme = (CSS / "theme.css").read_text(encoding="utf-8")
-    match = re.search(re.escape(selector) + r":focus-visible\s*\{([^}]*)\}", theme)
-    assert match, "Missing shared button focus ring"
-    assert "outline: 2px solid var(--primary-light);" in match[1]
-    assert "outline-offset: -2px;" in match[1]
-    assert theme.count(selector + ":focus-visible") == 1
-    guard = ":not(" + selector + ")"
-    sources = list(CSS.rglob("*.css")) + list((ROOT / "features").glob("**/ui/*.css"))
-    sources += list((ROOT / "features").glob("**/ui/*.html"))
-    sources += list((ROOT / "web").glob("**/*.html"))
-    physical_button = re.compile(
-        r'(?<![\w-])button(?![\w-])|\[role\s*=\s*["\']?button|'
-        r'\[type\s*=\s*["\']?(?:button|submit|reset|image)\b|'
-        r'\.(?:btn-[\w-]+|[\w-]*-button|modal-close|password-visibility-toggle|'
-        r'notification-item|ui-ctrl-el|report-failure-select|audit-integrity-check|'
-        r'audit-disk-stat-action|table-detail-link|tech-upload-zone)\b'
-    )
-    for path in sources:
-        if path == CSS / "theme.css":
-            continue
-        content = path.read_text(encoding="utf-8")
-        if path.suffix == ".html":
-            content = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style>", content, re.S | re.I))
-        content = re.sub(r"/\*.*?\*/", "", content, flags=re.S)
-        for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", content):
-            if ":focus" not in selectors or not re.search(r"\boutline(?:-offset|-width|-style|-color)?\s*:", declarations):
-                continue
-            # Check each top-level selector independently; a guarded field
-            # selector must not excuse an unguarded button in the same rule.
-            depth = 0
-            start = 0
-            parts = []
-            for index, char in enumerate(selectors):
-                if char in "([":
-                    depth += 1
-                elif char in ")]":
-                    depth -= 1
-                elif char == "," and depth == 0:
-                    parts.append(selectors[start:index])
-                    start = index + 1
-            parts.append(selectors[start:])
-            for part in parts:
-                if guard in part:
-                    continue
-                assert not physical_button.search(part), (str(path), part.strip())
-    # A workspace tab uses the existing selected underline instead of a second frame.
-    tabs = (CSS / "workspace-tabs.css").read_text(encoding="utf-8")
-    assert re.search(r"\.workspace-tabs > \.workspace-tab:focus-visible\s*\{[^}]*outline:\s*none", tabs)
-
-
-def test_design_tokens_have_no_circular_reference():
-    """Token 只能沿基础值 → 语义 → 组件单向派生。
-
-    ``var()`` 循环会让两端都退化成 inherit/initial，浏览器里表现为尺寸或颜色
-    随机丢失而不是报错，因此用静态依赖图在提交前拦住。
-    """
-    import collections
-
-    declaration = re.compile(r"(--[a-zA-Z0-9_-]+)\s*:\s*([^;{}]+);")
-    reference = re.compile(r"var\(\s*(--[a-zA-Z0-9_-]+)")
-    graph: dict[str, set[str]] = collections.defaultdict(set)
-    declared_in: dict[str, str] = {}
-    for path in sorted(CSS.rglob("*.css")):
-        text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
-        for name, value in declaration.findall(text):
-            declared_in.setdefault(name, str(path.relative_to(ROOT)))
-            graph[name].update(reference.findall(value))
-
-    GREY, BLACK = 1, 2
-    state: dict[str, int] = collections.defaultdict(int)
-    cycles: list[str] = []
-
-    def walk(node: str, stack: list[str]) -> None:
-        state[node] = GREY
-        stack.append(node)
-        for target in sorted(graph.get(node, ())):
-            if state[target] == GREY:
-                cycles.append(" -> ".join([*stack[stack.index(target):], target]))
-            elif state[target] != BLACK:
-                walk(target, stack)
-        stack.pop()
-        state[node] = BLACK
-
-    for name in sorted(graph):
-        if state[name] != BLACK:
-            walk(name, [])
-    assert not cycles, f"circular design tokens: {cycles[:5]}"

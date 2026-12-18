@@ -213,7 +213,7 @@ class ClusterInventoryRepositoryMixin:
                 if not job:
                     continue
                 lease_rows = conn.execute(
-                    """SELECT device_id FROM device_leases
+                    """SELECT device_id,id,generation FROM device_leases
                        WHERE attempt_id=? AND status IN ('active','orphaned')""",
                     (attempt_id,),
                 ).fetchall()
@@ -222,17 +222,6 @@ class ClusterInventoryRepositoryMixin:
                     job["owner_id"],
                     [item["device_id"] for item in lease_rows],
                 ):
-                    held = [
-                        (
-                            str(item.get("device_key") or ""),
-                            str(item.get("id") or ""),
-                            int(item["generation"]),
-                        )
-                        for item in self.claims.list_by_source(f"job:{job['job_id']}")
-                        if item.get("owner_id") == job["owner_id"]
-                        and item.get("device_key") and item.get("id")
-                        and item.get("generation") is not None
-                    ]
                     revoked_attempt_ids.add(attempt_id)
                     try:
                         self._transition_job_conn(
@@ -257,10 +246,13 @@ class ClusterInventoryRepositoryMixin:
                            WHERE attempt_id=? AND status IN ('active','orphaned')""",
                         (now, attempt_id),
                     )
-                    if held:
-                        self.claims.release_source_if_current(
-                            f"job:{job['job_id']}", held, status="failed",
-                        )
+                    # A running heartbeat is not evidence of remote exit.
+                    # Revoke execution authority but preserve original claims.
+                    self.claims.isolate_task_anchors(
+                        [(item["device_id"], item["id"], item["generation"]) for item in lease_rows],
+                        owner_id=job["owner_id"], source_id=f"job:{job['job_id']}",
+                        reason="Worker heartbeat rejected: remote exit not confirmed",
+                    )
                     continue
                 conn.execute("""UPDATE cluster_job_attempts SET status='running',
                     worker_job_id=?,heartbeat_at=? WHERE id=? AND worker_id=?""",

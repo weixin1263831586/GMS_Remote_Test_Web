@@ -147,9 +147,9 @@ function startStatusPolling() {
                     addLogEntry(message, 'warning');
 
                     // 也可以在页面显示一次提示
-                    if (!localStorage.getItem('pyudev_warning_shown')) {
+                    if (!window.gmsReadPrivateStorage('pyudev_warning_shown')) {
                         showToast('建议安装 pyudev 以提升性能', 'info');
-                        localStorage.setItem('pyudev_warning_shown', 'true');
+                        window.gmsWritePrivateStorage('pyudev_warning_shown', 'true');
                     }
                 }
             }

@@ -312,7 +312,7 @@ class TypographyContractTests(unittest.TestCase):
         self.assertNotIn('html[data-ui-type-root="update-radar"] button {', exceptions)
         self.assertNotIn('html[data-ui-type-root="update-radar"] :is(input,select,textarea)', exceptions)
         radar = (ROOT / "features/gms/radar/ui/page.html").read_text(encoding="utf-8")
-        self.assertIn('class="ui-standalone-controls"', radar)
+        self.assertRegex(radar, r'<body\b[^>]*\bclass="[^"]*\bui-standalone-controls\b[^"]*"')
         self.assertNotIn('button.primary{background:', radar)
         self.assertNotIn('button:disabled{opacity:', radar)
 
@@ -325,8 +325,7 @@ class TypographyContractTests(unittest.TestCase):
         self.assertIn('.tools-category-count { font-size: var(--ui-type-size-compact);', shell)
         self.assertIn('.tool-actions button { font-size: var(--ui-type-size-small);', shell)
         self.assertNotRegex(shell, r"@media[^\n]*\.category-tab\s*\{")
-        for role in (".file-browser-error-host", ".file-browser-error-help", ".history-mail-count"):
-            self.assertIn(role, shell)
+        self.assertIn('.history-mail-count', shell)
         self.assertIn('.host-workspace-title-state { font-size: var(--ui-type-size-small);', spaces)
         self.assertIn('[data-terminal-pane-mode-label] { font-size: var(--ui-type-size-small);', spaces)
         self.assertIn('.arch-scene-sidecard h3 { font-size: var(--ui-type-size-card);', diagrams)

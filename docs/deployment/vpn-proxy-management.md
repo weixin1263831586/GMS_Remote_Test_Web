@@ -19,12 +19,16 @@ GMS 不再另写 `ss` 或 Squid `access.log` 解析器。
 任一来源不可用时，该板块必须显示“数据不可用”，不能当作“0 个客户端”。
 快照缺少来源状态、采集失败或时间过期时，GMS 拒绝显示为实时统计。
 
-Linux 和 Windows 复制命令依据**已部署**的
-`/etc/rk-vpn-proxy/config.json` 生成，不从 GitHub 示例配置猜测实际运行地址；
-必须先确认 `allowed_clients` 白名单及签名策略服务状态。
-命令只让本地已获取的客户端运行时从 `/policy.json` 同步签名策略，
-不会下载或执行远端脚本；vpn-proxy 的 `/install.sh`、`/install.ps1` 对授权来源返回 410，
-GMS 也不再生成这类命令。弹框只复制命令，不在服务器或客户端自动运行。
+Linux 和 Windows 一键命令依据**已部署**的
+`/etc/rk-vpn-proxy/config.json` 与已安装的客户端安装脚本生成，不从 GitHub 示例配置猜测
+实际运行地址；必须先确认 `allowed_clients` 白名单、签名策略服务状态以及控制单元可写
+签名状态目录。命令从授权安装服务下载 `/install.sh` 或 `/install.ps1`，先校验
+Controller 侧计算并固定在命令中的 SHA-256，再执行；安装脚本内置已审核的根公钥与
+客户端运行时包（`/client-bundle.zip`），并再次校验该包的固定 SHA-256。
+未准备签名材料的主机对 `/install.sh`、`/install.ps1`、`/client-bundle.zip` 返回 410，
+GMS 因缺少脚本摘要而不生成命令。安装脚本调用 `service-install` 时以已部署的代理地址作为
+`--bootstrap-proxy`，仅用于下载固定摘要的 Mihomo 内核与 Geo 数据；策略与客户端包仍走
+授权安装服务。弹框只复制命令，不在服务器或客户端自动运行。
 
 ## 1. 准备服务器
 
@@ -146,7 +150,8 @@ helper 的单 IP 控制严格校验动作 `enable/disable`，客户端必须是�
 `install_vpn_proxy_control.sh` 生成的 `<服务名>-vpn-proxy-control@.service` 保持
 `ProtectSystem=strict`，只按 helper 实际写入的位置逐项授权
 `ReadWritePaths`：`/etc/rk-vpn-proxy`、`/etc/ufw`、`/var/log/rk-vpn-proxy`、
-共享部署锁 `/run/lock/rk-vpn-proxy-deploy.lock` 以及 `ufw`/`iptables` 的原生锁。
+共享部署锁 `/run/lock/rk-vpn-proxy-deploy.lock`、`ufw`/`iptables` 的原生锁，
+以及存在且所有权安全时的签名策略状态目录 `/var/lib/rk-vpn-proxy-deploy`。
 
 vpn-proxy 的 helper 发布签名策略时先在该状态目录内以临时文件加 rename 预留单调版本号
 （`policy-version`），并读取同目录 root 私有签名材料，因此
@@ -155,6 +160,40 @@ vpn-proxy 的 helper 发布签名策略时先在该状态目录内以临时文�
 不开放整个 `/var/lib`，也不关闭 `ProtectSystem`；目录缺失时（尚未准备签名材料）
 不生成该授权，目录存在但不是 root 所有或权限不是 `0700` 时安装脚本直接失败退出。
 该目录同时保存部署事务与回滚快照，仍是 root 私有。
+
+### 首次签发与后续发布
+
+面板显示「签名策略未确认，请先发布策略」且签名地址为空时，表示 `routing-get`
+没有返回有效 `policy_version`。首次使用前由主机管理员一次性准备签名密钥：
+
+```bash
+sudo install -d -m 0700 -o root -g root /var/lib/rk-vpn-proxy-deploy
+sudo openssl genpkey -algorithm ED25519 \
+    -out /var/lib/rk-vpn-proxy-deploy/policy-signing.pem
+sudo chown root:root /var/lib/rk-vpn-proxy-deploy/policy-signing.pem
+sudo chmod 0600 /var/lib/rk-vpn-proxy-deploy/policy-signing.pem
+# 公钥经独立可信渠道分发给客户端，用作 trusted-public.pem
+sudo openssl pkey -in /var/lib/rk-vpn-proxy-deploy/policy-signing.pem \
+    -pubout -out /root/trusted-public.pem
+```
+
+私钥和单调计数器 `policy-version` 必须单独备份，不能提交到仓库或经 HTTP 接口
+取得；更换私钥后客户端需要重新通过可信渠道分发公钥并重新注册。
+
+随后让控制单元授权该状态目录（在控制单元安装或升级之后执行）：
+
+```bash
+sudo bash scripts/deployment/install_vpn_proxy_control.sh hcq gms-web-app
+```
+
+`restart_services.sh` 也会在检测到该目录存在但控制单元缺少授权时重新安装控制
+单元。最后在面板中执行一次「发布策略」（需管理员二次验证），或通过已提权会话
+调用 `POST /api/tools/vpn-proxy/routing-control`（`{"mode":"smart"}` 等）。
+helper 会写入 `signed_routing_policy` 与 `routing_history`，之后
+`routing-get` 返回字符串版本，面板显示只读 `/policy.json` 地址并开放安装命令。
+后续发布只需修改分流模式或域名并再次发布，版本号单调递增；无需再次生成密钥。
+已授权来源可验证 `curl --noproxy '*' http://<advertise_host>:8089/policy.json`
+返回 200 及签名包。
 
 ## 双仓库固定 SHA 验收
 
@@ -172,7 +211,9 @@ vpn-proxy 的 helper 发布签名策略时先在该状态目录内以临时文�
 - 已部署 `/etc/rk-vpn-proxy/config.json` 的 SHA-256；
 - `/policy.json` 实际提供内容的 SHA-256 与部署配置中签名包的规范化摘要是否一致，
   未签发时必须明确返回 404；
-- `/install.sh`、`/install.ps1` 必须返回 410（可执行 HTTP 安装入口已退役）；
+- `/install.sh`、`/install.ps1`、`/client-bundle.zip` 必须一致：均已提供时两个安装
+  脚本固定同一个客户端包 SHA-256 且与实际下载内容一致；未准备签名材料时必须全部
+  返回 410；
 - GMS 状态接口报告的控制协议能力、`allowed_clients` 与签名版本/摘要。
 
 全部检查只读：不重启服务、不改客户端 ACL、不写部署状态、不读取私钥。

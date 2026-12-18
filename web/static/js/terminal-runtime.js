@@ -1,5 +1,4 @@
-/* Shared xterm font, character-grid initialization and FitAddon mount.
- * Callers own connection, input, scrollback, visibility and disposal. */
+/* Shared xterm font, char-grid init and FitAddon mount; callers own connection, input, scrollback, visibility, disposal. */
 (() => {
     'use strict';
 
@@ -8,10 +7,7 @@
             && typeof window.FitAddon?.FitAddon === 'function';
     }
 
-    // xterm 5.3's DOM renderer can cache zero-width glyphs during hidden
-    // iframe/viewport measurement. A subsequent render can add an entire
-    // cell of spacing even though the configured letterSpacing is zero.
-    // Keep this version-specific adapter here, not in business modules.
+    // xterm 5.3 DOM renderer caches zero-width glyphs during hidden iframe/viewport measurement, so a later render adds a full cell of spacing even at letterSpacing 0; keep this version-specific adapter here, not in business modules.
     function metricRecoveryAddon(mount, fitAddon, scope) {
         let terminal, observer, releaseObserver, renderListener, frame = 0, disposed = false;
         let lastRepair = -Infinity;
@@ -29,9 +25,7 @@
             if (disposed || !visible()) return;
             const measure = terminal.element?.querySelector('.xterm-char-measure-element');
             if (!measure?.offsetWidth || !measure.offsetHeight) return;
-            // The bundled 5.3 renderer's resize handler remeasures characters,
-            // invalidates WidthCache (even if cell dimensions did not change),
-            // and refreshes visible rows. It does not reset the terminal buffer.
+            // Bundled 5.3 resize handler remeasures chars, invalidates WidthCache (even when cell dims unchanged), refreshes visible rows; does not reset the terminal buffer.
             const renderService = terminal._core?._renderService;
             if (typeof renderService?.handleDevicePixelRatioChange !== 'function') return;
             lastRepair = performance.now();
@@ -45,8 +39,7 @@
         }
 
         function inspectRender() {
-            // Read the DOM renderer's inline compensation (not the requested
-            // option). No layout measurement or polling on the normal path.
+            // Read DOM renderer inline compensation (not the requested option); no layout measurement or polling on the normal path.
             const rows = terminal.element?.querySelector('.xterm-rows');
             if (!rows || performance.now() - lastRepair < 500) return;
             const cell = terminal._core?._renderService?.dimensions?.css?.cell?.width;

@@ -85,6 +85,28 @@ def test_saving_plan_seals_credentials_and_does_not_launch(context):
         planner.save(PlanRequest(name='No machine', runs=[step()]), CurrentUser(id='agent:x', username='agent', role='agent'))
 
 
+def test_scheduled_build_environment_survives_plan_save_restart_and_dispatch(context):
+    planner, service, owner, clock, identity = context
+    body = step()
+    environment = {"BUILD_NUMBER": "202610"}
+    body["test_plan"]["build"] = {
+        "provider": "ssh", "server_id": "build-server", "template_id": "android",
+        "parameters": {"workspace": "/sdk", "lunch_target": "rk-userdebug",
+                       "environment": environment.copy()},
+    }
+    saved = planner.save(PlanRequest(name="Build environment", enabled=True,
+                         schedule={"kind": "interval", "interval_minutes": 5},
+                         runs=[body]), owner)
+    body["test_plan"]["build"]["parameters"]["environment"]["BUILD_NUMBER"] = "202611"
+    restarted = AutomationPlanner(service, owner_resolver=lambda _: identity[0], clock=lambda: clock[0])
+    stored = restarted._steps(restarted.owned(saved["id"], owner))[0]["run"]
+    assert json.loads(stored["test_plan_json"])["build"]["parameters"]["environment"] == environment
+    clock[0] += timedelta(minutes=6)
+    assert restarted.tick()["scheduled_batches"] == 1
+    run = service.list_runs()[0]
+    assert json.loads(run["test_plan_json"])["build"]["parameters"]["environment"] == environment
+
+
 def test_due_dispatch_is_atomic_and_skips_overlap_and_missed_occurrences(context):
     planner, service, _, clock, _ = context
     plan = save(context, enabled=True)
@@ -377,3 +399,20 @@ def test_flash_parent_retry_requires_complete_artifact_chain(
     else:
         assert service.store.get_run(root['id'])['followup_state'] == 'missing_retry_artifact_identity'
 
+
+
+@pytest.mark.parametrize('invalid', [
+    {'flash': {'mode': 'skip', 'erase_flash': True}},
+    {'stage_retries': {'wifi_connecting': {'max_attempts': 999}}},
+    {'wifi': {'ssid': 'lab', 'password': 'must-not-be-persisted'}},
+])
+def test_stored_plan_revalidates_execution_contract_before_dispatch(context, invalid):
+    planner, service, owner, _, _ = context
+    saved = save(context)
+    base = planner._steps(planner.owned(saved['id'], owner))[0]
+    plan = json.loads(base['run']['test_plan_json'])
+    plan.update(invalid)
+    base['run']['test_plan_json'] = json.dumps(plan)
+    with pytest.raises(ValueError):
+        planner._materialize(base, plan_id=saved['id'], batch_id='batch-test', index=0)
+    assert not service.list_runs()

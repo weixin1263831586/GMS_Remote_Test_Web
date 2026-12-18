@@ -1,19 +1,31 @@
 %% 以设备归属和任务回执为中心；报告按来源展示，不假设全部回传 Controller。
 flowchart TB
     Request["Web / Agent 测试目标"]
-    Gate["Controller / 鉴权 / 租约预检"]
+    Gate["Controller / 鉴权·预检·租约"]
     Job["ATS / Cluster Job"]
-    Worker["Worker / Tradefed 执行"]
+    Worker["Worker / GSI·Bootloader·Tradefed"]
     Device["Android 设备"]
     Evidence["Worker 原生 results / logs"]
     Report["套件浏览 / 报告登记"]
     Diagnosis["报告分析 / 证据与知识（可选）"]
+    Build["预检·构建 update.img"]
+    Recover["AOA USB 恢复"]
+    Gsi["GSI System / Vendor 烧写·校验"]
+    Boot["Bootloader 准备 / 校验"]
+    Wifi["校验 Wi-Fi 连接"]
+    Clean["产物归档 / 租约清理"]
 
-    Request -->|"设备 / 套件"| Gate
+    Request -->|"设备 / 预检"| Gate
     Gate -->|"任务入队"| Job
     Job -.->|"Poll / 执行"| Worker
     Worker -->|"事件 / ACK"| Job
-    Worker -->|"ADB / Fastboot"| Device
+    Worker -->|"烧写 / Fastboot"| Device
     Worker -->|"原生 results / logs"| Evidence
     Evidence -->|"浏览 / 按需登记"| Report
     Report -->|"按需诊断"| Diagnosis
+    Worker -.->|"预检 / 构建"| Build
+    Build -->|"update.img"| Recover
+    Recover -->|"ADB 就绪"| Gsi
+    Gsi -->|"解锁·锁定"| Boot
+    Boot -->|"启动 / 校验"| Wifi
+    Wifi -->|"测试完成 / 清理"| Clean

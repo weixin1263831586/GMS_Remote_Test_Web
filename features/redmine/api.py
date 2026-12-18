@@ -6,7 +6,6 @@ import asyncio
 import copy
 import logging
 import os
-import threading
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -14,7 +13,6 @@ from fastapi.responses import StreamingResponse
 
 from features.auth import require_authenticated_user
 from features.email import send_email
-from features.redmine.agent import RedmineAgent
 from features.redmine.analysis.reporting import IssueReporting
 from features.redmine.config import config_manager
 from features.redmine.dashboard import (
@@ -26,17 +24,17 @@ from features.redmine.dashboard import (
     with_department_profiles_from_users,
 )
 from features.redmine.history_search import search_issue_history as _search_issue_history_service
-from features.redmine.knowledge.repository import RedmineKnowledgeDB
+from features.redmine.owner_services import (
+    _USER_REDMINE_SERVICE_LOCK,
+    _USER_REDMINE_SERVICES,
+    get_redmine_service_for_owner,
+)
 from features.redmine.page import page_router
 from features.redmine.repository import (
     RedmineAgentDB,
     display_names_from_mapping,
     find_user_mapping_for_names,
     load_redmine_user_map_for_owner,
-    owner_attachments_dir,
-    owner_db_path,
-    owner_docs_dir,
-    owner_knowledge_db_path,
 )
 from features.redmine.scheduler import get_scheduler_config
 from features.redmine.service import RedmineService
@@ -69,71 +67,9 @@ _TTL_CACHE_MAX_ENTRIES = 256
 _DEPARTMENT_OVERDUE_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
 _WORKLOAD_STATS_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
 _PROJECT_STATS_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
-_USER_REDMINE_SERVICES: dict[str, RedmineService] = {}
-_USER_REDMINE_SERVICE_LOCK = threading.Lock()
-
-
 def configure_redmine_service(service: RedmineService) -> None:
     global redmine_service
     redmine_service = service
-
-
-_REPORT_ANALYZER_FACTORY = None
-_AI_ANALYZER_FACTORY = None
-
-# Default for ``configure_agent_factories`` arguments: omitted means "keep
-# the current registration", while an explicit ``None`` clears it.
-_UNSET: Any = object()
-
-
-def configure_agent_factories(
-    *,
-    report_analyzer_factory=_UNSET,
-    ai_analyzer_factory=_UNSET,
-) -> None:
-    """Register the per-owner agent's analyzer factories.
-
-    ``report_analyzer_factory`` builds report analyzers (PDF/XML/zip) and
-    ``ai_analyzer_factory`` builds model analyzers; both are supplied by the
-    composition root. Without registration the agent degrades to rule-based
-    analysis. Omitted arguments keep their current registration; passing
-    ``None`` explicitly clears that factory.
-    """
-    global _REPORT_ANALYZER_FACTORY, _AI_ANALYZER_FACTORY
-    if report_analyzer_factory is not _UNSET:
-        _REPORT_ANALYZER_FACTORY = report_analyzer_factory
-    if ai_analyzer_factory is not _UNSET:
-        _AI_ANALYZER_FACTORY = ai_analyzer_factory
-
-
-def _build_user_redmine_service(owner_id: str) -> RedmineService:
-    user_config = config_manager.for_owner(owner_id)
-    repository = RedmineAgentDB(
-        db_path=owner_db_path(owner_id),
-        docs_dir=owner_docs_dir(owner_id),
-    )
-    knowledge_cfg = (user_config.load_config().get("redmine_agent") or {})
-    return RedmineService(
-        repository=repository,
-        agent=RedmineAgent(
-            repository,
-            redmine_config_manager=user_config,
-            attachments_dir=owner_attachments_dir(owner_id),
-            ai_analyzer_factory=_AI_ANALYZER_FACTORY,
-            report_analyzer_factory=_REPORT_ANALYZER_FACTORY,
-        ),
-        knowledge_db=RedmineKnowledgeDB(owner_knowledge_db_path(owner_id)),
-        knowledge_config=knowledge_cfg,
-    )
-
-
-def get_redmine_service_for_owner(owner_id: str) -> RedmineService:
-    with _USER_REDMINE_SERVICE_LOCK:
-        service = _USER_REDMINE_SERVICES.get(owner_id)
-        if service is None:
-            service = _build_user_redmine_service(owner_id)
-            _USER_REDMINE_SERVICES[owner_id] = service
-        return service
 
 
 def get_redmine_service_for_request(request: Request) -> RedmineService:

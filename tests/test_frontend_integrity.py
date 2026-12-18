@@ -339,7 +339,8 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         self.assertIn("state.config?.effective_ubuntu_user", navigation_text)
         self.assertIn("state.config?.effective_suites_path", navigation_text)
-        self.assertIn("await loadFileDirectory(getDefaultSuitesPath())", navigation_text)
+        self.assertIn("await loadFileDirectory(rememberedFileBrowserPath(path))", navigation_text)
+        self.assertIn("path: getDefaultSuitesPath()", navigation_text)
         self.assertEqual(
             len(re.findall(
                 r"/home/\$\{(?:defaultUser|getDefaultUbuntuUser\(\))\}/GMS-Suite",
@@ -492,20 +493,24 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertNotIn("renderJobForm()", script)
         self.assertNotIn('集群模式已启用 · 本机', script)
         self.assertNotIn('集群能力已启用', script)
-        self.assertIn('>测试终端日志 (${Math.max(0,Number(stdout.size_bytes)||0)} bytes)</a>', script)
+        self.assertIn('>测试终端日志 (${esc(formatBytes(stdout.size_bytes))})</a>', script)
         self.assertIn('data-action="open-job-report-file"', script)
         self.assertIn('data-action="download-job-report"', script)
         self.assertIn("window.parent.downloadReport", script)
         self.assertIn("window.parent.openReportSuiteDirectory", script)
         self.assertIn("test_result_failures_suite.html", script)
         self.assertNotIn("job-artifact-card", script)
-        self.assertIn("origin_page:terminalJob(job.status)?'reports':'cluster'", script)
+        self.assertIn("redmine_issue_id:job.request?.redmine_issue_id||'',origin_page:'cluster'", script)
+        self.assertIn("window.GmsEmbeddedWorkspace?.navigate('reports',context)", script)
 
         navigation = read_all_frontend_js()
         self.assertIn("const filePath = targetFile ? `${targetPath}/${targetFile}` : '';", navigation)
         self.assertIn("setSuiteBrowserHighlightedPath(filePath)", navigation)
-        self.assertIn("const reportProvenanceOnly = ['reports', 'report-analysis', 'report-download', 'test-suites', 'automation']", navigation)
-        self.assertIn("contextJobId !== state.clusterJobId && !reportProvenanceOnly", navigation)
+        self.assertIn(
+            "const explicitTestNavigation = contextSource === 'navigate' && context.origin_page === 'test'",
+            navigation,
+        )
+        self.assertIn("if (explicitTestNavigation && contextJobId)", navigation)
 
     def test_opengrok_tool_icon_does_not_probe_the_external_service(self):
         shell = read_shell_bundle()
@@ -533,7 +538,9 @@ class FrontendIntegrityTests(unittest.TestCase):
 
     def test_account_switch_modal_keeps_choices_above_concise_help(self):
         markup = read_text("web/shell/dialogs/client-account-switch.html")
-        api = read_text("web/static/js/api.js")
+        # The switch control is shell-only, so its dialog copy lives with the
+        # shell module rather than the startup bundle.
+        switch = read_text("web/static/js/shell/account-switch.js")
         styles = read_text("web/static/css/modal-tech-cases.css")
 
         # Account controls appear immediately after the header; help remains below.
@@ -546,7 +553,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertNotIn('class="modal-info-text"', markup)
         self.assertIn('仅切换网页登录账号，需输入目标账号密码。', markup)
         self.assertIn('客户端保持不变：', markup)
-        self.assertIn('仅切换网页登录账号，需输入目标账号密码。', api)
+        self.assertIn('仅切换网页登录账号，需输入目标账号密码。', switch)
         self.assertIn('.tech-dialog--client-account-switch .client-account-switch-help', styles)
         for key in ('admin', 'client'):
             self.assertIn(f'data-a0="{key}"', markup)
@@ -899,7 +906,6 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn('id="report-copy-target-worker"', main_text)
         self.assertIn('id="report-copy-target-suite"', main_text)
         self.assertNotIn("#report-copy-modal .report-copy-modal-content", common_text)
-        self.assertIn("#report-copy-modal select.combo-box", read_text("web/static/css/modal-tech-cases.css"))
         self.assertIn("function reportCopySuiteLabel(suite)", navigation_text)
         self.assertIn(
             ".sort((left, right) => left.name.localeCompare(right.name))",
@@ -1061,6 +1067,28 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("loadRuns().catch(err => toast(err.message))", automation_text)
         self.assertIn("loadBuildJobs().catch(err => toast(err.message))", automation_text)
 
+    def test_automation_task_list_first_paint_shares_loading_orbit(self):
+        html = read_text("features/automation/ui/page.html")
+        automation_text = read_text("features/automation/ui/page.js")
+
+        # 首屏任务列表由独立的 [data-list-loading] 容器挂载共享阶段动画，
+        # 空态文本 span 初始隐藏，避免与 Shell 骨架重复且保持语义独立。
+        self.assertIn(
+            '<div id="task-list-empty" class="ui-empty-state">'
+            '<div data-list-loading data-loading-orbit="正在加载自动化任务…" data-loading-orbit-stage></div>'
+            '<span id="task-list-empty-message" hidden></span>',
+            html,
+        )
+        self.assertIn("showAtsListLoading('task');", automation_text)
+        self.assertIn("showAtsListLoading('plan');", automation_text)
+        self.assertIn("setLoadingOrbit(host, kind === 'task' ? '正在加载自动化任务…' : '正在加载定时计划…', true)", automation_text)
+        self.assertNotIn("['dashboard-stats', '正在加载任务统计...']", automation_text)
+        self.assertIn("setLoadingOrbit(qs('ops-events'), '正在加载运维事件...', true);", automation_text)
+        # 仅未取消的首次加载失败覆盖空态失败文案；取消请求保留状态供后续重试。
+        self.assertIn("if (!signal.aborted && first) {", automation_text)
+        self.assertIn("label.textContent = '加载失败，请刷新重试';", automation_text)
+        self.assertNotIn("clearTaskListLoading", automation_text)
+
     def test_local_software_reconfigure_elevates_before_posting(self):
         cluster_text = read_page_scripts("features/cluster/ui/page.html")
         function_text = cluster_text.split(
@@ -1113,6 +1141,8 @@ class FrontendIntegrityTests(unittest.TestCase):
                     "web/static/js/shell/shell-device-config-viewer.js",
                     "web/static/js/shell/shell-device-override.js",
                     "web/static/js/shell/shell-page-switching.js",
+                    "web/static/js/shell/shell-knowledge-external.js",
+                    "web/static/js/shell/shell-knowledge-upload.js",
                     "web/static/js/shell/shell-personal-knowledge.js",
                 ],
             ),
@@ -1155,14 +1185,16 @@ class FrontendIntegrityTests(unittest.TestCase):
                 shared = read_text("web/static/js/toast.js")
                 if path == "features/redmine/ui/page.js":
                     text += read_text("features/redmine/ui/core.js")
-                    self.assertIn("showDashboardToast", text)
+                    self.assertIn("createWorkspaceNotifier", text)
                     self.assertIn("redmine-agent-notification", text)
                 elif path == "features/gerrit/ui/page.js":
-                    self.assertIn("showDashboardToast", text)
+                    self.assertIn("createWorkspaceNotifier", text)
                     self.assertIn("gms-dashboard-notification", text)
                 else:
-                    self.assertIn("publishWorkspaceNotification", text)
+                    self.assertIn("createWorkspaceNotifier", text)
                     self.assertIn("gms-update-monitor-notification", text)
+                self.assertIn("showDashboardToast", shared)
+                self.assertIn("publishWorkspaceNotification", shared)
                 self.assertIn("window.parent.postMessage", shared)
                 self.assertIn("location.origin", shared)
                 self.assertNotIn("}, '*')", shared)
@@ -1221,7 +1253,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("section.dataset.dndBound = 'true';", dnd)
         server_sync = read_text("web/static/js/shell/server-sync.js")
         self.assertEqual(
-            server_sync.count("setTimeout(() => initDragAndDrop(), 100)"), 2
+            server_sync.count("window.GmsResources.timeout(() => initDragAndDrop(), 100)"), 2
         )
 
     def test_vpn_route_check_escapes_server_derived_interpolations(self):

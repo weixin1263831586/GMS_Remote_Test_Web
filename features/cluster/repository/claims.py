@@ -9,10 +9,58 @@ from foundation.error_model import ApiError
 from foundation.task_lifecycle import validate_transition
 from foundation.timestamps import utc_iso
 
+from ..operation_guards import DeviceClaimConflictError
+
 
 # Force-release cancels only a command the device-command contract already
 # allows to reach cancelled. The SQL predicate uses the same set.
 _FORCE_CANCEL_FROM = ("queued", "delivered", "accepted", "running")
+
+
+def _physical_alias_keys_in(
+    device_key: str, inventory: dict[str, dict[str, Any]],
+) -> list[str]:
+    """Every claim key that routes to the same physical device.
+
+    ``inventory`` maps ``cluster_worker_devices.id`` to its transport and
+    decoded properties, so one read can answer for many devices. An ADB-Proxy
+    alias row carries adb_proxy_source_worker_id / adb_proxy_source_serial
+    pointing at the source worker's local-USB row; claiming through either
+    route must contend for the same physical hardware. Returns the requested
+    key itself plus every alias key found in the inventory.
+    """
+    alias_keys = [device_key]
+    entry = inventory.get(device_key)
+    if entry is None:
+        return alias_keys
+    transport = str(entry.get("transport") or "")
+    properties = entry.get("properties") or {}
+    port_worker = device_key.split(":", 1)[0]
+    port_properties = properties
+    if transport == "adb_proxy":
+        source_worker = str(properties.get("adb_proxy_source_worker_id") or "")
+        source_serial = str(properties.get("adb_proxy_source_serial") or "")
+        if source_worker and source_serial:
+            alias_keys.append(f"{source_worker}:{source_serial}")
+            port_properties = (inventory.get(f"{source_worker}:{source_serial}") or {}).get(
+                "properties"
+            ) or {}
+            port_worker = source_worker
+    else:
+        source_worker, _, source_serial = device_key.partition(":")
+        for proxy_id, proxy in inventory.items():
+            if str(proxy.get("transport") or "") != "adb_proxy":
+                continue
+            proxy_properties = proxy.get("properties") or {}
+            if (
+                str(proxy_properties.get("adb_proxy_source_worker_id") or "") == source_worker
+                and str(proxy_properties.get("adb_proxy_source_serial") or "") == source_serial
+            ):
+                alias_keys.append(proxy_id)
+    port = str(port_properties.get("usb") or "")
+    if port:
+        alias_keys.append(f"{port_worker}:@usb:{port}")
+    return list(dict.fromkeys(alias_keys))
 
 
 class ClusterClaimRepositoryMixin:
@@ -64,7 +112,7 @@ class ClusterClaimRepositoryMixin:
                        ({",".join("?" for _ in _FORCE_CANCEL_FROM)})
                        AND delivered_at='' AND acknowledged_at=''""",
                     (json.dumps(payload, separators=(",", ":")),
-                     json.dumps({"success": False, "forced_release": True, "reconcile_required": True}),
+                     json.dumps({"success": False, "stop_requested": True, "remote_confirmation": "unconfirmed", "reconcile_required": True}),
                      "管理员强制终止 AOA 回放；请核对设备当前页面后再操作", now, now, command["id"],
                      *_FORCE_CANCEL_FROM),
                 ).rowcount
@@ -72,11 +120,14 @@ class ClusterClaimRepositoryMixin:
                     return False, "原操作状态已变化，请刷新后重试"
                 self._stage_command_status_conn(conn, command["id"], "cancelled")
             self.flush_task_status_events()
-        released = self.claims.release_operation_if_current(
-            device_key, claim["id"], claim["generation"], source)
-        if not released:
-            return False, "设备占用已变化，请刷新后重试"
-        return True, "原回放占用及 USB 端口锁已释放；请核对设备当前页面后再操作"
+        # Cancellation/revocation is not exit confirmation. Keep every
+        # original alias isolated until an elevated group review succeeds.
+        self.claims.isolate_task_anchors(
+            [(device_key, claim["id"], claim["generation"])],
+            owner_id=claim["owner_id"], source_id=source,
+            reason="AOA cancelled or terminal receipt without confirmed remote exit",
+        )
+        return False, "原回放已停止授权，设备及 USB 端口仍需审核释放；请刷新后核对原操作退出状态"
 
     def resolve_worker_device(
         self, worker_id: str, value: str
@@ -93,58 +144,66 @@ class ClusterClaimRepositoryMixin:
     def _physical_alias_keys(self, device_key: str) -> list[str]:
         """Every claim key that routes to the same physical device.
 
-        An ADB-Proxy alias row carries adb_proxy_source_worker_id /
-        adb_proxy_source_serial pointing at the source worker's local-USB
-        row; claiming through either route must contend for the same
-        physical hardware. Returns the requested key itself plus every
-        alias key found in the current inventory.
+        Returns the requested key itself plus every alias key found in the
+        current inventory; see :func:`_physical_alias_keys_in` for the rules.
         """
-        alias_keys = [device_key]
+        return _physical_alias_keys_in(device_key, self._alias_inventory())
+
+    def _alias_inventory(self) -> dict[str, dict[str, Any]]:
+        """Decoded inventory rows keyed by claim device key, for alias derivation."""
         with self.connect() as conn:
-            row = conn.execute(
-                "SELECT transport, properties_json FROM cluster_worker_devices WHERE id=?",
-                (device_key,),
-            ).fetchone()
-            if row is None:
-                return alias_keys
+            rows = conn.execute(
+                "SELECT id, transport, properties_json FROM cluster_worker_devices"
+            ).fetchall()
+        inventory: dict[str, dict[str, Any]] = {}
+        for row in rows:
             try:
                 properties = json.loads(row["properties_json"] or "{}")
             except json.JSONDecodeError:
                 properties = {}
-            transport = str(row["transport"] or "")
-            port_worker = device_key.split(":", 1)[0]
-            port_properties = properties
-            if transport == "adb_proxy":
-                source_worker = str(properties.get("adb_proxy_source_worker_id") or "")
-                source_serial = str(properties.get("adb_proxy_source_serial") or "")
-                if source_worker and source_serial:
-                    alias_keys.append(f"{source_worker}:{source_serial}")
-                    source = conn.execute("SELECT properties_json FROM cluster_worker_devices WHERE id=?",
-                                          (f"{source_worker}:{source_serial}",)).fetchone()
-                    port_properties = json.loads(source["properties_json"] or "{}") if source else {}
-                    port_worker = source_worker
-            else:
-                source_serial = device_key.split(":", 1)[1] if ":" in device_key else ""
-                proxy_rows = conn.execute(
-                    "SELECT id, properties_json FROM cluster_worker_devices "
-                    "WHERE transport='adb_proxy'",
-                ).fetchall()
-                for proxy_row in proxy_rows:
-                    try:
-                        proxy_properties = json.loads(proxy_row["properties_json"] or "{}")
-                    except json.JSONDecodeError:
-                        continue
-                    if (
-                        str(proxy_properties.get("adb_proxy_source_worker_id") or "")
-                        == device_key.split(":", 1)[0]
-                        and str(proxy_properties.get("adb_proxy_source_serial") or "")
-                        == source_serial
-                    ):
-                        alias_keys.append(str(proxy_row["id"]))
-            port = str(port_properties.get("usb") or "")
-            if port:
-                alias_keys.append(f"{port_worker}:@usb:{port}")
-        return list(dict.fromkeys(alias_keys))
+            inventory[str(row["id"])] = {
+                "transport": str(row["transport"] or ""),
+                "properties": properties if isinstance(properties, dict) else {},
+            }
+        return inventory
+
+    def claim_aliases(
+        self, worker_id: str, device_keys: list[str],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Claims currently fencing each device, its own key first.
+
+        ``device_keys`` must be canonical claim keys of ``worker_id``
+        (``worker:serial``); anything else is not this Worker's device and is
+        ignored rather than resolved by serial matching. Each result lists the
+        claims of that key and of every physical alias the acquisition would
+        also fence, so a read model sees an isolated alias and not just the
+        device's own row. One inventory read and one claim read answer the whole
+        set.
+        """
+        prefix = f"{worker_id}:"
+        wanted = [
+            str(key).strip() for key in device_keys
+            if str(key).strip().startswith(prefix)
+        ]
+        if not wanted:
+            return {}
+        inventory = self._alias_inventory()
+        # Aliases can live on another Worker (an ADB Proxy source device), so the
+        # claim read is not scoped to one Worker; the result is filtered to the
+        # exact keys of the requested devices.
+        claims = {
+            str(row.get("device_key") or ""): row
+            for row in self.claims.list_active(include_isolated=True)
+        }
+        historical = self.claims.historical_isolated_claims(wanted)
+        result = {}
+        for key in wanted:
+            records = [claims[alias] for alias in _physical_alias_keys_in(key, inventory)
+                       if alias in claims]
+            seen = {row["id"] for row in records}
+            records.extend(row for row in historical.get(key, []) if row["id"] not in seen)
+            result[key] = records
+        return result
 
     def _claim_devices(
         self, worker_id: str, devices: list[str]
@@ -153,6 +212,9 @@ class ClusterClaimRepositoryMixin:
         values = dict.fromkeys(
             str(item).strip() for item in devices if str(item).strip()
         )
+        # One inventory read per acquisition batch: alias derivation must not
+        # rescan the device table for every requested device.
+        inventory = self._alias_inventory()
         with self.connect() as conn:
             for value in values:
                 device_key = (
@@ -163,7 +225,7 @@ class ClusterClaimRepositoryMixin:
                 # keys in the same atomic acquire, so an operation claim on
                 # the source device conflicts with a job on the proxy alias
                 # (and vice versa) instead of letting both run at once.
-                for key in self._physical_alias_keys(device_key):
+                for key in _physical_alias_keys_in(device_key, inventory):
                     previous = conn.execute(
                         """SELECT COALESCE(MAX(generation),0)+1
                            FROM device_leases WHERE device_id=?""",
@@ -227,8 +289,19 @@ class ClusterClaimRepositoryMixin:
             ttl_seconds=ttl_seconds,
         )
         if not acquired:
-            owner = records[0].get("username") or records[0].get("owner_id")
-            raise ValueError(f"device is already claimed by {owner}")
+            # The conflict snapshot is the transaction-consistent record set
+            # (physical alias rows included). Report only its claim state; the
+            # holder's account id stays inside this transaction. An isolated
+            # conflict outranks an active one, matching the management listing.
+            conflicts = [row for row in records if isinstance(row, dict)]
+            conflict = next(
+                (row for row in conflicts if row.get("status") == "review_required"),
+                conflicts[0] if conflicts else {},
+            )
+            raise DeviceClaimConflictError(
+                status=str(conflict.get("status") or "active"),
+                source_type=str(conflict.get("source_type") or ""),
+            )
         return records
 
     def renew_job_device_claim(
@@ -241,30 +314,22 @@ class ClusterClaimRepositoryMixin:
         if not expected:
             return False
         source_id = f"job:{job_id}"
-        # 任务占用的物理 claim 集合包含 ADB Proxy alias 的源设备 key
-        # （_claim_devices 建任务时同时占用了 proxy 和源端两个 key）。
-        # 续租必须覆盖全集：只按 device_leases 里的目标 key 续租会让源端
-        # claim 在一个 TTL 后过期，另一用户即可通过本地固件锁入口抢到
-        # 源设备，而 proxy job 的目标 claim 仍然有效。
-        full_keys = set(expected)
-        for device_id in sorted(expected):
-            full_keys.update(self._physical_alias_keys(device_id))
-        records = [
-            self.claims.active_claim(key) for key in sorted(full_keys)
-        ]
-        if any(record is None for record in records):
+        # The persisted job lease is the execution anchor. Inventory can
+        # temporarily lose the USB device or proxy during re-enumeration;
+        # never reconstruct ownership from whatever happens to be attached.
+        with self.connect() as conn:
+            rows = conn.execute(
+                """SELECT device_id,id,generation FROM device_leases
+                   WHERE job_id=? AND owner_id=? AND status IN ('active','orphaned')""",
+                (job_id, owner_id),
+            ).fetchall()
+        if {row["device_id"] for row in rows} != expected:
             return False
-        if any(
-            record["source_id"] != source_id or record["owner_id"] != owner_id
-            for record in records
-        ):
-            return False
-        # 不带 device_keys 过滤，按 source_id 续租全部活跃行，把历史
-        # alias key 一并续住；行数必须覆盖全集，否则视为 fencing 丢失。
-        renewed = self.claims.renew(
-            source_id, self.claim_lease_ttl_seconds
+        anchors = [(row["device_id"], row["id"], row["generation"]) for row in rows]
+        return self.claims.renew_recorded_groups(
+            anchors, owner_id=owner_id, source_id=source_id,
+            ttl_seconds=self.claim_lease_ttl_seconds, unique_task_source=True,
         )
-        return renewed >= len(full_keys)
 
     @staticmethod
     def claim_fencing_tokens(

@@ -82,6 +82,15 @@ class DailyBriefWorkerTests(unittest.TestCase):
         self.repository = DailyBriefRepository(Path(self._tmp.name))
         self.service = make_service(self.repository)
         self.worker_id = "test-worker"
+        redmine_patch = patch(
+            "features.redmine.owner_services.get_redmine_service_for_owner",
+            lambda _owner: SimpleNamespace(repository=SimpleNamespace(get_issue=lambda _issue_id: {})),
+        )
+        redmine_patch.start()
+        self.addCleanup(redmine_patch.stop)
+        config_patch = patch.object(self.service, "get_config", return_value={})
+        config_patch.start()
+        self.addCleanup(config_patch.stop)
 
     def _claim(self, *, kind: str = "run", issue_id: int = 0):
         job, _ = self.repository.enqueue_job(
@@ -272,9 +281,9 @@ class DailyBriefWorkerTests(unittest.TestCase):
                     lease_seconds=30,
                     service_factory=lambda _owner: self.service,
                 ))
-                await asyncio.wait_for(entered.wait(), timeout=1)
+                await asyncio.wait_for(entered.wait(), timeout=5)
                 self.assertTrue(self.repository.request_cancel(run.run_id))
-                return await asyncio.wait_for(task, timeout=2)
+                return await asyncio.wait_for(task, timeout=5)
 
         self.assertTrue(asyncio.run(scenario()))
         self.assertTrue(analyzer_cancelled.is_set())

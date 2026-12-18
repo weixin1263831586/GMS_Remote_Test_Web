@@ -7,9 +7,7 @@ from foundation.failure_identity import failure_identity
 
 from .agent import RESOLVED_STATUSES
 from .api import (
-    configure_agent_factories,
     get_redmine_config_for_request,
-    get_redmine_service_for_owner,
     get_redmine_service_for_request,
     redmine_service,
     resolve_owner_names,
@@ -19,6 +17,10 @@ from .client import RedmineClient
 from .config import config_manager
 from .indexing import redmine_index_jobs
 from .org_chart import load_redmine_user_map_for_owner
+from .owner_services import (
+    configure_agent_factories,
+    get_redmine_service_for_owner,
+)
 from .repository import (
     display_names_from_mapping,
     find_user_mapping,

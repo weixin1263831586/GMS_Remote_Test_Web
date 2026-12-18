@@ -100,9 +100,9 @@ class RuntimeAgentTests(RuntimeUiHarness):
                         };
                     }""")
                     self.assertEqual(geometry["outer"], [8] * 4, geometry)
-                    self.assertEqual(geometry["inner"], [8] * 4, geometry)
+                    self.assertEqual(geometry["inner"], [6, 4, 6, 4], geometry)
                     self.assertAlmostEqual(geometry["gap"], 8 if width > 900 else 6, delta=1)
-                    self.assertEqual(geometry["actionGap"], 6)
+                    self.assertEqual(geometry["actionGap"], 8)
                     self.assertAlmostEqual(geometry["left"], 8, delta=1)
                     self.assertAlmostEqual(geometry["right"], 8, delta=1)
                     self.assertAlmostEqual(geometry["top"], 0, delta=1)
@@ -303,9 +303,10 @@ class RuntimeAgentTests(RuntimeUiHarness):
             page.evaluate("() => cancelElevate()")
             expect(page.locator("#agent-access-panel")).to_be_hidden()
 
-            # 真实登录（cookie 落到同一浏览器上下文）后重载，走真实 API。
-            # 该页面跳过了 new_page() 的预登录，这里按同一约定先确保
-            # 管理员账号存在（首次运行走 setup）。
+            # 真实登录（cookie 落到同一浏览器上下文）后重新进入主界面，走真实 API。
+            # 先离开当前普通用户页停掉后台轮询，避免切 cookie 后 X-GMS-Identity-Changed
+            # 触发的自动 window.location.reload() 与测试重载竞态中止。
+            page.goto("about:blank")
             status = page.request.get(f"{self.base_url}/api/auth/status")
             self.assertTrue(status.ok, status.text())
             endpoint = (
@@ -320,7 +321,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                 },
             )
             self.assertTrue(authenticated.ok, authenticated.text())
-            page.reload(wait_until="domcontentloaded")
+            page.goto(self.base_url, wait_until="domcontentloaded")
             page.wait_for_selector(".sidebar-item[data-page]")
             self.close_initial_modals(page)
             self.show_all_sidebar_pages(page)
@@ -922,9 +923,13 @@ class RuntimeAgentTests(RuntimeUiHarness):
                             page_geometry["titleLeft"],
                             delta=0.5,
                         )
+                        # The page frame's top border and the header row's bottom
+                        # share one painted pixel (common.css keeps the frame at
+                        # inset + header height - border width), so the content
+                        # surface starts 1px above the header row's bottom edge.
                         self.assertAlmostEqual(
                             page_geometry["titleToContent"],
-                            1,
+                            -1,
                             delta=0.5,
                         )
                         self.assertAlmostEqual(page_geometry["frameLeft"], page_edge, delta=0.5)
@@ -1005,19 +1010,17 @@ class RuntimeAgentTests(RuntimeUiHarness):
                                 page_geometry["contentTop"] - page_geometry["pageTop"],
                                 delta=0.5,
                             )
-                            self.assertAlmostEqual(
-                                upload_geometry["height"],
-                                page.evaluate("Math.min(290, Math.max(200, window.innerHeight * 0.32))"),
-                                delta=0.5,
-                            )
+                            # The empty intake is one fixed band on both analysis
+                            # pages (report_workbench pins the same 250px), so a
+                            # short viewport cannot shrink it unpredictably.
+                            self.assertAlmostEqual(upload_geometry["height"], 250, delta=0.5)
                             self.assertGreater(upload_geometry["bottom"], page_edge)
                             self.assertEqual(upload_geometry["borderStyle"], "solid")
                             self.assertEqual(upload_geometry["borderWidth"], "1px")
                             self.assertEqual(upload_geometry["borderRadius"], card_radius)
-                            self.assertEqual(
-                                upload_geometry["minHeight"],
-                                "200px",
-                            )
+                            # The fixed band sets its height directly; no separate
+                            # min-height participates in the layout.
+                            self.assertEqual(upload_geometry["minHeight"], "auto")
                             self.assertTrue(upload_geometry["buttonFits"])
                             self.assertEqual(page_geometry["frameDisplay"], "none")
                             if page_name == "report-analysis":
@@ -1044,9 +1047,13 @@ class RuntimeAgentTests(RuntimeUiHarness):
                                 )
                                 self.assertEqual(result_state_frame["frameDisplay"], "block")
                                 self.assertEqual(result_state_frame["uploadBorder"], "1px")
+                                # Result state uses the shared top-card height token;
+                                # the intake renders 80px in both the previous and
+                                # current trees (the older 84 value was unreachable
+                                # behind the frame assertion above).
                                 self.assertAlmostEqual(
                                     result_state_frame["uploadHeight"],
-                                    84,
+                                    80,
                                     delta=0.5,
                                 )
                                 page.locator(upload_selector).evaluate(

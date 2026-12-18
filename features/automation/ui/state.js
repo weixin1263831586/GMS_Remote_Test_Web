@@ -34,6 +34,12 @@ let atsStatus = restoreAutomationViewValue(
     'status', AUTOMATION_STATUS_STORAGE_KEY, AUTOMATION_STATUS_FILTERS, ''
 );
 let selectedRunId = '';
+let selectedRunRecord = null;
+let selectedRunView = 'timeline';
+const ATS_RUN_VIEWS = new Set(['timeline', 'build', 'system', 'trace', 'progress', 'report']);
+const initialRunQuery = new URLSearchParams(location.search);
+const initialRunRestore = initialRunQuery.get('tab') === 'events' ? initialRunQuery.get('run') || '' : '';
+const initialRunView = initialRunQuery.get('view') || '';
 let buildServers = [];
 let buildTemplates = [];
 let buildJobs = [];
@@ -99,7 +105,7 @@ function workspaceDeviceSerial(value) {
 const PIPELINE_STAGES = [
     'queued', 'jenkins_queued', 'jenkins_building', 'artifact_ready', 'artifact_fetching',
     'waiting_device', 'device_locked', 'flashing', 'flash_completed',
-    'aoa_recovering', 'post_flash_verifying', 'flash_verified', 'wifi_connecting',
+    'aoa_recovering', 'post_flash_verifying', 'flash_verified', 'gsi_flashing', 'gsi_verifying', 'bootloader_preparing', 'bootloader_verifying', 'wifi_connecting',
     'testing', 'test_running', 'report_collecting', 'analyzing', 'reporting', 'completed',
 ];
 const STAGE_LABELS_ZH = {
@@ -107,6 +113,7 @@ const STAGE_LABELS_ZH = {
     artifact_fetching: '固件下载中',
     artifact_ready: '固件就绪', waiting_device: '等待设备', device_locked: '设备已锁',
     flashing: '刷机中', flash_completed: '刷机完成', aoa_recovering: '恢复 USB 调试',
+    gsi_flashing: 'GSI 镜像烧写中', gsi_verifying: 'GSI 版本校验中', bootloader_preparing: 'Bootloader 准备中', bootloader_verifying: 'Bootloader 校验中',
     post_flash_verifying: '固件校验中', flash_verified: '固件已校验', wifi_connecting: '连接并验证 Wi-Fi', testing: '启动测试', test_running: '测试中',
     report_collecting: '收集报告', analyzing: '分析中', reporting: '上报中', completed: '完成',
 };
@@ -141,7 +148,10 @@ const STATUS_LABELS_ZH = {
     artifact_fetching: '固件下载中',
     waiting_device: '等待设备', device_locked: '设备已锁',
     flashing: '刷机中', flash_completed: '刷机完成', aoa_recovering: '恢复 USB 调试',
+    gsi_flashing: 'GSI 镜像烧写中', gsi_verifying: 'GSI 版本校验中', bootloader_preparing: 'Bootloader 准备中', bootloader_verifying: 'Bootloader 校验中',
     post_flash_verifying: '固件校验中', flash_verified: '固件已校验',
+    wifi_connecting: '连接 Wi-Fi',
+    recovery: '租约恢复', resource_cleanup: '资源清理', transition: '状态流转', poll: '阶段轮询',
     testing: '启动测试', test_running: '测试中',
     report_collecting: '收集报告', analyzing: '分析中',
     reporting: '上报中', completed: '完成', cancelled: '已取消',
@@ -195,7 +205,6 @@ function statusLabel(value) {
 function syncAutomationOverlayState() {
     const hasOverlay = Boolean(
         document.querySelector('.password-backdrop, .modal.show')
-        || qs('ats-trace-drawer')?.classList.contains('open')
     );
     document.body.classList.toggle('overlay-open', hasOverlay);
 }

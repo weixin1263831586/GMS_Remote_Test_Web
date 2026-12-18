@@ -1,144 +1,103 @@
-"""Crash split-brain reconciliation between cluster state and physical claims.
+"""Fail-closed crash reconciliation between cluster state and physical claims.
 
-Reservation/job state (cluster DB) and physical device claims (claims DB)
-span two databases and can never share one transaction; a crash between the
-two commits leaves ghost claims or unfenced reservations/jobs (ADR 0011). ``reconcile_claims`` repairs that drift idempotently at startup —
-per-source repair instead of whole-DB rebuild. This module owns recovery
-across the cluster and physical-claim persistence boundaries.
+A database terminal state is not proof that remote device work has exited.
+Reconcile only original persisted leases; never acquire a replacement on behalf
+of an interrupted task.
 """
 
 from __future__ import annotations
 
-from foundation.timestamps import utc_iso
-
-from ..operation_guards import release_source_for_owner
+from foundation.timestamps import try_parse_utc, utc_iso, utc_now
 
 
 class ClusterReconciliationRepositoryMixin:
     def reconcile_claims(self) -> dict[str, int]:
-        """Repair cross-DB drift between cluster state and physical claims.
-
-        Repairs, all idempotent:
-        - reservation without its ``reservation:<id>`` claim → re-acquire
-          the claim (a crash between claim-release and metadata update, or
-          claim TTL expiry while the reservation is still active);
-        - expired/released reservation with a live claim → release the
-          claim (ghost claim fencing the device after a crash);
-        - terminal job (completed/failed/cancelled) with a live
-          ``job:<id>`` claim → release the claim;
-        - non-terminal job without a claim → re-acquire fencing from the
-          job's ``device_leases``; when the device is already taken by
-          someone else the job is failed (fail closed) — a running job
-          without physical fencing must never continue.
-
-        Returns per-repair counters for observability/tests.
-        """
         stats = {
-            "reservation_claims_reacquired": 0,
+            "reservation_claims_reacquired": 0,  # Retained for observability compatibility.
             "reservation_claims_released": 0,
             "job_claims_released": 0,
             "job_claims_reacquired": 0,
             "unfenceable_jobs_failed": 0,
+            "unfenceable_reservations_expired": 0,
+            "job_claims_isolated": 0,
         }
         now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_device_reservations(conn, now)
             reservation_rows = conn.execute(
-                """SELECT DISTINCT reservation_id, worker_id, owner_id, status
-                   FROM cluster_device_reservations"""
+                """SELECT DISTINCT reservation_id,owner_id,status
+                   FROM cluster_device_reservations""",
             ).fetchall()
             for row in reservation_rows:
-                source_id = f"reservation:{row['reservation_id']}"
-                claims = self.claims.list_by_source(source_id)
-                if row["status"] == "active" and not claims:
-                    # Active reservation lost its physical claim: re-fence.
-                    device_rows = conn.execute(
-                        """SELECT device_id FROM cluster_device_reservations
-                           WHERE reservation_id=?""",
-                        (row["reservation_id"],),
-                    ).fetchall()
-                    acquired, _conflicts = self.claims.acquire(
-                        self._claim_devices(
-                            row["worker_id"],
-                            [item["device_id"] for item in device_rows],
-                        ),
-                        owner_id=row["owner_id"],
-                        username=row["owner_id"],
-                        source_type="cluster-reservation",
-                        source_id=source_id,
-                        ttl_seconds=6 * 60 * 60,
+                reservation_id = row["reservation_id"]
+                source = f"reservation:{reservation_id}"
+                fences = self._reservation_claim_fences(conn, reservation_id)
+                if row["status"] == "active":
+                    # Do not extend TTL merely because Controller restarted.
+                    # Check the immutable fences against held claims in one
+                    # read/write transaction, renewing only to the stored TTL.
+                    deadline = conn.execute(
+                        "SELECT MIN(expires_at) FROM cluster_device_reservations WHERE reservation_id=?",
+                        (reservation_id,),
+                    ).fetchone()[0]
+                    parsed = try_parse_utc(deadline)
+                    ttl = int((parsed - utc_now()).total_seconds()) if parsed else 0
+                    if ttl >= 30 and self._renew_reservation_claims(conn, reservation_id, row["owner_id"], ttl):
+                        continue
+                    self.claims.isolate_task_anchors(
+                        fences, owner_id=row["owner_id"], source_id=source,
+                        reason="Controller restart: original reservation fencing lost",
                     )
-                    if acquired:
-                        stats["reservation_claims_reacquired"] += 1
-                elif row["status"] != "active" and claims:
-                    # Ghost claim fencing devices of a finished reservation.
-                    # Only this reservation's owner is released; a later claim
-                    # that reused the source stays.
-                    if release_source_for_owner(
-                        self, source_id, str(row["owner_id"] or ""), status="reconciled",
-                    ):
+                    self._invalidate_reservation_metadata(conn, reservation_id, now)
+                    stats["unfenceable_reservations_expired"] += 1
+                elif row["status"] != "converted" and fences:
+                    # Even a previously released reservation might have
+                    # borrowed irreversible operations. Apply expiry policy,
+                    # not an unconditional terminal release.
+                    if self.claims.release_source_if_current(source, fences, status="expired"):
                         stats["reservation_claims_released"] += 1
-            terminal_jobs = conn.execute(
-                """SELECT id, owner_id FROM cluster_jobs
-                   WHERE status IN ('completed','failed','cancelled')"""
+
+            jobs = conn.execute(
+                """SELECT id,owner_id,status FROM cluster_jobs
+                   WHERE status IN ('assigned','dispatching','running','stopping','completed','failed','cancelled')"""
             ).fetchall()
-            for job in terminal_jobs:
-                source_id = f"job:{job['id']}"
-                if release_source_for_owner(
-                    self, source_id, str(job["owner_id"] or ""), status="reconciled",
-                ):
-                    stats["job_claims_released"] += 1
-            # 非终态 job 丢 claim：崩溃发生在
-            # "job 状态已提交、claim 尚未写"或 claim 被误释放时，运行中的
-            # 任务失去物理 fencing。按 device_leases 的设备清单重取 claim，
-            # 恢复 fencing；拿不到（他方占用）时把 job 标记为 failed，
-            # 绝不让无 fencing 的任务继续跑。
-            active_jobs = conn.execute(
-                """SELECT id, owner_id FROM cluster_jobs
-                   WHERE status IN ('assigned','dispatching','running','stopping')"""
-            ).fetchall()
-            for job in active_jobs:
-                source_id = f"job:{job['id']}"
-                if self.claims.list_by_source(source_id):
-                    continue
-                lease_rows = conn.execute(
-                    """SELECT DISTINCT device_id FROM device_leases
-                       WHERE job_id=? AND status='active'""",
+            for job in jobs:
+                source = f"job:{job['id']}"
+                terminal = job["status"] in {"completed", "failed", "cancelled"}
+                leases = conn.execute(
+                    """SELECT device_id,id,generation,status FROM device_leases WHERE job_id=?""",
                     (job["id"],),
                 ).fetchall()
-                if not lease_rows:
+                anchors = [(row["device_id"], row["id"], row["generation"]) for row in leases
+                           if terminal or row["status"] in {"active", "orphaned"}]
+                if not terminal and self.claims.renew_recorded_groups(
+                    anchors, owner_id=job["owner_id"], source_id=source,
+                    ttl_seconds=self.claim_lease_ttl_seconds, unique_task_source=True,
+                ):
                     continue
-                worker_id = str(
-                    lease_rows[0]["device_id"] or ""
-                ).split(":", 1)[0]
-                acquired, _conflicts = self.claims.acquire(
-                    self._claim_devices(
-                        worker_id,
-                        [row["device_id"] for row in lease_rows],
-                    ),
-                    owner_id=job["owner_id"],
-                    username=job["owner_id"],
-                    source_type="cluster-job",
-                    source_id=source_id,
-                    ttl_seconds=self.claim_lease_ttl_seconds,
+                stats["job_claims_isolated"] += self.claims.isolate_task_anchors(
+                    anchors, owner_id=job["owner_id"], source_id=source,
+                    reason="Controller restart: original fencing or remote exit unconfirmed",
                 )
-                if acquired:
-                    stats["job_claims_reacquired"] += 1
-                else:
-                    conn.execute(
-                        """UPDATE cluster_jobs
-                           SET status='failed', error=?, finished_at=?, updated_at=?
-                           WHERE id=? AND status IN ('assigned','dispatching','running','stopping')""",
-                        (
-                            "device fencing lost during a crash and could not be "
-                            "reacquired (reconciliation)",
-                            now,
-                            now,
-                            job["id"],
-                        ),
-                    )
-                    stats["unfenceable_jobs_failed"] += 1
+                if terminal:
+                    continue
+                conn.execute(
+                    """UPDATE cluster_jobs SET status='failed',error=?,finished_at=?,updated_at=?
+                       WHERE id=? AND status IN ('assigned','dispatching','running','stopping')""",
+                    ("device fencing lost during crash reconciliation", now, now, job["id"]),
+                )
+                conn.execute(
+                    """UPDATE cluster_job_attempts SET status='failed',error=?,finished_at=?
+                       WHERE job_id=? AND status IN ('assigned','dispatching','running','stopping')""",
+                    ("device fencing lost during crash reconciliation", now, job["id"]),
+                )
+                conn.execute(
+                    """UPDATE device_leases SET status='revoked',released_at=?
+                       WHERE job_id=? AND status IN ('active','orphaned')""",
+                    (now, job["id"]),
+                )
+                stats["unfenceable_jobs_failed"] += 1
         return stats
 
 

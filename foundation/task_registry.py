@@ -139,6 +139,9 @@ class TaskRecord:
             'actor_id': self.actor_id,
             'parent_id': self.parent_id,
             'error': self.error,
+            **({'error_info': self.result['error_info']}
+               if self.phase == TaskPhase.FAILED and isinstance(self.result.get('error_info'), dict)
+               else {}),
             'terminal': self.terminal,
             'resumable': self.resumable,
             'cancellable': self.cancellable,

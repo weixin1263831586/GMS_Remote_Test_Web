@@ -177,13 +177,12 @@
 
 .tech-dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea) {
   min-width: 0; max-width: 100%; box-sizing: border-box;
-  padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset)));
   color: var(--text-primary); background: var(--darker-bg);
   line-height: 1.5; box-shadow: none;
 }
-/* Keep the fallback lower priority than an explicit public dense field role. */
-.tech-dialog :where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select,textarea) {
-  min-height: var(--ui-compound-height, var(--ui-filter-control-height, var(--ui-control-height)));
+/* Only multiline fields need a fallback; ordinary fields are sized by form-controls.css. */
+.tech-dialog :where(textarea,select[multiple],select[size]:not([size="1"])) {
+  min-height: var(--ui-compound-height, var(--ui-filter-control-height, var(--ui-control-height-dialog-field)));
 }
 .tech-dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea):is(textarea,select[multiple],select[size]:not([size="1"])) { padding-block: var(--ui-field-multiline-padding-block); }
 @media (max-width: 800px) {
@@ -252,7 +251,7 @@
   position: relative; z-index: 2;
   display: inline-flex; flex: 0 0 auto;
   align-items: center; justify-content: flex-end;
-  gap: 8px; margin-left: auto; min-width: 0;
+  gap: var(--ui-spacing-sm); margin-left: auto; min-width: 0;
 }
 .tech-dialog .tech-header-actions > button {
   flex: 0 0 auto; margin: 0; align-self: center;
@@ -261,7 +260,6 @@
   min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 @media (max-width: 480px) {
-  .tech-dialog .tech-header-actions { gap: 6px; }
   .tech-dialog .tech-header-actions > .dcfg-serial { max-width: 100px; }
 }
 /* Footer is a single straight separator. Its short decorative trace is below
@@ -348,6 +346,21 @@
 
 .tech-dialog .tech-danger-message { margin: 0; padding: 16px; background: var(--tech-panel); border: 1px solid var(--ui-danger-border); border-left: 3px solid var(--danger-color); color: var(--danger-color); border-radius: var(--ui-radius-card); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Shared confirmation summary: business callers provide data, never markup. */
+.tech-dialog .ui-confirm-summary { display: grid; gap: var(--ui-spacing-sm); min-width: 0; color: var(--text-primary); user-select: text; }
+.tech-dialog .ui-confirm-summary :is(p,dl,dd) { margin: 0; }
+.tech-dialog .ui-confirm-section { min-width: 0; display: grid; gap: var(--ui-spacing-xs); padding: var(--ui-spacing-sm); border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); }
+.tech-dialog .ui-confirm-heading { color: inherit; }
+.tech-dialog .ui-confirm-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-spacing-sm); }
+.tech-dialog .ui-confirm-field { display: grid; grid-template-columns: minmax(0, 5em) minmax(0,1fr); align-items: start; gap: var(--ui-spacing-xs); min-width: 0; }
+.tech-dialog .ui-confirm-field--full { grid-column: 1 / -1; }
+.tech-dialog .ui-confirm-label { color: var(--text-secondary); overflow-wrap: anywhere; }
+.tech-dialog .ui-confirm-value, .tech-dialog .ui-confirm-lead { color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.tech-dialog .ui-confirm-risk { display: grid; gap: var(--ui-spacing-xs); margin: 0; padding: var(--ui-spacing-sm); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+@media (max-width: 570px) {
+  .tech-dialog .ui-confirm-grid { grid-template-columns: minmax(0,1fr); }
+}
+
 /* Shared guide, progress and analysis content states. */
 .tech-dialog .modal-guide-section { min-width: 0; }
 .tech-dialog .modal-guide-heading { margin-bottom: var(--ui-spacing-sm); color: var(--text-primary); }
@@ -361,8 +374,8 @@
 .tech-dialog .modal-guide-steps { margin: 0; padding-inline-start: 20px; white-space: normal; line-height: 1.8; }
 .tech-dialog .modal-guide-steps code { overflow-wrap: anywhere; padding: 2px 6px; border-radius: var(--ui-radius-control); }
 .tech-dialog .tech-notice--warning { margin: 0; border-radius: var(--ui-radius-card); color: var(--warning-color); }
-.tech-dialog .modal-progress-track { height: 6px; overflow: hidden; border-radius: var(--ui-radius-control); background: var(--ui-progress-track-bg); }
-.tech-dialog .modal-progress-fill { height: 100%; background: var(--ui-progress-fill-bg); transition: width .3s; }
+.modal-progress-track { height: 6px; overflow: hidden; border-radius: var(--ui-radius-control); background: var(--ui-progress-track-bg); }
+.modal-progress-fill { width: 0%; height: 100%; background: var(--ui-progress-fill-bg); transition: width .3s; }
 .tech-analysis-state { display: flex; align-items: center; gap: var(--ui-spacing-lg); padding: var(--ui-spacing-md); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); }
 .tech-analysis-state > .ui-icon { flex: none; width: 28px; height: 28px; color: var(--primary-light); }
 .tech-analysis-state .modal-loading-message { margin: 0; color: var(--text-secondary); }

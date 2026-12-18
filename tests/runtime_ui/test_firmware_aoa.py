@@ -1,5 +1,6 @@
 """The burn dialog carries recovery options through every upload path."""
 import json
+import re
 
 from playwright.sync_api import expect
 
@@ -10,7 +11,7 @@ class RuntimeFirmwareAoaTests(RuntimeUiHarness):
     def prepare(self, page):
         page.route("**/api/cluster/firmware/preflight", lambda route: route.fulfill(
             content_type="application/json", body=json.dumps({"success": True, "ready": True})))
-        page.route("**/api/devices/aoa/profiles", lambda route: route.fulfill(
+        page.route("**/api/devices/aoa/profiles*", lambda route: route.fulfill(
             status=200, content_type="application/json", body=json.dumps({"success": True,
                 "profiles": [{"id": "wizard", "name": "RK3576 向导", "commands": ["home"], "wait_adb_seconds": 60}]})))
         self.goto_shell(page)
@@ -32,6 +33,8 @@ class RuntimeFirmwareAoaTests(RuntimeUiHarness):
             notice = page.locator("#firmware-erase-notice")
             expect(erase).not_to_be_checked()
             expect(notice).to_contain_text("固件烧写可能清除数据")
+            expect(notice).to_have_class(re.compile(r"tech-notice--warning"))
+            expect(page.locator("#gsi-modal .ui-confirm-risk")).to_have_class(re.compile(r"tech-danger-message"))
             styles = page.evaluate("""() => {
                 const read = id => {
                     const label = document.getElementById(id).closest('label');
@@ -43,7 +46,9 @@ class RuntimeFirmwareAoaTests(RuntimeUiHarness):
             assert styles[0] == styles[1] and styles[0][2], styles
             erase.check()
             expect(notice).to_contain_text("将擦除 Flash 全部存储数据")
+            expect(notice).to_have_class(re.compile(r"tech-danger-message"))
             erase.uncheck()
+            expect(notice).to_have_class(re.compile(r"tech-notice--warning"))
             expect(notice).not_to_contain_text("将擦除 Flash")
             erase.check()
             page.evaluate("closeFirmwareModal(); burnFirmware()")
@@ -204,5 +209,89 @@ class RuntimeFirmwareAoaTests(RuntimeUiHarness):
             pending[0].fulfill(content_type='application/json', body=json.dumps({'success': True, 'ready': True}))
             page.wait_for_function('firmwareBurnSubmitting === false')
             assert burns == []
+        finally:
+            page.close()
+
+
+    def test_gsi_dialog_shares_firmware_geometry_and_uses_only_gsi_profiles(self):
+        page = self.new_page()
+        try:
+            self.prepare(page)
+            page.route("**/api/devices/aoa/profiles?stage=gsi_launcher", lambda route: route.fulfill(
+                json={"success": True, "profiles": [{"id": "gsi-only", "name": "GSI Launcher",
+                      "commands": ["home"], "wait_adb_seconds": 60}]}))
+            firmware_width = page.locator("#firmware-modal .modal-content").bounding_box()["width"]
+            page.evaluate("ModalManager.close('firmware-modal')")
+            page.evaluate("""() => {
+                window.selectedWorkspaceDeviceIds = () => ['D1'];
+                window.selectedTestDeviceIds = () => ['D1'];
+                window.selectedClusterWorker = () => 'worker-246';
+                window.validateLocalUsbDeviceSelection = () => true;
+            }""")
+            page.evaluate("burnGsiImage()")
+            expect(page.locator("#gsi-target-devices")).to_contain_text("D1")
+            expect(page.locator("#gsi-aoa-profile option")).to_have_count(2)
+            expect(page.locator("#gsi-aoa-profile")).to_be_disabled()
+            page.locator("#gsi-aoa-enabled").check()
+            expect(page.locator("#gsi-aoa-profile")).to_be_enabled()
+            page.locator("#gsi-aoa-profile").select_option("gsi-only")
+            self.assertAlmostEqual(page.locator("#gsi-modal .modal-content").bounding_box()["width"], firmware_width, delta=1)
+            expect(page.locator("#gsi-modal .firmware-recovery-card")).to_be_visible()
+        finally:
+            page.close()
+
+
+    def test_shared_burn_dialog_geometry_at_desktop_and_narrow_viewports(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1792, 856), (1280, 720), (768, 720), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                measurements = []
+                for kind in ("firmware", "gsi"):
+                    page.evaluate("id => { ModalManager.closeAll(); ModalManager.open(id); }", kind + "-modal")
+                    modal = page.locator(f"#{kind}-modal")
+                    metrics = modal.evaluate("""root => {
+                        const rect = node => node.getBoundingClientRect();
+                        const style = node => getComputedStyle(node);
+                        const target = root.querySelector('.firmware-target-card');
+                        const artifact = root.querySelector('.firmware-artifact-card');
+                        const hint = root.querySelector('.firmware-aoa-hint');
+                        const notice = root.querySelector('.ui-confirm-risk');
+                        const body = root.querySelector('.modal-body');
+                        const rows = [...artifact.querySelectorAll('.firmware-artifact-row')].map(row => {
+                            const label = rect(row.querySelector('label'));
+                            const input = rect(row.querySelector('input'));
+                            const button = rect(row.querySelector('button:last-child'));
+                            return {labelY: label.y, labelH: label.height, inputY: input.y,
+                                inputH: input.height, buttonY: button.y, buttonH: button.height,
+                                buttonW: button.width, buttonRight: button.right};
+                        });
+                        return {width: rect(root.querySelector('.modal-content')).width,
+                            targetHeight: rect(target).height, targetBottom: rect(target).bottom,
+                            profileHeight: rect(root.querySelector('select[id$="-aoa-profile"]')).height,
+                            waitHeight: rect(root.querySelector('input[id$="-aoa-boot-wait"]')).height,
+                            artifactTop: rect(artifact).top, overflow: body.scrollWidth - body.clientWidth,
+                            hintStyle: [style(hint).backgroundColor, style(hint).fontSize, style(hint).marginBottom],
+                            noticeStyle: [style(notice).backgroundColor, style(notice).color], rows};
+                    }""")
+                    self.assertLessEqual(metrics["overflow"], 1, metrics)
+                    self.assertGreaterEqual(metrics["artifactTop"], metrics["targetBottom"] - 1, metrics)
+                    for row in metrics["rows"]:
+                        self.assertAlmostEqual(row["inputH"], 24, delta=1, msg=str(row))
+                        self.assertAlmostEqual(row["inputH"], metrics["profileHeight"], delta=1)
+                        self.assertAlmostEqual(row["inputH"], metrics["waitHeight"], delta=1)
+                        self.assertAlmostEqual(row["inputY"], row["buttonY"], delta=1, msg=str(row))
+                        if width >= 768:
+                            self.assertAlmostEqual(row["labelY"] + row["labelH"] / 2,
+                                                   row["inputY"] + row["inputH"] / 2, delta=2)
+                        self.assertAlmostEqual(row["buttonRight"], metrics["rows"][0]["buttonRight"], delta=1)
+                    measurements.append(metrics)
+                a, b = measurements
+                self.assertAlmostEqual(a["width"], b["width"], delta=1)
+                self.assertAlmostEqual(a["targetHeight"], b["targetHeight"], delta=1)
+                self.assertEqual(a["hintStyle"], b["hintStyle"])
+                self.assertTrue(all(a["noticeStyle"]) and all(b["noticeStyle"]))
+                self.assertAlmostEqual(a["rows"][0]["buttonW"], b["rows"][0]["buttonW"], delta=1)
         finally:
             page.close()

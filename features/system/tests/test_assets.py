@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +20,8 @@ class FileListingTests(unittest.TestCase):
             root.mkdir()
             (root / "images").mkdir()
             (root / "system image.img").write_bytes(b"image")
+            os.utime(root / "images", (1790000000, 1790000000))
+            os.utime(root / "system image.img", (1790000100, 1790000100))
             config = {"ubuntu_host": "127.0.0.1", "ubuntu_user": "tester"}
 
             with patch.object(assets.config_manager, "load_config", return_value=config), \
@@ -38,6 +41,8 @@ class FileListingTests(unittest.TestCase):
                 [(item["name"], item["type"]) for item in payload["files"]],
                 [("images", "directory"), ("system image.img", "file")],
             )
+            self.assertEqual([item["modified"] for item in payload["files"]], [1790000000, 1790000100])
+            self.assertEqual([item["size"] for item in payload["files"]], [0, 5])
 
     def test_local_default_expands_configured_suite_home(self):
         config = {
@@ -57,7 +62,8 @@ class FileListingTests(unittest.TestCase):
     def test_remote_host_keeps_ssh_listing(self):
         config = {"ubuntu_host": "192.0.2.10", "ubuntu_user": "tester"}
         ssh = object()
-        output = "drwxr-xr-x 2 tester tester 4096 Jul 20 12:00 images\n"
+        output = ("drwxr-xr-x 2 tester tester 4096 1790000000 images\n"
+                  "-rw-r--r-- 1 tester tester 4096 1790000100 system  image.img\n")
         with patch.object(assets.config_manager, "load_config", return_value=config), \
                 patch.object(assets.config_manager, "get_ubuntu_user", return_value="tester"), \
                 patch.object(assets.config_manager, "is_config_host_local", return_value=False), \
@@ -73,9 +79,13 @@ class FileListingTests(unittest.TestCase):
             response = asyncio.run(assets.list_files({"path": "~/GMS-Suite"}, None))
 
         self.assertEqual(response.status_code, 200)
+        payload = json.loads(response.body)
+        self.assertEqual([item["modified"] for item in payload["files"]], [1790000000, 1790000100])
+        self.assertEqual([item["size"] for item in payload["files"]], [0, 4096])
+        self.assertEqual(payload["files"][1]["name"], "system  image.img")
         execute.assert_called_once_with(
             ssh,
-            "ls -la -- /home/tester/GMS-Suite 2>/dev/null",
+            "ls -la --time-style=+%s -- /home/tester/GMS-Suite 2>/dev/null",
         )
 
 

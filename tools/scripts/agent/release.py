@@ -8,12 +8,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _common import find_repo_root
+
 
 REPO_ROOT = find_repo_root()
 sys.path.insert(0, str(REPO_ROOT))
 from features.system.agent_package.builder import load_source_metadata  # noqa: E402
+
 
 AGENT_DIR = REPO_ROOT / "agent/gms-remote-test"
 PLUGIN_DIR = REPO_ROOT / "plugins/gms-remote-test"

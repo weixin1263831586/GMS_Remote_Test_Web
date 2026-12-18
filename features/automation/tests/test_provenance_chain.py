@@ -126,3 +126,32 @@ def test_auto_retry_report_preserves_exact_parent_report_and_fingerprint():
     tampered["test_plan_json"] = json.dumps(plan)
     with pytest.raises(ValueError, match="fingerprint"):
         report_provenance(tampered, _REPORT)
+
+
+@pytest.mark.parametrize("mutation", ["none", "missing", "reordered", "broken_chain"])
+def test_multi_patch_report_binds_every_ordered_receipt(mutation):
+    run = _run()
+    plan = json.loads(run["test_plan_json"])
+    state = json.loads(run["result_json"])
+    requested = [{"change_id": "123", "patchset": "1"}, {"change_id": "124", "patchset": "2"}]
+    plan["build"] = {"gerrit_patch": requested}
+    receipts = [
+        {**requested[0], "project": "android", "branch": "main", "commit": "a" * 40,
+         "base_commit": "b" * 40, "head_commit": "c" * 40, "tree": "d" * 40},
+        {**requested[1], "project": "android", "branch": "main", "commit": "e" * 40,
+         "base_commit": "c" * 40, "head_commit": "f" * 40, "tree": "0" * 40},
+    ]
+    if mutation == "missing":
+        receipts.pop()
+    elif mutation == "reordered":
+        receipts.reverse()
+    elif mutation == "broken_chain":
+        receipts[1]["base_commit"] = "1" * 40
+    state["build_receipt"]["applied_gerrit_patches"] = receipts
+    run["test_plan_json"] = json.dumps(plan)
+    run["result_json"] = json.dumps(state)
+    if mutation == "none":
+        assert report_provenance(run, _REPORT)["applied_gerrit_patches"] == receipts
+    else:
+        with pytest.raises(ValueError, match="patch receipt"):
+            report_provenance(run, _REPORT)

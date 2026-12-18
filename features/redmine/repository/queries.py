@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 from foundation.database import sqlite_transaction
-from foundation.timestamps import as_utc, instant_order_key, try_parse_utc
+from foundation.timestamps import instant_order_key, try_parse_utc, utc_now
 
 from ..users import (
     NON_ACTIONABLE_STATUS_NAMES,
@@ -293,7 +293,7 @@ class RepositoryQueryMixin:
         owner_keys = set()
         for name in owner_names or []:
             owner_keys.update(name_keys(name))
-        now = as_utc(datetime.now(), naive_timezone=None)
+        now = utc_now()
         stale_after = now - timedelta(days=max(1, int(stale_days or 1)))
         list_limit = max(1, min(int(list_limit or 30), 100))
         window_cutoff = now - timedelta(days=int(window_days)) if int(window_days or 0) > 0 else None

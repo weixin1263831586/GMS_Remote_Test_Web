@@ -609,7 +609,14 @@ async function sdkConfigDeleteSource(sourceId) {
         : `${record.ssh_username}@${record.ssh_host}:${record.ssh_port ?? 22} 上的 ${record.repo_root || ''}`;
     const confirmed = await showConfirmDialog(
         '删除 SDK 源码源',
-        `确定删除「${sourceId}」吗？\n\n仅解除本平台与 ${target} 的检索绑定，不删除、不修改任何代码文件。`,
+        {confirmLabel: '删除绑定',
+            sections: [{fields: [
+                {label: '源码源', value: sourceId, fullWidth: true},
+                {label: '源码路径', value: target, fullWidth: true},
+            ]}],
+            message: '不删除、不修改任何代码文件。',
+            risks: ['将解除本平台与该源码目录的检索绑定。'],
+        },
     );
     if (!confirmed) return;
     try {

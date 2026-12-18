@@ -362,9 +362,9 @@ async function loadSystemRuntimeConfig() {
         'config-script-path': config.script_path,
         'config-suites-path': config.suites_path,
         'config-log-history-limit':
-            localStorage.getItem('gms-log-history-limit') || 100,
+            window.gmsReadPrivateStorage('gms-log-history-limit') || 100,
         'config-log-max-entries':
-            localStorage.getItem('gms-log-max-entries') || 1000,
+            window.gmsReadPrivateStorage('gms-log-max-entries') || 1000,
     };
     Object.entries(configValues).forEach(([id, value]) => {
         const input = document.getElementById(id);
@@ -800,8 +800,8 @@ async function saveConfig() {
     button.disabled = true;
     try {
         await saveLocalServer(localServer);
-        localStorage.setItem('gms-log-history-limit', historyLimit);
-        localStorage.setItem('gms-log-max-entries', maxEntries);
+        window.gmsWritePrivateStorage('gms-log-history-limit', historyLimit);
+        window.gmsWritePrivateStorage('gms-log-max-entries', maxEntries);
         showToast('运行配置已保存', 'success');
     } catch (error) {
         showToast('保存运行配置失败：' + error.message, 'error');

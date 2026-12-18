@@ -98,8 +98,20 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             self.assertEqual(geometry["align"], "right")
             self.assertEqual(len(held), 1)
             self.assertEqual(len(held[0].request.headers["x-gms-upload-id"]), 32)
+            modal = page.locator("#kb-upload-modal")
+            chip = page.locator('[data-modal-for="kb-upload-modal"]')
+            modal.locator(".modal-window-minimize").click()
+            expect(modal).to_be_hidden()
+            expect(chip).to_be_visible()
+            expect(chip.get_by_role("button", name="关闭", exact=True)).to_be_disabled()
+            expect(chip.locator(".modal-minimized-title")).to_contain_text("picker.txt")
+            self.assertEqual(len(uploads), 1)
             held[0].fulfill(status=400, content_type="application/json",
                             body=json.dumps({"error": "UI upload fixture 1"}))
+            expect(chip.locator(".modal-minimized-title")).to_have_text("UI upload fixture 1")
+            expect(chip.get_by_role("button", name="关闭", exact=True)).to_be_enabled()
+            chip.locator("button").first.click()
+            expect(modal).to_be_visible()
             expect(status).to_have_text("UI upload fixture 1")
             expect(percent).to_have_count(0)
             self.assertEqual(len(uploads), 1)
@@ -1689,3 +1701,50 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
         finally:
             page.close()
             self.assert_no_page_errors(page_errors)
+
+
+    def test_background_knowledge_upload_success_releases_dock_without_stealing_focus(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('notes', null)")
+            page.locator('#page-notes [data-click="kbOpenUpload"]').click()
+            modal = page.locator("#kb-upload-modal")
+            chip = page.locator('[data-modal-for="kb-upload-modal"]')
+            # Exercise the actual upload and close handlers while the transport
+            # waits for a deterministic fixture result. No production file upload.
+            page.evaluate("""() => {
+                window.__kbProgress = null;
+                window.__kbUploadResolve = null;
+                kbUploadWithProgress = (url, form, progress) => {
+                    window.__kbProgress = progress;
+                    return new Promise(resolve => window.__kbUploadResolve = resolve);
+                };
+                kbRefreshAll = async () => {};
+                window.__kbUploadDone = kbHandleFileSelect({
+                    files: [new File(['fixture'], 'background.txt', {type:'text/plain'})]
+                });
+                window.__kbProgress({phase:'converting', percent:50, completed:1, total:2}, 2);
+            }""")
+            modal.locator(".modal-window-minimize").click()
+            expect(chip).to_be_visible()
+            expect(chip.get_by_role("button", name="关闭", exact=True)).to_be_disabled()
+            page.evaluate("""() => {
+                const field = document.createElement('input');
+                field.id = 'background-focus-fixture';
+                document.body.append(field);
+                field.focus();
+                window.__kbProgress({phase:'saving', percent:90}, 3);
+            }""")
+            expect(chip.locator(".modal-minimized-title")).to_contain_text("保存及索引")
+            page.evaluate("""async () => {
+                window.__kbUploadResolve({doc_id:'fixture-doc', import_status:'created'});
+                await window.__kbUploadDone;
+            }""")
+            expect(chip).to_be_hidden()
+            expect(modal).to_be_hidden()
+            expect(page.locator("#background-focus-fixture")).to_be_focused()
+            self.assertFalse(page.evaluate("kbState.uploadBusy"))
+            self.assertEqual(page.evaluate("ModalLifecycle.minimizedIds()"), [])
+        finally:
+            page.close()

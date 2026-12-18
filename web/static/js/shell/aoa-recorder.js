@@ -140,7 +140,7 @@ async function aoaExecuteRecorderInput(input, {refresh = true, pace = true} = {}
         aoaSetStatus(aoaPanelState.recording ? '录制中' : '操作完成', 'success');
         // 实时投屏激活时画面自更新，跳过截图刷新（省一条命令+轮询）。
         if (refresh && !aoaLiveInputSurfaceActive()) {
-            setTimeout(() => aoaRefreshScreen({force: true}), 500);
+            window.GmsResources.timeout(() => aoaRefreshScreen({force: true}), 500);
         }
         return result;
     } catch (error) {
@@ -351,7 +351,7 @@ async function aoaHandleCalibrationAppMissing() {
     showToast('已发起部署，请在审批页确认；安装完成后将自动重试标定', 'success');
     const deadline = Date.now() + 300000;
     while (Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, 3000));
         let status;
         try {
             const response = await aoaApi(`/api/devices/deployments/${deployment.id}`);

@@ -101,7 +101,7 @@ class ShellPageLifecycleTests(unittest.TestCase):
     def test_subtabs_and_workspaces_activate_view_scopes(self):
         expected_calls = {
             'web/static/js/shell/shell-aoa.js': "activateView('devices'",
-            'web/static/js/shell/shell-personal-knowledge.js': "activateView('notes'",
+            'web/static/js/shell/shell-knowledge-external.js': "activateView('notes'",
             'web/static/js/pages/agent-access.js': "activateView('users'",
             'web/static/js/pages/security-audit.js': "activateView('security-audit'",
             'web/static/js/pages/apk-analysis.js': "activateView('apk-analysis'",
@@ -138,6 +138,30 @@ class ShellPageLifecycleTests(unittest.TestCase):
             if 'setInterval(' in text:
                 offenders.append(relative)
         self.assertEqual(offenders, [])
+
+    def test_feature_workspaces_use_resource_registry_timeouts(self):
+        offenders = []
+        raw_timeout = re.compile(r'(?<!\.)\bsetTimeout\s*\(')
+        exempt = {'web/static/js/pages/gms-assistant-boot.js'}
+        targets = sorted([
+            *(ROOT / 'features').glob('**/ui/*.js'),
+            *(ROOT / 'web/static/js/pages').glob('*.js'),
+            *(ROOT / 'web/static/js/shell').glob('*.js'),
+        ])
+        for path in targets:
+            relative = path.relative_to(ROOT).as_posix()
+            if relative in exempt:
+                continue
+            for lineno, line in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1):
+                code = line.split('//', 1)[0]
+                if raw_timeout.search(code):
+                    offenders.append(f'{relative}:{lineno}')
+        self.assertEqual(
+            offenders,
+            [],
+            'Use window.GmsResources.timeout() in feature/shell/page modules so timers release cleanly: '
+            + ', '.join(offenders),
+        )
 
     def test_observers_are_registered_from_the_function_that_creates_them(self):
         """A registration must live in the creating function, not a nearby line."""

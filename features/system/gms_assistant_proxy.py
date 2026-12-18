@@ -85,6 +85,7 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <title>GMS助手</title>
 <link rel="stylesheet" href="/static/css/theme.css">
 <link rel="stylesheet" href="/static/css/ui-sizing.css">
+<link rel="stylesheet" href="/static/css/form-controls.css">
 <link rel="stylesheet" href="/static/css/typography.css">
 <style>
   html, body { margin: 0; height: 100%; background: var(--page-background);
@@ -101,10 +102,7 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
       border-radius: 50%; animation: boot-spin 0.9s linear infinite; }
   #assistant-boot.error .boot-spinner { display: none; }
   @keyframes boot-spin { to { transform: rotate(360deg); } }
-  #assistant-boot-retry { margin-top: 14px; min-height: var(--ui-control-height); min-width: var(--ui-action-width-short); padding: 0 var(--ui-button-inset);
-      border: 1px solid var(--primary-color); border-radius: var(--ui-radius-control); background: var(--primary-strong); color: var(--text-on-accent);
-      cursor: pointer; }
-  #assistant-boot-retry:hover { background: var(--ui-primary-hover-bg); border-color: var(--primary-light); }
+  #assistant-boot-retry { margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -113,7 +111,7 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <div id="assistant-boot"><div class="boot-card">
   <div class="boot-spinner"></div>
   <div id="assistant-boot-text">正在连接 GMS 助手…</div>
-  <button id="assistant-boot-retry" type="button" hidden>重试</button>
+  <button id="assistant-boot-retry" class="btn-primary" type="button" hidden>重试</button>
 </div></div>
 <script src="/static/js/embedded-ui/resource-registry.js" defer></script>
 <script src="/static/js/embedded-workspace.js" defer></script>

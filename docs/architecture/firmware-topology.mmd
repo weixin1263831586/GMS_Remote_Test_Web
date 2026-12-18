@@ -1,21 +1,26 @@
 %% 本地 Worker 路径与 USB/IP Source-side Flash 必须分开；Linux Source 整包烧写 fail closed。
 flowchart TB
-    Browser["Web 固件上传"]
-    Ctrl["Controller / 烧写编排"]
-    Worker["Worker / 本地 USB 烧写"]
-    Loader["Loader / Rockusb 模式"]
+    Browser["Web 固件上传 update.img"]
+    Ctrl["Controller / 烧写·GSI·Bootloader 编排"]
+    Worker["Worker / 本地 USB·GSI·Bootloader"]
+    Loader["Loader / Rockusb + Fastbootd"]
+    Gsi["GSI System / Vendor 烧写·校验"]
+    AoaRec["AOA USB 恢复（整包 / GSI 后）"]
+    Boot["Bootloader 准备 / 校验"]
     Dev["Android 设备（本地 USB）"]
-    AoaRec["可选：AOA 向导恢复"]
     SourceHost["Windows Source Agent"]
     SourceDev["Android 设备（Source 物理 USB）"]
 
     Browser -->|"上传 / SHA-256"| Ctrl
     Ctrl -.->|"Poll / 烧写"| Worker
     Worker -->|"状态 / ACK"| Ctrl
-    Worker -->|"本地烧写"| Loader
-    Loader -->|"重启"| Dev
+    Worker -->|"本地 / GSI"| Loader
+    Loader -->|"重启 / 校验"| Dev
     Worker -->|"可选 AOA"| AoaRec
     AoaRec -->|"ADB 校验"| Dev
+    Ctrl -.->|"GSI / 解锁编排"| Gsi
+    Gsi -->|"解锁·锁定"| Boot
+    Boot -->|"启动 / 校验"| Dev
     Ctrl -.->|"交还后 / SSH 队列"| SourceHost
-    SourceHost -->|"RKDevTool"| SourceDev
     SourceHost -->|"结果 / 回执"| Ctrl
+    SourceHost -->|"RKDevTool"| SourceDev

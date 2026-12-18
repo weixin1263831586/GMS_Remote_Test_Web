@@ -34,11 +34,6 @@ fi
     echo "platform-tools not provisioned; check GMS_HOST_TOOLS_PLATFORM_URL" >&2
     exit 1
 }
-[[ -f "${PROJECT_ROOT}/tools/scrcpy-linux-x86_64-v3.3.4.tar.gz" ]] || {
-    echo "Missing bundled scrcpy tarball" >&2
-    exit 1
-}
-
 mkdir -p "${SOFTWARE_ROOT}/GMS-Host-Tools"
 rm -rf "${SOFTWARE_ROOT}/jdk-11" "${SOFTWARE_ROOT}/platform-tools"
 rsync -a "${HOST_TOOLS}/jdk-11/" "${SOFTWARE_ROOT}/jdk-11/"
@@ -50,9 +45,6 @@ else
     python3 "${PROJECT_ROOT}/scripts/deployment/worker/extract_zip_preserve_mode.py" \
         "${HOST_TOOLS}/platform-tools-gms-linux.zip" "${SOFTWARE_ROOT}"
 fi
-rm -rf "${SOFTWARE_ROOT}/scrcpy-linux-x86_64-v3.3.4"
-tar -xzf "${PROJECT_ROOT}/tools/scrcpy-linux-x86_64-v3.3.4.tar.gz" \
-    -C "${SOFTWARE_ROOT}"
 install -m 755 "${HOST_TOOLS_METADATA}/env.sh" \
     "${SOFTWARE_ROOT}/GMS-Host-Tools/env.sh"
 install -m 755 "${HOST_TOOLS_METADATA}/verify.sh" \

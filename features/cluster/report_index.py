@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .api import service
+from foundation.cluster_port import get_cluster_service as service
 
 
 def index_cluster_report(job: dict, result_dir: Path, artifact: dict) -> None:

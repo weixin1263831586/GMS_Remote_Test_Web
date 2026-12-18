@@ -141,19 +141,21 @@ class ApprovalTokenServiceMixin:
             "ttl_seconds": ttl,
         }
 
-    def validate_approval_token(
-        self, token: str, *, tool: str, device: str, command: str
-    ) -> bool:
-        """Check a one-shot approval WITHOUT consuming it.
+    # 令牌校验的可区分结果：调用方要能告诉操作者是「换一个参数」还是
+    # 「重新签发 token」，合并成一句 403 会让人误以为设备或固件不匹配。
+    APPROVAL_OK = "ok"
 
-        Same binding rules as ``consume_approval_token`` (tool + canonical
-        device list + TTL + command hash), but never sets ``used_at``. Used
-        for preflight rejection (e.g. before an agent burn starts any remote
-        write); the single consuming check still happens at the destructive
-        action.
+    def approval_token_state(
+        self, token: str, *, tool: str, device: str, command: str
+    ) -> str:
+        """Non-consuming approval check that names why a token was refused.
+
+        Returns ``ok``, ``missing``, ``unknown``, ``used``, ``expired`` or
+        ``mismatch``. Only the holder of the token learns its own state; the
+        caller must not reflect other accounts' tokens.
         """
         if not token:
-            return False
+            return "missing"
         token_hash = self.hash_token(token)
         now = utc_now()
         with self._lock, self._connect() as conn:
@@ -165,16 +167,35 @@ class ApprovalTokenServiceMixin:
                 """,
                 (token_hash, str(tool or "").strip(), str(device or "").strip()),
             ).fetchone()
-        if not row or row["used_at"]:
-            return False
+        if not row:
+            return "unknown"
+        if row["used_at"]:
+            return "used"
         try:
             if parse_utc(row["expires_at"]) <= now:
-                return False
+                return "expired"
         except ValueError:
-            return False
-        return hmac.compare_digest(
+            return "expired"
+        if not hmac.compare_digest(
             str(row["command_hash"]), self.command_hash(command)
-        )
+        ):
+            return "mismatch"
+        return self.APPROVAL_OK
+
+    def validate_approval_token(
+        self, token: str, *, tool: str, device: str, command: str
+    ) -> bool:
+        """Check a one-shot approval WITHOUT consuming it.
+
+        Same binding rules as ``consume_approval_token`` (tool + canonical
+        device list + TTL + command hash), but never sets ``used_at``. Used
+        for preflight rejection (e.g. before an agent burn starts any remote
+        write); the single consuming check still happens at the destructive
+        action.
+        """
+        return self.approval_token_state(
+            token, tool=tool, device=device, command=command
+        ) == self.APPROVAL_OK
 
     def consume_approval_token(
         self, token: str, *, tool: str, device: str, command: str

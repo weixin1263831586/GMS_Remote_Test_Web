@@ -31,6 +31,7 @@ from features.kkagent import (
 from features.kkagent import (
     consume_event as _engine_consume_event,
 )
+from foundation.security import parse_int as _as_int
 
 
 # Source provenance is part of the Redmine evidence trace, not tool success.
@@ -93,13 +94,6 @@ def module_matches(call, trace, module):
         filename = str(context.get("filename") or context.get("file_name") or "")
         resolved_module = re.sub(r"\.(?:apk|jar)$", "", filename, flags=re.I)
     return not resolved_module or resolved_module.casefold() == module.casefold()
-
-
-def _as_int(value: Any) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
 
 
 @dataclass

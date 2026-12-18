@@ -29,14 +29,13 @@ if ! is_fastbootd "$SERIAL"; then
     wait_for_fastbootd "$SERIAL"
 fi
 
-fastboot -s "$SERIAL" delete-logical-partition product || true
-fastboot -s "$SERIAL" delete-logical-partition product_a || true
-fastboot -s "$SERIAL" delete-logical-partition product_b || true
-
 if [[ -n "$SYSTEM_IMG" ]]; then
+    fastboot -s "$SERIAL" delete-logical-partition product || true
+    fastboot -s "$SERIAL" delete-logical-partition product_a || true
+    fastboot -s "$SERIAL" delete-logical-partition product_b || true
     fastboot -s "$SERIAL" flash system "$SYSTEM_IMG"
+    fastboot -s "$SERIAL" flash misc "$MISC_IMG"
 fi
-fastboot -s "$SERIAL" flash misc "$MISC_IMG"
 
 if [[ -n "$VENDOR_IMG" ]]; then
     fastboot -s "$SERIAL" flash "$VENDOR_PARTITION" "$VENDOR_IMG"

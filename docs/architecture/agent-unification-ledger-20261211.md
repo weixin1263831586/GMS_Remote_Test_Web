@@ -9,7 +9,7 @@
 | 01 | 全量 146 个 CLI 命令与实际业务能力映射审核。 | — | Codex | 基线已核实 | 运行时及源码清单均为 157，`audit_contract.py` 无清单差异 | 逐项业务和 HTTP 路由核验 |
 | 02 | 全部 MCP 工具与 CLI、SDK、HTTP 入口映射审核。 | 01 | Codex | 部分验证 | `command-registry.json` 登记 63 条 CLI 映射，另有 2 个 MCP 原生入口。服务令牌可见 62 个 | SDK 和 HTTP 执行映射仅核实快速路径及已改证据入口 |
 | 03 | 唯一命令元数据注册表收敛。 | 01–02 | Codex | 部分验证 | CLI 注册表派生 MCP 对应关系和安全注解 | 参数/结果元数据还存在独立声明 |
-| 04 | 公共参数及结果 Schema 统一。 | 03 | Codex | 待实施 | — | — |
+| 04 | 公共参数及结果 Schema 统一。 | 03 | Codex | 部分验证 | `mcp-tool-schemas.json` 已完成全部 65 工具 211 参数的 JSON Schema 类型与 `description` 强制校验（`cli_inventory.py` + `test_capability_registry.py`） | 全链路响应包装仍存在局部业务适配器 |
 | 05 | 统一能力分类及关键词检索。 | 03 | Codex / KKAgent `7a43c298-9113-4629-9cf0-412b32f2c89e` | 部分验证 | CLI 和 MCP 复用目录匹配与命令拼写规则，`audit_contract.py` 验证四组跨入口过滤 | 能力注册表完整统一及验收版本的真实客户端回归 |
 | 06 | 统一风险、权限及审批契约。 | 02–04 | Codex | 部分验证 | 通用运行器显式要求只读且安全，元数据刷新失败拒绝执行 | 全部权限与审批场景端到端验收 |
 | 07 | CLI 帮助、补全及 MCP 描述派生统一。 | 03–05 | Codex / KKAgent `7a43c298-9113-4629-9cf0-412b32f2c89e` | 部分验证 | CLI 帮助、Bash 和 Zsh 补全读取命令注册表。已实测 Zsh 交互补全及 Bash 候选集 | MCP 全部类型化描述与公共参数契约收敛 |
@@ -66,3 +66,10 @@
 - 公共可信证据续接：APK 源码、报告成员、本地封存构建日志复用 foundation.files 的同描述符摘要/字节分页与版本校验，业务层只保留路径、权限及领域错误映射。远端 SFTP 保留弱版本条件下的单次哈希快照；本地构建增加路径与句柄身份核对。补充缓存复用、同大小改写和路径替换回归，涉及 18–22、25、30、33、37，未认定完整关闭。
 
 - 包门禁（48920412653）发现 SDK 快速路径遗漏 `--json` / `--non-interactive` 的既有兼容语义（547 通过、1 失败、4 跳过）；保留公共呈现参数，仍拒绝未知参数，并补充混合位置参数回归。包版本 0.22.110；待同一最终提交复验。
+
+- **2026-12-18 收口补充（`0.22.123`，分支 `audit/ats-workflow-ui-closure-20261214`）**：
+  - `agent/gms-remote-test/skill/references/agent-workflows.md` 与 `api-catalog.md` 同步补充 ATS 预检凭据、GSI/Vendor Boot 烧写、Bootloader 围栏约束及运行级系统日志边界；`cli_inventory.py`（源码与生成插件同步）强制 65 个 MCP 工具全部 211 个输入参数声明 JSON Schema 类型与 `description`，并由 `command-registry.json` 单源派生 `tool_commands` 与 `tool_safety`（`safety_metadata()`）；版本同步至 `0.22.123`。
+  - 服务端 `features/assistant/executor.py` 与 `tools.py` 已清除全部 17 项历史直连子模块动态引用（`FACADE_PENDING_MODULES = frozenset()`），全量收敛至领域包公开门面（`features.{users,devices,system,apk,gerrit,reports,automation,build,cluster,firmware}`）；同步修复 `route_invocation.py` 门面路由依赖解析及 `test_agent_coverage.py` 目标断言。
+  - 高风险写入口边界测试 `features/assistant/tests/test_high_risk_write_boundaries.py`：ActionExecutor 在隔离 ASGI app 上对照真实路由与守卫依赖（human-only 路由对 Agent 令牌 403、提权路由对未提权账号 403、跨 owner 取消拒绝、取消幂等、`CancelledError` 传播、超时统一错误），全部高风险写工具 `api_path` 锚定装配 app 的真实路由表，`burn_firmware` / `burn_gsi` 保持「仅页面」边界。
+  - `make agent-sync-check` 校验源码树与生成插件逐字节一致：`plugins/gms-remote-test/scripts/cli/resource-queries.sh` 由 `tools/scripts/agent/sync_package.py` 按 `.sh` 源统一落执行位（0755），与源码 `agent/gms-remote-test/runtime/cli/resource-queries.sh` 保持一致。
+  - 本机已安装客户端 `gms-agent doctor --json` 健康（当前宿主已安装运行版本为 `0.22.102`，待重新发布部署 `0.22.123` 后实机客户端复测；真实 SDK/Android 设备链路因缺少物理硬件与远端仓授权维持 `BLOCKED`）。

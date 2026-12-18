@@ -23,6 +23,7 @@ from foundation.errors import handle_api_errors
 from foundation.outbound import UnsafeOutboundURL, resolve_outbound_target, url_hostname
 from foundation.outbound_aiohttp import pinned_http_session
 from foundation.responses import error_response, success_response
+from foundation.responses import ssh_connection_failed_response as _ssh_connection_failed_response
 
 from .tools_data_api import router as tools_data_router
 from .utility_tools_api import (
@@ -50,7 +51,7 @@ router.include_router(vpn_proxy_router)
 
 def _remote_list_command(path: str) -> str:
     """Build a non-interactive listing command without exposing shell syntax."""
-    return f'ls -la -- {shlex.quote(str(path))} 2>/dev/null'
+    return f'ls -la --time-style=+%s -- {shlex.quote(str(path))} 2>/dev/null'
 
 
 def _expand_user_path(path: str, username: str) -> str:
@@ -73,6 +74,7 @@ def _list_local_files(path: str) -> list[dict]:
                 'type': 'directory' if is_dir else 'file',
                 'size': 0 if is_dir else entry_stat.st_size,
                 'permissions': stat.filemode(entry_stat.st_mode),
+                'modified': int(entry_stat.st_mtime),
             })
     files.sort(key=lambda item: (item['type'] != 'directory', item['name'].lower()))
     return files
@@ -130,10 +132,11 @@ async def list_files(
             if line.startswith('total') or not line.strip():
                 continue
 
-            parts = line.split()
-            if len(parts) >= 9:
+            # GNU ls emits epoch seconds independent of locale and file age.
+            parts = line.split(maxsplit=6)
+            if len(parts) == 7:
                 permissions = parts[0]
-                name = ' '.join(parts[8:])
+                name = parts[6]
                 is_dir = permissions.startswith('d')
                 size = parts[4] if not is_dir else '0'
 
@@ -144,7 +147,8 @@ async def list_files(
                     'name': name,
                     'type': 'directory' if is_dir else 'file',
                     'size': int(size),
-                    'permissions': permissions
+                    'permissions': permissions,
+                    'modified': int(parts[5]),
                 })
 
         files.sort(key=lambda x: (x['type'] != 'directory', x['name'].lower()))
@@ -376,11 +380,4 @@ async def batch_fetch_favicons(
 
 def ssh_connection_failed_response() -> JSONResponse:
     """Return an actionable, semantic failure for an unavailable SSH host."""
-    return ApiError.upstream_failure(
-        "SSH connection failed",
-        service="ssh",
-        next_actions=[
-            {"action": "verify host sshd", "command": "ping <host>"},
-            {"action": "retry after fixing SSH access"},
-        ],
-    ).to_response()
+    return _ssh_connection_failed_response()

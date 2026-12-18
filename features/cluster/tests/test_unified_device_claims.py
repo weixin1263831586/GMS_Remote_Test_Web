@@ -152,7 +152,7 @@ def test_force_release_refuses_to_detach_active_cluster_job(tmp_path):
     assert locks.get_lock_status("ABC") is not None
 
 
-def test_reservation_renew_reacquires_missing_unified_claim(tmp_path):
+def test_reservation_renew_refuses_missing_unified_claim(tmp_path):
     repository = _repository(tmp_path)
     reservation = repository.reserve_devices(
         "ats-worker-controller", ["ABC"], owner_id="alice", source_id="ats-run-1"
@@ -161,10 +161,9 @@ def test_reservation_renew_reacquires_missing_unified_claim(tmp_path):
         f"reservation:{reservation['id']}", status="expired"
     )
 
-    assert repository.renew_reservation(reservation["id"], ttl_seconds=300)
-    claim = repository.claims.active_claim("ats-worker-controller:ABC")
-    assert claim is not None
-    assert claim["source_id"] == f"reservation:{reservation['id']}"
+    assert not repository.renew_reservation(reservation["id"], ttl_seconds=300)
+    assert repository.claims.active_claim("ats-worker-controller:ABC") is None
+    assert repository.get_reservation(reservation["id"])["status"] == "expired"
 
 
 def test_reservation_renew_expires_metadata_when_device_was_reclaimed(tmp_path):
@@ -409,83 +408,41 @@ def test_firmware_claim_survives_worker_adb_fastboot_transition(tmp_path):
     assert locks.get_lock_status("ABC")["lease_id"] == lease_id
 
 
-def test_startup_reconciliation_repairs_cross_db_drift(tmp_path):
-    """崩溃 split-brain 修复：
-
-    - active reservation 丢了物理 claim（claim 过期/半提交）→ 重启后重取；
-    - 已结束 reservation 的幽灵 claim → 重启后释放；
-    - 终态 job 的残留 claim → 重启后释放。
-    """
+def test_startup_reconciliation_never_reacquires_lost_reservation(tmp_path):
     repository = _repository(tmp_path)
-    # 1) active reservation 丢 claim
     reservation = repository.reserve_devices(
         "ats-worker-controller", ["ABC"], owner_id="alice", source_id="ats-run-1"
     )
-    repository.claims.release(
-        f"reservation:{reservation['id']}", status="expired"
-    )
+    repository.claims.release(f"reservation:{reservation['id']}", status="expired")
+    stats = repository.reconcile_claims()
+    assert stats["unfenceable_reservations_expired"] == 1
+    assert stats["reservation_claims_reacquired"] == 0
     assert repository.claims.active_claim("ats-worker-controller:ABC") is None
 
-    stats = repository.reconcile_claims()
 
-    assert stats["reservation_claims_reacquired"] == 1
-    claim = repository.claims.active_claim("ats-worker-controller:ABC")
-    assert claim is not None
-    assert claim["source_id"] == f"reservation:{reservation['id']}"
-
-    # 2) 已释放 reservation 的幽灵 claim
-    repository.release_reservation(reservation["id"])
-    # 人为制造幽灵：直接以 reservation source 重新占上
-    repository.acquire_device_operation_claim(
-        "ats-worker-controller", ["ABC"],
-        owner_id="alice", source_type="cluster-reservation",
-        source_id=f"reservation:{reservation['id']}", ttl_seconds=3600,
-    )
-    assert repository.claims.active_claim("ats-worker-controller:ABC") is not None
-
-    stats = repository.reconcile_claims()
-
-    assert stats["reservation_claims_released"] >= 1
-    assert repository.claims.active_claim("ats-worker-controller:ABC") is None
-
-    # 3) 终态 job 的残留 claim
+def test_startup_reconciliation_isolates_terminal_job_without_exit_proof(tmp_path):
+    repository = _repository(tmp_path)
     job = repository.create_job_with_leases(
         {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"], "actor_id": "alice"},
     )
-    # 模拟 job 已终态但 claim 未释放（进程崩溃在状态提交后）
     with repository.connect() as conn:
-        conn.execute(
-            "UPDATE cluster_jobs SET status='completed' WHERE id=?", (job["id"],)
-        )
-        conn.commit()
-    assert repository.claims.active_claim("ats-worker-controller:ABC") is not None
-
+        conn.execute("UPDATE cluster_jobs SET status='completed' WHERE id=?", (job["id"],))
     stats = repository.reconcile_claims()
+    assert stats["job_claims_isolated"] >= 1
+    assert repository.claims.held_claim("ats-worker-controller:ABC")["status"] == "review_required"
 
-    assert stats["job_claims_released"] == 1
-    assert repository.claims.active_claim("ats-worker-controller:ABC") is None
 
-
-def test_startup_reconciliation_refences_running_job_after_claim_loss(tmp_path):
-    """运行中 job 丢 claim（崩溃在状态提交后、claim 未写/被误释放）→
-    reconcile 按 device_leases 重取 claim 恢复 fencing；重取失败则把
-    job 置为 failed，绝不让无 fencing 的任务继续跑。"""
+def test_startup_reconciliation_never_refences_running_job_after_claim_loss(tmp_path):
     repository = _repository(tmp_path)
     job = repository.create_job_with_leases(
         {"worker_id": "ats-worker-controller", "owner_id": "alice", "devices": ["ABC"], "actor_id": "alice"},
     )
     repository.claims.release(f"job:{job['id']}", status="expired")
-    assert repository.claims.active_claim("ats-worker-controller:ABC") is None
-
     stats = repository.reconcile_claims()
-
-    assert stats["job_claims_reacquired"] == 1
-    claim = repository.claims.active_claim("ats-worker-controller:ABC")
-    assert claim is not None
-    assert claim["source_id"] == f"job:{job['id']}"
-    assert repository.get_job(job["id"])["status"] in (
-        "assigned", "dispatching", "running", "stopping"
-    )
+    assert stats["job_claims_reacquired"] == 0
+    assert stats["unfenceable_jobs_failed"] == 1
+    assert repository.claims.active_claim("ats-worker-controller:ABC") is None
+    assert repository.get_job(job["id"])["status"] == "failed"
 
 
 def test_startup_reconciliation_fails_unfenceable_running_job(tmp_path):
@@ -509,3 +466,72 @@ def test_startup_reconciliation_fails_unfenceable_running_job(tmp_path):
     assert stats["unfenceable_jobs_failed"] == 1
     assert repository.get_job(job["id"])["status"] == "failed"
     assert "fencing lost" in str(repository.get_job(job["id"]).get("error") or "")
+
+
+def test_claim_conflict_names_source_and_expiry(tmp_path):
+    """冲突文案带上占用类型与到期时间，操作者才能判断等还是放。"""
+    repository = _repository(tmp_path)
+    job = repository.create_job_with_leases(
+        {
+            "worker_id": "ats-worker-controller",
+            "owner_id": "alice",
+            "actor_id": "alice",
+            "devices": ["ABC"],
+        },
+    )
+    assert job["status"] == "assigned"
+
+    with pytest.raises(ValueError) as caught:
+        repository.create_job_with_leases(
+            {
+                "worker_id": "ats-worker-controller",
+                "owner_id": "bob",
+                "actor_id": "bob",
+                "devices": ["ABC"],
+            },
+        )
+    message = str(caught.value)
+    assert "already claimed by" in message
+    assert "source=cluster-job" in message
+    assert "expires_at=" in message
+
+
+def test_claim_conflict_points_at_review_when_isolated(tmp_path):
+    """隔离待审核的占用要指明需要人工审核释放，而不是等它自然过期。"""
+    repository = _repository(tmp_path)
+    repository.acquire_device_operation_claim(
+        "ats-worker-controller", ["ats-worker-controller:ABC"],
+        owner_id="alice", source_type="cluster-device-action",
+        source_id="operation:stale", ttl_seconds=3600,
+    )
+    repository.claims.mark_review_required(
+        "operation:stale", reason="exit not confirmed"
+    )
+
+    with pytest.raises(ValueError) as caught:
+        repository.create_job_with_leases(
+            {
+                "worker_id": "ats-worker-controller",
+                "owner_id": "bob",
+                "actor_id": "bob",
+                "devices": ["ABC"],
+            },
+        )
+    message = str(caught.value)
+    assert "isolated" in message
+    assert "review and release" in message
+
+
+def test_job_admission_never_reacquires_lost_reservation(tmp_path):
+    repository = _repository(tmp_path)
+    reservation = repository.reserve_devices(
+        "ats-worker-controller", ["ABC"], owner_id="alice", source_id="ats-run-1",
+    )
+    repository.claims.release(f"reservation:{reservation['id']}", status="expired")
+    with pytest.raises(ValueError, match="original reservation claims changed"):
+        repository.create_job_with_leases({
+            "worker_id": "ats-worker-controller", "owner_id": "alice",
+            "actor_id": "alice", "devices": ["ABC"],
+            "device_reservation_id": reservation["id"], "automation_run_id": "ats-run-1",
+        })
+    assert repository.claims.active_claim("ats-worker-controller:ABC") is None

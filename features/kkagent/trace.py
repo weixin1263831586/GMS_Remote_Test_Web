@@ -21,6 +21,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from foundation.security import parse_int as _as_int
+
 
 TOOL_OUTPUT_PREVIEW_CHARS = 200
 TOOL_INPUT_JSON_CHARS = 500
@@ -32,13 +34,6 @@ _IDENTITY_INPUT_KEYS = (
     "source", "revision", "path", "query", "q", "mode",
     "task_id", "suite_path", "offset", "limit",
 )
-
-
-def _as_int(value: Any) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
 
 
 @dataclass

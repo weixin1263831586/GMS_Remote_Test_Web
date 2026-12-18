@@ -286,20 +286,80 @@ button:where(
     button:is(.btn-danger,.danger,.warn) { min-height: var(--ui-touch-target-danger-height); }
 }
 
+/* Standalone primary actions retain their narrow-viewport touch target even
+   on a mouse-driven window. The business review page no longer owns this rule. */
+@media (max-width: 560px) {
+    :where(.ui-standalone-controls) > button:not(:where(.ui-icon-button, .workspace-tab, [role="tab"], [hidden])),
+    :where(.ui-standalone-controls.ui-form--touch) button:not(:where(
+        [hidden], .ui-icon-button, .modal-close, .password-visibility-toggle,
+        .workspace-tab, [role="tab"], .ui-segmented button, .select-add-btn,
+        .ui-pagination button, .ui-sidebar-entry, .device-sort, .audit-disk-sort-button,
+        .table-detail-link, .critical-text-button, .ui-compact-list-copy, .page-stat-card,
+        .worker-dot, .report-import-choice, .agent-token-scope-link, .tools-category-name,
+        .btn-act, .modal-window-header-actions button, .ui-multi-select-trigger, select > button
+    )) {
+        min-height: var(--ui-touch-target-height);
+    }
+    :where(.ui-standalone-controls) > button:is(.btn-danger, .danger, .warn),
+    :where(.ui-standalone-controls.ui-form--touch) button:is(.btn-danger, .danger, .warn):not(:where(.ui-icon-button, .workspace-tab, [role="tab"], [hidden])) {
+        min-height: var(--ui-touch-target-danger-height);
+    }
+}
+
+/* Ordinary modal fields use the canonical control height; native choices,
+   file controls and multiline fields retain their own geometry. */
+:where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:where(:not([multiple]):is(:not([size]),[size="1"]))):not(.ui-icon-select > select) {
+    box-sizing: border-box;
+    height: var(--ui-control-height-dialog-field);
+    min-height: var(--ui-control-height-dialog-field);
+    padding-block: 0;
+}
+/* Modal frames are structural column stacks (header, body, footer). Loose
+   field controls placed directly in the frame keep the shared control row:
+   one centered line like .modal-form-row instead of stacked body rows. */
+:is(.modal-content,.tech-dialog):has(> :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:where(:not([multiple]):is(:not([size]),[size="1"]))):not(.ui-icon-select > select)) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+/* Forms with an explicit touch requirement reuse the existing narrow target. */
+@media (max-width: 560px) {
+    .ui-form--touch {
+        --ui-control-height-dialog-field: var(--ui-touch-target-height);
+    }
+    :where(.ui-standalone-controls.ui-form--touch) :is(
+        input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),
+        select:where(:not([multiple]):is(:not([size]),[size="1"]))
+    ):not(:where(.ui-icon-select > select, .ui-pagination-footer select)) {
+        min-height: var(--ui-touch-target-height);
+    }
+}
 /* Single owner for normal field borders; upload layout and text remain role-specific. */
 :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
 :is(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
-:where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+:where(#aoa-panel) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
 .suite-browser-filter, .suite-file-search, .apk-search-input, .entry-field, .combo-box, .drop-zone {
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
 }
-:where(.modal-form-row,.ui-standalone-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
+:where(.modal-form-row,.ui-standalone-controls,.modal-content,.tech-dialog,#aoa-panel,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
 .entry-field, .combo-box {
     box-sizing: border-box; min-width: 0; padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset)));
     background: var(--darker-bg); color: var(--text-primary);
 }
+/* Single-line text starts at the same inset as the shared select label.
+   Multiline, icon-bearing search and password reveal affordances retain their roles. */
+input:is(:not([type]),[type=text],[type=number],[type=search],[type=email],[type=url],[type=tel],[type=password]) {
+    --ui-field-leading-inset: var(--ui-field-inset-compact);
+    padding-inline-start: var(--ui-field-leading-inset);
+}
 :where(.ui-standalone-controls,.modal-form-row) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:where(:not([multiple]):is(:not([size]),[size="1"]))) { height: var(--ui-control-height); }
+/* A row action shares the height of the fields beside it. The dense role on the
+   row (`.ui-form--dense`) or on the button keeps the compact height. */
+:where(.ui-standalone-controls,.modal-form-row) .form-row > button:not(.ui-control--dense) {
+    min-height: var(--ui-row-control-height, var(--ui-control-height));
+    max-height: var(--ui-row-control-height, var(--ui-control-height));
+}
 /* Visible single selects use the test workspace's leading inset, regardless
    of the surrounding form density. Legacy native pickers keep their intrinsic
    label offset. Multiple/listbox and invisible icon triggers stay unchanged. */
@@ -307,7 +367,14 @@ select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select)
     --ui-field-leading-inset: max(0px, calc(var(--ui-select-leading-inset) - var(--ui-native-select-inset)));
     padding-inline-start: var(--ui-field-leading-inset);
 }
-:where(.ui-standalone-controls,.modal-form-row) textarea, textarea.entry-field,
+/* Normal multiline fields share the compact inline inset; document editors
+   may retain their explicitly defined content-surface spacing. */
+textarea {
+    --ui-field-content-inset: var(--ui-field-inset-compact);
+    padding-inline: var(--ui-field-content-inset);
+    padding-block: var(--ui-field-multiline-padding-block);
+}
+:where(.ui-standalone-controls,.modal-form-row,.modal-content,.tech-dialog,#aoa-panel) textarea, textarea.entry-field,
 select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 :where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.modal-form-row) select:is([multiple],[size]:not([size="1"])) {
     height: auto;
@@ -321,7 +388,7 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 :is(
     :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
-    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    :where(#aoa-panel) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     .suite-browser-filter, .suite-file-search, .apk-search-input,
     .entry-field, .combo-box, .drop-zone
 ):not(:disabled,[aria-disabled="true"],.drag-over):hover {
@@ -332,7 +399,7 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 :is(
     :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
-    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    :where(#aoa-panel) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     .suite-browser-filter, .suite-file-search, .apk-search-input,
     .entry-field, .combo-box, .drop-zone
 ):not(:disabled,[aria-disabled="true"],.drag-over):not(:focus) {
@@ -342,14 +409,14 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 :is(
     :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
-    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    :where(#aoa-panel) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     .suite-browser-filter, .suite-file-search, .apk-search-input,
     .entry-field, .combo-box, .drop-zone
 ):not(:disabled,[aria-disabled="true"]):focus { border-color: var(--primary-color); }
 :is(
     :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
-    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    :where(#aoa-panel) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     .suite-browser-filter, .suite-file-search, .apk-search-input,
     .entry-field, .combo-box, .drop-zone
 ):not(:disabled,[aria-disabled="true"]):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible { outline: 1px solid var(--primary-color); outline-offset: -1px; }
@@ -357,7 +424,7 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 :is(
     :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     :where(.modal-content,.tech-dialog) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
-    :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
+    :where(#aoa-panel) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
     .suite-browser-filter, .suite-file-search, .apk-search-input,
     .entry-field, .combo-box, .drop-zone
 ):not(:disabled,[aria-disabled="true"])[aria-invalid="true"] { border-color: var(--danger-color); }
@@ -386,6 +453,8 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 /* Shared department selector with an inline add action. */
 .ui-dashboard .select-with-add { position: relative; display: inline-flex; align-items: center; }
 .ui-dashboard .select-with-add select { padding-inline-end: var(--ui-control-height-dense); min-width: var(--ui-select-add-min-width, 0); }
+.ui-dashboard .tech-field-stack .select-with-add,
+.ui-dashboard .tech-field-stack .select-with-add > select { width: 100%; min-width: 0; }
 .ui-dashboard .select-add-btn {
     position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%);
     background: none; border: 0; color: var(--text-secondary);
@@ -540,6 +609,12 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
     select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option:is(:checked,:hover,:focus-visible) {
         background: var(--ui-option-selected-bg);
         color: var(--text-primary);
+    }
+    /* Grouped suite options keep the shared type palette: the generic option
+       identity must not repaint semantic entries with --text-primary. */
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option.suite-type-option,
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option.suite-type-option:is(:checked,:hover,:focus-visible) {
+        color: var(--suite-type-color, var(--text-primary));
     }
 }
 

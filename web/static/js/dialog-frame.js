@@ -1,7 +1,7 @@
-// Decorative geometry uses actual CSS pixels so cuts and accents always meet.
+// Decorative geometry uses real CSS pixels so cuts and accents meet.
 (function () {
     'use strict';
-    // Static decoration fragments for dynamic dialog templates; no business data.
+    // Static decoration fragments for dialog templates; no business data.
     window.DialogFrameMarkup = Object.freeze({
         perimeter: '<svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>',
         headerRule: '<svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>'
@@ -48,8 +48,7 @@
             svg.querySelector('path').setAttribute('d', decorated
                 ? `M0 ${baseline}H${step}L${step + 14} 1H${end}`
                 : `M0 ${baseline}H${end}`);
-            // The active underline is exactly coincident with the first segment
-            // of the path, not a separate CSS border with a different Y origin.
+            // The active underline coincides exactly with the path's first segment, not a separate CSS border with a different Y origin.
             path(svg, 'tech-rule-highlight').setAttribute('d',
                 `M${Math.min(18, step / 2)} ${baseline}H${Math.min(102, step)}`);
             path(svg, 'tech-rule-ticks').setAttribute('d',

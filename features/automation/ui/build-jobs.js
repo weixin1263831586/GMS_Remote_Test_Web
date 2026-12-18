@@ -1,4 +1,32 @@
-// Automation page build-jobs chunk; loaded by page.html in dependency order.
+let selectedBuildArchiveState = "";
+let displayedBuildLogJobId = "";
+let buildLogBufferJobId = "";
+let buildLogAttemptGeneration = null;
+let buildLogSourceMode = "";
+let buildLogByteOffset = 0;
+let buildLogDecoder = null;
+let buildLogSourceComplete = false;
+const BUILD_LOG_PAGE_BYTES = 256 * 1024;
+
+function resetBuildLogBuffer(jobId = "", generation = null, sourceMode = "") {
+    buildLogRaw = "";
+    displayedBuildLogJobId = "";
+    buildLogBufferJobId = jobId;
+    buildLogAttemptGeneration = generation;
+    buildLogSourceMode = sourceMode;
+    buildLogByteOffset = 0;
+    buildLogDecoder = new TextDecoder("utf-8");
+    buildLogSourceComplete = false;
+    const log = qs("build-log");
+    if (log) delete log.dataset.loaded;
+}
+
+function clearBuildLogDisplay(message) {
+    selectedBuildArchiveState = "";
+    resetBuildLogBuffer();
+    const log = qs("build-log");
+    log.textContent = message;
+}
 
 async function loadBuildJobs({signal} = {}) {
     return withAtsRead('build-jobs', signal, readBuildJobs);
@@ -22,20 +50,19 @@ async function readBuildJobs(signal) {
 }
 
 async function deleteBuildJob(jobId) {
-    const confirmed = typeof window.parent?.showConfirmDialog === 'function'
-        ? await window.parent.showConfirmDialog(
-            '删除构建任务',
-            `确定删除历史构建任务 ${jobId}？\n此操作只删除平台记录，不删除远端源码和构建产物。`
-        )
-        : await GmsDialogs.confirm('删除构建任务', `确定删除历史构建任务 ${jobId}？`);
+    const confirmed = await GmsDialogs.confirm('删除构建任务', {
+        confirmLabel: '删除任务',
+        sections: [{fields: [{label: '构建任务', value: jobId, fullWidth: true}]}],
+        message: '仅删除平台历史记录，不删除远端源码和构建产物。',
+        risks: ['该构建任务的历史记录将被删除。'],
+    });
     if (!confirmed) return;
     try {
         await api(`/api/build/jobs/${encodeURIComponent(jobId)}`, {method: 'DELETE'});
         if (selectedBuildJobId === jobId) {
+            atsReads.cancel('build-log');
             selectedBuildJobId = '';
-            buildLogRaw = '';
-            qs('build-log-title').textContent = '未选择任务';
-            qs('build-log').textContent = '选择构建任务查看日志。';
+            clearBuildLogDisplay('选择构建任务查看日志。');
         }
         toast(`已删除历史构建任务 ${jobId}`);
         await loadBuildJobs();
@@ -74,35 +101,165 @@ async function loadBuildLog(jobId, {silent = false, signal} = {}) {
         readBuildLog(jobId, silent, currentSignal));
 }
 
+function buildLogGeneration(job) {
+    const value = job?.attempt_generation;
+    return value !== null && value !== undefined && value !== ""
+        && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+}
+
+function buildLogSource(job) {
+    const state = String(job?.log_archive?.state || "");
+    return ["archived", "cleaned", "local"].includes(state) ? "controller" : "remote";
+}
+
+function decodeBuildLogPage(content) {
+    const binary = atob(String(content || ""));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+}
+
+async function appendBuildLogPages(jobId, signal) {
+    while (!buildLogSourceComplete) {
+        if (signal.aborted || selectedBuildJobId !== jobId) return;
+        const params = new URLSearchParams({
+            byte_offset: String(buildLogByteOffset),
+            byte_limit: String(BUILD_LOG_PAGE_BYTES),
+        });
+        if (buildLogAttemptGeneration !== null) {
+            params.set("expected_generation", String(buildLogAttemptGeneration));
+        }
+        const pageUrl = "/api/build/jobs/" + encodeURIComponent(jobId) + "/log?" + params.toString();
+        const page = await api(pageUrl, {signal});
+        if (signal.aborted || selectedBuildJobId !== jobId) return;
+        const coverage = page?.coverage;
+        if (!coverage) throw new Error("构建日志分页缺少覆盖范围，无法安全拼接");
+        const start = Number(coverage.start);
+        const end = Number(coverage.end);
+        const total = Number(coverage.total);
+        if (![start, end, total].every(Number.isSafeInteger)
+            || start !== buildLogByteOffset || end < start || end > total) {
+            throw new Error("构建日志分页游标无效，请刷新重试");
+        }
+        const bytes = decodeBuildLogPage(page.content);
+        if (bytes.byteLength !== end - start) {
+            throw new Error("构建日志分页长度不一致，请刷新重试");
+        }
+        if (buildLogAttemptGeneration === null && buildLogGeneration(page) !== null) {
+            buildLogAttemptGeneration = buildLogGeneration(page);
+        }
+        if (bytes.byteLength) {
+            buildLogRaw += buildLogDecoder.decode(bytes, {stream: true});
+        }
+        buildLogByteOffset = end;
+        // source_complete means the writer has closed the source, not that
+        // this byte window contains the whole file. Keep paging until EOF.
+        if (end === total) {
+            if (coverage.source_complete === true) {
+                buildLogRaw += buildLogDecoder.decode();
+                buildLogSourceComplete = true;
+            }
+            // A running log is complete only up to its current EOF. Resume at
+            // this exact byte offset on the next refresh.
+            break;
+        }
+        const next = Number(coverage.next_offset);
+        if (!Number.isSafeInteger(next) || next !== end || next <= start) {
+            throw new Error("构建日志分页没有连续前进，请刷新重试");
+        }
+        buildLogByteOffset = next;
+    }
+}
+
 async function readBuildLog(jobId, silent, signal) {
     try {
+        if (activeWorkflowPane === 'events' && selectedRunTrace?.build_job_id !== jobId) return;
+        if (selectedBuildJobId !== jobId) {
+            clearBuildLogDisplay('正在读取构建日志…');
+        }
         selectedBuildJobId = jobId;
-        const job = await api(`/api/build/jobs/${encodeURIComponent(jobId)}`, {signal});
+        const runId = activeWorkflowPane === 'events' ? selectedRunId : '';
+        const jobUrl = "/api/build/jobs/" + encodeURIComponent(jobId);
+        let job = await api(jobUrl, {signal});
         if (selectedBuildJobId !== jobId || signal.aborted) return;
-        if (!silent && job.can_execute && job.server_id && !buildPasswordCache[job.server_id]
-            && ['queued', 'running'].includes(job.status)) {
+        const runMatches = candidate => !runId || (
+            candidate.id === jobId && selectedRunId === runId
+            && selectedRunTrace?.build_job_id === jobId
+            && (!candidate.automation_run_id || candidate.automation_run_id === runId)
+        );
+        if (!runMatches(job)) {
+            clearBuildLogDisplay('构建任务关联不匹配，无法读取日志。');
+            return;
+        }
+        let archiveState = job.log_archive?.state || '';
+        selectedBuildArchiveState = archiveState;
+        // A verified Controller archive never needs remote SSH credentials to read.
+        if (!silent && job.can_execute && job.server_id
+            && !['archived', 'cleaned', 'local'].includes(archiveState)
+            && (['queued', 'running'].includes(job.status) || archiveState === 'pending')) {
             const password = await getBuildPassword(job.server_id);
             if (selectedBuildJobId !== jobId || signal.aborted) return;
             if (password) {
-                await api(`/api/build/jobs/${encodeURIComponent(jobId)}/password`, {
+                await api("/api/build/jobs/" + encodeURIComponent(jobId) + "/password", {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({server_password: password}),
+                    signal,
                 });
             }
         }
-        if (signal.aborted) return;
-        const log = await api(`/api/build/jobs/${encodeURIComponent(jobId)}/log?lines=5000`, {signal});
         if (selectedBuildJobId !== jobId || signal.aborted) return;
-        buildLogRaw = log.text || '';
+        let generation = buildLogGeneration(job);
+        let sourceMode = buildLogSource(job);
+        if (buildLogBufferJobId !== jobId
+            || buildLogAttemptGeneration !== generation
+            || buildLogSourceMode !== sourceMode) {
+            resetBuildLogBuffer(jobId, generation, sourceMode);
+        }
+        try {
+            await appendBuildLogPages(jobId, signal);
+        } catch (error) {
+            if (error.status !== 409 || signal.aborted || selectedBuildJobId !== jobId) throw error;
+            // A generation switch, log replacement, or archive handoff invalidates
+            // the old cursor. Re-read job metadata and restart once from byte 0.
+            job = await api(jobUrl, {signal});
+            if (selectedBuildJobId !== jobId || signal.aborted) return;
+            if (!runMatches(job)) {
+                clearBuildLogDisplay('构建任务关联不匹配，无法读取日志。');
+                return;
+            }
+            archiveState = job.log_archive?.state || '';
+            selectedBuildArchiveState = archiveState;
+            generation = buildLogGeneration(job);
+            sourceMode = buildLogSource(job);
+            resetBuildLogBuffer(jobId, generation, sourceMode);
+            await appendBuildLogPages(jobId, signal);
+        }
+        if (selectedBuildJobId !== jobId || signal.aborted) return;
+        displayedBuildLogJobId = jobId;
         renderBuildLog();
-        qs('build-log-title').textContent = `${job.id} / ${statusLabel(job.status)}`;
-        if (!silent) toast(`构建任务 ${job.id}：${statusLabel(job.status)}`);
-        if (!silent) await loadBuildJobs();
-    } catch (err) { if (!silent && !signal.aborted) toast(err.message); }
+        if (!silent && !runId) toast('构建任务 ' + job.id + '：' + statusLabel(job.status));
+        if (!silent && !runId) await loadBuildJobs();
+    } catch (err) {
+        if (signal.aborted || selectedBuildJobId !== jobId) return;
+        if ([401,403,404].includes(err.status)) {
+            clearBuildLogDisplay('构建日志不存在或无权访问。');
+        } else if (displayedBuildLogJobId !== jobId) {
+            qs('build-log').textContent = '构建日志读取失败，请刷新重试。';
+        }
+        if (!silent) toast(err.message);
+    }
+}
+
+function currentBuildLogIsBound() {
+    return Boolean(selectedBuildJobId && displayedBuildLogJobId === selectedBuildJobId &&
+        (activeWorkflowPane !== 'events' || selectedRunTrace?.build_job_id === selectedBuildJobId));
 }
 
 function filteredBuildLog() {
+    if (!currentBuildLogIsBound()) return '';
     const query = String(qs('build-log-search')?.value || '').trim().toLowerCase();
     if (!query) return buildLogRaw;
     return buildLogRaw.split('\n').filter(line => line.toLowerCase().includes(query)).join('\n');
@@ -110,7 +267,7 @@ function filteredBuildLog() {
 
 function renderBuildLog() {
     const logEl = qs('build-log');
-    if (!logEl) return;
+    if (!logEl || !selectedBuildJobId || displayedBuildLogJobId !== selectedBuildJobId) return;
     const autoFollow = qs('build-log-auto-follow')?.checked !== false;
     const wasNearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 48;
     const previousTop = logEl.scrollTop;
@@ -128,9 +285,15 @@ function copyBuildLog() {
 }
 
 function downloadBuildLog() {
+    if (currentBuildLogIsBound() && ['archived', 'cleaned'].includes(selectedBuildArchiveState)) {
+        triggerDownload(`/api/build/jobs/${encodeURIComponent(selectedBuildJobId)}/log/download`,
+            `${selectedBuildJobId}.log`);
+        return;
+    }
     const content = filteredBuildLog();
     if (!content) { toast('当前没有可下载的日志'); return; }
-    downloadText(`${selectedBuildJobId || 'build'}.log`, content);
+    // Before final archival, the displayed text is only a snapshot.
+    downloadText(`${selectedBuildJobId || 'build'}-snapshot.log`, content);
 }
 
 function refreshSelectedBuildLog() {

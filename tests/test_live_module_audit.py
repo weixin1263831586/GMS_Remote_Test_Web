@@ -78,6 +78,7 @@ def test_live_audit_verifies_admin_session_before_probes(monkeypatch, tmp_path):
     monkeypatch.setenv("GMS_SOAK_PASSWORD", "fixture-only")
     monkeypatch.delenv("GMS_SOAK_SESSION_TOKEN", raising=False)
     monkeypatch.setattr(live, "PROBES", [("system", "/api/system/health", True)])
+    monkeypatch.setattr(live, "browser_loading_evidence", lambda *_: {"fixture": True})
     monkeypatch.setattr(live, "read_git_head", lambda _: "")
     session = MagicMock()
     login = session.post.return_value.__enter__.return_value
@@ -128,3 +129,29 @@ def test_live_audit_rejects_unverified_cookie_before_probes(monkeypatch, tmp_pat
     assert report["authentication"] == "FAIL"
     assert report["probes"] == []
     assert "fixture-cookie" not in output.read_text()
+
+
+
+def test_browser_loading_evidence_distinguishes_legacy_documents(monkeypatch, tmp_path):
+    from unittest.mock import MagicMock
+
+    from tools.scripts.testing import audit_live_modules as live
+
+    monkeypatch.setattr(live, "browser_deployment_generation", lambda _: "expected")
+    monkeypatch.setattr(live.subprocess, "run", MagicMock(side_effect=OSError))
+    session = MagicMock()
+    shell, ats, cluster = (MagicMock() for _ in range(3))
+    for response in (shell, ats, cluster):
+        response.status_code = 200
+        response.headers = {"X-GMS-Browser-Generation": "old"}
+        response.__enter__.return_value = response
+    shell.text = '<span class="embedded-frame-loading-spinner"></span>'
+    ats.text = '<span id="task-list-empty-message">正在加载自动化任务…</span>'
+    cluster.text = ""
+    session.get.side_effect = [shell, ats, cluster]
+    result = live.browser_loading_evidence(session, "https://example.invalid", tmp_path)
+    assert result["shell"]["legacy_spinner"] is True
+    assert result["ats"]["legacy_ats_text"] is True
+    assert result["ats"]["ats_shared_host"] is False
+    assert result["ats"]["generation"] != result["expected_generation"]
+    assert "正在加载自动化任务" not in json.dumps(result, ensure_ascii=False)

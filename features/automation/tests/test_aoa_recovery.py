@@ -339,3 +339,394 @@ def test_select_devices_keeps_limited_retry_for_offline_or_busy_devices(monkeypa
     assert result["retry"] is True
     assert "not enough idle devices" in result["error"]
 
+
+
+def test_select_devices_refuses_a_device_a_firmware_burn_is_flashing(monkeypatch):
+    """A requested device another owner holds is refused with the reason."""
+    run = {"id": "run", "worker_id": "w",
+           "devices_json": json.dumps([{"serial": "w:ABC"}]),
+           "test_plan_json": json.dumps({"flash": {"mode": "firmware"}})}
+    repository = SimpleNamespace(
+        list_devices=lambda _: [{
+            "id": "w:ABC", "state": "available", "transport": "usb", "properties": {},
+            # Projected by the shared claim registry before physical work starts.
+            "claimed": True, "claim_status": "active", "claim_source_type": "firmware",
+        }],
+        get_reservation_by_source=lambda _: None,
+        reserve_devices=Mock(side_effect=AssertionError("a claimed device is never reserved")),
+    )
+    cluster = service_double(repository=repository, config=SimpleNamespace(local_worker_id="w"),
+                             has_command_agent=lambda _: True)
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
+    result = HttpAutomationExecutor().select_devices(run)
+    assert result["success"] is False
+    assert "firmware burn" in result["error"]
+    repository.reserve_devices.assert_not_called()
+
+
+def test_select_devices_skips_a_claimed_device_when_picking_automatically(monkeypatch):
+    """Automatic selection never plans onto a device that is already taken."""
+    run = {"id": "run", "worker_id": "w", "test_plan_json": json.dumps({"flash": {"mode": "skip"}})}
+    repository = SimpleNamespace(
+        list_devices=lambda _: [
+            {"id": "w:ABC", "state": "available", "transport": "usb", "properties": {},
+             "claimed": True, "claim_status": "active", "claim_source_type": "firmware"},
+            {"id": "w:DEF", "state": "available", "transport": "usb", "properties": {}},
+        ],
+        get_reservation_by_source=lambda _: None,
+    )
+    cluster = service_double(repository=repository, config=SimpleNamespace(local_worker_id="w"),
+                             has_command_agent=lambda _: True)
+    monkeypatch.setattr("features.cluster.get_cluster_service", lambda: cluster)
+    monkeypatch.setattr(
+        "features.automation.executors.HttpAutomationExecutor.snapshot_devices",
+        lambda self, _lister, worker_id, devices, _run: devices,
+    )
+    monkeypatch.setattr(
+        "foundation.cluster_port.reserve_devices",
+        lambda *_args, **_kwargs: {"id": "r1", "worker_id": "w", "devices": [{"id": "w:DEF"}]},
+    )
+    result = HttpAutomationExecutor().select_devices(run)
+    assert result["success"] is True
+    assert [item["id"] for item in result["devices"]] == ["w:DEF"]
+
+
+@pytest.mark.parametrize("stage", ["gsi_recovery", "bootloader_recovery"])
+def test_partition_verification_waits_for_its_own_recovery_receipt(tmp_path, stage):
+    calls = []
+
+    class Executor(StubAutomationExecutor):
+        def aoa_enabled(self, run):
+            return True
+
+        def aoa_recover(self, run, *, stage=""):
+            calls.append(stage)
+            if len(calls) == 1:
+                return {"success": True, "running": True, "command_id": "second-command"}
+            assert json.loads(run["result_json"])[stage]["command_id"] == "second-command"
+            return {"success": True, "command_id": "second-command", "aoa_result": {
+                "success": True, "adb_recovered": True, "adb_state": "device"}}
+
+        def verify_partition_environment(self, run):
+            calls.append("verify")
+            return {"success": True, "verified": True}
+
+    store = AutomationStore(tmp_path / "runs.sqlite3")
+    run = AutomationRunCreateRequest().to_run_dict("run")
+    run["status"] = run["current_stage"] = ("gsi_verifying" if stage == "gsi_recovery"
+                                          else "bootloader_verifying")
+    run["aoa_command_id"] = "base-command"
+    store.create_run(run)
+    for _ in range(3):
+        advanced = AutomationOrchestrator(store, Executor()).advance_run("run")
+    assert calls == [stage, stage, "verify"]
+    assert advanced["status"] == "flash_verified"
+    assert advanced["aoa_command_id"] == "base-command"
+    assert json.loads(advanced["result_json"])[stage]["verified"] is True
+
+
+def test_bootloader_applied_pending_boot_requires_confirmed_exit():
+    from foundation.aoa_recovery_policy import confirmed_bootloader_application
+
+    receipt = {"status": "failed", "result": {"remote_confirmation": "failed", "results": [
+        {"device": "ABC", "success": False, "applied_pending_boot": True}]}}
+    assert confirmed_bootloader_application(receipt, "w:ABC")
+    assert not confirmed_bootloader_application(receipt, "w:OTHER")
+    receipt["result"]["remote_confirmation"] = "unconfirmed"
+    assert not confirmed_bootloader_application(receipt, "w:ABC")
+
+
+def test_bootloader_only_verification_requires_unchanged_partition_identity():
+    executor = HttpAutomationExecutor()
+    executor._verify_cluster_post_flash = Mock(return_value={
+        "success": True, "verified": True, "bootloader_locked": "0",
+        "system_fingerprint": "different", "vendor_fingerprint": "vendor",
+    })
+    run = {"test_plan_json": json.dumps({"bootloader": "unlock", "flash": {"mode": "skip"}}),
+           "result_json": json.dumps({"post_flash": {
+               "system_fingerprint": "base", "vendor_fingerprint": "vendor"}}),
+           "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]', "worker_id": "w"}
+    assert executor.verify_partition_environment(run)["success"] is False
+    executor._verify_cluster_post_flash.return_value["system_fingerprint"] = "base"
+    assert executor.verify_partition_environment(run)["verified"] is True
+
+
+def test_bootloader_only_report_cannot_bypass_preparation_proof():
+    from features.automation.provenance import device_preparation_evidence
+
+    run = {"test_plan_json": json.dumps({"flash": {"mode": "skip"}, "bootloader": "unlock"}),
+           "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
+           "result_json": "{}"}
+    with pytest.raises(ValueError, match="final device identity"):
+        device_preparation_evidence(run)
+
+
+def test_partition_recovery_declared_identity_cannot_reuse_base_only():
+    from foundation.aoa_recovery_policy import partition_recovery_compatibility, require_partition_recovery_identity
+
+    assert partition_recovery_compatibility({}, ["home"]) is None
+    declaration = {"version": 1, "base_sha256": "a" * 64, "sha256": {"vendor": "b" * 64},
+                   "gki": True, "system_fingerprint": "", "validated_by": "owner",
+                   "validated_at": "2026-12-15T00:00:00+00:00", "evidence": "device observation"}
+    actual = partition_recovery_compatibility({"gsi_compatibility": declaration}, ["home"])
+    require_partition_recovery_identity(actual, base_sha256="a" * 64,
+                                        hashes={"vendor": "b" * 64}, gki=True, system_fingerprint="")
+    with pytest.raises(ValueError, match="actual base and partition"):
+        require_partition_recovery_identity(actual, base_sha256="a" * 64,
+                                            hashes={"vendor": "c" * 64}, gki=True, system_fingerprint="")
+    with pytest.raises(ValueError, match="target firmware context"):
+        partition_recovery_compatibility({"gsi_compatibility": declaration}, ["click 1 1"])
+
+
+def test_freeze_gsi_recovery_ignores_caller_snapshot():
+    from features.automation.recovery_executor import freeze_gsi_recovery
+
+    plan = {"gsi": {"recovery": {"commands": ["home"]}}}
+    freeze_gsi_recovery(plan, "owner")
+    assert "recovery" not in plan["gsi"]
+
+
+def test_ambiguous_mutation_receipt_has_bounded_correlation_window():
+    from datetime import timedelta
+
+    from features.automation.executors import _pending_mutation_receipt
+    from foundation.timestamps import utc_iso, utc_now
+
+    pending = _pending_mutation_receipt({}, reason="response lost")
+    assert pending["running"] and pending["dispatch_pending"]
+    polled = _pending_mutation_receipt(pending, reason="waiting for command")
+    assert polled["dispatch_pending_since"] == pending["dispatch_pending_since"]
+    expired = _pending_mutation_receipt(
+        {"dispatch_pending_since": utc_iso(utc_now() - timedelta(minutes=6))}, reason="no command")
+    assert expired["success"] is False
+    assert expired["reconcile_required"] is True
+
+
+def test_recovery_scene_blocks_cross_stage_even_with_caller_commands(monkeypatch):
+    from features.automation.recovery_executor import freeze_gsi_recovery
+
+    profiles = [
+        {"id": "base", "name": "wizard", "commands": ["home"], "metadata": {"recovery_scene": "firmware_wizard"}},
+        {"id": "draft", "name": "launcher", "commands": ["home"], "metadata": {"recovery_scene": "gsi_launcher"}},
+    ]
+    monkeypatch.setattr("features.devices.profile_store",
+                        lambda: SimpleNamespace(list_profiles=lambda *args, **kwargs: profiles))
+    with pytest.raises(ValueError, match="not eligible"):
+        freeze_recovery({"aoa": {"mode": "user_build_recovery", "profile": "draft",
+                                 "commands": ["home"], "metadata": {}}}, "owner")
+    with pytest.raises(ValueError, match="not eligible"):
+        freeze_gsi_recovery({"gsi": {"recovery_profile": "base"}}, "owner")
+
+
+def test_flash_partitions_rejects_mismatched_run_id_or_usb_port(monkeypatch):
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda _res: True,
+        find_correlated_command=lambda *args: {
+            "id": "cmd-gsi-1",
+            "status": "running",
+            "payload": {
+                "files": [{"kind": "system", "sha256": "a" * 64}],
+                "reservation_id": "res-1",
+                "automation_run_id": "other-run",
+                "usb_port_path": "1-9",
+                "gki": True,
+                "devices": ["w:ABC"],
+                "stage_id": "gsi-1",
+            },
+        },
+    ))
+    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
+    run = {
+        "id": "run-1",
+        "worker_id": "w",
+        "device_reservation_id": "res-1",
+        "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
+        "test_plan_json": json.dumps({"gsi": {"system_path": "/stage/sys.img", "sha256": {"system": "a" * 64}, "gki": True}}),
+        "result_json": json.dumps({"post_flash": {"verified": True}, "aoa_result": {"adb_recovered": True}}),
+    }
+    res = HttpAutomationExecutor().flash_partitions(run)
+    assert res["success"] is False and res["reconcile_required"] is True
+
+
+def test_prepare_bootloader_rejects_mismatched_run_port_or_claim(monkeypatch):
+    for bad_payload in (
+        {"action": "bootloader_unlock", "automation_run_id": "wrong", "devices": ["w:ABC"], "usb_port_path": "1-2"},
+        {"action": "bootloader_unlock", "automation_run_id": "run-1", "devices": ["w:ABC"], "usb_port_path": "1-9"},
+        {"action": "bootloader_unlock", "automation_run_id": "run-1", "devices": ["w:ABC"], "usb_port_path": "1-2", "claim_source_id": "reservation:other"},
+    ):
+        cluster = service_double(repository=SimpleNamespace(
+            renew_reservation=lambda _res: True,
+            find_correlated_command=lambda *args, p=bad_payload: {"id": "cmd-bl-1", "status": "running", "payload": p},
+        ))
+        monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda c=cluster: c)
+        run = {
+            "id": "run-1",
+            "worker_id": "w",
+            "device_reservation_id": "res-1",
+            "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
+            "test_plan_json": json.dumps({"bootloader": "unlock"}),
+            "result_json": "{}",
+        }
+        res = HttpAutomationExecutor().prepare_bootloader(run)
+        assert res["success"] is False and res["reconcile_required"] is True
+
+
+def test_verify_cluster_post_flash_handles_empty_devices_json():
+    session = FakeSession()
+    session.queue(FakeResponse(200, {
+        "success": True,
+        "rows": [
+            {"name": "sys.boot_completed", "value": "1"},
+            {"name": "ro.build.fingerprint", "value": "rockchip/rk3566/rk3566:16/RKQ1/1:userdebug/test-keys"},
+        ],
+    }))
+    executor = HttpAutomationExecutor(session=session)
+    run = {"id": "run-1", "devices_json": "[]"}
+    res = executor._verify_cluster_post_flash(run, "w", ["w:ABC"], {})
+    assert res["success"] is True
+
+
+def test_confirmed_failed_aoa_command_releases_reservation_without_reconcile():
+    """命令已终态失败且退出确认：不得要求人工对账，否则预约不能自动释放。"""
+    from foundation.remote_execution import device_result_unconfirmed
+
+    session = FakeSession()
+    session.queue(FakeResponse(json_data={"command": {
+        "id": "cmd-aoa-failed", "status": "failed",
+        "error": "device is not attached to this worker: ABC",
+        "result": {"success": False, "remote_confirmation": "failed"},
+    }}))
+    plan = {"aoa": {"mode": "user_build_recovery", "commands": ["home"]}}
+    freeze_recovery(plan, "owner")
+    run = {
+        "id": "run-1", "worker_id": "w", "device_reservation_id": "res-1",
+        "aoa_command_id": "cmd-aoa-failed", "created_by": "owner",
+        "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
+        "test_plan_json": json.dumps(plan),
+        "result_json": "{}",
+    }
+    result = HttpAutomationExecutor(session=session).aoa_recover(run)
+    assert result["success"] is False
+    assert result["reconcile_required"] is False
+    assert not device_result_unconfirmed(result.get("aoa_result"))
+
+
+def test_unconfirmed_failed_aoa_command_keeps_reconcile_required():
+    session = FakeSession()
+    session.queue(FakeResponse(json_data={"command": {
+        "id": "cmd-aoa-unclear", "status": "failed", "error": "exit unconfirmed",
+        "result": {"success": False, "remote_confirmation": "unconfirmed"},
+    }}))
+    plan = {"aoa": {"mode": "user_build_recovery", "commands": ["home"]}}
+    freeze_recovery(plan, "owner")
+    run = {
+        "id": "run-1", "worker_id": "w", "device_reservation_id": "res-1",
+        "aoa_command_id": "cmd-aoa-unclear", "created_by": "owner",
+        "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
+        "test_plan_json": json.dumps(plan),
+        "result_json": "{}",
+    }
+    result = HttpAutomationExecutor(session=session).aoa_recover(run)
+    assert result["success"] is False
+    assert result["reconcile_required"] is True
+
+
+@pytest.mark.parametrize("mismatch", ["automation_run_id", "usb_port_path"])
+def test_flash_partitions_rejects_each_sealed_identity_mismatch(monkeypatch, mismatch):
+    payload = {
+        "files": [{"kind": "system", "sha256": "a" * 64}],
+        "reservation_id": "res-1",
+        "automation_run_id": "run-1",
+        "usb_port_path": "1-2",
+        "gki": True,
+        "devices": ["w:ABC"],
+        "stage_id": "gsi-1",
+    }
+    payload[mismatch] = "other-run" if mismatch == "automation_run_id" else "1-9"
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda _res: True,
+        find_correlated_command=lambda *args: {
+            "id": "cmd-gsi-1", "status": "running", "payload": payload,
+        },
+    ))
+    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
+    run = {
+        "id": "run-1",
+        "worker_id": "w",
+        "device_reservation_id": "res-1",
+        "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
+        "test_plan_json": json.dumps({"gsi": {
+            "system_path": "/stage/sys.img", "sha256": {"system": "a" * 64}, "gki": True}}),
+        "result_json": json.dumps({
+            "post_flash": {"verified": True}, "aoa_result": {"adb_recovered": True}}),
+    }
+    result = HttpAutomationExecutor().flash_partitions(run)
+    assert result["success"] is False and result["reconcile_required"] is True
+
+
+@pytest.mark.parametrize("mismatch", ["automation_run_id", "usb_port_path", "claim_source_id"])
+def test_prepare_bootloader_rejects_each_identity_mismatch(monkeypatch, mismatch):
+    payload = {
+        "action": "bootloader_unlock",
+        "automation_run_id": "run-1",
+        "devices": ["w:ABC"],
+        "usb_port_path": "1-2",
+        "claim_source_id": "reservation:res-1",
+    }
+    payload[mismatch] = {
+        "automation_run_id": "wrong",
+        "usb_port_path": "1-9",
+        "claim_source_id": "reservation:other",
+    }[mismatch]
+    cluster = service_double(repository=SimpleNamespace(
+        renew_reservation=lambda _res: True,
+        find_correlated_command=lambda *args: {
+            "id": "cmd-bl-1", "status": "running", "payload": payload,
+        },
+    ))
+    monkeypatch.setattr("foundation.cluster_port.get_cluster_service", lambda: cluster)
+    run = {
+        "id": "run-1",
+        "worker_id": "w",
+        "device_reservation_id": "res-1",
+        "devices_json": '[{"serial":"w:ABC","usb_port_path":"1-2"}]',
+        "test_plan_json": json.dumps({"bootloader": "unlock"}),
+        "result_json": "{}",
+    }
+    result = HttpAutomationExecutor().prepare_bootloader(run)
+    assert result["success"] is False and result["reconcile_required"] is True
+
+
+def test_verify_cluster_post_flash_empty_devices_json_binds_no_usb_port():
+    session = FakeSession()
+    session.queue(FakeResponse(200, {
+        "success": True,
+        "rows": [
+            {"name": "sys.boot_completed", "value": "1"},
+            {"name": "ro.build.fingerprint", "value": "rockchip/rk3566/rk3566:16/RKQ1/1:userdebug/test-keys"},
+        ],
+    }))
+    executor = HttpAutomationExecutor(session=session)
+    result = executor._verify_cluster_post_flash(
+        {"id": "run-1", "devices_json": "[]"}, "w", ["w:ABC"], {})
+    assert result["success"] is True
+    method, _url, kwargs = session.calls[0]
+    assert method == "POST" and kwargs["json"]["usb_port_path"] == ""
+
+
+def test_cluster_device_actions_reject_mismatched_usb_port_path():
+    from features.cluster.tests.api_hardening_fixture import ClusterApiHardeningFixture
+
+    fixture = ClusterApiHardeningFixture()
+    fixture.setUp()
+    try:
+        for action in ("bootloader_lock", "bootloader_unlock", "props"):
+            response = fixture.client.post("/api/cluster/devices/actions", json={
+                "worker_id": "worker-246",
+                "devices": ["ABC"],
+                "action": action,
+                "usb_port_path": "9-9",
+            })
+            assert response.status_code == 409, (action, response.text)
+    finally:
+        fixture.tearDown()

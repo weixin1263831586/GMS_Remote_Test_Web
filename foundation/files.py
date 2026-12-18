@@ -10,6 +10,7 @@ import shutil
 import stat
 import zipfile
 from math import ceil
+from pathlib import Path
 from typing import Any, BinaryIO
 
 from foundation.cache import TTLCache
@@ -47,6 +48,29 @@ def sha256_stream(source: BinaryIO) -> str:
 def sha256_file(path: str | os.PathLike[str]) -> str:
     with open(path, "rb") as source:
         return sha256_stream(source)
+
+
+def controller_artifact_roots() -> list[Path]:
+    """Controller-local roots a firmware artifact may be served or hardlinked from.
+
+    Fail-closed: without ``firmware_shares.allowed_prefixes`` configured,
+    only the Controller's artifact staging area is accepted.
+    """
+    from foundation.config import config_manager, settings
+
+    config = config_manager.load_config()
+    configured = (
+        (config.get("firmware_shares") or {}).get("allowed_prefixes")
+        or config.get("firmware_share_allowed_prefixes")
+        or []
+    )
+    roots = [(settings.data_root / "automation" / "artifact-stage").resolve()]
+    roots.extend(
+        Path(str(root)).expanduser().resolve()
+        for root in configured
+        if str(root).strip()
+    )
+    return roots
 
 
 def evidence_download_headers(sha256: str | None) -> dict[str, str]:

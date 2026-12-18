@@ -117,7 +117,7 @@
   skip build and flash. Preserve the original Worker, suite, report directory
   and build lineage. Recheck inherited fingerprints and issue fresh execution IDs.
   Keep pipeline completion separate from test outcome.
-- In `features/automation/ui/`, keep the four-step wizard's preflight and
+- In `features/automation/ui/`, keep the three-step wizard's preflight and
   submission payloads aligned. Invalidate Lunch on workspace changes and
   historical report selections on Worker or suite changes.
   For stage changes, run [the ATS and Assistant label contract](tests/architecture/test_pipeline_stage_labels_sync.py).
@@ -171,7 +171,11 @@
 - Start with targeted Ruff and `python -m pytest -q` for the owning feature
   and affected boundaries. For shell changes run `bash -n` and CLI contracts.
   For UI changes run syntax checks and relevant Playwright tests including
-  repeated navigation. Avoid repeating full suites after small edits.
+  repeated navigation. Ordinary readable text must remain natively selectable
+  and copyable; only narrowly scoped interaction surfaces may suppress it.
+  Follow the selection contract in [UI standards](docs/ui-sizing.md), including
+  its architecture guard and real pointer-selection regression tests.
+  Avoid repeating full suites after small edits.
 - Default pytest roots are `tests`, `features`, `foundation`, `bootstrap` and
   `worker/tests`. `make repository-test` excludes `tests/e2e`, `tests/runtime_ui`
   and `tests/soak`. Report simulated and real-device coverage separately.

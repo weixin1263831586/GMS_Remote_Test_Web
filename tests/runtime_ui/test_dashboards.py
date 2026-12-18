@@ -631,6 +631,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             page.locator('.sidebar-item[data-page="redmine-agent"]').click()
+            expect(page.locator("#redmine-agent-frame").locator("..")).to_have_attribute("data-frame-state", "ready")
             redmine = self.frame_for(page, "#redmine-agent-frame")
             redmine.wait_for_load_state('domcontentloaded')
             redmine.wait_for_function("typeof switchTab === 'function'")
@@ -833,6 +834,48 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.evaluate("loadAll()")
 
             self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+    def test_ats_loading_text_stays_below_orbit_during_header_and_data_load(self):
+        page = self.new_page()
+        try:
+            scripts, requests = [], []
+            self.goto_shell(page)
+            page.route("**/automation/page.js*", lambda route: scripts.append(route))
+            page.route("**/api/automation/runs?*", lambda route: requests.append(route))
+            page.evaluate("switchPage('automation')")
+            shell = page.locator("#page-automation")
+            expect(shell).to_have_attribute("data-layout-state", "painted")
+            expect(shell.locator(".embedded-frame-shell")).to_have_attribute("data-frame-progress", "visible")
+
+            def check_position(bar, label):
+                expect(bar).to_be_visible()
+                expect(label).to_be_visible()
+                orbit, text = bar.bounding_box(), label.bounding_box()
+                self.assertAlmostEqual(orbit["x"] + orbit["width"] / 2, text["x"] + text["width"] / 2, delta=2)
+                self.assertGreater(text["y"], orbit["y"] + orbit["height"])
+
+            check_position(shell.locator(".embedded-frame-skeleton-bar"), shell.locator(".embedded-frame-skeleton .loading-orbit-text"))
+            self.assertTrue(scripts)
+            scripts.pop().continue_()
+            expect(shell.locator(".embedded-frame-loading")).to_be_hidden()
+            frame = page.frame_locator("#automation-frame")
+            stage = frame.locator("#task-list-empty .loading-orbit--stage")
+            check_position(stage.locator(".loading-orbit-bar"), stage.locator(".loading-orbit-text"))
+            for _ in range(50):
+                if requests:
+                    break
+                page.wait_for_timeout(100)
+            self.assertTrue(requests)
+            requests.pop().fulfill(status=503, json={"success": False, "error": "任务服务暂不可用"})
+            expect(stage).to_have_count(0)
+            expect(frame.locator("#task-list-empty-message")).to_contain_text("加载失败")
+            page.route("**/api/automation/runs?*", lambda route: route.fulfill(
+                json={"success": True, "data": {"items": []}},
+            ))
+            self.frame_for(page, "#automation-frame").evaluate("loadRuns()")
+            expect(frame.locator("#task-list-empty-message")).to_have_text("暂无自动化任务")
         finally:
             page.close()
 
@@ -1122,6 +1165,13 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                             break
                         page.wait_for_timeout(100)
                     self.assertTrue(held_page, "The page script must still be intercepted")
+                    if workspace == "automation":
+                        shell = page.locator(selector).locator("..")
+                        expect(shell.locator(".embedded-frame-skeleton")).to_be_visible()
+                        expect(shell.locator(".embedded-frame-loading-chip")).to_be_hidden()
+                        expect(shell.locator(".embedded-frame-loading-spinner")).to_have_count(0)
+                        expect(frame.locator("#plan-list-empty .loading-orbit")).to_have_count(1)
+                        expect(frame.locator("#plan-list-empty-message")).to_be_hidden()
                     # Header and pane follow the saved tab before the page script ran.
                     expect(selected).to_have_attribute("aria-selected", "true")
                     expect(html_default).to_have_attribute("aria-selected", "false")
@@ -1153,7 +1203,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         for workspace, api_path, tab_selector in (
             ("redmine-agent", "redmine-agent", ".workspace-tabs"),
             ("gerrit-dashboard", "gerrit-dashboard", ".workspace-tabs"),
-            ("automation", "automation", ".workspace-tabs"),
+            ("automation", "automation", ".workspace-header:not(.workspace-header--content) > .workspace-tabs"),
             ("devices-console", "devices/console", "#console-view-tabs"),
             ("cluster", "cluster", ".workspace-tabs"),
         ):

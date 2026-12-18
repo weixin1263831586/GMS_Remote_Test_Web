@@ -141,7 +141,12 @@ def test_architecture_page_uses_shared_styles_and_full_width():
     # The legacy `main { margin: 0 auto; }` rule was intentionally removed.
     assert '<main class="ui-page-edge">' in content
     assert '--ui-page-edge: 8px;' in sizing
-    assert '.architecture-v2 main{max-width:none}' in v2_css
+    # The full-width contract lives in the `.architecture-v2 main` rule; assert
+    # the declaration instead of one exact rule body, which also carries the
+    # scroll ownership of the same element.
+    architecture_main = re.search(r'\.architecture-v2 main\{([^}]*)\}', v2_css)
+    assert architecture_main, 'missing .architecture-v2 main rule'
+    assert 'max-width:none' in architecture_main.group(1)
     assert 'main { max-width' not in css
     assert '<style>' not in content
 

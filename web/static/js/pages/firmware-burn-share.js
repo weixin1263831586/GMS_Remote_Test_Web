@@ -71,14 +71,9 @@ async function browseRemoteFileForFirmwareShare() {
         showToast('请先配置共享固件主机或测试主机的地址和登录用户', 'warning');
         return;
     }
-    state.fileBrowser.mode = 'firmware-share';
-    state.fileBrowser.targetInputId = 'firmware-share-remote';
-    state.fileBrowser.selectedFile = null;
-    state.fileBrowser.remoteHost = defaults.host;
-    state.fileBrowser.remoteUser = defaults.user;
-    document.getElementById('file-browser-title').textContent = '选择共享固件';
-    ModalManager.open('file-browser-modal');
-    await loadFileDirectory(defaults.path);
+    return openServerFileBrowser({mode: 'firmware-share', title: '选择共享固件',
+        targetInputId: 'firmware-share-remote', remoteHost: defaults.host,
+        remoteUser: defaults.user, path: defaults.path});
 }
 
 function closeFirmwareShareModal() {
@@ -124,7 +119,7 @@ function promptFirmwareSharePassword(host, message) {
                 : '⚠️ 连接远端固件主机认证失败，请输入该主机的 SSH 登录密码（仅本会话使用，不持久保存）。';
         }
         ModalManager.open('firmware-share-password-modal');
-        setTimeout(() => input.focus(), 50);
+        window.GmsResources.timeout(() => { if (input.isConnected) input.focus(); }, 50);
     });
 }
 function closeFirmwareSharePasswordModal() {
@@ -154,7 +149,7 @@ function submitFirmwareSharePassword() {
 // 带认证重试的固件分享 API 调用：
 // 使用会话密码发送 body；401 或连接失败时提示输入并重试一次。
 // host 用于缓存密码与弹框展示。返回与 firmwareShareApi 一致的成功数据；失败抛 Error。
-async function firmwareShareApiWithAuth(path, body, host) {
+async function firmwareShareApiWithAuth(path, body, host, signal = window.GmsDocumentAbort.signal) {
     const buildOptions = (password) => ({
         method: 'POST',
         body: JSON.stringify({ ...body, ...(password ? { password } : {}) }),
@@ -165,16 +160,17 @@ async function firmwareShareApiWithAuth(path, body, host) {
         headers: { 'Content-Type': 'application/json' },
         elevation: '访问远端固件主机',
         preserveUnauthorizedMessage: true,
+        signal,
         ...buildOptions(password),
     });
     try {
         return await send(getShareFirmwarePassword(host));
     } catch (error) {
         // 只有远端认证失败才重新请求密码；其他错误保留公共结构化契约。
-        if (error.status !== 401) throw error;
+        if (error.status !== 401 || signal.aborted) throw error;
         const password = await promptFirmwareSharePassword(host,
             error.message || '连接远端固件主机失败，请输入 SSH 登录密码重试');
-        window.GmsApi.requireActiveRequest();
+        window.GmsApi.requireActiveRequest(signal);
         if (!password) throw error;
         setShareFirmwarePassword(host, password);
         try {

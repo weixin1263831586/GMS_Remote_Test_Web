@@ -1,4 +1,4 @@
-// One browser identity and request lifetime for the Shell and its workspaces.
+// One browser identity and request lifetime for Shell and workspaces.
 (function () {
     const parent = (() => {
         try {
@@ -79,9 +79,7 @@
     }
 
     const nativeFetch = window.fetch.bind(window);
-    // Same-origin workspaces share one reachability owner for their actor.
-    // Do not confuse dependency failures, HTTP permission denials, or a
-    // WebSocket close with a Controller transport outage.
+    // Same-origin workspaces share one reachability owner per actor; dependency failure, HTTP denial or WebSocket close is not a Controller transport outage.
     function unavailableError() {
         return Object.assign(new Error('服务暂时不可用，正在等待恢复'), {
             name: 'GmsServiceUnavailable', network: true, code: 'CONTROLLER_UNAVAILABLE'
@@ -103,8 +101,7 @@
         const backgroundQueue = new Set();
         const events = new EventTarget();
         const available = () => phase === 'online' && !lifetime.signal.aborted;
-        // Socket failure is only a reachability hint. Pause background reads,
-        // but do not reject explicit HTTP actions before transport fails.
+        // Socket failure hints reachability only: pause background reads, keep explicit HTTP actions until transport fails.
         const canRequest = (background = false) => available() ||
             (!background && softSuspect && !lifetime.signal.aborted);
         function publish(next) {
@@ -137,8 +134,7 @@
                 if (lifetime.signal.aborted || phase === 'online') return;
                 publish('probing');
                 try {
-                    // Wait for a previous auth read to settle, then probe the
-                    // current generation rather than accepting a stale result.
+                    // Wait for any previous auth read, then probe the current generation, never a stale result.
                     if (authFlight) await authFlight.catch(() => {});
                     requireActiveDocument();
                     const auth = await loadAuthStatus();
@@ -190,8 +186,7 @@
             const pending = reuseRecovery && recoveryAuth && performance.now() < recoveryAuthUntil
                 ? Promise.resolve(recoveryAuth) : loadAuthStatus();
             if (!signal) return pending;
-            // A cancelled pane must not cancel other consumers of the same
-            // identity check; each waiter nevertheless stops immediately.
+            // A cancelled pane stops alone; other consumers of the same identity check are unaffected.
             return new Promise((resolve, reject) => {
                 const abort = () => reject(signal.reason);
                 signal.addEventListener('abort', abort, {once: true});
@@ -199,9 +194,7 @@
                 pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
             });
         }
-        // Only explicit background GET/HEAD reads share this admission lane.
-        // Release at response headers; never serialize uploads or user actions.
-        // Queued reads are rejected on outage, not replayed on recovery.
+        // Background GET/HEAD admission lane; release at response headers, reject queued reads on outage.
         function drainBackground() {
             while (backgroundActive < backgroundLimit && available()) {
                 const entry = backgroundQueue.values().next().value;
@@ -277,11 +270,21 @@
         ? parent.GmsService : createServiceAvailability();
     window.GmsService = service;
 
+    // A rejected parser-loaded asset has no fetch response: reuse the one auth/deployment probe, never independent retries or a reload on ordinary asset errors.
+    let deploymentAssetProbe = false;
+    window.addEventListener('error', event => {
+        const source = event.target?.src || event.target?.href;
+        if (!source || !deployment || deploymentAssetProbe || lifetime.signal.aborted) return;
+        const url = new URL(source, location.href);
+        if (url.origin !== location.origin || url.searchParams.get('gms_generation') !== deployment) return;
+        deploymentAssetProbe = true;
+        void service.authStatus(lifetime.signal).catch(() => {});
+    }, true);
+
     const backgroundReads = new Map();
 
     async function requestRaw(input, init = {}) {
-        // Only plain background GETs share a response. Per-caller headers,
-        // signals and fetch options retain their own transport and lifetime.
+        // Only plain background GETs share a response; per-caller headers, signals and fetch options keep their own transport and lifetime.
         if (typeof input !== 'string' || init.background !== true
             || Object.keys(init).some(key => key !== 'background')) return performRaw(input, init);
         const url = new URL(input, location.href);
@@ -370,6 +373,13 @@
         requireActiveRequest,
         requestRaw,
         responseError,
+        taskError(task, fallback = '任务执行失败') {
+            const info = task?.error_info;
+            if (info?.success === false && Number.isInteger(info.status)) {
+                return responseError({status: info.status, headers: new Headers()}, info, fallback);
+            }
+            return new Error(task?.error || fallback);
+        },
         async requestElevation(label, signal) {
             requireActiveRequest(signal);
             const owner = parent || window;
@@ -384,10 +394,7 @@
             return error?.name === 'TimeoutError' || error?.network
                 || ['DEPENDENCY_UNAVAILABLE', 'DEPENDENCY_TIMEOUT', 'UPSTREAM_FAILURE'].includes(error?.code);
         },
-        // Page-scoped reads: a read that names its page dies on the next page
-        // switch instead of landing in a page the user already left. Callers
-        // that must outlive a switch (identity, elevation) keep the document
-        // scope by omitting `page`.
+        // Page-scoped reads die on the next page switch instead of landing in a page already left; callers that must outlive a switch (identity, elevation) keep document scope by omitting `page`.
         async requestJson(url, {timeoutMs, requireSuccess = false, elevation, shouldRetry, preserveUnauthorizedMessage = false, page, view, transport = window.GmsApi.requestRaw, ...init} = {}) {
             if (page !== undefined) {
                 const lifecycle = window.GmsPageLifecycle;
@@ -436,8 +443,7 @@
         }
     };
 
-    // Latest-wins request registry. Distinct keys run concurrently;
-    // a late finally must never remove a replacement's registration.
+    // Latest-wins request registry: distinct keys run concurrently; a late finally never removes a replacement's registration.
     window.gmsCreateRequestScope = function () {
         const pending = new Map();
         function cancel(key) {
@@ -507,14 +513,11 @@
             else { recoveryWake = false; clearTimer(); }
         }, stopSignal);
         schedule(immediate ? 0 : (typeof interval === 'function' ? interval() : interval));
-        // wake() during an in-flight tick coalesces into that tick's
-        // completion instead of being silently dropped.
+        // wake() during an in-flight tick coalesces into that tick's completion, never dropped.
         return {stop, wake: () => { if (running) recoveryWake = true; else schedule(0); }, signal: stopSignal};
     };
 
-    // In-flight XHR registry: uploads and downloads join the document lifetime
-    // the same way fetch does, so an account switch or page teardown aborts
-    // them instead of letting a late response land in the next identity.
+    // In-flight XHRs join the document lifetime like fetch: an account switch or page teardown aborts them, and a late response never lands in the next identity.
     const documentRequests = new Set();
     lifetime.signal.addEventListener('abort', () => {
         for (const request of documentRequests) request.abort();
@@ -538,29 +541,16 @@
         });
     }
 
-    // No transfer progress for this long while the browser is still sending
-    // means the connection is dead (the peer's TCP timeout can be far longer);
-    // aborting early lets the caller retry instead of waiting it out.
+    // No transfer progress this long while still sending means a dead connection (the peer's TCP timeout can be far longer); abort early so the caller retries instead of waiting it out.
     const UPLOAD_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 
-    // Allocate native XHRs only here. The caller can attach view-specific
-    // listeners before the shared sender opens the request.
+    // Allocate native XHRs only here, so callers attach view-specific listeners before the shared sender opens the request.
     window.gmsCreateXhr = function () {
         requireActiveDocument();
         return new XMLHttpRequest();
     };
 
-    // Send a caller-owned XHR and settle it once, so every XHR path ends the
-    // way fetch does. Resolves with the finished ``xhr`` only while the
-    // document and ``signal`` are still active (a late response is dropped,
-    // never handed to the next identity); rejects with AbortError when the
-    // document or the caller cancelled, TimeoutError when ``idleTimeoutMs``
-    // passed without upload progress (0 disables it) or when the response
-    // did not arrive within ``responseTimeoutMs`` of the upload finishing
-    // (off by default: a server phase that is silent by design, such as a
-    // burn, a parse or a merge, must not be cut), or Error for a transport
-    // failure. Upload progress events reach ``onUploadProgress``; response
-    // handling stays with the caller.
+    // Caller-owned XHR settles once while active; drops late responses, cuts idle uploads (0=off), leaves silent response phases open by default.
     window.gmsSendXhr = function (xhr, method, url, body, {
         signal, headers, idleTimeoutMs = UPLOAD_IDLE_TIMEOUT_MS, responseTimeoutMs = 0, onUploadProgress, onUploadComplete,
     } = {}) {
@@ -712,32 +702,28 @@
         }
     };
 
-    // Explicit construction boundary for first-party callers; the patched
-    // constructor also keeps third-party embedded libraries session-scoped.
+    // Explicit construction boundary for first-party callers; the patched constructor keeps third-party embedded libraries session-scoped.
     window.gmsCreateSocket = (url, protocols) => new window.WebSocket(url, protocols);
 
+    function withPrivateStore(session, fn, fallback) {
+        const scoped = window.gmsPrivateStorageKey;
+        return (key, ...rest) => {
+            const name = scoped(key);
+            try { return name ? fn(session ? sessionStorage : localStorage, name, ...rest) : fallback; }
+            catch (_) { return fallback; }
+        };
+    }
     window.gmsPrivateStorageKey = key => lifetime.signal.aborted ? null : key + ':' + encodedActor;
-    window.gmsReadPrivateStorage = (key, session = false) => {
-        const scoped = window.gmsPrivateStorageKey(key);
-        try { return scoped ? (session ? sessionStorage : localStorage).getItem(scoped) : null; }
-        catch (_) { return null; }
-    };
-    window.gmsWritePrivateStorage = (key, value, session = false) => {
-        const scoped = window.gmsPrivateStorageKey(key);
-        try { if (scoped) (session ? sessionStorage : localStorage).setItem(scoped, value); } catch (_) {}
-    };
-    window.gmsRemovePrivateStorage = (key, session = false) => {
-        const scoped = window.gmsPrivateStorageKey(key);
-        try { if (scoped) (session ? sessionStorage : localStorage).removeItem(scoped); } catch (_) {}
-    };
+    window.gmsReadPrivateStorage = (key, session = false) => withPrivateStore(session, (s, k) => s.getItem(k), null)(key);
+    window.gmsWritePrivateStorage = (key, value, session = false) => withPrivateStore(session, (s, k, v) => s.setItem(k, v))(key, value);
+    window.gmsRemovePrivateStorage = (key, session = false) => withPrivateStore(session, (s, k) => s.removeItem(k))(key);
     window.gmsPrivateSessionStorage = Object.freeze({
         getItem: key => window.gmsReadPrivateStorage(key, true),
         setItem: (key, value) => window.gmsWritePrivateStorage(key, value, true),
         removeItem: key => window.gmsRemovePrivateStorage(key, true),
     });
 
-    // A refresh generation is shared by the Shell and its lazy workspaces.
-    // Only navigation state is reset; never clear task or business data.
+    // A refresh generation is shared by the Shell and its lazy workspaces; only navigation state resets, never task or business data.
     const refreshStorage = window.gmsPrivateSessionStorage;
     const generationKey = 'gms_page_refresh_generation';
     const refreshGeneration = () => refreshStorage.getItem(generationKey) || '';
@@ -754,9 +740,7 @@
         const next = (Number(refreshGeneration().split(':')[1]) || 0) + 1;
         refreshStorage.setItem(generationKey, String(Date.now()) + ':' + next);
     }
-    // Selection state belongs to this document's refresh generation. A
-    // lazy tab acknowledges its own key on first read, not when the Shell
-    // boots. No page or storage key registry is needed to invalidate tabs.
+    // Selection state belongs to this document's refresh generation; a lazy tab acknowledges its own key on first read, so invalidating tabs needs no page or storage key registry.
     const refreshDeclaration = document.documentElement.dataset;
     const exclusion = new URLSearchParams(refreshDeclaration.refreshExcludeQuery || '');
     const query = new URLSearchParams(location.search);
@@ -784,8 +768,7 @@
         }
         return window.gmsReadPrivateStorage(key, true);
     }
-    // Composite state may contain non-navigation data (pane assignments,
-    // serial sessions). Reset only the fields declared by its owner.
+    // Composite state may hold non-navigation data (pane assignments, serial sessions); reset only the fields its owner declares.
     function writeTabState(key, value, {session = false} = {}) {
         if (excludedDocument) return;
         window.gmsWritePrivateStorage(key, JSON.stringify(value), session);
@@ -803,10 +786,7 @@
         }
         return value;
     }
-    // Static tab groups can declare their persisted selection in the markup.
-    // Restore while the parser builds the DOM, before deferred business code
-    // or its network requests run. The same selection renderer is used later
-    // by the owner; initialization never paints an intermediate default tab.
+    // Static tab groups declare their persisted selection in markup; restore it while the parser builds the DOM, before deferred business code or its network requests, so initialization never paints an intermediate default tab. The owner reuses the same renderer later.
     const markupTabGroup = '[data-tab-state-key]';
     function markupTabs(group) {
         const selector = group.dataset.tabStateField ? 'button' : '[role="tab"]';
@@ -837,8 +817,7 @@
             }
         }
     }
-    // Keep the header visible during authorization/data initialization.
-    // Only the owning view may commit an authorized selection and enable it.
+    // Keep the header visible during authorization/data initialization; only the owning view may commit an authorized selection and enable it.
     function commitMarkup(group, value) {
         if (!group || lifetime.signal.aborted) return;
         selectMarkup(group, value);
@@ -857,8 +836,7 @@
                 ? new URLSearchParams(location.search).get(group.dataset.tabStateQuery) : null;
             value = requested || saved || fallback;
         }
-        // During parsing, the saved tab may not have been inserted yet.
-        // Validate only when the complete static group is available.
+        // During parsing the saved tab may not be inserted yet; validate only when the complete static group is available.
         if (complete && !markupTabs(group).some(tab => markupTabValue(group, tab) === value)) {
             value = fallback;
         }
@@ -900,8 +878,7 @@
     const isWorkspace = Boolean(workspaceName) && !excludedDocument;
     const isShell = document.documentElement.dataset.uiTypeRoot === 'shell';
     if (isShell) {
-        // Paint only: the last confirmed visual mode survives document reload.
-        // No workspace identity, request target or permission is restored here.
+        // Paint only: the last confirmed visual mode survives document reload; no workspace identity, request target or permission is restored here.
         const last = window.gmsReadPrivateStorage('gms_workspace_paint_scope', true);
         const hint = refreshDeclaration.initialWorkspaceScope;
         refreshDeclaration.workspacePaintScope = ['single', 'cluster'].includes(last) ? last : hint || 'pending';

@@ -12,6 +12,7 @@ from starlette.requests import Request
 from bootstrap.application import create_app
 from features.auth import AUTOMATION_PLAN_CAPABILITIES, CurrentUser, MachineAuthorityError
 from features.automation import api as automation_api
+from features.automation.build_inputs import resolve_run_patch_identity
 from features.automation.executors import HttpAutomationExecutor
 from features.automation.profiles import save_profiles
 from features.automation.repository import AutomationStore
@@ -138,6 +139,47 @@ class AutomationApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
             self.assertIn('Firmware artifact', response.body.decode())
 
+    def test_patch_preflight_pins_identity_across_gerrit_transport_changes(self):
+        identity = {'change_id': '333983', 'patchset': '1', 'project': 'android/rk/device/rockchip/rksdk',
+                    'branch': 'main', 'commit': 'a' * 40}
+        req = {'test_plan': {'build': {'gerrit_patch': identity}}}
+        with patch('features.automation.build_inputs.resolve_build_patchset', side_effect=[
+            dict(identity, source='rest', commit_is_current=True),
+            dict(identity, source='ssh', commit_is_current=False),
+            dict(identity, commit='b' * 40),
+        ]), patch('features.build.get_build_service') as build:
+            build.return_value.resolve_patch_compatibility.return_value = {
+                'project_identity': {'repo_path': 'device/rockchip/common'},
+                'compatibility': {'status': 'compatible'},
+            }
+            first, fallback, changed = [
+                asyncio.run(resolve_run_patch_identity(req, 'id-alice')) for _ in range(3)
+            ]
+        self.assertEqual(first['patches'], [identity])
+        self.assertEqual(first, fallback)
+        self.assertNotEqual(first, changed)
+
+    def test_run_rejects_malformed_plan_and_removed_preflight_patch(self):
+        for plan in (['CTS'], {'build': 'invalid'}, {'build': []}):
+            response = asyncio.run(automation_api.create_automation_run(
+                {'test_plan': plan}, self.request_for('alice')))
+            self.assertEqual(response.status_code, 400)
+            self.assertIn('must be an object', response.body.decode())
+        response = asyncio.run(automation_api.create_automation_run(
+            {'test_plan': {}, 'expected_patch_resolution': {'patches': [{}]}},
+            self.request_for('alice')))
+        self.assertEqual(response.status_code, 409)
+
+    def test_preflight_and_create_reject_ambiguous_firmware_inputs(self):
+        with TemporaryDirectory() as tmp:
+            service = build_service(tmp)
+            for other in ({'build': {'server_id': 'builder'}}, {'flash': {'firmware_share_id': 'share'}}):
+                body = {'artifact_path': '/tmp/update.img', 'test_plan': {'test_type': 'CTS', **other}}
+                with self.assertRaisesRegex(ValueError, 'mutually exclusive'):
+                    service.preflight(body)
+                with self.assertRaisesRegex(ValueError, 'mutually exclusive'):
+                    service.prepare_run(body, created_by='id-alice')
+
     def test_build_password_survives_restart_and_retry_without_plaintext_storage(self):
         with TemporaryDirectory() as tmp:
             service = build_service(tmp)
@@ -145,11 +187,12 @@ class AutomationApiTests(unittest.TestCase):
                 'profile_id': 'manual-smoke',
                 'artifact_path': '/tmp/update.img',
                 'devices': ['ABC123'],
-                'test_plan': {'test_type': 'CTS'},
+                'test_plan': {'test_type': 'CTS', 'build': {'server_password': 'nested-secret'}},
                 'build_server_password': 'session-secret',
             }, created_by='id-alice', actor_id='id-alice')
             seed_run(service.store,
-                original['id'], status='completed', current_stage='completed'
+                original['id'], status='completed', current_stage='completed',
+                test_plan_json='{"test_type":"CTS","build":{"server_password":"legacy-secret"}}',
             )
 
             restarted_service = build_service(tmp)
@@ -164,6 +207,9 @@ class AutomationApiTests(unittest.TestCase):
                 restarted_service.get_build_password(retried['id']),
                 'session-secret',
             )
+            self.assertNotIn('server_password', original['test_plan_json'])
+            self.assertNotIn('server_password', retried['test_plan_json'])
+            self.assertNotIn(b'nested-secret', (Path(tmp) / 'automation.sqlite3').read_bytes())
             self.assertNotIn('session-secret', retried['test_plan_json'])
             self.assertNotIn(
                 b'session-secret',
@@ -203,19 +249,27 @@ class AutomationApiTests(unittest.TestCase):
             elevated_admin.state.is_elevated = True
             principal = elevated_admin.state.current_user
             original = service.create_run(plan, created_by='id-alice', principal=principal, elevated=True)
-            # 该计划无 build 阶段，能力并集不含 build.*；提权授予其余全部
-            expected_caps = [c for c in AUTOMATION_PLAN_CAPABILITIES if not c.startswith('build.')]
+            # 该计划无 build/gsi/bootloader 阶段，提权只授予本计划实际所需的最小能力并集
+            from features.auth import automation_required_capabilities
+
+            expected_caps = automation_required_capabilities(plan['test_plan'])
             self.assertEqual(original['granted_capabilities'], ','.join(expected_caps))
             seed_run(service.store, original['id'], status='completed', current_stage='completed')
 
             with patch.object(automation_api, 'automation_service', service):
-                # 提权过期后（同一普通用户、无提权）：403 且不产生新 Run
+                # 提权过期后（同一普通用户、无提权）：与 create 相同的
+                # AutomationCapabilityError → ApiError(403) 契约（api.py 由
+                # 全局异常处理器转 JSON），不得退化为裸 HTTPException 断言。
+                from foundation.error_model import ApiError
+
                 expired = self.request_for('alice')
-                response = asyncio.run(
-                    automation_api.retry_automation_run(original['id'], expired)
-                )
-                self.assertEqual(response.status_code, 403)
-                self.assertIn('does not hold', response.body.decode())
+                with self.assertRaises(ApiError) as denied:
+                    asyncio.run(
+                        automation_api.retry_automation_run(original['id'], expired)
+                    )
+                self.assertEqual(denied.exception.status_code, 403)
+                self.assertTrue(denied.exception.details['elevation_required'])
+                self.assertIn('devices.lease', denied.exception.details['missing_capabilities'])
                 self.assertEqual(
                     [run['id'] for run in service.list_run_summaries(limit=10) if run['id'] != original['id']],
                     [],
@@ -345,6 +399,35 @@ class AutomationApiTests(unittest.TestCase):
                 [item['domain'] for item in timeline['data']['items']],
                 ['automation', 'cluster'],
             )
+
+    def test_timeline_projects_identical_polls_without_losing_recent_events(self):
+        with TemporaryDirectory() as tmp:
+            service = build_service(tmp)
+            run = service.create_run({
+                'artifact_path': '/tmp/update.img',
+                'devices': ['ABC123'],
+                'test_plan': {'test_type': 'CTS'},
+            }, created_by='id-alice', actor_id='id-alice')
+            run_id = run['id']
+            for progress in (10, 10, 10, 10, 20):
+                service.store.append_event(
+                    run_id, 'jenkins_building', 'info', 'Still running',
+                    {'progress': progress}, event_type='stage.poll', operation_id='build:poll',
+                )
+            service.store.append_event(run_id, 'flashing', 'info', 'Flash started')
+            with patch.object(automation_api, 'automation_service', service):
+                timeline = asyncio.run(automation_api.get_automation_run_timeline(
+                    run_id, self.request_for('alice'), limit=3,
+                ))['data']
+                raw = asyncio.run(automation_api.get_automation_run_events(
+                    run_id, self.request_for('alice'),
+                ))['data']['items']
+            self.assertEqual(timeline['items'][0]['observation_count'], 4)
+            self.assertEqual(timeline['items'][0]['payload']['progress'], 10)
+            self.assertEqual(timeline['items'][1]['payload']['progress'], 20)
+            self.assertEqual(timeline['items'][-1]['stage'], 'flashing')
+            self.assertIn('queued', timeline['observed_stages'])
+            self.assertEqual(sum(event['event_type'] == 'stage.poll' for event in raw), 5)
 
     def test_worker_tick_advances_run(self):
         with TemporaryDirectory() as tmp:
@@ -825,6 +908,11 @@ class AutomationApiTests(unittest.TestCase):
                     'flash': {'mode': 'skip'},
                 },
             }
+            with patch('foundation.config.config_manager.load_config', return_value={}), self.assertRaisesRegex(
+                ValueError, 'outside the configured firmware roots'
+            ):
+                service.preflight(request)
+            request['test_plan']['build'] = {'parameters': {}}
             with patch('foundation.config.config_manager.load_config', return_value={}), self.assertRaisesRegex(
                 ValueError, 'outside the configured firmware roots'
             ):

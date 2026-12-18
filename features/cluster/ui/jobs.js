@@ -207,6 +207,61 @@ async function downloadClusterJobReport(job=selectedClusterJob,artifactId=''){
  }catch(error){toast(`下载测试报告失败：${error.message}`)}
 }
 function artifactDownloadUrl(jobId,artifact){return `/api/cluster/jobs/${encodeURIComponent(jobId)}/artifacts/${encodeURIComponent(artifact.id)}/download`}
+// Only matched report metadata contributes counts; absent evidence is not zero.
+function renderJobSummary(job, report){
+ const time=value=>formatLocalTimestamp(value,{fallback:'—'});
+ const currentAttempt=job.attempt?.id===job.current_attempt_id?job.attempt:null;
+ const fields=[
+  ['任务 ID',job.id],['客户端',job.client_display_id],['Worker',job.assigned_worker_id],
+  ['状态',badge(job.status),true],['设备',(job.leases||[]).map(x=>x.serial).join(', ')],
+  ['套件',job.suite_key]
+ ];
+ const detailPair=([label,value,markup])=>
+  `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><span class="ui-name"${markup?'':` title="${esc(value||'—')}"`}>${markup?value:esc(value||'—')}</span></div>`;
+ document.querySelector('#job-identity-fields').innerHTML=fields.map(detailPair).join('');
+ document.querySelector('#job-time-fields').innerHTML=[
+  ['开始时间',time(currentAttempt?.started_at||job.started_at)],
+  ['结束时间',time(currentAttempt?.finished_at||job.finished_at)]
+ ].map(detailPair).join('');
+ const result=currentAttempt?.result||{};
+ const started=parseTimestampMillis(currentAttempt?.started_at||job.started_at);
+ const finished=parseTimestampMillis(currentAttempt?.finished_at||job.finished_at);
+ const terminal=['completed','failed','cancelled'].includes(job.status);
+ const seconds=Math.floor(((terminal?finished:Date.now())-started)/1000);
+ const duration=Number.isFinite(seconds)&&seconds>=0?
+  [Math.floor(seconds/3600)?Math.floor(seconds/3600)+'h':'',Math.floor(seconds%3600/60)+'m',seconds%60+'s'].filter(Boolean).join(' '):'—';
+ const isCount=value=>Number.isInteger(value)&&value>=0;
+ const verified=matchesClusterJobReport(job,report)&&Boolean(report.report_artifact_id)
+  &&isCount(report.pass)&&isCount(report.fail)&&isCount(report.total)
+  &&report.total>0&&report.pass+report.fail<=report.total;
+ const exit=Number.isInteger(result.exit_code)&&result.remote_exit_confirmed!==false?result.exit_code:'—';
+ const metrics=[
+  ['PASS',verified?report.pass:'—',verified?'ui-task-kpi-success':''],
+  ['FAIL',verified?report.fail:'—',verified&&report.fail>0?'ui-task-kpi-danger':''],
+  [terminal?'执行耗时':'执行耗时（快照）',duration,''],['退出代码',exit,exit!=='—'&&exit!==0?'ui-task-kpi-danger':'']
+ ];
+ document.querySelector('#job-result-stats').innerHTML=metrics.map(([label,value,tone])=>
+  `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><strong class="ui-name ${tone}">${esc(value)}</strong></div>`).join('');
+ const error=document.querySelector('#job-error');
+ error.textContent=job.error||currentAttempt?.error||'';
+ error.hidden=!error.textContent;
+}
+let clusterJobLogText='';
+function selectClusterJobDetailTab(value){
+ const target=value==='raw'?'raw':'logs';
+ window.GmsPageRefresh.tabs.selectMarkup(document.querySelector('#job-detail-workspace'),target);
+ window.GmsWorkspaceTabs.reconcileSelection(document.querySelector('#job-detail-tabs'));
+ document.querySelector('#job-log-search').hidden=target!=='logs';
+}
+function filterClusterJobLogs(){
+ const query=document.querySelector('#job-log-search').value.trim().toLowerCase();
+ document.querySelector('#job-logs').textContent=(query?clusterJobLogText.split('\n').filter(line=>line.toLowerCase().includes(query)).join('\n'):clusterJobLogText)|| (query?'没有匹配日志':'暂无日志');
+}
+function copyClusterJobContent(){
+ const raw=document.querySelector('#job-detail-workspace').dataset.tabStateSelected==='raw';
+ const text=raw?document.querySelector('#job-detail').textContent:document.querySelector('#job-logs').textContent;
+ return copyTextToClipboard(text).then(()=>toast('内容已复制')).catch(error=>toast(error.message));
+}
 function renderJobArtifacts(job,artifacts,report=null){
  const list=Array.isArray(artifacts)?artifacts:[];
  if(!list.length)return '<span class="empty ui-empty-state ui-empty-state--inline">暂无任务产物</span>';
@@ -216,12 +271,12 @@ function renderJobArtifacts(job,artifacts,report=null){
  const reportArchive=list.find(item=>item.artifact_type==='report-archive'||item.filename==='tradefed-results.zip');
  const handled=new Set([stdout,stderr,...reportFiles,reportArchive].filter(Boolean).map(item=>item.id));
  const entries=[];
- if(stdout)entries.push(`<a class="job-artifact-link" href="${artifactDownloadUrl(job.id,stdout)}" title="下载 stdout.log">测试终端日志 (${Math.max(0,Number(stdout.size_bytes)||0)} bytes)</a>`);
- if(stderr)entries.push(`<a class="job-artifact-link" href="${artifactDownloadUrl(job.id,stderr)}" title="下载 stderr.log">stderr.log (${Math.max(0,Number(stderr.size_bytes)||0)} bytes)</a>`);
- if(reportFiles.length)entries.push(`<button type="button" class="job-artifact-link" data-action="open-job-report-file" data-artifact-id="${esc(reportFiles[0].id)}" data-filename="test_result_failures_suite.html" title="定位失败报告文件">test_result_failures_suite.html</button>`);
- if(reportArchive){const rn=esc(report?.report_name||'');entries.push(`<button type="button" class="job-artifact-link" data-action="download-job-report" data-artifact-id="${esc(reportArchive.id)}" title="按报告管理规则下载 results 和 logs">测试报告(${rn||'下载'})</button>`);}
- list.filter(item=>!handled.has(item.id)).forEach(item=>entries.push(`<a class="job-artifact-link" href="${artifactDownloadUrl(job.id,item)}">${esc(item.filename)} (${Math.max(0,Number(item.size_bytes)||0)} bytes)</a>`));
- return entries.join('<span class="job-artifact-separator">&nbsp;&nbsp;&nbsp;&nbsp;</span>');
+ if(stdout)entries.push(`<a class="job-artifact-link ui-task-artifact" href="${artifactDownloadUrl(job.id,stdout)}" title="下载 stdout.log"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#download"></use></svg>测试终端日志 (${esc(formatBytes(stdout.size_bytes))})</a>`);
+ if(stderr)entries.push(`<a class="job-artifact-link ui-task-artifact" href="${artifactDownloadUrl(job.id,stderr)}" title="下载 stderr.log"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#download"></use></svg>stderr.log (${esc(formatBytes(stderr.size_bytes))})</a>`);
+ if(reportFiles.length)entries.push(`<button type="button" class="job-artifact-link ui-task-artifact" data-action="open-job-report-file" data-artifact-id="${esc(reportFiles[0].id)}" data-filename="test_result_failures_suite.html" title="定位失败报告文件"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#book"></use></svg>test_result_failures_suite.html</button>`);
+ if(reportArchive){const rn=esc(report?.report_name||'');entries.push(`<button type="button" class="job-artifact-link ui-task-artifact" data-action="download-job-report" data-artifact-id="${esc(reportArchive.id)}" title="按报告管理规则下载 results 和 logs"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#download"></use></svg>测试报告(${rn||'下载'})</button>`);}
+ list.filter(item=>!handled.has(item.id)).forEach(item=>entries.push(`<a class="job-artifact-link ui-task-artifact" href="${artifactDownloadUrl(job.id,item)}"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#download"></use></svg>${esc(item.filename)} (${esc(formatBytes(item.size_bytes))})</a>`));
+ return entries.join('');
 }
 async function showJob(id,scroll=true){
  const detail=document.querySelector('#detail');
@@ -244,9 +299,13 @@ async function showJob(id,scroll=true){
   selectedClusterReport=(r.reports||[]).find(item=>matchesClusterJobReport(j.job,item))||null;
   renderClusterJobNavigation(j.job,navigation,selectedClusterReport);
   detail.hidden=false;
-  document.querySelector('#job-summary').innerHTML=`<span>任务 ${esc(j.job.id)}</span><span>客户端 ${esc(j.job.client_display_id||'-')}</span><span>Worker ${esc(j.job.assigned_worker_id)}</span><span>状态 ${badge(j.job.status)}</span><span>设备 ${esc((j.job.leases||[]).map(x=>x.serial).join(', ')||'-')}</span><span>套件 ${esc(j.job.suite_key||'-')}</span>`;
+  renderJobSummary(j.job,selectedClusterReport);
   document.querySelector('#job-detail').textContent=JSON.stringify(displayJobData(j.job),null,2);
-  document.querySelector('#job-logs').textContent=e.events.map(x=>`[${x.source}] ${x.message}`).join('\n')||'暂无日志';
+  clusterJobLogText=(e.events||[]).map(x=>`[${x.source}] ${x.message}`).join('\n');
+  document.querySelector('#job-log-search').value='';
+  selectClusterJobDetailTab('logs');
+  filterClusterJobLogs();
+  document.querySelector('#job-logs').scrollTop=document.querySelector('#job-logs').scrollHeight;
   document.querySelector('#artifacts').innerHTML=renderJobArtifacts(j.job,a.artifacts,selectedClusterReport);
   const reportArtifact=(a.artifacts||[]).find(item=>String(item.artifact_type||'').startsWith('report'));
   syncClusterWorkspace(clusterReportContext(j.job,reportArtifact?.id||a.artifacts[0]?.id||''));
@@ -258,7 +317,7 @@ async function showJob(id,scroll=true){
 }
 async function cancelJob(id){try{await api(`/api/cluster/jobs/${id}/cancel`,{method:'POST'});toast('停止命令已下发');await refresh()}catch(e){toast(e.message)}}
 async function deleteJob(id){if(!await confirmAction('删除任务历史','确定删除该任务历史及事件记录？'))return;try{await api(`/api/cluster/jobs/${id}`,{method:'DELETE'});toast('任务历史已删除');await refresh()}catch(e){toast(e.message)}}
-async function deleteWorker(id){if(!await confirmAction('删除集群主机',`确定停止 ${id} 上的 Worker Agent 并从集群删除？设备和套件记录会移除，但不会删除主机上的测试报告和测试数据。`))return;try{toast(`正在停止 ${id} 的 Worker Agent…`);await api(`/api/cluster/workers/${encodeURIComponent(id)}`,{method:'DELETE'});toast(`${id} 的 Worker Agent 已停止并从集群删除`);await refresh()}catch(e){toast(e.message)}}
-async function restartWorkerVnc(id){if(!await confirmAction('重启桌面服务',`重启 ${id} 的桌面 VNC 服务？这会中断当前桌面连接。`))return;try{toast(`正在重启 ${id} 的 VNC…`);const d=await api(`/api/cluster/workers/${encodeURIComponent(id)}/restart-vnc`,{method:'POST'});if(d.success)toast(`${id} 桌面 VNC 已恢复`);else toast(`${id} VNC 重启后 RFB 握手仍失败，请检查远端日志`);await refresh()}catch(e){toast(e.message)}}
-async function waitLocalSoftwareTask(taskId,button){for(let i=0;i<900;i++){const d=await api(`/api/cluster/workers/local/software/reconfigure/${encodeURIComponent(taskId)}`),task=d.task||{};if(task.status==='completed')return task;if(task.status==='failed')throw new Error(task.error||'Software 重配置失败');setActionButtonBusy(button,true,`配置中 ${i}s`);await new Promise(resolve=>setTimeout(resolve,1000))}throw new Error('Software 重配置超时')}
+async function deleteWorker(id){if(!await confirmAction('删除集群主机',{confirmLabel:'删除主机',sections:[{fields:[{label:'Worker',value:id,fullWidth:true}]}],message:'不会删除主机上的测试报告和测试数据。',risks:['Worker Agent 将停止，设备和套件记录将从集群移除。']}))return;try{toast(`正在停止 ${id} 的 Worker Agent…`);await api(`/api/cluster/workers/${encodeURIComponent(id)}`,{method:'DELETE'});toast(`${id} 的 Worker Agent 已停止并从集群删除`);await refresh()}catch(e){toast(e.message)}}
+async function restartWorkerVnc(id){if(!await confirmAction('重启桌面服务',{confirmLabel:'重启服务',sections:[{fields:[{label:'Worker',value:id,fullWidth:true}]}],risks:['当前桌面连接将中断。']}))return;try{toast(`正在重启 ${id} 的 VNC…`);const d=await api(`/api/cluster/workers/${encodeURIComponent(id)}/restart-vnc`,{method:'POST'});if(d.success)toast(`${id} 桌面 VNC 已恢复`);else toast(`${id} VNC 重启后 RFB 握手仍失败，请检查远端日志`);await refresh()}catch(e){toast(e.message)}}
+async function waitLocalSoftwareTask(taskId,button){for(let i=0;i<900;i++){const d=await api(`/api/cluster/workers/local/software/reconfigure/${encodeURIComponent(taskId)}`),task=d.task||{};if(task.status==='completed')return task;if(task.status==='failed')throw new Error(task.error||'Software 重配置失败');setActionButtonBusy(button,true,`配置中 ${i}s`);await new Promise(resolve=>window.GmsResources.timeout(resolve,1000))}throw new Error('Software 重配置超时')}
 async function reconfigureLocalSoftware(button){if(!await confirmAction('重新配置本机软件','重新配置 Controller / Local Worker 的 JDK、ADB、Fastboot、AAPT 和 scrcpy？请先停止本机测试。'))return;setActionButtonBusy(button,true,'配置中');try{if(typeof window.parent?.requestElevatedAccess==='function'){const granted=await window.parent.requestElevatedAccess('重新配置 Controller / Local Worker Software',{allowAnonymousDev:true});if(!granted)throw new Error('已取消管理员提权')}toast('已提交本机 Software 重配置任务');const accepted=await api('/api/cluster/workers/local/software/reconfigure',{method:'POST'});await waitLocalSoftwareTask(accepted.task.id,button);toast('本机 Software 已重新配置');await refresh()}catch(e){toast(e.message)}finally{setActionButtonBusy(button,false)}}

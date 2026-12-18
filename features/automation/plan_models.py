@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from foundation.firmware_flash_policy import validate_staged_firmware_options
 from foundation.timestamps import as_utc, next_wall_occurrence, utc_iso
 
 
@@ -93,3 +94,111 @@ def workflow_wifi_ssid(plan: dict) -> str:
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in ssid)):
         raise ValueError('Invalid configured Wi-Fi SSID')
     return ssid
+
+
+def validate_staged_flash_plan(plan: dict) -> None:
+    """Fail closed when an ATS plan requests a different flash transport.
+
+    ATS executes the shared Cluster full-image staging contract. Erasure
+    requires the separate human-elevated local USB path; GKI selection is
+    specific to GSI partition images. Neither may silently become an upgrade.
+    """
+    flash = plan.get("flash")
+    if flash is None:
+        flash = {}
+    if not isinstance(flash, dict):
+        raise ValueError("test_plan.flash must be an object")
+    for options in (plan, flash):
+        validate_staged_firmware_options(options)
+
+
+def validate_partition_plan(plan: dict) -> None:
+    """Secondary images are not full firmware options; never silently ignore them."""
+    environment = plan.get("retry_environment")
+    if environment is not None and (not isinstance(environment, dict)
+            or set(environment) != {"system_fingerprint", "vendor_fingerprint", "bootloader_locked"}
+            or any(not isinstance(value, str) or not value or len(value) > 512 for value in environment.values())
+            or environment["bootloader_locked"] not in ("0", "1")):
+        raise ValueError("Invalid Retry partition identity")
+    gsi = plan.get("gsi")
+    bootloader = plan.get("bootloader", "keep")
+    if bootloader not in ("keep", "lock", "unlock"):
+        raise ValueError("Invalid Bootloader policy")
+    if gsi is None:
+        return
+    if not isinstance(gsi, dict) or set(gsi) - {
+        "system_path", "vendor_path", "vendor_from_build", "gki", "system_fingerprint", "sha256",
+        "recovery_profile", "recovery",
+    }:
+        raise ValueError("Invalid GSI partition configuration")
+    profile = gsi.get("recovery_profile", "")
+    if not isinstance(profile, str) or len(profile) > 128 or any(ord(ch) < 32 for ch in profile):
+        raise ValueError("Invalid GSI recovery profile reference")
+    if "recovery" in gsi and (not profile or not isinstance(gsi["recovery"], dict)):
+        raise ValueError("Invalid frozen GSI recovery configuration")
+    paths = [gsi.get(key, "") for key in ("system_path", "vendor_path")]
+    auto_vendor = gsi.get("vendor_from_build", False)
+    if type(auto_vendor) is not bool:
+        raise ValueError("vendor_from_build must be a boolean")
+    if auto_vendor:
+        build = plan.get("build") or {}
+        if paths[1] or not isinstance(build, dict) or not build.get("server_id"):
+            raise ValueError("Automatic Vendor Boot requires the same registered build and no manual vendor path")
+    if (not any(paths) and not auto_vendor) or any(not isinstance(path, str) or
+            (path and (not path.startswith("/") or not path.lower().endswith(".img")
+                       or len(path) > 4096 or any(ord(ch) < 32 for ch in path))) for path in paths):
+        raise ValueError("GSI requires authorized Controller .img paths")
+    if type(gsi.get("gki", True)) is not bool:
+        raise ValueError("GKI must be a boolean")
+    fingerprint = gsi.get("system_fingerprint", "")
+    if not isinstance(fingerprint, str) or len(fingerprint) > 512 or any(ord(ch) < 32 for ch in fingerprint):
+        raise ValueError("Invalid GSI System fingerprint")
+    if paths[0] and not fingerprint.strip():
+        raise ValueError("Specify the expected GSI System fingerprint")
+    if bootloader == "lock":
+        raise ValueError("Automatic relocking after partition flashing is not supported")
+    if (plan.get("flash") or {}).get("mode") == "skip":
+        raise ValueError("GSI requires a base update.img flash")
+    if (plan.get("aoa") or {}).get("mode") != "user_build_recovery":
+        raise ValueError("GSI requires AOA USB debugging recovery after update.img")
+    hashes = gsi.get("sha256")
+    if hashes is not None and (not isinstance(hashes, dict)
+            or set(hashes) != {kind for kind, path in zip(("system", "vendor"), paths) if path}
+            or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
+                   for value in hashes.values())):
+        raise ValueError("Invalid GSI SHA256 identity")
+
+
+def partition_expected_hashes(plan: dict, state: dict) -> dict:
+    """Resolve the frozen partition identity without mutating the input plan."""
+    gsi = plan.get("gsi") or {}
+    hashes = dict(gsi.get("sha256") or {})
+    if gsi.get("vendor_from_build"):
+        receipt = state.get("build_receipt") or {}
+        vendor = receipt.get("vendor_artifact") or {}
+        digest = vendor.get("sha256", "")
+        base_digest = receipt.get("artifact_sha256", "")
+        if ("vendor" in hashes or not isinstance(digest, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not isinstance(base_digest, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", base_digest)
+                or not receipt.get("job_id") or not vendor.get("path")):
+            raise ValueError("Missing sealed same-build Vendor Boot artifact")
+        hashes["vendor"] = digest
+    return hashes
+
+
+def validate_persisted_execution_plan(plan: dict) -> RetryPolicy:
+    """Use the same execution option contract for new and stored runs."""
+    from features.automation.stage_retry import validate_stage_retries
+    from foundation.test_execution_options import validate_execution_options
+
+    if not isinstance(plan, dict):
+        raise ValueError("test_plan must be an object")
+    policy = RetryPolicy.model_validate(plan.get("retry_policy") or {})
+    validate_staged_flash_plan(plan)
+    validate_partition_plan(plan)
+    validate_stage_retries(plan)
+    validate_execution_options(plan)
+    workflow_wifi_ssid(plan)
+    return policy

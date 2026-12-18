@@ -242,3 +242,56 @@ python3 tools/scripts/maintenance/asset_revisions.py --check
 ```
 
 需要在具备 Playwright 与真实设备的环境执行的项：`tests/runtime_ui` 全量、22 页实机与全部子 Tab、SSH/串口/noVNC 长连接、固件烧写与设备锁释放。
+
+## 2026-12-16 全系统收口更新（分支 `audit/ats-workflow-ui-closure-20261214`）
+
+本轮围绕 `GMS_Remote_Test_Global_Audit_Plan_20261215.md`（`A01–A13`、`WP00–WP18`）完成了核心架构、并发复用、模块解耦、任务生命周期及文档/契约收口：
+
+1. **ATS GSI / `vendor_boot-debug.img` / Bootloader 与物理设备 fencing（WP04 / A01–A03, A10）**
+   - 强化 `features/automation/executors.py` 中 `flash_partitions` / `prepare_bootloader` 对关联命令 `automation_run_id`、`usb_port_path` 及 `claim_source_id` 预约一致性校验，并防护空 `devices_json` 索引越界；`features/cluster/device_operations/api.py` 为 `bootloader_lock` / `bootloader_unlock` / `props` 增加 `usb_port_path` 物理端口一致性拒绝（409）。
+   - 将 `_controller_artifact_roots` / `_validated_controller_artifact` 从 `features/automation/executors.py` 下沉至 `features/automation/artifacts.py`，消除 `service.py -> executors.py` 反向导入。
+   - 同步 22 阶段流水线契约（`web/static/js/pages/conversational-agent.js`、`features/assistant/workflow_execution.py`），补充前端执行期间取消防护（`runs.js`）、启动确认与 trace 回执摘要（`run-launch.js`、`trace.js`、`page.html`）、`web/shell/dialogs/burn.html` 内 GSI 段文件选择按钮契约（GSI 弹框已并入固件烧写编译模板，`web/shell/dialogs/` 下无独立 `gsi.html`），并更新拓扑图（`firmware-topology.mmd`、`test-flow-topology.mmd`、`architecture-scene-data.js`）与 `tests/contract/snapshots/`。
+2. **预检持久化生命周期、跨进程 SDK/Gerrit 索引与签名凭据复用（WP05 / A05–A07）**
+   - 在 `features/automation/models.py` 注册 `automation_preflight` `TaskKindContract`（含 `stopping` 中止确认阶段及 `startup_recovery=True` 启动对账）；新增 `features/automation/preflight.py` 统一跟踪 `TaskRegistry` 生命周期、支持 `/api/automation/runs/preflight/tasks` 异步轮询与取消，并在 `create_automation_run` 通过 HMAC 签名的 `preflight_receipt_id`（绑定 `owner_id`、`elevated`、规范化计划摘要及 TTL）复用已验证的 `patch_resolution`。
+   - 统一 `features/build/gerrit_workspace.py` 与 `features/build/service.py` 预检预算常量（`240s`/`270s`）；新增 `features/sdk/preflight_index.py` 与 `features/build/gerrit_preflight.py`（控制 `service.py` 在 2000 行上限内），通过 `foundation.process_sync.hold_sync_lock` + SQLite WAL 索引实现跨进程 singleflight、属主与 Provider 命名空间隔离，以及 `read_project_identity` / `resolve_patch_compatibility` 结果复用。
+3. **公共任务 outbox、领域门面收敛与模块边界去耦合（WP02, WP08, WP13 / A08, A10）**
+   - `features/automation/repository.py`、`features/gms/radar/repository.py`、`features/gms/scanner.py` 与 `features/redmine/daily_brief/repository.py` 全部接入 `foundation.task_mirror.quarantined_outbox_head` 与 `reconcile_task_outbox_conflict`，补齐孤立冲突头自愈，与 `build`、`diagnosis` 对齐。
+   - 拆分 `features/redmine/owner_services.py` 与 `features/automation/runtime.py`，将 `_run_on_test_host` 归位 `features/devices/inventory/host.py`，修复 `daily_brief -> redmine.api`、`automation.worker -> automation.api`、`cluster.* -> cluster.api`、`devices.usbip.status_reconcile -> integrations_api` 反向导入；修复 `features/devices/aoa/api.py` 缺少 `commands` 字段引发的 `KeyError` 与 `features/assistant/route_invocation.py` 门面源模块路由依赖查找。
+   - 清除全部剩余 11 项待迁移条目，`FACADE_PENDING_MODULES` 已收敛为 `frozenset()`；`features/assistant/executor.py` 与 `tools.py` 全部收敛至领域包公开门面（`features.{users,devices,system,apk,gerrit,reports,automation,build,cluster,firmware}`），并清理自动化页无用 `.tabs`/`.tab.active` 与 `shell-layout.css` 无渲染引用选择器。
+4. **Chromium 实机 UI 与架构契约验证**
+   - 通过 `/tmp/gms-ui-venv/bin/python`（匹配缓存 Chrome `chromium-1259`）执行 Playwright Chromium 无头实机测试：`test_ui_controls_matrix.py`、`test_automation.py`、`test_automation_resources.py`、`test_automation_wizard_binding.py`、`test_automation_plans.py`、`test_automation_history.py`、`test_cluster.py`、`test_architecture_views.py`、`test_firmware_share_host.py`、`test_navigation.py`、`test_loading_orbit_handoff.py`、`test_typography_rendered.py`、`test_devices_bootloader.py`、`test_redmine_agent_navigation.py`、`test_apk_workbench.py` 全部通过；静态 UI 契约、`tests/architecture` 与 `tests/contract` 通过。
+
+### 本地代码与隔离 / Chromium 门禁收口进度
+
+- `445a9157f`（R01）：修复 CI 静态阻断并收敛全部共享 UI Playwright 回归——8 套布局/弹框/工作区/设备/报告回归通过（152 passed, 587 subtests passed），未通过修改测试断言放宽。
+- `4379bfc51`（R02-R04）：ATS 预检收敛为单一 `automation_preflight` 任务生命周期（含跨进程停止确认与启动对账）、`owner+actor+elevated+TTL` 签名回执复用，以及 `spawn` 多进程 SDK 索引过期清理。
+- `9ec17c625..b00e084df`：设备 Claim 获取分组持久化、原子隔离释放、孤立 USB 迁移、APK 传输失败区分与 AOA 退出围栏，以及 ATS 环境变量紧凑布局已收口。
+- `cab15c6a5`（R05-R06）：补全剩余 5 个 task_mirror 生产仓储（ClusterRepository、SuiteTaskStore、AIExecutionLedger、EvidenceStore、RedmineScan）的冲突隔离自愈及回归（`features/redmine/tests/repository/test_task_projection_repair.py` 等）；新增高风险写入口 ASGI + ActionExecutor 对照边界测试 `features/assistant/tests/test_high_risk_write_boundaries.py`；将超 2,000 行的 `tests/test_ui_sizing_contract.py` 合规拆分出 `tests/test_ui_sizing_workbench_roles.py`。
+- **全仓统一架构后续收口（`0.22.123`，待最终 HEAD 的 CI/Runner 复验）**：
+  - 单源底座与门禁：剪贴板（`copyTextToClipboard`）、前端 `Date.parse()` 归零、字节与时长格式化（`formatBytes` / `formatBinaryBytes` / `formatDuration`）、后端 `datetime.now()` 归零、ANSI 剥离、整数解析、文件 SHA-256（`foundation.files.sha256_file`）、受控目录根解析（`foundation.files.controller_artifact_roots`）及观察收据写入（`record_diagnosis_observation`）全部单一真源化并补齐 `test_no_regression_rules.py` 防回归门禁。
+  - 外部运行时、同机快速通道与体量合规：`WORKER_DEPLOY_FILES` 清理已删除 `scrcpy` 压缩包残留；新增 `foundation/pinned_runtime.py` 统一托管 `scrcpy_runtime.py` 与 `jadx_runtime.py` 的文件锁、出站下载校验与原子替换；新增同机 `local_worker_id` 固件硬链接 staging 快速通道消除 Controller→Controller HTTP Multipart 回环拷贝；拆解 `features/build/service.py`（→ `discovery.py` + `projection.py`）、`features/automation/ui/build-config.js`（→ `build-env.js`）与 `shell-personal-knowledge.js`（→ `shell-knowledge-external.js` + `shell-knowledge-upload.js`），全仓文件数 0 超 2,000 行上限、0 豁免且基础 JS 保持在 231 KB 预算内。
+  - ATS 链路、Worker 传输与诊断可观测收口：新增 `foundation/system_event_port.py` 与 `features/automation/run_system_events.py`、SSH 构建产物锁设备前暂存（`artifact_ready -> artifact_fetching -> waiting_device`）与单趟流式 SHA-256、SSH 构建取消未确认远端退出时保持 `remote_confirmation="unconfirmed"` 围栏、Worker 侧 `download()` 单趟流式 SHA-256、租约心跳 20s 续期与连续失败落盘（`test_lease_heartbeat.py`）、`tradefed_progress.py` ABI 拆解与 `MODULE_STALE_SECONDS = 600` 上报陈旧判定、`analysis_events.mask_secrets` 叠加 `foundation.redaction`，以及 `failure_analysis` 多故障断点恢复。
+  - UI、定时器、私有存储与 Agent 契约收口：`features/*/ui/` 与 `web/static/js/{pages,shell}/` 全部非启动定时器迁入 `window.GmsResources.timeout` 并由 `test_shell_page_lifecycle.py` 门禁锁定；`status-polling.js`/`logging.js`/`system-settings.js` 日志与提示偏好迁入账号隔离私有存储并由 `test_private_owner_boundary.py` 锁定；完成 ATS 9 列紧凑任务表（含「启动时间」）、详情页摘要与告警角标及共享固件弹框 5 列宽度配比收口；补齐 `mcp-tool-schemas.json` 65 个工具全部 211 个参数 `description` 并在 `cli_inventory.py` 强制校验。
+
+### 仍受外部环境限制的范围（BLOCKED / 遗留）
+
+- **物理 Android / AOA / USB 设备验收**：真机烧写、Bootloader 切换与 AOA 恢复需已授权物理设备，当前环境不具备，标记 `BLOCKED`。
+- **真实远程 SSH SDK / Gerrit 仓与 `vpn-proxy` 主机**：外网远端编译仓、Gerrit 评审链路与 `vpn-proxy` 主机联通性验收需外部环境，标记 `BLOCKED`。
+- **GitHub Actions 私有 / On-prem Runner**：Runner 全量 CI 与远端日志复核需外部运行权限，标记 `BLOCKED`。
+- **宿主实时客户端升级与多客户端联调**：`0.22.102 -> 0.22.123` 升级与多客户端联调待外部环境（见 `agent-unification-ledger-20261211.md`）。
+- **全仓单线程回归耗时**：`make repository-test`（无 `pytest-xdist`）单线程需数十分钟，本轮已按模块拆分运行架构、契约、端口、Agent 覆盖与变更所属领域全量验证；全仓连续全跑留待 CI/Runner 并行完成。
+
+
+Device claim schema v3 records acquisition-group identity, with exact parent fencing for firmware AOA extensions. Legacy firmware AOA links migrate only via the embedded original claim ID and matching owner/type; other historical rows stay independent rather than guessing association by account/source. Review preview and release use the existing elevated endpoint. Every held member must be isolated and its exact ID/generation confirmed; the complete review and audit records commit in one SQLite transaction. Active members or successor claims refuse the release. The HTTP release endpoint requires an exact selected fence and the preview fence set even for singleton reviews. Older clients must refresh and adopt the two-step contract; the internal registry singleton wrapper remains compatible. This is not evidence of remote process exit; operator confirmation remains mandatory.
+
+Unconfirmed local firmware AOA recovery retains the recorded main/alias claim group and isolates it atomically when all fences remain current. Normal alias cleanup uses the explicit release fence list, not legacy source-wide release. If isolation cannot be confirmed, cleanup conservatively retains the original leases for reconciliation.
+
+The human-only CLI review command now accepts device ID, claim ID and generation for preview, then the same identity plus review reason and the exact preview ID/generation JSON array for release. The existing explicit authorization and elevation requirements remain. Local dry-run still does not submit a request.
+
+Ordinary operation release now scopes implicit alias release to the selected acquisition group and includes only explicitly fenced additional leases. Another acquisition reusing the same owner/source on the same Worker is not released. An isolated member of that source/group blocks ordinary group release; risky expiry stays isolated rather than converting to an unreviewed terminal release.
+
+Job renewal now anchors the persisted device_leases IDs/generations and renews the recorded acquisition groups in a single claim transaction, independent of live USB inventory. Missing, terminal or isolated members refuse the renewal. Reservation transfer refuses an incomplete or partially isolated acquisition group. Legacy v2 non-firmware groups were not reconstructed by inference, and require further historical reconciliation before claiming complete migration.
+
+Local full firmware and GSI burns now allocate their task identity before claim acquisition. The source is derived from the durable execution ID, not the resource owner. Keepalive captures the primary claim fences and renews the persisted resource groups (including AOA extensions); cleanup uses recorded fences and does not resolve a new lease by serial/source. The public firmware composition contracts carry the source explicitly. Historical claims are retained under their original identity for review, not rewritten into new executions.
+
+Reservation renewal now preserves the original task claim and refuses to reacquire a missing lease. Job heartbeat rejection revokes the attempt and isolates surviving original acquisition groups instead of releasing claims while the remote exit is unconfirmed. Legacy job/reservation aliases are renewed using their unique persisted task source only when every historical member is still active and there is no duplicate resource generation. No live USB inventory is used to infer ownership.

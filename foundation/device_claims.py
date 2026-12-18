@@ -195,7 +195,27 @@ class DeviceClaimRegistry:
                 """CREATE INDEX IF NOT EXISTS idx_device_claim_reviews_device
                    ON device_claim_reviews(device_key, reviewed_at)"""
             )
-            conn.execute("PRAGMA user_version = 2")
+            # A group identifies one acquisition, never a reusable owner/source.
+            # Legacy firmware AOA sources embed the exact parent claim ID.
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(device_claims)")}
+            if "claim_group_id" not in cols:
+                conn.execute("ALTER TABLE device_claims ADD COLUMN claim_group_id TEXT NOT NULL DEFAULT ''")
+                conn.execute("UPDATE device_claims SET claim_group_id=id")
+                conn.execute("""
+                    UPDATE device_claims AS child SET claim_group_id=(
+                        SELECT parent.claim_group_id FROM device_claims AS parent
+                        WHERE child.source_id='firmware-aoa:' || parent.id
+                          AND parent.owner_id=child.owner_id AND parent.source_type='firmware'
+                          AND child.source_type='firmware' AND parent.id!=child.id
+                    ) WHERE EXISTS (
+                        SELECT 1 FROM device_claims AS parent
+                        WHERE child.source_id='firmware-aoa:' || parent.id
+                          AND parent.owner_id=child.owner_id AND parent.source_type='firmware'
+                          AND child.source_type='firmware' AND parent.id!=child.id
+                    )
+                """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_device_claim_group ON device_claims(claim_group_id,status)")
+            conn.execute("PRAGMA user_version = 3")
         except Exception:
             conn.rollback()
             raise
@@ -236,9 +256,12 @@ class DeviceClaimRegistry:
 
     def _expire(self, conn: sqlite3.Connection, now: str) -> int:
         isolated = conn.execute(
-            """UPDATE device_claims SET status='review_required'
-               WHERE status='active' AND expires_at<=?
-                 AND expiry_risk != ?""",
+            """UPDATE device_claims SET status='review_required',
+                 review_reason=COALESCE(NULLIF(review_reason,''),'Related dangerous lease expired')
+               WHERE status='active' AND claim_group_id IN (
+                   SELECT claim_group_id FROM device_claims
+                   WHERE status='active' AND expires_at<=? AND expiry_risk != ?
+               )""",
             (now, EXPIRY_RISK_SAFE_RELEASE),
         )
         expired = conn.execute(
@@ -261,6 +284,7 @@ class DeviceClaimRegistry:
         allow_existing_source: bool = True,
         expiry_risk: str | None = None,
         task_id: str = "",
+        parent_claim: dict[str, Any] | None = None,
     ) -> tuple[bool, list[dict[str, Any]]]:
         requested = self._normalize_devices(devices)
         owner_id = str(owner_id or "").strip()
@@ -277,9 +301,34 @@ class DeviceClaimRegistry:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 self._expire(conn, now)
+                group_id = f"group-{uuid.uuid4().hex}"
+                if parent_claim is not None:
+                    parent = conn.execute(
+                        "SELECT * FROM device_claims WHERE id=? AND generation=? AND status='active'",
+                        (parent_claim["id"], parent_claim["generation"]),
+                    ).fetchone()
+                    if (parent is None or parent["owner_id"] != owner_id
+                            or parent["device_key"] != parent_claim.get("device_key")
+                            or parent["source_id"] != parent_claim.get("source_id")
+                            or parent["source_type"] != parent_claim.get("source_type")):
+                        conn.commit()
+                        return False, []
+                    group_id = parent["claim_group_id"]
                 conflicts: list[dict[str, Any]] = []
                 existing_by_key: dict[str, sqlite3.Row] = {}
                 for device in requested:
+                    # A historical partial release may leave only its USB
+                    # sibling isolated. Inventory loss must not bypass that
+                    # persisted relationship when the main key is requested.
+                    blocked = conn.execute(
+                        """SELECT DISTINCT held.* FROM device_claims AS original
+                           JOIN device_claims AS held ON held.claim_group_id=original.claim_group_id
+                           WHERE original.device_key=? AND held.status='review_required'""",
+                        (device["device_key"],),
+                    ).fetchall()
+                    if blocked:
+                        conflicts.extend(self._claim_dict(item) for item in blocked)
+                        continue
                     row = conn.execute(
                         """SELECT * FROM device_claims WHERE device_key=?
                            AND status IN ('active', 'review_required')""",
@@ -292,6 +341,7 @@ class DeviceClaimRegistry:
                             or row["owner_id"] != owner_id
                             or row["source_id"] != source_id
                             or not allow_existing_source
+                            or (parent_claim is not None and row["claim_group_id"] != group_id)
                         ):
                             conflicts.append(self._claim_dict(row))
                 if conflicts:
@@ -332,8 +382,8 @@ class DeviceClaimRegistry:
                            (id,device_key,worker_id,serial,owner_id,username,
                             source_type,source_id,status,expiry_risk,task_id,
                             review_actor_id,review_reason,reviewed_at,generation,
-                            acquired_at,heartbeat_at,expires_at,released_at)
-                           VALUES(?,?,?,?,?,?,?,?,'active',?,?,'','','',?,?,?,?,'')""",
+                            acquired_at,heartbeat_at,expires_at,released_at,claim_group_id)
+                           VALUES(?,?,?,?,?,?,?,?,'active',?,?,'','','',?,?,?,?,'',?)""",
                         (
                             claim_id,
                             device["device_key"],
@@ -349,6 +399,7 @@ class DeviceClaimRegistry:
                             now,
                             now,
                             expires_at,
+                            group_id,
                         ),
                     )
                     records.append(
@@ -363,6 +414,7 @@ class DeviceClaimRegistry:
                             source_type=resolved_source_type,
                             source_id=source_id,
                             status="active",
+                            claim_group_id=group_id,
                             expiry_risk=resolved_risk,
                             task_id=resolved_task_id,
                             review_actor_id="",
@@ -420,6 +472,48 @@ class DeviceClaimRegistry:
             finally:
                 self._close(conn)
 
+    @staticmethod
+    def _review_group_rows(conn: sqlite3.Connection, device_key: str, expected_claim: dict):
+        row = conn.execute(
+            "SELECT * FROM device_claims WHERE device_key=? AND status='review_required'",
+            (device_key,),
+        ).fetchone()
+        if row is None or any(row[key] != expected_claim.get(key)
+                             for key in ("id", "generation", "owner_id", "source_id", "source_type")):
+            return None, []
+        # Include historical members' keys so an active successor on a formerly
+        # released main device cannot be mistaken for part of the old group.
+        members = conn.execute(
+            "SELECT * FROM device_claims WHERE claim_group_id=? ORDER BY device_key,id",
+            (row["claim_group_id"],),
+        ).fetchall()
+        held = []
+        for key in sorted({member["device_key"] for member in members}):
+            current = conn.execute(
+                "SELECT * FROM device_claims WHERE device_key=? AND status IN ('active','review_required')",
+                (key,),
+            ).fetchall()
+            if any(item["claim_group_id"] != row["claim_group_id"] for item in current):
+                return None, []
+            held.extend(current)
+        return row, held
+
+    def review_group_snapshot(self, device_key: str, *, expected_claim: dict) -> list[dict]:
+        """Snapshot the exact currently held members, including active blockers."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                self._expire(conn, utc_iso())
+                row, held = self._review_group_rows(conn, device_key, expected_claim)
+                conn.commit()
+                return [self._claim_dict(item) for item in held] if row is not None else []
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                self._close(conn)
+
     def release_review(
         self,
         device_key: str,
@@ -429,8 +523,9 @@ class DeviceClaimRegistry:
         actor_id: str = "",
         reason: str = "",
         task_id: str = "",
+        expected_group: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
-        """Release one isolated lock after an admin reviews device safety."""
+        """Review an exact resource set atomically; never expand a stale confirmation."""
         actor = str(actor_id or reviewer_id or "").strip()
         reviewer = str(reviewer_id or actor or "").strip()
         if not reviewer or not actor:
@@ -442,65 +537,49 @@ class DeviceClaimRegistry:
                 conn.execute("BEGIN IMMEDIATE")
                 now = utc_iso()
                 self._expire(conn, now)
-                row = conn.execute(
-                    """SELECT * FROM device_claims WHERE device_key=?
-                       AND status='review_required'""",
-                    (device_key,),
-                ).fetchone()
-                if row is None or any(
-                    row[key] != expected_claim.get(key)
-                    for key in ("id", "generation", "owner_id", "source_id", "source_type")
-                ):
-                    conn.rollback()
+                row, held = self._review_group_rows(conn, device_key, expected_claim)
+                expected = expected_group if expected_group is not None else [expected_claim]
+                wanted = {(item.get("id"), item.get("generation")) for item in expected}
+                actual = {(item["id"], item["generation"]) for item in held}
+                if (row is None or not held or wanted != actual or len(wanted) != len(expected)
+                        or any(item["status"] != "review_required" for item in held)):
+                    conn.commit()
                     return None
-                resolved_task_id = str(
-                    task_id or row["task_id"] or row["source_id"] or ""
-                ).strip()
-                review_id = f"review-{uuid.uuid4().hex}"
-                conn.execute(
-                    """UPDATE device_claims
-                       SET status='reviewed', released_at=?,
-                           review_actor_id=?, review_reason=?, reviewed_at=?
-                       WHERE id=? AND status='review_required'""",
-                    (now, actor, cleaned_reason, now, row["id"]),
-                )
-                conn.execute(
-                    """INSERT INTO device_claim_reviews
-                       (id,claim_id,device_key,worker_id,serial,owner_id,
-                        source_type,source_id,task_id,generation,expiry_risk,
-                        reviewer_id,actor_id,reason,reviewed_at)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        review_id,
-                        row["id"],
-                        row["device_key"],
-                        row["worker_id"],
-                        row["serial"],
-                        row["owner_id"],
-                        row["source_type"],
-                        row["source_id"],
-                        resolved_task_id,
-                        row["generation"],
-                        row["expiry_risk"],
-                        reviewer,
-                        actor,
-                        cleaned_reason,
-                        now,
-                    ),
-                )
+                released_group = []
+                for member in held:
+                    resolved_task_id = str(member["task_id"] or member["source_id"] or "").strip()
+                    if member["id"] == row["id"] and task_id:
+                        resolved_task_id = str(task_id).strip()
+                    review_id = f"review-{uuid.uuid4().hex}"
+                    changed = conn.execute(
+                        """UPDATE device_claims SET status='reviewed',released_at=?,
+                           review_actor_id=?,review_reason=?,reviewed_at=?
+                           WHERE id=? AND generation=? AND status='review_required'""",
+                        (now, actor, cleaned_reason, now, member["id"], member["generation"]),
+                    ).rowcount
+                    if changed != 1:
+                        conn.rollback()
+                        return None
+                    conn.execute(
+                        """INSERT INTO device_claim_reviews
+                           (id,claim_id,device_key,worker_id,serial,owner_id,
+                            source_type,source_id,task_id,generation,expiry_risk,
+                            reviewer_id,actor_id,reason,reviewed_at)
+                           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (review_id, member["id"], member["device_key"], member["worker_id"],
+                         member["serial"], member["owner_id"], member["source_type"],
+                         member["source_id"], resolved_task_id, member["generation"],
+                         member["expiry_risk"], reviewer, actor, cleaned_reason, now),
+                    )
+                    released_group.append({
+                        **self._claim_dict(member), "status": "reviewed", "released_at": now,
+                        "reviewer_id": reviewer, "actor_id": actor, "review_actor_id": actor,
+                        "reason": cleaned_reason, "review_reason": cleaned_reason,
+                        "task_id": resolved_task_id, "reviewed_at": now, "review_id": review_id,
+                    })
                 conn.commit()
-                released = self._claim_dict(row)
-                released["status"] = "reviewed"
-                released["released_at"] = now
-                released["reviewer_id"] = reviewer
-                released["actor_id"] = actor
-                released["review_actor_id"] = actor
-                released["reason"] = cleaned_reason
-                released["review_reason"] = cleaned_reason
-                released["task_id"] = resolved_task_id
-                released["reviewed_at"] = now
-                released["review_id"] = review_id
-                return released
+                primary = next(item for item in released_group if item["id"] == row["id"])
+                return {**primary, "released_claims": released_group}
             except Exception:
                 conn.rollback()
                 raise
@@ -595,6 +674,55 @@ class DeviceClaimRegistry:
             finally:
                 self._close(conn)
 
+    def isolate_recorded_group(self, leases: list[tuple[str, str, int]], *, reason: str) -> bool:
+        """Isolate precisely recorded held leases in a single acquisition group.
+
+        Expired risky leases already in review are accepted; a successor or
+        missing group member refuses the transition rather than touching it.
+        """
+        if not leases or len(set(leases)) != len(leases):
+            return False
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                self._expire(conn, utc_iso())
+                rows = []
+                for key, lease_id, generation in leases:
+                    row = conn.execute(
+                        """SELECT * FROM device_claims WHERE device_key=? AND id=? AND generation=?
+                           AND status IN ('active','review_required')""",
+                        (key, lease_id, generation),
+                    ).fetchone()
+                    if row is None:
+                        conn.commit()
+                        return False
+                    rows.append(row)
+                groups = {row["claim_group_id"] for row in rows}
+                if len(groups) != 1:
+                    conn.commit()
+                    return False
+                current = conn.execute(
+                    """SELECT id FROM device_claims WHERE claim_group_id=?
+                       AND status IN ('active','review_required')""", (next(iter(groups)),),
+                ).fetchall()
+                if {row["id"] for row in current} != {row["id"] for row in rows}:
+                    conn.commit()
+                    return False
+                conn.executemany(
+                    """UPDATE device_claims SET status='review_required',
+                       review_reason=COALESCE(NULLIF(review_reason,''),?)
+                       WHERE id=? AND generation=? AND status IN ('active','review_required')""",
+                    [(reason, row["id"], row["generation"]) for row in rows],
+                )
+                conn.commit()
+                return True
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                self._close(conn)
+
     def require_exit_confirmation(self, claims: list[dict[str, Any]]) -> bool:
         """Protect live, exact leases that are about to authorize device mutations."""
         with self._lock:
@@ -602,6 +730,7 @@ class DeviceClaimRegistry:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 self._expire(conn, utc_iso())
+                groups = set()
                 for claim in claims:
                     changed = conn.execute(
                         """UPDATE device_claims SET expiry_risk=?
@@ -613,6 +742,21 @@ class DeviceClaimRegistry:
                     if changed.rowcount != 1:
                         conn.rollback()
                         return False
+                    group = conn.execute(
+                        "SELECT claim_group_id FROM device_claims WHERE id=?", (claim["id"],),
+                    ).fetchone()
+                    groups.add((group["claim_group_id"], claim["owner_id"]))
+                for group_id, owner_id in groups:
+                    members = conn.execute(
+                        "SELECT owner_id,status FROM device_claims WHERE claim_group_id=?", (group_id,),
+                    ).fetchall()
+                    if any(row["status"] != "active" or row["owner_id"] != owner_id for row in members):
+                        conn.rollback()
+                        return False
+                    conn.execute(
+                        "UPDATE device_claims SET expiry_risk=? WHERE claim_group_id=? AND owner_id=?",
+                        (EXPIRY_RISK_CONFIRM_EXIT, group_id, owner_id),
+                    )
                 conn.commit()
                 return True
             except Exception:
@@ -667,6 +811,38 @@ class DeviceClaimRegistry:
             finally:
                 self._close(conn)
 
+    def historical_isolated_claims(self, device_keys: list[str]) -> dict[str, list[dict[str, Any]]]:
+        """Find still-isolated original group members without live USB inventory."""
+        keys = list(dict.fromkeys(device_keys))
+        result = {key: [] for key in keys}
+        if not keys:
+            return result
+        with self._lock:
+            conn = self._connect()
+            try:
+                self._expire(conn, utc_iso())
+                # Bound the SQL parameters for large device management pages.
+                for start in range(0, len(keys), 500):
+                    batch = keys[start:start + 500]
+                    placeholders = ",".join("?" for _ in batch)
+                    rows = conn.execute(
+                        f"""SELECT DISTINCT original.device_key AS original_key, held.*
+                            FROM device_claims AS original JOIN device_claims AS held
+                              ON held.claim_group_id=original.claim_group_id
+                            WHERE original.device_key IN ({placeholders})
+                              AND held.status='review_required'
+                            ORDER BY original_key,held.device_key,held.id""",
+                        batch,
+                    ).fetchall()
+                    for row in rows:
+                        record = self._claim_dict(row)
+                        key = record.pop("original_key")
+                        result[key].append(record)
+                conn.commit()
+                return result
+            finally:
+                self._close(conn)
+
     def list_by_source(self, source_id: str) -> list[dict[str, Any]]:
         """Active claims currently held under one source_id."""
         now = utc_iso()
@@ -680,6 +856,122 @@ class DeviceClaimRegistry:
                 ).fetchall()
                 conn.commit()
                 return [self._claim_dict(row) for row in rows]
+            finally:
+                self._close(conn)
+
+    def renew_recorded_groups(
+        self, anchors: list[tuple[str, str, int]], *, owner_id: str,
+        source_id: str, ttl_seconds: int, required_keys: set[str] | None = None,
+        unique_task_source: bool = False,
+    ) -> bool:
+        """Renew persisted acquisition groups, not the current inventory aliases.
+
+        Anchors are original execution fences. All members must still be active;
+        an expired, isolated, released or replaced member fails the whole renewal.
+        Cross-source extensions belong to the group only after fenced acquisition.
+        """
+        if not anchors or not owner_id or not source_id or len(set(anchors)) != len(anchors):
+            return False
+        now = utc_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                self._expire(conn, now)
+                groups = set()
+                for key, lease_id, generation in anchors:
+                    row = conn.execute(
+                        """SELECT * FROM device_claims WHERE device_key=? AND id=? AND generation=?
+                           AND owner_id=? AND source_id=? AND status='active'""",
+                        (key, lease_id, generation, owner_id, source_id),
+                    ).fetchone()
+                    if row is None:
+                        conn.commit()
+                        return False
+                    groups.add(row["claim_group_id"])
+                members = []
+                for group in sorted(groups):
+                    members.extend(conn.execute(
+                        "SELECT * FROM device_claims WHERE claim_group_id=?", (group,),
+                    ).fetchall())
+                if unique_task_source:
+                    # Job/reservation IDs are durable unique task identities. Include
+                    # pre-v3 alias rows whose migration preserved singleton groups.
+                    if not source_id.startswith(("job:", "reservation:")):
+                        conn.commit()
+                        return False
+                    source_rows = conn.execute(
+                        "SELECT * FROM device_claims WHERE source_id=?", (source_id,),
+                    ).fetchall()
+                    if len({row["device_key"] for row in source_rows}) != len(source_rows):
+                        conn.commit()
+                        return False
+                    members = list({row["id"]: row for row in (*members, *source_rows)}.values())
+                if any(row["owner_id"] != owner_id or row["status"] != "active" for row in members):
+                    conn.commit()
+                    return False
+                if required_keys is not None and not required_keys <= {row["device_key"] for row in members}:
+                    conn.commit()
+                    return False
+                expires_at = _expires(ttl_seconds)
+                conn.executemany(
+                    "UPDATE device_claims SET heartbeat_at=?,expires_at=? WHERE id=? AND generation=? AND status='active'",
+                    [(now, expires_at, row["id"], row["generation"]) for row in members],
+                )
+                conn.commit()
+                return True
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                self._close(conn)
+
+    def renew_task_source(self, source_id: str, *, owner_id: str,
+                          required_keys: set[str], ttl_seconds: int) -> bool:
+        """Renew a unique persisted reservation without acquiring replacements."""
+        if not source_id.startswith("reservation:") or not required_keys:
+            return False
+        anchors = [
+            (row["device_key"], row["id"], row["generation"])
+            for row in self.list_by_source(source_id)
+            if row["owner_id"] == owner_id and row["device_key"] in required_keys
+        ]
+        if {key for key, _, _ in anchors} != required_keys:
+            return False
+        return self.renew_recorded_groups(
+            anchors, owner_id=owner_id, source_id=source_id, ttl_seconds=ttl_seconds,
+            required_keys=required_keys, unique_task_source=True,
+        )
+
+    def isolate_task_anchors(self, anchors: list[tuple[str, str, int]], *,
+                             owner_id: str, source_id: str, reason: str) -> int:
+        """Quarantine surviving original acquisition groups, including fenced extensions."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                groups = set()
+                for key, lease_id, generation in anchors:
+                    row = conn.execute(
+                        """SELECT claim_group_id FROM device_claims WHERE device_key=?
+                           AND id=? AND generation=? AND owner_id=? AND source_id=?""",
+                        (key, lease_id, generation, owner_id, source_id),
+                    ).fetchone()
+                    if row is not None:
+                        groups.add(row["claim_group_id"])
+                changed = 0
+                for group in sorted(groups):
+                    changed += conn.execute(
+                        """UPDATE device_claims SET status='review_required',review_reason=?
+                           WHERE claim_group_id=? AND owner_id=?
+                           AND status='active'""",
+                        (reason, group, owner_id),
+                    ).rowcount
+                conn.commit()
+                return changed
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 self._close(conn)
 
@@ -722,6 +1014,7 @@ class DeviceClaimRegistry:
         device_keys: list[str] | None = None,
         expiry_risk: str | None = None,
         task_id: str | None = None,
+        expected_leases: list[tuple[str, str, int]] | None = None,
     ) -> int:
         resolved_source_type = str(source_type or "unknown").strip() or "unknown"
         resolved_risk = classify_claim_expiry_risk(resolved_source_type, expiry_risk)
@@ -735,7 +1028,7 @@ class DeviceClaimRegistry:
                 conn.execute("BEGIN IMMEDIATE")
                 self._expire(conn, now)
                 rows = conn.execute(
-                    "SELECT * FROM device_claims WHERE source_id=? AND status='active'",
+                    "SELECT * FROM device_claims WHERE source_id=? AND status IN ('active','review_required')",
                     (old_source_id,),
                 ).fetchall()
                 if not rows:
@@ -745,8 +1038,28 @@ class DeviceClaimRegistry:
                     conn.rollback()
                     return 0
                 if device_keys and {row["device_key"] for row in rows} != set(device_keys):
-                    conn.rollback()
+                    conn.commit()
                     return 0
+                if any(row["status"] != "active" for row in rows):
+                    conn.commit()
+                    return 0
+                if expected_leases is not None and (
+                    len(set(expected_leases)) != len(expected_leases)
+                    or set(expected_leases) != {(row["device_key"], row["id"], row["generation"]) for row in rows}
+                ):
+                    conn.commit()
+                    return 0
+                # Never transfer only the main rows while a related port or
+                # proxy member is isolated or belongs to another operation.
+                for group in {row["claim_group_id"] for row in rows}:
+                    members = conn.execute(
+                        "SELECT * FROM device_claims WHERE claim_group_id=?",
+                        (group,),
+                    ).fetchall()
+                    if any(member["status"] != "active" or member["source_id"] != old_source_id
+                           or member["owner_id"] != rows[0]["owner_id"] for member in members):
+                        conn.commit()
+                        return 0
                 cursor = conn.execute(
                     """UPDATE device_claims SET source_id=?,source_type=?,
                            expiry_risk=?,task_id=?,heartbeat_at=?,expires_at=?
@@ -814,24 +1127,47 @@ class DeviceClaimRegistry:
                     (device_key, lease_id, generation, source_id),
                 ).fetchone()
                 if row is None:
-                    conn.rollback()
+                    conn.commit()
                     return False
+                explicit = {row["id"]}
                 for other_key, other_id, other_generation in other_leases:
-                    if conn.execute(
-                        """SELECT 1 FROM device_claims WHERE device_key=? AND id=?
-                           AND generation=? AND source_id=? AND worker_id=?
+                    other = conn.execute(
+                        """SELECT * FROM device_claims WHERE device_key=? AND id=?
+                           AND generation=? AND source_id=?
                            AND owner_id=? AND status='active'""",
-                        (other_key, other_id, other_generation, source_id, row["worker_id"], row["owner_id"]),
-                    ).fetchone() is None:
-                        conn.rollback()
+                        (other_key, other_id, other_generation, source_id, row["owner_id"]),
+                    ).fetchone()
+                    if other is None:
+                        conn.commit()
                         return False
-                conn.execute(
-                    """UPDATE device_claims SET status=?,released_at=?
-                       WHERE source_id=? AND owner_id=? AND worker_id=? AND status='active'""",
-                    (status, now, source_id, row["owner_id"], row["worker_id"]),
+                    explicit.add(other["id"])
+                # The source can be reused by another operation. Only the
+                # selected acquisition group and explicitly recorded leases
+                # are eligible, including aliases on another Worker.
+                group = conn.execute(
+                    """SELECT * FROM device_claims WHERE claim_group_id=?
+                       AND source_id=? AND owner_id=?
+                       AND status IN ('active','review_required')""",
+                    (row["claim_group_id"], source_id, row["owner_id"]),
+                ).fetchall()
+                if any(member["status"] != "active" for member in group):
+                    conn.commit()
+                    return False
+                explicit.update(member["id"] for member in group)
+                conn.executemany(
+                    """UPDATE device_claims SET
+                       status=CASE WHEN ? AND expiry_risk != ? THEN 'review_required' ELSE ? END,
+                       released_at=CASE WHEN ? AND expiry_risk != ? THEN '' ELSE ? END
+                       WHERE id=? AND status='active'""",
+                    [(status == "expired", EXPIRY_RISK_SAFE_RELEASE, status,
+                      status == "expired", EXPIRY_RISK_SAFE_RELEASE, now, claim_id)
+                     for claim_id in explicit],
                 )
                 conn.commit()
                 return True
+            except Exception:
+                conn.rollback()
+                raise
             finally:
                 self._close(conn)
 

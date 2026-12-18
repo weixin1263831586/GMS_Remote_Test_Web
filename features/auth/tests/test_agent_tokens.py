@@ -213,6 +213,62 @@ class ApprovalTokenServiceTests(unittest.TestCase):
         )
         self.assertFalse(ok)
 
+    def test_refusal_state_names_the_remedy(self):
+        """Each refusal names why, so callers re-mint instead of guessing."""
+        record = self.service.create_approval_token(
+            user=self.user, tool="gms_rt_shell_exec", device="D1", command="ls",
+        )
+        token = record["token"]
+        binding = {"tool": "gms_rt_shell_exec", "device": "D1"}
+
+        self.assertEqual(
+            self.service.approval_token_state(token, command="ls", **binding),
+            "ok",
+        )
+        self.assertEqual(
+            self.service.approval_token_state(token, command="reboot", **binding),
+            "mismatch",
+        )
+        self.assertEqual(
+            self.service.approval_token_state(
+                token, tool="gms_rt_burn_firmware", command="ls", device="D1",
+            ),
+            "unknown",
+        )
+        self.assertEqual(
+            self.service.approval_token_state("", command="ls", **binding),
+            "missing",
+        )
+        # A non-consuming check never spends the token, and the state is still
+        # available after the single successful consume.
+        self.assertTrue(
+            self.service.consume_approval_token(token, command="ls", **binding)
+        )
+        self.assertEqual(
+            self.service.approval_token_state(token, command="ls", **binding),
+            "used",
+        )
+
+    def test_refusal_state_reports_expired(self):
+        record = self.service.create_approval_token(
+            user=self.user, tool="gms_rt_shell_exec", device="D1", command="ls",
+            ttl_seconds=30,
+        )
+        import sqlite3
+
+        with sqlite3.connect(self.service.db_path) as conn:
+            conn.execute(
+                "UPDATE platform_approval_tokens SET expires_at = ?",
+                ("2000-01-01T00:00:00+00:00",),
+            )
+        self.assertEqual(
+            self.service.approval_token_state(
+                record["token"],
+                tool="gms_rt_shell_exec", device="D1", command="ls",
+            ),
+            "expired",
+        )
+
 
 class EnrollmentServiceTests(unittest.TestCase):
     def setUp(self):

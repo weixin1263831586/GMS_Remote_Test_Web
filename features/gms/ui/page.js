@@ -797,24 +797,33 @@
       updatePager();
 
     }
+    const _notifyGmsUser = window.createWorkspaceNotifier({
+      notificationType: 'gms-update-monitor-notification', usePageToast: true,
+    });
     function notifyUser(title, message, level, data = {}) {
-      level = level || 'info';
-      window.publishWorkspaceNotification('gms-update-monitor-notification', title, message, level, data);
-      showToast(title + (message ? ': ' + message : ''), level);
+      _notifyGmsUser(title, message, level, data);
     }
     function startSuiteDownload(url) {
       const safeUrl = safeExternalHref(url);
       if (!safeUrl) { showToast('下载地址不安全：仅允许 HTTPS 或本机来源', 'error'); return; }
-      let frame = document.getElementById('suite-direct-download-frame');
-      if (!frame) {
-        frame = document.createElement('iframe');
-        frame.id = 'suite-direct-download-frame';
-        frame.name = 'suite-direct-download-frame';
-        frame.style.display = 'none';
-        document.body.appendChild(frame);
-        window.GmsResources.document.iframe(frame);
+      if (new URL(safeUrl, window.location.href).origin === window.location.origin) {
+        // 同源下载走隐藏 iframe，不产生多余标签页；严格 CSP 的 frame-src 'self' 允许。
+        let frame = document.getElementById('suite-direct-download-frame');
+        if (!frame) {
+          frame = document.createElement('iframe');
+          frame.id = 'suite-direct-download-frame';
+          frame.name = 'suite-direct-download-frame';
+          frame.style.display = 'none';
+          document.body.appendChild(frame);
+          window.GmsResources.document.iframe(frame);
+        }
+        frame.src = safeUrl;
+      } else {
+        // 跨源 URL 受 frame-src 'self' 限制无法进 frame（Drive 等站点自身也拒绝被
+        // frame）；顶层新标签页导航不受 frame-src 约束，attachment 响应会直接开始
+        // 下载。在用户手势内同步调用，不会被弹窗拦截。
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
       }
-      frame.src = safeUrl;
       showToast('已开始下载套件');
       notifyUser('GMS套件下载已开始', '浏览器已开始下载套件', 'info');
     }
@@ -909,7 +918,7 @@
     });
     ['cve_year','cve_module'].forEach(id=>document.getElementById(id).addEventListener('keydown',e=>{ if(e.key==='Enter') runQuery(); }));
     document.getElementById('critical-detail-copy').addEventListener('click',async()=>{
-      try { await navigator.clipboard.writeText(detailCopyText); showToast('已复制详情'); }
+      try { await copyTextToClipboard(detailCopyText); showToast('已复制详情'); }
       catch (_) { showToast('复制失败，请手动选择正文复制','error'); }
     });
     document.getElementById('critical-detail-close').addEventListener('click', closeCriticalDetails);

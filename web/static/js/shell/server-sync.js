@@ -104,7 +104,7 @@ function renderAllCategories(grid) {
     })).join('');
 
     // 初始化拖拽事件
-    setTimeout(() => initDragAndDrop(), 100);
+    window.GmsResources.timeout(() => initDragAndDrop(), 100);
 }
 
 function renderSingleCategory(grid, category) {
@@ -130,7 +130,7 @@ function renderSingleCategory(grid, category) {
     });
 
     // 初始化拖拽事件
-    setTimeout(() => initDragAndDrop(), 100);
+    window.GmsResources.timeout(() => initDragAndDrop(), 100);
 }
 
 function renderToolCard(tool, category, index, cardColor) {

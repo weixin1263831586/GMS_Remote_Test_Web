@@ -118,6 +118,14 @@ async def _periodic_cleanup() -> None:
             purge_staged_uploads()
         except Exception:
             logger.debug('Knowledge staged upload purge skipped', exc_info=True)
+        try:
+            from features.build import get_build_service
+
+            report = get_build_service().sweep_log_archive_storage()
+            if report["removed_parts"] or report["orphan_attempts"]:
+                logger.info("Build archive storage reconciliation: %s", report)
+        except Exception:
+            logger.exception("Build archive storage reconciliation failed")
 
     async def tick() -> None:
         await run_owned_thread(cleanup)
@@ -161,6 +169,33 @@ async def _periodic_task_recovery(repository: DiagnosisRepository, data_root: Pa
         await run_owned_thread(_replay_task_outboxes, data_root)
 
     await run_periodic(tick, interval=30, initial_delay=30, logger=logger, name='Task lease and outbox reconciliation')
+
+
+async def _periodic_build_evidence() -> None:
+    """Kick background artifact digest sealing for completed remote builds.
+
+    Each pass only starts a daemon worker when one is idle; the worker streams
+    artifact bytes over SSH and records the outcome durably, so the periodic
+    tick never waits on that I/O.
+    """
+    from features.build import get_build_service
+
+    async def tick() -> None:
+        get_build_service().start_build_evidence_sealing()
+
+    await run_periodic(tick, interval=15, error_delay=30, logger=logger,
+                       name="Build evidence reconciliation")
+
+
+async def _periodic_build_log_archives() -> None:
+    """Controller-owned archive reconciliation, independent of ATS enablement."""
+    from features.build import get_build_service
+
+    async def tick() -> None:
+        await run_owned_thread(get_build_service().reconcile_log_archives)
+
+    await run_periodic(tick, interval=15, error_delay=30, logger=logger,
+                       name="Build log archive reconciliation")
 
 
 async def _dispatch_usb_events(app) -> None:
@@ -287,6 +322,20 @@ def create_lifespan(services: AppServices):
                     logger.info("Remote execution restart left %s execution(s) unconfirmed", open_remote)
             except Exception:
                 logger.exception("Remote execution restart reconciliation failed")
+            try:
+                # 本地 device_action 跑在 Controller 进程线程内：启动时仍未
+                # 收敛的行必然属于上一个进程，立即置 failed 并释放其设备
+                # claim，而不是让设备锁等到完整 AOA 预算 + 120 秒才回收。
+                orphaned = get_cluster_service().repository.fail_stale_local_device_actions(
+                    max_age_seconds=0
+                )
+                if orphaned:
+                    logger.info(
+                        "Reconciled %s interrupted local device action(s) from the previous process",
+                        len(orphaned),
+                    )
+            except Exception:
+                logger.exception("Local device action startup reconciliation failed")
             await run_owned_thread(_replay_task_outboxes, services.settings.data_root)
             try:
                 # Recoverable kinds declare startup recovery in their own task
@@ -366,6 +415,8 @@ def create_lifespan(services: AppServices):
             ssh_manager.start_pool()
             cleanup_task = asyncio.create_task(_periodic_cleanup())
             knowledge_sync_task = asyncio.create_task(_periodic_knowledge_sync())
+            build_log_archive_task = asyncio.create_task(_periodic_build_log_archives())
+            build_evidence_task = asyncio.create_task(_periodic_build_evidence())
             task_recovery_task = asyncio.create_task(
                 _periodic_task_recovery(diagnosis_repository, services.settings.data_root)
             )
@@ -433,7 +484,8 @@ def create_lifespan(services: AppServices):
                         *background_tasks,
                         return_exceptions=True,
                     )
-                periodic_tasks = (cleanup_task, knowledge_sync_task, task_recovery_task)
+                periodic_tasks = (cleanup_task, knowledge_sync_task, task_recovery_task,
+                                  build_log_archive_task, build_evidence_task)
                 for task in periodic_tasks:
                     task.cancel()
                 await asyncio.gather(*periodic_tasks, return_exceptions=True)

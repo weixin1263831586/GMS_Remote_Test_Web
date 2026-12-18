@@ -8,13 +8,15 @@ from foundation.ssh import decode_ssh_output
 
 logger = logging.getLogger(__name__)
 
-# ANSI 转义序列匹配（CSI、OSC、VT100 码）
-_ANSI_ESCAPE_PATTERN = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]|\x1b\].*?\x07|\x1b\[.*?[a-zA-Z]')
+# ANSI 转义序列匹配（OSC、CSI 及 7-bit Fe/C1 控制序列）
+_ANSI_ESCAPE_PATTERN = re.compile(
+    r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])'
+)
 
 
-def strip_ansi_codes(text: str) -> str:
-    """Remove ANSI escape sequences from text (CSI, OSC, and other VT100 codes)."""
-    return _ANSI_ESCAPE_PATTERN.sub('', text)
+def strip_ansi_codes(text: str | None) -> str:
+    """Remove ANSI escape sequences from text (OSC, CSI, and Fe/C1 VT100 codes)."""
+    return _ANSI_ESCAPE_PATTERN.sub('', text or '')
 
 
 class CommonUtils:

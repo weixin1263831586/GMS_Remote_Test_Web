@@ -1,37 +1,49 @@
 // Automation page events chunk; loaded by page.html in dependency order.
 
-async function loadEvents(runId, {signal, open = !signal, exact = false, expectedJobId = ''} = {}) {
-    return withAtsRead('events', signal, currentSignal =>
-        readEvents(runId, currentSignal, open, exact, expectedJobId));
+let explicitRunOpen = null;
+
+async function loadEvents(runId, {signal, open = !signal, expectedJobId = '', view = ''} = {}) {
+    if (!open && explicitRunOpen) return;
+    const token = open ? Symbol('run-open') : null;
+    if (token) explicitRunOpen = token;
+    try {
+        return await withAtsRead('events', signal, async currentSignal => {
+        try {
+            return await readEvents(runId, currentSignal, open, expectedJobId, view);
+        } catch (error) {
+            if (!currentSignal.aborted && activeWorkflowPane === 'events' &&
+                (open || selectedRunId === runId) && (open || [401,403,404].includes(error.status))) {
+                switchWorkflowPane('runs', {load:false});
+                toast('打开 ATS 任务失败：' + error.message);
+            }
+            throw error;
+        }
+        });
+    } finally {
+        if (token && explicitRunOpen === token) explicitRunOpen = null;
+    }
 }
 
-async function readEvents(runId, signal, open, exact, expectedJobId) {
+async function readEvents(runId, signal, open, expectedJobId, view) {
     const originPane = activeWorkflowPane;
-    const run = (!exact && atsRuns.find(r => r.id === runId))
-        || await api(`/api/automation/runs/${encodeURIComponent(runId)}`, {signal});
+    const run = await api(`/api/automation/runs/${encodeURIComponent(runId)}`, {signal});
     if (signal.aborted) return;
     if (run?.id !== runId || (expectedJobId && run.cluster_job_id !== expectedJobId)) {
         throw new Error('关联 ATS 任务不存在、不可访问或与集群任务不匹配');
     }
+    const changed = selectedRunId !== runId;
+    if (changed) resetRunWorkspace();
     selectedRunId = runId;
+    selectedRunRecord = run;
+    if (changed || ATS_RUN_VIEWS.has(view)) selectedRunView = ATS_RUN_VIEWS.has(view) ? view : defaultRunView(run);
     if (open) window.GmsEmbeddedWorkspace?.update(atsRunNavigationContext(run));
-    qs('events-title').textContent = run ? `全链路时间线 / ${run.profile_id || run.id}` : '全链路时间线';
-    qs('task-detail-summary').textContent = [
-        '运行 ID：' + runId,
-        '创建者：' + (run?.created_by_username || run?.created_by || '-'),
-        '阶段：' + statusLabel(run?.current_stage || run?.status),
-        '设备：' + formatDevices(run?.devices_json),
-        '主机：' + (run?.worker_id || '-'),
-        '测试：' + [run?.test_type, run?.test_suite, run?.test_module].filter(Boolean).join(' / '),
-        ...(run?.artifact_path || run?.artifact_url ? ['固件：' + (run.artifact_path || run.artifact_url)] : []),
-        ...(run?.retry_of_run_id ? ['重跑来源：' + run.retry_of_run_id] : []),
-        ...(run?.source_type === 'auto_retry' ? ['失败用例自动重试：' + run.retry_index + ' / ' + run.retry_limit] : []),
-        ...(run?.error ? ['失败原因：' + run.error] : []),
-    ].join('\n');
+    const staging = run.status === 'flashing' && run.flash_staging_progress?.percent < 100;
+    qs('ats-run-status').className = 'ui-status ' + automationStatusTone(run.status);
+    qs('ats-run-status').textContent = staging ? '固件暂存中' : statusLabel(run.status);
+    renderRunActions(run);
+    renderRunSummary(run, selectedRunTrace);
     renderEventSourceStrip(run);
-    renderRelatedOpsAlerts(run);
-    const traceButton = qs('events-trace-button');
-    if (traceButton) traceButton.disabled = false;
+    const alerts = renderRelatedOpsAlerts(run, signal);
     qs('automation-runs').querySelectorAll('.task-row').forEach(el => el.classList.remove('active'));
     const card = [...qs("automation-runs").querySelectorAll(".task-row")].find(row => row.dataset.runKey === runId);
     if (card) card.classList.add('active');
@@ -40,18 +52,68 @@ async function readEvents(runId, signal, open, exact, expectedJobId) {
         api(`/api/automation/runs/${encodeURIComponent(runId)}/trace`, {signal}).catch(() => null),
     ]);
     if (selectedRunId !== runId || signal?.aborted) return;
+    if (data.run_id && data.run_id !== runId) throw new Error('运行时间线与任务不匹配');
     atsTimelineEvents = data.items || [];
-    selectedRunTrace = trace;
-    await renderRunLogLinks(trace, signal);
+    selectedRunTrace = trace && (!trace.run_id || trace.run_id === runId) ? trace : null;
+    invalidateUnrelatedBuildLog(selectedRunTrace?.build_job_id);
+    renderRunSummary(run, selectedRunTrace);
+    renderRunTrace(run, selectedRunTrace);
+    await Promise.all([renderRunLogLinks(selectedRunTrace, signal), alerts]);
     try {
         const progress = await api(`/api/automation/runs/${encodeURIComponent(runId)}/progress`, {signal});
         if (!signal.aborted && selectedRunId === runId) renderLiveProgress(progress);
     } catch (_) {
-        if (!signal?.aborted && selectedRunId === runId) qs('automation-live-progress').textContent = '模块进度暂不可用，可查看原始日志。';
+        if (!signal?.aborted && selectedRunId === runId) {
+            qs('ats-run-progress-note').hidden = true;
+            qs('automation-live-progress').innerHTML = '<div class="ui-empty-state">模块进度暂不可用，可查看原始日志。</div>';
+        }
     }
     if (selectedRunId !== runId || signal?.aborted) return;
     renderEventLog();
     if (open && activeWorkflowPane === originPane && originPane !== 'events') switchWorkflowPane('events', {load:false});
+    if (activeWorkflowPane === 'events' && selectedRunId === runId) {
+        syncRunView();
+        if (selectedRunView === 'system') {
+            await loadRunSystemEvents(runId, {
+                silent: true,
+                preserve: atsSystemEventRunId === runId && atsSystemEvents.length > 0,
+                ...(originPane === 'events' ? {signal} : {}),
+            });
+        }
+        if (selectedRunView === 'build' && selectedRunTrace?.build_job_id) {
+            const jobId = selectedRunTrace.build_job_id;
+            if (selectedBuildJobId !== jobId || displayedBuildLogJobId !== jobId || !open) {
+                await loadBuildLog(jobId, {silent:!open && selectedBuildJobId === jobId, ...(originPane === 'events' ? {signal} : {})});
+            }
+        }
+    }
+}
+
+function renderRunSummary(run, trace) {
+    const configuration = trace?.test_configuration || {};
+    const fields = [
+        ['运行 ID', run.id],
+        ['创建者', run.created_by_username || run.created_by],
+        ['启动时间', compactTime(run.started_at || run.created_at)],
+        ['设备', formatDevices(run.devices_json, run.worker_id)],
+        ['主机', run.worker_id],
+        ['测试类型', run.test_type || configuration.test_type],
+        ['测试套件', run.test_suite || configuration.test_suite],
+        ['测试模块', run.test_module || configuration.test_module],
+        ['重跑来源', run.retry_of_run_id],
+    ];
+    const host = qs('ats-run-summary-fields');
+    const markup = fields.filter(([,value], index) => index < 7 || value)
+        .map(([label, value]) => `<div class="ui-detail-pair ui-detail-pair--compact"><span class="ui-meta">${esc(label)}</span><span class="ui-name" title="${esc(value || '—')}">${esc(value || '—')}</span></div>`).join('');
+    if (host.dataset.markup !== markup) {
+        const scrollLeft = host.scrollLeft;
+        host.innerHTML = markup;
+        host.dataset.markup = markup;
+        host.scrollLeft = scrollLeft;
+    }
+    const error = qs('ats-run-error');
+    error.hidden = !run.error;
+    error.textContent = run.error ? '失败原因：' + run.error : '';
 }
 
 function eventLevelClass(event) {
@@ -63,16 +125,36 @@ function eventLevelClass(event) {
 
 function renderLiveProgress(progress) {
     const preparationNames = {stay_awake: '充电时常亮', animations_off: '关闭动画', wifi_on: '启用 Wi-Fi'};
+    const stage = selectedRunRecord?.current_stage || selectedRunRecord?.status || '';
+    const note = qs('ats-run-progress-note');
     const preparations = (progress.preparations || []).map(item => `<div>${esc(preparationNames[item.action] || item.action)} · ${esc(item.device)} · ${esc(statusLabel(item.state))}</div>`).join('');
-    const modules = (progress.modules || []).map(item => `<tr><td>${esc(item.module)}</td><td>${esc(item.abi || '-')}</td><td>${esc(statusLabel(item.state))}</td><td>${esc(item.passed ?? '-')}</td><td>${esc(item.failed ?? '-')}</td><td>${esc(item.observed_seconds ?? '-')} 秒</td><td>${esc(compactTime(item.last_reported_at))}</td></tr>`).join('');
+    const moduleState = item => {
+        if (!item.stale) return esc(statusLabel(item.state));
+        return `${esc(statusLabel(item.state))} <span class="ui-meta" title="日志已超过 ${esc(progress.module_stale_seconds ?? 600)} 秒没有上报该模块">（上报陈旧）</span>`;
+    };
+    const modules = (progress.modules || []).map(item => `<tr><td>${esc(item.module)}</td><td>${esc(item.abi || '-')}</td><td>${moduleState(item)}</td><td>${esc(item.passed ?? '-')}</td><td>${esc(item.failed ?? '-')}</td><td>${esc(item.observed_seconds ?? '-')} 秒</td><td>${esc(compactTime(item.last_reported_at))}</td></tr>`).join('');
     const download = renderArtifactDownload(progress.artifact_download);
-    qs('automation-live-progress').innerHTML = download + preparations + (modules ? `<table><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table>` : (download ? '' : '<div class="muted">尚未观测到模块事件；不据此判断测试通过或失败。</div>'));
+    const staging = renderArtifactStaging(progress.flash_staging_progress);
+    const observed = Boolean(download || staging || preparations || modules);
+    note.hidden = !observed;
+    note.textContent = observed ? '日志观测，最终结果以归档报告为准。' : '';
+    if (selectedRunRecord?.status === 'flashing' && progress.flash_staging_progress?.percent < 100) {
+        qs('ats-run-status').textContent = '固件暂存中';
+    }
+    const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
+    const empty = `<div class="ui-empty-state">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `当前阶段：${statusLabel(stage)}，尚无测试模块进度。`)}</div>`;
+    qs('automation-live-progress').innerHTML = observed ? download + staging + preparations + (modules ? `<div class="ui-workspace-scroll"><table class="ui-table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
+}
+
+function pollObservationLabel(event) {
+    return event.observation_count > 1 ? `重复观测 ${event.observation_count} 次 · 首次 ${compactTime(event.first_observed_at)}` : '';
 }
 
 function eventLogLine(event) {
-    const stage = event.stage || event.to_state || event.event_type || '-';
+    const stage = event.stage || event.to_status || event.to_state || event.event_type || '-';
     const detail = [
         event.from_state && event.to_state ? `${event.from_state} -> ${event.to_state}` : '',
+        pollObservationLabel(event),
         event.operation_id ? `op=${event.operation_id}` : '',
     ].filter(Boolean).join(' ');
     return `${compactTime(event.created_at)} ${eventLevelClass(event).toUpperCase().padEnd(5)} ${String(event.domain || 'automation').padEnd(10)} ${String(stage).padEnd(20)} ${event.message || ''}${detail ? ` | ${detail}` : ''}`;
@@ -97,17 +179,18 @@ function renderEventLog() {
     target.classList.remove('muted');
     target.innerHTML = events.length ? events.map(event => {
         const level = eventLevelClass(event);
-        const stage = event.stage || event.to_state || event.event_type || '-';
+        const stage = event.stage || event.to_status || event.to_state || event.event_type || '-';
         const detail = [
-            event.from_state && event.to_state ? `${event.from_state} → ${event.to_state}` : '',
-            event.operation_id ? `op=${event.operation_id}` : '',
+            event.from_state && event.to_state ? `${statusLabel(event.from_state)} → ${statusLabel(event.to_state)}` : '',
+            pollObservationLabel(event),
         ].filter(Boolean).join(' · ');
+        const opTitle = event.operation_id ? ` title="${esc('op=' + event.operation_id)}"` : '';
         return `<div class="event-line">
             <span class="event-line-time">${esc(compactTime(event.created_at))}</span>
             <span class="event-line-level ${level}">${esc(level === 'warning' ? 'WARN' : level.toUpperCase())}</span>
             <span class="event-line-domain">${esc(event.domain || 'automation')}</span>
-            <span class="event-line-stage">${esc(stage)}</span>
-            <span class="event-line-message">${esc(event.message || '-')}${detail ? ` <span class="event-line-detail">| ${esc(detail)}</span>` : ''}</span>
+            <span class="event-line-stage">${esc(statusLabel(stage))}</span>
+            <span class="event-line-message"${opTitle}>${esc(event.message || '-')}${detail ? ` <span class="event-line-detail">| ${esc(detail)}</span>` : ''}</span>
         </div>`;
     }).join('') : '<div class="event-log-empty">没有匹配当前筛选条件的日志。</div>';
     if (autoFollow && (wasNearBottom || !target.dataset.loaded)) {
@@ -116,15 +199,15 @@ function renderEventLog() {
         target.scrollTop = previousTop;
     }
     target.dataset.loaded = '1';
+    if (typeof updateSystemTabBadgeFromTimeline === 'function') {
+        updateSystemTabBadgeFromTimeline(atsTimelineEvents);
+    }
 }
 
 async function renderRunLogLinks(trace, signal) {
     const target = qs('run-log-links');
     if (!target) return;
     const links = [];
-    if (trace?.build_job_id) {
-        links.push(`<button type="button" data-click="jumpToBuildLog" data-a0="${esc(trace.build_job_id)}">构建原始日志</button>`);
-    }
     if (trace?.cluster_job_id) {
         try {
             const payload = await window.GmsApi.requestJson(
@@ -132,11 +215,14 @@ async function renderRunLogLinks(trace, signal) {
             );
             (payload.artifacts || []).filter(item => ['stdout.log', 'stderr.log'].includes(item.filename)).forEach(item => {
                 const url = `/api/cluster/jobs/${encodeURIComponent(trace.cluster_job_id)}/artifacts/${encodeURIComponent(item.id)}/download`;
-                links.push(`<a class="log-artifact-link" href="${url}">${esc(item.filename)}</a>`);
+                links.push(`<a class="log-artifact-link ui-task-artifact" href="${url}">${esc(item.filename)}</a>`);
             });
         } catch (_) { /* 日志产物入口是增强信息，不阻断时间线 */ }
     }
-    if (!signal?.aborted) target.innerHTML = links.length ? links.join('') : '时间 · 级别 · 来源 · 阶段 · 消息';
+    if (!signal?.aborted) {
+        target.innerHTML = links.length ? '<span class="ui-meta">测试输出</span>' + links.join('') : '';
+        qs('ats-timeline-toolbar-home').hidden = !links.length;
+    }
 }
 
 function copyEventLog() {
@@ -152,7 +238,7 @@ function downloadEventLog() {
 
 async function refreshSelectedEvents() {
     if (!selectedRunId) { toast('请先选择一条运行。'); return; }
-    await loadEvents(selectedRunId);
+    await loadEvents(selectedRunId, {open:false});
 }
 
 // ==================== Run 详情增强：来源链 + 关联运维告警 ====================
@@ -177,40 +263,34 @@ function renderEventSourceStrip(run) {
     if (run.source_type === 'assistant_chat') {
         buttons.push('<button type="button" class="btn-xs" data-click="jumpToAgentFromEvents">回到私人助理 ↗</button>');
     }
-    if (run.report_timestamp) {
-        buttons.push(`<button type="button" class="btn-xs" data-click="openRunReport" data-r0="event" data-a1="${esc(run.id)}">报告详情</button>`);
-        buttons.push(`<button type="button" class="btn-xs" data-click="openRunAnalysis" data-r0="event" data-a1="${esc(run.id)}">分析报告</button>`);
-    }
     if (!chips.length && !buttons.length) {
         strip.hidden = true;
         return;
     }
     strip.hidden = false;
     strip.innerHTML = `
-        <div class="events-heading">
-            <span>来源${chips.length ? ' ' + chips.join(' ') : ''}</span>
-            <span class="log-actions log-toolbar-actions">${buttons.join('')}</span>
-        </div>`;
+        <div class="ui-action-group"><span class="ui-meta">来源</span>${chips.join('')}</div>
+        <div class="ui-toolbar-actions">${buttons.join('')}</div>`;
 }
 
 // 平台受阻提示只针对非终态：终态（含 failed）是运行自身的结果，与
 // Worker 停转 / kill-switch 无关，不查 ops status。
-const RELATED_ALERT_SKIP_STATUSES = Object.freeze(['completed', 'cancelled', 'failed']);
 
-async function renderRelatedOpsAlerts(run) {
+
+async function renderRelatedOpsAlerts(run, signal) {
     const host = qs('events-related-alerts');
     if (!host) return;
     host.hidden = true;
     host.innerHTML = '';
     const runId = String(run?.id || '');
     const status = String(run?.status || '');
-    if (!runId || RELATED_ALERT_SKIP_STATUSES.includes(status)) return;
+    if (!runId || TERMINAL_STATUSES.has(status)) return;
     let data = null;
     try {
-        data = await api('/api/ops/status');
+        data = await api('/api/ops/status', {signal});
     } catch (_) { return; }
     // ops status 是异步查询：期间用户可能已切换到另一条 run，过期结果不落视图。
-    if (selectedRunId !== runId) return;
+    if (signal?.aborted || selectedRunId !== runId) return;
     const paused = Boolean(data?.advancement_paused);
     const workerDown = Boolean(data?.worker && !data.worker.running);
     if (!paused && !workerDown) return;
@@ -218,14 +298,136 @@ async function renderRelatedOpsAlerts(run) {
     const alertCount = Number(data?.open_alerts || 0);
     host.hidden = false;
     host.innerHTML = `
-        <div class="events-heading">
-            <span>⚠ 该运行正在排队/等待设备，但 ${esc(workerDown ? '自动化 Worker 未运行' : '推进已被暂停')}——队列不会推进</span>
-            <span class="log-actions log-toolbar-actions">
-                <button type="button" class="btn-xs" data-click="switchWorkflowPane" data-a0="ops">前往运维${alertCount ? `（${alertCount} 条告警）` : ''}</button>
-            </span>
-        </div>`;
+        <span class="ui-meta">⚠ 该运行正在排队/等待设备，但 ${esc(workerDown ? '自动化 Worker 未运行' : '推进已被暂停')}——队列不会推进</span>
+        <div class="ui-toolbar-actions"><button type="button" data-busy-size="plain" data-click="switchWorkflowPane" data-a0="ops">前往运维${alertCount ? `（${alertCount} 条告警）` : ''}</button></div>`;
 }
 
 function jumpToAgentFromEvents() {
     return jumpToAgentConversation(selectedRunId);
 }
+
+function defaultRunView(run) {
+    const stage = run.current_stage || run.status;
+    if (['jenkins_queued','jenkins_building','jenkins_failed'].includes(stage) || run.status === 'jenkins_failed') return 'build';
+    if (run.report_timestamp && TERMINAL_STATUSES.has(run.status)) return 'report';
+    if (['testing','test_running'].includes(stage)) return 'progress';
+    return 'timeline';
+}
+
+function resetRunWorkspace() {
+    atsReads.cancel('build-log');
+    atsReads.cancel('system-events');
+    selectedRunTrace = null;
+    selectedRunRecord = null;
+    atsTimelineEvents = [];
+    selectedBuildJobId = '';
+    clearBuildLogDisplay('正在读取构建日志…');
+    resetSystemEvents();
+    qs('events-search').value = '';
+    qs('events-level').value = '';
+    qs('events-auto-follow').checked = true;
+    qs('build-log-search').value = '';
+    qs('build-log-auto-follow').checked = true;
+    delete qs('automation-events').dataset.loaded;
+    qs('automation-events').textContent = '正在读取运行日志…';
+    qs('run-log-links').textContent = '';
+    qs('ats-timeline-toolbar-home').hidden = true;
+    qs('ats-run-summary-fields').replaceChildren();
+    delete qs('ats-run-summary-fields').dataset.markup;
+    qs('automation-live-progress').textContent = '';
+    qs('ats-run-progress-note').textContent = '';
+    qs('ats-run-progress-note').hidden = true;
+    qs('ats-run-error').hidden = true;
+    qs('ats-run-error').textContent = '';
+    qs('trace-report').textContent = '尚未生成报告。';
+    qs('ats-run-actions').replaceChildren();
+    qs('events-source-strip').hidden = true;
+    qs('events-related-alerts').hidden = true;
+    qs('ats-run-trace-sections').hidden = true;
+    qs('ats-run-trace-empty').hidden = false;
+}
+
+function leaveRunWorkspace() {
+    restoreRunLogActions();
+    qs('ats-independent-build-host').append(qs('ats-shared-build-log'));
+    resetRunWorkspace();
+    selectedRunId = '';
+    selectedRunView = 'timeline';
+    qs('ats-run-build-host').hidden = true;
+    clearBuildLogDisplay('选择构建任务查看日志。');
+}
+
+function invalidateUnrelatedBuildLog(jobId) {
+    if (selectedBuildJobId && selectedBuildJobId !== jobId) {
+        atsReads.cancel('build-log');
+        selectedBuildJobId = '';
+        clearBuildLogDisplay(jobId ? '正在读取构建日志…' : '尚无关联构建任务。');
+    }
+}
+
+function restoreRunLogActions() {
+    const buildActions = qs('ats-build-log-actions');
+    const buildHome = qs('ats-build-toolbar-home');
+    if (buildActions.parentElement !== buildHome) buildHome.append(buildActions);
+    const timelineActions = qs('ats-timeline-log-actions');
+    const timelineHome = qs('ats-timeline-toolbar-home');
+    if (timelineActions.parentElement !== timelineHome) timelineHome.append(timelineActions);
+    const systemActions = qs('ats-system-log-actions');
+    const systemHome = qs('ats-system-toolbar-home');
+    if (systemActions.parentElement !== systemHome) systemHome.append(systemActions);
+    qs('ats-run-tab-actions').hidden = true;
+}
+
+function syncRunLogActions(view, jobId) {
+    const host = qs('ats-run-tab-actions');
+    const active = view === 'timeline' ? qs('ats-timeline-log-actions')
+        : view === 'system' ? qs('ats-system-log-actions')
+        : view === 'build' && jobId ? qs('ats-build-log-actions') : null;
+    if (active?.parentElement === host && host.children.length === 1 && !host.hidden) return;
+    restoreRunLogActions();
+    if (active) {
+        host.append(active);
+        host.hidden = false;
+    }
+}
+
+function syncRunView() {
+    for (const key of ATS_RUN_VIEWS) {
+        const selected = key === selectedRunView;
+        const tab = qs('ats-run-tab-' + key);
+        tab.classList.toggle('active', selected);
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        qs('ats-run-view-' + key).hidden = !selected;
+    }
+    const jobId = selectedRunTrace?.build_job_id;
+    const host = qs('ats-run-build-host');
+    host.hidden = !jobId;
+    qs('ats-run-build-empty').hidden = Boolean(jobId);
+    invalidateUnrelatedBuildLog(jobId);
+    const log = qs('ats-shared-build-log');
+    if (jobId && selectedRunView === 'build' && log.parentElement !== host) host.append(log);
+    syncRunLogActions(selectedRunView, jobId);
+    const url = new URL(location.href);
+    url.searchParams.set('tab', 'events');
+    url.searchParams.set('run', selectedRunId);
+    url.searchParams.set('view', selectedRunView);
+    history.replaceState({}, '', url.toString());
+}
+
+async function selectRunView(view) {
+    if (activeWorkflowPane !== 'events' || !selectedRunId || !ATS_RUN_VIEWS.has(view)) return;
+    selectedRunView = view;
+    if (view !== 'build') atsReads.cancel('build-log');
+    if (view !== 'system') atsReads.cancel('system-events');
+    syncRunView();
+    if (view === 'system') {
+        const preserve = atsSystemEventRunId === selectedRunId && atsSystemEvents.length > 0;
+        await loadRunSystemEvents(selectedRunId, {silent: preserve, preserve});
+    }
+    if (view === 'build' && selectedRunTrace?.build_job_id) {
+        const jobId = selectedRunTrace.build_job_id;
+        await loadBuildLog(jobId, {silent: displayedBuildLogJobId === jobId});
+    }
+}
+

@@ -1,5 +1,6 @@
 """Redmine page and explicitly allowlisted UI assets."""
 
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -47,7 +48,13 @@ async def redmine_agent_page(request: Request):
         head, _, remaining = html.partition("<!-- REDMINE_WORKSPACE_START -->")
         _, _, scripts = remaining.partition("<!-- REDMINE_WORKSPACE_END -->")
         scripts, _, _ = scripts.partition("<!-- REDMINE_SCRIPTS_END -->")
-        head = head.replace('class="loading-orbit-page ui-dashboard"', 'class="loading-orbit-page ui-dashboard redmine-analysis-view"', 1)
+        if "<html" in head:
+            # The analysis reader needs html.redmine-analysis-view for its
+            # transparent full-height overlay; match the <html> tag so later
+            # class additions to page.html cannot silently drop it again.
+            head = re.sub(r'(<html\b[^>]*\bclass="[^"]*)"', r'\1 redmine-analysis-view"', head, count=1)
+            if "redmine-analysis-view" not in head:
+                head = re.sub(r"<html\b", '<html class="redmine-analysis-view"', head, count=1)
         html = head + '<div id="redmine-analysis-loading" role="status">正在加载分析…</div>\n' + scripts + "</body></html>"
     html = html.replace(
         "{{REDMINE_CSS}}",

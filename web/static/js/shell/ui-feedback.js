@@ -23,7 +23,7 @@ function openConfirmDialog(title, message, onConfirm, onCancel) {
 
         // 设置标题和消息
         titleEl.textContent = title;
-        messageEl.textContent = message;
+        GmsDialogs.renderConfirmContent(messageEl, okBtn, message);
 
         let settled = false;
 
@@ -109,10 +109,10 @@ window.showSnackbar = function showSnackbar(title, message, level = 'info', dura
     debugLog('[showSnackbar] 已添加到容器');
 
     // 自动关闭
-    setTimeout(() => {
+    window.GmsResources.timeout(() => {
         if (snackbar.parentElement) {
             snackbar.classList.add('snackbar-exit');
-            setTimeout(() => {
+            window.GmsResources.timeout(() => {
                 if (snackbar.parentElement) {
                     snackbar.remove();
                     debugLog('[showSnackbar] 已移除 snackbar');

@@ -2,7 +2,8 @@
 
 Use the current helper's `gms-rt-system-help` output as the authoritative CLI
 list. The web application exposes additional APIs that intentionally have no
-CLI wrapper.
+CLI wrapper (such as `GET /api/automation/runs/{run_id}/system-events` for
+bounded, redacted run-scoped Controller/Worker diagnostics).
 
 ## Naming layers
 

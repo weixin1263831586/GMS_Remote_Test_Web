@@ -13,8 +13,9 @@ from foundation.redaction import redact_sensitive_text
 from foundation.secrets import decrypt_secret, encrypt_secret
 from foundation.timestamps import utc_now
 
+from .build_inputs import resolve_run_patch_identity_sync
 from .models import TERMINAL_STATUSES, AutomationRunCreateRequest
-from .plan_models import PlanSchedule, PlanSettingsRequest, RetryPolicy, TestPlanRequest, utc_text
+from .plan_models import PlanSchedule, PlanSettingsRequest, TestPlanRequest, utc_text, validate_persisted_execution_plan
 from .plan_store import PlanConflictError, PlanStore
 
 
@@ -112,7 +113,11 @@ class AutomationPlanner:
         self.require_human(principal)
         if principal.resource_owner_id != run['created_by']:
             raise ValueError('Test plan owner is unavailable')
-        required = set(automation_granted_capabilities(principal, json_object(run['test_plan_json'])))
+        plan = json.loads(run['test_plan_json'])
+        validate_persisted_execution_plan(plan)
+        self.service._require_patch_authority(plan.get('build') or {}, principal)
+        self.service._require_partition_authority(plan, principal)
+        required = set(automation_granted_capabilities(principal, plan))
         granted = set(filter(None, run.get('granted_capabilities', '').split(',')))
         if not required.issubset(granted):
             raise ValueError('Stored authorization does not cover the test plan')
@@ -122,9 +127,21 @@ class AutomationPlanner:
         base = template['run']
         principal = self._authorize(base)
         body = {key: base[key] for key in AutomationRunCreateRequest.model_fields if key in base}
-        body.update(test_plan=json_object(base['test_plan_json']), devices=json.loads(base['devices_json']))
-        self.service._require_patch_authority(body['test_plan'].get('build') or {}, principal)
+        body.update(test_plan=json.loads(base['test_plan_json']), devices=json.loads(base['devices_json']))
         self.service._prepare_cluster_plan(body, body['test_plan'], owner_id=principal.resource_owner_id)
+        build = body['test_plan'].get('build') or {}
+        if 'gerrit_patch' in build:
+            # A recurring plan is authorization for future runs, not permission
+            # to apply a changed patchset or unconfirmed SDK baseline.
+            stored = build.pop('patch_resolution', None)
+            encrypted = (template.get('secrets') or {}).get('build_server_password')
+            password = decrypt_secret(encrypted) if encrypted else ''
+            resolution = resolve_run_patch_identity_sync(
+                {**body, 'build_server_password': password}, principal.resource_owner_id,
+            )
+            if stored is not None and stored != resolution:
+                raise ValueError('定时计划的 SDK 或 Gerrit 补丁已变化，请重新确认并保存计划')
+            build['patch_resolution'] = resolution
         run = AutomationRunCreateRequest(**body).to_run_dict(self.service.new_run_id())
         run.update(created_by=base['created_by'], actor_id=principal.actor_id,
                    created_by_username=base['created_by_username'],
@@ -161,7 +178,7 @@ class AutomationPlanner:
         plan = json_object(run['test_plan_json'])
         if not plan.get('test_suite'):
             return 'missing_retry_context', None
-        policy = RetryPolicy.model_validate(plan.get('retry_policy') or {})
+        policy = validate_persisted_execution_plan(plan)
         # A reused serial does not prove the original firmware is installed.
         evidence = json_object(run.get('result_json') or '{}')
         # Retrying a failed test without re-flashing is safe only when the
@@ -179,24 +196,42 @@ class AutomationPlanner:
                     or (build_digest and build_digest != digest)
                     or not str(receipt.get('command_id') or '')):
                 return 'missing_retry_artifact_identity', None
-        observed = evidence.get('post_flash') or {}
+        partition = plan.get('gsi')
+        bootloader = plan.get('bootloader', 'keep')
+        observed = (evidence.get('bootloader_verified') or evidence.get('gsi_verified')
+                    or evidence.get('post_flash') or {})
+        if partition:
+            receipt = evidence.get('gsi_receipt') or {}
+            if (not partition.get('sha256') or receipt.get('sha256') != partition['sha256']
+                    or not receipt.get('command_id') or not (evidence.get('gsi_verified') or {}).get('verified')):
+                return 'missing_retry_partition_identity', None
+        if partition or bootloader != 'keep' or plan.get('retry_environment'):
+            keys = ('system_fingerprint', 'vendor_fingerprint', 'bootloader_locked')
+            if observed.get('verified') is not True or any(not observed.get(key) for key in keys):
+                return 'missing_retry_partition_identity', None
+            environment = {key: observed[key] for key in keys}
+            if plan.get('retry_environment') and plan['retry_environment'] != environment:
+                return 'missing_retry_partition_identity', None
+            plan['retry_environment'] = environment
         expected = str(plan.get('retry_fingerprint') or '')
-        if (plan.get('flash') or {}).get('mode') != 'skip' or expected:
+        if (plan.get('flash') or {}).get('mode') != 'skip' or expected or plan.get('retry_environment'):
             if observed.get('verified') is not True or not observed.get('fingerprint'):
                 return 'missing_retry_firmware_identity', None
             if expected and observed['fingerprint'] != expected:
                 return 'missing_retry_firmware_identity', None
             plan['retry_fingerprint'] = observed['fingerprint']
         plan.update(flash={'mode': 'skip'}, retry_dir=folder, worker_id=run['worker_id'])
-        for key in ('build', 'jenkins', 'aoa', 'test_module', 'test_case', 'modules'):
+        for key in ('build', 'jenkins', 'aoa', 'gsi', 'bootloader', 'test_module', 'test_case', 'modules'):
             plan.pop(key, None)
         principal = self._authorize({**run, 'test_plan_json': json.dumps(plan)})
         retry_capabilities = automation_granted_capabilities(principal, plan)
         origin = evidence.get('retry_origin') or {}
         patch_receipt = (evidence.get('build_receipt') or {}).get('applied_gerrit_patch')
+        patch_receipts = (evidence.get('build_receipt') or {}).get('applied_gerrit_patches') or []
         firmware_sha256 = (evidence.get('flash_receipt') or {}).get('firmware_sha256')
         if expected and origin.get('fingerprint') == expected:
             patch_receipt = patch_receipt or origin.get('applied_gerrit_patch')
+            patch_receipts = patch_receipts or origin.get('applied_gerrit_patches') or []
             firmware_sha256 = firmware_sha256 or origin.get('firmware_sha256')
         child = AutomationRunCreateRequest(
             profile_id=run['profile_id'], project=run['project'], branch=run['branch'],
@@ -226,7 +261,10 @@ class AutomationPlanner:
                          'build_artifact_id': run.get('build_artifact_id', ''),
                          'fingerprint': plan.get('retry_fingerprint', ''),
                          'applied_gerrit_patch': patch_receipt,
+                         'applied_gerrit_patches': patch_receipts or ([patch_receipt] if patch_receipt else []),
                          'firmware_sha256': firmware_sha256,
+                         'gsi_receipt': evidence.get('gsi_receipt') or origin.get('gsi_receipt'),
+                         'environment': plan.get('retry_environment'),
                      }}, ensure_ascii=False))
         return 'retried', {'run': child, 'secrets': {}}
 

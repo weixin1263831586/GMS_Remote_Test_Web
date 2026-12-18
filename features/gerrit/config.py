@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,7 @@ from foundation.dashboard_config import (
     profile_id as _profile_id,
 )
 from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.timestamps import try_parse_utc, utc_iso
+from foundation.timestamps import normalize_iso_date, try_parse_utc, utc_iso
 
 
 # Gerrit 分页查询每页大小上限（配置默认每页 500，可调高至该值以减少翻页）。
@@ -576,11 +576,7 @@ def _bucket_rows(bucket: dict[str, int], label_key: str, limit: int) -> list[dic
 
 
 def _date_text(value: Any) -> str:
-    text = str(value or "").strip()
-    try:
-        return date.fromisoformat(text).isoformat()
-    except ValueError:
-        return ""
+    return normalize_iso_date(value)
 
 
 class GerritConfig:

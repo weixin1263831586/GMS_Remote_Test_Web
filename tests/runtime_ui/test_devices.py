@@ -411,6 +411,56 @@ class RuntimeDevicesTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_wifi_modal_remembers_credentials_for_next_open(self):
+        page = self.new_page()
+        wifi_requests = []
+
+        def handle_wifi(route):
+            wifi_requests.append(route.request.post_data_json)
+            route.fulfill(status=200, content_type="application/json",
+                          body='{"success":true,"message":"ok"}')
+
+        try:
+            self.goto_shell(page)
+            page.route("**/api/devices/wifi", handle_wifi)
+            page.evaluate("""() => {
+                state.devices = [{device_id: 'D1', status: 'online'}];
+                state.selectedDevices = new Set(['D1']);
+                window.gmsRemovePrivateStorage('gms_wifi_credentials');
+                state.config = {...(state.config || {}),
+                    wifi: {ssid: 'ConfigWifi', password: 'config-pwd'}};
+                connectWifi();
+            }""")
+            expect(page.locator("#wifi-modal")).to_be_visible()
+            # 无本地记忆时回退部署 config 的 SSID；密码仍由本次输入。
+            self.assertEqual(page.locator("#wifi-ssid").input_value(), "ConfigWifi")
+            self.assertEqual(page.locator("#wifi-password").input_value(), "")
+            page.evaluate("""() => {
+                document.getElementById('wifi-ssid').value = 'LabWifi';
+                document.getElementById('wifi-password').value = 'secret';
+                submitWifiConfig();
+            }""")
+            expect(page.locator("#wifi-modal")).not_to_be_visible()
+            self.assertEqual(wifi_requests, [
+                {"devices": ["D1"], "ssid": "LabWifi", "password": "secret"}])
+            # submitWifiConfig() 先关弹框再异步写私有存储，等落盘后再读，消除竞态。
+            page.wait_for_function(
+                "() => Boolean(window.gmsReadPrivateStorage('gms_wifi_credentials'))")
+            saved = page.evaluate(
+                "() => JSON.parse(window.gmsReadPrivateStorage('gms_wifi_credentials'))")
+            self.assertEqual(saved, {"ssid": "LabWifi", "password": "secret"})
+            # 再次打开弹框：默认回填上次保存的账号与密码（仍为掩码显示）。
+            page.evaluate("connectWifi()")
+            expect(page.locator("#wifi-modal")).to_be_visible()
+            self.assertEqual(page.locator("#wifi-ssid").input_value(), "LabWifi")
+            self.assertEqual(page.locator("#wifi-password").input_value(), "secret")
+            self.assertEqual(
+                page.locator("#wifi-password").get_attribute("type"), "password")
+        finally:
+            page.evaluate(
+                "() => window.gmsRemovePrivateStorage('gms_wifi_credentials')")
+            page.close()
+
     def test_fastboot_device_is_visible_but_not_adb_selectable(self):
         page = self.new_page()
         try:
@@ -614,7 +664,9 @@ class RuntimeDevicesTests(RuntimeUiHarness):
                 device.locator(".device-info").evaluate(
                     "element => getComputedStyle(element).columnGap"
                 ),
-                "12px",
+                device.locator(".device-info").evaluate(
+                    "el => getComputedStyle(el).getPropertyValue('--ui-spacing-xs').trim()"
+                ),
             )
             self.assertEqual(
                 page.locator("#device-list-left .device-item").count(),
@@ -1474,13 +1526,13 @@ class RuntimeDevicesTests(RuntimeUiHarness):
         page = self.new_page()
         try:
             self.goto_shell(page)
-            page.evaluate("""() => {
+            allowed = page.evaluate("""() => {
                 state.devices = [{device_id: 'ADB-1', status: 'online', protocol: 'adb', locked: false}];
                 state.selectedDevices = new Set(['ADB-1', 'STALE-GONE-1']);
+                return [validateDeviceSelection(), validateRebootDeviceSelection(),
+                        validateBootloaderDeviceSelection()];
             }""")
-            self.assertFalse(page.evaluate("validateDeviceSelection()"))
-            self.assertFalse(page.evaluate("validateRebootDeviceSelection()"))
-            self.assertFalse(page.evaluate("validateBootloaderDeviceSelection()"))
+            self.assertEqual(allowed, [False, False, False])
         finally:
             page.close()
 

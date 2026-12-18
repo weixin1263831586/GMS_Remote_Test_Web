@@ -72,7 +72,6 @@ const ModalManager = {
     _escListener: null,
     _trapListener: null,
     _activeModals: [],
-    _minimizedModals: new Set(),
     _dynamicModals: new Set(),
     _closeHandlers: new Map(),
     _originalZIndexes: new Map(),
@@ -81,7 +80,7 @@ const ModalManager = {
     _baseZIndex: 12000,
     _stackStep: 20,
 
-    open(modalId) {
+    open(modalId, {restore = false} = {}) {
         const modal = document.getElementById(modalId);
         if (!modal) {
             return;
@@ -93,28 +92,32 @@ const ModalManager = {
             return;
         }
 
-        this._hideMinimized(modalId);
+        const origin = document.activeElement;
         if (!this._originalZIndexes.has(modalId)) {
             this._originalZIndexes.set(modalId, modal.style.zIndex || '');
         }
-        if (!this._focusOrigins.has(modalId)) {
-            this._focusOrigins.set(modalId, document.activeElement);
-        }
-
         if (modal.classList.contains('modal')) {
             modal.style.display = 'flex';
         }
         modal.classList.add('show');
+        const restoring = ModalLifecycle.prepareWindowOpen(modalId, restore);
+        if (!this._focusOrigins.has(modalId)) {
+            this._focusOrigins.set(modalId, (restoring && ModalLifecycle.minimizedOrigin(modalId)) || origin);
+        }
         modal.setAttribute('role', modal.getAttribute('role') || 'dialog');
         modal.setAttribute('aria-hidden', 'false');
         this._addActiveModal(modalId);
         this._syncModalStack();
         this._ensureEscListener();
-        window.requestAnimationFrame(() => this._focusModal(modalId));
+        const focused = restoring && ModalLifecycle.finishMinimizedRestore(modalId);
+        if (!focused) window.requestAnimationFrame(() => this._focusModal(modalId));
     },
 
     close(modalId, {minimizing = false} = {}) {
-        if (!minimizing) this._hideMinimized(modalId);
+        const minimized = !minimizing && ModalLifecycle.clearMinimized(modalId);
+        if (minimized?.origin && !this._focusOrigins.has(modalId)) {
+            this._focusOrigins.set(modalId, minimized.origin);
+        }
         if (this._dynamicModals.has(modalId)) {
             this.unregisterDynamic(modalId);
             return;
@@ -133,51 +136,35 @@ const ModalManager = {
             this._restoreZIndex(modalId, modal);
             if (!minimizing) this._emitClose(modalId);
             this._syncModalStack();
-            this._restoreFocus(modalId);
+            if (ModalLifecycle.shouldRestoreClosedWindowFocus(minimized)) this._restoreFocus(modalId);
+            else this._focusOrigins.delete(modalId);
             this._cleanupEscListener();
         }
     },
 
-    _minimizedChip(modalId) {
-        const chip = document.getElementById(modalId.replace(/-modal$/, '-minimized'));
-        return chip?.dataset.modalFor === modalId ? chip : null;
-    },
-
     setMinimizedTitle(modalId, message) {
-        const title = this._minimizedChip(modalId)?.querySelector('.modal-minimized-title');
-        if (title) {
-            title.textContent = message || '';
-            title.title = message || '';
-        }
+        ModalLifecycle.setMinimizedTitle(modalId, message);
     },
 
     isMinimized(modalId) {
-        return this._minimizedModals.has(modalId);
-    },
-
-    _hideMinimized(modalId) {
-        const chip = this._minimizedChip(modalId);
-        if (chip) chip.style.display = 'none';
-        this._minimizedModals.delete(modalId);
+        return ModalLifecycle.isMinimized(modalId);
     },
 
     minimize(modalId, message) {
-        const chip = this._minimizedChip(modalId);
-        if (!chip || !this.isOpen(modalId) || this._dynamicModals.has(modalId)) return;
-        this.setMinimizedTitle(modalId, message);
-        this.close(modalId, {minimizing: true});
-        this._minimizedModals.add(modalId);
-        chip.style.display = 'flex';
-        if (!this._activeModals.length) chip.querySelector('button')?.focus({preventScroll: true});
+        if (!this.isOpen(modalId) || this._dynamicModals.has(modalId)) return;
+        return ModalLifecycle.minimizeWindow(modalId, {
+            message, origin: this._focusOrigins.get(modalId),
+            hide: () => this.close(modalId, {minimizing: true}),
+        });
     },
 
     restore(modalId) {
-        this.open(modalId);
+        this.open(modalId, {restore: true});
     },
 
     closeAll() {
         [...this._activeModals].reverse().forEach(modalId => this.close(modalId));
-        [...this._minimizedModals].forEach(modalId => this.close(modalId));
+        ModalLifecycle.minimizedIds().forEach(modalId => this.close(modalId));
         document.querySelectorAll('.modal.show').forEach(modal => {
             modal.classList.remove('show');
             modal.style.display = 'none';
@@ -357,7 +344,7 @@ const ModalManager = {
         this._focusOrigins.delete(modalId);
         if (this._activeModals.length > 0) {
             this._focusModal(this._activeModals[this._activeModals.length - 1]);
-        } else if (origin && origin.isConnected && typeof origin.focus === 'function') {
+        } else if (ModalLifecycle.isVisibleFocusTarget(origin)) {
             origin.focus({ preventScroll: true });
         }
     }

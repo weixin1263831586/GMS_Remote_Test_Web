@@ -2,12 +2,111 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from foundation import cluster_port
 from foundation.cluster_port import worker_devices, worker_record
 from foundation.networking import is_local_host
 from foundation.timestamps import elapsed_seconds
 
 from .. import runtime
+from ..locks import devices_display_name_resolver
+
+
+def aliased_device_claims(device_ids: list[str], worker_id: str = "") -> dict[str, dict[str, Any]]:
+    """Claim fenced to each device, including the aliases its acquisition owns.
+
+    A device whose own claim key is free can still be isolated for review
+    through the USB-port row or the ADB Proxy source row that the same
+    acquisition claimed. The cluster answers with the canonical alias set for
+    the whole page in one call, so this never resolves by serial matching and
+    never issues one lookup per device. The raw claim row is returned keyed by
+    serial; callers project the fields they publish.
+    """
+    serials = [str(serial or "").strip() for serial in device_ids if str(serial or "").strip()]
+    if not serials:
+        return {}
+    try:
+        cluster = cluster_port.get_cluster_service()
+        worker_id = worker_id or cluster.config.local_worker_id
+        claims = cluster_port.device_claim_aliases(
+            cluster, worker_id, [f"{worker_id}:{serial}" for serial in serials],
+        )
+    except (RuntimeError, AttributeError, TypeError, ValueError):
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for serial in serials:
+        rows = [row for row in claims.get(f"{worker_id}:{serial}") or [] if isinstance(row, dict)]
+        if not rows:
+            continue
+        # An isolated alias outranks an active one: it needs the reviewer, and
+        # it also blocks the next acquisition.
+        result[serial] = next(
+            (row for row in rows if row.get("status") == "review_required"),
+            rows[0],
+        )
+    return result
+
+
+def claim_alias_for_review(
+    device_id: str, lease_id: str, generation: int,
+) -> dict[str, Any] | None:
+    """Return the isolated alias claim this device still owns right now.
+
+    The reviewer selected one claim id and generation, as the management page
+    listed them. It must still be ``review_required`` and still be a physical
+    alias of this device, so a stale record cannot release a successor.
+    """
+    serial = str(device_id or "").strip().partition(":")[2] or str(device_id or "").strip()
+    claim = aliased_device_claims([serial]).get(serial)
+    if not claim or claim.get("status") != "review_required":
+        return None
+    if str(claim.get("id") or "") != str(lease_id):
+        return None
+    try:
+        current_generation = int(claim.get("generation"))
+    except (TypeError, ValueError):
+        return None
+    if current_generation != int(generation):
+        return None
+    return claim
+
+
+def merged_lock_view(
+    direct: dict[str, Any] | None, claim: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Combine a device's own lock with the claim covering its physical aliases.
+
+    An isolated lock always wins because it is the state that blocks the next
+    acquisition and needs the reviewer: the device's own row first, then an
+    isolated alias. Otherwise the device's own lock is authoritative, and only a
+    device without one falls back to its alias claim.
+    """
+    if direct is not None and direct.get("status") == "review_required":
+        return direct
+    if claim is not None and claim.get("status") == "review_required":
+        return management_lock_view(claim)
+    if direct is not None:
+        return direct
+    return management_lock_view(claim) if claim else None
+
+
+def management_lock_view(claim: dict[str, Any]) -> dict[str, Any]:
+    """Project one claim into the lock fields the device management page shows."""
+    owner_id = str(claim.get("owner_id") or "")
+    username = devices_display_name_resolver(owner_id, str(claim.get("username") or ""))
+    return {
+        "device_id": str(claim.get("device_key") or "").partition(":")[2],
+        "client_id": owner_id,
+        "username": username,
+        "locked_by": username,
+        "timestamp": str(claim.get("acquired_at") or ""),
+        "source_id": str(claim.get("source_id") or ""),
+        "source_type": str(claim.get("source_type") or ""),
+        "lease_id": str(claim.get("id") or ""),
+        "generation": claim.get("generation") or 0,
+        "status": str(claim.get("status") or ""),
+    }
 
 
 def local_management_inventory() -> tuple[list[str], dict, dict, str] | None:

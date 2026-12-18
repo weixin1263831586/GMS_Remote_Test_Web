@@ -17,7 +17,7 @@ FRAME_JS = ROOT / "web/static/js/dialog-frame.js"
 
 def test_every_shell_dialog_uses_one_svg_perimeter_and_one_header_rule():
     templates = sorted(DIALOGS.glob("*.html"))
-    assert len(templates) >= 38
+    assert len(templates) >= 37
     assert not (DIALOGS / 'config.html').exists()
     assert not (DIALOGS / 'gms-assistant-config.html').exists()
     for file in templates:

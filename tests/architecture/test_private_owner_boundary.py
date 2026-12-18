@@ -31,8 +31,10 @@ def test_sensitive_browser_state_uses_account_storage():
         "web/static/js/shell/shell-terminal-workspace.js": ("gms_terminal_workspace",),
         "web/static/js/shell/shell-terminal.js": ("gms_terminal_worker",),
         "web/static/js/pages/test-control.js": ("active_cluster_job",),
-        "web/static/js/shell/status-polling.js": ("active_cluster_job",),
+        "web/static/js/shell/status-polling.js": ("active_cluster_job", "pyudev_warning_shown"),
         "web/static/js/shell/workspace-devices.js": ("active_cluster_job",),
+        "web/static/js/shell/logging.js": ("gms-log-max-entries",),
+        "web/static/js/shell/system-settings.js": ("gms-log-history-limit", "gms-log-max-entries"),
     }
     import re
 

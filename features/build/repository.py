@@ -9,6 +9,7 @@ from typing import Any
 
 from features.build.models import JOB_COMPLETED, JOB_RUNNING, BuildServerConfig, BuildTemplateConfig
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.system_event_port import record_run_system_event
 from foundation.task_lifecycle import idempotency_key, validate_transition
 from foundation.task_mirror import (
     bound_task_registry,
@@ -65,6 +66,9 @@ JOB_COLUMNS = [
     'manifest_json',
     'patch_receipt_json',
     'log_seal_json',
+    'log_archive_json',
+    'remote_log_binding_json',
+    'evidence_seal_json',
 ]
 
 
@@ -134,6 +138,9 @@ class BuildStore:
                 ('manifest_json', "TEXT NOT NULL DEFAULT ''"),
                 ('patch_receipt_json', "TEXT NOT NULL DEFAULT ''"),
                 ('log_seal_json', "TEXT NOT NULL DEFAULT ''"),
+                ('log_archive_json', "TEXT NOT NULL DEFAULT ''"),
+                ('remote_log_binding_json', "TEXT NOT NULL DEFAULT ''"),
+                ('evidence_seal_json', "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col_name not in existing_cols:
                     conn.execute(f'ALTER TABLE build_jobs ADD COLUMN {col_name} {col_def}')
@@ -199,6 +206,14 @@ class BuildStore:
             or str(prior.get('sdk_revision') or '') != str(job.get('sdk_revision') or '')
             or json.loads(prior.get('manifest_json') or '{}').get('gerrit_patch')
             != json.loads(job.get('manifest_json') or '{}').get('gerrit_patch')
+            or json.loads(prior.get('manifest_json') or '{}').get('require_vendor_boot', False)
+            != json.loads(job.get('manifest_json') or '{}').get('require_vendor_boot', False)
+            or ('project_identity' in json.loads(job.get('manifest_json') or '{}')
+                and json.loads(prior.get('manifest_json') or '{}').get('project_identity')
+                != json.loads(job.get('manifest_json') or '{}').get('project_identity'))
+            or ('patch_compatibility' in json.loads(job.get('manifest_json') or '{}')
+                and json.loads(prior.get('manifest_json') or '{}').get('patch_compatibility')
+                != json.loads(job.get('manifest_json') or '{}').get('patch_compatibility'))
         ):
             raise ValueError('Automated build idempotency conflict')
         if prior['actor_id'] != actor:
@@ -208,6 +223,32 @@ class BuildStore:
     def find_automated_job(self, job: dict[str, Any]) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as conn:
             return self._find_automated_job(conn, job)
+
+    def migrate_queued_patch_evidence(self, job: dict, identity: dict, compatibility: dict | None) -> dict:
+        """Attach missing proof to an unclaimed legacy job only after service verification."""
+        before = str(job.get("manifest_json") or "")
+        manifest = json.loads(before or "{}")
+        if not manifest.get("gerrit_patch") or manifest.get("project_identity") not in (None, identity):
+            raise ValueError("Legacy patch evidence conflicts with original build identity")
+        if manifest.get("patch_compatibility") not in (None, compatibility):
+            raise ValueError("Legacy patch compatibility proof conflicts")
+        manifest["project_identity"] = identity
+        if compatibility is not None:
+            manifest["patch_compatibility"] = compatibility
+        after = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"))
+        with sqlite_transaction(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                """UPDATE build_jobs SET manifest_json=?, updated_at=?
+                   WHERE id=? AND owner=? AND actor_id=? AND manifest_json=?
+                     AND status='queued' AND COALESCE(attempt_generation, 0)=0
+                     AND COALESCE(remote_session, '')='' AND COALESCE(remote_log_path, '')=''
+                     AND COALESCE(cancel_requested, 0)=0""",
+                (after, utc_now_iso(), job["id"], job["owner"], job["actor_id"], before),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Legacy build changed during patch evidence migration")
+        return self.get_job(job["id"])
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as conn:
@@ -237,6 +278,48 @@ class BuildStore:
                 (*params, limit),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def list_archive_attempts(self) -> list[tuple[str, int]]:
+        """Uncapped identity and generation inventory for archive reconciliation."""
+        with sqlite_transaction(self._connect()) as conn:
+            rows = conn.execute("SELECT id, attempt_generation FROM build_jobs")
+            return [(str(row["id"]), int(row["attempt_generation"] or 0)) for row in rows]
+
+    def list_pending_evidence_seals(self, limit: int = 25) -> list[str]:
+        """Completed jobs whose artifact digests are not sealed yet.
+
+        The state column keeps the scan bounded: a job is listed until an
+        artifact sealing pass records it sealed. ``updated_at`` moves forward
+        on every attempt, so a repeatedly unreadable job does not starve the
+        tail of the queue.
+        """
+        with sqlite_transaction(self._connect()) as conn:
+            rows = conn.execute(
+                """SELECT id FROM build_jobs
+                   WHERE status = 'completed'
+                     AND artifact_json NOT IN ('', '[]')
+                     AND CASE WHEN json_valid(evidence_seal_json)
+                         THEN COALESCE(json_extract(evidence_seal_json, '$.state'), '')
+                         ELSE '' END != 'sealed'
+                   ORDER BY updated_at ASC, id ASC LIMIT ?""",
+                (max(1, min(200, int(limit))),),
+            ).fetchall()
+            return [str(row['id']) for row in rows]
+
+    def list_pending_log_archives(self, limit: int = 5) -> list[str]:
+        """Bounded, oldest-first reconciliation of terminal jobs with a log."""
+        with sqlite_transaction(self._connect()) as conn:
+            rows = conn.execute(
+                """SELECT id FROM build_jobs
+                   WHERE status IN ('completed','failed','cancelled')
+                     AND remote_log_path != ''
+                     AND CASE WHEN json_valid(log_archive_json)
+                         THEN COALESCE(json_extract(log_archive_json, '$.state'), '')
+                         ELSE '' END NOT IN ('cleaned','local','unsupported')
+                   ORDER BY updated_at ASC, id ASC LIMIT ?""",
+                (max(1, min(50, int(limit))),),
+            ).fetchall()
+            return [str(row['id']) for row in rows]
 
     def list_queued_jobs(self) -> list[dict[str, Any]]:
         """Return all queued job identities in FIFO order for scheduling."""
@@ -292,6 +375,7 @@ class BuildStore:
         clean = {key: str(value) for key, value in updates.items() if key in allowed}
         clean['updated_at'] = utc_now_iso()
         assignments = ', '.join(f'{key} = ?' for key in clean)
+        previous_status = ''
         with sqlite_transaction(self._connect()) as conn:
             fenced = 'status' in clean or expected_generation is not None or expected_token is not None
             if fenced:
@@ -299,6 +383,7 @@ class BuildStore:
                 current = conn.execute('SELECT * FROM build_jobs WHERE id = ?', (job_id,)).fetchone()
                 if current is None:
                     return None
+                previous_status = str(current['status'] or '')
                 # A claimed build has one generation and token. A status write
                 # that omits either of them is not that execution.
                 issued = (
@@ -346,7 +431,40 @@ class BuildStore:
                 if staged is not None and staged.get('status') == clean['status']:
                     self._stage_build(conn, staged)
         self._deliver_build_outbox()
-        return self.get_job(job_id)
+        updated = self.get_job(job_id)
+        if (
+            updated
+            and 'status' in clean
+            and previous_status
+            and str(updated.get('status') or '') == clean['status']
+            and previous_status != clean['status']
+        ):
+            run_id = str(updated.get('automation_run_id') or '').strip()
+            status = clean['status']
+            if run_id and status in {'completed', 'failed', 'cancelled'}:
+                error = str(updated.get('error') or '').strip()
+                message = f"构建任务 {job_id} {status}"
+                if error:
+                    message = f"{message}: {error}"
+                record_run_system_event(
+                    run_id=run_id,
+                    component='build',
+                    stage='build',
+                    level='error' if status == 'failed' else (
+                        'warning' if status == 'cancelled' else 'info'
+                    ),
+                    source='build_job',
+                    message=message,
+                    payload={
+                        'build_job_id': job_id,
+                        'status': status,
+                        'error': error,
+                        'template_id': str(updated.get('template_id') or ''),
+                        'server_id': str(updated.get('server_id') or ''),
+                    },
+                    dedup_key=f"build:{job_id}:{status}:{updated.get('attempt_generation') or 0}",
+                )
+        return updated
 
     def mark_cancel_requested(self, job_id: str) -> dict[str, Any] | None:
         """Remember a stop request without treating the build as exited."""

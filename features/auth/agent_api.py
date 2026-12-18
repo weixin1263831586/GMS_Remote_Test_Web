@@ -300,6 +300,20 @@ async def auth_consume_approval_token(request: Request, req: dict):
         token, tool=tool, device=device, command=command
     ):
         return {"success": True, "consumed": True}
+    state = auth_service.approval_token_state(
+        token, tool=tool, device=device, command=command
+    )
+    # 一次性令牌被拒时要区分「重签」还是「换参数」：过期/已用重新签发即可，
+    # 参数不匹配则需要按本次真实参数重签，否则同一请求会反复失败。
+    reasons = {
+        "used": "审批令牌已被使用（一次性）",
+        "expired": "审批令牌已过期",
+        "mismatch": "审批令牌与本次操作不匹配",
+        "missing": "缺少审批令牌",
+    }
     return error_response(
-        "审批令牌无效、已使用、已过期或与命令不匹配", status_code=403
+        f"{reasons.get(state, '审批令牌无效')}：请重新运行 gms-rt-approval-create 签发",
+        status_code=403,
+        code="FORBIDDEN",
+        details={"reason": f"approval_{state}"},
     )

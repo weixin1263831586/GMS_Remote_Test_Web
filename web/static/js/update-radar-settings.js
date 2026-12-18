@@ -29,8 +29,7 @@
         field('task-count').textContent = `已选择 ${count} / ${total} 项`;
     }
     async function open() {
-        // The submit button is in a persistent footer, outside the disabled
-        // fieldset; keep it locked until settings load successfully.
+        // The submit button sits in a persistent footer outside the disabled fieldset; keep it locked until settings load.
         field('settings-save').disabled = true;
         const config = await request('GET');
         field('enabled').checked = config.enabled;
@@ -80,8 +79,7 @@
     const builtinTool = {icon: '📡', title: 'GMS更新雷达',
         description: '定时全量扫描所选GMS更新，记录前后差异并发送邮件汇总',
         url: '/gms-update-radar', builtin_id: 'gms-update-radar'};
-    // 编辑入口统一走工具页 data-tools-action="radar-edit" 委托按钮
-    //（web/static/js/shell/utility-tools.js）；此处只暴露 open/builtinTool。
+    // 编辑入口统一走工具页 data-tools-action="radar-edit" 委托按钮（web/static/js/shell/utility-tools.js）；此处只暴露 open/builtinTool。
     window.GmsUpdateRadarSettings = {open, builtinTool};
     if (document.readyState === 'loading') window.GmsResources.listen(document, 'DOMContentLoaded', bind, {once: true});
     else bind();

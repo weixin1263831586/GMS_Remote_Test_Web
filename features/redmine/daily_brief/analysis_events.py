@@ -137,9 +137,19 @@ def mask_secrets(text: str, limit: int = _SUMMARY_MAX_CHARS) -> str:
     """打码疑似凭据片段并截断到 limit。
 
     ``scrub_secrets``（进度 summary，160 字）与 run.error 等更长持久化
-    字段共用同一份凭据模式；区别只在截断上限。
+    字段共用同一份凭据模式；保留紧凑 ``keyword=***`` 格式的同时叠加
+    ``foundation.redaction.redact_sensitive_text`` 覆盖 URL 内嵌凭据、
+    ``sk-...`` 密钥与扩展敏感字段。
     """
-    cleaned = _SECRET_PATTERN.sub(_mask_secret_match, str(text or ""))
+    from foundation.redaction import redact_sensitive_text
+
+    sentinel = "\x00MASKED\x00"
+    cleaned = _SECRET_PATTERN.sub(
+        lambda m: f"{m.group(1) or m.group(2) or m.group(3) or 'secret'}{sentinel}",
+        str(text or ""),
+    )
+    cleaned = redact_sensitive_text(cleaned).replace("***REDACTED***", "***")
+    cleaned = cleaned.replace(sentinel, "=***")
     return cleaned[:limit]
 
 

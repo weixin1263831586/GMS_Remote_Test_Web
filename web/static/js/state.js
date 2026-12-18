@@ -3,9 +3,7 @@
 const state = {
     connected: false,
     testing: false,
-    // Start/Stop 按钮状态机（IDLE → STARTING → RUNNING → STOPPING → IDLE）：
-    // testing 只表示 RUNNING；testStarting/testStopping 是过渡态，必须在
-    // await 发请求【之前】置位，否则快速双击会重复 POST start/stop。
+    // 过渡态在 await 发请求前同步置位，防双击重复提交 start/stop。
     testStarting: false,
     testStopping: false,
     devices: [],
@@ -18,22 +16,16 @@ const state = {
     clientId: null,
     clientDisplayId: null,
     currentUser: null,
-    // 在“切换账号 → 输入密码”尚未成功的过渡期，保留最近确认身份，
-    // 供左下角和切换弹框稳定显示；不能用于权限判断。
+    // 切换账号未完成前仅作左下角展示兜底，不参与权限判断。
     lastConfirmedUser: null,
     defaultAdminUsername: '',
     authRequired: false,
     authSetupRequired: false,
-    // null 表示后端版本尚未声明；首次初始化时按“需要令牌”安全降级。
     authBootstrapTokenRequired: null,
     authReady: false,
-    // 用户手动关闭登录层后置 true：后台轮询/初始化中的 401 不再自动
-    // 弹回登录层（否则刚关闭就被重新拉起）；用户主动操作触发 401 时
-    // 会清除此标记并重新弹出。
+    // 手动关闭登录层后置 true：后台轮询 401 保持静默，主动请求 401 清除后重弹。
     authGateDismissed: false,
     usernameDetectShown: false,
-    // 敏感操作使用当前会话的管理员二次认证状态。
-    // Populated from /api/auth/status (elevated/elevated_until).
     elevated: false,
     elevatedUntil: null,
     config: null,
@@ -44,7 +36,6 @@ const state = {
     deviceGroupsLoaded: false,
     groupView: false,
     groupFilter: '',
-    // 主页 ADB 区：是否只显示"关注"分组里的设备（无关注分组时显示全部）
     followFilter: true,
     collapsedGroups: new Set(),
     domCache: {},
@@ -58,12 +49,7 @@ const state = {
 };
 
 const DEBUG = false;
-
-// ADB Proxy 操作互斥标志。
-// 注意：workspace-devices.js / firmware-burn-adb-proxy.js 在 navigation.js
-// 之前加载并
-// 会读写该变量，声明必须放在更早加载的 state.js，否则页面切换时引用
-// 尚未初始化的全局词法绑定会抛 ReferenceError。
+// ADB Proxy 互斥标志：供先于 navigation.js 加载的模块提前声明读写。
 let adbProxyOperationRunning = false;
 
 function $(id) {

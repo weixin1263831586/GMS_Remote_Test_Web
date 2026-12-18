@@ -33,7 +33,7 @@ DEFAULT_LEASE_SECONDS = 90
 
 
 def _service_for_owner(owner_id: str) -> DailyBriefService:
-    from ..api import get_redmine_service_for_owner
+    from ..owner_services import get_redmine_service_for_owner
 
     redmine = get_redmine_service_for_owner(owner_id)
     return DailyBriefService(

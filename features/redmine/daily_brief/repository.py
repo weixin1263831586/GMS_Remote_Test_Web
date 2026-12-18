@@ -22,12 +22,23 @@ from typing import Any
 
 from foundation.config_paths import sanitize_owner_id
 from foundation.database import open_write_sqlite
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    TaskScope,
+    idempotency_key,
+    register_task_kind,
+    validate_transition,
+)
 from foundation.task_mirror import (
+    bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
+    quarantined_outbox_head,
+    reconcile_task_outbox_conflict,
     register_task_outbox_glob,
     stage_task_mirror,
+    summarize_task_outbox,
 )
 from foundation.timestamps import register_sqlite_time_functions, utc_iso, utc_now
 
@@ -469,7 +480,7 @@ class DailyBriefRepository:
                 ).fetchone()
                 return self._row_to_run(row) if row else None
         finally:
-            flush_task_outbox(self.db_path)
+            self._deliver_outbox()
 
     def get_run(self, run_id: str) -> DailyBriefRun | None:
         with closing(self._connect()) as conn, conn:
@@ -695,7 +706,7 @@ class DailyBriefRepository:
                     )
                 return bool(cursor.rowcount)
         finally:
-            flush_task_outbox(self.db_path)
+            self._deliver_outbox()
 
     @staticmethod
     def _terminal_status_holds_lease(
@@ -829,7 +840,7 @@ class DailyBriefRepository:
                     _project_run_status(conn, run_id, "cancelled")
                 return bool(cursor.rowcount)
         finally:
-            flush_task_outbox(self.db_path)
+            self._deliver_outbox()
 
     def is_cancel_requested(self, run_id: str) -> bool:
         with closing(self._connect()) as conn, conn:
@@ -947,7 +958,7 @@ class DailyBriefRepository:
                     )
                 return cursor.rowcount
         finally:
-            flush_task_outbox(self.db_path)
+            self._deliver_outbox()
 
     # ------------------------------------------------------------------ jobs
 
@@ -1080,7 +1091,7 @@ class DailyBriefRepository:
                         )
                 return job, created
         finally:
-            flush_task_outbox(self.db_path)
+            self._deliver_outbox()
 
     def claim_next_job(
         self, worker_id: str, lease_seconds: int = 90
@@ -1089,7 +1100,7 @@ class DailyBriefRepository:
         try:
             return self._claim_next_job(worker_id, lease_seconds)
         finally:
-            flush_task_outbox(self.db_path)
+            self._deliver_outbox()
 
     def _claim_next_job(
         self, worker_id: str, lease_seconds: int = 90
@@ -1277,7 +1288,7 @@ class DailyBriefRepository:
                         )
                 return cursor.rowcount == 1
         finally:
-            flush_task_outbox(self.db_path)
+            self._deliver_outbox()
 
     def create_run_and_enqueue_job(self, run: DailyBriefRun, *, issue: DailyBriefIssue | None = None) -> tuple[bool, dict[str, Any], bool]:
         """Create/reuse a run, optional single issue and job in one write transaction."""
@@ -1324,7 +1335,7 @@ class DailyBriefRepository:
                         )
                 return run_created, job, job_created
         finally:
-            flush_task_outbox(self.db_path)
+            self._deliver_outbox()
 
     def get_active_run_job(self, run_id: str) -> dict[str, Any] | None:
         """run 级活动 job（queued/running），供 dispatch 响应整形。"""
@@ -1485,6 +1496,40 @@ class DailyBriefRepository:
         except json.JSONDecodeError:
             data["result"] = {}
         return DailyBriefIssue(**data)
+
+    def _deliver_outbox(self) -> None:
+        flush_task_outbox(self.db_path)
+        for item in summarize_task_outbox(self.db_path).get("conflicts") or []:
+            self.repair_outbox_conflict(
+                seq=int(item["seq"]),
+                expected_reason=str(item.get("conflict_reason") or ""),
+            )
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver a quarantined daily brief projection after checking run truth."""
+        reason = str(expected_reason or "").strip()
+        row = quarantined_outbox_head(self.db_path, seq=seq, expected_reason=reason)
+        if row is None or row["kind"] != "daily_brief_run":
+            return False
+        run = self.get_run(str(row["task_id"]))
+        if (
+            run is None
+            or str(run.status) != str(row["status"])
+            or str(run.owner_id or "") != str(row["owner_id"] or "")
+            or str(run.actor_id or "") != str(row["actor_id"] or "")
+        ):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key("daily_brief_run", row["task_id"], owner_id=row["owner_id"])
+        record = registry.get(durable_id, owner_id=row["owner_id"])
+        if record is None or record.actor_id != row["actor_id"]:
+            return False
+        target = str(row["status"])
+        if record.status != target and not validate_transition("daily_brief_run", record.status, target):
+            return False
+        return reconcile_task_outbox_conflict(self.db_path, seq=int(seq), expected_reason=reason)
 
 
 _REPO_LOCK = threading.Lock()

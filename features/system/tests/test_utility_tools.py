@@ -69,7 +69,7 @@ class UtilityToolsTests(unittest.TestCase):
 
         self.assertEqual(
             command,
-            "ls -la -- '/tmp/a'\"'\"' ; touch /tmp/injected; '\"'\"'' 2>/dev/null",
+            "ls -la --time-style=+%s -- '/tmp/a'\"'\"' ; touch /tmp/injected; '\"'\"'' 2>/dev/null",
         )
 
 

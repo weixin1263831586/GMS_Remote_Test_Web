@@ -158,26 +158,26 @@ _RESPONSE_TYPE_MAP = {
 
 _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
     "/api/system/health": "features.system.health:health_check",
-    "/api/config/read": "features.users.config_api:get_config",
-    "/api/config/client": "features.users.config_api:get_client_config",
-    "/api/config/update": "features.users.config_api:update_config",
+    "/api/config/read": "features.users:get_config",
+    "/api/config/client": "features.users:get_client_config",
+    "/api/config/update": "features.users:update_config",
     "/api/users/current": "features.users.users_api:get_client_info",
     "/api/users/detect": "features.users.users_api:detect_client",
     "/api/users/set-username": "features.users.users_api:set_client_username",
-    "/api/users/list": "features.users.users_api:list_users",
-    "/api/devices/list": "features.devices.api:get_connected_devices",
-    "/api/devices/management": "features.devices.management_api:devices_management",
+    "/api/users/list": "features.users:list_users",
+    "/api/devices/list": "features.devices:get_connected_devices",
+    "/api/devices/management": "features.devices:devices_management",
     "/api/devices/user-locked": "features.devices.operations.api:list_user_locks",
-    "/api/devices/bootloader-lock": "features.devices.api:lock_bootloader",
-    "/api/devices/bootloader-unlock": "features.devices.api:unlock_bootloader",
-    "/api/devices/bootloader-status": "features.devices.api:check_bootloader_status",
-    "/api/devices/info": "features.devices.api:get_device_info",
-    "/api/devices/reboot": "features.devices.api:reboot_devices",
+    "/api/devices/bootloader-lock": "features.devices:lock_bootloader",
+    "/api/devices/bootloader-unlock": "features.devices:unlock_bootloader",
+    "/api/devices/bootloader-status": "features.devices:check_bootloader_status",
+    "/api/devices/info": "features.devices:get_device_info",
+    "/api/devices/reboot": "features.devices:reboot_devices",
     "/api/devices/factory-reset": "features.devices.operations.api:factory_reset_devices",
     "/api/devices/remount": "features.devices.operations.api:remount_devices",
-    "/api/devices/wifi": "features.devices.api:connect_wifi",
+    "/api/devices/wifi": "features.devices:connect_wifi",
     "/api/devices/shell": "features.devices.operations.api:open_device_shell",
-    "/api/devices/scrcpy": "features.devices.api:show_device_screens",
+    "/api/devices/scrcpy": "features.devices:show_device_screens",
     "/api/test/start": "features.test_execution.api:start_test",
     "/api/test/stop": "features.test_execution.api:stop_test",
     "/api/test/clean": "features.test_execution.api:clean_test_logs",
@@ -189,41 +189,41 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
     "/api/reports/analyze": "features.reports.api:analyze_reports",
     "/api/reports/download": "features.reports.api:download_report",
     "/api/reports/delete": "features.reports.api:delete_report",
-    "/api/desktop/vnc/status": "features.system.host.desktop:get_desktop_vnc_status",
-    "/api/desktop/vnc/start": "features.system.host.desktop:start_desktop_vnc",
-    "/api/desktop/vnc/stop": "features.system.host.desktop:stop_desktop_vnc",
-    "/api/desktop/validate": "features.system.host.desktop:validate_desktop_host",
-    "/api/ssh/sshd": "features.system.integrations:check_ssh_sshd",
-    "/api/ssh/ping": "features.system.integrations:ping_route_test",
-    "/api/ssh/route": "features.system.integrations:check_ssh_route",
-    "/api/vpn/status": "features.system.integrations:get_vpn_status",
-    "/api/vpn/connect": "features.system.integrations:connect_vpn",
-    "/api/vpn/disconnect": "features.system.integrations:disconnect_vpn",
+    "/api/desktop/vnc/status": "features.system:get_desktop_vnc_status",
+    "/api/desktop/vnc/start": "features.system:start_desktop_vnc",
+    "/api/desktop/vnc/stop": "features.system:stop_desktop_vnc",
+    "/api/desktop/validate": "features.system:validate_desktop_host",
+    "/api/ssh/sshd": "features.system:check_ssh_sshd",
+    "/api/ssh/ping": "features.system:ping_route_test",
+    "/api/ssh/route": "features.system:check_ssh_route",
+    "/api/vpn/status": "features.system:get_vpn_status",
+    "/api/vpn/connect": "features.system:connect_vpn",
+    "/api/vpn/disconnect": "features.system:disconnect_vpn",
     "/api/adb-forward/start": "features.devices.integrations_api:start_adb_forward",
     "/api/adb-forward/stop": "features.devices.integrations_api:stop_adb_forward",
-    "/api/adb-forward/status": "features.devices.adb.api:adb_forward_status",
+    "/api/adb-forward/status": "features.devices:adb_forward_status",
     "/api/usbip/status": "features.devices.integrations_api:get_usbip_status",
     "/api/usbip/connect": "features.devices.integrations_api:start_usbip",
     "/api/usbip/disconnect": "features.devices.integrations_api:stop_usbip",
     "/api/usbip/install": "features.devices.integrations_api:install_usbipd",
-    "/api/files/list": "features.system.assets:list_files",
-    "/api/opengrok/search": "features.system.assets:search_opengrok",
-    "/api/burn/upload-progress": "features.firmware.firmware_api:get_firmware_upload_progress",
-    "/api/burn/firmware": "features.firmware.firmware_api:burn_firmware",
+    "/api/files/list": "features.system:list_files",
+    "/api/opengrok/search": "features.system:search_opengrok",
+    "/api/burn/upload-progress": "features.firmware:get_firmware_upload_progress",
+    "/api/burn/firmware": "features.firmware:burn_firmware",
     "/api/burn/gsi": "features.firmware.gsi_burn:burn_gsi",
-    "/api/terminal/open": "features.system.host.terminal.api:get_ssh_terminal_info",
-    "/api/terminal/push": "features.system.host.terminal.api:upload_file",
-    "/api/system/skills": "features.system.api:download_skills_zip",
-    "/api/agent/install.sh": "features.system.agent_package.registry:agent_install_sh",
-    "/api/agent/ca.crt": "features.system.api:agent_ca_cert_endpoint",
-    "/api/system/docs": "features.system.api:get_api_docs",
-    "/api/system/help": "features.system.api:get_api_help",
+    "/api/terminal/open": "features.system:get_ssh_terminal_info",
+    "/api/terminal/push": "features.system:upload_file",
+    "/api/system/skills": "features.system:download_skills_zip",
+    "/api/agent/install.sh": "features.system:agent_install_sh",
+    "/api/agent/ca.crt": "features.system:agent_ca_cert_endpoint",
+    "/api/system/docs": "features.system:get_api_docs",
+    "/api/system/help": "features.system:get_api_help",
     # --- 补充：报告 ---
     "/api/reports/analyze-url": "features.reports.api:analyze_report_from_url",
     "/api/reports/extract-redmine-attachment": "features.reports.api:extract_redmine_attachment",
     # --- 补充：知识库 ---
-    "/api/knowledgebase/search": "features.reports.api:knowledgebase_search",
-    "/api/knowledgebase/stats": "features.reports.api:knowledgebase_stats",
+    "/api/knowledgebase/search": "features.reports:knowledgebase_search",
+    "/api/knowledgebase/stats": "features.reports:knowledgebase_stats",
     # --- 补充：测试日志/套件 ---
     "/api/test/logs/list": "features.test_execution.api:list_test_logs",
     "/api/test/logs/get": "features.test_execution.api:get_test_logs",
@@ -235,18 +235,18 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
     "/api/notifications/mark-read": "features.system.notifications:mark_notifications_read",
     "/api/notifications/clear": "features.system.notifications:clear_notifications",
     # --- 补充：安全审计 ---
-    "/api/security-audit/logs": "features.system.audit:list_security_audit_logs",
-    "/api/security-audit/export": "features.system.audit:export_security_audit_logs",
+    "/api/security-audit/logs": "features.system:list_security_audit_logs",
+    "/api/security-audit/export": "features.system:export_security_audit_logs",
     # --- 补充：网址/工具 ---
-    "/api/websites/load": "features.system.tools_data_api:load_user_tools",
-    "/api/tools/list": "features.system.assets:list_utility_tools",
+    "/api/websites/load": "features.system:load_user_tools",
+    "/api/tools/list": "features.system:list_utility_tools",
     # --- 补充：配置 ---
     "/api/config/ai": "features.kkagent.config_api:get_ai_config",
-    "/api/config/opengrok": "features.users.config_api:get_opengrok_config",
+    "/api/config/opengrok": "features.users:get_opengrok_config",
     "/api/config/redmine": "features.reports.api:get_redmine_config",
-    "/api/tailscale/status": "features.users.config_api:get_tailscale_status",
+    "/api/tailscale/status": "features.users:get_tailscale_status",
     "/api/cluster/workers/deploy-adb-proxy-source": (
-        "features.cluster.deployment.api:deploy_adb_proxy_source"
+        "features.cluster:deploy_adb_proxy_source"
     ),
     # --- 补充：APK（路径参数 task_id 作为函数参数） ---
     "/api/apk/status/{task_id}": "features.apk.api:get_apk_status",
@@ -267,9 +267,9 @@ _EXECUTOR_REF_OVERRIDES: dict[str, str] = {
     "/api/test/suites/download-status/{task_id}": "features.test_execution.api:get_test_suite_download_status",
     "/api/test/suites/extract-status/{task_id}": "features.test_execution.api:get_test_suite_extract_status",
     # --- 补充：安全审计详情 ---
-    "/api/security-audit/detail/{event_id}": "features.system.audit:get_security_audit_detail",
+    "/api/security-audit/detail/{event_id}": "features.system:get_security_audit_detail",
     # --- 补充：VPN 连接 ---
-    "/api/vpn/connections": "features.system.integrations:get_vpn_connections",
+    "/api/vpn/connections": "features.system:get_vpn_connections",
 }
 
 _AGENT_UNSUPPORTED_DIRECT_PATHS = {
@@ -284,6 +284,18 @@ _AGENT_UNSUPPORTED_DIRECT_PATHS = {
     "/api/tools/download/{tool_id:path}",
 }
 
+# The Agent must name the durable job it stops. ``POST /api/test/stop`` still
+# selects the owner's single running job when ``job_id`` is omitted (legacy
+# HTTP contract), but an Agent turn carries no verifiable target: an implicit
+# choice could stop a job the user never meant. Declaring ``job_id`` here makes
+# every Agent path (intent, explicit action, confirmed plan, generic executor)
+# ask for the target through the existing required-parameter flow.
+_AGENT_REQUIRED_PARAMS: dict[str, list[dict[str, Any]]] = {
+    "/api/test/stop": [
+        {"name": "job_id", "type": "string", "required": True,
+         "desc": "要停止的测试 Job ID（ATS 流水线任务也可用 ATS Run ID 取消，先查询测试状态确认目标）"},
+    ],
+}
 
 # ==================== Tool Registry ====================
 
@@ -314,7 +326,7 @@ class ToolRegistry:
             method = entry.get("method", "GET")
             category = entry.get("category", "other")
             description = entry.get("description", "")
-            params = entry.get("params", [])
+            params = _AGENT_REQUIRED_PARAMS.get(path) or entry.get("params", [])
 
             # 生成工具名: /api/devices/list -> devices_list
             name = self._path_to_name(path)
@@ -866,7 +878,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
             is_readonly=True,
             is_dangerous=False,
             requires_confirm=False,
-            executor_ref="features.automation.api:automation_dashboard",
+            executor_ref="features.automation:automation_dashboard",
             response_type="status",
         ),
         AgentTool(
@@ -883,7 +895,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
             is_readonly=True,
             is_dangerous=False,
             requires_confirm=False,
-            executor_ref="features.automation.api:list_automation_runs",
+            executor_ref="features.automation:list_automation_runs",
             response_type="list",
         ),
         AgentTool(
@@ -897,7 +909,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
             is_readonly=False,
             is_dangerous=False,
             requires_confirm=True,
-            executor_ref="features.automation.api:cancel_automation_run",
+            executor_ref="features.automation:cancel_automation_run",
             response_type="status",
         ),
         AgentTool(
@@ -911,7 +923,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
             is_readonly=False,
             is_dangerous=False,
             requires_confirm=True,
-            executor_ref="features.automation.api:retry_automation_run",
+            executor_ref="features.automation:retry_automation_run",
             response_type="status",
         ),
         AgentTool(
@@ -953,7 +965,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
             is_readonly=True,
             is_dangerous=False,
             requires_confirm=False,
-            executor_ref="features.cluster.devices_api:list_devices",
+            executor_ref="features.cluster:list_devices",
             response_type="list",
         ),
         AgentTool(
@@ -998,7 +1010,7 @@ def _register_extra_tools(registry: ToolRegistry) -> None:
             is_readonly=True,
             is_dangerous=False,
             requires_confirm=False,
-            executor_ref="features.build.api:list_build_jobs",
+            executor_ref="features.build:list_build_jobs",
             response_type="list",
         ),
         # ---- SDK 源码源管理（Redmine 分析只读源码取证的数据源，用户

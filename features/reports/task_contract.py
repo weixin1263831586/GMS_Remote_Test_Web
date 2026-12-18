@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.error_model import ApiError
+from foundation.files import sha256_file as _sha256_file
 from foundation.task_execution import OwnedExecution
 from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
 from foundation.task_mirror import bound_task_registry
@@ -58,14 +59,6 @@ REPORT_PARSE = register_task_kind(
         startup_recovery=True,
     )
 )
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open('rb') as handle:
-        while chunk := handle.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def compute_report_input_digests(

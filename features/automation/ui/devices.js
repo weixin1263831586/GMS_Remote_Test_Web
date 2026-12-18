@@ -78,21 +78,9 @@ async function readTestSuitesForAutomation(signal) {
 
 function renderSuiteOptions(preferredSuite = '') {
     const select = qs('automation-test-suite');
-    const grouped = {};
-    testSuites.forEach(suite => {
-        const groupType = String(suite.test_type || '').trim().toUpperCase();
-        if (!groupType) return;
-        if (!grouped[groupType]) grouped[groupType] = [];
-        grouped[groupType].push(suite);
+    renderGroupedSuiteOptions(select, testSuites, {
+        compare: compareSuitesNewest, emptyLabel: '当前 Worker 暂无测试套件',
     });
-    const groups = Object.keys(grouped).sort().map(type => {
-        const options = grouped[type].sort(compareSuitesNewest).map(suite => {
-            const path = suite.tools_path || suite.full_path || '';
-            return `<option value="${esc(path)}">${esc(path)}</option>`;
-        }).join('');
-        return `<optgroup label="${esc(type)}">${options}</optgroup>`;
-    }).join('');
-    select.innerHTML = groups || '<option value="" disabled>当前 Worker 暂无测试套件</option>';
 
     const preferred = String(preferredSuite || '');
     const hasPreferred = preferred && Array.from(select.options).some(option => option.value === preferred);

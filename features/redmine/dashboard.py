@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
 from foundation.dashboard_config import (
     bounded_int as _bounded_int,
 )
+from foundation.timestamps import normalize_iso_date
 
 
 # Upper bound of the statistics ``cache_ttl`` and of the shared stats caches.
@@ -359,14 +360,7 @@ def _project_id(value: Any) -> str:
 
 
 def _date_text(value: Any) -> str:
-    text = str(value or "").strip()
-    if not text:
-        return ""
-    try:
-        date.fromisoformat(text)
-    except ValueError:
-        return ""
-    return text
+    return normalize_iso_date(value)
 
 
 def summarize_project_issues(issues: Iterable[Any], list_limit: int = 15) -> dict[str, Any]:

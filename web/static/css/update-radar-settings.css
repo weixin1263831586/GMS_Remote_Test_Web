@@ -11,4 +11,4 @@
 #radar-settings-form legend{padding:0 5px}
 #radar-settings-modal .radar-task-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 #radar-settings-feedback{margin:0;color:var(--danger-color);white-space:pre-wrap}
-@media(max-width:560px){#radar-settings-modal .radar-form-row,#radar-settings-modal .radar-task-grid{grid-template-columns:1fr}#radar-settings-form input:not([type=checkbox]),#radar-settings-form select{min-height:var(--ui-touch-target-height)}}
+@media(max-width:560px){#radar-settings-modal .radar-form-row,#radar-settings-modal .radar-task-grid{grid-template-columns:1fr}}

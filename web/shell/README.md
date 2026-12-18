@@ -40,3 +40,10 @@ semantics. Vendor xterm and later Shell overrides retain their original order.
 
 Every template uses the default frontend size budget. The former shell size
 exception has been removed after splitting it.
+
+The firmware and GSI burn dialogs are instances of `dialogs/burn.html`.
+Their literal descriptors define business fields, callbacks and labels; layout,
+target, image picker, AOA controls, notice and footer are single-source.
+The opt-in `<!-- shell-static -->` fragment is rendered at Shell compilation from
+literal configuration in an isolated environment (no request context), preserving
+asset bundling. Structural snapshots inspect the rendered IDs and handlers.

@@ -6,7 +6,7 @@
   const tabs = Array.from(document.querySelectorAll('header .workflow-tab[data-workflow]'));
   if (!tabs.length) return;
   const panes = new Set(['create', 'runs', 'plans', 'build', 'events', 'ops']);
-  const modalPanes = new Set(['create', 'events']);
+  const modalPanes = new Set(['create']);
   let initial = '';
   try {
     const requested = new URLSearchParams(location.search).get('tab') || '';

@@ -73,6 +73,7 @@ class RuntimeDevicesBootloaderTests(RuntimeUiHarness):
                                     "Android（当前 adb 状态: unknown）"
                                 ),
                                 "applied_pending_boot": True,
+                                "reconcile_required": True,
                             }],
                             "summary": {"total": 1, "success": 0, "failed": 1},
                         },
@@ -190,6 +191,7 @@ class RuntimeDevicesBootloaderTests(RuntimeUiHarness):
                                 "success": False,
                                 "error": "设备操作命令已生效，但设备未在 60 秒内启动到 Android",
                                 "applied_pending_boot": True,
+                                "reconcile_required": True,
                             }],
                             "summary": {"total": 1, "success": 0, "failed": 1},
                         },
@@ -311,6 +313,7 @@ class RuntimeDevicesBootloaderTests(RuntimeUiHarness):
                                         "启动到 Android"
                                     ),
                                     "applied_pending_boot": True,
+                                    "reconcile_required": True,
                                 },
                             ],
                             "summary": {"total": 2, "success": 0, "failed": 2},

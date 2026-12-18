@@ -264,6 +264,34 @@ class RuntimeUiHarness(unittest.TestCase):
         self.assertIsNotNone(frame, f"iframe not loaded: {selector}")
         return frame
 
+    def assert_native_text_selection(self, page, locator):
+        # Use real pointer input rather than Selection.addRange(), which would
+        # succeed even if CSS or an event handler blocks native selection.
+        expect(locator).to_be_visible()
+        locator.scroll_into_view_if_needed()
+        expected = locator.inner_text().strip()
+        self.assertTrue(expected)
+        geometry = locator.evaluate("""element => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const rect = range.getBoundingClientRect();
+            const selection = element.ownerDocument.defaultView.getSelection();
+            selection.removeAllRanges();
+            return {left: rect.left, right: rect.right, y: rect.top + rect.height / 2,
+                    select: getComputedStyle(element).userSelect,
+                    highlight: getComputedStyle(element, '::selection').backgroundColor};
+        }""")
+        self.assertIn(geometry["select"], ("auto", "text"))
+        self.assertEqual(geometry["highlight"], "rgb(91, 61, 145)")
+        self.assertGreater(geometry["right"], geometry["left"])
+        page.mouse.move(geometry["left"] + 0.5, geometry["y"])
+        page.mouse.down()
+        page.mouse.move(geometry["right"] - 0.5, geometry["y"], steps=12)
+        page.mouse.up()
+        selected = locator.evaluate("element => element.ownerDocument.defaultView.getSelection().toString().trim()")
+        self.assertEqual(selected, expected)
+        locator.evaluate("element => element.ownerDocument.defaultView.getSelection().removeAllRanges()")
+
     def assert_no_page_errors(self, page_errors):
         self.assertEqual(page_errors, [])
 

@@ -62,6 +62,46 @@ async def _deployed_scrcpy_binary(ssh, ubuntu_user: str) -> str:
     return path if _ABSOLUTE_PATH_RE.match(path) else ""
 
 
+async def _ensure_deployed_scrcpy_binary(ssh, ubuntu_user: str) -> str:
+    """Download the pinned host binary on the first screen request only."""
+    from foundation.scrcpy_runtime import (
+        SCRCPY_ARCHIVE,
+        SCRCPY_DIR,
+        SCRCPY_SHA256,
+        SCRCPY_URL,
+    )
+
+    software_root = f"/home/{ubuntu_user}/{_DEPLOYED_SOFTWARE_ROOT}"
+    archive_root = f"/home/{ubuntu_user}/.cache/gms-worker/tools"
+    target = f"{software_root}/{SCRCPY_DIR}/scrcpy"
+    command = (
+        "set -eu; "
+        f"software_root={shlex.quote(software_root)}; "
+        f"archive_root={shlex.quote(archive_root)}; "
+        f"archive={shlex.quote(archive_root + '/' + SCRCPY_ARCHIVE)}; "
+        f"target={shlex.quote(target)}; "
+        "mkdir -p \"$software_root\" \"$archive_root\"; "
+        "exec 9>\"$archive.lock\"; flock 9; "
+        "if [ ! -x \"$target\" ]; then "
+        "tmp=\"$archive.tmp.$\"; "
+        f"curl -fL --retry 2 --connect-timeout 15 -o \"$tmp\" {shlex.quote(SCRCPY_URL)}; "
+        f"printf '%s  %s\\n' {shlex.quote(SCRCPY_SHA256)} \"$tmp\" | sha256sum -c -; "
+        "mv -f \"$tmp\" \"$archive\"; "
+        "tar -xzf \"$archive\" -C \"$software_root\"; "
+        "fi; "
+        "test -x \"$target\"; printf '%s\\n' \"$target\""
+    )
+    result = await asyncio.to_thread(
+        runtime.ssh_manager.execute_command, ssh, command, timeout=180,
+    )
+    path = (result.stdout or "").strip().splitlines()
+    if not result.ok or not path or path[-1] != target:
+        raise ApiError.not_found(
+            "首次使用 scrcpy 下载/校验/安装失败；请检查 Worker 网络及 GitHub Release 可达性"
+        )
+    return path[-1]
+
+
 async def _resolve_scrcpy_binary(ssh, config: dict, ubuntu_user: str) -> str:
     """Return the scrcpy executable to launch on the test host."""
     configured = str(config.get("scrcpy_path") or "").strip()
@@ -83,21 +123,7 @@ async def _resolve_scrcpy_binary(ssh, config: dict, ubuntu_user: str) -> str:
     deployed = await _deployed_scrcpy_binary(ssh, ubuntu_user)
     if deployed:
         return deployed
-
-    probe = await asyncio.to_thread(
-        runtime.ssh_manager.execute_command, ssh, "which scrcpy",
-    )
-    if not probe.ok:
-        raise ApiError.not_found(
-            "scrcpy not installed on the test host",
-            next_actions=(
-                {"action": "install scrcpy 2 or newer on the test host",
-                 "command": "sudo apt-get install -y scrcpy"},
-                {"action": "or point scrcpy_path at an installed scrcpy 2+ binary",
-                 "config_key": "scrcpy_path"},
-            ),
-        )
-    return "scrcpy"
+    return await _ensure_deployed_scrcpy_binary(ssh, ubuntu_user)
 
 
 async def _scrcpy_major_version(ssh, scrcpy_path: str) -> int | None:

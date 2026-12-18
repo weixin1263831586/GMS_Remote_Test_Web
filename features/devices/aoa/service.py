@@ -100,6 +100,12 @@ class AoaProfileStore:
     def _metadata_json(metadata: dict, commands=None) -> str:
         if not isinstance(metadata, dict):
             raise ApiError.invalid_semantics("AOA metadata must be an object")
+        from foundation.aoa_recovery_policy import recovery_scene
+
+        try:
+            recovery_scene(metadata)
+        except ValueError as exc:
+            raise ApiError.invalid_semantics(str(exc)) from exc
         encoded = json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))
         if "command_comments" in metadata:
             from foundation.aoa_profile import validate_command_comments
@@ -113,6 +119,13 @@ class AoaProfileStore:
 
             try:
                 firmware_compatibility(metadata, commands)
+            except (ValueError, TypeError) as exc:
+                raise ApiError.invalid_semantics(str(exc)) from exc
+        if "gsi_compatibility" in metadata:
+            from foundation.aoa_recovery_policy import partition_recovery_compatibility
+
+            try:
+                partition_recovery_compatibility(metadata, commands or [])
             except (ValueError, TypeError) as exc:
                 raise ApiError.invalid_semantics(str(exc)) from exc
         ordinary = {key: value for key, value in metadata.items() if key != "command_comments"}

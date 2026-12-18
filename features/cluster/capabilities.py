@@ -209,3 +209,14 @@ class DeviceResources:
         self, worker_id: str, records: list[dict[str, Any]],
     ) -> None:
         self._repository.protect_borrowed_claims(worker_id, records)
+
+    def claim_aliases(
+        self, worker_id: str, device_keys: list[str],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Claims fencing each device, including its physical aliases.
+
+        Read model for device-management and review-release callers: a device
+        whose own key is free can still be isolated through the USB port or the
+        ADB Proxy source row that its acquisition also claimed.
+        """
+        return self._repository.claim_aliases(worker_id, device_keys)

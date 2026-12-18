@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -14,6 +13,7 @@ from features.devices import get_or_create_user_state, update_user_state_field
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.responses import error_response, success_response
+from foundation.timestamps import local_clock
 
 from . import runtime
 from .logs import test_logs_manager
@@ -100,7 +100,7 @@ async def download_test_logs(req: dict, request: Request):
             return FileResponse(
                 result["zip_path"],
                 media_type="application/zip",
-                filename=f"logs_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip",
+                filename=f"logs_{local_clock().strftime('%Y%m%d_%H%M%S')}.zip",
                 background=BackgroundTask(Path(result["zip_path"]).unlink, missing_ok=True),
             )
         else:
@@ -122,7 +122,7 @@ async def save_current_log(req: dict, request: Request):
         return error_response("No log content provided", status_code=400)
 
     try:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamp = local_clock().strftime("%Y%m%d_%H%M%S")
         display_test_type = "MANUAL" if not test_type or test_type.lower() == "unknown" else test_type.upper()
         result = test_logs_manager.save_current_log(
             f"GMS Test Log - {display_test_type}\n"

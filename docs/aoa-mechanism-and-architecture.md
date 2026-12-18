@@ -493,7 +493,7 @@ Loader/Fastboot 不视为 Android 已就绪。无 ADB 时无法直接判断系�
 明确提示「固件已烧写，AOA 恢复未完成」，此时在 AOA 工作台检查设备当前页面并单独
 调试，无需重新烧写。`unauthorized` 仍需在设备上确认授权，不能据此宣称 ADB 已恢复。
 
-实现入口：[弹框](../web/shell/dialogs/firmware.html)、
+实现入口：[弹框](../web/shell/dialogs/burn.html)、
 [烧写前端](../web/static/js/pages/firmware-burn.js)、
 [本机恢复服务](../features/firmware/local_flash.py)、
 [快照与租约续接](../features/cluster/firmware_recovery.py)、

@@ -1,6 +1,7 @@
+from fastapi import Query, Request
 from starlette.responses import Response
 
-from features.automation.artifacts import artifact_download_progress
+from features.automation.artifacts import artifact_download_progress, flash_staging_progress
 from features.automation.models import TERMINAL_STATUSES as AUTOMATION_TERMINAL_STATUSES
 from features.automation.models import AutomationRunCreateRequest
 from features.automation.orchestrator import AutomationOrchestrator
@@ -34,6 +35,48 @@ def get_automation_service() -> AutomationService:
     return automation_service
 
 
+async def automation_dashboard(request: Request):
+    from features.automation.api import automation_dashboard as _impl
+
+    return await _impl(request)
+
+
+async def list_automation_runs(
+    request: Request,
+    status: str = Query(""),
+    limit: int = Query(50, ge=1, le=500),
+    query: str = "",
+    profile_id: str = "",
+    worker_id: str = "",
+    outcome: str = "",
+    reports_only: bool = False,
+):
+    from features.automation.api import list_automation_runs as _impl
+
+    return await _impl(
+        request,
+        status=status,
+        limit=limit,
+        query=query,
+        profile_id=profile_id,
+        worker_id=worker_id,
+        outcome=outcome,
+        reports_only=reports_only,
+    )
+
+
+async def cancel_automation_run(run_id: str, request: Request):
+    from features.automation.api import cancel_automation_run as _impl
+
+    return await _impl(run_id, request)
+
+
+async def retry_automation_run(run_id: str, request: Request):
+    from features.automation.api import retry_automation_run as _impl
+
+    return await _impl(run_id, request)
+
+
 def register_worker_status_port() -> None:
     """Wire the scheduler-status provider into ``foundation.automation_port``.
 
@@ -44,6 +87,20 @@ def register_worker_status_port() -> None:
     configure_worker_status_provider(get_worker_status)
 
 
+def register_run_system_event_port() -> None:
+    """Wire the run system-event recorder into ``foundation.system_event_port``.
+
+    Cluster/Worker components record key events through the port without
+    importing automation internals; unconfigured deployments simply drop them.
+    """
+    from features.automation.runtime import get_automation_service
+    from foundation.system_event_port import configure_run_system_event_recorder
+
+    configure_run_system_event_recorder(
+        lambda **event: get_automation_service().record_system_event(**event)
+    )
+
+
 __all__ = [
     'AUTOMATION_TERMINAL_STATUSES',
     'AutomationNotFoundError',
@@ -51,7 +108,13 @@ __all__ = [
     'AutomationRunCreateRequest',
     'AutomationService',
     'artifact_download_progress',
+    'automation_dashboard',
+    'cancel_automation_run',
+    'flash_staging_progress',
     'get_automation_service',
     'get_worker_status',
+    'list_automation_runs',
+    'register_run_system_event_port',
     'register_worker_status_port',
+    'retry_automation_run',
 ]

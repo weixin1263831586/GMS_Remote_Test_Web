@@ -215,7 +215,8 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
         self.repo.claims.acquire([{"device_key": "worker-246:ABC", "worker_id": "worker-246", "serial": "ABC"}],
             owner_id="browser-client", username="admin", source_id="firmware:browser-client",
             source_type="firmware", ttl_seconds=3600)
-        return prepare_local_firmware_recovery(self.request, "browser-client", ["ABC"], "profile-1", 0)
+        return prepare_local_firmware_recovery(self.request, "browser-client", ["ABC"], "profile-1", 0,
+                                               source_id="firmware:browser-client")
 
     def test_prepared_recovery_matches_port_contract(self):
         snapshot = self.freeze(boot_wait_seconds="12")
@@ -227,6 +228,40 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
             self.assertEqual(set(prepared["snapshot"]), FrozenFirmwareRecovery.__required_keys__)
         finally:
             release_local_firmware_recovery(prepared)
+
+    def test_isolated_usb_port_alias_blocks_recovery_with_review_hint(self):
+        ok, _ = self.repo.claims.acquire(
+            [{"device_key": "worker-246:@usb:1-6", "worker_id": "worker-246", "serial": "@usb:1-6"}],
+            owner_id="alice", username="alice", source_type="cluster-device-action",
+            source_id="operation:stale-action", ttl_seconds=3600,
+        )
+        assert ok
+        assert self.repo.claims.mark_review_required(
+            "operation:stale-action", reason="exit not confirmed") == 1
+        with self.assertRaises(ApiError) as caught:
+            self.prepare_local()
+        error = caught.exception
+        assert error.code == "STATE_CONFLICT"
+        assert "@usb:1-6" in error.message and "审核释放" in error.message
+        assert error.details["usb_ports"] == ["1-6"]
+        assert error.details["blocked_claims"][0]["status"] == "review_required"
+        assert "审核释放" in error.next_actions[0]["action"]
+        assert "alice" not in str(error.details)
+        assert self.repo.claims.active_claim("worker-246:ABC") is not None
+
+    def test_active_usb_port_alias_conflict_waits_for_the_holder(self):
+        ok, _ = self.repo.claims.acquire(
+            [{"device_key": "worker-246:@usb:1-6", "worker_id": "worker-246", "serial": "@usb:1-6"}],
+            owner_id="alice", username="alice", source_type="cluster-device-action",
+            source_id="operation:running-action", ttl_seconds=3600,
+        )
+        assert ok
+        with self.assertRaises(ApiError) as caught:
+            self.prepare_local()
+        error = caught.exception
+        assert "@usb:1-6" in error.message and "占用" in error.message
+        assert error.details["blocked_claims"][0]["status"] == "active"
+        assert "审核释放" not in error.next_actions[0]["action"]
 
     def test_local_receipt_runs_once_and_keeps_original_burn_lock(self):
         prepared = self.prepare_local()
@@ -241,6 +276,17 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
         release_local_firmware_recovery(prepared)
         assert self.repo.claims.active_claim("worker-246:@usb:1-6") is None
         assert self.repo.claims.active_claim("worker-246:ABC") is not None
+
+    def test_unconfirmed_recovery_isolates_the_complete_recorded_group(self):
+        prepared = self.prepare_local()
+        tokens = [(token["device_id"], token["lease_id"], token["generation"])
+                  for token in prepared["lease_tokens"]]
+        assert self.repo.claims.isolate_recorded_group(tokens, reason="lost receipt")
+        main = self.repo.claims.held_claim("worker-246:ABC")
+        port = self.repo.claims.held_claim("worker-246:@usb:1-6")
+        assert main["status"] == port["status"] == "review_required"
+        release_local_firmware_recovery(prepared)
+        assert self.repo.claims.held_claim(port["device_key"])["id"] == port["id"]
 
     def test_stale_recovery_release_keeps_a_reused_extra_source(self):
         prepared = self.prepare_local()
@@ -298,3 +344,11 @@ class FirmwareRecoveryTests(ClusterApiHardeningFixture, unittest.TestCase):
         assert self.repo.get_command(receipt["command_id"])["status"] == "failed"
         assert "reconcile" in (receipt.get("error") or "")
         assert self.repo.claims.active_claim("worker-246:ABC") is not None
+
+
+    def test_manual_gsi_aoa_rejects_missing_worker_capability_before_flash(self):
+        response = self.client.post("/api/cluster/firmware/preflight", json={
+            "worker_id": "worker-246", "devices": ["ABC"], "aoa_profile_id": "profile-1",
+            "recovery_scene": "gsi_launcher", "gki": True})
+        assert response.status_code == 409, response.text
+        assert not self.repo.claims.list_active()

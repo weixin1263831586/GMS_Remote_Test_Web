@@ -11,13 +11,7 @@ const diskArtifactAuditState = {
 };
 
 function formatDiskArtifactBytes(value) {
-    if (value === null || value === undefined || value === '') return '-';
-    const count = Number(value);
-    if (!Number.isFinite(count) || count < 0) return '-';
-    if (count === 0) return '0 B';
-    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-    const scale = Math.min(Math.floor(Math.log(count) / Math.log(1024)), units.length - 1);
-    return (count / Math.pow(1024, scale)).toFixed(scale === 0 ? 0 : 1) + ' ' + units[scale];
+    return formatBinaryBytes(value, {decimals: 1, fallback: '-', maxUnitIndex: 4});
 }
 
 function diskAuditStatusText(item) {

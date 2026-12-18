@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from features.auth import CurrentUser
 from features.build import api as build_api
 from features.build.executor import (
+    SFTP_IO_TIMEOUT_SECONDS,
     BuildExecutionError,
     BuildFileMissingError,
     BuildFileVersion,
@@ -861,8 +862,14 @@ def test_sftp_log_accepts_empty_or_missing_log_but_artifacts_require_content(
 
     server = {"id": "remote", "backend": "ssh", "host": "build.example"}
     backend = SshTmuxBuildBackend()
+    sftp_timeouts: list[int | None] = []
+
+    def fake_open_sftp_channel(ssh, timeout=None):
+        sftp_timeouts.append(timeout)
+        return ssh.open_sftp()
+
     monkeypatch.setattr(
-        "features.build.executor.open_sftp_channel", lambda ssh: ssh.open_sftp()
+        "features.build.executor.open_sftp_channel", fake_open_sftp_channel
     )
 
     def connect(files: dict[str, bytes]):
@@ -914,6 +921,65 @@ def test_sftp_log_accepts_empty_or_missing_log_but_artifacts_require_content(
         BuildExecutionError, match="读取远端构建文件失败"
     ), backend.open_log(server=server, path="/logs/build.log"):
         pass
+
+    # 连接握手在 SFTP 通道建立前失败：通道尚未打开，不记超时。
+    assert sftp_timeouts == [SFTP_IO_TIMEOUT_SECONDS] * 5
+
+
+def test_sftp_artifact_prefetch_pipelines_bounded_reads(monkeypatch):
+    """A large remote artifact pipelines bounded SFTP reads instead of stalling."""
+    import paramiko
+
+    from features.build.executor import SshTmuxBuildBackend
+
+    calls = []
+
+    class FakeStat:
+        st_size = 1024
+
+    class FakeSFTPFile:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def prefetch(self, file_size=None, max_concurrent_requests=None):
+            calls.append((file_size, max_concurrent_requests))
+
+        def read(self):
+            return b"x" * 1024
+
+    class FakeSftp:
+        def stat(self, _path):
+            return FakeStat()
+
+        def open(self, _path, _mode):
+            return FakeSFTPFile()
+
+        def close(self):
+            return None
+
+    class FakeSsh:
+        def close(self):
+            return None
+
+        def open_sftp(self):
+            return FakeSftp()
+
+    monkeypatch.setattr(paramiko, "SFTPFile", FakeSFTPFile)
+    monkeypatch.setattr(
+        "features.build.executor.open_sftp_channel", lambda ssh, timeout=None: ssh.open_sftp(),
+    )
+    monkeypatch.setattr(
+        "features.build.executor.open_ssh_connection", lambda **_kwargs: FakeSsh(),
+    )
+    backend = SshTmuxBuildBackend()
+    server = {"id": "remote", "backend": "ssh", "host": "build.example"}
+    with backend.open_artifact(server=server, path="/out/update.img") as (stream, size):
+        assert stream.read() == b"x" * 1024
+        assert size == 1024
+    assert calls == [(1024, 64)]
 
 
 def _api_client(service: BuildService) -> TestClient:

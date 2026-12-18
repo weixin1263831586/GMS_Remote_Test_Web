@@ -8,6 +8,70 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 class RuntimeModalsTests(RuntimeUiHarness):
 
+    def test_elevation_displays_current_action_on_reopen(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            for action in ("擦除设备 Flash 全部数据并烧写固件", "烧写GSI"):
+                page.evaluate("""action => {
+                    state.authRequired = true;
+                    state.currentUser = {username: 'operator', role: 'user'};
+                    state.elevated = false;
+                    window.elevationResult = requestElevatedAccess(action);
+                }""", action)
+                expect(page.locator("#elevate-modal")).to_be_visible()
+                expect(page.locator("#elevate-action-label")).to_have_value(action)
+                page.locator("#elevate-modal [data-click=cancelElevate]").last.click()
+                self.assertFalse(page.evaluate("window.elevationResult"))
+                expect(page.locator("#elevate-modal")).to_be_hidden()
+        finally:
+            page.close()
+
+    def test_structured_confirmation_resets_legacy_state_and_wraps_long_values(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            for width, height in ((1920, 1080), (1280, 720), (480, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.evaluate("""() => {
+                    window.confirmResult = showConfirmDialog('执行确认', {
+                        confirmLabel: '启动流水线', danger: true,
+                        sections: [{title: '执行配置', fields: [
+                            {label: 'Worker', value: 'worker-a'},
+                            {label: '设备', value: 'device-a'},
+                            {label: '套件路径', value: '<img src=x>' + '/verylongpath'.repeat(30), fullWidth: true},
+                        ]}],
+                        risks: ['刷机阶段不可取消。'],
+                    });
+                }""")
+                body = page.locator("#confirm-message")
+                expect(body.locator(".ui-confirm-field")).to_have_count(3)
+                self.assertNotIn('modal-info-text', body.get_attribute('class').split())
+                expect(body.locator(".ui-confirm-risk")).to_contain_text("刷机阶段不可取消")
+                expect(body.locator("img")).to_have_count(0)
+                expect(page.locator("#confirm-ok-btn")).to_have_text("启动流水线")
+                self.assertTrue(body.evaluate("""el => {
+                    const value = el.querySelector('.ui-confirm-value');
+                    const risk = el.querySelector('.ui-confirm-risk');
+                    return getComputedStyle(value).color !== getComputedStyle(risk).color &&
+                        getComputedStyle(value).userSelect !== 'none' &&
+                        el.scrollWidth <= el.clientWidth + 1 &&
+                        [...el.querySelectorAll('.ui-confirm-value')].every(v => v.scrollWidth <= v.clientWidth + 1);
+                }"""))
+                page.locator("#confirm-cancel-btn").click()
+                self.assertFalse(page.evaluate("window.confirmResult"))
+                page.evaluate("""() => { window.confirmResult = showConfirmDialog('确认删除', '历史文本'); }""")
+                expect(body).to_have_text("历史文本")
+                expect(body).to_have_class(re.compile(r"tech-danger-message"))
+                expect(page.locator("#confirm-ok-btn")).to_have_text("确定")
+                expect(page.locator("#confirm-modal .modal-content")).to_have_class(re.compile(r"modal-s"))
+                page.locator("#confirm-ok-btn").click()
+                self.assertTrue(page.evaluate("window.confirmResult"))
+        finally:
+            page.close()
+
     def test_vpn_proxy_bandwidth_and_control_capability_follow_snapshot(self):
         page = self.new_page()
         try:
@@ -87,7 +151,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
             # Exercise the widest action group and real populated data, not an empty table.
             client_row = page.locator("#vpn-proxy-clients tr")
             expect(client_row.get_by_role("button")).to_have_count(3)
-            table_wrap = page.locator("#vpn-proxy-modal .vpn-proxy-table-wrap")
+            table_wrap = page.locator('#vpn-proxy-modal section[aria-label="客户端列表"] .vpn-proxy-table-wrap')
             original_viewport = page.viewport_size
             for width, height in ((1920, 1080), (1280, 720)):
                 page.set_viewport_size({"width": width, "height": height})
@@ -187,7 +251,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
                 route.fulfill(json={"success": True})
             page.route("**/api/tools/vpn-proxy/client-control", control)
             page.evaluate("openVpnProxyPanel()")
-            table = page.locator("#vpn-proxy-modal table")
+            table = page.locator('#vpn-proxy-modal table[aria-label="客户端与授权网段"]')
             expect(table).to_have_count(1)
             rows = table.locator("tbody tr")
             expect(rows).to_have_count(4)
@@ -884,8 +948,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
                     };
                 }"""
             )
-            # 报告拷贝的专属紧凑表单继续沿用原有 36px 高度。
-            self.assertAlmostEqual(select_metrics["height"], 36, delta=0.5)
+            self.assertAlmostEqual(select_metrics["height"], 24, delta=0.5)
             self.assertLessEqual(
                 select_metrics["fontSize"]
                 + select_metrics["paddingTop"]
@@ -1420,14 +1483,12 @@ class RuntimeModalsTests(RuntimeUiHarness):
             expect(page.locator("#onboarding")).to_be_hidden()
 
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
-            page.wait_for_function("typeof openTrace === 'function'")
-            page.evaluate("openTrace()")
-            page.wait_for_function(
-                "document.getElementById('ats-trace-drawer').getBoundingClientRect().right <= innerWidth + 1"
-            )
-            assert_overlay_fits("#ats-trace-drawer")
+            page.wait_for_function("typeof openPlanImport === 'function'")
+            page.evaluate("openPlanImport()")
+            expect(page.locator("#workflow-pane-plan-import")).to_be_visible()
+            assert_overlay_fits("#workflow-pane-plan-import .modal-content")
             page.keyboard.press("Escape")
-            expect(page.locator("#ats-trace-drawer")).not_to_have_class(re.compile(r"open"))
+            expect(page.locator("#workflow-pane-plan-import")).to_be_hidden()
             page.evaluate("void promptBuildPassword()")
             expect(page.locator(".password-backdrop")).to_be_visible()
             assert_overlay_fits(".password-dialog")
@@ -1642,5 +1703,207 @@ class RuntimeModalsTests(RuntimeUiHarness):
                     self.assertEqual(report["clippedButtons"], [], report)
                     self.assertEqual(report["undersizedPointerTargets"], [], report)
             self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+
+    def test_shared_minimized_window_keeps_request_focus_and_scroll_until_close(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                const modal = document.getElementById('test-results-modal');
+                const list = document.getElementById('test-results-list');
+                list.replaceChildren(Object.assign(document.createElement('div'), {
+                    textContent: 'scroll fixture',
+                    style: 'height:2400px',
+                }));
+                window.__minimizeCloseCount = 0;
+                ModalManager.onClose(modal.id, () => window.__minimizeCloseCount++);
+                ModalManager.open(modal.id);
+            }""")
+            modal = page.locator('#test-results-modal')
+            expect(modal).to_be_visible()
+            page.evaluate("""() => {
+                const modal = document.getElementById('test-results-modal');
+                window.__minimizeToken = ModalLifecycle.beginRequest(modal);
+                document.getElementById('test-results-list').scrollTop = 100;
+                modal.querySelector('.modal-window-minimize').focus();
+            }""")
+            modal.locator('.modal-window-minimize').click()
+            expect(modal).to_be_hidden()
+            chip = page.locator('[data-modal-for="test-results-modal"]')
+            expect(chip).to_be_visible()
+            self.assertTrue(page.evaluate("ModalLifecycle.isMinimized('test-results-modal')"))
+            self.assertTrue(page.evaluate("""ModalLifecycle.isCurrentRequest(
+                document.getElementById('test-results-modal'), window.__minimizeToken)"""))
+            self.assertEqual(page.evaluate("window.__minimizeCloseCount"), 0)
+            page.evaluate("ModalManager.restore('test-results-modal')")
+            expect(modal).to_be_visible()
+            expect(chip).to_be_hidden()
+            self.assertEqual(page.locator('#test-results-list').evaluate('el => el.scrollTop'), 100)
+            self.assertFalse(page.evaluate("ModalLifecycle.isMinimized('test-results-modal')"))
+            modal.locator('.modal-window-minimize').click()
+            page.evaluate("ModalManager.closeAll()")
+            expect(chip).to_be_hidden()
+            self.assertEqual(page.evaluate("ModalLifecycle.minimizedIds()"), [])
+            self.assertFalse(page.evaluate("""ModalLifecycle.isCurrentRequest(
+                document.getElementById('test-results-modal'), window.__minimizeToken)"""))
+            self.assertEqual(page.evaluate("window.__minimizeCloseCount"), 1)
+        finally:
+            page.close()
+
+
+    def test_every_minimized_shell_window_uses_real_header_and_dock_actions(self):
+        page = self.new_page()
+        page_errors = []
+        page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            expected_ids = [
+                "test-results-modal", "device-config-modal", "ui-control-modal",
+                "kb-upload-modal", "report-diagnosis-modal",
+            ]
+            self.assertCountEqual(
+                page.locator(".modal-minimized-chip[data-modal-for]").evaluate_all(
+                    "nodes => nodes.map(node => node.dataset.modalFor)"
+                ), expected_ids,
+            )
+            for width in (1792, 1280, 768, 390):
+                page.set_viewport_size({"width": width, "height": 856})
+                for modal_id in expected_ids:
+                    with self.subTest(width=width, modal=modal_id):
+                        # Use the production markup and delegated actions; seed
+                        # local view identities without dispatching device actions.
+                        page.evaluate("""id => {
+                            if (id === 'device-config-modal') {
+                                dcfgDeviceSerial = 'fixture-device';
+                                ModalManager.onClose(id, resetDeviceConfigExplorer);
+                            }
+                            if (id === 'ui-control-modal') {
+                                uiControlSerial = 'fixture-device';
+                                ModalManager.onClose(id, resetUiControl);
+                            }
+                            ModalManager.open(id);
+                            window.__windowToken = ModalLifecycle.beginRequest(document.getElementById(id));
+                        }""", modal_id)
+                        modal = page.locator("#" + modal_id)
+                        chip = page.locator('[data-modal-for="' + modal_id + '"]')
+                        minimize = modal.locator(".modal-window-minimize")
+                        expect(minimize).to_be_visible()
+                        minimize.click()
+                        expect(modal).to_be_hidden()
+                        expect(chip).to_be_visible()
+                        self.assertEqual(page.evaluate("ModalLifecycle.minimizedIds()"), [modal_id])
+                        self.assertTrue(page.evaluate("""id => ModalLifecycle.isCurrentRequest(
+                            document.getElementById(id), window.__windowToken)""", modal_id))
+                        self.assertFalse(page.evaluate("document.body.classList.contains('modal-open')"))
+                        expect(chip.locator("button").first).to_be_focused()
+                        chip.locator("button").first.click()
+                        expect(modal).to_be_visible()
+                        expect(chip).to_be_hidden()
+                        self.assertEqual(page.evaluate("ModalLifecycle.minimizedIds()"), [])
+                        minimize.click()
+                        chip.get_by_role("button", name="关闭", exact=True).click()
+                        expect(chip).to_be_hidden()
+                        expect(modal).to_be_hidden()
+                        self.assertFalse(page.evaluate("""id => ModalLifecycle.isCurrentRequest(
+                            document.getElementById(id), window.__windowToken)""", modal_id))
+                        self.assertEqual(page.evaluate("ModalLifecycle.minimizedIds()"), [])
+                        self.assertEqual(page.evaluate("""id => id === 'device-config-modal' ? dcfgDeviceSerial
+                            : id === 'ui-control-modal' ? uiControlSerial : null""", modal_id), None)
+            self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+    def test_embedded_minimized_window_restores_or_discards_on_real_document(self):
+        page = self.new_page()
+        page_errors = []
+        page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+        try:
+            page.goto(f"{self.base_url}/redmine-agent", wait_until="domcontentloaded")
+            page.wait_for_function("typeof EmbeddedModalController === 'object'")
+            # Redmine does not expose a production minimize button today.
+            # Exercise its actual loaded controller with a static test-only window.
+            page.evaluate("""() => {
+                const origin = document.createElement('button');
+                origin.id = 'fixture-window-origin';
+                origin.textContent = 'fixture origin';
+                document.body.append(origin);
+                const modal = document.createElement('div');
+                modal.id = 'fixture-window-modal';
+                modal.className = 'modal';
+                modal.innerHTML = '<div class="modal-content"><button id="fixture-minimize">−</button>'
+                    + '<div id="fixture-scroll" style="height:80px;overflow:auto">'
+                    + '<div style="height:400px"><input id="fixture-value" value="draft"></div></div></div>';
+                document.body.append(modal);
+                const chip = document.createElement('div');
+                chip.className = 'modal-minimized-chip';
+                chip.dataset.modalFor = modal.id;
+                chip.style.display = 'none';
+                chip.innerHTML = '<span class="modal-minimized-title"></span><button>恢复</button>';
+                document.body.append(chip);
+                chip.querySelector('button').addEventListener('click', () => EmbeddedModalController.restore(modal.id));
+                modal.querySelector('#fixture-minimize').addEventListener('click',
+                    () => EmbeddedModalController.minimize(modal.id, 'fixture'));
+                origin.focus();
+                EmbeddedModalController.open(modal.id);
+                window.__fixtureToken = ModalLifecycle.beginRequest(modal);
+            }""")
+            modal = page.locator("#fixture-window-modal")
+            chip = page.locator('[data-modal-for="fixture-window-modal"]')
+            expect(modal).to_be_visible()
+            page.locator("#fixture-value").fill("draft retained")
+            page.locator("#fixture-scroll").evaluate("el => el.scrollTop = 70")
+            page.locator("#fixture-minimize").click()
+            expect(chip).to_be_visible()
+            expect(chip.get_by_role("button", name="恢复")).to_be_focused()
+            expect(modal).to_be_hidden()
+            self.assertFalse(page.locator("#fixture-window-origin").evaluate("el => el.inert"))
+            chip.get_by_role("button", name="恢复").click()
+            expect(modal).to_be_visible()
+            expect(page.locator("#fixture-value")).to_have_value("draft retained")
+            self.assertEqual(page.locator("#fixture-scroll").evaluate("el => el.scrollTop"), 70)
+            self.assertTrue(page.evaluate("""ModalLifecycle.isCurrentRequest(
+                document.getElementById('fixture-window-modal'), window.__fixtureToken)"""))
+            page.locator("#fixture-minimize").click()
+            page.evaluate("EmbeddedModalController.open('fixture-window-modal')")
+            expect(chip).to_be_hidden()
+            self.assertFalse(page.evaluate("""ModalLifecycle.isCurrentRequest(
+                document.getElementById('fixture-window-modal'), window.__fixtureToken)"""))
+            self.assertEqual(page.locator("#fixture-scroll").evaluate("el => el.scrollTop"), 0)
+            page.locator("#fixture-minimize").click()
+            page.evaluate("EmbeddedModalController.remove('fixture-window-modal')")
+            expect(modal).to_have_count(0)
+            expect(chip).to_be_hidden()
+            self.assertEqual(page.evaluate("ModalLifecycle.minimizedIds()"), [])
+            self.assertFalse(page.evaluate("document.body.classList.contains('modal-open')"))
+            self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+
+    def test_background_minimized_close_preserves_active_window_focus(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                ModalManager.open('test-results-modal');
+                ModalManager.minimize('test-results-modal', 'fixture');
+                ModalManager.open('wifi-modal');
+            }""")
+            active = page.locator("#wifi-modal")
+            expect(active).to_be_visible()
+            field = active.locator("input:not([type=hidden])").last
+            field.focus()
+            page.evaluate("ModalManager.close('test-results-modal')")
+            expect(field).to_be_focused()
+            expect(active).to_be_visible()
+            self.assertEqual(page.evaluate("ModalLifecycle.minimizedIds()"), [])
+            page.evaluate("ModalManager.closeAll()")
+            self.assertFalse(page.evaluate("document.body.classList.contains('modal-open')"))
         finally:
             page.close()

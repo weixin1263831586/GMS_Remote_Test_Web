@@ -48,18 +48,21 @@ def test_paused_local_replay_and_port_are_released_without_replaying(repository)
     repo.acquire_device_operation_claim(WORKER, [f"{WORKER}:OTHER"], owner_id="alice",
         source_type="cluster-device-action", source_id="operation:other")
     success, message = repo.force_release_local_aoa_operation(KEY, WORKER)
-    assert success and "USB 端口锁" in message
-    assert repo.claims.active_claim(KEY) is None and repo.claims.active_claim(PORT) is None
+    assert not success and "审核释放" in message
+    assert repo.claims.held_claim(KEY)["status"] == "review_required"
+    assert repo.claims.held_claim(PORT)["status"] == "review_required"
     assert repo.claims.active_claim(f"{WORKER}:OTHER") is not None
     current = repo.get_command(command["id"])
     assert current["status"] == "cancelled"
     assert current["payload"]["aoa_control_action"] == "cancel"
-    assert current["result"]["forced_release"] is True
+    assert current["result"]["remote_confirmation"] == "unconfirmed"
     assert current["result"]["reconcile_required"] is True
     with pytest.raises(RuntimeError, match="claim changed"):
         original["_validate_fencing"]()
-    # New input is admitted under a new lease, while the old executor's late
-    # success ACK cannot resurrect the cancelled playback.
+    # Only a confirmed group review permits a new operation.
+    claim = repo.claims.held_claim(KEY)
+    group = repo.claims.review_group_snapshot(KEY, expected_claim=claim)
+    assert repo.claims.release_review(KEY, expected_claim=claim, expected_group=group, reviewer_id="admin")
     repo.acquire_device_operation_claim(WORKER, [KEY], owner_id="bob",
         source_type="cluster-device-action", source_id="operation:new")
     repo.ack_command(WORKER, command["id"], {"status": "completed", "result": {"success": True}})
@@ -71,10 +74,10 @@ def test_terminal_receipt_keeps_its_result_while_orphan_claim_is_released(reposi
     repo = repository
     command = operation(repo)
     repo.ack_command(WORKER, command["id"], {"status": "failed", "error": "USB disconnected"})
-    assert repo.force_release_local_aoa_operation(KEY, WORKER)[0]
+    assert not repo.force_release_local_aoa_operation(KEY, WORKER)[0]
     current = repo.get_command(command["id"])
     assert current["status"] == "failed" and current["error"] == "USB disconnected"
-    assert repo.claims.active_claim(PORT) is None
+    assert repo.claims.held_claim(PORT)["status"] == "review_required"
 
 
 @pytest.mark.parametrize("kwargs", [{"action": "reboot"}, {"release": False}])

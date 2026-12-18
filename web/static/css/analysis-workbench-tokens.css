@@ -41,7 +41,7 @@
 }
 .analysis-status-main {
     display: grid;
-    grid-template-columns: var(--ui-control-height) minmax(0, 1fr);
+    grid-template-columns: var(--ui-workspace-toolbar-height) minmax(0, 1fr);
     grid-template-rows: auto auto;
     gap: var(--ui-spacing-xs) var(--ui-spacing-sm);
     align-items: center;
@@ -111,7 +111,7 @@
 .analysis-status-card[data-phase="completed"] [data-analysis-action="pending"],
 .analysis-status-card:not([data-phase="processing"]) [data-analysis-action="processing"] { display: none; }
 .analysis-status-progress {
-    margin-inline-start: calc(var(--ui-control-height) + var(--ui-spacing-sm));
+    margin-inline-start: calc(var(--ui-workspace-toolbar-height) + var(--ui-spacing-sm));
 }
 /* Thin, unlabelled task indicator; not the 24px text-bearing upload control. */
 .analysis-status-track {
@@ -192,15 +192,19 @@
     transition: var(--transition-normal);
 }
 .analysis-upload-symbol {
+    --analysis-symbol-size: var(--ui-control-height);
     display: grid;
     place-items: center;
-    flex: 0 0 var(--ui-control-height);
-    width: var(--ui-control-height);
-    height: var(--ui-control-height);
+    flex: 0 0 var(--analysis-symbol-size);
+    width: var(--analysis-symbol-size);
+    height: var(--analysis-symbol-size);
     border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--primary-color) 9%, transparent);
     color: var(--primary-light);
 }
+/* The active status card repeats the empty-state 36px control container:
+   its identity glyph owns the same toolbar-height grid column. */
+.analysis-status-card .analysis-upload-symbol { --analysis-symbol-size: var(--ui-workspace-toolbar-height); }
 .analysis-upload-symbol > .ui-icon {
     width: var(--ui-control-icon-size);
     height: var(--ui-control-icon-size);

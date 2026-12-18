@@ -74,6 +74,7 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("features/system/host/terminal/output.py", "run"): (PUMP, "terminal output pump of one session", "features/system/tests"),
     ("features/test_execution/status_api.py", "log_stream"): (PUMP, "streams one owner-bound durable job event cursor until terminal", "features/test_execution/tests"),
     ("worker/adb_proxy.py", "_wait_for_devices_gone"): (CONDITION, "waits for proxied devices to disappear", "worker/tests"),
+    ("worker/device_actions.py", "_wait_until_single_loader"): (CONDITION, "waits for exactly one rockusb loader after reboot loader", "worker/tests"),
     ("worker/aoa_actions.py", "_wait_adb_state"): (CONDITION, "waits for one adb state", "worker/tests"),
     ("worker/aoa_semantics.py", "run_semantic_sequence"): (CONDITION, "runs one semantic step until its condition holds", "worker/tests"),
     ("worker/aoa_semantics.py", "wait_condition"): (CONDITION, "waits for one semantic condition", "worker/tests"),
@@ -81,7 +82,7 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("worker/app.py", "run"): (PROCESS_MAIN, "Worker process main loop: register, heartbeat, poll and ack commands", "worker/tests"),
     ("worker/command_events.py", "_run"): (PUMP, "ordered batch uploader of the command event queue", "worker/tests"),
     ("worker/device_actions.py", "flash_firmware"): (OPERATION_POLL, "reports progress while one burn is in flight", "worker/tests"),
-    ("worker/firmware_recovery.py", "wait_for_boot"): (CONDITION, "waits for a device to boot", "worker/tests"),
+    ("worker/firmware_recovery.py", "wait_for_boot_identity"): (CONDITION, "waits for a device to boot", "worker/tests"),
     ("bootstrap/lifecycle.py", "_dispatch_usb_events"): (PUMP, "forwards queued USB events to WebSocket clients", "tests/integration"),
 }
 

@@ -27,7 +27,7 @@ from foundation.process_inventory import (
     discover_tradefed_processes,
     process_inventory_capability_status,
 )
-from foundation.processes import run_checked_command
+from foundation.processes import run_checked_command, run_local_command
 from foundation.remote_execution import (
     begin_remote_execution,
     bind_remote_execution_journal,
@@ -322,6 +322,7 @@ class WorkerAgent:
                         "wake_screen_state_v1": True,
             "wifi_verification_v1": True,
                         **aoa_status,
+                        "manual_gsi_aoa_v1": True,
                         "adb": has_adb,
                         "fastboot": shutil.which("fastboot") is not None,
                         "tradefed": bool(tradefed_families),
@@ -366,6 +367,7 @@ class WorkerAgent:
                 "aoa_visual_capture_v1": False,
                 "aoa_capture_bindings": {},
                 "firmware_aoa_recovery_v1": False,
+                "manual_gsi_aoa_v1": False,
                 "usbip_client": False,
                 "usbip_preflight": False,
                 "aapt2": False,
@@ -798,7 +800,9 @@ class WorkerAgent:
             remote_fields = outcome["remote_fields"]
             base_result = (
                 {**getattr(exc, "aoa_result", {}), "success": False,
-                 "reconcile_required": True, "cleanup_errors": cleanup_errors}
+                 # 与集群执行路径一致：仅退出未确认或清理失败才需要人工对账。
+                 "reconcile_required": bool(cleanup_errors) or retain_lock,
+                 "cleanup_errors": cleanup_errors}
                 if (command.get("payload") or {}).get("action") == "aoa_sequence"
                 else {}
             )
@@ -1304,7 +1308,10 @@ class WorkerAgent:
         directory = None
         uploader = None
         try:
+            from foundation.firmware_flash_policy import validate_staged_firmware_options
+
             payload = command.get("payload", {})
+            validate_staged_firmware_options(payload, gsi=command.get("command_type") == "flash_gsi")
             stage_id = str(payload.get("stage_id") or "")
             # Controller 侧 staging id 形如 fw-<32hex>（features/cluster/transfers/staging.py）。
             # Worker 侧同样强制校验：否则路径穿越可把 finally 的 rmtree
@@ -1343,20 +1350,23 @@ class WorkerAgent:
                 endpoint = (f"/api/cluster/workers/{quote(self.config.worker_id)}/firmware/"
                             f"{quote(payload['stage_id'])}?{urlencode({'filename': spec['filename']})}")
                 # 边下边限：声明大小 + 64MB 余量，防止超大响应填满磁盘。
-                self.client.download(
+                from foundation.files import sha256_file
+
+                streamed_digest = self.client.download(
                     endpoint, target,
                     max_bytes=int(spec["size_bytes"]) + (64 * 1024 * 1024),
                 )
-                digest = hashlib.sha256()
-                with target.open("rb") as source:
-                    while block := source.read(4 * 1024 * 1024):
-                        digest.update(block)
-                if target.stat().st_size != int(spec["size_bytes"]) or digest.hexdigest() != spec["sha256"]:
+                actual_digest = (
+                    streamed_digest
+                    if isinstance(streamed_digest, str) and re.fullmatch(r"[a-f0-9]{64}", streamed_digest)
+                    else sha256_file(target)
+                )
+                if target.stat().st_size != int(spec["size_bytes"]) or actual_digest != spec["sha256"]:
                     raise ValueError("staged image checksum mismatch")
                 if payload.get("aoa_firmware_sha256"):
                     from foundation.aoa_recovery_policy import require_firmware_digest
 
-                    require_firmware_digest({"sha256": payload["aoa_firmware_sha256"]}, digest.hexdigest())
+                    require_firmware_digest({"sha256": payload["aoa_firmware_sha256"]}, actual_digest)
                 downloaded[spec["kind"]] = target
             # 烧写过程逐行上报 command events，浏览器可实时
             # 看到 fastboot/upgrade_tool 输出（不再是结束后一次性 20KB）。
@@ -1382,16 +1392,34 @@ class WorkerAgent:
                 })
 
             recovery = payload.get("aoa_recovery")
+            manual_gsi = command["command_type"] == "flash_gsi" and bool(recovery)
             if recovery:
                 from .firmware_recovery import validate_preflash
 
                 if not payload.get("lease_tokens"):
                     raise ValueError("firmware AOA recovery requires active device fencing")
-                validate_preflash(recovery, payload.get("devices", []),
-                                  lambda: self.runtime.check_current_fencing(command), probe_devices,
-                                  firmware_sha256=payload.get("sha256", ""))
+                if manual_gsi:
+                    from .firmware_recovery import validate_manual_gsi_preflash
+
+                    validate_manual_gsi_preflash(recovery, payload.get("devices", []),
+                        lambda: self.runtime.check_current_fencing(command), probe_devices,
+                        {spec["kind"]: spec["sha256"] for spec in specs}, payload.get("gki"), run_local_command)
+                else:
+                    validate_preflash(recovery, payload.get("devices", []),
+                                      lambda: self.runtime.check_current_fencing(command), probe_devices,
+                                      firmware_sha256=payload.get("sha256", ""))
+            ats_gsi = command["command_type"] == "flash_gsi" and bool(payload.get("automation_run_id"))
+            gsi_options = {}
+            if ats_gsi or manual_gsi:
+                if not payload.get("lease_tokens"):
+                    raise ValueError("ATS GSI requires active device fencing")
+                gsi_options = {
+                    "usb_port_path": str(payload.get("usb_port_path") or ""),
+                    "expected_sha256": {spec["kind"]: spec["sha256"] for spec in specs},
+                    "validate_fencing": lambda: self.runtime.check_current_fencing(command),
+                }
             result = (flash_gsi(self.config, downloaded.get("system"), downloaded.get("vendor"), payload.get("devices", []),
-                                on_output=_report_flash_output, gki=payload.get("gki"))
+                                on_output=_report_flash_output, gki=payload.get("gki"), **gsi_options)
                       if command["command_type"] == "flash_gsi" else
                       flash_firmware(self.config, downloaded["firmware"], payload.get("devices", []),
                                      on_output=_report_flash_output))
@@ -1411,15 +1439,32 @@ class WorkerAgent:
                 # 恢复路径传门控而非静态判定：flash 后还有最长数分钟
                 # boot 等待，武装瞬间必须重查并发任务。外层布尔仅作
                 # 快路径预过滤（为假时门控不评估、不抑制）。
-                result = recover_after_flash(
+                if manual_gsi:
+                    from .firmware_recovery import recover_manual_gsi
+
+                    recover = recover_manual_gsi
+                else:
+                    recover = recover_after_flash
+                from foundation.aoa_recovery_policy import format_aoa_recovery_log_line
+
+                def _report_aoa_recovery_log(event: dict) -> None:
+                    line = format_aoa_recovery_log_line(event)
+                    if line:
+                        _report_flash_output(line, False)
+
+                result = recover(
                     result, recovery, payload.get("devices", []),
                     lambda: self.runtime.check_current_fencing(command), execute_device_action,
-                    lambda event: _report_flash_output(
-                        f"AOA {event.get('phase', '')} {event.get('index', 0)}/{event.get('total', 0)} "
-                        f"{event.get('command', '')}", False),
+                    _report_aoa_recovery_log,
                     suppress_adb_daemon=(not running and not discover_tradefed_processes(running)
                                          and not _adb_proxy_imports_active()),
                     suppress_adb_daemon_gate=_suppression_gate)
+            if recovery and not manual_gsi and result.get("success"):
+                from .firmware_recovery import base_image_evidence
+
+                evidence = base_image_evidence(recovery, payload, probe_devices, run_local_command)
+                if evidence:
+                    result["base_image_evidence"] = evidence
             if recovery:
                 # 恢复收尾（restore_native_mode 重枚举 + adb 会话结束）刚落定：
                 # 周期心跳（可能数分钟）内的库存快照仍停留在 accessory 窗口的

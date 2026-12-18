@@ -99,15 +99,20 @@ def wait_for_boot(snapshot: dict, device_ids: list[str], validate, probe, on_eve
     内必须传 None（reconnect 会拉起被压制的 server）。就绪判定不变。
     """
     recovery_options(snapshot)
-    if not callable(validate) or len(device_ids) != 1:
+    wait_for_boot_identity(device_ids, snapshot["usb_port_path"], int(snapshot["boot_wait_seconds"]),
+                           len(snapshot["commands"]), validate, probe, on_event, kick=kick)
+
+
+def wait_for_boot_identity(device_ids: list[str], port: str, delay: int, command_count: int,
+                           validate, probe, on_event=None, *, kick=None) -> None:
+    """Shared physical identity and Android settling gate for all recovery stages."""
+    if not callable(validate) or len(device_ids) != 1 or not port:
         raise RuntimeError("firmware AOA recovery requires one fenced device")
-    delay = int(snapshot["boot_wait_seconds"])
     if not 0 <= delay <= 600:
         raise ValueError("invalid AOA boot wait")
     serial = str(device_ids[0]).split(":", 1)[-1]
-    port = snapshot["usb_port_path"]
     if on_event:
-        on_event({"phase": "waiting_boot", "index": 0, "total": len(snapshot["commands"]),
+        on_event({"phase": "waiting_boot", "index": 0, "total": command_count,
                   "command": f"固件已烧写，等待 Android 启动（至少 {delay} 秒）"})
     ready_since = None
     halfdead_since = None
@@ -151,7 +156,7 @@ def wait_for_boot(snapshot: dict, device_ids: list[str], validate, probe, on_eve
                         f"（第 {kick_count}/{_KICK_MAX} 次）")
                 if not kick_ok:
                     text += "（adb 命令下发失败，adb server 可能不可用）"
-                on_event({"phase": "waiting_boot", "index": 0, "total": len(snapshot["commands"]),
+                on_event({"phase": "waiting_boot", "index": 0, "total": command_count,
                           "command": text})
                 last_progress_at = now
         if ready:
@@ -183,11 +188,11 @@ def wait_for_boot(snapshot: dict, device_ids: list[str], validate, probe, on_eve
                 last_situation = situation
                 last_progress_at = now
                 on_event({"phase": "waiting_boot", "index": 0,
-                          "total": len(snapshot["commands"]), "command": text})
+                          "total": command_count, "command": text})
             elif now - last_progress_at >= _PROGRESS_INTERVAL_SECONDS:
                 last_progress_at = now
                 on_event({"phase": "waiting_boot", "index": 0,
-                          "total": len(snapshot["commands"]), "command": text})
+                          "total": command_count, "command": text})
         time.sleep(1)
 
 
@@ -231,3 +236,90 @@ def recover_after_flash(flash_result: dict, snapshot: dict, devices: list[str],
                 "stage": stage, "replay_completed": replayed, "reconcile_required": True,
                 "aoa_recovery": getattr(exc, "aoa_result", None) or recovered,
                 "error": error}
+
+
+def _physical_serial(devices, port, probe):
+    if len(devices) != 1 or not port:
+        raise ValueError("GSI AOA requires one frozen physical USB device")
+    serial = str(devices[0]).split(":", 1)[-1]
+    device = next((item for item in probe() if item["serial"] == serial), {})
+    if (not device or device.get("transport") == "adb_proxy"
+            or (device.get("properties") or {}).get("usb") != port):
+        raise ValueError("physical USB identity changed")
+    return serial
+
+
+def _read_fingerprint(serial, run, prop):
+    result = run(["adb", "-s", serial, "shell", "getprop", prop], timeout=10)
+    return result.stdout.strip() if result.ok else ""
+
+
+def base_image_evidence(snapshot, payload, probe, run):
+    """Observe the base fingerprint after successful fenced full-image recovery."""
+    try:
+        serial = _physical_serial(payload.get("devices", []), snapshot["usb_port_path"], probe)
+        fingerprint = _read_fingerprint(serial, run, "ro.build.fingerprint")
+        if fingerprint and payload.get("sha256"):
+            return {"serial": serial, "usb_port_path": snapshot["usb_port_path"],
+                    "sha256": payload["sha256"], "fingerprint": fingerprint}
+    except (ValueError, RuntimeError, OSError):
+        pass
+    return None
+
+
+def validate_manual_gsi_preflash(snapshot, devices, validate, probe, hashes, gki, run):
+    from foundation.aoa_recovery_policy import (
+        partition_recovery_compatibility,
+        require_partition_recovery_identity,
+        require_recovery_scene,
+    )
+
+    commands = snapshot["commands"]
+    metadata = snapshot["metadata"]
+    require_recovery_scene(metadata, commands, "gsi_launcher")
+    declaration = partition_recovery_compatibility(metadata, commands)
+    if snapshot.get("gsi_compatibility") != declaration:
+        raise ValueError("GSI recovery declaration changed")
+    evidence = snapshot["base_image_evidence"]
+    require_partition_recovery_identity(declaration, base_sha256=evidence["sha256"],
+        hashes=hashes, gki=gki, system_fingerprint=declaration["system_fingerprint"])
+    validate_preflash(snapshot, devices, validate, probe, firmware_sha256=evidence["sha256"])
+    serial = _physical_serial(devices, snapshot["usb_port_path"], probe)
+    if (serial != evidence["serial"] or evidence["usb_port_path"] != snapshot["usb_port_path"]
+            or _read_fingerprint(serial, run, "ro.build.fingerprint") != evidence["fingerprint"]
+            or not evidence["fingerprint"]):
+        raise ValueError("Current base firmware fingerprint differs from the recorded full-image recovery")
+
+
+def recover_manual_gsi(flash_result, snapshot, devices, validate, execute, on_event=None, **kwargs):
+    """Reuse the recovery executor; skip HID when ADB is healthy."""
+    from foundation.processes import run_local_command
+
+    from .device_actions import probe_devices
+
+    if not flash_result.get("success"):
+        return flash_result
+    result = flash_result
+    try:
+        wait_for_boot(snapshot, devices, validate, probe_devices, on_event)
+        serial = _physical_serial(devices, snapshot["usb_port_path"], probe_devices)
+        validate()
+        fingerprint = _read_fingerprint(serial, run_local_command, "ro.system.build.fingerprint")
+        expected = snapshot["gsi_compatibility"]["system_fingerprint"]
+        if fingerprint:
+            result = {**flash_result, "flash_success": True, "stage": "ADB_READY",
+                      "aoa_recovery": {"success": True, "adb_recovered": True, "replay_skipped": True}}
+        else:
+            result = recover_after_flash(flash_result, {**snapshot, "boot_wait_seconds": 0},
+                                         devices, validate, execute, on_event, **kwargs)
+            if not result.get("success"):
+                return result
+            validate()
+            serial = _physical_serial(devices, snapshot["usb_port_path"], probe_devices)
+            fingerprint = _read_fingerprint(serial, run_local_command, "ro.system.build.fingerprint")
+        if not fingerprint or (expected and fingerprint != expected):
+            raise ValueError("GSI System Fingerprint verification failed")
+        return {**result, "system_fingerprint": fingerprint}
+    except Exception as exc:
+        return {**result, "success": False, "flash_success": True, "stage": "GSI_RECOVERY_FAILED",
+                "reconcile_required": True, "error": f"GSI 镜像已烧写，恢复或最终验证失败：{exc}；无需重新烧写"}

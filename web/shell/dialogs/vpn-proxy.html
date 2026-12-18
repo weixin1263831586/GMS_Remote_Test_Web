@@ -92,6 +92,23 @@
                 </div>
                 <p class="vpn-proxy-hint" id="vpn-proxy-allow-note">移除仅删除对应授权规则；共享网段单独成行。修改授权将重启防火墙和代理，短暂中断现有连接。</p>
             </section>
+            <section class="vpn-proxy-panel-section" aria-label="客户端身份审核">
+                <details id="vpn-proxy-identities-details">
+                    <summary>客户端身份审核（指纹核对）<span class="vpn-proxy-hint" id="vpn-proxy-identities-note">展开后手动加载，不自动轮询</span></summary>
+                    <div class="vpn-proxy-panel-heading">
+                        <span class="vpn-proxy-hint">指纹需通过可信渠道逐字核对后再批准；来源 IP 仅供参考，不作为信任依据。</span>
+                        <button type="button" class="btn-xxs" id="vpn-proxy-identities-refresh" data-click="refreshVpnProxyIdentities" data-busy-size="plain">加载 / 刷新列表</button>
+                    </div>
+                    <div class="vpn-proxy-table-wrap">
+                        <table aria-label="客户端身份指纹审核">
+                            <thead><tr><th>客户端指纹（SHA-256，完整）</th><th>状态</th><th>来源 IP（参考）</th><th>最后活跃</th><th>当前版本回执</th><th>操作</th></tr></thead>
+                            <tbody id="vpn-proxy-identities"><tr><td colspan="6">展开后点击“加载 / 刷新列表”手动获取</td></tr></tbody>
+                        </table>
+                    </div>
+                    <p class="vpn-proxy-hint" id="vpn-proxy-identities-state">尚未加载</p>
+                    <p class="vpn-proxy-hint">待审核可批准或拒绝；已注册可吊销；已屏蔽仅可解除屏蔽以允许重新申请。审批只管理回执身份信任，不改变代理访问或授权白名单。</p>
+                </details>
+            </section>
             <section class="vpn-proxy-panel-section" aria-label="客户端网络分流">
                 <div class="vpn-proxy-panel-heading"><strong>客户端网络分流（Mihomo）</strong><span id="vpn-proxy-routing-state" class="vpn-proxy-hint">等待确认</span></div>
                 <div class="vpn-proxy-install-list">
@@ -115,27 +132,27 @@
                     <p class="vpn-proxy-hint" id="vpn-proxy-routing-history">发布历史待确认</p>
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-signed-policy-url">签名策略地址</label>
-                        <input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="签名策略未发布或未确认" />
-                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxySignedPolicy" data-busy-size="short">复制</button>
+                        <input class="entry-field" type="text" id="vpn-proxy-signed-policy-url" readonly placeholder="正在确认签名策略" />
+                        <button type="button" class="btn-xxs tech-row-action" id="vpn-proxy-signed-policy-url-copy" data-click="copyVpnProxySignedPolicy" data-busy-size="short" disabled>复制</button>
                     </div>
                 </div>
-                <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">签名客户端需从可信渠道取得运行时和公钥，首次注册后由公共运行时自动同步策略，应用代理指向 127.0.0.1:17890。发布不代表客户端实际生效；新版客户端必须校验签名。</p>
+                <p class="vpn-proxy-hint" id="vpn-proxy-routing-note">签名策略发布后由客户端自动同步并校验签名。发布成功不代表客户端实际生效。</p>
             </section>
             <section class="vpn-proxy-panel-section vpn-proxy-install-section" aria-label="新客户端接入">
-                <div class="vpn-proxy-panel-heading"><strong>新客户端部署</strong><span class="vpn-proxy-hint">复制完整安装命令到目标设备运行</span></div>
+                <div class="vpn-proxy-panel-heading"><strong>新客户端部署</strong><span id="vpn-proxy-install-state" class="vpn-proxy-hint" role="status">正在确认安装命令</span></div>
                 <div class="vpn-proxy-install-list">
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-linux-command"><span class="vpn-proxy-install-glyph" aria-hidden="true">🐧</span>Ubuntu</label>
-                        <input type="text" id="vpn-proxy-linux-command" readonly placeholder="安装服务不可用" title="单行完整部署命令" />
-                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyLinux" data-busy-size="short">复制</button>
+                        <input type="text" id="vpn-proxy-linux-command" class="entry-field" readonly placeholder="正在确认安装命令" />
+                        <button type="button" class="btn-xxs tech-row-action" id="vpn-proxy-linux-command-copy" data-click="copyVpnProxyLinux" data-busy-size="short" disabled>复制</button>
                     </div>
                     <div class="vpn-proxy-install-row">
                         <label for="vpn-proxy-windows-command"><span class="vpn-proxy-install-glyph" aria-hidden="true"><svg class="tech-brand-icon" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3 6.5 14.1 5v10H3zM16 4.7 29 3v12H16zM3 17h11.1v10L3 25.5zM16 17h13v12l-13-1.7z"/></svg></span>Windows</label>
-                        <input type="text" id="vpn-proxy-windows-command" readonly placeholder="安装服务不可用" title="单行完整部署命令" />
-                        <button type="button" class="btn-xxs tech-row-action" data-click="copyVpnProxyWindows" data-busy-size="short">复制</button>
+                        <input type="text" id="vpn-proxy-windows-command" class="entry-field" readonly placeholder="正在确认安装命令" />
+                        <button type="button" class="btn-xxs tech-row-action" id="vpn-proxy-windows-command-copy" data-click="copyVpnProxyWindows" data-busy-size="short" disabled>复制</button>
                     </div>
                 </div>
-                <p class="vpn-proxy-hint">仅在可信签名策略已发布时提供公共客户端安装命令。先通过可信渠道准备完整客户端代码及 trusted-public.pem，在其目录运行。旧部署请先升级并发布签名策略；不再生成远程脚本执行命令。</p>
+                <p class="vpn-proxy-hint">先安装 Python 3.10+ 与 cryptography，再复制对应平台的一键命令执行。命令会下载安装脚本并校验固定 SHA-256，安装脚本再校验并安装内置根公钥的客户端运行时；无需提前准备本地源码目录。应用代理地址：127.0.0.1:17890。</p>
             </section>
         </div>
         <div class="modal-buttons tech-dialog-actions">

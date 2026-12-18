@@ -240,7 +240,7 @@ def release_device_operation_claim(source_id: str, records: list[dict]) -> int:
     """
     if not source_id:
         return 0
-    released = 0
+    recorded = []
     for record in records:
         if str(record.get("source_id") or "") != source_id:
             continue
@@ -248,16 +248,12 @@ def release_device_operation_claim(source_id: str, records: list[dict]) -> int:
         lease_id = str(record.get("id") or "")
         generation = record.get("generation")
         if not device_key or not lease_id or generation is None:
-            continue
-        if device_lock_manager.registry.release_lease_if_current(
-            device_key,
-            lease_id,
-            int(generation),
-            source_id,
-            status="released",
-        ):
-            released += 1
-    return released
+            return 0
+        recorded.append((device_key, lease_id, int(generation)))
+    if recorded and device_lock_manager.registry.release_source_if_current(source_id, recorded):
+        return len(recorded)
+    return 0
+
 
 
 def audit_device_operation(

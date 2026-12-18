@@ -10,6 +10,7 @@ import json
 import re
 from pathlib import Path
 
+
 VERSION_RE = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 CLI_SOURCE_LINE = 'GMS_RT_VERSION="$(python3 "$_gms_runtime_dir/gms_agent/version.py")" || { return 2 2>/dev/null || exit 2; }'
 

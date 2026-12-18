@@ -31,6 +31,11 @@
 /* Action icons follow their button text color; disabled actions remain muted. */
 :is(body, .page-ui-rework, .tech-dialog) :is(.btn-primary, .btn-danger) > svg.ui-icon { color: inherit; }
 :is(body, .page-ui-rework, .tech-dialog) button:disabled > svg.ui-icon { color: var(--text-muted); }
+/* Icon-only actions must read as their button tone, not the palette above.
+   The palette rule reaches (0,3,2) through its :has(use) argument, so this
+   rule mirrors that specificity and sits later to win the cascade; span
+   children keep inheriting through the geometry rule above. */
+:is(body, .page-ui-rework, .tech-dialog) .ui-icon-button > svg.ui-icon:has(> use) { color: inherit; }
 
 /* The shared .page-header-row > .section-title gap (6px) is the only spacing between page icon and label. */
 .page-title-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; flex: none; margin-right: 0; line-height: 1; }
@@ -70,15 +75,16 @@ button.ui-icon-button--quiet:hover:not(:disabled) {
     border-color: transparent;
     color: var(--text-primary);
 }
+/* The quiet icon button has no label; its hover tint is the whole feedback.
+   Flip it instantly instead of fading: a 150ms background transition on a
+   dense 24px glyph target reads as lag and breaks immediate hover state. */
+button.ui-icon-button--quiet { transition: none; }
 button.ui-icon-button--quiet:active:not(:disabled) {
     background: var(--lighter-bg);
     color: var(--primary-light);
 }
 button.ui-icon-button:disabled { opacity: var(--ui-disabled-opacity); cursor: not-allowed; }
 button.ui-icon-button--dialog { height: var(--ui-control-height-dialog); min-height: var(--ui-control-height-dialog); width: var(--ui-control-height-dialog); min-width: var(--ui-control-height-dialog); }
-@media (max-width: 480px) {
-    button.ui-icon-button--dialog { height: var(--ui-control-height); min-height: var(--ui-control-height); width: var(--ui-control-height); min-width: var(--ui-control-height); }
-}
 button.ui-icon-button--dense,
 .ui-icon-select.ui-icon-button--dense,
 .ui-dashboard .header-toolbar button.ui-icon-button { height: var(--ui-control-height-dense); width: var(--ui-control-height-dense); min-width: var(--ui-control-height-dense); }
@@ -213,6 +219,11 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
 .ui-status.is-info { --status-color: var(--info-color); }
 .ui-status.is-accent { --status-color: var(--primary-light); }
 .ui-status .ui-icon { width: 13px; height: 13px; }
+/* Compact staged-task display shares the ordinary control and spacing roles. */
+.ui-task-stage-grid { margin-block-start: var(--ui-spacing-sm); gap: 0 var(--ui-spacing-md); }
+.ui-task-stage-row { display: flex; align-items: center; min-width: 0; min-height: var(--ui-control-height); gap: var(--ui-spacing-sm); }
+.ui-task-stage-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ui-task-stage-row > :is(.ui-meta, .ui-status) { flex: none; white-space: nowrap; }
 :is(body, .page-ui-rework, .tech-dialog) :is(.ui-status, .device-status) svg.ui-icon:has(> use) { color: inherit; }
 .btn-danger-quiet {
     color: var(--danger-color);
@@ -546,8 +557,12 @@ table.ui-table--scroll-rows {
 table.ui-table--scroll-rows > thead {
     display: block;
     flex: 0 0 auto;
+}
+table.ui-table--scroll-rows > thead,
+.ui-table-fixed-head {
     background: var(--ui-table-header-bg);
 }
+.ui-table-fixed-head { color: var(--ui-table-header-text); }
 table.ui-table--scroll-rows > tbody {
     display: block;
     flex: 1 1 auto;
@@ -907,6 +922,65 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     :is(.inventory-stat-icon, .workbench-stat-icon, .ui-kpi-icon) .ui-icon { width: 20px; height: 20px; }
 }
 
+/* Task detail layout composes the existing compact metadata, tab and log roles. */
+.ui-task-detail-body {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    padding: var(--ui-spacing-sm);
+    overflow: hidden;
+}
+.ui-task-detail-body > :not(.ui-workspace-content) { flex-shrink: 0; }
+.ui-task-detail-summary .ui-task-kpi-success { color: var(--success-color); }
+.ui-task-detail-summary .ui-task-kpi-danger { color: var(--danger-color); }
+.ui-task-detail-error { margin: 0; color: var(--danger-color); overflow-wrap: anywhere; max-height: 3em; overflow: auto; }
+.ui-task-detail-content {
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--darker-bg);
+    color: var(--text-primary);
+    overflow: auto;
+}
+.ui-task-detail-content[hidden] { display: none; }
+.ui-task-artifacts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ui-spacing-sm); min-width: 0; }
+.ui-task-artifact-panel > strong { flex: none; white-space: nowrap; }
+.ui-task-artifact-panel > .ui-task-artifacts {
+    flex-wrap: nowrap;
+}
+.ui-task-artifact-panel .ui-task-artifact {
+    flex: none;
+    max-width: none;
+    white-space: nowrap;
+}
+.ui-task-artifact {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ui-spacing-xs);
+    min-height: var(--ui-control-height-dense);
+    max-width: 100%;
+    padding: 0 var(--ui-button-inset);
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-control);
+    color: var(--text-primary);
+    background: var(--light-bg);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+.ui-task-artifact:hover { border-color: var(--primary-color); color: var(--primary-light); }
+.ui-task-artifact .ui-icon { flex: none; }
+@media (max-width: 700px), (max-height: 560px) {
+    .ui-task-detail-body { overflow: auto; }
+    .ui-task-detail-body > .ui-workspace-content { min-height: 30vh; }
+    .ui-task-detail-body .ui-log-toolbar { flex-wrap: wrap; }
+    .ui-task-detail-body .ui-log-actions { flex-wrap: wrap; }
+}
+
 /* Shared empty states and log toolbars; log scrolling and action order stay local. */
 :is(.ui-empty-state, .empty-message, .suite-empty, .ui-dashboard .empty-state, .event-log-empty) {
     color: var(--text-secondary);
@@ -944,7 +1018,7 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     flex-wrap: wrap;
     min-width: 0;
     max-width: 100%;
-    gap: var(--ui-spacing-xs);
+    gap: var(--ui-spacing-sm);
 }
 :where(.ui-dashboard) .filter-bar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ui-spacing-sm); }
 .ui-dashboard .header-toolbar.workspace-actions {
@@ -966,7 +1040,7 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     flex: 0 0 auto;
     flex-wrap: nowrap;
     justify-content: flex-end;
-    gap: var(--ui-spacing-xs);
+
     padding-left: 9px;
     margin-left: 1px;
     border-left: 1px solid var(--border-color);
@@ -999,6 +1073,8 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 }
 .ui-table-actions > button > .ui-icon {
     flex: none;
+    width: 11px;
+    height: 11px;
 }
 .ui-pagination {
     display: flex;
@@ -1067,7 +1143,7 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 
 /* Title-level view and layout switchers share one segmented capsule. */
 .ui-segmented { box-sizing: border-box; display: flex; align-items: center; gap: 0; padding: 0; height: var(--ui-control-height-dense); border: 0; box-shadow: inset 0 0 0 1px var(--border-color); border-radius: var(--ui-radius-control); background: var(--darker-bg); overflow: hidden; }
-.ui-segmented .btn-xs { box-sizing: border-box; height: var(--ui-control-height-dense); min-height: var(--ui-control-height-dense); max-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset); border: 0; border-radius: 0; background: transparent; box-shadow: none; transition: none; }
+.ui-segmented .btn-xs { box-sizing: border-box; height: var(--ui-control-height-dense); min-height: var(--ui-control-height-dense); max-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset); border: 0; border-radius: 0; background: transparent; box-shadow: none; transition: none; white-space: nowrap; }
 .ui-segmented > div { display: flex; align-items: stretch; border-left: 1px solid var(--border-color); }
 .ui-segmented > div > .btn-xs { flex: 1; }
 .ui-segmented > .btn-xs + .btn-xs { border-left: 1px solid var(--border-color); }
@@ -1144,6 +1220,27 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     overscroll-behavior-x: contain;
 }
 .ui-detail-strip-group { display: contents; }
+/* The compact grid form of a detail table has one horizontal viewport and
+   one shared column schema. Fixed minima prevent value-driven reflow;
+   fractional tracks fill wide viewports. Native table.ui-detail-table keeps
+   its existing key/value table layout. */
+div.ui-detail-table {
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+}
+div.ui-detail-table > .ui-workspace-toolbar {
+    display: grid;
+    grid-template-columns: var(--ui-detail-columns, minmax(0, 1fr));
+    min-width: 0;
+}
+div.ui-detail-table .ui-detail-pair--compact {
+    min-width: 0;
+}
+div.ui-detail-table .ui-detail-pair--compact > .ui-meta {
+    white-space: nowrap;
+}
 .ui-detail-pair.ui-detail-pair--compact {
     box-sizing: border-box;
     flex: 0 0 auto;
@@ -1182,3 +1279,50 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 .ui-workspace-search { position: relative; }
 .ui-workspace-search > input { flex: 1 1 auto; min-width: 0; max-width: 320px; }
 .ui-workspace-search-results { display: none; position: absolute; inset-block-start: 100%; inset-inline-end: 0; width: min(100%, 520px); max-height: 200px; overflow: auto; z-index: 1000; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); background: var(--card-bg); box-shadow: var(--shadow-md); }
+
+/* Shared semantic suite palette: list, selected suite and report type. */
+:is(.suite-type-badge, .suite-header-type, .reports-type-cell, .suite-type-option) {
+    --suite-type-color: var(--text-secondary);
+    --suite-type-bg: color-mix(in srgb, var(--text-secondary) 12%, transparent);
+    color: var(--suite-type-color);
+}
+:is(.suite-type-badge, .suite-header-type, .reports-type-cell, .suite-type-option)[data-type="cts"] {
+    --suite-type-color: var(--primary-light);
+    --suite-type-bg: color-mix(in srgb, var(--primary-color) 20%, transparent);
+}
+:is(.suite-type-badge, .suite-header-type, .reports-type-cell, .suite-type-option)[data-type="apts"] {
+    --suite-type-color: var(--ui-icon-violet);
+    --suite-type-bg: color-mix(in srgb, var(--ui-icon-violet) var(--ui-status-bg-percent), transparent);
+}
+:is(.suite-type-badge, .suite-header-type, .reports-type-cell, .suite-type-option)[data-type="gts"] {
+    --suite-type-color: var(--ui-icon-cyan);
+    --suite-type-bg: color-mix(in srgb, var(--ui-icon-cyan) var(--ui-status-bg-percent), transparent);
+}
+:is(.suite-type-badge, .suite-header-type, .reports-type-cell, .suite-type-option):is([data-type="cts-v"], [data-type="vts"]) {
+    --suite-type-color: var(--info-color);
+    --suite-type-bg: color-mix(in srgb, var(--info-color) var(--ui-status-bg-percent), transparent);
+}
+:is(.suite-type-badge, .suite-header-type, .reports-type-cell, .suite-type-option)[data-type="sts"] {
+    --suite-type-color: var(--warning-color);
+    --suite-type-bg: color-mix(in srgb, var(--warning-color) var(--ui-status-bg-percent), transparent);
+}
+:is(.suite-type-badge, .suite-header-type, .reports-type-cell, .suite-type-option)[data-type="xts"] {
+    --suite-type-color: var(--danger-color);
+    --suite-type-bg: color-mix(in srgb, var(--danger-color) 16%, transparent);
+}
+:is(.suite-type-badge,.suite-header-type).ui-status {
+    --status-color: var(--suite-type-color);
+    background: var(--suite-type-bg);
+    flex-shrink: 0;
+    justify-content: center;
+}
+
+
+/* Independent actions own spacing at the group, not at individual buttons.
+   Keep actual segmented capsules and compact table rows in their existing roles. */
+:is(.ui-action-group, .ui-table-actions, .ui-toolbar-actions, .ui-workspace-toolbar,
+    .workspace-actions, .page-header-actions, .modal-window-header-actions,
+    .tech-header-actions, .modal-buttons, .modal-footer, .modal-actions,
+    .tech-dialog-footer, .ui-segmented) > button {
+    margin-inline: 0;
+}

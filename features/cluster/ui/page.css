@@ -1,4 +1,4 @@
-*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--page-background);color:var(--text);}header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border);background:var(--panel)}h1{margin:0 0 3px}h2{margin:0}p{margin:0;color:var(--muted)}main{display:flex;flex-direction:column;gap:var(--ui-spacing-sm);height:100%;overflow:hidden}section{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:var(--ui-spacing-md)}.actions,.section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.section-head{margin-bottom:12px}.section-head h2+p{margin-top:3px;}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-spacing-sm)}.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:12px}.meta{display:block;margin-top:var(--ui-spacing-sm);color:var(--muted)}.capabilities{margin-top:9px;display:flex;gap:5px;flex-wrap:wrap}.cap{padding:2px 6px;border-radius:3px;background:var(--lighter-bg);color:var(--text-secondary);}.cap.ok{color:var(--green)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.table-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--ui-radius-card)}table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}.form-row{display:flex;gap:7px;flex-wrap:wrap}.hint{margin-top:8px;}.command-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px}.command-box code{flex:1;overflow:auto;white-space:nowrap;color:var(--text-primary)}pre{max-height:330px;overflow:auto;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px;padding:10px;white-space:pre-wrap}.deploy-progress{color:var(--yellow)}#toast{position:fixed;right:18px;bottom:18px;background:var(--lighter-bg);padding:9px 13px;border-radius:5px;display:none;z-index:10}#toast.show{display:block}@media(max-width:900px){.grid{grid-template-columns:1fr}}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--page-background);color:var(--text);}header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border);background:var(--panel)}h1{margin:0 0 3px}h2{margin:0}p{margin:0;color:var(--muted)}main{display:flex;flex-direction:column;gap:var(--ui-spacing-sm);height:100%;overflow:hidden}section{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:var(--ui-spacing-md)}.actions,.section-head{display:flex;align-items:center;justify-content:space-between;gap:var(--ui-spacing-sm)}.section-head{margin-bottom:12px}.section-head h2+p{margin-top:3px;}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-spacing-sm)}.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:12px}.meta{display:block;margin-top:var(--ui-spacing-sm);color:var(--muted)}.capabilities{margin-top:9px;display:flex;gap:5px;flex-wrap:wrap}.cap{padding:2px 6px;border-radius:3px;background:var(--lighter-bg);color:var(--text-secondary);}.cap.ok{color:var(--green)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.table-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--ui-radius-card)}table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}.form-row{display:flex;gap:7px;flex-wrap:wrap}.hint{margin-top:8px;}.command-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px}.command-box code{flex:1;overflow:auto;white-space:nowrap;color:var(--text-primary)}pre:not(.ui-task-detail-content){max-height:330px;overflow:auto;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px;padding:10px;white-space:pre-wrap}.deploy-progress{color:var(--yellow)}#toast{position:fixed;right:18px;bottom:18px;background:var(--lighter-bg);padding:9px 13px;border-radius:5px;display:none;z-index:10}#toast.show{display:block}@media(max-width:900px){.grid{grid-template-columns:1fr}}
 :where(a[href],input,select,textarea,[tabindex]):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible{outline:2px solid var(--blue);outline-offset:2px}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 .dash-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--ui-spacing-sm)}
 .dash-stat-card .num{white-space:nowrap}
@@ -69,7 +69,6 @@
     border-color: var(--border); box-shadow: none;
 }
 :where(td) { border-color: var(--border); }
-::selection { background: var(--ui-filter-selected-bg); color: var(--text); }
 
 /* 主机集群：KPI/数据面板与设备库存卡同构，保持 Dashboard/Management 原位。 */
 
@@ -165,10 +164,6 @@
 #tab-management #suites-table td:last-child{max-width:320px;overflow:hidden;text-overflow:ellipsis}
 #tab-management .section-head-copy{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;flex-wrap:nowrap;flex:1 1 auto}
 #tab-management .section-head-copy > p{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text-muted)}
-#tab-management #detail{padding:0 12px 14px;overflow:visible;flex:none}
-#tab-management #detail .section-head{margin:0 -12px 10px}
-#tab-management #detail .meta{display:flex;flex-wrap:wrap;gap:10px}
-#tab-management #detail pre{max-height:250px}
 .cluster-main input:not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible,.cluster-main select:focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 @media(max-width:1380px){#dashboard .dash-charts-row{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}}
 @media(max-width:1150px){#dashboard,#tab-dashboard{height:auto}#dashboard .dash-charts-row{grid-template-columns:1fr;flex:none}#dashboard .dash-panel{min-height:260px}#dashboard .dash-row-bottom>.dash-panel:first-child{min-height:330px}#dashboard .dash-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -196,10 +191,14 @@
    This panel must not introduce a second, outer page scrollbar. */
 #tab-management{position:relative;min-height:0;min-width:0;flex:1 1 0}
 #tab-management .cluster-management-grid>.cluster-pnl{min-width:0;min-height:0;height:100%}
-#tab-management #detail:not([hidden]){position:absolute;inset:var(--ui-spacing-md);z-index:35;max-height:none;min-height:0;flex:none;padding:0 var(--ui-spacing-md) var(--ui-spacing-md);overflow:auto;overscroll-behavior:contain;box-shadow:var(--shadow-lg)}
-#tab-management #detail .section-head{position:sticky;top:0;z-index:2;background:var(--light-bg)}
-#tab-management #close-job-detail{margin-left:8px;flex:none;padding:3px 8px;}
-@media(max-width:700px){#tab-management .cluster-management-grid{gap:var(--ui-spacing-sm)}#tab-management #detail:not([hidden]){inset:var(--ui-spacing-sm)}}
+/* The Shell owns the outside perimeter. Match the shared gap below the tab
+   header and fill the remaining management workspace without inventory bleed. */
+#tab-management #detail:not([hidden]){position:absolute;inset-block:var(--ui-page-edge) 0;inset-inline:0;z-index:35;max-height:none;min-height:0;flex:none;box-shadow:var(--shadow-lg)}
+#tab-management #detail .section-head{flex-shrink:0;background:var(--light-bg)}
+/* Job metadata is a six-column business schema; geometry is owned by
+   the shared detail-table role, independent of each field's text length. */
+.cluster-task-detail .ui-detail-table{--ui-detail-columns:minmax(340px,3.4fr) minmax(220px,2.2fr) minmax(220px,2.2fr) minmax(110px,1.1fr) minmax(180px,1.8fr) minmax(140px,1.4fr)}
+@media(max-width:700px){#tab-management .cluster-management-grid{gap:var(--ui-spacing-sm)}}
 
 
 /* Cluster first paint: local, lightweight placeholders instead of a viewport-wide
@@ -270,8 +269,6 @@ html[data-cluster-initial-tab="management"] #cluster-toolbar #show-onboarding[hi
 @media(max-width:560px){
   #cluster-toolbar #refresh,
   #tab-management #reload-library{
-    height:var(--ui-touch-target-height);
-    min-height:var(--ui-touch-target-height);
     padding-inline:12px;
   }
 }
@@ -358,3 +355,5 @@ html[data-cluster-initial-tab="management"] #cluster-toolbar #show-onboarding[hi
 #tab-management .cluster-pnl:has(#jobs) th:nth-child(6){width:148px}
 #tab-management .cluster-pnl:has(#jobs) th:nth-child(7){width:var(--job-action-column-width)}
 #tab-management .cluster-pnl:has(#jobs) .ui-table :is(th,td):is(:nth-child(4),:nth-child(7)){text-align:center}
+#deploy-error,#config-error{white-space:pre-wrap}
+#deploy-error{max-height:220px;overflow:auto}

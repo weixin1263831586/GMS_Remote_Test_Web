@@ -52,9 +52,7 @@ router = APIRouter()
 
 
 def _help_or_continue(help: bool, method: str, path: str):
-    if runtime.generate_help_or_continue is None:
-        return None
-    return runtime.generate_help_or_continue(help, method, path)
+    return runtime.help_or_continue(help, method, path)
 
 
 def _api_success(data=None, message="操作成功"):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 from typing import Any
@@ -16,6 +17,7 @@ from features.test_execution import SuiteApkAnalyzeRequest
 from features.users import owner_id_from_request
 from foundation.error_model import record_internal_error
 from foundation.tasks import run_owned_thread
+from foundation.timestamps import utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -76,6 +78,14 @@ def _normalize_failure(raw_failure: dict[str, Any], index: int = 0) -> dict[str,
         "error_message": str(reason or ""),
         "stack_trace": str(stack_trace or ""),
     }
+
+
+def _failure_group_key(failure: dict[str, Any]) -> str:
+    raw = "\x1f".join(
+        str(failure.get(field) or "")
+        for field in ("module", "test_name", "error_message", "stack_trace")
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
 async def _analyze_saved_report(
@@ -352,10 +362,29 @@ async def _run_failure_analysis_pipeline(
         unique.setdefault(key, []).append(failure)
     groups = list(unique.values())
     selected = groups[:MAX_DIAGNOSIS_GROUPS]
+    checkpoints = session.setdefault("failure_analysis_checkpoints", {})
+    report_checkpoint = checkpoints.setdefault(
+        report_timestamp, {"groups": {}, "updated_at": ""},
+    )
+    saved_groups = report_checkpoint.setdefault("groups", {})
     diagnoses = []
+    resumed_groups = 0
     for group in selected:
-        outcome = await _diagnose_report_failure(session, report, analysis, group[0], request)
-        diagnoses.append({"failure_indices": [item["index"] for item in group], "diagnosis": outcome})
+        group_key = _failure_group_key(group[0])
+        cached = saved_groups.get(group_key) if isinstance(saved_groups.get(group_key), dict) else None
+        if cached and cached.get("diagnosis") is not None:
+            outcome = cached["diagnosis"]
+            resumed_groups += 1
+        else:
+            outcome = await _diagnose_report_failure(session, report, analysis, group[0], request)
+            if outcome is not None:
+                saved_groups[group_key] = {**(cached or {}), "diagnosis": outcome}
+                report_checkpoint["updated_at"] = utc_iso()
+        diagnoses.append({
+            "group_key": group_key,
+            "failure_indices": [item["index"] for item in group],
+            "diagnosis": outcome,
+        })
     diagnosis = diagnoses[0]["diagnosis"]
     result["diagnosis"] = diagnosis
     result["diagnoses"] = diagnoses
@@ -365,6 +394,7 @@ async def _run_failure_analysis_pipeline(
         "unparsed_failures": total_failures - len(failures),
         "attempted_groups": len(selected),
         "completed_groups": len(completed_diagnoses),
+        "resumed_groups": resumed_groups,
         "omitted_groups": len(groups) - len(selected),
         "diagnosed_failures": sum(len(item["failure_indices"]) for item in completed_diagnoses),
     }
@@ -373,6 +403,12 @@ async def _run_failure_analysis_pipeline(
         deadline = time.monotonic() + APK_POLL_BUDGET_SECONDS
         for group, item in zip(selected, diagnoses):
             if item["diagnosis"] is None:
+                continue
+            group_key = item["group_key"]
+            cached = saved_groups.get(group_key) if isinstance(saved_groups.get(group_key), dict) else {}
+            if cached.get("apk_source_status") in {"source_found", "source_unavailable"}:
+                item["apk_source_analysis"] = cached.get("apk_source_analysis")
+                item["apk_source_status"] = cached["apk_source_status"]
                 continue
             if time.monotonic() >= deadline:
                 item["apk_source_status"] = "budget_exhausted"
@@ -383,6 +419,13 @@ async def _run_failure_analysis_pipeline(
             item["apk_source_analysis"] = apk_result
             snippet = (apk_result or {}).get("snippet") or {}
             item["apk_source_status"] = "source_found" if snippet.get("snippet") else "source_unavailable"
+            saved_groups[group_key] = {
+                **cached,
+                "diagnosis": item["diagnosis"],
+                "apk_source_analysis": apk_result,
+                "apk_source_status": item["apk_source_status"],
+            }
+            report_checkpoint["updated_at"] = utc_iso()
         result["apk_source_analysis"] = next(
             (item["apk_source_analysis"] for item in diagnoses if item.get("apk_source_analysis")), None,
         )

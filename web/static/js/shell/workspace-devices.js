@@ -346,11 +346,16 @@ window.GmsResources.listen(window, 'gms:workspace-context', event => {
     // manual test controller (which also owns the Stop action).
     const explicitTestNavigation = contextSource === 'navigate' && context.origin_page === 'test'
         && !context.automation_run_id;
-    if (explicitTestNavigation && contextJobId && contextJobId !== state.clusterJobId) {
-        state.clusterJobId = contextJobId;
-        resetClusterEventCursor();
-        window.gmsWritePrivateStorage('active_cluster_job', contextJobId, true);
-        wakeTestStatusPolling();
+    if (explicitTestNavigation && contextJobId) {
+        if (contextJobId !== state.clusterJobId) {
+            state.clusterJobId = contextJobId;
+            resetClusterEventCursor();
+            window.gmsWritePrivateStorage('active_cluster_job', contextJobId, true);
+            wakeTestStatusPolling();
+        }
+        // Navigation selects the test output; background status updates must
+        // not override the user's subsequent manual log-tab selection.
+        switchLogTab('module');
     }
 
     const previousWorker = previous.scope_mode === 'cluster'
@@ -914,42 +919,7 @@ function renderTestSuitesDropdown({persistSelection = false} = {}) {
     // valid for the current test type.
     const previousSelection = selectElement?.value || '';
 
-    // 清空现有选项
-    selectElement.innerHTML = '';
-
-    // 添加空选项作为默认值
-    const emptyOption = document.createElement('option');
-    emptyOption.value = '';
-    emptyOption.textContent = '';
-    emptyOption.disabled = true;
-    emptyOption.selected = true;
-    selectElement.appendChild(emptyOption);
-
-    // 按测试类型分组
-    const groupedSuites = {};
-    testSuitesCache.forEach(suite => {
-        // GTS-ROOT 使用 GTS 分组
-        const groupType = suite.test_type.toLowerCase() === 'gts-root' ? 'gts' : suite.test_type.toLowerCase();
-        if (!groupedSuites[groupType]) {
-            groupedSuites[groupType] = [];
-        }
-        groupedSuites[groupType].push(suite);
-    });
-
-    // 添加分组选项
-    Object.keys(groupedSuites).sort().forEach(testType => {
-        const group = document.createElement('optgroup');
-        group.label = testType.toUpperCase();
-
-        groupedSuites[testType].forEach(suite => {
-            const option = document.createElement('option');
-            option.value = suite.tools_path;
-            option.textContent = suite.tools_path;
-            group.appendChild(option);
-        });
-
-        selectElement.appendChild(group);
-    });
+    renderGroupedSuiteOptions(selectElement, testSuitesCache, {includeEmpty: true});
 
     // 渲染完成后恢复原选择（仍存在且匹配当前测试类型时），
     // 否则按当前测试类型自动选择。

@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 
 from features.devices import device_lock_manager, parse_adb_device_states
+from foundation.aoa_recovery_policy import format_aoa_recovery_log_line
 from foundation.cluster_port import (
     FirmwareRecoveryResult,
     PreparedFirmwareRecovery,
@@ -17,6 +18,7 @@ from foundation.cluster_port import (
     run_local_firmware_recovery,
 )
 from foundation.command_result import remote_work_unconfirmed
+from foundation.common_utils import strip_ansi_codes
 from foundation.error_model import ApiError
 from foundation.networking import is_local_host
 from foundation.remote_execution import (
@@ -29,21 +31,15 @@ from foundation.websocket_registry import has_notification_target
 
 from . import runtime
 from .usbip_transport import (
+    USB_ACCESS_PENDING,
     wait_for_rockusb_loader_exit,
     wait_for_single_rockusb_loader,
 )
 
 
-_ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-
-
-def _strip_ansi(text: str) -> str:
-    return _ANSI_ESCAPE_RE.sub("", text or "")
-
-
 def _single_rockusb_location(output: str) -> tuple[str, str] | None:
     """Fail closed on ambiguous, malformed or serial-less extra devices in tool ld."""
-    clean = _strip_ansi(output)
+    clean = strip_ansi_codes(output)
     count = re.search(r"List of rockusb connected\s*\(\s*(\d+)\s*\)", clean, re.I)
     rows = re.findall(
         r"\bDevNo\s*=\s*\d+[^\r\n]*?\bLocationID\s*=\s*([0-9A-Fa-f]+)\s+Mode\s*=\s*(Loader|Maskrom)\b",
@@ -79,7 +75,7 @@ async def _wait_erase_rockusb_exit(ssh, tool: str, *, timeout: float = 180) -> t
         probe = await asyncio.to_thread(
             runtime.ssh_manager.execute_command, ssh, f"{tool} ld", timeout=8,
         )
-        detail = _strip_ansi(probe.stdout or probe.stderr or "")
+        detail = strip_ansi_codes(probe.stdout or probe.stderr or "")
         if probe.ok and re.search(r"List of rockusb connected\s*\(\s*0\s*\)", detail, re.I):
             return True, detail
         if time.monotonic() >= deadline:
@@ -150,7 +146,9 @@ async def run_local_firmware_batch(
             adb_probe = await asyncio.to_thread(
                 runtime.ssh_manager.execute_command, ssh, "adb devices", timeout=8,
             )
-            if adb_probe.ok and device in parse_adb_device_states(adb_probe.stdout):
+            if detail == USB_ACCESS_PENDING:
+                wait_error = detail
+            elif adb_probe.ok and device in parse_adb_device_states(adb_probe.stdout):
                 wait_error = (
                     "目标设备未停留在 Loader（已恢复 ADB，"
                     "设备协议快照可能已过期，请刷新设备列表后重试）"
@@ -173,7 +171,7 @@ async def run_local_firmware_batch(
         if not reverified:
             results.append({
                 "device": device, "success": False, "stage": "RECONFIRM_LOADER",
-                "error": (
+                "error": reverify_detail if reverify_detail == USB_ACCESS_PENDING else (
                     "Loader 唯一性复核失败：烧写启动前检测到其他设备同时"
                     "处于 Loader，为避免错烧已中止"
                 ),
@@ -186,7 +184,7 @@ async def run_local_firmware_batch(
         async def on_line(
             line: str, log_type: str, *, _device=device, _buffer=output_buffer,
         ) -> None:
-            clean = _strip_ansi(line).strip()
+            clean = strip_ansi_codes(line).strip()
             if not clean:
                 return
             _buffer.append(clean)
@@ -338,28 +336,29 @@ async def run_local_firmware_batch(
     return results, (failed.get("error") if failed else None)
 
 
-def prepare_recovery(request, form, client_id, devices, config) -> PreparedFirmwareRecovery | None:
+def prepare_recovery(request, form, client_id, devices, config, *, source_id: str) -> PreparedFirmwareRecovery | None:
     profile_id = str(form.get("aoa_profile_id") or "").strip()
     if not profile_id:
         return None
     if not is_local_host(runtime.config_manager.get_ubuntu_host(config)):
         raise ApiError.conflict("烧写后 AOA 恢复请使用设备所在 Worker 的烧写入口")
     return prepare_local_firmware_recovery(
-        request, client_id, devices, profile_id, form.get("aoa_boot_wait_seconds", 60))
+        request, client_id, devices, profile_id, form.get("aoa_boot_wait_seconds", 60), source_id=source_id)
 
 
 async def recover_after_burn(prepared: PreparedFirmwareRecovery, client_id: str, results: list) -> FirmwareRecoveryResult:
     loop = asyncio.get_running_loop()
 
-    async def emit(event):
+    async def emit(line: str):
         await runtime.safe_websocket_send(client_id, {
             "type": "log_update", "log_type": "info",
-            "log": f"AOA {event.get('phase', '')} {event.get('index', 0)}/{event.get('total', 0)} "
-                   f"{event.get('command', '')}",
+            "log": line,
         })
 
     def report(event):
-        asyncio.run_coroutine_threadsafe(emit(event), loop)
+        line = format_aoa_recovery_log_line(event)
+        if line:
+            asyncio.run_coroutine_threadsafe(emit(line), loop)
 
     try:
         recovery = await run_local_firmware_recovery(prepared, report)

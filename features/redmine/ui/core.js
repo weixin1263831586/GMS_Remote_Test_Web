@@ -132,13 +132,6 @@ function redmineIssueAttachmentsUrl(issueId) {
 function redmineIssueUrls(items) {
   return (items || []).map(function(item) { return item.issue_id || ''; }).filter(Boolean).map(redmineIssueUrl);
 }
-function formatBytes(bytes) {
-  var n = Number(bytes || 0);
-  if (!n) return '';
-  if (n < 1024) return n + ' B';
-  if (n < 1024 * 1024) return (n / 1024).toFixed(n >= 100 * 1024 ? 0 : 1) + ' KB';
-  return (n / 1024 / 1024).toFixed(2) + ' MB';
-}
 function departmentProfiles() {
   return ((statsConfig.dashboard || {}).profiles || []);
 }
@@ -354,16 +347,14 @@ function showDailyBriefAnalysisModal(modal) {
     }
   });
 }
+const _notifyRedmineUser = window.createWorkspaceNotifier({
+  id: 'redmine-local-toast', notificationType: 'redmine-agent-notification',
+});
 function notifyUser(title, message, level) {
-  window.showDashboardToast(title, message, level || 'info', {
-    id: 'redmine-local-toast', notificationType: 'redmine-agent-notification',
-  });
+  _notifyRedmineUser(title, message, level);
 }
 
 async function confirmUserAction(title, message) {
-  if (typeof window.parent?.showConfirmDialog === 'function') {
-    return window.parent.showConfirmDialog(title, message);
-  }
   return GmsDialogs.confirm(title, message);
 }
 
@@ -744,18 +735,18 @@ function renderGenericCodeBlock(code, lang) {
 }
 function copyCode(btn) {
   var code = btn.previousElementSibling.querySelector('code');
-  navigator.clipboard.writeText(code.textContent).then(function() {
+  copyTextToClipboard(code.textContent).then(function() {
     btn.textContent = '已复制';
-    setTimeout(function() { btn.textContent = '复制'; }, 1500);
-  });
+    window.GmsResources.timeout(function() { if (btn.isConnected) btn.textContent = '复制'; }, 1500);
+  }).catch(function() { notifyUser('复制失败', '请手动选中代码复制', 'warning'); });
 }
 function copyText(text, btn) {
-  navigator.clipboard.writeText(String(text || '')).then(function() {
+  copyTextToClipboard(String(text || '')).then(function() {
     if (!btn) return;
     var old = btn.textContent;
     btn.textContent = '✓';
-    setTimeout(function() { btn.textContent = old; }, 1500);
-  });
+    window.GmsResources.timeout(function() { if (btn.isConnected) btn.textContent = old; }, 1500);
+  }).catch(function() { notifyUser('复制失败', '请手动选中内容复制', 'warning'); });
 }
 
 // Shared diagnosis presentation for Daily Brief and single-issue analysis.

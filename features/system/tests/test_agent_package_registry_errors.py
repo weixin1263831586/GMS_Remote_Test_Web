@@ -58,19 +58,17 @@ class AgentPackageRegistryErrorTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(registry, "AGENT_PACKAGE_DIR", Path(tmp)),
                 patch.object(registry, "_IMMUTABLE_CACHE", {
                     "1.2.3": (hashlib.sha256(b"original").hexdigest(), b"original"),
-                }),
+                }), self.assertRaises(registry.DriftedVersionError)
             ):
-                with self.assertRaises(registry.DriftedVersionError):
-                    registry._immutable_archive("1.2.3")
+                registry._immutable_archive("1.2.3")
 
     async def test_compiled_publication_cannot_rebind_source_version(self):
         registry._pin_publication("1.2.3", hashlib.sha256(b"source").hexdigest())
         bundled = ModuleType("_gms_bundled_agent")
         bundled.VERSION = "1.2.3"
         bundled.ARCHIVE = b"different"
-        with patch.object(registry, "_bundled_agent", bundled):
-            with self.assertRaises(registry.DriftedVersionError):
-                registry._immutable_archive("1.2.3")
+        with patch.object(registry, "_bundled_agent", bundled), self.assertRaises(registry.DriftedVersionError):
+            registry._immutable_archive("1.2.3")
 
     async def test_corrupt_publication_ledger_fails_closed(self):
         self.ledger.parent.mkdir(parents=True)

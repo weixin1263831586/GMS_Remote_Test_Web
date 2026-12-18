@@ -26,7 +26,7 @@ class FirmwareAoaRouteTests(unittest.TestCase):
             calls.append("aoa")
             return {"success": recovery_ok, "error": "ADB unauthorized"}
 
-        async def release(*args):
+        async def release(*args, **kwargs):
             calls.append("release")
 
         with ExitStack() as stack:
@@ -62,7 +62,7 @@ class FirmwareAoaRouteTests(unittest.TestCase):
         response, calls = self.burn(recovery_ok=False)
         assert response.status_code == 502, response.text
         assert response.json()["details"]["flash_success"] is True
-        assert calls == ["flash", "aoa", "release"]
+        assert calls == ["flash", "aoa"]
 
     def test_preflight_conflict_is_409_and_never_flashes(self):
         from foundation.error_model import ApiError

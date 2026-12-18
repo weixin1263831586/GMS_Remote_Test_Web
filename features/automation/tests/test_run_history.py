@@ -191,3 +191,22 @@ def test_active_run_ids_are_not_bounded_by_recent_window(store):
     assert 'recent-terminal' not in active
     # 对比口径：受 limit 钳制的 list_runs 确实覆盖不了全部活跃任务。
     assert len(store.list_runs(limit=500)) < len(active)
+
+
+def test_reviewed_device_release_unblocks_retry_of_failed_run(store, tmp_path):
+    blocked = add_run(store, 'a', status='aoa_failed', device_reservation_id='res-1',
+                      result_json=json.dumps({
+                          'failure_checkpoint': {'reconcile_required': True},
+                          'resource_cleanup': {'state': 'reconcile_required'},
+                      }))
+    released = add_run(store, 'b', status='aoa_failed', device_reservation_id='res-2',
+                       result_json=json.dumps({
+                           'failure_checkpoint': {'reconcile_required': True},
+                           'resource_cleanup': {'state': 'released', 'reviewed_by': 'alice',
+                                                'review_reason': '已确认设备现场'},
+                       }))
+    service = AutomationService(store=store, profiles_path=tmp_path / 'profiles.json')
+    with pytest.raises(ValueError, match='reconcile before rerunning'):
+        service.retry_run(blocked['id'])
+    retried = service.retry_run(released['id'])
+    assert retried['retry_of_run_id'] == 'b'

@@ -220,11 +220,7 @@ async def start_usbip(
     help: bool = Query(False),
     _elevated=Depends(require_elevated_admin),
 ):
-    resp = (
-        runtime.generate_help_or_continue(help, "POST", "/api/usbip/connect")
-        if runtime.generate_help_or_continue is not None
-        else None
-    )
+    resp = runtime.help_or_continue(help, "POST", "/api/usbip/connect")
     if resp:
         return resp
 

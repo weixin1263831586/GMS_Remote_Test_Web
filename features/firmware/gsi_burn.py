@@ -17,6 +17,7 @@ from features.auth import principal_actor_id, require_elevated_admin_when_auth_r
 from features.devices import device_fencing_owner_id, device_lock_manager
 from features.test_execution import get_default_suites_path
 from foundation.command_result import CommandResult, remote_work_unconfirmed
+from foundation.common_utils import strip_ansi_codes
 from foundation.error_model import ApiError, record_internal_error
 from foundation.fastboot_workflow import FastbootPreparer, vendor_partition
 from foundation.remote_execution import (
@@ -31,6 +32,7 @@ from foundation.tasks import run_owned_task, run_owned_thread
 from foundation.websocket_registry import has_notification_target
 
 from . import runtime, task_contract
+from .api_helpers import DeviceClaimKeepalive as _DeviceClaimKeepalive
 from .api_helpers import (
     adb_proxy_devices as _adb_proxy_devices,
 )
@@ -60,14 +62,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _FASTBOOT_OKAY_RE = re.compile(r"\s+OKAY\s+\[\s*[\d.]+s\]$")
-_ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-
-
-def strip_ansi_codes(text: str) -> str:
-    """Strip ANSI escape sequences from remote tool output."""
-    return _ANSI_ESCAPE_RE.sub("", text)
-
-
 def _gsi_remote_fields(burn_execution, reboot_execution=None) -> dict[str, str]:
     """Keep the burn id and surface an unconfirmed reboot ahead of a later exit."""
     fields = public_remote_execution(burn_execution)
@@ -90,6 +84,8 @@ class GSIBurnRequest(BaseModel):
     system_img: str = Field("", description="System 镜像路径")
     vendor_img: str = Field("", description="Boot / Vendor Boot 镜像路径")
     gki: bool | None = Field(None, description="GKI 模式；true 烧写 vendor_boot，false 烧写 boot，省略兼容旧调用")
+    aoa_profile_id: str = ""
+    aoa_boot_wait_seconds: int = 60
 
 
 @router.post("/api/burn/gsi")
@@ -105,6 +101,8 @@ async def burn_gsi(
 async def _burn_gsi(req: GSIBurnRequest, request: Request):
     # 烧写作业记录（归属/状态/终态）与固件烧写共用同一个任务种类：
     # GSI 同样是重写设备分区、可能无法确认远端退出的破坏性操作。
+    if req.aoa_profile_id:
+        return ApiError.conflict("传统 SSH GSI 烧写不支持可信 AOA 接续；请选择已升级的 Worker 或 ATS").to_response()
     burn = None
     results: list[dict] = []
     try:
@@ -157,14 +155,17 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
             await _notify_skip(client_id, offline_devices)
 
             lock_owner_id = device_fencing_owner_id(request)
-            locked_devices, lock_err = await _lock_devices(request, lock_owner_id, online_devices)
-            if lock_err:
-                return lock_err
-
             burn = task_contract.BurnTask(
                 lock_owner_id, actor_id=principal_actor_id(request),
                 devices=online_devices, firmware=system_img or vendor_img,
             )
+            claim_source_id = f"firmware:{burn.execution_id}"
+            locked_devices, lock_err = await _lock_devices(
+                request, lock_owner_id, online_devices, source_id=claim_source_id,
+            )
+            if lock_err:
+                return lock_err
+            claim_keepalive = _DeviceClaimKeepalive(lock_owner_id, locked_devices, source_id=claim_source_id)
 
             # Devices whose remote fastboot exit was not observed stay locked
             # until the claim TTL. Closing the SSH channel is not confirmation.
@@ -174,6 +175,7 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
                 "device locks",
                 lambda: runtime.release_firmware_devices(
                     lock_owner_id, [device for device in locked_devices if device not in retained_devices],
+                    source_id=claim_keepalive.source_id, anchors=claim_keepalive.anchors,
                 ),
             )
 
@@ -185,6 +187,12 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
             try:
                 burn.start()
                 await burn.start_heartbeat()
+                claim_keepalive.start()
+                # Every physical step re-checks the burn lease and the device
+                # claim; losing either aborts before the next device write.
+                def _authorize_step() -> None:
+                    burn.check_execution()
+                    claim_keepalive.authorize()
                 # USB/IP 设备在 ADB→Fastboot→Fastbootd 切换时会重新枚举 USB 身份；
                 # 与固件路径一致先做 AutoBind 预检，保证物理 BUSID 可被自动共享。
                 _usbip_flash_routes, usbip_route_error = (
@@ -240,7 +248,7 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
                         with contextlib.suppress(Exception):
                             await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": f"Burning device: {device}", "log_type": "info"})
 
-                    burn.check_execution()
+                    _authorize_step()
                     try:
                         burn_cmd = await run_owned_thread(
                             prepare_gsi_command,
@@ -287,7 +295,7 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
                     lock_status = device_lock_manager.get_lock_status(device) or {}
                     claim_id = str(lock_status.get("lease_id") or "")
                     claim_gen = lock_status.get("generation")
-                    source_id = str(lock_status.get("source_id") or f"firmware:{lock_owner_id}")
+                    source_id = claim_source_id
                     burn_execution = begin_remote_execution(
                         "gsi_burn",
                         claim_id=claim_id,
@@ -296,7 +304,7 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
                         task_generation=burn.task_generation,
                         source_id=source_id,
                     )
-                    burn.check_execution()
+                    _authorize_step()
                     burn_result = await ssh_executor.run_stream(
                         ssh, burn_cmd, _forward_burn_log,
                         timeout=600, get_pty=True,
@@ -310,7 +318,7 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
                     exit_status = burn_result.code
 
                     if exit_status == 0:
-                        burn.check_execution()
+                        _authorize_step()
                         reboot_execution = begin_remote_execution(
                             "gsi_reboot",
                             claim_id=claim_id,
@@ -417,6 +425,8 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
                     logger.warning("[GSI Burn] Failed to store error notification: %s", notify_error)
                 return ApiError.internal(message).to_response()
             finally:
+                if claim_keepalive is not None:
+                    await claim_keepalive.stop()
                 if burn is not None:
                     await burn.stop_heartbeat()
                     burn.close(results, succeeded=False)
@@ -435,7 +445,7 @@ async def _burn_gsi(req: GSIBurnRequest, request: Request):
 
 def diagnose_gsi_burn_failure(output: str) -> str:
     """Convert common fastboot failures into an actionable user-facing message."""
-    clean_output = _ANSI_ESCAPE_RE.sub("", output or "").strip()
+    clean_output = strip_ansi_codes(output).strip()
     lowered = clean_output.lower()
 
     if (

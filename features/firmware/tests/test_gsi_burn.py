@@ -61,18 +61,15 @@ class LockTracker:
         self.locked: list[tuple] = []
         self.released: list[tuple] = []
 
-    def _source_id(self, client_id: str) -> str:
-        return f"firmware:{client_id}"
-
     def _device_keys(self, devices) -> list[str]:
         return [f"{self.manager.local_worker_id}:{d}" for d in devices]
 
-    async def lock(self, *, client_id, devices, **_kwargs):
+    async def lock(self, *, client_id, devices, source_id, **_kwargs):
         locked, records = self.manager.lock_devices(
             list(devices),
             client_id,
             client_id,
-            source_id=self._source_id(client_id),
+            source_id=source_id,
             source_type="firmware",
             allow_existing_source=False,
         )
@@ -81,12 +78,13 @@ class LockTracker:
         self.locked.append((client_id, list(devices)))
         return list(devices), None
 
-    async def release(self, client_id, devices):
+    async def release(self, client_id, devices, *, source_id, anchors):
         self.released.append((client_id, list(devices)))
-        self.manager.registry.release(
-            self._source_id(client_id),
-            device_keys=self._device_keys(devices),
-        )
+        keys = set(self._device_keys(devices))
+        if keys:
+            assert self.manager.registry.release_source_if_current(
+                source_id, [item for item in anchors if item[0] in keys],
+            )
 
     def get_lock_status(self, device: str):
         return self.manager.get_lock_status(device)
@@ -228,8 +226,8 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
             with contextlib.ExitStack() as stack:
                 self._patch_common(stack)
                 stack.enter_context(patch.object(gsi_burn, "_adb_proxy_devices", return_value=[]))
-                async def lock_devices(_request, client, devices):
-                    return await self.locks.lock(client_id=client, devices=devices)
+                async def lock_devices(_request, client, devices, *, source_id):
+                    return await self.locks.lock(client_id=client, devices=devices, source_id=source_id)
 
                 stack.enter_context(patch.object(gsi_burn, "_lock_devices", new=lock_devices))
                 stack.enter_context(patch.object(gsi_burn, "prepare_gsi_command", return_value="/remote/run.sh"))

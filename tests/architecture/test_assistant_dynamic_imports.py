@@ -58,27 +58,7 @@ ALLOWED_DYNAMIC_TARGET_FEATURES = frozenset(
 # their feature facade.  Shrink-only: remove an entry as soon as the facade
 # declares the module (the facade-declared case is verified below and an
 # entry left behind fails the ratchet test).
-FACADE_PENDING_MODULES = frozenset(
-    {
-        "automation.api",
-        "build.api",
-        "cluster.devices_api",
-        "cluster.deployment.api",
-        "devices.adb.api",
-        "devices.api",
-        "devices.management_api",
-        "firmware.firmware_api",
-        "system.agent_package.registry",
-        "system.api",
-        "system.assets",
-        "system.audit",
-        "system.host.desktop",
-        "system.integrations",
-        "system.host.terminal.api",
-        "system.tools_data_api",
-        "users.config_api",
-    }
-)
+FACADE_PENDING_MODULES = frozenset()
 
 _FEATURE_REF_RE = re.compile(r"^(features\.[a-z_]+(?:\.[a-z_0-9]+)+)(?::([A-Za-z_][A-Za-z_0-9]*))?$")
 _BANNED_CHANNEL_PREFIXES = ("routers.", "core.", "modules.")

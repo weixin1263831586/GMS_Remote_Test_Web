@@ -16,6 +16,12 @@ window.GmsResources.listen(document, 'click', event=>{
  else if(action==='open-job-report-file')openClusterJobReportFile(selectedClusterJob,button.dataset.artifactId||'',button.dataset.filename||'test_result_failures_suite.html');
  else if(action==='download-job-report')downloadClusterJobReport(selectedClusterJob,button.dataset.artifactId||'');
 });
+const clusterJobDetailTabs=document.querySelector('#job-detail-tabs');
+clusterJobDetailTabs.querySelectorAll('[role="tab"]').forEach(tab=>
+ window.GmsResources.listen(tab,'click',()=>selectClusterJobDetailTab(tab.dataset.tabValue)));
+window.GmsWorkspaceTabs.bind(clusterJobDetailTabs);
+window.GmsResources.listen(document.querySelector('#job-log-search'),'input',filterClusterJobLogs);
+window.GmsResources.listen(document.querySelector('#job-copy-content'),'click',copyClusterJobContent);
 document.querySelector('#cluster-search')?.addEventListener('input',render);
 document.querySelector('#workers')?.addEventListener('toggle',event=>{
  if(event.target.matches('.worker-meta-details')&&event.target.open)positionOpenWorkerDetails();
@@ -25,7 +31,7 @@ document.querySelector('#workers')?.addEventListener('scroll',()=>{
 },{passive:true});
 document.querySelector('#job-status-filter')?.addEventListener('change',render);
 window.GmsResources.listen(window, 'gms:embedded-workspace', event=>applyClusterWorkspace(event.detail?.context||{},event.detail?.type==='workspace-context-navigate').catch(e=>toast(e.message)));
-window.showJob=showJob;window.cancelJob=cancelJob;window.deployArchive=deployArchive;window.restartWorkerVnc=restartWorkerVnc;window.redeployWorker=redeployWorker;window.openWorkerConfig=openWorkerConfig;window.saveWorkerConfig=saveWorkerConfig;window.deleteWorker=deleteWorker;window.updateDashGauges=updateDashGauges;window.updateDashTrend=updateDashTrend;window.renderDashPieDetail=renderDashPieDetail;window.renderDashboard=renderDashboard;document.querySelector('#refresh').onclick=()=>{if(document.querySelector('.dash-tab.active')?.dataset.dashTab==='dashboard')dashTrendLastFetch=0;refresh(true)};document.querySelector('#reload-library').onclick=loadLibrary;document.querySelector('#job-open-test').onclick=openClusterJobTest;document.querySelector('#job-open-report').onclick=()=>openClusterJobReport();document.querySelector('#job-open-ats').onclick=openClusterJobAts;document.querySelector('#show-onboarding').onclick=()=>{const idEl=document.querySelector('#new-worker-id');if(idEl){idEl.readOnly=false;idEl.style.opacity='';idEl.value=''}document.querySelector('#onboarding').hidden=false;updateDeployCommand()};document.querySelector('#close-onboarding').onclick=()=>document.querySelector('#onboarding').hidden=true;['new-worker-id','new-worker-host','controller-url','suite-root'].forEach(id=>document.querySelector(`#${id}`).oninput=updateDeployCommand);document.querySelector('#controller-url').value=location.origin;document.querySelector('#copy-deploy').onclick=()=>navigator.clipboard.writeText(document.querySelector('#deploy-command').textContent).then(()=>toast('命令已复制'));document.querySelector('#auto-deploy').onclick=autoDeployWorker;document.querySelector('#close-config-modal')&&(document.querySelector('#close-config-modal').onclick=()=>{document.querySelector('#worker-config-modal').hidden=true});document.querySelector('#save-worker-config')&&(document.querySelector('#save-worker-config').onclick=saveWorkerConfig);document.querySelector('#close-job-detail')?.addEventListener('click',()=>{const detail=document.querySelector('#detail');ModalLifecycle.invalidateRequests(detail);detail.hidden=true;});
+window.showJob=showJob;window.cancelJob=cancelJob;window.deployArchive=deployArchive;window.restartWorkerVnc=restartWorkerVnc;window.redeployWorker=redeployWorker;window.openWorkerConfig=openWorkerConfig;window.saveWorkerConfig=saveWorkerConfig;window.deleteWorker=deleteWorker;window.updateDashGauges=updateDashGauges;window.updateDashTrend=updateDashTrend;window.renderDashPieDetail=renderDashPieDetail;window.renderDashboard=renderDashboard;document.querySelector('#refresh').onclick=()=>{if(document.querySelector('.dash-tab.active')?.dataset.dashTab==='dashboard')dashTrendLastFetch=0;refresh(true)};document.querySelector('#reload-library').onclick=loadLibrary;document.querySelector('#job-open-test').onclick=openClusterJobTest;document.querySelector('#job-open-report').onclick=()=>openClusterJobReport();document.querySelector('#job-open-ats').onclick=openClusterJobAts;document.querySelector('#show-onboarding').onclick=()=>{const idEl=document.querySelector('#new-worker-id');if(idEl){idEl.readOnly=false;idEl.style.opacity='';idEl.value=''}document.querySelector('#onboarding').hidden=false;updateDeployCommand()};document.querySelector('#close-onboarding').onclick=()=>document.querySelector('#onboarding').hidden=true;['new-worker-id','new-worker-host','controller-url','suite-root'].forEach(id=>document.querySelector(`#${id}`).oninput=updateDeployCommand);document.querySelector('#controller-url').value=location.origin;document.querySelector('#copy-deploy').onclick=()=>copyTextToClipboard(document.querySelector('#deploy-command').textContent).then(()=>toast('命令已复制')).catch(e=>toast('复制失败：'+(e?.message||'请手动复制')));document.querySelector('#auto-deploy').onclick=autoDeployWorker;document.querySelector('#close-config-modal')&&(document.querySelector('#close-config-modal').onclick=()=>{document.querySelector('#worker-config-modal').hidden=true});document.querySelector('#save-worker-config')&&(document.querySelector('#save-worker-config').onclick=saveWorkerConfig);document.querySelector('#close-job-detail')?.addEventListener('click',()=>{const detail=document.querySelector('#detail');ModalLifecycle.invalidateRequests(detail);detail.hidden=true;});
 // Match the shell-wide reload policy: ordinary F5/Ctrl+R and toolbar refresh
 // preserve the active tab; Ctrl+Shift+R and interceptable Ctrl+F5 reset to
 // Dashboard. tab-boot.js selects the remembered pane before first paint.
@@ -40,6 +46,7 @@ function selectClusterDashboardTab(tab,{persist=true}={}){
  });
  document.getElementById('tab-dashboard').hidden=target!=='dashboard';
  document.getElementById('tab-management').hidden=target!=='management';
+ syncClusterDashboardLoading();
  // 顶部操作区跟随 Tab：概览只留刷新，管理 Tab 才显示搜索与添加主机。
  const manage=target==='management';
  const searchInput=document.getElementById('cluster-search');
@@ -79,8 +86,8 @@ selectClusterDashboardTab(initialClusterDashboardTab,{persist:false});
 // The active pane, underline and actions are now set together. Remove the
 // early CSS override only after that synchronous update.
 delete document.documentElement.dataset.clusterInitialTab;
-// 管理区的初始表格占位已在 HTML 中渲染，首轮请求期间不再
-// 注入固定定位、跨越整个 iframe 的星轨动画。
+// Dashboard uses the shared orbit while its first snapshot is pending.
+// Management retains the existing table-local skeletons.
 window.GmsResources.listen(window, 'resize', scheduleDashboardChartsResize, {passive:true});
 window.GmsResources.listen(window, 'resize', positionOpenWorkerDetails, {passive:true});
 if(typeof ResizeObserver!=='undefined'){

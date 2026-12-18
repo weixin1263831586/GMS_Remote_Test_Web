@@ -41,6 +41,7 @@ class RedmineUserIsolationTests(unittest.TestCase):
 
     def test_redmine_services_are_isolated_by_owner(self):
         import features.redmine.api as redmine_api
+        import features.redmine.owner_services as owner_services
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -56,11 +57,11 @@ class RedmineUserIsolationTests(unittest.TestCase):
             redmine_api._USER_REDMINE_SERVICES.clear()
             import features.redmine.users as redmine_users
             with (
-                patch.object(redmine_api, "config_manager", ConfigFactory()),
-                patch.object(redmine_api, "owner_db_path", lambda owner: root / owner / "redmine.sqlite3"),
-                patch.object(redmine_api, "owner_docs_dir", lambda owner: root / owner / "docs"),
-                patch.object(redmine_api, "owner_attachments_dir", lambda owner: root / owner / "attachments"),
-                patch.object(redmine_api, "owner_knowledge_db_path", lambda owner: root / owner / "knowledge.sqlite3"),
+                patch.object(owner_services, "config_manager", ConfigFactory()),
+                patch.object(owner_services, "owner_db_path", lambda owner: root / owner / "redmine.sqlite3"),
+                patch.object(owner_services, "owner_docs_dir", lambda owner: root / owner / "docs"),
+                patch.object(owner_services, "owner_attachments_dir", lambda owner: root / owner / "attachments"),
+                patch.object(owner_services, "owner_knowledge_db_path", lambda owner: root / owner / "knowledge.sqlite3"),
                 # 组织架构改走 configs/local 共享文件（org_chart）；这里把
                 # 读路径隔离到临时目录，避免测试读写真实 configs/。
                 patch.object(redmine_users, "owner_user_map_path", lambda owner: root / owner / "redmine_user_map.json"),
@@ -84,6 +85,7 @@ class RedmineUserIsolationTests(unittest.TestCase):
 
     def test_redmine_owner_service_does_not_copy_legacy_global_data(self):
         import features.redmine.api as redmine_api
+        import features.redmine.owner_services as owner_services
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -117,11 +119,11 @@ class RedmineUserIsolationTests(unittest.TestCase):
             with (
                 patch.object(redmine_api, "settings", fake_settings),
                 patch.object(redmine_users, "settings", fake_settings),
-                patch.object(redmine_api, "config_manager", ConfigFactory()),
-                patch.object(redmine_api, "owner_db_path", lambda owner: root / owner / "redmine.sqlite3"),
-                patch.object(redmine_api, "owner_docs_dir", lambda owner: root / owner / "docs"),
-                patch.object(redmine_api, "owner_attachments_dir", lambda owner: root / owner / "attachments"),
-                patch.object(redmine_api, "owner_knowledge_db_path", lambda owner: root / owner / "knowledge.sqlite3"),
+                patch.object(owner_services, "config_manager", ConfigFactory()),
+                patch.object(owner_services, "owner_db_path", lambda owner: root / owner / "redmine.sqlite3"),
+                patch.object(owner_services, "owner_docs_dir", lambda owner: root / owner / "docs"),
+                patch.object(owner_services, "owner_attachments_dir", lambda owner: root / owner / "attachments"),
+                patch.object(owner_services, "owner_knowledge_db_path", lambda owner: root / owner / "knowledge.sqlite3"),
                 # 组织架构改走 configs/local 共享文件（org_chart）；这里把
                 # 读路径隔离到临时目录，避免测试读写真实 configs/。
                 patch("features.redmine.org_chart.org_chart_path", lambda *a, **k: root / "org" / "redmine_org_chart.json"),

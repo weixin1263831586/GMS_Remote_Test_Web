@@ -13,7 +13,9 @@ from .admission import worker_admission_state
 from .api import configure_cluster, device_action, page_router, router
 from .api import service as get_cluster_service
 from .config import ClusterConfig
+from .deployment.api import deploy_adb_proxy_source
 from .device_operations.aoa_playback import control_aoa_playback
+from .devices_api import list_devices
 from .firmware_recovery import (
     freeze_firmware_recovery,
     prepare_local_firmware_recovery,
@@ -93,8 +95,9 @@ async def _port_device_action_request(request: Request, payload: dict[str, Any])
 
 def _port_prepare_local_firmware_recovery(
     request: Request, client_id: str, devices: list[str], profile_id: str, boot_wait_seconds: int | str = 60,
+    *, source_id: str,
 ) -> cluster_port.PreparedFirmwareRecovery | None:
-    return prepare_local_firmware_recovery(request, client_id, devices, profile_id, boot_wait_seconds=boot_wait_seconds)
+    return prepare_local_firmware_recovery(request, client_id, devices, profile_id, boot_wait_seconds=boot_wait_seconds, source_id=source_id)
 
 
 def _port_run_local_firmware_recovery(
@@ -148,10 +151,12 @@ __all__ = [
     "cancel_job",
     "configure_cluster",
     "control_aoa_playback",
+    "deploy_adb_proxy_source",
     "device_action",
     "freeze_firmware_recovery",
     "get_cluster_service",
     "index_cluster_report",
+    "list_devices",
     "page_router",
     "prepare_local_firmware_recovery",
     "register_cluster_port",

@@ -24,10 +24,9 @@ async function burnFirmware() {
 }
 
 // 弹框内回显烧写目标（serial + 型号），避免回到设备列表逐一核对。
-function renderFirmwareTargetDevices() {
-    const target = document.getElementById('firmware-target-devices');
+function renderFirmwareTargetDevices(targetId = 'firmware-target-devices', devices = selectedBurnableDeviceIds()) {
+    const target = document.getElementById(targetId);
     if (!target) return;
-    const devices = selectedBurnableDeviceIds();
     target.replaceChildren();
     if (!devices.length) {
         target.textContent = '未选择';
@@ -44,51 +43,69 @@ function renderFirmwareTargetDevices() {
     });
 }
 
-let firmwareAoaLoadRevision = 0;
+const burnAoaLoadRevisions = {firmware: 0, gsi: 0};
 
 function updateFirmwareEraseNotice() {
     const enabled = document.getElementById('firmware-erase-flash').checked;
-    document.getElementById('firmware-erase-notice').textContent = enabled
-        ? '⚠️ 将擦除 Flash 全部存储数据，擦除成功后烧写固件；仅支持单台本地 USB 设备，请确认目标设备。'
-        : '⚠️ 固件烧写可能清除数据，请确认目标设备。';
+    const notice = document.getElementById('firmware-erase-notice');
+    notice.classList.toggle('tech-danger-message', enabled);
+    notice.classList.toggle('tech-notice', !enabled);
+    notice.classList.toggle('tech-notice--warning', !enabled);
+    notice.textContent = enabled
+        ? '将擦除 Flash 全部存储数据，擦除成功后烧写固件；仅支持单台本地 USB 设备，请确认目标设备。'
+        : '固件烧写可能清除数据，请确认目标设备。';
 }
 
-function toggleFirmwareAoa() {
-    const enabled = document.getElementById('firmware-aoa-enabled').checked;
-    document.getElementById('firmware-aoa-profile').disabled = !enabled;
-    document.getElementById('firmware-aoa-boot-wait').disabled = !enabled;
-    document.getElementById('firmware-aoa-options').classList.toggle('is-disabled', !enabled);
-    const hint = document.getElementById('firmware-aoa-hint');
+function toggleBurnAoa(kind) {
+    const field = suffix => document.getElementById(`${kind}-aoa-${suffix}`);
+    const enabled = field('enabled').checked;
+    field('profile').disabled = !enabled;
+    field('boot-wait').disabled = !enabled;
+    field('options').classList.toggle('is-disabled', !enabled);
+    const hint = field('hint');
     if (!enabled && hint.dataset.state === 'error') {
         delete hint.dataset.state;
         hint.removeAttribute('title');
-        hint.textContent = '已关闭自动 AOA，本次仅烧写固件。';
+        hint.textContent = '已关闭自动 AOA，本次仅烧写镜像。';
     }
 }
 
-async function loadFirmwareAoaProfiles() {
-    const revision = ++firmwareAoaLoadRevision;
-    const select = document.getElementById('firmware-aoa-profile');
+function toggleFirmwareAoa() { toggleBurnAoa('firmware'); }
+function toggleGsiAoa() { toggleBurnAoa('gsi'); }
+
+async function loadBurnAoaProfiles(kind, stage, message) {
+    const revision = ++burnAoaLoadRevisions[kind];
+    const select = document.getElementById(`${kind}-aoa-profile`);
     const previous = select.value;
-    const hint = document.getElementById('firmware-aoa-hint');
+    const hint = document.getElementById(`${kind}-aoa-hint`);
     delete hint.dataset.state;
     hint.removeAttribute('title');
     select.replaceChildren(new Option('正在加载配置…', ''));
-    hint.textContent = '触摸配置须有实测标定及目标固件兼容声明；镜像不符时在烧写前停止，回放后验证 ADB。';
-    toggleFirmwareAoa();
+    hint.textContent = message;
+    toggleBurnAoa(kind);
     try {
-        const response = await apiCall('/api/devices/aoa/profiles');
-        if (revision !== firmwareAoaLoadRevision) return;
+        const response = await apiCall('/api/devices/aoa/profiles?stage=' + encodeURIComponent(stage));
+        if (revision !== burnAoaLoadRevisions[kind]) return;
         const profiles = response.profiles || [];
-        select.replaceChildren(new Option(profiles.length ? '请选择已验证的 AOA 配置' : '暂无配置，请先在 AOA 工作台保存', ''));
+        select.replaceChildren(new Option(profiles.length ? '请选择已验证的 AOA 配置' : '暂无可用配置，请先在 AOA 工作台保存', ''));
         profiles.forEach(profile => select.add(new Option(`${profile.name}（${profile.commands.length} 条，ADB 等待 ${profile.wait_adb_seconds || 60}s）`, profile.id)));
         if (profiles.some(profile => profile.id === previous)) select.value = previous;
     } catch (error) {
-        if (revision !== firmwareAoaLoadRevision) return;
+        if (revision !== burnAoaLoadRevisions[kind]) return;
         select.replaceChildren(new Option('配置加载失败，请重新打开弹框重试', ''));
         hint.textContent = `AOA 配置加载失败：${error.message}`;
     }
-    toggleFirmwareAoa();
+    toggleBurnAoa(kind);
+}
+
+function loadFirmwareAoaProfiles() {
+    return loadBurnAoaProfiles('firmware', 'firmware_wizard',
+        '触摸配置须有实测标定及目标固件兼容声明；镜像不符时在烧写前停止，回放后验证 ADB。');
+}
+
+function loadGsiAoaProfiles() {
+    return loadBurnAoaProfiles('gsi', 'gsi_launcher',
+        '仅使用 GSI 场景配置；需要同设备可信基础固件回执、镜像兼容声明及支持恢复的 Worker。');
 }
 
 function closeFirmwareModal() {
@@ -161,13 +178,7 @@ async function browseRemoteFileForFirmware() {
         fileInput.value = '';
     }
 
-    state.fileBrowser.mode = 'firmware';
-    state.fileBrowser.targetInputId = 'firmware-path';
-    state.fileBrowser.selectedFile = null;
-    document.getElementById('file-browser-title').textContent = '选择服务器固件';
-    ModalManager.open('file-browser-modal');
-
-    await loadFileDirectory(getDefaultSuitesPath());
+    await browseControllerFirmware();
 }
 
 async function submitFirmwareBurn() {
@@ -259,7 +270,7 @@ async function submitFirmwareBurn() {
             addWorkerLog(workerId, `远端固件烧写开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
             await streamCommandEvents(staged.command_id, workerId);
             while (true) {
-                await new Promise(resolve => setTimeout(resolve, 2000));
+                await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
                 const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(staged.command_id)}`);
                 const command = status.command;
                 if (command.status === 'completed') {
@@ -482,7 +493,7 @@ function streamCommandEvents(commandId, workerId) {
             } catch (error) {
                 // 轮询失败（网络/权限）不中断烧写主流程，静默重试。
             }
-            await new Promise(resolve => setTimeout(resolve, 2000));
+            await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
         }
     };
     poll();  // 后台执行，不 await：烧写状态轮询仍由主循环负责。

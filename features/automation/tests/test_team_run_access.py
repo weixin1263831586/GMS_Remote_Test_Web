@@ -138,13 +138,42 @@ async def test_machine_credentials_keep_owner_scope_and_cannot_manage(team, role
 
 @pytest.mark.asyncio
 async def test_team_visibility_still_requires_authentication(team, monkeypatch):
+    from features.auth import access as auth_access
+
     request = Request({'type': 'http', 'method': 'GET', 'path': '/', 'headers': []})
-    monkeypatch.setattr(api, 'get_authenticated_user', lambda _: None)
+    monkeypatch.setattr(auth_access, 'get_authenticated_user', lambda _: None)
 
     def deny(_):
         raise HTTPException(401, 'Authentication required')
 
-    monkeypatch.setattr(api, 'require_authenticated_user_when_auth_required', deny)
+    monkeypatch.setattr(auth_access, 'require_authenticated_user_when_auth_required', deny)
     with pytest.raises(HTTPException) as raised:
         await api.list_automation_runs(request, status='', limit=50)
     assert raised.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_reviewed_release_requires_a_reconciliation_note(team, monkeypatch):
+    from features.automation.models import AutomationReservationReleaseRequest
+
+    mutate = Mock(side_effect=AssertionError('must validate the note before releasing'))
+    monkeypatch.setattr(team, 'release_completed_resources', mutate)
+    body = AutomationReservationReleaseRequest(acknowledge_unconfirmed=True, reason='   ')
+    with pytest.raises(ApiError) as raised:
+        await api.release_automation_run_reservation('run-bob', request_for('bob'), body)
+    assert raised.value.code == 'MALFORMED_REQUEST'
+    mutate.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reviewed_release_forwards_the_reviewer_and_note(team, monkeypatch):
+    from features.automation.models import AutomationReservationReleaseRequest
+
+    run = team.get_run('run-bob')
+    mutate = Mock(return_value=run)
+    monkeypatch.setattr(team, 'release_completed_resources', mutate)
+    body = AutomationReservationReleaseRequest(acknowledge_unconfirmed=True, reason='现场核对完成')
+    assert (await api.release_automation_run_reservation('run-bob', request_for('bob'), body))['success']
+    mutate.assert_called_once_with(
+        'run-bob', operator_reviewed=True, reviewer_id='bob', reason='现场核对完成',
+    )

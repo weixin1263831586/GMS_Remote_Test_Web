@@ -204,6 +204,35 @@ def open_outbound(request, target, *, timeout=60, connect_timeout=None, context=
     )
     return opener.open(request, timeout=timeout)
 
+
+def open_pinned_outbound_url(
+    url: str,
+    *,
+    timeout: float = 90,
+    connect_timeout: float | None = None,
+    user_agent: str = "GMS-Remote-Test/1.0",
+    max_redirects: int = 5,
+):
+    """Stream an HTTPS/HTTP URL across validated, IP-pinned redirect hops."""
+    import urllib.error
+    import urllib.parse
+
+    current_url = url
+    for _ in range(max(1, int(max_redirects))):
+        target = resolve_outbound_target(current_url)
+        request = urllib.request.Request(current_url, headers={"User-Agent": user_agent})
+        try:
+            return open_outbound(request, target, timeout=timeout, connect_timeout=connect_timeout)
+        except urllib.error.HTTPError as exc:
+            with exc:
+                location = exc.headers.get("Location") if exc.headers else None
+                if exc.code in {301, 302, 303, 307, 308} and location:
+                    current_url = urllib.parse.urljoin(current_url, location)
+                    continue
+                raise
+    raise RuntimeError(f"too many redirects downloading {url}")
+
+
 def create_http_session(*, trust_env: bool = True, policy=None) -> requests.Session:
     """Create a caller-owned synchronous HTTP pool.
 

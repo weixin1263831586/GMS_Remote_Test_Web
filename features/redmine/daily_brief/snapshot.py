@@ -18,8 +18,8 @@ from typing import Any
 from foundation.tasks import run_owned_thread
 from foundation.timestamps import elapsed_seconds, local_clock, utc_iso
 
-from ..api import get_redmine_service_for_owner
 from ..org_chart import load_redmine_user_map_for_owner
+from ..owner_services import get_redmine_service_for_owner
 from ..users import (
     display_names_from_mapping,
     find_user_mapping_for_names,

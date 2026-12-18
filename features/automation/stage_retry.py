@@ -54,6 +54,19 @@ _DEFAULTS: dict[str, BoundedStageRetryPolicy] = {
 _ALLOWED_KEYS = frozenset(("max_attempts", "delay_seconds"))
 
 
+def stage_retry_configuration() -> dict[str, dict[str, Any]]:
+    """Expose the existing bounded policy to configuration clients."""
+    return {
+        stage: {
+            "max_attempts": policy.max_attempts,
+            "delay_seconds": policy.delay_seconds,
+            "max_delay_seconds": 3600,
+            "reconcile_on_exhaustion": policy.reconcile_on_exhaustion,
+        }
+        for stage, policy in _DEFAULTS.items()
+    }
+
+
 def validate_stage_retries(plan: dict[str, Any]) -> None:
     """Validate both interactive preflight and actual run submission."""
     configured = plan.get("stage_retries", {})

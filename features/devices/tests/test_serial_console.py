@@ -265,6 +265,14 @@ class SerialConsoleServiceTests(unittest.TestCase):
         )
         self.assertFalse(result["available"])
         self.assertEqual(result["state"], "unbound")
+        # 未绑定时把候选端口键交给调用方，省掉再列一次端口的往返。
+        candidate_actions = [
+            item for item in result["next_actions"] if item.get("port_keys")
+        ]
+        self.assertEqual(candidate_actions, [{
+            "action": "核对线缆后把该设备绑定到候选串口，再读取串口日志",
+            "port_keys": ["p1"],
+        }])
         bound = [{
             "port_key": "p1", "devname": "/dev/ttyUSB0", "online": True,
             "capture_active": True, "last_output_at": "2026-09-23T00:00:00Z",
@@ -275,6 +283,17 @@ class SerialConsoleServiceTests(unittest.TestCase):
         )
         self.assertTrue(result["available"])
         self.assertEqual(result["confidence"], "output_verified")
+
+    def test_unbound_without_candidates_keeps_the_plain_hint(self):
+        local_worker = "ats-worker-controller"
+        result = device_serial_availability(
+            [], device_id="D1", worker_id=local_worker
+        )
+        self.assertEqual(result["state"], "unbound")
+        self.assertEqual(
+            result["next_actions"],
+            [{"action": "由人工核对线缆后，在设备串口页完成绑定"}],
+        )
 
     def test_usb_io_error_has_actionable_message(self):
         error = OSError(5, "Input/output error")

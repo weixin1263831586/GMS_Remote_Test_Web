@@ -103,7 +103,7 @@ function setTrendStartDate(chartKey, title) {
   document.getElementById('trendStartDateInput').value = trendStartDate(chartKey);
   document.getElementById('trendEndDateInput').value = trendEndDate(chartKey);
   showModal('trendStartModal');
-  setTimeout(function() {
+  window.GmsResources.timeout(function() {
     var input = document.getElementById('trendStartDateInput');
     if (input) input.focus();
   }, 50);

@@ -8,8 +8,12 @@ same artifact is dispatched through its approved command.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -44,6 +48,92 @@ def _artifact_limit_bytes() -> int:
     )
 
 
+STAGE_PART_PREFIX = ".gms-stage-"
+STAGE_TEMP_PREFIX = ".gms-"
+
+
+def _stage_part_path(target: Path, job_id: str, artifact_path: str, size: int) -> Path:
+    """Deterministic private partial for one authorized artifact version.
+
+    Restarting the transfer reopens this exact path and continues at its byte
+    length, so an interrupted multi-gigabyte staging does not start from zero.
+    The identity includes the job, artifact record and size: a rebuilt image
+    at the same path never resumes stale bytes.
+    """
+    identity = hashlib.sha256(
+        f"{job_id}\0{artifact_path}\0{size}".encode()
+    ).hexdigest()[:16]
+    return target.parent / f"{STAGE_PART_PREFIX}{identity}.tmp"
+
+
+def _report_staging_progress(
+    on_progress: Callable[[dict[str, Any]], None] | None,
+    *, downloaded: int, total: int, session_bytes: int, started: float,
+) -> None:
+    if on_progress is None:
+        return
+    elapsed = max(time.monotonic() - started, 1e-3)
+    on_progress({
+        "downloaded_bytes": downloaded,
+        "total_bytes": total,
+        "bytes_per_second": session_bytes / elapsed,
+        "elapsed_seconds": elapsed,
+    })
+
+
+def sweep_stale_artifact_staging(
+    *,
+    active_run_ids: set[str] | None = None,
+    max_age_seconds: int = 1800,
+) -> dict[str, int]:
+    """Remove abandoned private staging partials under ``artifact-stage``.
+
+    Restarting the Controller leaves ``.gms-*.tmp`` partials behind. A
+    resumable ``.gms-stage-*`` partial of an active run is preserved; legacy
+    random partials and partials of inactive runs older than the age threshold
+    are deleted. Published artifacts are never touched.
+    """
+    from foundation.config import settings
+
+    root = settings.data_root / "automation" / "artifact-stage"
+    if not root.is_dir():
+        return {"removed_files": 0, "freed_bytes": 0}
+    active = active_run_ids or set()
+    cutoff = time.time() - max(60, int(max_age_seconds))
+    removed = freed = 0
+    for directory in root.iterdir():
+        if not directory.is_dir():
+            continue
+        is_active = directory.name in active
+        for path in directory.iterdir():
+            name = path.name
+            if not path.is_file() or not name.startswith(STAGE_TEMP_PREFIX):
+                continue
+            if not name.endswith(".tmp"):
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            resumable = name.startswith(STAGE_PART_PREFIX)
+            if is_active and resumable:
+                continue
+            if stat.st_mtime >= cutoff:
+                continue
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            removed += 1
+            freed += int(stat.st_size)
+        if not is_active and not any(directory.iterdir()):
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+    return {"removed_files": removed, "freed_bytes": freed}
+
+
 class _ArtifactStageRejectedError(Exception):
     """A validated staging rejection whose text is the whole envelope.
 
@@ -73,21 +163,42 @@ def _jenkins_config_from_run(run: dict[str, Any], fallback: dict[str, Any]) -> d
             config[key] = jenkins[key]
     return config
 
+def _seek_source(source: Any, offset: int) -> bool:
+    """Continue an authorized stream at ``offset`` or report it must restart."""
+    seek = getattr(source, "seek", None)
+    if not callable(seek):
+        return False
+    try:
+        seek(offset)
+        return True
+    except Exception:
+        return False
+
+
 class BuildArtifactTransferMixin:
     """Only transfer/stage source artifacts; no device or job lifecycle."""
 
-    def _stage_ssh_build_artifact(self, run: dict[str, Any], artifact_path: str) -> dict[str, Any]:
+    def _stage_ssh_build_artifact(
+        self,
+        run: dict[str, Any],
+        artifact_path: str,
+        *,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         """Stream an approved SSH build artifact onto the Controller.
 
-        ``atomic_binary_output`` is the outermost context, so the staged file
-        is published only after ``open_build_artifact`` revalidated on exit the
-        job that authorized the read. A rejected or late-failing read therefore
-        publishes nothing and an earlier staged file keeps its bytes; the size
-        guards raise for the same reason, because returning beside an entered
-        atomic output would publish the empty temporary file.
+        The transfer writes a deterministic private partial and resumes from
+        its current length after an interrupted Controller restart. The partial
+        is published atomically only after ``open_build_artifact`` revalidated
+        the job on exit, so a rejected or late-failing read never replaces an
+        earlier staged file. Transport failures keep the partial for the next
+        attempt; rejections and source conflicts discard it.
         """
-        from features.build import open_build_artifact
+        from features.build import BuildArtifactConflictError, open_build_artifact
 
+        target = None
+        part = None
+        discard_part = False
         try:
             job_id = str(run.get("jenkins_build_number") or "")
             if not job_id:
@@ -96,11 +207,8 @@ class BuildArtifactTransferMixin:
             target = _artifact_stage_target(
                 str(run.get("id") or "ats"), Path(artifact_path).name
             )
-            transferred = 0  # bytes actually read, not the job's record
-            # The atomic output is entered first and therefore exits last: the
-            # rebuild context inside it validates the job on exit, and only then
-            # is the staged file published.
-            with atomic_binary_output(target) as output, open_build_artifact(
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open_build_artifact(
                 job_id,
                 artifact_path,
                 automation_run_id=str(run.get("id") or ""),
@@ -111,30 +219,89 @@ class BuildArtifactTransferMixin:
                     raise _ArtifactStageRejectedError(
                         "SSH build artifact exceeds the ATS size limit"
                     )
-                while chunk := source.read(4 * 1024 * 1024):
-                    transferred += len(chunk)
-                    if transferred > limit:
-                        raise _ArtifactStageRejectedError(
-                            "SSH build artifact exceeds the ATS size limit"
-                        )
-                    output.write(chunk)
-                if transferred != size:
-                    raise ValueError(
-                        "SSH build artifact size changed during transfer: "
-                        f"expected {size}, got {transferred}"
+                part = _stage_part_path(target, job_id, artifact_path, int(size))
+                descriptor = os.open(part, os.O_RDWR | os.O_CREAT, 0o600)
+                with os.fdopen(descriptor, "r+b") as output:
+                    existing = os.fstat(output.fileno()).st_size
+                    if existing > size:
+                        os.ftruncate(output.fileno(), 0)
+                        existing = 0
+                    if existing and not _seek_source(source, existing):
+                        os.ftruncate(output.fileno(), 0)
+                        existing = 0
+                    digest = hashlib.sha256()
+                    if existing:
+                        output.seek(0)
+                        remaining = existing
+                        while remaining > 0:
+                            prefix = output.read(min(4 * 1024 * 1024, remaining))
+                            if not prefix:
+                                break
+                            digest.update(prefix)
+                            remaining -= len(prefix)
+                    output.seek(existing)
+                    started = time.monotonic()
+                    written = 0
+                    _report_staging_progress(
+                        on_progress, downloaded=existing, total=int(size),
+                        session_bytes=0, started=started,
                     )
+                    while chunk := source.read(4 * 1024 * 1024):
+                        written += len(chunk)
+                        if existing + written > int(size) or existing + written > limit:
+                            raise ValueError(
+                                "SSH build artifact size changed during transfer: "
+                                f"expected {size}, got {existing + written}"
+                            )
+                        digest.update(chunk)
+                        output.write(chunk)
+                        _report_staging_progress(
+                            on_progress, downloaded=existing + written,
+                            total=int(size), session_bytes=written, started=started,
+                        )
+                    if existing + written != int(size):
+                        raise ValueError(
+                            "SSH build artifact size changed during transfer: "
+                            f"expected {size}, got {existing + written}"
+                        )
+                    output.flush()
+                    os.fsync(output.fileno())
+            # open_build_artifact revalidated the job when the block exited;
+            # only now may the complete partial replace the published target.
+            os.replace(part, target)
+            part = None
             return {
                 "success": True,
                 "firmware_path": str(target),
                 "cleanup_path": str(target),
-                "size_bytes": transferred,
+                "size_bytes": int(size),
+                "sha256": digest.hexdigest(),
             }
         except _ArtifactStageRejectedError as exc:
+            discard_part = True
             return {"success": False, "error": str(exc)}
+        except BuildArtifactConflictError as exc:
+            discard_part = True
+            return {"success": False, "error": f"Failed to stage build artifact on Controller: {exc}"}
+        except ValueError as exc:
+            discard_part = True
+            return {"success": False, "error": f"Failed to stage build artifact on Controller: {exc}"}
         except Exception as exc:
             return {"success": False, "error": f"Failed to stage build artifact on Controller: {exc}"}
+        finally:
+            if part is not None and discard_part:
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
-    def _stage_http_artifact(self, run: dict[str, Any], artifact_url: str) -> dict[str, Any]:
+    def _stage_http_artifact(
+        self,
+        run: dict[str, Any],
+        artifact_url: str,
+        *,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         """Stream a Jenkins artifact to the Controller without buffering it."""
         response = None
         try:
@@ -157,7 +324,9 @@ class BuildArtifactTransferMixin:
                 return {"success": False, "error": "HTTP artifact exceeds the ATS size limit"}
             filename = Path(requested.path.rstrip("/")).name or "update.img"
             target = _artifact_stage_target(str(run.get("id") or "ats"), filename)
+            digest = hashlib.sha256()
             total = 0
+            started = time.monotonic()
             with atomic_binary_output(target) as output:
                 for chunk in response.iter_content(chunk_size=4 * 1024 * 1024):
                     if not chunk:
@@ -165,7 +334,13 @@ class BuildArtifactTransferMixin:
                     total += len(chunk)
                     if total > limit:
                         raise ValueError("HTTP artifact exceeds the ATS size limit")
+                    digest.update(chunk)
                     output.write(chunk)
+                    if declared_size:
+                        _report_staging_progress(
+                            on_progress, downloaded=total, total=declared_size,
+                            session_bytes=total, started=started,
+                        )
                 if not total:
                     raise ValueError('HTTP artifact is empty')
                 if declared_size and total != declared_size:
@@ -175,6 +350,7 @@ class BuildArtifactTransferMixin:
                 "firmware_path": str(target),
                 "cleanup_path": str(target),
                 "size_bytes": total,
+                "sha256": digest.hexdigest(),
             }
         except Exception as exc:
             return {"success": False, "error": f"Failed to stage HTTP artifact on Controller: {exc}"}

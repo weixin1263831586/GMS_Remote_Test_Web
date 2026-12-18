@@ -148,6 +148,12 @@
                 // 不存在默认主机，添加到首位
                 desktopHosts.unshift({
                     id: 'default',
+                    // 本地 Worker ID 必须在初次创建时就位：桌面窗格渲染签名
+                    // （hostKey）包含 host.worker_id，若先以空值挂载、集群
+                    // 目录合并后再回填，签名变化会重建已连接的窗格并重复
+                    // 申请 noVNC 授权。合并路径写入的 localAlias.worker_id
+                    // 与 workspaceLocalWorkerId() 恒等，签名保持稳定。
+                    worker_id: workspaceLocalWorkerId(),
                     name: defaultHost,
                     connection: defaultHost
                 });

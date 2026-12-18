@@ -47,8 +47,11 @@
         function dcfgDebounce(fn, delay = 120) {
             let timer = null;
             return function(...args) {
-                clearTimeout(timer);
-                timer = setTimeout(() => fn.apply(this, args), delay);
+                if (timer) timer();
+                timer = window.GmsResources.timeout(() => {
+                    timer = null;
+                    fn.apply(this, args);
+                }, delay);
             };
         }
 
@@ -269,7 +272,7 @@
         // 操作完成后刷新 overlay 状态。
         let dcfgOvrPollTimer = null;
         function dcfgOvrPollUntilReachable(context = dcfgCaptureContext(), timeoutMs = 180000) {
-            if (dcfgOvrPollTimer) { clearTimeout(dcfgOvrPollTimer); dcfgOvrPollTimer = null; }
+            if (dcfgOvrPollTimer) { dcfgOvrPollTimer(); dcfgOvrPollTimer = null; }
             const startedAt = Date.now();
             const tick = async () => {
                 if (!dcfgContextIsCurrent(context)) {
@@ -278,11 +281,14 @@
                 }
                 // 仍在 busy 窗口（重启中）→ 直接排下一轮
                 if (Date.now() < dcfgOvrBusyUntil) {
-                    dcfgOvrPollTimer = setTimeout(tick, 3000);
+                    dcfgOvrPollTimer = window.GmsResources.timeout(tick, 3000);
                     return;
                 }
                 const r = await dcfgOvrApi('/api/config-override/status', undefined, context).catch(e => ({success:false, error:e.message}));
-                if (!dcfgContextIsCurrent(context)) return;
+                if (!dcfgContextIsCurrent(context)) {
+                    dcfgOvrPollTimer = null;
+                    return;
+                }
                 if (r.success && r.data && r.data.reachable) {
                     dcfgOvrPollTimer = null;
                     await loadDeviceOverrides(context);      // 设备已恢复，刷新 status + entries + preview
@@ -294,9 +300,9 @@
                     showToast('设备重启超时，请手动点「刷新」', 'warning');
                     return;
                 }
-                dcfgOvrPollTimer = setTimeout(tick, 4000);  // 还未恢复连接，继续等
+                dcfgOvrPollTimer = window.GmsResources.timeout(tick, 4000);  // 还未恢复连接，继续等
             };
-            dcfgOvrPollTimer = setTimeout(tick, 3000);
+            dcfgOvrPollTimer = window.GmsResources.timeout(tick, 3000);
         }
 
         async function dcfgApplyOverrides() {
@@ -467,7 +473,7 @@
                     window.GmsWorkspace?.update({artifact_id: transferId}, {source: 'device-apk-export'});
                     const deadline = Date.now() + 6 * 60 * 1000;
                     while (Date.now() < deadline) {
-                        await new Promise(resolve => setTimeout(resolve, 1000));
+                        await new Promise(resolve => window.GmsResources.timeout(resolve, 1000));
                         if (!dcfgContextIsCurrent(context)) return;
                         const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(started.command_id)}`);
                         const command = status.command || {};

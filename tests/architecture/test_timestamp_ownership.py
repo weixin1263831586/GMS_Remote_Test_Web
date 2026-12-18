@@ -50,6 +50,7 @@ MIGRATED = (
     "features/cluster/repository/reservations.py",
     "features/cluster/service.py",
     "features/devices/aoa/service.py",
+    "features/devices/serial/service.py",
     "features/devices/aoa/calibrations.py",
     "features/devices/aoa/certifications.py",
     "features/devices/monitor.py",
@@ -64,6 +65,9 @@ MIGRATED = (
     "features/ops/disk_artifacts.py",
     "features/ops/store.py",
     "features/gms/gerrit_match.py",
+    "features/redmine/client.py",
+    "features/redmine/repository/queries.py",
+    "features/redmine/users.py",
     "features/redmine/utils.py",
     "features/redmine/knowledge/service.py",
     "features/redmine/ai_execution_ledger.py",
@@ -79,6 +83,8 @@ MIGRATED = (
     "features/system/host/novnc_access.py",
     "features/system/notifications.py",
     "features/system/state.py",
+    "features/test_execution/logs.py",
+    "features/test_execution/logs_api.py",
     "features/users/workspace_context.py",
     "foundation/device_claims.py",
     "foundation/security_audit.py",
@@ -135,16 +141,32 @@ def test_migrated_modules_use_foundation_timestamp_contract():
     assert not failures, "Use foundation.timestamps: " + ", ".join(failures)
 
 
+def test_application_has_no_direct_datetime_now_outside_timestamps():
+    failures = []
+    for directory in ("foundation", "features", "worker", "bootstrap"):
+        for path in sorted((ROOT / directory).rglob("*.py")):
+            relative = path.relative_to(ROOT).as_posix()
+            if "tests" in path.relative_to(ROOT).parts or path.name.startswith("test_") or relative == "foundation/timestamps.py":
+                continue
+            for line in _datetime_calls(path.read_text(encoding="utf-8"), {"now"}):
+                failures.append(f"{relative}:{line}")
+    assert not failures, "Use foundation.timestamps (utc_now / local_clock): " + ", ".join(failures)
+
+
 def test_migrated_browser_views_use_shared_timestamp_parser():
-    for relative in (
-        "features/cluster/ui/state.js",
-        "features/redmine/ui/daily-brief.js",
-        "features/redmine/ui/single-issue.js",
-        "web/static/js/pages/conversational-agent.js",
-        "web/static/js/pages/agent-access.js",
-    ):
-        source = (ROOT / relative).read_text(encoding="utf-8")
-        assert "Date.parse(" not in source, f"{relative}: use parseTimestampMillis"
+    failures = []
+    for root in (ROOT / "web/static/js", ROOT / "features"):
+        for path in sorted(root.rglob("*.js")):
+            relative = path.relative_to(ROOT).as_posix()
+            if (
+                {"vendor", "lib", "tests"} & set(path.relative_to(ROOT).parts)
+                or relative == "web/static/js/utils.js"
+            ):
+                continue
+            source = path.read_text(encoding="utf-8")
+            if "Date.parse(" in source:
+                failures.append(relative)
+    assert not failures, "Use parseTimestampMillis from web/static/js/utils.js: " + ", ".join(failures)
 
 
 def test_migrated_browser_views_use_shared_timestamp_formatter():

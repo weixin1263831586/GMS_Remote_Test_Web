@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import platform
@@ -10,6 +9,7 @@ import shlex
 import shutil
 from pathlib import Path, PurePosixPath
 
+from foundation.files import sha256_file
 from foundation.runtime_env import env_get
 
 
@@ -79,11 +79,7 @@ def _compiled_member(root: Path, name: str) -> Path:
 
 
 def _compiled_file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return sha256_file(path)
 
 
 def write_compiled_worker_manifest(root: Path) -> None:

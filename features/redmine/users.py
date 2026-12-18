@@ -10,7 +10,7 @@ from typing import Any
 from foundation.config import settings
 from foundation.config_paths import owner_config_path, sanitize_owner_id
 from foundation.tasks import run_owned_thread
-from foundation.timestamps import as_utc, instant_order_key, try_parse_utc, utc_iso
+from foundation.timestamps import instant_order_key, local_clock, try_parse_utc, utc_iso, utc_now
 
 
 DB_PATH = settings.data_root / "redmine/redmine.sqlite3"
@@ -275,7 +275,7 @@ async def refresh_assignee_issue_snapshots(
 
     start = ""
     if int(window_days or 0) > 0:
-        start = (datetime.now() - timedelta(days=int(window_days))).date().isoformat()
+        start = (local_clock() - timedelta(days=int(window_days))).date().isoformat()
     try:
         resolved_issues = await client.fetch_resolved_issues_by_assignee(
             int(user_id),
@@ -354,7 +354,7 @@ async def compute_user_overdue_stats(
     if live_trends:
         workload.update(live_trends)
     overdue = list((workload.get("lists") or {}).get("no_reply_3_days") or [])
-    now = as_utc(datetime.now(), naive_timezone=None)
+    now = utc_now()
     for item in overdue:
         last_dt = try_parse_utc(item.get("last_external_reply_at"))
         item["unreplied_days"] = max(0, int((now - last_dt).total_seconds() // 86400)) if last_dt else 0

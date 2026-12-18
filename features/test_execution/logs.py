@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 
 from foundation.runtime_env import env_get
+from foundation.timestamps import local_clock
 
 
 logger = logging.getLogger(__name__)
@@ -227,7 +228,7 @@ class TestLogsManager:
             save_dir = self._owner_log_dir(client_id)
             save_dir.mkdir(parents=True, exist_ok=True)
 
-            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            timestamp = local_clock().strftime('%Y%m%d_%H%M%S')
             label = self._safe_log_token(test_type) if test_type else 'MANUAL'
             stem = f'test_log_{label}_{timestamp}'
             suffix = 0

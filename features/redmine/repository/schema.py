@@ -7,13 +7,24 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import open_write_sqlite, sqlite_transaction
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind, validate_transition
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    TaskScope,
+    idempotency_key,
+    register_task_kind,
+    validate_transition,
+)
 from foundation.task_mirror import (
+    bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
+    quarantined_outbox_head,
+    reconcile_task_outbox_conflict,
     register_task_outbox_glob,
     register_task_outbox_path,
     stage_task_mirror,
+    summarize_task_outbox,
 )
 from foundation.timestamps import local_clock, register_sqlite_time_functions, utc_iso
 
@@ -416,7 +427,54 @@ class RepositorySchemaMixin:
             if "status" in fields:
                 stage_task_mirror(conn, "redmine_scan", run_id, owner_id="", status=str(fields["status"]))
         if "status" in fields:
-            flush_task_outbox(self.db_path)
+            self._deliver_scan_outbox()
+
+    def _deliver_scan_outbox(self) -> None:
+        """Flush committed scan receipts, then repair a provably valid conflict."""
+        flush_task_outbox(self.db_path)
+        for item in summarize_task_outbox(self.db_path).get("conflicts") or []:
+            if item.get("kind") != "redmine_scan":
+                continue
+            self.repair_outbox_conflict(
+                seq=int(item["seq"]),
+                expected_reason=str(item.get("conflict_reason") or ""),
+            )
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver a quarantined scan receipt after the run row proves it.
+
+        The receipt itself is not edited. A reason that does not match the
+        quarantine is refused. System scans carry no account identity, so a
+        receipt claiming an Owner or Actor is never forced through.
+        """
+        reason = str(expected_reason or "").strip()
+        if not reason:
+            return False
+        row = quarantined_outbox_head(self.db_path, seq=seq, expected_reason=reason)
+        if row is None or row["kind"] != "redmine_scan":
+            return False
+        with self.connect() as conn:
+            run = conn.execute(
+                "SELECT status FROM redmine_agent_runs WHERE run_id=?",
+                (str(row["task_id"]),),
+            ).fetchone()
+        if (
+            run is None
+            or str(run["status"]) != str(row["status"])
+            or str(row["owner_id"] or "") != ""
+        ):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key("redmine_scan", row["task_id"], owner_id="")
+        record = registry.get(durable_id, owner_id="")
+        if record is None or record.actor_id != str(row["actor_id"] or ""):
+            return False
+        target = str(row["status"])
+        if record.status != target and not validate_transition("redmine_scan", record.status, target):
+            return False
+        return reconcile_task_outbox_conflict(self.db_path, seq=int(seq), expected_reason=reason)
 
     def mark_stale_running_runs(self) -> int:
         eligible = tuple(status for status in REDMINE_SCAN.transitions

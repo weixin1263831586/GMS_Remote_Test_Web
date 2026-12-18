@@ -11,23 +11,25 @@ DIALOGS = ROOT / "web/shell/dialogs"
 
 def test_all_shell_dialogs_share_frame_and_header_glyph():
     templates = sorted(DIALOGS.glob("*.html"))
-    assert len(templates) >= 38
+    total = 0
     assert not (DIALOGS / 'config.html').exists()
     assert not (DIALOGS / 'gms-assistant-config.html').exists()
     for file in templates:
         markup = read_shell_fragment("dialogs/" + file.name)
         count = len(re.findall(r'class="[^"]*\bmodal-content\b[^"]*\btech-dialog\b', markup))
         assert count > 0, file.name
+        total += count
         assert markup.count('class="tech-frame"') == count, file.name
         assert markup.count('class="tech-header-rule"') == count, file.name
         assert markup.count('class="tech-title-glyph"') == count, file.name
+    assert total >= 38
 
 
 def test_all_icon_symbols_exist():
     symbols = set(re.findall(r'<symbol\s+id="([^"]+)"', (ROOT / "web/static/icons/ui.svg").read_text(encoding="utf-8")))
     assert "wifi" in symbols
     for file in sorted(DIALOGS.glob("*.html")):
-        used = set(re.findall(r'<use\s+href="/static/icons/ui\.svg#([^"]+)"', file.read_text(encoding="utf-8")))
+        used = set(re.findall(r'<use\s+href="/static/icons/ui\.svg#([^"]+)"', read_shell_fragment("dialogs/" + file.name)))
         assert used <= symbols, (file.name, used - symbols)
 
 
@@ -87,6 +89,25 @@ def test_dialog_size_tiers_have_single_shared_owner():
             assert len(tiers) == 1, (file.name, classes)
 
 
+def _selector_branches(selector):
+    """Keep nested :is(), :where() and attribute selectors intact."""
+    depth = start = 0
+    for index, char in enumerate(selector):
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        elif char == "," and not depth:
+            yield selector[start:index].strip()
+            start = index + 1
+    yield selector[start:].strip()
+
+
+def test_modal_selector_branches_preserve_descendants():
+    field = ":where(.modal-content,.tech-dialog) :is(input,select)"
+    assert list(_selector_branches(field + ", .modal-content")) == [field, ".modal-content"]
+
+
 def test_no_feature_owned_modal_geometry_or_inline_dimensions():
     """Outer size belongs to modal.css; fields and internal panels are independent."""
     roots = (ROOT / "web", ROOT / "features")
@@ -114,7 +135,7 @@ def test_no_feature_owned_modal_geometry_or_inline_dimensions():
                     for selector, body in re.findall(r"([^{}]+)\{([^{}]+)\}", block):
                         if not geometry.search(body):
                             continue
-                        for branch in selector.strip().split(","):
+                        for branch in _selector_branches(selector):
                             # Only the final compound selector may own frame geometry.
                             tail = re.split(r"\s+|[>+~]", branch.strip())[-1]
                             if frame_classes.search(tail) and not re.search(r"::(?:before|after)\b", tail):
@@ -481,7 +502,7 @@ def test_complex_dialog_fields_and_action_order_share_public_roles():
     timeline = (ROOT / "features/redmine/ui/analysis-timeline.js").read_text(encoding="utf-8")
     single = (ROOT / "features/redmine/ui/single-issue.js").read_text(encoding="utf-8")
     brief = (ROOT / "features/redmine/ui/daily-brief.js").read_text(encoding="utf-8")
-    gsi = (DIALOGS / "gsi.html").read_text(encoding="utf-8")
+    gsi = read_shell_fragment("dialogs/burn.html").split('id="gsi-modal"', 1)[1]
     share = (DIALOGS / "firmware-share.html").read_text(encoding="utf-8")
     group = (DIALOGS / "device-group.html").read_text(encoding="utf-8")
     for selector in (
@@ -499,14 +520,18 @@ def test_complex_dialog_fields_and_action_order_share_public_roles():
     assert 'class="tech-form-help">最多 4000 个字符。' in hint
     history = brief.split("tech-dialog--brief-history", 1)[1].split("showDailyBriefAnalysisModal(modal)", 1)[0]
     assert history.index(">关闭</button>") < history.index("data-daily-brief-reanalyze")
-    assert gsi.count('class="modal-form-row tech-field-card tech-field-stack"') == 3
+    assert 'firmware-preflight-grid tech-form-grid' in gsi
+    assert 'firmware-target-list ui-readonly-list' in gsi
+    assert 'firmware-recovery-card' in gsi
+    assert 'id="gsi-aoa-profile"' in gsi
+    assert 'modal-xl tech-dialog' in gsi
     assert share.count('class="modal-form-row tech-field-card tech-field-stack"') == 2
     assert share.index('data-click="loadFirmwareShares"') < share.index('data-click="createFirmwareShare"')
     assert 'class="modal-form-row tech-field-card tech-field-stack"' in group
 
 
 def test_firmware_paired_fields_use_shared_card_and_readonly_geometry():
-    firmware = (DIALOGS / "firmware.html").read_text(encoding="utf-8")
+    firmware = read_shell_fragment("dialogs/burn.html").split('id="gsi-modal"', 1)[0]
     share = (DIALOGS / "firmware-share.html").read_text(encoding="utf-8")
     common = (ROOT / "web/static/css/common-components.css").read_text(encoding="utf-8")
     cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
@@ -529,3 +554,70 @@ def test_report_reply_uses_dynamic_lifecycle_and_reader_spacing_is_shared():
     css = (ROOT / "features/redmine/ui/page.css").read_text(encoding="utf-8")
     assert not re.search(r"\.daily-brief-modal-body\s*\{[^}]*\bpadding\s*:", css)
     assert not re.search(r"\.daily-brief-modal \.modal-header\s*\{[^}]*\bpadding\s*:", css)
+
+
+def test_burn_dialogs_have_one_source_and_identical_shared_regions():
+    template = (DIALOGS / "burn.html").read_text(encoding="utf-8")
+    assert not (DIALOGS / "firmware.html").exists()
+    assert not (DIALOGS / "gsi.html").exists()
+    for marker in ('class="firmware-preflight-grid tech-form-grid"',
+                   'class="tech-section firmware-target-card"',
+                   'class="tech-section firmware-artifact-card"',
+                   'class="modal-fieldset tech-section firmware-recovery-card"',
+                   'class="modal-buttons tech-dialog-actions"'):
+        assert template.count(marker) == 1, marker
+    rendered = read_shell_template()
+    for kind in ("firmware", "gsi"):
+        for suffix in ("modal", "target-devices", "aoa-enabled", "aoa-options",
+                       "aoa-profile", "aoa-boot-wait", "aoa-hint"):
+            assert rendered.count(f'id="{kind}-{suffix}"') == 1
+    cases = (ROOT / "web/static/css/modal-tech-cases.css").read_text(encoding="utf-8")
+    assert "#firmware-modal" not in cases and "#gsi-modal" not in cases
+
+
+def test_window_minimization_state_has_one_shared_owner():
+    shared = (ROOT / "web/static/js/modal-lifecycle.js").read_text(encoding="utf-8")
+    assert "const minimizedWindows = new Map()" in shared
+    for path in ("web/static/js/modal.js", "web/static/js/embedded-ui/modal-controller.js",
+                 "features/automation/ui/page.js"):
+        source = (ROOT / path).read_text(encoding="utf-8")
+        assert "ModalLifecycle.minimizeWindow(" in source
+        assert "ModalLifecycle.finishMinimizedRestore(" in source
+        assert "_minimizedModals" not in source
+        assert "atsCreateMinimized" not in source
+        assert "atsCreateScrollTop" not in source
+
+
+def test_minimize_window_open_and_restore_are_distinct():
+    for path in ("web/static/js/modal.js", "web/static/js/embedded-ui/modal-controller.js"):
+        source = (ROOT / path).read_text(encoding="utf-8")
+        assert "ModalLifecycle.prepareWindowOpen(modalId, restore)" in source
+        assert "this.open(modalId, {restore: true})" in source
+    embedded = (ROOT / "web/static/js/embedded-ui/modal-controller.js").read_text(encoding="utf-8")
+    assert "remove: function (modalId) {\n            var minimized = ModalLifecycle.clearMinimized(modalId)" in embedded
+
+
+def test_production_minimized_window_registry_matches_existing_consumers():
+    shell = read_shell_template()
+    ats = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
+    registered = re.findall(r'data-modal-for="([^"]+)"', shell + ats)
+    assert sorted(registered) == sorted([
+        "test-results-modal", "device-config-modal", "ui-control-modal",
+        "kb-upload-modal", "report-diagnosis-modal", "workflow-pane-create",
+    ])
+    for root in (ROOT / "web/static/js", ROOT / "features"):
+        for path in root.rglob("*.js"):
+            if "vendor" in path.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            assert not re.search(r"\b(?:_minimizedModals|atsCreateMinimized|atsCreateScrollTop)\b", source), path
+            if "const minimizedWindows = new Map()" in source:
+                assert path == ROOT / "web/static/js/modal-lifecycle.js", path
+
+
+def test_fresh_minimized_window_scroll_reset_runs_after_visibility():
+    for path in ("web/static/js/modal.js", "web/static/js/embedded-ui/modal-controller.js"):
+        source = (ROOT / path).read_text(encoding="utf-8")
+        assert source.index("modal.classList.add('show')") < source.index(
+            "ModalLifecycle.prepareWindowOpen(modalId, restore)"
+        ), path

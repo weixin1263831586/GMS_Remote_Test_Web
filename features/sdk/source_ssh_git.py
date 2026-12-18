@@ -626,6 +626,49 @@ class SSHGitProvider(LocalGitProvider):
             )
         return heads
 
+    def read_project_identity(
+        self, workspace: str, requests: dict, *, owner_id: str = "", refresh: bool = False,
+    ) -> dict:
+        """Read actual Repo/Git metadata via cross-process singleflight and bounded SSH transport."""
+        from foundation.runtime_env import env_get
+
+        from .preflight_index import cross_process_preflight_cached
+        from .source_project_identity import parse_project_evidence, project_probe_command
+
+        def _probe() -> dict:
+            result = self._run_remote(project_probe_command(workspace, requests), 180)
+            if result.timed_out:
+                raise SourceProviderError("SDK 仓库身份检查超时", status_code=504)
+            if result.code == -1 or result.truncated or not result.remote_exit_confirmed:
+                raise SourceProviderError("SDK 仓库身份检查未完整返回", status_code=502)
+            if result.code:
+                raise SourceProviderError(
+                    f"SDK 仓库身份检查失败：{_stderr_tail(result)}", status_code=422,
+                )
+            return parse_project_evidence(result.stdout, requests)
+
+        ttl_raw = env_get("GMS_SDK_IDENTITY_CACHE_TTL_SECONDS", "15")
+        try:
+            ttl = max(0.0, float(ttl_raw))
+        except ValueError:
+            ttl = 15.0
+        # Exclude the volatile in-process token (`[0]`) so separate processes share
+        # verified public routing identity without storing credentials.
+        public_namespace = self._cache_namespace()[1:]
+        value, _ = cross_process_preflight_cached(
+            kind="sdk_project_identity",
+            owner_id=owner_id,
+            namespace=public_namespace,
+            key_parts={"workspace": workspace, "requests": requests},
+            ttl_seconds=ttl,
+            loader=_probe,
+            workspace=workspace,
+            source_id=self.config.source_id,
+            refresh=refresh,
+            parser_version="v1",
+        )
+        return value
+
     # --------------------------------------------------- workspace manifest
 
     def _manifest_git(self, repo: str, args: tuple[str, ...]) -> str:

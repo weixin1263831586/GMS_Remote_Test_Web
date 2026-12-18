@@ -564,9 +564,8 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             frame.get_by_role("button", name="编辑绑定").click()
             expect(frame.locator("#binding-label")).to_have_value("RK3562GMS3")
             self.assertEqual(frame.locator("#binding-label").evaluate("node => node.tagName"), "SELECT")
-            expect(frame.locator("#binding-label selectedcontent .ui-device-option-label > span:first-child")).to_have_text("RK3562GMS3")
-            expect(frame.locator("#binding-label selectedcontent .ui-device-option-detail")).to_be_hidden()
-            expect(frame.locator("#binding-label option:checked")).to_have_text("RK3562GMS3 · rk3562")
+            expect(frame.locator("#binding-label selectedcontent .ui-device-option-label")).to_have_text("RK3562GMS3")
+            expect(frame.locator("#binding-label option:checked")).to_have_text("RK3562GMS3")
             expect(frame.locator("#binding-label selectedcontent .ui-device-option-label")).to_have_attribute(
                 "title", "RK3562GMS3 · rk3562")
             frame.locator("#cancel-binding").click()
@@ -588,6 +587,7 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 [port["port_key"]],
             )
             page.reload(wait_until="domcontentloaded")
+            self.close_initial_modals(page)
             frame = self.frame_for(page, "#devices-console-frame")
             expect(frame.locator(".console-tab")).to_have_count(1)
             expect(frame.locator("#console-section")).to_be_visible()

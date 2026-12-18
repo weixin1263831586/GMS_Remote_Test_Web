@@ -94,7 +94,8 @@ def _run(service: BuildService, owner: str = "id-alice") -> dict:
         if job["status"] != "running":
             break
         time.sleep(0.1)
-    return job
+    service.reconcile_log_archives()
+    return service.get_job(job["id"])
 
 
 @pytest.fixture()

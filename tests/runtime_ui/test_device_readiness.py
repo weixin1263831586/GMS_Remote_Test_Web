@@ -150,6 +150,61 @@ class RuntimeDeviceReadinessTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_long_device_status_preserves_serial_and_lock_guard(self):
+        page = self.new_page()
+        devices = [
+            {'device_id': '41386579624e37ef', 'status': 'online', 'protocol': 'adb'},
+            {'device_id': 'RK3588GMS3', 'status': 'online', 'protocol': 'usb_only',
+             'locked': True, 'locked_by': 'other-user'},
+            {'device_id': '66df75a34ebde4a4', 'status': 'online', 'protocol': 'usb_only',
+             'locked': True, 'locked_by': 'other-user'},
+        ]
+        try:
+            page.route('**/api/devices/list*', lambda route: respond(route, devices))
+            self.goto_shell(page)
+            page.wait_for_function("typeof renderDevices === 'function'")
+            page.evaluate("""devices => {
+                state.devices = devices; state.selectedDevices = new Set();
+                state.followFilter = false; renderDevices();
+            }""", devices)
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900), (1280, 720)):
+                with self.subTest(width=width, height=height):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    result = page.evaluate("""async () => {
+                        await document.fonts.ready;
+                        return [...document.querySelectorAll('#device-list-left .device-item')]
+                            .map(card => {
+                                const id = card.querySelector('.device-id');
+                                const status = card.querySelector('.device-status');
+                                const label = status.querySelector('.device-status-text');
+                                const b = card.getBoundingClientRect();
+                                const i = id.getBoundingClientRect();
+                                const s = status.getBoundingClientRect();
+                                return {
+                                    serial: id.textContent,
+                                    fullSerial: id.scrollWidth <= id.clientWidth + 1,
+                                    separated: i.right <= s.left + 1,
+                                    contained: s.right <= b.right + 1,
+                                    fullStatus: status.title === label.textContent,
+                                    lockHint: !card.classList.contains('locked') ||
+                                        status.title.includes('已占用'),
+                                    height: b.height === 24,
+                                };
+                            });
+                    }""")
+                    self.assertEqual(len(result), len(devices), result)
+                    for card in result:
+                        self.assertTrue(all(value for key, value in card.items()
+                                            if key != 'serial'), card)
+            locked = page.locator('.device-item[data-device-id="RK3588GMS3"]')
+            expect(locked.locator('.device-status')).to_have_attribute(
+                'title', 'USB-HID / AOA（待验证） · 已占用')
+            expect(locked.locator('input')).to_be_disabled()
+            locked.click()
+            self.assertEqual(page.evaluate('Array.from(state.selectedDevices)'), [])
+        finally:
+            page.close()
+
     def test_failed_device_info_read_updates_the_original_device_status(self):
         page = self.new_page()
         devices = [{'device_id': 'SERIAL', 'status': 'online', 'protocol': 'adb'}]

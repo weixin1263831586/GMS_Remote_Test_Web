@@ -581,13 +581,9 @@ function initTerminal() {
     debugLog('Terminal initialized');
 }
 
-// 格式化文件大小
+// 格式化文件大小（统一复用 utils.js 的 formatBytes）
 function formatFileSize(bytes) {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
+    return formatBytes(bytes);
 }
 
 // 重新连接由 workspace pane 的刷新按钮承载（refreshTerminalWorkspacePane）；

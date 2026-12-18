@@ -11,12 +11,18 @@ from typing import Any
 from fastapi import APIRouter, Request
 
 from features.auth import (
+    machine_has_permission,
     principal_actor_id,
     require_authenticated_user,
     require_elevated_admin_when_auth_required,
     require_human_principal,
 )
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS, MAX_AOA_PAUSE_SECONDS
+from foundation.aoa_recovery_policy import (
+    confirmed_bootloader_application,
+    confirmed_firmware_replay,
+    recovery_correlation,
+)
 from foundation.config import config_manager
 from foundation.device_action_spec import (
     adb_proxy_forbidden_device_actions,
@@ -128,6 +134,9 @@ async def _wait_for_command(
     if (command.get("payload") or {}).get("aoa_debug_session_id"):
         flag["debug_sequence"] = 1
     reference_action = ((command.get("payload") or {}).get("aoa_record") or {}).get("action")
+    if (action in {"bootloader_lock", "bootloader_unlock"}
+            and (command.get("payload") or {}).get("automation_run_id")):
+        return {"success": True, "accepted": True, "command_id": command["id"], **flag}
     if action == "wifi" and (command.get("payload") or {}).get("verify_wifi"):
         return {"success": True, "accepted": True, "command_id": command["id"], **flag}
     if action == "aoa_sequence" or reference_action in {"verify_direct", "observe_frame"}:
@@ -168,7 +177,12 @@ async def _wait_for_command(
 @router.post("/devices/actions")
 async def device_action(body: ClusterDeviceAction, request: Request):
     if body.action in ELEVATED_DEVICE_ACTIONS:
-        require_elevated_admin_when_auth_required(request)
+        ats_bootloader = (body.action in {"bootloader_lock", "bootloader_unlock"}
+                          and body.automation_run_id
+                          and machine_has_permission(request, "firmware." + body.action.value)
+                          and principal_actor_id(request) == f"automation:{body.automation_run_id}")
+        if not ats_bootloader:
+            require_elevated_admin_when_auth_required(request)
     repository = service().repository
     is_local = body.worker_id == service().config.local_worker_id
     _require_cluster_enabled(remote=not is_local)
@@ -188,7 +202,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     is_read_only = body.action in READ_ONLY_DEVICE_ACTIONS
     # automation_run_id 只用于派生幂等 operation_id，不进入 Worker payload。
     action_payload = body.model_dump(
-        exclude={"worker_id", "devices", "automation_run_id"})
+        exclude={"worker_id", "devices", "automation_run_id", "automation_recovery_stage"})
     if not body.verify_wifi:
         # Preserve the request digest of pre-existing durable operations.
         action_payload.pop("verify_wifi", None)
@@ -279,10 +293,41 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         if getattr(request.state, "auth_method", None) == "machine_authority":
             _require_machine_reservation(request, body.worker_id, requested)
     automation_run_id = str(body.automation_run_id or "").strip()
+    recovery_stage = body.automation_recovery_stage
+    if recovery_stage:
+        if (body.action != "aoa_sequence" or not automation_run_id or len(requested) != 1
+                or body.aoa_run_when_adb_online or body.aoa_debug_session_id
+                or getattr(request.state, "auth_method", None) != "machine_authority"
+                or principal_actor_id(request) != f"automation:{automation_run_id}"):
+            raise ApiError.invalid_semantics("Post-mutation recovery requires the owning ATS machine principal")
+        if not is_local and capabilities.get("aoa_stage_recovery_v1") is not True:
+            raise ApiError.conflict("Worker does not support staged recovery; update Worker")
+        command_type = "flash_gsi" if recovery_stage == "gsi_recovery" else "device_action"
+        predecessor = repository.find_correlated_command(
+            body.worker_id, command_type, "automation_run_id", automation_run_id) or {}
+        if recovery_stage == "gsi_recovery":
+            from foundation.remote_execution import device_result_unconfirmed
+
+            receipt = predecessor.get("result") or {}
+            applied = (predecessor.get("status") == "completed" and receipt.get("success") is True
+                       and not device_result_unconfirmed(receipt))
+        else:
+            applied = ((predecessor.get("payload") or {}).get("action")
+                       in {"bootloader_lock", "bootloader_unlock"}
+                       and confirmed_bootloader_application(predecessor, requested[0]))
+        if not applied:
+            raise ApiError.conflict("Post-mutation recovery has no confirmed predecessor receipt")
+        action_payload["automation_recovery_stage"] = recovery_stage
+        action_payload["automation_recovery_id"] = recovery_correlation(automation_run_id, recovery_stage)
     if body.aoa_run_when_adb_online:
-        if not automation_run_id or body.action != "aoa_sequence":
-            raise ApiError.invalid_semantics("烧写后必须回放仅适用于 ATS AOA 序列")
+        if (not automation_run_id or body.action != "aoa_sequence" or len(requested) != 1
+                or not body.usb_port_path or body.aoa_debug_session_id
+                or getattr(request.state, "auth_method", None) != "machine_authority"
+                or principal_actor_id(request) != f"automation:{automation_run_id}"):
+            raise ApiError.invalid_semantics("烧写后强制回放需要所属 ATS 执行身份及物理 USB 绑定")
         action_payload["skip_if_adb_online"] = False
+    if automation_run_id and body.action in {"bootloader_lock", "bootloader_unlock"}:
+        action_payload["automation_run_id"] = automation_run_id
     if body.action == "wifi" and body.verify_wifi and automation_run_id:
         action_payload["wifi_run_id"] = automation_run_id
     if body.aoa_semantic_plan is not None:
@@ -319,7 +364,18 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         # run 维度确定性 operation_id，配合 repository.create_command 的
         # BEGIN IMMEDIATE 去重，使“派发成功但响应丢失”的重试收敛到
         # 既有命令；并发双发由数据库唯一索引兜底。
+        if body.aoa_run_when_adb_online:
+            predecessor = repository.find_correlated_command(
+                body.worker_id, "flash_firmware", "automation_run_id", automation_run_id,
+            ) or {}
+            if not confirmed_firmware_replay(
+                predecessor, run_id=automation_run_id, worker_id=body.worker_id,
+                device=requested[0], reservation_id=str(reservation.get("id") or ""),
+            ):
+                raise ApiError.conflict("强制 AOA 回放需要当前任务、设备及预约对应的成功烧写回执")
         operation_id = f"automation:{automation_run_id}:{body.action.value}"
+        if recovery_stage:
+            operation_id += ":" + recovery_stage
         existing = repository.get_command_by_operation(body.worker_id, operation_id)
         if existing is not None:
             require_same_request(existing, owner_id, digest)
@@ -370,7 +426,15 @@ async def device_action(body: ClusterDeviceAction, request: Request):
         action_payload["usb_port_path"] = body.usb_port_path or current_port
         if reference_action and not current_port:
             raise ApiError.conflict("参考验证和外部画面观察必须绑定目标设备的物理 USB 端口")
-    durable_local = is_local and (body.action == "aoa_sequence" or reference_action or body.verify_wifi)
+    elif body.usb_port_path and body.action in {"bootloader_lock", "bootloader_unlock", "props"}:
+        if len(requested) != 1:
+            raise ApiError.conflict("Physical USB binding requires exactly one device")
+        current_port = str((known[requested[0]].get("properties") or {}).get("usb") or "")
+        if current_port != body.usb_port_path:
+            raise ApiError.conflict("physical USB identity differs from the reserved device")
+        action_payload["usb_port_path"] = body.usb_port_path
+    durable_local = is_local and (body.action == "aoa_sequence" or reference_action or body.verify_wifi
+                                   or (automation_run_id and body.action in {"bootloader_lock", "bootloader_unlock"}))
     inline_local = is_local and not durable_local
     if not is_read_only:
         action_payload.update(device_action_claim_payload(
@@ -399,7 +463,7 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     else:
         action_payload.update({"owner_id": owner_id, "read_only": True})
 
-    if durable_local and not body.verify_wifi:
+    if durable_local and not body.verify_wifi and body.action not in {"bootloader_lock", "bootloader_unlock"}:
         # AOA 会话期抑制主机 adb daemon（18d1:2D0x 复合 accessory 的 adb
         # 接口会让 daemon 与 pyusb 抢设备，实机 RK3576 复现 reset 风暴）。
         # 仅在无 Tradefed 任务且无 ADB Proxy 导入时启用：杀 adb server

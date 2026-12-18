@@ -65,7 +65,7 @@ def _release_verify_slot(device_host: str, worker_id: str) -> None:
 
 def pending_remote_verify_targets(assignments: list[dict]) -> bool:
     """Return True when at least one remote assignment sits in ``unknown``."""
-    from ..integrations_api import _local_worker_id
+    from .support import _local_worker_id
 
     local_worker_id = _local_worker_id()
     return any(
@@ -82,13 +82,19 @@ async def verify_remote_usbip_assignments(
     """Re-verify remote ``unknown`` assignments through idempotent attach."""
     from foundation.cluster_port import run_worker_command
 
-    from ..integrations_api import (
-        _local_worker_id,
-        _save_usbip_assignments,
-        _usbip_assignment_key,
-        _usbip_assignment_lock,
-        _usbip_assignments,
+    from .assignments import (
+        load_usbip_assignments as _usbip_assignments,
     )
+    from .assignments import (
+        save_usbip_assignments as _save_usbip_assignments,
+    )
+    from .assignments import (
+        usbip_assignment_key as _usbip_assignment_key,
+    )
+    from .persistence import (
+        usbip_assignment_lock as _usbip_assignment_lock,
+    )
+    from .support import _local_worker_id
 
     remote_unknown = [
         item for item in assignments or []

@@ -22,6 +22,10 @@ RUN_STATUS_FLASHING = "flashing"
 RUN_STATUS_FLASH_COMPLETED = "flash_completed"
 RUN_STATUS_POST_FLASH_VERIFYING = "post_flash_verifying"
 RUN_STATUS_FLASH_VERIFIED = "flash_verified"
+RUN_STATUS_GSI_FLASHING = "gsi_flashing"
+RUN_STATUS_GSI_VERIFYING = "gsi_verifying"
+RUN_STATUS_BOOTLOADER_PREPARING = "bootloader_preparing"
+RUN_STATUS_BOOTLOADER_VERIFYING = "bootloader_verifying"
 # AOA 恢复（ADR 0022）：user build 烧写后模拟 UI 打开 USB 调试。
 RUN_STATUS_AOA_RECOVERING = "aoa_recovering"
 RUN_STATUS_WIFI_CONNECTING = "wifi_connecting"
@@ -61,7 +65,7 @@ _RUN_FORWARD_TRANSITIONS = {
     RUN_STATUS_ARTIFACT_FETCHING: {RUN_STATUS_WAITING_DEVICE, RUN_STATUS_ARTIFACT_MISSING},
     RUN_STATUS_JENKINS_QUEUED: {RUN_STATUS_JENKINS_BUILDING, RUN_STATUS_JENKINS_FAILED},
     RUN_STATUS_JENKINS_BUILDING: {RUN_STATUS_ARTIFACT_READY, RUN_STATUS_JENKINS_FAILED},
-    RUN_STATUS_ARTIFACT_READY: {RUN_STATUS_WAITING_DEVICE, RUN_STATUS_ARTIFACT_MISSING},
+    RUN_STATUS_ARTIFACT_READY: {RUN_STATUS_ARTIFACT_FETCHING, RUN_STATUS_WAITING_DEVICE, RUN_STATUS_ARTIFACT_MISSING},
     RUN_STATUS_WAITING_DEVICE: {RUN_STATUS_DEVICE_LOCKED},
     RUN_STATUS_DEVICE_LOCKED: {RUN_STATUS_FLASHING},
     RUN_STATUS_FLASHING: {RUN_STATUS_FLASH_COMPLETED, RUN_STATUS_FLASH_FAILED},
@@ -69,7 +73,11 @@ _RUN_FORWARD_TRANSITIONS = {
     RUN_STATUS_POST_FLASH_VERIFYING: {RUN_STATUS_FLASH_VERIFIED, RUN_STATUS_FLASH_FAILED},
     # Existing runs at flash_verified must also pass the new verification gate.
     # test_mode=skip (flash-only) runs finish at completed right after verification.
-    RUN_STATUS_FLASH_VERIFIED: {RUN_STATUS_AOA_RECOVERING, RUN_STATUS_POST_FLASH_VERIFYING, RUN_STATUS_WIFI_CONNECTING, RUN_STATUS_TESTING, RUN_STATUS_COMPLETED},
+    RUN_STATUS_FLASH_VERIFIED: {RUN_STATUS_AOA_RECOVERING, RUN_STATUS_POST_FLASH_VERIFYING, RUN_STATUS_GSI_FLASHING, RUN_STATUS_BOOTLOADER_PREPARING, RUN_STATUS_WIFI_CONNECTING, RUN_STATUS_TESTING, RUN_STATUS_COMPLETED, RUN_STATUS_FLASH_FAILED},
+    RUN_STATUS_GSI_FLASHING: {RUN_STATUS_GSI_VERIFYING, RUN_STATUS_FLASH_FAILED},
+    RUN_STATUS_GSI_VERIFYING: {RUN_STATUS_FLASH_VERIFIED, RUN_STATUS_FLASH_FAILED},
+    RUN_STATUS_BOOTLOADER_PREPARING: {RUN_STATUS_BOOTLOADER_VERIFYING, RUN_STATUS_FLASH_FAILED},
+    RUN_STATUS_BOOTLOADER_VERIFYING: {RUN_STATUS_FLASH_VERIFIED, RUN_STATUS_FLASH_FAILED},
     RUN_STATUS_AOA_RECOVERING: {RUN_STATUS_POST_FLASH_VERIFYING, RUN_STATUS_AOA_FAILED},
     RUN_STATUS_WIFI_CONNECTING: {RUN_STATUS_TESTING, RUN_STATUS_COMPLETED, RUN_STATUS_WIFI_FAILED},
     RUN_STATUS_TESTING: {RUN_STATUS_TEST_RUNNING, RUN_STATUS_TEST_FAILED},
@@ -105,6 +113,10 @@ AUTOMATION_RUN = register_task_kind(TaskKindContract(
         RUN_STATUS_FLASH_COMPLETED: TaskPhase.RUNNING,
         RUN_STATUS_POST_FLASH_VERIFYING: TaskPhase.RUNNING,
         RUN_STATUS_FLASH_VERIFIED: TaskPhase.RUNNING,
+        RUN_STATUS_GSI_FLASHING: TaskPhase.RUNNING,
+        RUN_STATUS_GSI_VERIFYING: TaskPhase.RUNNING,
+        RUN_STATUS_BOOTLOADER_PREPARING: TaskPhase.RUNNING,
+        RUN_STATUS_BOOTLOADER_VERIFYING: TaskPhase.RUNNING,
         RUN_STATUS_AOA_RECOVERING: TaskPhase.RUNNING,
         RUN_STATUS_WIFI_CONNECTING: TaskPhase.RUNNING,
         RUN_STATUS_TESTING: TaskPhase.RUNNING,
@@ -132,6 +144,39 @@ AUTOMATION_RUN = register_task_kind(TaskKindContract(
     # process resumes from the recorded stage instead of re-running the run.
     resumable=frozenset(set(_RUN_FORWARD_TRANSITIONS) - TERMINAL_STATUSES),
     cancellable=frozenset(set(_RUN_FORWARD_TRANSITIONS) - TERMINAL_STATUSES),
+))
+
+
+PREFLIGHT_TASK_STATUSES = frozenset(
+    {"queued", "running", "stopping", "completed", "failed", "cancelled"}
+)
+
+AUTOMATION_PREFLIGHT = register_task_kind(TaskKindContract(
+    kind="automation_preflight",
+    scope=TaskScope.ACCOUNT,
+    idempotent_updates=True,
+    transitions={
+        "queued": frozenset({"running", "stopping", "failed", "cancelled"}),
+        "running": frozenset({"completed", "failed", "stopping"}),
+        "stopping": frozenset({"cancelled", "completed", "failed"}),
+        "completed": frozenset(),
+        "failed": frozenset(),
+        "cancelled": frozenset(),
+    },
+    phases={
+        "queued": TaskPhase.QUEUED,
+        "running": TaskPhase.RUNNING,
+        "stopping": TaskPhase.STOPPING,
+        "completed": TaskPhase.SUCCEEDED,
+        "failed": TaskPhase.FAILED,
+        "cancelled": TaskPhase.CANCELLED,
+    },
+    terminal=frozenset({"completed", "failed", "cancelled"}),
+    global_targets=frozenset({"failed"}),
+    resumable=frozenset(),
+    cancellable=frozenset({"queued", "running", "stopping"}),
+    progress_field="progress",
+    startup_recovery=True,
 ))
 
 
@@ -223,3 +268,15 @@ class AutomationRunCreateRequest(BaseModel):
             "lease_owner": "",
             "lease_expires_at": "",
         }
+
+
+class AutomationReservationReleaseRequest(BaseModel):
+    """核对释放遗留预约的请求体。
+
+    普通释放（空 body）只允许 completed 或待清理状态；明确核对
+    （``acknowledge_unconfirmed``）方可解除 ``reconcile_required`` 的预留，
+    此时必须填写核对依据。
+    """
+
+    acknowledge_unconfirmed: bool = False
+    reason: str = Field(default="", max_length=500)

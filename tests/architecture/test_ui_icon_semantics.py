@@ -2,6 +2,8 @@
 import re
 from pathlib import Path
 
+from tests.contract.snapshot_tools import read_shell_fragment
+
 
 ROOT = Path(__file__).resolve().parents[2]
 DIALOGS = ROOT / "web/shell/dialogs"
@@ -32,6 +34,8 @@ def test_all_declared_icons_resolve_to_existing_svg_symbols():
     assert "refresh" not in symbols
     for path in sorted(DIALOGS.glob("*.html")):
         source = path.read_text(encoding="utf-8")
+        if path.name == "burn.html":
+            source = read_shell_fragment("dialogs/burn.html")
         used = set(re.findall(r'ui\.svg#([a-z][a-z0-9-]*)', source))
         assert used <= symbols, (path.name, sorted(used - symbols))
 
@@ -81,13 +85,12 @@ def test_file_picker_buttons_use_colored_folder_emoji():
     assert picker and '📁' in picker.group(1) and '选择报告' in picker.group(1)
     assert 'ui.svg#folder' not in picker.group(1)
 
-    gsi = (DIALOGS / "gsi.html").read_text(encoding="utf-8")
-    for action, label in (("browseLocalFileForGsiScript", "选择 GSI 烧写脚本"),
-                          ("browseLocalFileForGsiSystem", "选择 System 镜像")):
-        picker = re.search(r'<button[^>]*data-click="' + action + r'"[^>]*>(.*?)</button>', gsi, re.DOTALL)
-        assert picker and '📁' in picker.group(1)
-        assert 'ui.svg#folder' not in picker.group(1)
-        assert f'aria-label="{label}"' in picker.group(0)
+    burn = read_shell_fragment("dialogs/burn.html")
+    for action in ("browseRemoteFileForFirmware", "browseLocalFileForGsiScript",
+                   "browseLocalFileForGsiSystem", "browseRemoteFileForGsiVendor"):
+        picker = re.search(r'<button[^>]*data-click="' + action + r'"[^>]*>(.*?)</button>', burn, re.DOTALL)
+        assert picker and picker.group(1).strip() == "服务器"
+        assert 'aria-label="选择 ' in picker.group(0)
 
     report = (ROOT / "web/static/js/pages/report-analysis.js").read_text(encoding="utf-8")
     choice = report.split('data-click="selectReportFolder"', 1)[1].split("</button>", 1)[0]
@@ -113,7 +116,7 @@ def test_report_copy_action_uses_copy_not_refresh_icon():
 
 
 def test_aoa_recovery_heading_uses_workflow_icon():
-    source = (DIALOGS / "firmware.html").read_text(encoding="utf-8")
+    source = read_shell_fragment("dialogs/burn.html")
     section = source.split('class="modal-fieldset tech-section firmware-recovery-card"', 1)[1]
     heading = section.split("</h3>", 1)[0]
     assert 'ui.svg#workflow' in heading

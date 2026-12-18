@@ -130,6 +130,8 @@ function buildDeviceItemEl({
     displaySerial = ''
 }) {
     const div = document.createElement('div');
+    // 锁定项仍允许鼠标查看完整状态提示，但绝不允许被选中。
+    selectable = selectable && !isLocked;
     // 不可选（占用/状态异常）设备保留在选中集合中，但复选框不显示勾选：
     // 复选框随不可选被禁用，设备恢复可选后勾选自动恢复。
     const isSelected = selectable && state.selectedDevices.has(deviceId);
@@ -170,6 +172,7 @@ function buildDeviceItemEl({
     const idDiv = document.createElement('div');
     idDiv.className = 'device-id';
     idDiv.textContent = displaySerial || deviceId;
+    idDiv.title = idDiv.textContent;
     info.appendChild(idDiv);
     if (transport === 'adb_proxy') {
         const sourceStatus = document.createElement('div');
@@ -214,7 +217,13 @@ function buildDeviceItemEl({
         : ['fastboot', 'loader'].includes(statusLower) ? 'info'
         : ['offline', 'absent'].includes(statusLower) ? 'neutral'
         : 'warning';
-    statusEl.innerHTML = GmsUi.icon(statusIcon) + GmsUi.escape(statusEl.textContent);
+    const fullStatus = statusEl.textContent;
+    statusEl.title = fullStatus;
+    statusEl.innerHTML = GmsUi.icon(statusIcon);
+    const statusText = document.createElement('span');
+    statusText.className = 'device-status-text';
+    statusText.textContent = fullStatus;
+    statusEl.appendChild(statusText);
     statusEl.dataset.tone = statusTone;
 
     div.appendChild(checkbox);
@@ -354,7 +363,10 @@ async function rebootDevices() {
 
     const confirmed = await showConfirmDialog(
         '重启设备',
-        `确定要重启以下 ${state.selectedDevices.size} 台设备吗？\n\n${selectedDeviceSerials.join('\n')}`
+        {confirmLabel: '重启设备', sections: [{fields: [
+            {label: '设备数量', value: state.selectedDevices.size},
+            {label: '设备列表', value: selectedDeviceSerials.join('\n'), fullWidth: true},
+        ]}], risks: ['设备将重启，当前设备连接可能中断。']}
     );
 
     if (!confirmed) return;
@@ -398,7 +410,10 @@ async function factoryResetDevices() {
 
     const confirmed = await showConfirmDialog(
         '恢复出厂',
-        `确定要恢复出厂以下 ${state.selectedDevices.size} 台设备吗？\n\n${selectedDeviceSerials.join('\n')}\n\n设备数据将被全部擦除并自动重启，此操作不可撤销！`
+        {confirmLabel: '恢复出厂', sections: [{fields: [
+            {label: '设备数量', value: state.selectedDevices.size},
+            {label: '设备列表', value: selectedDeviceSerials.join('\n'), fullWidth: true},
+        ]}], risks: ['设备数据将被全部擦除并自动重启，此操作不可撤销！']}
     );
 
     if (!confirmed) return;
@@ -607,15 +622,35 @@ async function remountDevices() {
     }
 }
 
+// 连接弹框本地记忆：账号隔离存储上次成功受理的 SSID/密码，
+// 下次打开弹框默认回填；仅存浏览器私有 localStorage，不写服务端配置。
+const WIFI_CREDENTIALS_STORAGE_KEY = 'gms_wifi_credentials';
+
+function readSavedWifiCredentials() {
+    try {
+        const saved = JSON.parse(
+            window.gmsReadPrivateStorage(WIFI_CREDENTIALS_STORAGE_KEY) || 'null');
+        return saved && typeof saved === 'object' ? saved : {};
+    } catch (_) {
+        return {};
+    }
+}
+
+function saveWifiCredentials(ssid, password) {
+    window.gmsWritePrivateStorage(WIFI_CREDENTIALS_STORAGE_KEY,
+        JSON.stringify({ssid, password}));
+}
+
 async function connectWifi() {
     if (!validateDeviceSelection()) return;
-    // 预填已保存的 SSID；密码由用户本次输入。
+    // 预填上次保存的 SSID/密码（本次连接默认记忆）；部署 config 仅作回退。
     const wifi = state.config?.wifi || {};
+    const saved = readSavedWifiCredentials();
     const ssidInput = document.getElementById('wifi-ssid');
     const pwdInput = document.getElementById('wifi-password');
-    if (ssidInput) ssidInput.value = wifi.ssid || '';
+    if (ssidInput) ssidInput.value = saved.ssid || wifi.ssid || '';
     if (pwdInput) {
-        pwdInput.value = wifi.password || '';
+        pwdInput.value = saved.password || '';
         pwdInput.placeholder = '请输入 Wi-Fi 密码';
         pwdInput.onfocus = null;
         delete pwdInput.dataset.savedPassword;
@@ -658,6 +693,8 @@ async function submitWifiConfig() {
             workerId ? {worker_id: workerId, devices, action: 'wifi', ssid, password}
                      : {devices, ssid, password});
 
+        // 连接指令已受理：默认保存本次账号密码，供下次弹框预填。
+        saveWifiCredentials(ssid, password);
         addWorkerLog(workerId, `Wi-Fi 连接命令已发送 (${ssid})`, 'success');
     } catch (error) {
         addLogEntry('连接 WiFi 失败: ' + error.message, 'error');
@@ -668,8 +705,10 @@ async function submitWifiConfig() {
 // 的响应层契约）：
 // - applied_pending_boot：命令已生效、设备未回到 Android——不是操作失败；
 //   重复下发会重复执行解锁/上锁这类高风险操作；
-// - 未确认退出：retain_lock、remote_exit_confirmed=false 或逐设备
-//   reconcile_required——错误语义优先于"已生效"展示；
+// - 未确认退出：retain_lock、remote_exit_confirmed=false，或仅在未确认已生效时的
+//   reconcile_required——错误语义优先于"已生效"展示；设备明确已生效待开机时
+//   （applied_pending_boot=true 且退出已确认），reconcile_required 仅代表服务端保留
+//   设备锁待确认开机，不应降级成"远端命令退出未确认"；
 // - 其余失败：逐台保留错误详情。
 function summarizeBootloaderResults(items) {
     const results = Array.isArray(items) ? items.filter(Boolean) : [];
@@ -677,7 +716,7 @@ function summarizeBootloaderResults(items) {
     const failed = results.filter(item => !item.success);
     const isUnconfirmed = item => item.retain_lock === true
         || item.remote_exit_confirmed === false
-        || item.reconcile_required === true;
+        || (item.reconcile_required === true && !item.applied_pending_boot);
     const unconfirmed = failed.filter(isUnconfirmed);
     const applied = failed.filter(item => item.applied_pending_boot && !isUnconfirmed(item));
     const plain = failed.filter(item => !isUnconfirmed(item) && !item.applied_pending_boot);

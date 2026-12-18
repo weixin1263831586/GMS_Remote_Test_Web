@@ -13,8 +13,8 @@ from foundation.runtime_contracts import (
     ApiHelpProvider,
     ClientIdResolver,
     ControllerStateContract,
-    DeviceLockRelease,
     FirmwareDeviceLocker,
+    FirmwareDeviceRelease,
     NotificationStore,
     SSHManagerContract,
     WebSocketSender,
@@ -33,7 +33,7 @@ class FirmwareRuntime:
     project_root: Path | None = None
     firmware_transfer_timeout: int = 3600
     lock_firmware_devices: FirmwareDeviceLocker | None = None
-    release_firmware_devices: DeviceLockRelease | None = None
+    release_firmware_devices: FirmwareDeviceRelease | None = None
     firmware_share_store: str | Path | None = None
 
 
@@ -48,7 +48,7 @@ class FirmwareRuntimeBindings(TypedDict, total=False):
     project_root: str | Path | None
     firmware_transfer_timeout: int
     lock_firmware_devices: FirmwareDeviceLocker | None
-    release_firmware_devices: DeviceLockRelease | None
+    release_firmware_devices: FirmwareDeviceRelease | None
     firmware_share_store: str | Path | None
 
 

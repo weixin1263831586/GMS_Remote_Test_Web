@@ -13,7 +13,7 @@
     flex-direction: row;
     flex-wrap: nowrap;
     align-items: center;
-    column-gap: 16px;
+    column-gap: var(--ui-spacing-lg);
     row-gap: 0;
     min-width: 0;
     min-height: var(--ui-tab-height);
@@ -98,7 +98,7 @@
     justify-content: flex-end;
     flex-direction: row;
     flex-wrap: nowrap;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
     min-height: var(--ui-tab-height);
     margin: 0;

@@ -10,15 +10,6 @@
       "sha256": "020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d",
       "update_procedure": "scripts/deployment/prepare_pinned_jq.sh 内固定 JQ_VERSION/EXPECTED_SHA256 并下载校验；升级时同步修改该脚本与本条目。"
     },
-    "tools/scrcpy-linux-x86_64-v3.3.4.tar.gz": {
-      "description": "scrcpy 发行包（server jar + 依赖），经 utility_tools_api 以 stable tool_id 'scrcpy' 分发",
-      "source": "https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-linux-x86_64-v3.3.4.tar.gz",
-      "upstream": "https://github.com/Genymobile/scrcpy",
-      "pinned_version": "3.3.4",
-      "license": "Apache-2.0（上游 scrcpy LICENSE；server jar 同源）",
-      "sha256": "0305d98c06178c67e12427bbf340c436d0d58c9e2a39bf9ffbbf8f54d7ef95a5",
-      "update_procedure": "下载上游 release tar.gz 放入 tools/，同步更新 features/system/utility_tools_api.py 的 'scrcpy' 条目 path/download_name 与本条目 pinned_version/sha256。"
-    },
     "tools/upgrade_tool": {
       "description": "Rockchip 升级工具（burn 烧写链路使用的静态链接 ELF 闭源二进制，取自 Rockchip 官方 Linux 工具包），经 utility_tools_api 以 stable tool_id 'upgrade-tool' 分发",
       "source": "https://opensource.rockchip.com/",

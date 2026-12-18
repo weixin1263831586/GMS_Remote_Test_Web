@@ -17,10 +17,11 @@ SOURCE_FILES = (
 
 def test_every_shell_dialog_has_its_own_structural_variant() -> None:
     dialog_files = sorted(DIALOG_ROOT.glob("*.html"))
-    assert len(dialog_files) == 38
+    assert len(dialog_files) == 37
     for path in dialog_files:
         source = read_shell_fragment("dialogs/" + path.name)
-        assert "tech-dialog--" + ("tailscale" if path.stem == "tailscale-info" else path.stem) in source, path.name
+        variant = {"tailscale-info": "tailscale", "burn": "firmware"}.get(path.stem, path.stem)
+        assert f"tech-dialog--{variant}" in source, path.name
         assert "tech-corner-mark--tl" in source, path.name
         assert "tech-corner-mark--br" in source, path.name
         if path.stem not in ("device-config",):

@@ -23,6 +23,7 @@ from _common import find_repo_root
 
 sys.path.insert(0, str(find_repo_root()))
 
+from foundation.browser_assets import browser_deployment_generation
 from foundation.outbound import create_http_session
 
 
@@ -79,6 +80,40 @@ def read_git_head(path):
         return ""
 
 
+def browser_loading_evidence(session, base, host_repo):
+    """Fingerprint the delivered documents, never retain HTML or session data."""
+    evidence = {"expected_generation": browser_deployment_generation(find_repo_root())}
+    try:
+        pid = subprocess.run(
+            ["systemctl", "show", "gms-web-app.service", "--property=MainPID", "--value"],
+            check=True, capture_output=True, text=True, timeout=3,
+        ).stdout.strip()
+        if pid.isdecimal() and int(pid) > 1:
+            root = (Path("/proc") / pid / "cwd").resolve(strict=True)
+            evidence["service_checkout_sha"] = read_git_head(root)
+            evidence["service_uses_host_checkout"] = root == Path(host_repo).resolve()
+            evidence["service_disk_generation"] = browser_deployment_generation(root)
+    except (OSError, subprocess.SubprocessError):
+        evidence["service_checkout_unavailable"] = True
+
+    for label, route in (("shell", "/"), ("ats", "/automation"), ("cluster", "/cluster")):
+        try:
+            with session.get(base + route, timeout=15, allow_redirects=False,
+                             headers={"Cache-Control": "no-cache"}) as response:
+                body = response.text
+                evidence[label] = {
+                    "http": response.status_code,
+                    "generation": response.headers.get("X-GMS-Browser-Generation", ""),
+                    "legacy_spinner": 'class="embedded-frame-loading-spinner"' in body,
+                    "legacy_ats_text": 'id="task-list-empty-message">正在加载自动化任务' in body,
+                    "ats_shared_host": 'data-loading-orbit="正在加载自动化任务' in body,
+                }
+        except requests.RequestException:
+            evidence[label] = {"http": None}
+    print("Browser loading evidence:", json.dumps(evidence, ensure_ascii=False))
+    return evidence
+
+
 def audit(*, output, host_repo):
     base = os.getenv("GMS_SOAK_BASE_URL", "").rstrip("/")
     if not base.startswith(("https://", "http://")):
@@ -127,6 +162,7 @@ def audit(*, output, host_repo):
             ):
                 raise RuntimeError("Platform administrator authority not verified")
         report["authentication"] = "PASS"
+        report["browser_loading"] = browser_loading_evidence(session, base, host_repo)
         for domain, route, required in PROBES:
             start = time.monotonic()
             status = None

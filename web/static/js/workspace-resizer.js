@@ -1,4 +1,4 @@
-/* Shared navigation splitter. Width is scoped to each workspace and never persisted. */
+/* Shared navigation splitter. Width is scoped per workspace and never persisted. */
 (() => {
     const widthToken = '--ui-workspace-navigation-width';
     const initialized = new WeakSet();

@@ -20,26 +20,33 @@ def test_only_predeclared_control_actions_are_accepted():
         mod.ProxyControlRequest(action="start; reboot")
 
 
-def test_installer_commands_require_signed_deployment_and_trusted_local_runtime():
+def test_installer_commands_require_signed_deployment_and_pinned_scripts():
     cfg = {'advertise_host': 'proxy.internal', 'installer_port': 8089,
            'installer_enabled': True, 'routing_policy': {'mode': 'smart'}}
     routing = {'policy_version': '7', 'available': True, 'revision': 'a' * 64,
                'signed_policy_url': 'http://proxy.internal:8089/policy.json'}
-    result = mod._install_scripts(cfg, routing)
-    for command in result.values():
-        assert 'http://proxy.internal:8089/policy.json' in command
-        assert 'client/mihomo-client.py service-install' in command
-        assert '--public-key trusted-public.pem' in command
-        assert 'curl' not in command
-        assert '\n' not in command
+    hashes = {'linux': 'b' * 64, 'windows': 'c' * 64}
+    result = mod._install_scripts(cfg, routing, hashes)
+    assert 'http://proxy.internal:8089/install.sh' in result['linux']
+    assert 'http://proxy.internal:8089/install.ps1' in result['windows']
+    assert hashes['linux'] in result['linux']
+    assert 'sha256sum --check --status' in result['linux']
+    assert 'curl.exe --noproxy "*" -fsSL' in result['windows']
+    assert hashes['windows'] in result['windows']
+    assert 'Get-FileHash' in result['windows']
+    assert '\n' not in result['linux'] and '\n' not in result['windows']
     empty = {'linux': '', 'windows': ''}
-    assert mod._install_scripts(cfg) == empty
+    with patch.object(mod, '_install_script_hashes', return_value={}):
+        assert mod._install_scripts(cfg) == empty
+    assert mod._install_scripts(cfg, routing, {}) == empty
+    assert mod._install_scripts(cfg, routing, {'linux': 'b' * 64}) == empty
+    assert mod._install_scripts(cfg, routing, {'linux': 'x' * 64, 'windows': 'c' * 64}) == empty
     for override in ({'signed_policy_url': 'http://other.invalid/policy.json'},
                      {'policy_version': '0'}, {'revision': ''}, {'available': False}):
-        assert mod._install_scripts(cfg, {**routing, **override}) == empty
-    assert mod._install_scripts({**cfg, 'routing_policy': None}, routing) == empty
-    assert mod._install_scripts({**cfg, 'advertise_host': 'evil; reboot'}, routing) == empty
-    assert mod._install_scripts({**cfg, 'installer_enabled': False}, routing) == empty
+        assert mod._install_scripts(cfg, {**routing, **override}, hashes) == empty
+    assert mod._install_scripts({**cfg, 'routing_policy': None}, routing, hashes) == empty
+    assert mod._install_scripts({**cfg, 'advertise_host': 'evil; reboot'}, routing, hashes) == empty
+    assert mod._install_scripts({**cfg, 'installer_enabled': False}, routing, hashes) == empty
 
 
 def test_state_is_read_from_deployed_config_only():
@@ -163,6 +170,17 @@ def test_control_unit_grants_native_firewall_locks():
     # of pinning its text, which would reinstall the unit on every start once
     # that list changes.
     assert "ReadWritePaths=/etc/rk-vpn-proxy" not in restart
+
+
+def test_restart_requires_policy_state_grant_once_vpn_proxy_provisioned_it():
+    root = Path(__file__).resolve().parents[3]
+    restart = (root / "restart_services.sh").read_text()
+    # A provisioned state directory that the running control unit cannot write
+    # turns every signed policy publish into EROFS, so the drift check must
+    # require the same conditional grant the installer emits.
+    assert ("if [[ -d /var/lib/rk-vpn-proxy-deploy && "
+            "! -L /var/lib/rk-vpn-proxy-deploy ]]; then") in restart
+    assert "required+=(/var/lib/rk-vpn-proxy-deploy)" in restart
 
 
 def test_control_refuses_missing_deployment():
@@ -600,3 +618,21 @@ def test_signed_policy_version_requires_publisher_revision():
         state = mod._routing_status(cfg, {"routing-get", "routing-set"})
         assert state["policy_version"] is None
         assert not state["signed_policy_url"]
+
+
+def test_identity_review_is_elevated_and_uses_exact_fingerprint():
+    for handler in (mod.proxy_identities, mod.review_proxy_identity):
+        import inspect
+        assert inspect.signature(handler).parameters["_admin"].default.dependency is mod.require_elevated_admin
+    with pytest.raises(ValidationError):
+        mod.ProxyIdentityReview(action="approve", client_id="192.0.2.1")
+    fingerprint = "a" * 64
+    row = dict(client_id=fingerprint, status="pending", source_ip="192.0.2.1", current=False, last_seen=100)
+    with patch.object(mod, "_control_capabilities", return_value={"identity-list", "identity-approve"}), \
+            patch.object(mod, "_run_proxy_socket") as control:
+        control.return_value = {"action": "identity-list", "items": [row]}
+        assert mod.proxy_identities()["data"]["items"] == [row]
+        control.return_value = {"action": "identity-approve", "client": fingerprint}
+        body = mod.ProxyIdentityReview(action="approve", client_id=fingerprint)
+        assert mod.review_proxy_identity(body)["success"]
+        control.assert_called_with("identity-approve", fingerprint)

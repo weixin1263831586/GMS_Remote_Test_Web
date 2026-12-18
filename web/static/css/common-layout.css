@@ -276,14 +276,9 @@
     flex-wrap: nowrap;
     justify-content: center;
     align-items: center;
-    gap: var(--ui-spacing-xs);
     width: 100%;
     min-height: var(--ui-control-height-dense);
     margin-top: auto;
-}
-/* Give the edit/delete pair more breathing room without crowding text actions. */
-.tool-card > .tool-actions:has(> .act-edit:first-child + .act-danger:last-child) {
-    gap: 6px;
 }
 .tool-actions button {
     min-width: var(--ui-control-height-dense);
@@ -1040,42 +1035,6 @@
 }
 
 
-/* Shared semantic suite palette: list, selected suite and report type. */
-:is(.suite-type-badge, .suite-header-type, .reports-type-cell) {
-    --suite-type-color: var(--text-secondary);
-    --suite-type-bg: color-mix(in srgb, var(--text-secondary) 12%, transparent);
-    color: var(--suite-type-color);
-}
-:is(.suite-type-badge, .suite-header-type, .reports-type-cell)[data-type="cts"] {
-    --suite-type-color: var(--primary-light);
-    --suite-type-bg: color-mix(in srgb, var(--primary-color) 20%, transparent);
-}
-:is(.suite-type-badge, .suite-header-type, .reports-type-cell)[data-type="apts"] {
-    --suite-type-color: var(--ui-icon-violet);
-    --suite-type-bg: color-mix(in srgb, var(--ui-icon-violet) var(--ui-status-bg-percent), transparent);
-}
-:is(.suite-type-badge, .suite-header-type, .reports-type-cell)[data-type="gts"] {
-    --suite-type-color: var(--ui-icon-cyan);
-    --suite-type-bg: color-mix(in srgb, var(--ui-icon-cyan) var(--ui-status-bg-percent), transparent);
-}
-:is(.suite-type-badge, .suite-header-type, .reports-type-cell):is([data-type="cts-v"], [data-type="vts"]) {
-    --suite-type-color: var(--info-color);
-    --suite-type-bg: color-mix(in srgb, var(--info-color) var(--ui-status-bg-percent), transparent);
-}
-:is(.suite-type-badge, .suite-header-type, .reports-type-cell)[data-type="sts"] {
-    --suite-type-color: var(--warning-color);
-    --suite-type-bg: color-mix(in srgb, var(--warning-color) var(--ui-status-bg-percent), transparent);
-}
-:is(.suite-type-badge, .suite-header-type, .reports-type-cell)[data-type="xts"] {
-    --suite-type-color: var(--danger-color);
-    --suite-type-bg: color-mix(in srgb, var(--danger-color) 16%, transparent);
-}
-:is(.suite-type-badge,.suite-header-type).ui-status {
-    --status-color: var(--suite-type-color);
-    background: var(--suite-type-bg);
-    flex-shrink: 0;
-    justify-content: center;
-}
 
 @media (max-width: 900px) {
     .suite-browser-layout {

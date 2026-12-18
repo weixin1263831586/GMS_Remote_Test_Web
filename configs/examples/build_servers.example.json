@@ -34,6 +34,10 @@
         "lunch {lunch_target}"
       ],
       "command": "{build_command}",
+      "allow_custom_environment": true,
+      "environment_schema": {
+        "BUILD_NUMBER": {"pattern": "[A-Za-z0-9._-]{1,64}", "max_length": 64}
+      },
       "timeout_sec": 21600,
       "artifact_patterns": [
         "rockdev/Image-*/update.img",

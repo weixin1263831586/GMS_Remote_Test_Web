@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from datetime import timedelta
@@ -9,7 +10,10 @@ from typing import Any
 
 from foundation.timestamps import utc_iso, utc_now
 
-from ..operation_guards import release_current_operation_claim, release_source_for_owner
+from ..operation_guards import (
+    claim_conflict_message,
+    release_current_operation_claim,
+)
 
 
 def _expires(seconds: int) -> str:
@@ -17,6 +21,56 @@ def _expires(seconds: int) -> str:
 
 
 class ClusterReservationRepositoryMixin:
+    @staticmethod
+    def _reservation_claim_fences(conn: sqlite3.Connection, reservation_id: str) -> list[tuple[str, str, int]]:
+        """Only the immutable acquisition receipt authorizes a reservation operation."""
+        rows = conn.execute(
+            "SELECT claim_fences_json,device_id FROM cluster_device_reservations WHERE reservation_id=?",
+            (reservation_id,),
+        ).fetchall()
+        if not rows or len({row["claim_fences_json"] for row in rows}) != 1:
+            return []
+        try:
+            raw = json.loads(rows[0]["claim_fences_json"])
+            if not isinstance(raw, list) or not raw:
+                return []
+            if any(not isinstance(item, list) or len(item) != 3
+                   or not isinstance(item[0], str) or not item[0]
+                   or not isinstance(item[1], str) or not item[1]
+                   or type(item[2]) is not int or item[2] < 1 for item in raw):
+                return []
+            fences = [tuple(item) for item in raw]
+        except (ValueError, TypeError):
+            return []
+        keys = {item[0] for item in fences}
+        if len(keys) != len(fences) or not {row["device_id"] for row in rows} <= keys:
+            return []
+        return fences
+
+    def _renew_reservation_claims(self, conn, reservation_id, owner_id, ttl_seconds):
+        fences = self._reservation_claim_fences(conn, reservation_id)
+        return bool(fences and self.claims.renew_recorded_groups(
+            fences, owner_id=owner_id, source_id=f"reservation:{reservation_id}",
+            ttl_seconds=ttl_seconds, unique_task_source=True,
+        ))
+
+    def _invalidate_reservation_metadata(self, conn, reservation_id, now):
+        conn.execute(
+            """UPDATE cluster_device_reservations SET status='expired',released_at=?
+               WHERE reservation_id=? AND status='active'""",
+            (now, reservation_id),
+        )
+        conn.execute(
+            """UPDATE cluster_worker_devices SET state='available',updated_at=?
+               WHERE state='reserved' AND id IN (
+                   SELECT device_id FROM cluster_device_reservations WHERE reservation_id=?
+               ) AND NOT EXISTS(SELECT 1 FROM device_leases
+                                WHERE device_id=cluster_worker_devices.id AND status='active')
+                 AND NOT EXISTS(SELECT 1 FROM cluster_device_reservations
+                                WHERE device_id=cluster_worker_devices.id AND status='active')""",
+            (now, reservation_id),
+        )
+
     def _expire_device_reservations(self, conn: sqlite3.Connection, now: str | None = None) -> int:
         now = now or utc_iso()
         rows = conn.execute(
@@ -49,12 +103,11 @@ class ClusterReservationRepositoryMixin:
             (now,),
         ).fetchall()
         for row in expired:
-            release_source_for_owner(
-                self,
-                f"reservation:{row['reservation_id']}",
-                str(row["owner_id"] or ""),
-                status="expired",
-            )
+            fences = self._reservation_claim_fences(conn, row["reservation_id"])
+            if fences:
+                self.claims.release_source_if_current(
+                    f"reservation:{row['reservation_id']}", fences, status="expired",
+                )
         return len(rows)
 
     def reserve_devices(
@@ -98,18 +151,8 @@ class ClusterReservationRepositoryMixin:
                        WHERE reservation_id=? AND status='active'""",
                     (now, _expires(ttl_seconds), reservation_id),
                 )
-                claim_devices = self._claim_devices(worker_id, existing_ids)
-                acquired, conflicts = self.claims.acquire(
-                    claim_devices,
-                    owner_id=owner_id,
-                    username=username or owner_id,
-                    source_type="cluster-reservation",
-                    source_id=f"reservation:{reservation_id}",
-                    ttl_seconds=ttl_seconds,
-                )
-                if not acquired:
-                    owner = conflicts[0].get("username") or conflicts[0].get("owner_id")
-                    raise ValueError(f"device is already claimed by {owner}")
+                if not self._renew_reservation_claims(conn, reservation_id, owner_id, ttl_seconds):
+                    raise ValueError("original reservation claim lost; reconcile before starting a new run")
                 return self._reservation_payload(conn, reservation_id)
             if existing:
                 raise ValueError("automation run already has a different active reservation")
@@ -146,7 +189,7 @@ class ClusterReservationRepositoryMixin:
             )
             if not acquired:
                 owner = records[0].get("username") or records[0].get("owner_id")
-                raise ValueError(f"device is already claimed by {owner}")
+                raise ValueError(claim_conflict_message(records[0], owner=owner))
             claim_payload = {
                 "claim_source_id": claim_source,
                 "lease_tokens": [
@@ -158,17 +201,20 @@ class ClusterReservationRepositoryMixin:
                     for item in records
                 ],
             }
+            fences_json = json.dumps([
+                [item["device_key"], item["id"], item["generation"]] for item in records
+            ])
             try:
                 for device in rows:
                     conn.execute(
                         """INSERT INTO cluster_device_reservations
                            (id,reservation_id,device_id,worker_id,serial,owner_id,source_id,
-                            status,acquired_at,heartbeat_at,expires_at,released_at)
-                           VALUES(?,?,?,?,?,?,?,'active',?,?,?,'')""",
+                            status,acquired_at,heartbeat_at,expires_at,released_at,claim_fences_json)
+                           VALUES(?,?,?,?,?,?,?,'active',?,?,?,'',?)""",
                         (
                             f"reservation-item-{uuid.uuid4().hex}", reservation_id,
                             device["id"], worker_id, device["serial"], owner_id,
-                            source_id, now, now, _expires(ttl_seconds),
+                            source_id, now, now, _expires(ttl_seconds), fences_json,
                         ),
                     )
                     conn.execute(
@@ -235,32 +281,13 @@ class ClusterReservationRepositoryMixin:
             ).fetchall()
             if not rows:
                 return False
-            acquired, _conflicts = self.claims.acquire(
-                self._claim_devices(
-                    rows[0]["worker_id"], [row["device_id"] for row in rows]
-                ),
-                owner_id=rows[0]["owner_id"],
-                username=rows[0]["owner_id"],
-                source_type="cluster-reservation",
-                source_id=f"reservation:{reservation_id}",
-                ttl_seconds=ttl_seconds,
-            )
-            if not acquired:
-                conn.execute(
-                    """UPDATE cluster_device_reservations
-                       SET status='expired',released_at=?
-                       WHERE reservation_id=? AND status='active'""",
-                    (now, reservation_id),
+            if not self._renew_reservation_claims(conn, reservation_id, rows[0]["owner_id"], ttl_seconds):
+                fences = self._reservation_claim_fences(conn, reservation_id)
+                self.claims.isolate_task_anchors(
+                    fences, owner_id=rows[0]["owner_id"], source_id=f"reservation:{reservation_id}",
+                    reason="Original reservation fencing lost",
                 )
-                for row in rows:
-                    conn.execute(
-                        """UPDATE cluster_worker_devices
-                           SET state='available',updated_at=?
-                           WHERE id=? AND state='reserved'
-                             AND NOT EXISTS(SELECT 1 FROM device_leases
-                                            WHERE device_id=? AND status='active')""",
-                        (now, row["device_id"], row["device_id"]),
-                    )
+                self._invalidate_reservation_metadata(conn, reservation_id, now)
                 return False
             conn.execute(
                 """UPDATE cluster_device_reservations
@@ -287,7 +314,13 @@ class ClusterReservationRepositoryMixin:
                 return False
             if expected_source_id and any(row["source_id"] != expected_source_id for row in rows):
                 raise ValueError("设备预约不属于当前 Run，已保留占用")
-            if expected_source_id and status in {"released", "cancelled"}:
+            # 'converted' rows have handed ownership to a Job, but the Job's
+            # active lease (or an unfinished correlated command) still pins
+            # the device, so the same fence as 'active' applies until the Job
+            # actually ends.
+            if status in {"released", "cancelled"} and any(
+                row["status"] in {"active", "converted"} for row in rows
+            ):
                 for row in rows:
                     if conn.execute("SELECT 1 FROM device_leases WHERE device_id=? AND status='active' LIMIT 1",
                                     (row["device_id"],)).fetchone():
@@ -304,6 +337,7 @@ class ClusterReservationRepositoryMixin:
                     raise ValueError("关联设备命令尚未结束，已保留预约")
             had_active = any(row["status"] == "active" for row in rows)
             claim_status = status if had_active else rows[0]["status"]
+            fences = self._reservation_claim_fences(conn, reservation_id)
             conn.execute(
                 """UPDATE cluster_device_reservations SET status=?,released_at=?
                    WHERE reservation_id=? AND status='active'""",
@@ -319,11 +353,11 @@ class ClusterReservationRepositoryMixin:
                                         WHERE device_id=? AND status='active')""",
                     (now, row["device_id"], row["device_id"], row["device_id"]),
                 )
-        release_source_for_owner(
-            self,
-            f"reservation:{reservation_id}",
-            str(rows[0]["owner_id"] or ""),
-            status=claim_status,
-        )
-        # Retry claim cleanup if a prior call stopped between the two databases.
-        return had_active
+        if claim_status == "converted":
+            return had_active  # Ownership has moved to the Job, never release it here.
+        released = bool(fences and self.claims.release_source_if_current(
+            f"reservation:{reservation_id}", fences, status=claim_status,
+        ))
+        # A metadata transition alone is not evidence that all physical locks
+        # were released. Legacy rows without original fences require review.
+        return had_active and released

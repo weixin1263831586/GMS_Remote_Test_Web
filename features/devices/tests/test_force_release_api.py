@@ -85,3 +85,37 @@ def test_wrapper_never_falls_back_to_force_unlock_when_cluster_is_unavailable(mo
     monkeypatch.setattr(operations_api, "get_cluster_service", Mock(side_effect=RuntimeError("not configured")))
     assert not force_release_device_lock("ABC")[0]
     assert locks.get_lock_status("ABC") is not None
+
+
+def test_review_release_requires_current_isolated_claim(client, monkeypatch):
+    locks = DeviceLockManager(local_worker_id="local")
+    monkeypatch.setattr(operations_api, "device_lock_manager", locks)
+    source = "operation:bootloader-lock:fixture"
+    assert locks.lock_device("ABC", "alice", source_id=source)[0]
+    assert locks.registry.mark_review_required(source) == 1
+    claim = locks.get_lock_status("ABC")
+    headers = {"X-Test-Elevated": "1"}
+    review = {
+        "device_id": "ABC", "acknowledge_unconfirmed": True, "reason": "已确认远端进程退出",
+        "claim_id": claim["lease_id"], "claim_generation": claim["generation"],
+    }
+
+    assert client.post("/api/devices/force-release", json={"device_id": "ABC"}, headers=headers).status_code == 409
+    mismatched = client.post("/api/devices/review-release", json={
+        **review, "preview_only": True, "claim_generation": claim["generation"] + 1,
+    }, headers=headers)
+    assert mismatched.status_code == 409
+    assert "占用已变化" in mismatched.json()["error"]
+    assert locks.get_lock_status("ABC")["status"] == "review_required"
+
+    preview = client.post("/api/devices/review-release", json={**review, "preview_only": True}, headers=headers)
+    assert preview.status_code == 200 and preview.json()["ready"]
+    assert client.post("/api/devices/review-release", json=review, headers=headers).status_code == 400
+    confirmed = client.post("/api/devices/review-release", json={
+        **review, "expected_group": [
+            {"id": item["id"], "generation": item["generation"]} for item in preview.json()["claims"]
+        ],
+    }, headers=headers)
+    assert confirmed.status_code == 200, confirmed.json()
+    assert confirmed.json()["results"][0]["review_id"]
+    assert locks.get_lock_status("ABC") is None

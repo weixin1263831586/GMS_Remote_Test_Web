@@ -685,8 +685,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 page.locator('#page-test button[data-click="browseRemoteFile"][data-a0="retry"] .test-action-icon').inner_text(),
                 '📁',
             )
-            self.assertEqual(page.locator('#gsi-modal button[data-click="browseLocalFileForGsiScript"]').inner_text(), '📁')
-            self.assertEqual(page.locator('#gsi-modal button[data-click="browseLocalFileForGsiSystem"]').inner_text(), '📁')
+            self.assertEqual(page.locator('#gsi-modal button[data-click="browseLocalFileForGsiScript"]').inner_text(), '服务器')
+            self.assertEqual(page.locator('#gsi-modal button[data-click="browseLocalFileForGsiSystem"]').inner_text(), '服务器')
             page.evaluate('selectReportSource()')
             self.assertEqual(
                 page.locator('#report-source-modal button[data-click="selectReportFolder"] .report-choice-folder-icon').inner_text(),
@@ -830,6 +830,9 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                             canvasHeight: rect('.device-canvas').height,
                             logTop: rect('.log-frame').top,
                             middleTop: rect('.middle-row').top,
+                            panelGap: rect('.control-frame').left - rect('.adb-frame').right,
+                            topGap: rect('.middle-row').top - rect('.input-container').bottom,
+                            bottomGap: rect('.log-frame').top - rect('.middle-row').bottom,
                             logHeight: rect('.log-text').height,
                             // The log header and content share a single border.
                             logHeaderBorderBottom: getComputedStyle(
@@ -845,6 +848,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         };
                     }""")
                     self.assertEqual(metrics['headers'], [24, 24, 24], metrics)
+                    for gap in ('panelGap', 'topGap', 'bottomGap'):
+                        self.assertAlmostEqual(metrics[gap], 6, delta=.5, msg=str(metrics))
                     self.assertAlmostEqual(metrics['canvasHeight'], 90, delta=.5, msg=str(metrics))
                     self.assertEqual(metrics['deviceButtons'], 11, metrics)
                     self.assertEqual(metrics['progressDisplay'], 'none', metrics)
@@ -1132,7 +1137,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 aoaPanelState.commands = Array.from({length: 30}, (_, i) => `sleep ${i * 100}`);
                 aoaPanelState.commands[0] = 'click 180 320';
                 aoaRenderCommands();
-                document.querySelector('.aoa-semantic-tools').open = true;
+                const tools = document.getElementById('aoa-compatibility-tools');
+                tools.hidden = false; tools.open = true;
                 for (const select of document.querySelectorAll('#aoa-panel select')) {
                     select.add(new Option('很长的设备或配置名称'.repeat(12), 'geometry-fixture', true, true));
                 }

@@ -32,6 +32,13 @@ class _FakeChannel:
         # 模拟真实 shell：登录提示符就绪一次，之后每收到一条命令输出
         # 一个新提示符，供 handle_adb_shell_connect 的 drain 辅助立即命中。
         self._prompt_pending = True
+        self.exit_code = None
+
+    def exit_status_ready(self):
+        return self.exit_code is not None
+
+    def recv_exit_status(self):
+        return self.exit_code
 
     def resize_pty(self, **_kwargs):
         return None
@@ -275,8 +282,9 @@ class TerminalSecurityTests(unittest.TestCase):
         self.assertEqual(connected["generation"], claim["generation"])
         self.assertEqual(claim["owner_id"], "admin-user-id")
 
+        channel.exit_code = 0
         close_websocket_terminal(websocket)
-        self.assertIsNone(registry.active_claim("ats-worker-controller:SERIAL-1"))
+        self.assertIsNone(registry.held_claim("ats-worker-controller:SERIAL-1"))
         self.assertTrue(channel.closed)
 
     def test_adb_terminal_leaves_final_command_echo_for_browser_readiness(self):
@@ -315,7 +323,7 @@ class TerminalSecurityTests(unittest.TestCase):
             ))
 
         self.assertEqual(wait_for_prompt.await_count, 3)
-        self.assertEqual(channel.sent[-1], "/bin/true -s SERIAL-1 shell\n")
+        self.assertEqual(channel.sent[-1], "exec /bin/true -s SERIAL-1 shell\n")
         close_websocket_terminal(websocket)
 
     def test_adb_terminal_input_closes_after_claim_revocation(self):
@@ -680,6 +688,29 @@ class TerminalSecurityTests(unittest.TestCase):
         self.assertEqual(websocket.messages[0]["type"], "terminal_connected")
 
         close_websocket_terminal(websocket)
+
+
+    def test_unconfirmed_terminal_close_isolates_exact_claim(self):
+        for code in (None, -1, 1):
+            with self.subTest(code=code):
+                registry = DeviceClaimRegistry(None)
+                key = "worker:SERIAL"
+                ok, rows = registry.acquire(
+                    [{"device_key": key, "worker_id": "worker", "serial": "SERIAL"}],
+                    owner_id="alice", username="alice", source_type="terminal",
+                    source_id="terminal:lost", ttl_seconds=120,
+                )
+                self.assertTrue(ok)
+                channel = _FakeChannel()
+                channel.exit_code = code
+                close_terminal_session_resources({
+                    "mode": "adb", "channel": channel, "claim_registry": registry,
+                    "claim_source_id": "terminal:lost", "device_key": key,
+                    "claim_id": rows[0]["id"], "claim_generation": rows[0]["generation"],
+                    "remote_pending": True,
+                })
+                self.assertTrue(channel.closed)
+                self.assertEqual(registry.held_claim(key)["status"], "review_required")
 
 
 if __name__ == "__main__":

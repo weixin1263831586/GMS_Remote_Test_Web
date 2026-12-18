@@ -26,6 +26,11 @@
     border-bottom: 1px solid var(--border-color);
 }
 /* 测试工作台：保留三列配置、设备/操作两列、双日志 Tab 与所有按钮。 */
+/* Preserve the existing 6px rhythm: horizontal card seams come from the
+   column gap, vertical seams from the cards' own 6px bottom margin so the
+   config card keeps its documented margin role. */
+#page-test.page-ui-rework { gap: 6px; row-gap: 0; }
+#page-test.page-ui-rework > :is(.input-container, .middle-row) { margin-block-end: 6px; }
 #page-test.page-ui-rework :is(.input-container, .adb-frame, .control-frame, .log-frame) {
     background: var(--card-bg); border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card); box-shadow: none; backdrop-filter: none;
@@ -34,7 +39,7 @@
 #page-test.page-ui-rework .input-table td:last-child { padding-right: 0; }
 #page-test.page-ui-rework .middle-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 10px; margin-bottom: 6px;
+    gap: inherit;
 }
 @media (min-width: 1200px) and (max-width: 1599.98px) {
     #page-test.page-ui-rework .middle-row { grid-template-columns: minmax(0, .65fr) minmax(0, .35fr); }
@@ -90,15 +95,14 @@
 #page-test.page-ui-rework .control-frame .upload-frame {
     gap: 4px;
 }
-#page-test.page-ui-rework .vpn-btn-frame { gap: 5px; }
 /* ADB/VNC 动作按钮的宽度、内距与间距统一在 ui-foundations.css 定义，
    这里不再覆盖它们的 .btn-xxs，避免后加载的规则把两行宽度拆散。 */
 #page-test.page-ui-rework .vpn-btn-frame .btn-xxs {
-    min-width: 0; min-height: var(--ui-control-height-dense); padding-inline: var(--ui-button-inset-compact);
+    min-width: 0; padding-inline: var(--ui-button-inset-compact);
 }
 #page-test.page-ui-rework .test-btn-frame {
     display: flex; flex-wrap: wrap; align-items: center;
-    gap: 8px; margin-top: 0; padding-top: 6px; border-top: 1px solid var(--border-color);
+    margin-top: 0; padding-top: 6px; border-top: 1px solid var(--border-color);
 }
 /* 主机桌面/终端：不干预 noVNC、xterm 节点尺寸与连接逻辑。 */
 #page-desktop.page-ui-rework .host-workspace-title-state,
@@ -582,25 +586,27 @@
 }
 #page-test .adb-button-frame button:disabled .reboot-icon > .ui-icon { color: var(--text-muted); }
 /* Both groups share the eleven-column pitch at desktop widths.
-   When space is insufficient, wrap whole buttons instead of scrolling or clipping. */
+   The action row stays single-line: when space runs out the frame pans
+   horizontally instead of wrapping buttons onto a second line. */
 #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) {
-  --device-action-gap: 2px;
   --device-action-min-width: 76px;
-  --device-action-width: min(100%, max(var(--device-action-min-width), calc((100% - 10 * var(--device-action-gap)) / 11)));
-  flex-wrap: wrap;
-  gap: var(--device-action-gap);
+  --device-action-width: min(100%, max(var(--device-action-min-width), calc((100% - 10 * var(--ui-spacing-sm)) / 11)));
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
   min-width: 0;
   max-width: 100%;
+}
+/* Narrow viewports keep the touch-pitch minimum and scroll to reach the tail. */
+@media (max-width: 768px) {
+  #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) { --device-action-min-width: 82px; }
 }
 #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .btn-xxs {
   width: var(--device-action-width);
   min-width: var(--device-action-width);
   max-width: var(--device-action-width);
   flex: 0 0 var(--device-action-width);
-  /* The eleven-column pitch is horizontal; the row height stays the dense
-     control role and the glyph sits inside it without growing the line box. */
-  height: var(--ui-control-height-dense);
-  min-height: var(--ui-control-height-dense);
+  /* The eleven-column pitch is horizontal; ordinary button geometry is shared. */
   padding-inline: var(--ui-control-icon-gap-compact);
   /* The compact console retains its deliberate two-pixel icon gap. */
   gap: 2px;
@@ -626,7 +632,6 @@
     }
 }
 @media (min-width: 1200px) and (max-width: 1299.98px) {
-    #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) { --device-action-gap: 1px; }
     #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
         width: 0.9em;
         height: 0.9em;

@@ -62,6 +62,56 @@ def test_digest_timeout_is_504(monkeypatch):
         asyncio.run(firmware_api._remote_sha256(object(), "/suite/update.img"))
 
     assert raised.value.code == "DEPENDENCY_TIMEOUT"
+    # The budget that expired is reported so a large image can be told apart
+    # from a busy build host.
+    assert raised.value.details["timeout_seconds"] >= 120
+
+
+def test_digest_timeout_scales_with_image_size():
+    # Small images keep the 120 s floor; multi-GB images get proportional time.
+    assert firmware_api._remote_digest_timeout_seconds(None) == 120
+    assert firmware_api._remote_digest_timeout_seconds(0) == 120
+    assert firmware_api._remote_digest_timeout_seconds(64 * 1024**2) == 120
+    assert firmware_api._remote_digest_timeout_seconds(5 * 1024**3) > 120
+
+
+def test_large_image_digest_gets_a_scaled_timeout(monkeypatch):
+    size = 3 * 1024**3
+    calls = []
+
+    class _Recorder:
+        def execute_command(self, _ssh, command, timeout=None):
+            calls.append((command, timeout))
+            if command.startswith("stat "):
+                return CommandResult(stdout=f"{size}\n", stderr="", code=0)
+            return CommandResult(stdout=f"{'a' * 64}  /suite/update.img\n", stderr="", code=0)
+
+    monkeypatch.setattr(firmware_api.runtime, "ssh_manager", _Recorder())
+
+    assert asyncio.run(
+        firmware_api._remote_sha256(object(), "/suite/update.img")
+    ) == "a" * 64
+    sha_calls = [call for call in calls if call[0].startswith("sha256sum")]
+    assert sha_calls == [("sha256sum /suite/update.img", size // (25 * 1024 * 1024))]
+
+
+def test_unreadable_size_probe_keeps_the_default_budget(monkeypatch):
+    calls = []
+
+    class _ProbeFails:
+        def execute_command(self, _ssh, command, timeout=None):
+            calls.append((command, timeout))
+            if command.startswith("stat "):
+                return CommandResult(stdout="", stderr="stat: permission denied", code=1)
+            return CommandResult(stdout=f"{'b' * 64}  /suite/update.img\n", stderr="", code=0)
+
+    monkeypatch.setattr(firmware_api.runtime, "ssh_manager", _ProbeFails())
+
+    assert asyncio.run(
+        firmware_api._remote_sha256(object(), "/suite/update.img")
+    ) == "b" * 64
+    sha_calls = [call for call in calls if call[0].startswith("sha256sum")]
+    assert sha_calls == [("sha256sum /suite/update.img", 120)]
 
 
 def test_digest_missing_file_is_404(monkeypatch):
@@ -121,3 +171,30 @@ def test_source_flash_downloads_when_only_the_test_host_has_the_image():
     finally:
         if path:
             os.remove(path)
+
+
+def test_resolved_image_is_hashed_once_per_burn(monkeypatch):
+    """AOA 兼容性与审批绑定共用一次远端摘要，5 GB 镜像不重复哈希。"""
+    calls = []
+
+    class _Recorder:
+        def execute_command(self, _ssh, command, timeout=None):
+            calls.append((command, timeout))
+            if command.startswith("stat "):
+                return CommandResult(stdout="", stderr="", code=0)
+            return CommandResult(
+                stdout=f"{'c' * 64}  /suite/update.img\n", stderr="", code=0,
+            )
+
+    monkeypatch.setattr(firmware_api.runtime, "ssh_manager", _Recorder())
+    cache: dict[str, str] = {}
+
+    first = asyncio.run(
+        firmware_api._cached_remote_sha256(object(), "/suite/update.img", cache)
+    )
+    second = asyncio.run(
+        firmware_api._cached_remote_sha256(object(), "/suite/update.img", cache)
+    )
+
+    assert first == second == "c" * 64
+    assert [call[0] for call in calls].count("sha256sum /suite/update.img") == 1

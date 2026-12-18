@@ -50,6 +50,103 @@ jobs:
           python -m venv "$RUNNER_TEMP/gms-ui-sizing-venv"
           "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pip install --disable-pip-version-check -r requirements-dev.txt
           "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m playwright install chromium
+      - name: Verify public button group spacing
+        shell: bash
+        env:
+          GMS_SKIP_RUNTIME_ENV: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
+            tests/test_ui_sizing_contract.py::UiSizingContractTests::test_public_action_group_spacing_has_distinct_roles \
+            tests/runtime_ui/test_ui_sizing_rendered.py::UiSizingRenderedTests::test_independent_action_groups_use_shared_eight_pixel_spacing \
+            tests/runtime_ui/test_ui_sizing_rendered.py::UiSizingRenderedTests::test_button_gap_inventory_distinguishes_margin_and_wrapping
+      - name: Verify shared modal minimize and restore lifecycle
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          GMS_SKIP_RUNTIME_ENV: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p "$GMS_UI_PREVIEW_DIR"
+          "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
+            tests/architecture/test_modal_template_contracts.py \
+            tests/runtime_ui/test_modals.py::RuntimeModalsTests::test_shared_minimized_window_keeps_request_focus_and_scroll_until_close \
+            tests/runtime_ui/test_modals.py::RuntimeModalsTests::test_every_minimized_shell_window_uses_real_header_and_dock_actions \
+            tests/runtime_ui/test_modals.py::RuntimeModalsTests::test_embedded_minimized_window_restores_or_discards_on_real_document \
+            tests/runtime_ui/test_automation.py::RuntimeAutomationTests::test_automation_lunch_targets_follow_selected_workspace \
+            tests/runtime_ui/test_modals.py::RuntimeModalsTests::test_background_minimized_close_preserves_active_window_focus \
+            tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_knowledge_upload_opens_native_chooser_and_accepts_drop \
+            tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_background_knowledge_upload_success_releases_dock_without_stealing_focus \
+            tests/runtime_ui/test_report_workbench.py::RuntimeReportWorkbenchTests::test_report_diagnosis_runs_while_minimized_and_close_rejects_late_response \
+            --junitxml="$GMS_UI_PREVIEW_DIR/modal-lifecycle-junit.xml"
+      - name: Upload modal lifecycle verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: modal-lifecycle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/modal-lifecycle-junit.xml
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Generate tracked height inventory before browser regressions
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          GMS_UI_HEIGHT_INVENTORY: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/height-inventory.json
+          GMS_SKIP_RUNTIME_ENV: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p "$GMS_UI_PREVIEW_DIR"
+          "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
+            tests/test_ui_sizing_contract.py::UiSizingContractTests::test_tracked_ui_height_inventory \
+            --junitxml="$GMS_UI_PREVIEW_DIR/height-inventory-junit.xml"
+      - name: Upload height inventory before lengthy browser regressions
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: height-inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/height-inventory*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Collect existing rendered control inset inventories
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          GMS_SKIP_RUNTIME_ENV: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p "$GMS_UI_PREVIEW_DIR"
+          "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
+            tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_all_shell_geometry_inventory \
+            tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_embedded_control_content_coverage \
+            tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_readonly_script_path_keeps_mobile_form_contained_and_selectable \
+            tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_remaining_height_records_on_rendered_pages \
+            tests/runtime_ui/test_automation_wizard_binding.py::RuntimeAutomationWizardBindingTests::test_dynamic_build_fields_use_the_same_dense_role \
+            tests/runtime_ui/test_automation_wizard_binding.py::RuntimeAutomationWizardBindingTests::test_stage_settings_live_in_owning_wizard_steps_and_keep_one_payload \
+            --junitxml="$GMS_UI_PREVIEW_DIR/field-insets-junit.xml"
+      - name: Upload rendered control inset inventories
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: field-insets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/all-shell-geometry.json
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/embedded-control-inset-coverage.json
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/button-gap-shell-summary.json
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/button-gap-embedded-summary.json
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/remaining-height-records.json
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/height-review-*.png
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/control-insets-*.png
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/geometry-*.png
+            ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/field-insets-junit.xml
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify actual refresh clicks first
         shell: bash
         env:

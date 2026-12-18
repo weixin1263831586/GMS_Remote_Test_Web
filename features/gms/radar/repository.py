@@ -11,12 +11,23 @@ from zoneinfo import ZoneInfo
 from foundation.database import ensure_schema, open_sqlite, open_write_sqlite
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind, validate_transition
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    TaskScope,
+    idempotency_key,
+    register_task_kind,
+    validate_transition,
+)
 from foundation.task_mirror import (
+    bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
+    quarantined_outbox_head,
+    reconcile_task_outbox_conflict,
     register_task_outbox_path,
     stage_task_mirror,
+    summarize_task_outbox,
 )
 from foundation.timestamps import as_utc, parse_utc, utc_iso
 
@@ -222,7 +233,7 @@ class RadarStore:
             )
             run_id = int(cursor.lastrowid)
             self._stage_run(conn, run_id, 'running', scope, owner_id, actor_id)
-        flush_task_outbox(self.path)
+        self._deliver_radar_outbox()
         return run_id
 
     def finish(self, run_id, status, summary, changes, *, now=None):
@@ -274,7 +285,7 @@ class RadarStore:
             )
             conn.execute('DELETE FROM radar_changes WHERE run_id NOT IN (SELECT id FROM radar_runs)')
             self._stage_run(conn, run_id, status, row['scope'], row['owner_id'], row['actor_id'])
-        flush_task_outbox(self.path)
+        self._deliver_radar_outbox()
 
     def prepare_periods(self, now=None):
         """Close each calendar period once; keep snapshots independently of daily history."""
@@ -364,7 +375,7 @@ class RadarStore:
                     ],
                 )
                 created.append(run_id)
-        flush_task_outbox(self.path)
+        self._deliver_radar_outbox()
         return created
 
     def mark_email(self, run_id, status, error=''):
@@ -453,4 +464,40 @@ class RadarStore:
                 WHERE email_status IN ('pending','sending')""")
             for row in running:
                 self._stage_run(conn, row['id'], 'interrupted', row['scope'], row['owner_id'], row['actor_id'])
+        self._deliver_radar_outbox()
+
+    def _deliver_radar_outbox(self) -> None:
         flush_task_outbox(self.path)
+        for item in summarize_task_outbox(self.path).get('conflicts') or []:
+            self.repair_outbox_conflict(
+                seq=int(item['seq']),
+                expected_reason=str(item.get('conflict_reason') or ''),
+            )
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver a quarantined radar projection once domain run truth is verified."""
+        reason = str(expected_reason or '').strip()
+        row = quarantined_outbox_head(self.path, seq=seq, expected_reason=reason)
+        if row is None or row['kind'] not in {RADAR_SCAN.kind, RADAR_SYSTEM_SCAN.kind}:
+            return False
+        with self.connect() as conn:
+            run = conn.execute(
+                'SELECT id, status, scope, owner_id, actor_id FROM radar_runs WHERE id=?',
+                (str(row['task_id']),),
+            ).fetchone()
+        if run is None or str(run['status']) != str(row['status']):
+            return False
+        owner, actor = validate_scope_identity(run['scope'], run['owner_id'], run['actor_id'])
+        if owner != str(row['owner_id'] or '') or actor != str(row['actor_id'] or ''):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key(row['kind'], row['task_id'], owner_id=owner)
+        record = registry.get(durable_id, owner_id=owner)
+        if record is None or record.actor_id != actor:
+            return False
+        target = str(row['status'])
+        if record.status != target and not validate_transition(row['kind'], record.status, target):
+            return False
+        return reconcile_task_outbox_conflict(self.path, seq=int(seq), expected_reason=reason)

@@ -1,6 +1,6 @@
 /* APK task selector: business content width; controls use the shared role. */
 .apk-task-history-controls { display: flex; min-width: 0; align-items: center; max-width: 100%; }
-#apk-task-history { width: 300px; max-width: 100%; min-width: 0; height: var(--ui-control-height-dense); }
+#apk-task-history { width: 300px; max-width: 100%; min-width: 0; }
 
 /* Redmine 附件文件列表 */
 .redmine-file-item {
@@ -32,6 +32,11 @@
 .redmine-drop-zone.drag-over {
     border-color: var(--primary-color);
     background: color-mix(in srgb, var(--primary-color) 8%, transparent);
+}
+
+#terminal {
+    width: 100%;
+    height: 100%;
 }
 
 /* 动画 */
@@ -235,7 +240,7 @@
 
 .agent-actions {
     display: flex;
-    gap: 6px;
+    gap: var(--ui-spacing-sm);
     margin-top: 10px;
     flex-wrap: wrap;
 }
@@ -384,7 +389,7 @@
 }
 .kb-editor-toolbar {
     flex-wrap: wrap;
-    gap: var(--ui-spacing-xs);
+    gap: var(--ui-spacing-sm);
 }
 .kb-editor-toolbar > :is(button, a, [data-kb-doc-status]) {
     flex: 0 0 auto;
@@ -505,7 +510,7 @@
     background: var(--ui-progress-fill-bg);
     transition: width 0.3s;
 }
-.suite-browser-actions { display: flex; gap: 6px; align-items: center; }
+
 
 @media (max-width: 980px) {
     .agent-layout {
@@ -521,8 +526,8 @@
 
 /* Compact shell layout: keep every interactive control reachable on narrow clients. */
 @media (max-width: 600px) {
-    .sidebar {
-        width: 54px;
+    :root {
+        --shell-sidebar-width: 54px;
     }
 
     .sidebar-header {

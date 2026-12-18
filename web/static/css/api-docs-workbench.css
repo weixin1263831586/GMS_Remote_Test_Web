@@ -8,7 +8,7 @@
 #page-api-docs .api-stat .page-stat-value { color:var(--api-accent); }
 #page-api-docs .api-stat-hint { display:none;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
 #page-api-docs .api-category-chips { display:flex;flex:1 1 auto;align-items:center;flex-wrap:wrap;gap:var(--ui-spacing-xs);min-width:0; }
-#page-api-docs .api-category-actions { display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;padding-left:8px;border-left:1px solid var(--border-color); }
+#page-api-docs .api-category-actions { display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap: var(--ui-spacing-sm);padding-left:8px;border-left:1px solid var(--border-color); }
 #page-api-docs.page-ui-rework .api-table-scroll.list-table-wrap { flex:1 1 auto;min-height:0;height:0;max-height:none;overflow:auto!important; }
 #page-api-docs .api-docs-table { table-layout:fixed;min-width:880px; }
 #page-api-docs .api-docs-table thead th { position:sticky;top:0;z-index:2;text-align:left; }

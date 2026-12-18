@@ -71,6 +71,9 @@ html[data-ui-type-root="shell"] dt { font-weight: var(--ui-type-weight-semibold)
 /* web/static/css/update-radar-settings.css */
 #radar-settings-form input:not([type=checkbox]),#radar-settings-form select,#radar-settings-form textarea { font: inherit; }
 
+/* web/static/css/modal-tech-cases.css */
+.file-browser-table .file-browser-sort { font: inherit; }
+
 /* === Canonical typography ownership: embedded HTML style blocks === */
 /* web/shell/components/head.html [inline <style>] */
 html[data-ui-type-root="shell"] .cluster-mode-toggle .mode-label { font-size: var(--ui-type-size-body); }

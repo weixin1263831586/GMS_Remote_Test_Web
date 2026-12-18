@@ -6,7 +6,7 @@ from typing import Annotated, Any
 
 import paramiko
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from features.auth import (
@@ -15,10 +15,11 @@ from features.auth import (
     is_elevated,
     principal_actor_id,
     principal_owner_id,
-    require_authenticated_user_when_auth_required,
+    request_owner_scope,
     require_permission,
     require_permission_when_auth_required,
 )
+from features.build.executor import safe_id
 from features.build.provenance import BuildEvidenceError, device_version_from_snapshot
 from features.build.repository import BuildStore
 from features.build.service import (
@@ -32,6 +33,7 @@ from features.users import owner_id_from_request
 from foundation.config import settings
 from foundation.config_paths import build_servers_path
 from foundation.error_model import ApiError, record_internal_error
+from foundation.files import evidence_download_headers
 from foundation.responses import error_response
 
 
@@ -78,20 +80,8 @@ def _build_error_response(
 
 
 def _request_owner(request: Request) -> tuple[str, bool]:
-    """Return the build owner filter and whether the caller may see all jobs.
-
-    Ownership compares against the resource-owner ACCOUNT (ADR 0010): jobs
-    created through an agent token belong to the enrolling account, so a
-    rotated token still resolves to the same owner partition.
-    """
-    user = get_authenticated_user(request)
-    if user is None:
-        user = require_authenticated_user_when_auth_required(request)
-    if user is None:
-        return owner_id_from_request(request), False
-    if user.role == "admin":
-        return "", True
-    return user.resource_owner_id, False
+    """Return the build owner filter and whether the caller may see all jobs (ADR 0010)."""
+    return request_owner_scope(request, anonymous_owner_resolver=owner_id_from_request)
 
 
 def _owned_build_job(job_id: str, request: Request) -> dict[str, Any]:
@@ -136,6 +126,7 @@ async def discover_build_workspaces(
             str(req.get("server_id") or ""),
             server_password=str(req.get("server_password") or ""),
             base_dir=str(req.get("base_dir") or ""),
+            **({"browse_directories": True} if req.get("browse_directories") is True else {}),
         )
     except (BuildExecutionError, BuildNotFoundError, ValueError) as exc:
         return _build_error_response(exc, action="发现构建目标", discovery=True)
@@ -307,6 +298,34 @@ async def tail_build_log(
     except BuildExecutionError as exc:
         return _build_error_response(exc, action="读取构建日志")
     return {"success": True, "data": {"text": text}}
+
+
+@router.get(
+    "/jobs/{job_id}/log/download",
+    response_class=FileResponse,
+    responses={200: {"content": {"application/octet-stream": {
+        "schema": {"type": "string", "format": "binary"},
+    }}}},
+)
+async def download_archived_build_log(
+    job_id: str,
+    request: Request,
+    _user: CurrentUser | None = Depends(
+        require_permission_when_auth_required("build.read")
+    ),
+):
+    """Download the entire verified Controller archive, not the UI tail."""
+    try:
+        _owned_build_job(job_id, request)
+        path, digest = await run_in_threadpool(build_service.archived_log_download, job_id)
+    except BuildNotFoundError as exc:
+        return error_response(str(exc), 404)
+    except BuildExecutionError as exc:
+        return ApiError.conflict(str(exc)).to_response()
+    return FileResponse(
+        path, media_type="application/octet-stream", filename=f"{safe_id(job_id)}.log",
+        headers=evidence_download_headers(digest),
+    )
 
 
 @router.get("/jobs/{job_id}/evidence")

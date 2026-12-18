@@ -13,12 +13,13 @@ import math
 import ssl
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 from urllib.error import HTTPError
 from urllib.parse import unquote, urljoin, urlparse
 from urllib.request import Request
 
-from features.automation.models import RUN_STATUS_ARTIFACT_FETCHING
+from features.automation.models import RUN_STATUS_ARTIFACT_FETCHING, RUN_STATUS_FLASHING
 from foundation.outbound import (
     open_outbound,
     resolve_outbound_target,
@@ -36,7 +37,9 @@ _MAX_REDIRECTS = 5
 _CHUNK_BYTES = 4 * 1024 * 1024
 
 
-def hash_stream_and_rewind(source: BinaryIO) -> str:
+def hash_stream_and_rewind(
+    source: BinaryIO, *, check: Callable[[], None] | None = None,
+) -> str:
     """Hash the exact open file handle that will be sent to the Worker.
 
     The source is rewound before MultipartEncoder reads it. The Worker must
@@ -44,8 +47,14 @@ def hash_stream_and_rewind(source: BinaryIO) -> str:
     alone is not trusted provenance, especially for manually selected images.
     """
     digest = hashlib.sha256()
+    next_check = 0.0
     while chunk := source.read(4 * 1024 * 1024):
+        if check and time.monotonic() >= next_check:
+            check()
+            next_check = time.monotonic() + 1
         digest.update(chunk)
+    if check:
+        check()
     source.seek(0)
     return digest.hexdigest()
 
@@ -197,17 +206,31 @@ def _normalize_progress(value: Any) -> dict[str, Any]:
     }
 
 
-def artifact_download_progress(run: dict[str, Any]) -> dict[str, Any]:
-    """Expose transfer counters only; never include artifact paths or credentials."""
+def _result_progress(run: dict[str, Any], key: str) -> dict[str, Any]:
     try:
         result = json.loads(run.get("result_json") or "{}")
     except (TypeError, ValueError):
         return {}
-    return _normalize_progress(result.get("artifact_download")) if isinstance(result, dict) else {}
+    return _normalize_progress(result.get(key)) if isinstance(result, dict) else {}
 
 
-def artifact_progress_callback(
-    store: AutomationStore, run_id: str, lease_owner: str,
+def artifact_download_progress(run: dict[str, Any]) -> dict[str, Any]:
+    """Expose transfer counters only; never include artifact paths or credentials."""
+    return _result_progress(run, "artifact_download")
+
+
+def flash_staging_progress(run: dict[str, Any]) -> dict[str, Any]:
+    """Expose Controller-side firmware staging counters only."""
+    return _result_progress(run, "flash_staging_progress")
+
+
+def _transfer_progress_callback(
+    store: AutomationStore,
+    run_id: str,
+    lease_owner: str,
+    *,
+    result_key: str,
+    expected_status: str,
 ) -> Callable[[dict[str, Any]], None]:
     last_reported: float | None = None
 
@@ -219,7 +242,7 @@ def artifact_progress_callback(
         now = time.monotonic()
         complete = progress["downloaded_bytes"] == progress["total_bytes"]
         current = store.get_run(run_id)
-        if (not current or current["status"] != RUN_STATUS_ARTIFACT_FETCHING
+        if (not current or current["status"] != expected_status
                 or current.get("lease_owner") != lease_owner):
             raise RuntimeError("Firmware download stopped: run cancelled or claim lost")
         # Throttle writes, never the cancellation/ownership check.
@@ -231,9 +254,9 @@ def artifact_progress_callback(
             result = {}
         if not isinstance(result, dict):
             result = {}
-        result["artifact_download"] = progress
+        result[result_key] = progress
         _, applied = store.update_run_if_status(
-            run_id, RUN_STATUS_ARTIFACT_FETCHING, expected_lease_owner=lease_owner,
+            run_id, expected_status, expected_lease_owner=lease_owner,
             result_json=json.dumps(result, ensure_ascii=False, separators=(",", ":")),
         )
         if not applied:
@@ -241,3 +264,47 @@ def artifact_progress_callback(
         last_reported = now
 
     return report
+
+
+def artifact_progress_callback(
+    store: AutomationStore, run_id: str, lease_owner: str,
+) -> Callable[[dict[str, Any]], None]:
+    return _transfer_progress_callback(
+        store, run_id, lease_owner,
+        result_key="artifact_download", expected_status=RUN_STATUS_ARTIFACT_FETCHING,
+    )
+
+
+def flash_staging_progress_callback(
+    store: AutomationStore, run_id: str, lease_owner: str,
+) -> Callable[[dict[str, Any]], None]:
+    return _transfer_progress_callback(
+        store, run_id, lease_owner,
+        result_key="flash_staging_progress", expected_status=RUN_STATUS_FLASHING,
+    )
+
+
+def controller_artifact_roots() -> list[Path]:
+    """Controller-local roots a firmware artifact may be served from."""
+    from foundation.files import controller_artifact_roots as shared_roots
+
+    return shared_roots()
+
+
+def validated_controller_artifact(value: str) -> Path:
+    """Resolve a firmware file only from configured Controller-side roots."""
+    from features.automation.build_artifact_transfer import _artifact_limit_bytes
+
+    path = Path(value).expanduser().resolve()
+    if not path.is_file() or not any(
+        path == root or path.is_relative_to(root) for root in controller_artifact_roots()
+    ):
+        raise ValueError(
+            "Firmware artifact is missing or outside the configured Controller roots"
+        )
+    size = path.stat().st_size
+    if size <= 0:
+        raise ValueError("Firmware artifact is empty")
+    if size > _artifact_limit_bytes():
+        raise ValueError("Firmware artifact exceeds the ATS size limit")
+    return path

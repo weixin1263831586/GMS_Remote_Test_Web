@@ -66,9 +66,14 @@ class CompiledReleaseContracts(unittest.TestCase):
     def test_source_identity_rejects_dirty_checkout(self):
         from scripts.release.release_identity import source_commit
 
-        with patch("scripts.release.release_identity.subprocess.check_output", return_value=" M input.py\n"):
-            with self.assertRaisesRegex(ValueError, "clean source checkout"):
-                source_commit(ROOT)
+        with (
+            patch(
+                "scripts.release.release_identity.subprocess.check_output",
+                return_value=" M input.py\n",
+            ),
+            self.assertRaisesRegex(ValueError, "clean source checkout"),
+        ):
+            source_commit(ROOT)
         with patch("scripts.release.release_identity.subprocess.check_output", side_effect=["", "c" * 40 + "\n"]):
             self.assertEqual(source_commit(ROOT), "c" * 40)
 

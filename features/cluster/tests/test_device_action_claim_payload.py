@@ -33,7 +33,7 @@ def test_concurrent_operation_claim_is_not_borrowed(tmp_path):
     assert caught.value.status_code == 409
 
 
-def test_expiring_used_reservation_isolates_only_its_target_and_port(tmp_path):
+def test_expiring_used_reservation_isolates_its_acquisition_group(tmp_path):
     repository = ClusterRepository(tmp_path / "cluster.sqlite3")
     repository.register_worker({"worker_id": "worker", "name": "worker", "hostname": "worker"})
     repository.heartbeat("worker", {"devices": [
@@ -51,6 +51,7 @@ def test_expiring_used_reservation_isolates_only_its_target_and_port(tmp_path):
     claims = repository.claims.list_active(owner_id="owner", include_isolated=True)
     assert {record["device_key"]: record["status"] for record in claims} == {
         "worker:A": "review_required", "worker:@usb:1-3": "review_required",
+        "worker:B": "review_required", "worker:@usb:1-4": "review_required",
     }
 
 
@@ -66,8 +67,71 @@ def test_running_cluster_job_claim_is_not_borrowed_by_same_owner(tmp_path):
             repository, "worker", ["worker:A"], "operation1", "owner",
         )
     assert caught.value.status_code == 409
-    assert "already claimed" in caught.value.message
+    assert caught.value.details == {"reason": "device_claim_active"}
+    assert "owner" not in caught.value.message
     assert repository.claims.active_claim("worker:A")["source_id"] == "job:job-1"
+
+
+def test_isolated_and_active_conflicts_are_distinguishable(tmp_path):
+    """An isolated lock and a live owner are different remedies, not one 409."""
+    repository = ClusterRepository(tmp_path / "cluster.sqlite3")
+    repository.acquire_device_operation_claim(
+        "worker", ["worker:A"], owner_id="alice", source_type="cluster-device-action",
+        source_id="operation:stale", ttl_seconds=3600,
+    )
+    repository.claims.mark_review_required("operation:stale", reason="exit not confirmed")
+    with pytest.raises(ApiError) as isolated:
+        device_action_claim_payload(repository, "worker", ["worker:A"], "operation1", "bob")
+    assert isolated.value.status_code == 409
+    assert isolated.value.details == {"reason": "device_claim_review_required"}
+    assert "alice" not in str(isolated.value.envelope())
+    # No command was dispatched by either failed attempt.
+    assert repository.get_command_by_operation("worker", "device-action-operation1") is None
+
+    repository.claims.review_release(
+        "worker:A",
+        expected_claim=repository.claims.held_claim("worker:A"),
+        reviewer_id="admin",
+    )
+    repository.acquire_device_operation_claim(
+        "worker", ["worker:A"], owner_id="carol", source_type="cluster-job",
+        source_id="job:job-9", ttl_seconds=3600,
+    )
+    with pytest.raises(ApiError) as active:
+        device_action_claim_payload(repository, "worker", ["worker:A"], "operation2", "bob")
+    assert active.value.status_code == 409
+    assert active.value.details == {"reason": "device_claim_active"}
+    assert "carol" not in str(active.value.envelope())
+    assert repository.claims.active_claim("worker:A")["source_id"] == "job:job-9"
+    assert repository.get_command_by_operation("worker", "device-action-operation2") is None
+
+
+def test_cross_worker_alias_conflict_hides_the_other_worker_identity(tmp_path):
+    """A proxy target conflict never discloses the source Worker's device id."""
+    repository = ClusterRepository(
+        tmp_path / "cluster.sqlite3", claim_db_path=tmp_path / "claims.sqlite3",
+    )
+    for worker in ("proxy", "source"):
+        repository.register_worker({"worker_id": worker, "name": worker, "hostname": worker,
+                                    "address": "127.0.0.1", "agent_version": "1", "max_jobs": 2})
+    repository.heartbeat("source", {"devices": [{"serial": "PHYSICAL", "state": "available"}],
+                                   "running_jobs": [], "suites": []})
+    repository.heartbeat("proxy", {"devices": [{
+        "serial": "PROXY", "state": "available", "transport": "adb_proxy",
+        "properties": {"adb_proxy_source_worker_id": "source", "adb_proxy_source_serial": "PHYSICAL"},
+    }], "running_jobs": [], "suites": []})
+    repository.acquire_device_operation_claim(
+        "source", ["source:PHYSICAL"], owner_id="alice",
+        source_type="cluster-device-action", source_id="operation:source-side",
+    )
+    with pytest.raises(ApiError) as caught:
+        device_action_claim_payload(repository, "proxy", ["proxy:PROXY"], "operation1", "bob")
+    assert caught.value.status_code == 409
+    assert caught.value.details == {"reason": "device_claim_active"}
+    envelope = str(caught.value.envelope())
+    for leaked in ("source", "PHYSICAL", "alice"):
+        assert leaked not in envelope
+    assert repository.get_command_by_operation("proxy", "device-action-operation1") is None
 
 
 @pytest.mark.parametrize("reservation", [False, True])

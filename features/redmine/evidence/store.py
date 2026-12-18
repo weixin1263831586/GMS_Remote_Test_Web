@@ -46,14 +46,20 @@ from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
     TaskScope,
+    idempotency_key,
     is_terminal,
     register_task_kind,
+    validate_transition,
 )
 from foundation.task_mirror import (
+    bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
+    quarantined_outbox_head,
+    reconcile_task_outbox_conflict,
     register_task_outbox_glob,
     stage_task_mirror,
+    summarize_task_outbox,
 )
 from foundation.timestamps import (
     as_utc,
@@ -540,7 +546,7 @@ class EvidenceStore:
             if "status" in updates:
                 self._stage_snapshot(conn, snapshot_id, str(updates["status"]))
         if "status" in updates:
-            flush_task_outbox(self.db_path)
+            self._deliver_snapshot_outbox()
 
     def _stage_snapshot(self, conn: sqlite3.Connection, snapshot_id: str, status: str) -> None:
         owner_id = self.owner_root.name
@@ -558,6 +564,58 @@ class EvidenceStore:
             actor_id=actor_id,
             status=str(status or ""),
         )
+
+    def _deliver_snapshot_outbox(self) -> None:
+        """Flush new receipts, then repair a quarantined head this row can prove."""
+        flush_task_outbox(self.db_path)
+        for item in summarize_task_outbox(self.db_path).get("conflicts") or []:
+            if item.get("kind") != "evidence_snapshot":
+                continue
+            self.repair_outbox_conflict(
+                seq=int(item["seq"]),
+                expected_reason=str(item.get("conflict_reason") or ""),
+            )
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver one quarantined snapshot receipt after the row proves it.
+
+        The receipt itself is not edited. A reason that does not match the
+        quarantine is refused. The projection is delivered only while the
+        stored snapshot still records the quarantined status and the actor
+        recorded at creation; a legacy snapshot without an acting principal
+        stays out of the shared registry.
+        """
+        reason = str(expected_reason or "").strip()
+        if not reason:
+            return False
+        row = quarantined_outbox_head(self.db_path, seq=seq, expected_reason=reason)
+        if row is None or row["kind"] != "evidence_snapshot":
+            return False
+        with self._connect() as conn:
+            snapshot = conn.execute(
+                "SELECT status, actor_id FROM redmine_evidence_snapshots WHERE snapshot_id=?",
+                (str(row["task_id"]),),
+            ).fetchone()
+        owner_id = self.owner_root.name
+        if (
+            snapshot is None
+            or str(snapshot["status"]) != str(row["status"])
+            or not str(owner_id or "").strip()
+            or str(snapshot["actor_id"] or "").strip() != str(row["actor_id"] or "").strip()
+            or not str(snapshot["actor_id"] or "").strip()
+        ):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key("evidence_snapshot", row["task_id"], owner_id=owner_id)
+        record = registry.get(durable_id, owner_id=owner_id)
+        if record is None or record.actor_id != str(row["actor_id"] or ""):
+            return False
+        target = str(row["status"])
+        if record.status != target and not validate_transition("evidence_snapshot", record.status, target):
+            return False
+        return reconcile_task_outbox_conflict(self.db_path, seq=int(seq), expected_reason=reason)
 
     @staticmethod
     def _reject_terminal_revival(conn: sqlite3.Connection, snapshot_id: str, target: str) -> None:

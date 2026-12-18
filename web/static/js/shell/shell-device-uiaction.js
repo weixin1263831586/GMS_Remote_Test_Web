@@ -149,7 +149,7 @@
                 if (pollContext && !pollContext()) {
                     throw acceptedButUnverified('操作已取消（页面已切换）', commandId);
                 }
-                await new Promise(resolve => setTimeout(resolve, 2000));
+                await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
                 if (options.signal?.aborted) {
                     // signal 抛出的是原始 abort reason；已拿到命令 ID 的取消
                     // 同样按"已受理待核对"标注，供调用方区分于真实失败。
@@ -357,7 +357,7 @@
                 if (serial !== uiControlSerial || refreshId !== uiControlRefreshId) return;
                 if (res && res.success) {
                     // 点按后等界面刷新，再重新截图+解析。
-                    setTimeout(() => {
+                    window.GmsResources.timeout(() => {
                         if (serial === uiControlSerial && refreshId === uiControlRefreshId) refreshUiControl();
                     }, 600);
                 } else {

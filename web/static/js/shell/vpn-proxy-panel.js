@@ -15,6 +15,7 @@ let vpnProxyTrendScope = null;
 let vpnProxyTrendSnapshot = null;
 let vpnProxyTrendGeometry = null;
 let vpnProxyTrendHover = null;
+let vpnProxyIdentitiesRequest = 0;
 
 function vpnProxyText(id, value) {
     const node = document.getElementById(id);
@@ -37,11 +38,8 @@ function vpnProxyRenderService(id, state, label = vpnProxyServiceLabel(state)) {
 }
 
 function vpnProxyFormatBytes(bytes) {
-    let size = Number(bytes) || 0;
-    const units = ['B', 'KiB', 'MiB', 'GiB'];
-    let idx = 0;
-    while (size >= 1024 && idx < units.length - 1) { size /= 1024; idx++; }
-    return (idx ? size.toFixed(1) : String(size)) + ' ' + units[idx];
+    const size = Number(bytes) || 0;
+    return formatBinaryBytes(size < 0 ? 0 : size, {decimals: 1, fallback: '0 B', maxUnitIndex: 3});
 }
 
 function vpnProxyRenderClients(rows, access, emptyMessage, ruleCount = 0) {
@@ -287,8 +285,13 @@ async function vpnProxySavePolicy(body) {
     vpnProxyBusy = true;
     try {
         const confirmed = await showConfirmDialog('vpn-proxy 带宽保护',
-            (client ? '修改 ' + body.client + ' 的客户端限速？' : '应用全局带宽保护策略？')
-            + ' 运行中的代理会短暂中断，需管理员二次验证。');
+            {
+                confirmLabel: '应用策略',
+                sections: [{fields: [
+                    {label: '作用范围', value: client ? body.client : '全局', fullWidth: true},
+                ]}],
+                risks: ['运行中的代理会短暂中断，需管理员二次验证。'],
+            });
         if (!confirmed) return;
         vpnProxyOperationError = '';
         document.querySelectorAll('#vpn-proxy-clients button, #vpn-proxy-policy-save, #vpn-proxy-limit-save, #vpn-proxy-allow-add, #vpn-proxy-start, #vpn-proxy-stop')
@@ -378,6 +381,37 @@ function vpnProxyRenderBandwidth(snapshot) {
         : bandwidth?.state === 'sampling' ? '正在采样' : '带宽数据不可用，请检查新版统计服务');
 }
 
+function vpnProxyRenderCopyField(id, value, reason) {
+    const field = document.getElementById(id);
+    const copy = document.getElementById(id + '-copy');
+    if (!field || !copy) return;
+    field.value = value;
+    field.placeholder = value ? '' : reason;
+    field.title = value || reason;
+    copy.disabled = !value;
+    copy.title = value ? '复制' : reason;
+}
+
+function vpnProxyRenderInstall(data, unavailableReason = '') {
+    const config = data?.config || {};
+    const routing = data?.routing || {};
+    const commands = data?.install || {};
+    const reason = unavailableReason || (!data?.installed ? '未检测到 vpn-proxy 部署'
+        : config.installer_enabled === false ? '安装服务未启用'
+        : routing.available !== true ? '分流控制能力未确认'
+        : !routing.signed_policy_url || !routing.policy_version ? '签名策略未确认，请先发布策略'
+        : '安装命令未确认');
+    vpnProxyInstallCommands = {
+        linux: typeof commands.linux === 'string' ? commands.linux : '',
+        windows: typeof commands.windows === 'string' ? commands.windows : '',
+    };
+    for (const platform of ['linux', 'windows']) {
+        vpnProxyRenderCopyField('vpn-proxy-' + platform + '-command', vpnProxyInstallCommands[platform], reason);
+    }
+    vpnProxyText('vpn-proxy-install-state', vpnProxyInstallCommands.linux && vpnProxyInstallCommands.windows
+        ? '安装命令已就绪' : reason);
+}
+
 function vpnProxyRender(data) {
     vpnProxyRenderRouting(data.routing);
     vpnProxyRenderPolicy(data.bandwidth_control);
@@ -407,19 +441,7 @@ function vpnProxyRender(data) {
     document.getElementById('vpn-proxy-allow-add').disabled = vpnProxyBusy || access.allowlist_available !== true;
     vpnProxyText('vpn-proxy-allow-note', (access.allowlist_available ? '' : '授权管理不可用，请确认新版 vpn-proxy 已部署。') +
         '移除仅删除对应授权规则；共享网段单独成行。修改授权将重启防火墙和代理，短暂中断现有连接。');
-    vpnProxyInstallCommands = {
-        linux: data.install?.linux || '',
-        windows: data.install?.windows || '',
-    };
-    // Backend returns one executable command per platform. The input and
-    // copied value must match: manual selection remains safe and usable.
-    for (const platform of ['linux', 'windows']) {
-        const node = document.getElementById('vpn-proxy-' + platform + '-command');
-        if (!node) continue;
-        const command = vpnProxyInstallCommands[platform];
-        node.value = command;
-        node.title = command ? '一行完整安装命令；点击复制后在对应终端执行' : '安装服务不可用';
-    }
+    vpnProxyRenderInstall(data);
     const start = document.getElementById('vpn-proxy-start');
     const stop = document.getElementById('vpn-proxy-stop');
     if (start) start.disabled = vpnProxyBusy || !data.installed || data.control_available?.start !== true
@@ -455,9 +477,7 @@ async function refreshVpnProxyPanel(signal = null) {
         vpnProxyRenderClients([], {}, '统计数据不可用');
         document.getElementById('vpn-proxy-allow-add').disabled = true;
         vpnProxyRenderRouting(null);
-        vpnProxyInstallCommands = {linux: '', windows: ''};
-        document.getElementById('vpn-proxy-linux-command').value = '';
-        document.getElementById('vpn-proxy-windows-command').value = '';
+        vpnProxyRenderInstall(null, '状态读取失败，安装命令未确认');
         document.getElementById('vpn-proxy-start').disabled = true;
         document.getElementById('vpn-proxy-stop').disabled = true;
     }
@@ -469,6 +489,10 @@ function openVpnProxyPanel() {
     document.getElementById('vpn-proxy-policy-details').open = false;
     vpnProxyPolicyKey = null;
     vpnProxyRoutingKey = null;
+    document.getElementById('vpn-proxy-identities-details').open = false;
+    vpnProxyResetIdentities('点击“加载 / 刷新列表”获取身份记录');
+    vpnProxyRenderRouting(null, '正在确认签名策略');
+    vpnProxyRenderInstall(null, '正在确认安装命令');
     ModalManager.open('vpn-proxy-modal');
     vpnProxyBindTrend();
     vpnProxyRenderTrend(null);
@@ -478,6 +502,9 @@ function openVpnProxyPanel() {
         vpnProxyTrendSnapshot = null;
         vpnProxyTrendGeometry = null;
         vpnProxyTrendHover = null;
+        vpnProxyIdentitiesRequest++;
+        document.getElementById('vpn-proxy-identities')?.replaceChildren();
+        vpnProxyText('vpn-proxy-identities-state', '');
         vpnProxyRequestGeneration++;
         if (vpnProxyPolling !== null) {
             vpnProxyPolling.stop();
@@ -524,9 +551,12 @@ async function vpnProxyToggleClientAccess(client, action) {
     vpnProxyBusy = true;
     try {
         const confirmed = await showConfirmDialog('vpn-proxy 客户端访问控制',
-            '确定' + label + ' ' + client + ' 吗？' +
-            (allowlist ? '将重启防火墙和代理（已停止的代理也会启动），现有连接可能中断；其他覆盖网段仍可能允许访问。'
-                : action === 'disable' ? '将阻止新请求；已有长连接可能继续保持。' : ''));
+            {
+                confirmLabel: label,
+                sections: [{fields: [{label: '客户端', value: client, fullWidth: true}]}],
+                risks: allowlist ? ['将重启防火墙和代理（已停止的代理也会启动），现有连接可能中断；其他覆盖网段仍可能允许访问。']
+                    : action === 'disable' ? ['将阻止新请求；已有长连接可能继续保持。'] : [],
+            });
         if (!confirmed) return;
         vpnProxyOperationError = '';
         document.querySelectorAll('#vpn-proxy-clients button, #vpn-proxy-allow-add, #vpn-proxy-start, #vpn-proxy-stop')
@@ -553,16 +583,159 @@ function addVpnProxyClientNetwork() {
     return vpnProxyToggleClientAccess(value, 'allow-add');
 }
 
+// ==================== 客户端身份审核 ====================
+// 只读指纹核对与人工审批：不自动加载、不轮询，仅在用户点击时请求。
+// 管理员提权、失败提示与“至多一次”的重试语义全部复用 apiCall 默认行为。
+const VPN_PROXY_IDENTITY_STATUSES = {pending: '待审核', registered: '已注册', blocked: '已屏蔽'};
+// 审批只管理回执身份信任：批准/拒绝/吊销/解除屏蔽都不改变代理访问或授权白名单。
+const VPN_PROXY_IDENTITY_ACTIONS = {
+    approve: {label: '批准', success: '已批准', danger: false, statuses: ['pending'],
+        note: '批准仅表示信任该客户端的回执身份，不改变代理访问与授权白名单；请先通过可信渠道核对指纹。'},
+    reject: {label: '拒绝', success: '已拒绝', danger: true, statuses: ['pending'],
+        note: '拒绝后阻止该客户端提交后续回执。'},
+    revoke: {label: '吊销', success: '已吊销', danger: true, statuses: ['registered'],
+        note: '吊销后阻止该客户端提交后续回执。'},
+    unblock: {label: '解除屏蔽', success: '已解除屏蔽', danger: false, statuses: ['blocked'],
+        note: '仅允许该客户端重新发起注册申请，不改变网络授权。'},
+};
+
+function vpnProxyValidIdentityClient(clientId) {
+    return typeof clientId === 'string' && /^[0-9a-f]{64}$/.test(clientId);
+}
+
+function vpnProxyResetIdentities(message) {
+    vpnProxyIdentitiesRequest++;
+    const tbody = document.getElementById('vpn-proxy-identities');
+    if (tbody) {
+        const row = document.createElement('tr');
+        const cell = row.insertCell();
+        cell.colSpan = 6;
+        cell.textContent = message;
+        tbody.replaceChildren(row);
+    }
+    vpnProxyText('vpn-proxy-identities-state', message ? '尚未加载' : '');
+}
+
+function vpnProxyRenderIdentities(items) {
+    const tbody = document.getElementById('vpn-proxy-identities');
+    if (!tbody) return;
+    const rows = (Array.isArray(items) ? items : []).filter(item =>
+        item && typeof item === 'object' && vpnProxyValidIdentityClient(item.client_id));
+    const fragment = document.createDocumentFragment();
+    const counts = {pending: 0, registered: 0, blocked: 0};
+    if (!rows.length) {
+        const row = document.createElement('tr');
+        const cell = row.insertCell();
+        cell.colSpan = 6;
+        cell.textContent = '暂无客户端身份记录';
+        fragment.append(row);
+    }
+    for (const item of rows) {
+        const status = VPN_PROXY_IDENTITY_STATUSES[item.status] ? item.status : null;
+        if (status) counts[status]++;
+        const row = document.createElement('tr');
+        const fingerprint = row.insertCell();
+        const code = document.createElement('code');
+        code.textContent = item.client_id;
+        code.style.wordBreak = 'break-all';
+        fingerprint.append(code);
+        const state = row.insertCell();
+        state.textContent = status ? VPN_PROXY_IDENTITY_STATUSES[status] : '未知状态';
+        state.className = 'vpn-proxy-client-state '
+            + (status === 'registered' ? 'is-enabled' : status === 'blocked' ? 'is-disabled' : '');
+        const source = row.insertCell();
+        source.textContent = typeof item.source_ip === 'string' && item.source_ip ? item.source_ip : '—';
+        source.title = '来源 IP 仅供参考，不作为信任依据';
+        const seen = row.insertCell();
+        seen.textContent = Number.isFinite(item.last_seen) && item.last_seen > 0
+            ? formatLocalTimestamp(new Date(item.last_seen * 1000), {precision:'time', fallback:'—'}) : '—';
+        const current = row.insertCell();
+        current.textContent = item.current === true ? '已收到' : '—';
+        if (item.current === true) current.title = '最近 150 秒内对当前策略版本的签名监听回执有效';
+        const actions = row.insertCell();
+        if (!status) { actions.textContent = '—'; fragment.append(row); continue; }
+        const group = document.createElement('div');
+        group.className = 'ui-table-actions';
+        for (const [action, spec] of Object.entries(VPN_PROXY_IDENTITY_ACTIONS)) {
+            if (!spec.statuses.includes(status)) continue;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = spec.danger ? 'btn-xxs btn-danger' : 'btn-xxs';
+            button.textContent = spec.label;
+            button.title = spec.label + ' ' + item.client_id;
+            button.addEventListener('click', () => vpnProxyIdentityAction(item, action));
+            group.append(button);
+        }
+        actions.append(group);
+        fragment.append(row);
+    }
+    tbody.replaceChildren(fragment);
+    const skipped = (Array.isArray(items) ? items.length : 0) - rows.length;
+    vpnProxyText('vpn-proxy-identities-state', '已加载 ' + rows.length + ' 条：待审核 ' + counts.pending
+        + ' · 已注册 ' + counts.registered + ' · 已屏蔽 ' + counts.blocked
+        + (skipped > 0 ? '；忽略 ' + skipped + ' 条无效记录' : ''));
+}
+
+async function refreshVpnProxyIdentities() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => refreshVpnProxyIdentities());
+    }
+    if (vpnProxyBusy || !ModalManager.isOpen('vpn-proxy-modal')) return;
+    const generation = ++vpnProxyIdentitiesRequest;
+    try {
+        const payload = await apiCall('/api/tools/vpn-proxy/identities', 'GET');
+        if (generation !== vpnProxyIdentitiesRequest || !ModalManager.isOpen('vpn-proxy-modal')) return;
+        if (!payload.success || !Array.isArray(payload.data?.items)) throw new Error(payload.error || '身份数据无效');
+        vpnProxyRenderIdentities(payload.data?.items);
+    } catch (error) {
+        if (isApiRequestCancelled(error, null)) return;
+        if (generation !== vpnProxyIdentitiesRequest || !ModalManager.isOpen('vpn-proxy-modal')) return;
+        vpnProxyResetIdentities(error.status === 404 ? '请升级代理管理服务' : '读取失败，' + error.message);
+        vpnProxyText('vpn-proxy-identities-state', '读取失败');
+    }
+}
+
+async function vpnProxyIdentityAction(item, action) {
+    const spec = VPN_PROXY_IDENTITY_ACTIONS[action];
+    if (vpnProxyBusy || !spec?.statuses.includes(item.status)) return;
+    const generation = vpnProxyIdentitiesRequest;
+    vpnProxyBusy = true;
+    let submitted = false;
+    try {
+        const confirmed = await showConfirmDialog('vpn-proxy 客户端身份审核',
+            {
+                confirmLabel: spec.label,
+                sections: [{fields: [
+                    {label: '指纹', value: item.client_id, fullWidth: true},
+                    {label: '来源 IP', value: (item.source_ip || '未知') + '（仅参考）', fullWidth: true},
+                ]}],
+                risks: [spec.note],
+            });
+        if (!confirmed || generation !== vpnProxyIdentitiesRequest || !ModalManager.isOpen('vpn-proxy-modal')) return;
+        submitted = true;
+        document.querySelectorAll('#vpn-proxy-identities button').forEach(button => { button.disabled = true; });
+        const response = await apiCall('/api/tools/vpn-proxy/identities', 'POST',
+            {action, client_id: item.client_id}, {silentToast: true});
+        if (!response.success) throw new Error(response.error || '操作失败');
+        showToast(spec.success, 'success');
+    } catch (error) {
+        showToast('身份审核操作失败，' + error.message, 'error');
+    } finally {
+        vpnProxyBusy = false;
+        if (submitted && generation === vpnProxyIdentitiesRequest) await refreshVpnProxyIdentities();
+    }
+}
+
 function startVpnProxyService() { return vpnProxyControl('start'); }
 function stopVpnProxyService() { return vpnProxyControl('stop'); }
 
 async function vpnProxyCopyCommand(id) {
     const platform = id === 'vpn-proxy-linux-command' ? 'linux' : 'windows';
     const value = vpnProxyInstallCommands[platform] || '';
-    if (!value) { showToast('安装服务未启用或代理配置不可用', 'warning'); return; }
+    if (!value) { showToast(document.getElementById(id)?.placeholder || '安装命令未确认', 'warning'); return; }
     try {
-        await navigator.clipboard.writeText(value);
-        showToast('已复制客户端安装命令', 'success');
+        await copyTextToClipboard(value);
+        showToast('已复制客户端一键安装命令', 'success');
     } catch (_) {
         showToast('复制失败，请选中文本手动复制', 'error');
     }
@@ -571,7 +744,7 @@ function copyVpnProxyLinux() { return vpnProxyCopyCommand('vpn-proxy-linux-comma
 function copyVpnProxyWindows() { return vpnProxyCopyCommand('vpn-proxy-windows-command'); }
 
 
-function vpnProxyRenderRouting(routing) {
+function vpnProxyRenderRouting(routing, unavailableReason = '') {
     vpnProxyRouting = routing || {};
     const select = document.getElementById('vpn-proxy-routing-mode');
     const save = document.getElementById('vpn-proxy-routing-save');
@@ -598,8 +771,10 @@ function vpnProxyRenderRouting(routing) {
     vpnProxyText("vpn-proxy-routing-domains", Array.isArray(domains) ? "代理域名：" + (domains.join("、") || "无") : "代理域名待确认");
     const history = vpnProxyRouting.history;
     vpnProxyText("vpn-proxy-routing-history", Array.isArray(history) && history.length ? "最近发布版本：" + history.map(item => item.version).join("、") : "发布历史待确认");
-    signed.value = ready ? (vpnProxyRouting.signed_policy_url || '') : '';
     const signedVersion = typeof vpnProxyRouting.policy_version === 'string' && /^[1-9][0-9]{0,18}$/.test(vpnProxyRouting.policy_version) ? vpnProxyRouting.policy_version : null;
+    const signedUrl = ready && signedVersion ? (vpnProxyRouting.signed_policy_url || '') : '';
+    vpnProxyRenderCopyField('vpn-proxy-signed-policy-url', signedUrl, unavailableReason || (ready
+        ? '签名策略未确认，请先发布策略' : '分流控制能力未确认'));
     const receipt = vpnProxyRouting.receipt_summary;
     // Listener observation only: never reword it as verified traffic routing.
     const observed = receipt ? ' · 当前版本客户端监听回执 ' + receipt.observed_current + '/' + receipt.registered : ' · 客户端监听回执未知';
@@ -623,7 +798,11 @@ async function saveVpnProxyRouting() {
     vpnProxyBusy = true;
     try {
         if (!await showConfirmDialog('vpn-proxy 分流策略',
-            '确定发布新的客户端分流策略' + (body.domain ? '（' + body.domain + '）' : '') + '？需管理员二次验证；已注册签名运行时的客户端将在同步后重新加载，实际生效仍待确认。')) return;
+            {
+                confirmLabel: '发布策略',
+                sections: [{fields: [{label: '作用范围', value: body.domain || '客户端分流策略', fullWidth: true}]}],
+                risks: ['需管理员二次验证；已注册签名运行时的客户端将在同步后重新加载，实际生效仍待确认。'],
+            })) return;
         vpnProxyOperationError = '';
         document.getElementById('vpn-proxy-routing-save').disabled = true;
         const result = await apiCall('/api/tools/vpn-proxy/routing-control', 'POST', body,
@@ -641,12 +820,12 @@ async function saveVpnProxyRouting() {
 }
 
 async function copyVpnProxySignedPolicy() {
-    const value = vpnProxyRouting.signed_policy_url;
+    const value = document.getElementById('vpn-proxy-signed-policy-url')?.value;
     if (vpnProxyRouting.available !== true || !value) {
         showToast('签名策略未确认', 'warning'); return;
     }
     try {
-        await navigator.clipboard.writeText(value);
+        await copyTextToClipboard(value);
         showToast('已复制签名策略地址', 'success');
     } catch (_) { showToast('复制失败，请选中文本手动复制', 'error'); }
 }

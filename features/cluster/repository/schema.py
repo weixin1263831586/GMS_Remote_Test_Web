@@ -49,6 +49,7 @@ def migrate_transfers(conn: sqlite3.Connection) -> None:
 
 
 def migrate_recovery_observability(conn: sqlite3.Connection) -> None:
+    ensure_column(conn, "cluster_device_reservations", "claim_fences_json", "TEXT NOT NULL DEFAULT '[]'")
     for column, definition in {
         "session_id": "TEXT NOT NULL DEFAULT ''",
         "connection_generation": "INTEGER NOT NULL DEFAULT 0",

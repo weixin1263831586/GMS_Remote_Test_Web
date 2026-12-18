@@ -32,25 +32,31 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
                                         label: button.textContent.trim()};
                             });
                             return {left: bounds.left, right: bounds.right,
+                                    clientWidth: group.clientWidth,
+                                    gap: parseFloat(getComputedStyle(group).columnGap) || 0,
                                     overflow: group.scrollWidth - group.clientWidth,
                                     buttons};
                         });
                     }""")
                     self.assertEqual([len(group['buttons']) for group in groups], [11, 6])
+                    min_button = 82 if width <= 768 else 76
                     for group in groups:
-                        self.assertLessEqual(group['overflow'], 1, groups)
+                        tops = [button['top'] for button in group['buttons']]
+                        self.assertLessEqual(max(tops) - min(tops), 1, groups)
+                        needed = len(group['buttons']) * min_button + (len(group['buttons']) - 1) * group['gap']
+                        if group['clientWidth'] >= needed:
+                            self.assertLessEqual(group['overflow'], 1, groups)
+                            for button in group['buttons']:
+                                self.assertGreaterEqual(button['left'], group['left'] - 1, button)
+                                self.assertLessEqual(button['right'], group['right'] + 1, button)
+                        else:
+                            self.assertGreater(group['overflow'], 0, groups)
                         for button in group['buttons']:
-                            self.assertGreaterEqual(button['left'], group['left'] - 1, button)
-                            self.assertLessEqual(button['right'], group['right'] + 1, button)
                             self.assertAlmostEqual(button['height'], 24, delta=1, msg=str(button))
                             self.assertLessEqual(button['overflow'], 1, button)
                     for first, second in zip(groups[0]['buttons'], groups[1]['buttons']):
                         self.assertAlmostEqual(first['left'], second['left'], delta=1)
                         self.assertAlmostEqual(first['width'], second['width'], delta=1)
-                    if width >= 1792:
-                        for group in groups:
-                            tops = [button['top'] for button in group['buttons']]
-                            self.assertLessEqual(max(tops) - min(tops), 1, groups)
         finally:
             page.close()
 

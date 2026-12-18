@@ -220,6 +220,10 @@
                                 soc_model: properties.soc_model,
                                 claimed: Boolean(device.claimed),
                                 claim_source_type: device.claim_source_type || '',
+                                // Cluster inventory carries the claim lifecycle
+                                // only when the Worker reports it; pass it
+                                // through so isolated locks stay recognisable.
+                                claim_status: device.claim_status || '',
                                 locked_by: device.claimed
                                     ? device.claimed_by || ({
                                         'cluster-firmware': '固件烧写',
@@ -368,8 +372,10 @@
                 const actionDeviceId = String(device.device_id || serialNo);
                 const serialAttr = escapeIconAttr(actionDeviceId);
                 const workerAttr = escapeIconAttr(device.worker_id || workspaceLocalWorkerId());
+                const review = device.claim_status === 'review_required';
+                const releaseLabel = review ? '审核释放' : '释放设备';
                 const releaseButton = !device.cluster_readonly && device.locked_by
-                    ? `<button class="btn-xxs btn-danger device-release-action" data-busy-size="icon" aria-label="释放设备" data-serial="${serialAttr}" data-click="forceReleaseDeviceLock" data-r0="dataset.serial" title="强制释放该设备的平台占用锁">${GmsUi.icon('unlock')}释放</button>`
+                    ? `<button class="btn-xxs btn-danger device-release-action" data-busy-size="icon" aria-label="${releaseLabel}" data-serial="${serialAttr}" data-click="forceReleaseDeviceLock" data-r0="dataset.serial" data-a1="${review ? 'review' : 'force'}" title="${releaseLabel}">${GmsUi.icon('unlock')}${review ? releaseLabel : '释放'}</button>`
                     : '';
 
                 const isFastboot = device.protocol === 'fastboot'

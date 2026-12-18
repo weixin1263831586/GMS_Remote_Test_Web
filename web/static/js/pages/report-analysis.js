@@ -343,7 +343,7 @@ function showRedmineAuthDialog(url, uploadZone, content, progress, progressFill,
     ModalManager.registerDynamic(modal);
 
     // 聚焦到用户名输入框
-    setTimeout(() => {
+    window.GmsResources.timeout(() => {
         const usernameInput = document.getElementById('redmine-username');
         if (usernameInput) usernameInput.focus();
     }, 100);
@@ -554,6 +554,9 @@ function ensureReportAnalysisResultStructure() {
 }
 
 function displayReportAnalysis(data) {
+    if (ModalManager.isOpen('report-diagnosis-modal') || ModalManager.isMinimized('report-diagnosis-modal')) {
+        ModalManager.close('report-diagnosis-modal');
+    }
     reportDiagnosisRequests.cancelAll();
     window.reportDiagnosis = null;
     if (DEBUG) debugLog('[displayReportAnalysis] Called with data:', data);
@@ -831,11 +834,19 @@ function openReportDiagnosisModal(failureIndex = 0) {
         showToast('诊断弹框未加载', 'error');
         return;
     }
-    modal.dataset.failureIndex = String(failureIndex);
-    ModalManager.open('report-diagnosis-modal');
-
     const diagnosisKey = getReportDiagnosisKey(failureIndex);
     const diag = window.reportDiagnosis || {};
+    if (ModalManager.isMinimized('report-diagnosis-modal') && diag.key === diagnosisKey) {
+        ModalManager.restore('report-diagnosis-modal');
+        return;
+    }
+    modal.dataset.failureIndex = String(failureIndex);
+    ModalManager.onClose('report-diagnosis-modal', () => {
+        reportDiagnosisRequests.cancelAll();
+        if (!window.reportDiagnosis?.data) window.reportDiagnosis = null;
+    });
+    ModalManager.open('report-diagnosis-modal');
+    if (!ModalManager.isOpen('report-diagnosis-modal')) return;
     if (diag.key === diagnosisKey && diag.data) {
         return;
     }
@@ -865,7 +876,7 @@ function rerunReportDiagnosis() {
     ) || 0;
     window.reportDiagnosis = {
         ...(window.reportDiagnosis || {}),
-        key: null,
+        key: getReportDiagnosisKey(currentIndex),
         data: null,
     };
     runReportDiagnosis(currentIndex);
@@ -1356,7 +1367,7 @@ async function copyReportDiagnosis() {
         return;
     }
     try {
-        await navigator.clipboard.writeText(text);
+        await copyTextToClipboard(text);
         showToast('诊断结果已复制', 'success');
     } catch (error) {
         showToast('复制失败', 'error');

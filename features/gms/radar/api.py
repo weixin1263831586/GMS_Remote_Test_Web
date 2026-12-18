@@ -7,13 +7,13 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response
 
-from foundation.browser_assets import business_asset_response
 from features.auth import (
     browser_session_page,
     has_role,
     require_authenticated_user_when_auth_required,
     require_role_when_auth_required,
 )
+from foundation.browser_assets import business_asset_response
 
 from .models import CATEGORIES, RadarConfig
 from .repository import ACCOUNT_SCOPE, SYSTEM_SCOPE

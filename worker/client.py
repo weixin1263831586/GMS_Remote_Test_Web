@@ -71,19 +71,24 @@ class ControllerClient:
         self.connection_generation = int(result.get("connection_generation") or 0)
         return result
 
-    def download(self, path: str, destination: Path, max_bytes: int | None = None) -> None:
+    def download(self, path: str, destination: Path, max_bytes: int | None = None) -> str:
+        import hashlib
+
         request = urllib.request.Request(
             f"{self.config.controller_url}{path}", headers=self._headers()
         )
-        # 边下边限：半可信 Controller 返回超大响应时在写盘过程中截断，
-        # 避免下载完成后才校验大小导致磁盘先被填满。
+        # 边下边限并单趟计算 SHA-256：半可信 Controller 返回超大响应时在写盘过程中截断，
+        # 同时省去烧写前对数 GB 镜像的二次全盘回读哈希。
         written = 0
+        digest = hashlib.sha256()
         with self._open(request, timeout=3600) as response, destination.open("wb") as output:
             while block := response.read(4 * 1024 * 1024):
                 written += len(block)
                 if max_bytes is not None and written > max_bytes:
                     raise ValueError(f"download exceeds {max_bytes} bytes limit")
+                digest.update(block)
                 output.write(block)
+        return digest.hexdigest()
 
     def heartbeat(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.request(

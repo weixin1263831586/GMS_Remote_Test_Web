@@ -45,7 +45,10 @@ def environment(tmp_path, monkeypatch):
     repository.claims.release_operation_if_current.side_effect = (
         claims_repository.claims.release_operation_if_current
     )
-    repository.claims.renew.side_effect = claims_repository.claims.renew
+    repository.claims.renew_recorded_groups.side_effect = claims_repository.claims.renew_recorded_groups
+    repository.claims.release_source_if_current.side_effect = claims_repository.claims.release_source_if_current
+    repository.claims.require_exit_confirmation.side_effect = claims_repository.claims.require_exit_confirmation
+    repository.claims.isolate_task_anchors.side_effect = claims_repository.claims.isolate_task_anchors
     repository.acquire_device_operation_claim = MagicMock(
         side_effect=claims_repository.acquire_device_operation_claim,
     )
@@ -327,7 +330,9 @@ def test_borrowed_reservation_is_fenced_until_install(environment, tmp_path, tra
         after = real.claims.active_claim("worker:SERIAL")
         assert (after["id"], after["generation"]) == (before["id"], before["generation"])
 
-    def command(_ssh, args, *_rest):
+    def command(_ssh, args, *_rest, on_confirmed_exit=None):
+        if on_confirmed_exit:
+            on_confirmed_exit()
         if args[:4] == ["adb", "-s", "SERIAL", "push"] and transfer_at == "after_push":
             transfer()
         if "sha256sum" in " ".join(args):
@@ -491,6 +496,7 @@ def test_begin_execution_exception_fails_task_and_releases_owned_resources(envir
     payload = {"id": request_id, "owner_id": "owner", "worker_id": "worker", "serial": "SERIAL",
                "package": "com.example.app", "_ssh_config": {},
                "_lease_tokens": [_deployment_lease(record, source)]}
+    repository.record_claim_receipt(request_id, "owner", source, payload["_lease_tokens"])
     with patch.object(service, "store", return_value=repository), \
             patch.object(repository, "begin_execution", side_effect=RuntimeError("injected startup failure")), \
             patch.object(service.execution, "install") as install:
@@ -517,6 +523,7 @@ def test_expired_queued_execution_releases_its_claim_without_replaying(environme
     payload = {"id": request_id, "owner_id": "owner", "worker_id": "worker", "serial": "SERIAL",
                "package": "com.example.app", "_ssh_config": {},
                "_lease_tokens": [_deployment_lease(record, source)]}
+    repository.record_claim_receipt(request_id, "owner", source, payload["_lease_tokens"])
     with patch.object(service, "store", return_value=repository), patch.object(service.execution, "install") as install:
         service.execute(payload, source)
     assert repository.get(request_id, "owner")["status"] == "interrupted"
@@ -557,23 +564,9 @@ def test_expired_queue_cleanup_keeps_a_reused_deployment_source(environment):
     with service.store().connect() as conn:
         conn.execute("UPDATE deployments SET expires_at=? WHERE id=?", (time.time() - 1, item["id"]))
     registry = ClusterRepository(cluster_repository.db_path).claims
-    successor: dict = {}
-
-    def stale_snapshot(device_key):
-        current = registry.active_claim(device_key)
-        assert current["source_id"] == "operation:apk-deploy:" + item["id"]
-        assert registry.release_operation_if_current(
-            current["device_key"], current["id"], int(current["generation"]), current["source_id"],
-            status="released",
-        )
-        acquired = ClusterRepository(cluster_repository.db_path).acquire_device_operation_claim(
-            "worker", [device_key], owner_id=current["owner_id"], source_type="apk-deploy",
-            source_id=current["source_id"], ttl_seconds=1200, username="owner",
-        )
-        successor.update(acquired[0])
-        return current
-
-    cluster_repository.claims.active_claim.side_effect = stale_snapshot
+    _old, successor = _replace_deployment_claim(
+        cluster_repository.db_path, "operation:apk-deploy:" + item["id"],
+    )
     response = client.get("/api/devices/deployments/" + item["id"])
     assert response.status_code == 200, response.text
     assert response.json()["deployment"]["status"] == "interrupted"
@@ -773,3 +766,57 @@ def test_calibration_app_deploy_endpoint(environment, monkeypatch):
                            json={"worker_id": "worker", "device": "SERIAL"})
     assert response.status_code == 404, response.text[:200]
     assert "build_aoa_calibration" in response.json()["error"]
+
+
+def test_remote_exit_unconfirmed_receipt_survives_reopen(environment):
+    client, cluster_repository, _auth = environment
+    item = upload(client)
+    with patch.object(service, "execute"):
+        assert client.post("/api/devices/deployments/" + item["id"] + "/approve",
+                           headers={"x-test-principal": "session"}).status_code == 200
+    repository = service.store()
+    receipt, pending = repository.claim_receipt(item["id"], "owner")
+    assert receipt["tokens"] and not pending
+    repository.begin_execution(item["id"], "crashed-runner")
+    repository.set_remote_pending(item["id"], "crashed-runner", True)
+    with repository.connect() as conn:
+        conn.execute("UPDATE deployments SET expires_at=? WHERE id=?", (time.time() - 1, item["id"]))
+    reopened = DeploymentStore(repository.root)
+    assert reopened.claim_receipt(item["id"], "owner") == (receipt, True)
+    with patch.object(execution, "install") as install:
+        response = client.get("/api/devices/deployments/" + item["id"])
+    assert response.status_code == 200
+    assert response.json()["deployment"]["status"] == "interrupted"
+    assert "claim_receipt" not in response.json()["deployment"]
+    install.assert_not_called()
+    real = ClusterRepository(cluster_repository.db_path)
+    assert real.claims.held_claim("worker:SERIAL")["status"] == "review_required"
+
+
+def test_legacy_running_deployment_migration_never_assumes_exit(tmp_path):
+    db_path = tmp_path / "requests.sqlite3"
+    payload = {"id": "legacy", "owner_id": "owner", "expires_at": time.time() - 1}
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE deployments (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, "
+                     "status TEXT NOT NULL, expires_at REAL NOT NULL, payload TEXT NOT NULL, "
+                     "result TEXT NOT NULL DEFAULT '{}')")
+        conn.execute("INSERT INTO deployments VALUES (?,?,'running',?,?, '{}')",
+                     ("legacy", "owner", payload["expires_at"], json.dumps(payload)))
+    repository = DeploymentStore(tmp_path)
+    assert repository.claim_receipt("legacy", "owner") == ({}, True)
+    assert repository.get("legacy", "owner")["status"] == "interrupted"
+    assert DeploymentStore(tmp_path).claim_receipt("legacy", "owner") == ({}, True)
+
+
+@pytest.mark.parametrize("result,confirmed", [
+    (CommandResult(code=1, stdout="Failure [INSTALL_FAILED_INVALID_APK]"), True),
+    (CommandResult(code=1, stderr="device offline"), False),
+    (CommandResult(code=0, remote_exit_confirmed=False), False),
+    (CommandResult(code=0, timed_out=True), False),
+])
+def test_install_failure_exit_receipt_distinguishes_transport_loss(result, confirmed):
+    calls = []
+    with patch.object(execution.ssh_executor, "run", return_value=result), pytest.raises(ApiError):
+        execution.run(object(), ["adb", "-s", "SERIAL", "shell", "pm install /data/local/tmp/a.apk"],
+                      on_confirmed_exit=lambda: calls.append(True))
+    assert bool(calls) is confirmed

@@ -56,21 +56,16 @@ def fake_client(owner='review'):
 
 
 def test_daily_cutoff_rollover_keeps_boundary_issue(monkeypatch):
-    class Clock(datetime):
-        current = datetime(2026, 10, 16, 12)
-
-        @classmethod
-        def now(cls):
-            return cls.current
-
-    monkeypatch.setattr(client_module, 'datetime', Clock)
+    current = datetime(2026, 10, 16, 12).astimezone()
+    monkeypatch.setattr(client_module, 'local_clock', lambda zone=None: current)
     client = fake_client()
-    boundary = Clock.current - timedelta(days=180)
+    boundary = current - timedelta(days=180)
     client.fetch_issues_by_assignee = AsyncMock(return_value=[SimpleNamespace(closed_on=boundary)])
 
     async def scenario():
+        nonlocal current
         before = await client.resolved_trends_by_assignee(123)
-        Clock.current += timedelta(days=1)
+        current += timedelta(days=1)
         # The recent TTL expires while the seven-day history remains live.
         client_module._ASSIGNEE_TREND_CACHE.clear()
         after = await client.resolved_trends_by_assignee(123)

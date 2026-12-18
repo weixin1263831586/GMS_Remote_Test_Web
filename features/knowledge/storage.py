@@ -18,6 +18,7 @@ from typing import Any
 from features.retrieval import PASSAGE_SIZE, passage_match, split_document
 from foundation.config import settings
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.files import sha256_file
 from foundation.redaction import redact_sensitive_text
 from foundation.timestamps import register_sqlite_time_functions, utc_iso
 
@@ -54,11 +55,7 @@ def is_imported_document(doc: dict[str, Any]) -> bool:
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open('rb') as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return sha256_file(path)
 
 
 PUBLIC_KNOWLEDGE_OWNER = 'public knowledge'

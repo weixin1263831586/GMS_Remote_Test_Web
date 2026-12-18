@@ -51,6 +51,12 @@ def get_runtime() -> DeviceRuntime:
     return _runtime
 
 
+def help_or_continue(help_requested: bool, method: str, path: str):
+    if _runtime.generate_help_or_continue is None:
+        return None
+    return _runtime.generate_help_or_continue(help_requested, method, path)
+
+
 def __getattr__(name: str) -> object:
     if name in _RUNTIME_FIELDS:
         return getattr(_runtime, name)

@@ -5,6 +5,45 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class NotificationNavigationTests(RuntimeUiHarness):
+    def test_notification_panel_aligns_to_shared_page_perimeter(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("state.authReady")
+            self.close_initial_modals(page)
+            for width, height in ((1792, 856), (1280, 720), (580, 800)):
+                page.set_viewport_size({'width': width, 'height': height})
+                for name in ('test', 'automation', 'cluster', 'reports'):
+                    page.locator(f'#sidebar-nav [data-page="{name}"]').click()
+                    active = page.locator(f'#page-{name}.active')
+                    expect(active).to_be_visible()
+                    page.locator('#notification-toggle').click()
+                    panel = page.locator('#notification-panel')
+                    expect(panel).to_be_visible()
+                    geometry = active.evaluate("""node => {
+                        const rect = node.getBoundingClientRect();
+                        const style = getComputedStyle(node);
+                        const frame = getComputedStyle(node, '::after');
+                        const inset = frame.content !== 'none' && frame.display !== 'none'
+                            ? parseFloat(frame.left) : parseFloat(style.paddingLeft);
+                        return {left: rect.left + inset, bottom: rect.bottom - inset,
+                                right: rect.right - inset};
+                    }""")
+                    box = panel.bounding_box()
+                    self.assertAlmostEqual(box['x'], geometry['left'], delta=1)
+                    self.assertAlmostEqual(box['y'] + box['height'], geometry['bottom'], delta=1)
+                    self.assertLessEqual(box['x'] + box['width'], geometry['right'] + 1)
+                    page.keyboard.press('Escape')
+                    expect(panel).to_be_hidden()
+            page.locator('#notification-toggle').click()
+            page.set_viewport_size({'width': 1280, 'height': 720})
+            box = page.locator('#notification-panel').bounding_box()
+            left = page.locator('.page-content.active').evaluate(
+                'node => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft)')
+            self.assertAlmostEqual(box['x'], left, delta=1)
+        finally:
+            page.close()
+
     def test_clear_keeps_notifications_when_request_fails_then_can_retry(self):
         page = self.new_page()
         try:
@@ -22,7 +61,12 @@ class NotificationNavigationTests(RuntimeUiHarness):
 
             page.unroute(url)
             page.route(url, lambda route: route.fulfill(json={"success": True}))
+            # Controller reachability is owned by the shared HTTP runtime: a
+            # transport failure pauses requests until its recovery probe
+            # succeeds, and the first toast told the user to wait for recovery.
+            page.wait_for_function("window.GmsService.available()")
             page.evaluate("clearNotifications()")
+            page.wait_for_function("state.notifications.length === 0")
             self.assertEqual(page.evaluate("state.notifications"), [])
         finally:
             page.close()

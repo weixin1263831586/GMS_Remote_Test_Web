@@ -139,7 +139,10 @@ async function requestElevatedAccess(actionLabel = '需要管理员权限', opti
         return false;
     }
     const labelEl = document.getElementById('elevate-action-label');
-    if (labelEl) labelEl.textContent = actionLabel;
+    if (labelEl) {
+        labelEl.value = String(actionLabel);
+        labelEl.title = labelEl.value;
+    }
     const userEl = document.getElementById('elevate-username');
     const pwdEl = document.getElementById('elevate-password');
     const msgEl = document.getElementById('elevate-message');
@@ -174,7 +177,7 @@ async function requestElevatedAccess(actionLabel = '需要管理员权限', opti
             }
         });
         ModalManager.open('elevate-modal');
-        setTimeout(() => {
+        window.GmsResources.timeout(() => {
             if (userEl && userEl.value) {
                 pwdEl && pwdEl.focus();
             } else {
@@ -463,7 +466,7 @@ async function submitDevicePassword() {
         showToast('USB/IP 连接成功', 'success');
 
         // 刷新设备列表（使用防抖版本；强制刷新以便立即看到新接入的设备）
-        setTimeout(() => debouncedRefreshDevices(true), 3500);
+        window.GmsResources.timeout(() => debouncedRefreshDevices(true), 3500);
 
         const btn = $('usbip-btn');
         if (btn) {

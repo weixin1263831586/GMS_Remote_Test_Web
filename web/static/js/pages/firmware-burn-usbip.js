@@ -363,7 +363,7 @@ async function performUsbipDisconnect(selections) {
             expectedUsbipSerials,
             operationGeneration
         );
-        setTimeout(() => {
+        window.GmsResources.timeout(() => {
             if (operationGeneration === usbipOperationGeneration) {
                 checkUsbipStatus();
             }
@@ -411,7 +411,7 @@ async function refreshUsbipDetachedWorkers(
         expectedUsbipSerials = new Map();
     }
     for (const delay of [2000, 3000, 5000, 8000, 12000, 15000]) {
-        await new Promise(resolve => setTimeout(resolve, delay));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, delay));
         if (operationGeneration !== usbipOperationGeneration) return;
         let changed = false;
         for (const [workerId, baseline] of workerBaselines.entries()) {
@@ -931,7 +931,7 @@ async function refreshUsbipTargetWorker(
     }
     const baseline = serialsBefore instanceof Set ? serialsBefore : new Set(serialsBefore || []);
     for (const delay of [1000, 3000, 6000, 10000, 15000]) {
-        await new Promise(resolve => setTimeout(resolve, delay));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, delay));
         if (operationGeneration !== usbipOperationGeneration) return;
         try {
             await loadDevices(true);

@@ -108,7 +108,7 @@ class DailyBriefApiTests(unittest.TestCase):
             repository=SimpleNamespace(update_issue_subjects=lambda subjects: len(subjects)),
         )
         metadata_patch = patch(
-            "features.redmine.api.get_redmine_service_for_owner",
+            "features.redmine.owner_services.get_redmine_service_for_owner",
             lambda _owner: metadata_service,
         )
         metadata_patch.start()

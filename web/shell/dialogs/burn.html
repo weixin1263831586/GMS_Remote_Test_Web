@@ -1,0 +1,64 @@
+<!-- shell-static -->
+<div id="{{ kind }}-modal" class="modal">
+        <div class="modal-content modal-xl tech-dialog tech-dialog--firmware">{% include 'components/modal-perimeter.html' %}
+        <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+            <div class="modal-header tech-dialog-header">
+                <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#{{ icon }}"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">{{ title }}</span></div>
+                <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="{{ close }}">&times;</button>
+            {% include 'components/modal-header-rule.html' %}</div>
+            <div class="modal-body ui-scroll--stable">
+                <div class="firmware-preflight-grid tech-form-grid">
+                    <section class="tech-section firmware-target-card">
+                        <h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#device"></use></svg>设备目标</h3>
+                        <div class="modal-form-row">
+                            <div class="firmware-target-list ui-readonly-list" id="{{ kind }}-target-devices">未选择</div>
+                        </div>
+                    </section>
+                    <section class="tech-section firmware-artifact-card">
+                        <h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#package"></use></svg>{{ artifact_title }}
+                            <span class="tech-header-actions">
+                                {{ header_action_html }}
+                            </span>
+                        </h3>
+                        <div class="firmware-artifact-fields">
+                            <div class="firmware-artifact-row">
+                                <label for="{{ primary_field_id }}">{{ primary_field_label }}</label>
+                                <div class="input-with-btn">
+                                    <input class="ui-control ui-control--dense" type="text" id="{{ primary_field_id }}" placeholder="{{ primary_field_placeholder }}" />
+                                    {{ primary_local_html }}<button class="btn-small" data-click="{{ primary_remote_action }}" data-busy-size="plain" aria-label="选择 {{ primary_field_label }}">服务器</button>
+                                </div>
+                            </div>{{ extra_fields_html }}
+                        </div>
+                    </section>
+                    <div class="modal-fieldset tech-section firmware-recovery-card">
+                    <h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#workflow"></use></svg>烧写后恢复（AOA）</h3>
+                    <div class="modal-form-row">
+                        <label class="ui-choice-row" data-ui-type-weight="regular"><input type="checkbox" id="{{ kind }}-aoa-enabled" data-change="{{ toggle }}" />
+                            {{ aoa_label }}</label>
+                    </div>
+                    <div class="firmware-aoa-options is-disabled" id="{{ kind }}-aoa-options">
+                        <div class="modal-form-row tech-field-card"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
+                            <label for="{{ kind }}-aoa-profile">AOA 配置:</label>
+                            <select class="ui-control ui-control--dense" id="{{ kind }}-aoa-profile" disabled aria-describedby="{{ kind }}-aoa-hint">
+                                <option value="">正在加载配置…</option>
+                            </select>
+                        </div>
+                        <div class="modal-form-row tech-field-card"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span>
+                            <label for="{{ kind }}-aoa-boot-wait">启动等待(秒):</label>
+                            <input class="ui-control ui-control--dense" id="{{ kind }}-aoa-boot-wait" type="number" min="0" max="600" step="1" value="60" disabled />
+                        </div>
+                    </div>
+                    <div class="modal-hint-text firmware-aoa-hint" id="{{ kind }}-aoa-hint" role="status">
+                        {{ aoa_hint }}
+                    </div>
+                    <button class="btn-xxs" type="button" data-click="{{ open_profile }}">查看所选 AOA 配置 / 补齐{{ declaration }}声明</button>
+                </div>
+                </div>
+                {{ notice_html }}
+            </div>
+            <div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
+                    <button class="btn-xxs" data-click="{{ close }}" data-busy-size="short">取消</button>
+                    <button class="btn-xxs btn-primary" data-click="{{ submit }}" data-busy-size="plain">开始烧写</button>
+                </div>
+</div>
+    </div>

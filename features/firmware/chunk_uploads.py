@@ -44,7 +44,7 @@ DEFAULT_STAGING_SESSION_MAX_AGE_HOURS = 24
 # 加上首、中、尾三段抽样字节，用来识别同一个文件并复用上传会话，并非整
 # 文件摘要（5GB 镜像在浏览器里无法流式 SHA-256）。服务端只能按同一公式
 # 回算才能核对声明值，客户端实现在
-# web/static/js/pages/file-browser.js::getFirmwareUploadFingerprint。
+# web/static/js/pages/chunk-upload.js::getFirmwareUploadFingerprint。
 SAMPLED_FINGERPRINT_SCHEME = "sampled-sha256-v1"
 SAMPLED_FINGERPRINT_SAMPLE_BYTES = 64 * 1024
 FINGERPRINT_MISMATCH_ERROR = "Firmware content fingerprint mismatch"

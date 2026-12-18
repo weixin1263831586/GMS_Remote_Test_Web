@@ -135,7 +135,15 @@ class FirmwareDeviceLocker(Protocol):
         username: str,
         devices: list[str],
         error_prefix: str = "Devices occupied",
+        source_id: str,
     ) -> Awaitable[tuple[list[str], JSONResponse | None]]: ...
+
+
+class FirmwareDeviceRelease(Protocol):
+    def __call__(
+        self, client_id: str, devices: list[str], *, source_id: str,
+        anchors: list[tuple[str, str, int]],
+    ) -> Awaitable[None]: ...
 
 
 class SafePathJoin(Protocol):
@@ -188,7 +196,7 @@ class TestStartRequest(BaseModel):
     output_idle_timeout_seconds: int = Field(default=0, ge=0, le=86400, strict=True)
 
     @model_validator(mode="after")
-    def separate_task_identity(self) -> "TestStartRequest":
+    def separate_task_identity(self) -> TestStartRequest:
         self.automation_run_id, self.idempotency_key = resolve_test_task_identity(
             self.automation_run_id, self.idempotency_key,
         )

@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from foundation.aoa_profile import MAX_PROFILE_COMMANDS
+from foundation.aoa_recovery_policy import PostMutationRecoveryStage
 from foundation.device_action_spec import DeviceAction
 
 from .config import ClusterConfig
@@ -196,6 +197,7 @@ class ClusterDeviceAction(BaseModel):
     # USB 调试开关点击。空值保持每请求一条新命令的既有语义；该字段
     # 只参与 Controller 侧去重，不进入 Worker 执行 payload。
     automation_run_id: str = Field(default="", max_length=128)
+    automation_recovery_stage: PostMutationRecoveryStage = ""
     aoa_run_when_adb_online: bool = False
     usb_port_path: str = Field(default="", max_length=128, pattern=r"^(?:[0-9]+-[0-9]+(?:\.[0-9]+)*)?$")
     # aoa_sequence 回放过程控制句柄（前端生成的一次性 id）：随命令下发，
@@ -229,6 +231,8 @@ class FirmwareRecoveryPreflight(BaseModel):
     devices: list[str] = Field(min_length=1, max_length=1)
     aoa_profile_id: str = Field(min_length=1, max_length=128)
     aoa_boot_wait_seconds: int = Field(default=60, strict=True, ge=0, le=600)
+    recovery_scene: str = Field(default="firmware_wizard", pattern=r"^(firmware_wizard|gsi_launcher)$")
+    gki: bool = Field(default=True, strict=True)
 
 
 class ClusterSuiteDownload(BaseModel):

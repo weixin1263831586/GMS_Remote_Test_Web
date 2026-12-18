@@ -135,7 +135,7 @@
             dcfgRequestGeneration += 1;
             dcfgDeviceSerial = null;
             if (dcfgOvrPollTimer) {
-                clearTimeout(dcfgOvrPollTimer);
+                dcfgOvrPollTimer();
                 dcfgOvrPollTimer = null;
             }
         }
@@ -171,9 +171,9 @@
             if (dcfgDeviceSerial) ModalManager.setMinimizedTitle('device-config-modal', `${dcfgContextLabel()} · ${tab}`);
             // 懒加载：先完成 tab 切换，再在下一帧拉取/渲染大表，避免切换点击卡顿
             const context = dcfgCaptureContext();
-            if (tab === 'packages' && !dcfgPkgLoaded) { dcfgPkgLoaded = true; setTimeout(() => loadDevicePackagesF(context), 0); }
-            if (tab === 'features' && !dcfgFeatLoaded) { dcfgFeatLoaded = true; setTimeout(() => loadDeviceFeatures(context), 0); }
-            if (tab === 'props' && !dcfgPropLoaded) { dcfgPropLoaded = true; setTimeout(() => loadDeviceProps(context), 0); }
-            if (tab === 'overrides' && !dcfgOvrLoaded) { dcfgOvrLoaded = true; setTimeout(() => loadDeviceOverrides(context), 0); }
+            if (tab === 'packages' && !dcfgPkgLoaded) { dcfgPkgLoaded = true; window.GmsResources.timeout(() => loadDevicePackagesF(context), 0); }
+            if (tab === 'features' && !dcfgFeatLoaded) { dcfgFeatLoaded = true; window.GmsResources.timeout(() => loadDeviceFeatures(context), 0); }
+            if (tab === 'props' && !dcfgPropLoaded) { dcfgPropLoaded = true; window.GmsResources.timeout(() => loadDeviceProps(context), 0); }
+            if (tab === 'overrides' && !dcfgOvrLoaded) { dcfgOvrLoaded = true; window.GmsResources.timeout(() => loadDeviceOverrides(context), 0); }
         }
 

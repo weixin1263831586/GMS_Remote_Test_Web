@@ -111,8 +111,7 @@ html[data-ui-type-root="shell"] .agent-sdk-path-value { font-size: var(--ui-type
 html[data-ui-type-root="shell"] .aoa-muted { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .aoa-column-heading > div:first-child > span { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #aoa-panel button { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #aoa-panel input[type="text"],
-html[data-ui-type-root="shell"] #aoa-panel input[type="number"],
+html[data-ui-type-root="shell"] #aoa-panel input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]),
 html[data-ui-type-root="shell"] #aoa-panel select { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .aoa-column label,
 html[data-ui-type-root="shell"] .aoa-field { font-size: var(--ui-type-size-body); }
@@ -120,7 +119,7 @@ html[data-ui-type-root="shell"] .aoa-screen-status { font-size: var(--ui-type-si
 html[data-ui-type-root="shell"] .aoa-screen-empty { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .aoa-screen-empty strong { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .aoa-screen-empty .aoa-screen-hint { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="shell"] .aoa-semantic-tools summary { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="shell"] .aoa-compatibility-tools summary { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .aoa-subheading { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="shell"] .aoa-profile-summary,
 html[data-ui-type-root="shell"] .aoa-result,

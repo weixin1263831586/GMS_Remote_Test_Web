@@ -171,7 +171,7 @@ async def submit_single_issue_analysis(
         # This is a user-requested analysis action, so refresh its metadata
         # before enqueueing.  The resulting title is stored on the standalone
         # row rather than making the UI wait for the AI worker to discover it.
-        from ..api import get_redmine_service_for_owner
+        from ..owner_services import get_redmine_service_for_owner
 
         metadata = await get_redmine_service_for_owner(
             owner_id_from_request(request)

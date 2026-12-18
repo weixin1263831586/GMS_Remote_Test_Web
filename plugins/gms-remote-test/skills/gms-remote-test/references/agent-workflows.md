@@ -110,6 +110,34 @@ printf '%s\n' "$ADMIN_PASSWORD" |
 The elevation window is visible via `gms_rt_auth_status`
 (`elevated`, `elevated_until`).
 
+### 4.1 ATS firmware preparation (GSI partition / Bootloader)
+
+ATS runs with a firmware plan execute one sealed preparation chain; each step
+is dispatched only after the previous verified receipt, and the device
+reservation stays fenced throughout:
+
+1. Preflight (`/api/automation/runs/preflight`) validates the Worker, suite,
+   device reservation and firmware source. An Agent can request a preflight
+   and read its receipt, but cannot start a GSI or Bootloader run itself.
+2. `update.img` flash, then AOA USB recovery must confirm ADB is online
+   (`aoa_result.adb_recovered = true`, `adb_state = device`).
+3. GSI partition flashing (`gsi_flashing` → `gsi_verifying`) writes the
+   `system.img` / `vendor_boot-debug.img` hashes sealed at plan creation and
+   verifies the expected system fingerprint and GKI flag (`gsi_receipt`,
+   `gsi_verified`).
+4. Bootloader state changes (`bootloader_preparing` → `bootloader_verifying`,
+   `lock` / `unlock`; `keep` performs no transition) require AOA recovery and a
+   verified boot identity before the next step (`bootloader_receipt`,
+   `bootloader_verified`).
+5. Only after the verified Wi-Fi check and the GMS test may artifacts and the
+   device claim be cleaned up. A missing or mismatched receipt fails the step
+   with `reconcile_required` instead of releasing the device.
+
+Authorization boundary: GSI flashing and Bootloader lock/unlock are
+human/administrator actions. The Agent must not create, elevate for, or force
+these runs; it reports the required preflight evidence and lets an
+administrator authorize them.
+
 ## 5. Device inspection
 
 ```
@@ -291,6 +319,9 @@ gms_rt_logcat(device="RK3562GMS7", args="-s ActivityManager")
 - Prefer this over `gms_rt_shell(command="logcat ...")` when you want the
   `-v time` timestamped format; `gms_rt_shell` remains the general
   read-only allowlist (threadtime etc.).
+
+- Generic `gms_rt_run` blocks direct mutating firmware, reboot, and test-start calls; ATS pipelines that include firmware/GSI flashing (`vendor_boot-debug.img` / `system.img`) or Bootloader unlock/lock (`keep` / `unlock` / `lock`) require administrator authorization, an explicit preflight receipt, physical `usb_port_path` binding, and active device reservation fencing.
+- Always check ATS preflight and run trace summaries (`gsi_receipt`, `bootloader_receipt`, `post_flash`) rather than assuming a flash or bootloader transition completed without verified boot identity.
 
 ## 6. Token-cheap discovery
 

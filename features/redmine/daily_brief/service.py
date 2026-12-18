@@ -287,7 +287,7 @@ class DailyBriefService:
         if not issue_ids:
             return {'checked': 0, 'updated': 0}
         try:
-            from ..api import get_redmine_service_for_owner
+            from ..owner_services import get_redmine_service_for_owner
 
             redmine = get_redmine_service_for_owner(self.owner_id)
             client = redmine.agent._make_client()
@@ -363,7 +363,7 @@ class DailyBriefService:
             if payload.get('subject') not in ('', f'#{issue.issue_id}'):
                 return payload
             try:
-                from ..api import get_redmine_service_for_owner
+                from ..owner_services import get_redmine_service_for_owner
 
                 stored = get_redmine_service_for_owner(self.owner_id).repository.get_issue(issue.issue_id) or {}
                 subject = str(stored.get('subject') or '').strip()
@@ -1118,7 +1118,7 @@ class DailyBriefService:
         # Share the Issue→Case facts used by knowledge storage. A title or AI
         # hint alone is not an assertion reason and cannot authorize clustering.
         try:
-            from ..api import get_redmine_service_for_owner
+            from ..owner_services import get_redmine_service_for_owner
             from .case_fact import build_issue_failure_identity
 
             stored = get_redmine_service_for_owner(self.owner_id).repository.get_issue(issue_id)
@@ -1252,7 +1252,9 @@ class DailyBriefService:
                     generation=1,
                 )
             else:
-                diagnosis_repo.record_observation(
+                from features.diagnosis import record_diagnosis_observation
+
+                record_diagnosis_observation(
                     self.owner_id,
                     actor,
                     'redmine_issue',
@@ -1266,6 +1268,8 @@ class DailyBriefService:
                         'error_type': outcome.error_type or '',
                         'failure_identity': identity,
                     },
+                    context_label='Daily brief issue',
+                    repository=diagnosis_repo,
                 )
         except Exception:
             logger.exception('failed to persist diagnosis repository receipt for issue %s', issue_id)
@@ -1299,7 +1303,7 @@ class DailyBriefService:
             # 单号任务没有晨报快照可提供标题。先用同 owner 的 Redmine
             # 元数据同步补齐标题；失败不阻断后续 AI 取证，行内会退化为单号。
             try:
-                from ..api import get_redmine_service_for_owner
+                from ..owner_services import get_redmine_service_for_owner
 
                 metadata = await get_redmine_service_for_owner(self.owner_id).refresh_issue_metadata(issue_id)
                 subject = str((metadata.get('data') or {}).get('issue', {}).get('subject') or '').strip()
@@ -1326,7 +1330,7 @@ class DailyBriefService:
             # 单号 run 没有晨报快照，entry 缺报告人/指派/建单时间会让分析
             # prompt 去附件里翻 author；本地镜像已有这些列，直接补齐。
             try:
-                from ..api import get_redmine_service_for_owner
+                from ..owner_services import get_redmine_service_for_owner
 
                 stored = get_redmine_service_for_owner(self.owner_id).repository.get_issue(issue_id) or {}
                 for key in (

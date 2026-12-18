@@ -54,8 +54,24 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import connect_sqlite
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind
-from foundation.task_mirror import ensure_task_outbox, flush_task_outbox, require_task_identity, stage_task_mirror
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    TaskScope,
+    idempotency_key,
+    register_task_kind,
+    validate_transition,
+)
+from foundation.task_mirror import (
+    bound_task_registry,
+    ensure_task_outbox,
+    flush_task_outbox,
+    quarantined_outbox_head,
+    reconcile_task_outbox_conflict,
+    require_task_identity,
+    stage_task_mirror,
+    summarize_task_outbox,
+)
 from foundation.tasks import renew_lease_until_lost
 from foundation.timestamps import (
     elapsed_seconds,
@@ -292,7 +308,7 @@ class AIExecutionLedger:
                 self._stage_receipt(conn, receipt_id, STATUS_PENDING)
                 return result
         finally:
-            flush_task_outbox(Path(self.db_path))
+            self._deliver_receipt_outbox()
 
     def touch(self, receipt_id: str) -> bool:
         """Refresh only a live active receipt; a lost lease cannot renew itself."""
@@ -337,7 +353,7 @@ class AIExecutionLedger:
                 if not changed:
                     logger.info("receipt %s cannot move to received (terminal or missing)", receipt_id)
         finally:
-            flush_task_outbox(Path(self.db_path))
+            self._deliver_receipt_outbox()
 
     def finish(
         self,
@@ -369,7 +385,7 @@ class AIExecutionLedger:
                 if not changed:
                     logger.info("receipt %s already terminal; keeping first outcome", receipt_id)
         finally:
-            flush_task_outbox(Path(self.db_path))
+            self._deliver_receipt_outbox()
 
     def fail_early(self, receipt_id: str, *, error: str) -> None:
         """AI 请求发出前的确定性失败（pending → failed）。
@@ -398,7 +414,7 @@ class AIExecutionLedger:
                         receipt_id,
                     )
         finally:
-            flush_task_outbox(Path(self.db_path))
+            self._deliver_receipt_outbox()
 
     def mark_unknown(self, receipt_id: str, *, reason: str) -> None:
         """调用结果不确定（崩溃/取消/断电）时的终态。不可改写为其他终态。"""
@@ -417,7 +433,7 @@ class AIExecutionLedger:
                 if not changed:
                     logger.info("receipt %s already terminal; unknown not applied", receipt_id)
         finally:
-            flush_task_outbox(Path(self.db_path))
+            self._deliver_receipt_outbox()
 
     def get(self, receipt_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
@@ -496,3 +512,52 @@ class AIExecutionLedger:
             actor_id=str(row["actor_id"] if row is not None else "").strip(),
             status=status,
         )
+
+    def _deliver_receipt_outbox(self) -> None:
+        """Flush new receipts, then repair a quarantined head this row can prove."""
+        flush_task_outbox(Path(self.db_path))
+        for item in summarize_task_outbox(Path(self.db_path)).get("conflicts") or []:
+            if item.get("kind") != "ai_execution":
+                continue
+            self.repair_outbox_conflict(
+                seq=int(item["seq"]),
+                expected_reason=str(item.get("conflict_reason") or ""),
+            )
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver one quarantined receipt after the domain row proves it.
+
+        The receipt itself is not edited. A reason that does not match the
+        quarantine is refused. The projection is delivered only while the
+        stored receipt still records the quarantined status under the same
+        owner and actor it recorded at creation.
+        """
+        reason = str(expected_reason or "").strip()
+        if not reason:
+            return False
+        row = quarantined_outbox_head(Path(self.db_path), seq=seq, expected_reason=reason)
+        if row is None or row["kind"] != "ai_execution":
+            return False
+        with self._connect() as conn:
+            receipt = conn.execute(
+                "SELECT status, owner_id, actor_id FROM redmine_ai_execution_receipts WHERE receipt_id=?",
+                (str(row["task_id"]),),
+            ).fetchone()
+        if (
+            receipt is None
+            or str(receipt["status"]) != str(row["status"])
+            or str(receipt["owner_id"] or "").strip() != str(row["owner_id"] or "").strip()
+            or str(receipt["actor_id"] or "").strip() != str(row["actor_id"] or "").strip()
+        ):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key("ai_execution", row["task_id"], owner_id=row["owner_id"])
+        record = registry.get(durable_id, owner_id=row["owner_id"])
+        if record is None or record.actor_id != row["actor_id"]:
+            return False
+        target = str(row["status"])
+        if record.status != target and not validate_transition("ai_execution", record.status, target):
+            return False
+        return reconcile_task_outbox_conflict(Path(self.db_path), seq=int(seq), expected_reason=reason)

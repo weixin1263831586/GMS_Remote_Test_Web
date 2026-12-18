@@ -3,13 +3,36 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+from typing import Any
 
 
-def safe_int(value: str | None, default: int = 0) -> int:
+def safe_int(value: Any, default: int = 0) -> int:
     try:
         return int(value or default)
     except (TypeError, ValueError):
         return default
+
+
+def parse_int(value: Any, default: int = 0) -> int:
+    """Parse ``value`` as an int, preserving ``0`` and returning ``default`` on invalid inputs."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_optional_int(value: Any) -> int | None:
+    """Parse ``value`` as an int, or return ``None`` if unparseable."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def positive_int(value: Any) -> int:
+    """Parse ``value`` as a positive int; non-positive or invalid values return ``0``."""
+    parsed = parse_int(value, 0)
+    return parsed if parsed > 0 else 0
 
 
 # 设备序列号仅允许安全字符，禁止 Shell 元字符、空白和路径分隔符。

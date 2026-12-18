@@ -367,35 +367,11 @@ async function agentAccessCopyEnrollmentCode() {
         showToast('暂无可复制的配对码，请先生成', 'warning');
         return;
     }
-    if (navigator.clipboard?.writeText) {
-        try {
-            await navigator.clipboard.writeText(code);
-            showToast('配对码已复制', 'success');
-            return;
-        } catch (error) {
-            // 权限被拒或焦点竞争：落到 execCommand 降级路径。
-            debugLog('[AgentAccess] clipboard API failed:', error);
-        }
-    }
-    // 降级复制：隐藏 textarea + execCommand，兼容无 Clipboard API 的
-    // 环境（HTTP 非安全上下文、旧浏览器）。
     try {
-        const helper = document.createElement('textarea');
-        helper.value = code;
-        helper.setAttribute('readonly', '');
-        helper.style.position = 'fixed';
-        helper.style.opacity = '0';
-        document.body.appendChild(helper);
-        helper.select();
-        const copied = document.execCommand('copy');
-        helper.remove();
-        if (copied) {
-            showToast('配对码已复制', 'success');
-            return;
-        }
-        throw new Error('execCommand returned false');
+        await copyTextToClipboard(code);
+        showToast('配对码已复制', 'success');
     } catch (error) {
-        debugLog('[AgentAccess] copy fallback failed:', error);
+        debugLog('[AgentAccess] copy failed:', error);
         showToast('复制失败，请手动选中配对码后按 Ctrl+C', 'warning');
     }
 }
@@ -531,7 +507,8 @@ async function agentAccessRevoke(tokenId, button) {
     const token = agentAccessTokensCache.find(item => item.id === tokenId);
     const confirmed = await showConfirmDialog(
         '吊销 Agent Token',
-        `确定吊销 ${token?.name || tokenId} 吗？该 Agent 将立即失去平台访问权。`
+        {confirmLabel: '吊销 Token', sections: [{fields: [{label: 'Agent', value: token?.name || tokenId, fullWidth: true}]}],
+            risks: ['该 Agent 将立即失去平台访问权。']}
     );
     if (!confirmed) return;
     const granted = window.requestElevatedAccess

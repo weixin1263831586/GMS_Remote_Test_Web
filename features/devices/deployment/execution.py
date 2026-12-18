@@ -11,16 +11,27 @@ from pathlib import Path
 
 import paramiko
 
+from foundation.command_result import remote_work_unconfirmed
 from foundation.error_model import ApiError
 from foundation.files import sha256_file
 from foundation.ssh_connection import open_sftp_channel
 from foundation.ssh_executor import ssh_executor
 
 
-def run(ssh, args: list[str], timeout: int = 30):
+def run(ssh, args: list[str], timeout: int = 30, *, on_confirmed_exit=None):
     result = ssh_executor.run(ssh, shlex.join(args), timeout=timeout)
     if result.timed_out:
         raise ApiError.dependency_timeout("设备操作超时")
+    if remote_work_unconfirmed(result):
+        raise ApiError.upstream_failure("远端命令退出状态未确认", service="ssh/adb")
+    # A confirmed SSH exit alone does not prove an ADB transport error
+    # ended device work. Accept a successful command or an explicit package
+    # manager Failure receipt, not arbitrary nonzero adb client exits.
+    if on_confirmed_exit is not None and (
+        result.ok or (args[-1].startswith("pm install ")
+                      and re.search(r"(?m)^Failure\s*\[[^\r\n]+\]\s*$", result.output))
+    ):
+        on_confirmed_exit()
     if not result.ok:
         message = (result.stderr or result.stdout or "SSH/ADB 执行失败")[:1500]
         if "not found" in message and "sqlite3" in message:
@@ -57,6 +68,26 @@ def install(ssh, payload: dict, artifact: Path, check_claim=lambda: None):
     remote = directory + "/artifact.apk"
     device_path = "/data/local/tmp/gms-apk-" + payload["id"] + ".apk"
     serial = payload["serial"]
+    pending = False
+    record_pending = payload.get("_record_remote_pending")
+    def mutate(args, timeout):
+        nonlocal pending
+        check_claim()
+        if record_pending is not None:
+            record_pending(True)
+        pending = True
+        def confirmed():
+            nonlocal pending
+            if record_pending is not None:
+                record_pending(False)
+            pending = False
+
+        if record_pending is not None:
+            return run(ssh, args, timeout, on_confirmed_exit=confirmed)
+        result = run(ssh, args, timeout)
+        confirmed()
+        return result
+
     check_claim()
     run(ssh, ["mkdir", "-m", "700", directory])
     try:
@@ -70,7 +101,7 @@ def install(ssh, payload: dict, artifact: Path, check_claim=lambda: None):
         if host_digest != payload["sha256"]:
             raise ApiError.upstream_failure("SSH 传输后 APK SHA256 不匹配", service="sftp")
         check_claim()
-        run(ssh, ["adb", "-s", serial, "push", remote, device_path], 180)
+        mutate(["adb", "-s", serial, "push", remote, device_path], 180)
         device_digest = checksum(ssh, ["adb", "-s", serial, "shell", shlex.join([
             "sha256sum", device_path,
         ])])
@@ -81,15 +112,18 @@ def install(ssh, payload: dict, artifact: Path, check_claim=lambda: None):
             command.append("-r")
         command.append(device_path)
         check_claim()
-        output = run(ssh, ["adb", "-s", serial, "shell", shlex.join(command)], 180)
+        output = mutate(["adb", "-s", serial, "shell", shlex.join(command)], 180)
         if not re.search(r"(?m)^Success\s*$", output):
             raise ApiError.upstream_failure(output[:1500] or "pm install 未返回 Success", service="adb")
         return {"installed": True, "sha256": payload["sha256"], "output": output[:1500]}
     finally:
-        with contextlib.suppress(Exception):
-            run(ssh, ["adb", "-s", serial, "shell", shlex.join(["rm", "-f", device_path])])
-        with contextlib.suppress(Exception):
-            run(ssh, ["rm", "-rf", "--", directory])
+        if not pending:
+            with contextlib.suppress(Exception):
+                check_claim()
+                mutate(["adb", "-s", serial, "shell", shlex.join(["rm", "-f", device_path])], 30)
+            if not pending:
+                with contextlib.suppress(Exception):
+                    run(ssh, ["rm", "-rf", "--", directory])
 
 
 def query_database(ssh, serial: str, body):

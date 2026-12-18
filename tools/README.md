@@ -39,29 +39,36 @@ served to clients via `features/system/utility_tools_api.py` (stable
 
 Third-party tools use the following layout:
 
-- The directory under `tools/` keeps ONLY the executable artifacts plus its
-  own provenance manifest (`<name>.provenance.json`).
-- The source itself lives in a local git clone of the GMS fork and is
-  **never committed** to this repository (`.gitignore` excludes it).
+- Tools maintained in a local GMS fork keep only their executable artifacts
+  plus their own provenance manifest (`<name>.provenance.json`); source clones
+  are **never committed** to this repository.
+- JADX is intentionally different: Git keeps only its Apache-2.0 LICENSE,
+  NOTICE and provenance manifest. Its pinned upstream CLI archive is fetched
+  on the first APK analysis and cached outside `GMS_DATA_ROOT`.
 
-| Tool | git 里保留 | Source (GMS fork) | Upstream |
+| Tool | git 里保留 | Source / Release | Upstream |
 |---|---|---|---|
 | `usbip/` | `usbipd` + `usbipd.provenance.json` | weixin1263831586/usbip | jiegec/usbip |
 | `adbproxy-rs/` | `adbproxy-rs.provenance.json` + `dist/` | weixin1263831586/adbproxy-rs | Ken-u/adbproxy-rs |
-| `jadx/` | `jadx.provenance.json` + `bin/` + `lib/` | weixin1263831586/jadx | skylot/jadx |
+| `jadx/` | `jadx.provenance.json` + `LICENSE` + `NOTICE`（运行时按需下载，不提交二进制） | skylot/jadx v1.5.6 release | skylot/jadx |
 | `android-internals-wiki/` | nothing (gitignored clone) | weixin1263831586/android-internals-wiki | Gracker/android-internals-wiki |
 
-When updating a tool: pull/rebase the fork clone from upstream, rebuild or
-fetch the new artifact, replace it in the tool directory, then refresh the
-directory's own `<name>.provenance.json` (pinned version/commit, sha256).
+When updating a tool: pin the upstream release URL, published archive SHA256,
+version and exact extracted runtime file list in its provenance manifest.
+Runtime tools such as JADX are downloaded only when their feature is first
+used; verify the archive before extraction and install atomically into the
+persistent user cache (`~/.cache/gms-remote-test`, overridable with
+`GMS_JADX_CACHE_DIR`). Keep tool caches outside `GMS_DATA_ROOT`, which is
+backed up as persistent business state. Do not commit downloaded binaries.
 `sha256` integrity is gated uniformly by
 `tests/architecture/test_tool_provenance.py` (`artifact_sha256` maps in
 directory manifests plus `tools/utilities.provenance.json` for the
 root-level packaged binaries; `tests/test_usbipd_provenance.py` keeps the
 dedicated usbipd check); directory contents and provenance
 presence are gated by `tests/architecture/test_tools_layout.py`.
-After replacing any artifact regenerate the hash block with
-`python tools/scripts/maintenance/generate_tool_provenance_sha256.py <manifest>`.
+Tracked legal/provenance files continue to use the repository SHA256 generator.
+Runtime download checksums are release metadata and must be updated together
+with the downloader constants and their contract tests.
 
 ## Project-maintained scripts
 

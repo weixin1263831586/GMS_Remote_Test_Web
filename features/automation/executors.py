@@ -6,17 +6,27 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from features.automation.artifacts import hash_stream_and_rewind
+from features.automation.artifacts import (
+    controller_artifact_roots as _controller_artifact_roots,  # noqa: F401
+)
+from features.automation.artifacts import (
+    flash_staging_progress_callback,
+    hash_stream_and_rewind,
+)
+from features.automation.artifacts import (
+    validated_controller_artifact as _validated_controller_artifact,
+)
 from features.automation.build_artifact_transfer import (
     BuildArtifactTransferMixin,
     _artifact_limit_bytes,
     _jenkins_config_from_run,
     _run_jenkins_plan,
 )
-from features.automation.build_inputs import build_parameters, resolve_build_patchset
+from features.automation.build_inputs import build_parameters, resolve_build_patchsets
 from features.automation.executor_contract import (
     AutomationExecutor as AutomationExecutor,
 )
@@ -24,16 +34,38 @@ from features.automation.executor_contract import (
     StubAutomationExecutor as StubAutomationExecutor,
 )
 from features.automation.jenkins_client import JenkinsClient
+from features.automation.plan_models import partition_expected_hashes, validate_staged_flash_plan
 from features.automation.recovery_executor import RecoveryExecutorMixin
 
 # 活跃态清单唯一事实源（与 cluster state_machine 同源设计）；内联副本已收口。
 from foundation import cluster_port
+from foundation.aoa_recovery_policy import (
+    POST_MUTATION_RECOVERY_STAGES,
+    confirmed_bootloader_application,
+    recovery_correlation,
+)
 from foundation.cluster_port import ACTIVE_JOB_STATUSES, worker_devices, worker_suites
 from foundation.diagnosis_version import device_version_from_properties
 from foundation.outbound import create_http_session
 from foundation.remote_execution import device_result_unconfirmed
 from foundation.runtime_env import env_get
 from foundation.test_execution_options import matches_device_selector, validate_execution_options
+from foundation.timestamps import parse_utc, utc_iso, utc_now
+
+
+def _pending_mutation_receipt(checkpoint: dict, *, reason: str) -> dict:
+    """Poll durable command identity after an ambiguous response; never resend."""
+    since = checkpoint.get("dispatch_pending_since") or utc_iso(utc_now())
+    try:
+        expired = (utc_now() - parse_utc(since)).total_seconds() >= 300
+    except (TypeError, ValueError):
+        expired = True
+    if expired:
+        return {"success": False, "reconcile_required": True,
+                "dispatch_pending_since": since,
+                "error": "Mutation receipt still unconfirmed; retain reservation for reconciliation"}
+    return {"success": True, "running": True, "dispatch_pending_since": since,
+            "dispatch_pending": True, "error": reason}
 
 
 def _run_devices(run: dict[str, Any]) -> list[str]:
@@ -110,47 +142,6 @@ def _local_tls_certificate() -> str:
     return str(certificate) if certificate.is_file() else ""
 
 
-def _controller_artifact_roots() -> list[Path]:
-    """Controller-local roots a firmware artifact may be served from.
-
-    Fail-closed: without ``firmware_shares.allowed_prefixes`` configured,
-    only the Controller's artifact staging area is
-    accepted — no broad filesystem defaults.
-    """
-    from foundation.config import config_manager, settings
-
-    config = config_manager.load_config()
-    configured = (
-        (config.get("firmware_shares") or {}).get("allowed_prefixes")
-        or config.get("firmware_share_allowed_prefixes")
-        or []
-    )
-    roots = [(settings.data_root / "automation" / "artifact-stage").resolve()]
-    roots.extend(
-        Path(str(root)).expanduser().resolve()
-        for root in configured
-        if str(root).strip()
-    )
-    return roots
-
-
-def _validated_controller_artifact(value: str) -> Path:
-    """Resolve a firmware file only from configured Controller-side roots."""
-    path = Path(value).expanduser().resolve()
-    if not path.is_file() or not any(
-        path == root or path.is_relative_to(root) for root in _controller_artifact_roots()
-    ):
-        raise ValueError(
-            "Firmware artifact is missing or outside the configured Controller roots"
-        )
-    size = path.stat().st_size
-    if size <= 0:
-        raise ValueError("Firmware artifact is empty")
-    if size > _artifact_limit_bytes():
-        raise ValueError("Firmware artifact exceeds the ATS size limit")
-    return path
-
-
 def _aoa_port_binding_error(
     inventory: dict[str, dict[str, Any]], device_ids: list[str],
 ) -> str:
@@ -174,6 +165,30 @@ def _aoa_port_binding_error(
     )
 
 
+def device_claim_conflict(item: dict[str, Any]) -> str:
+    """Return why a Worker device is busy, or ``''`` when it is free.
+
+    The shared claim registry is the one ownership record: a firmware burn, a
+    device operation and an ATS reservation all appear there before physical
+    work starts, and the inventory annotates each device with the active
+    claim. ATS reads that projection so a device already being flashed is
+    refused while planning, with a reason, instead of failing later inside
+    ``reserve_devices``.
+    """
+    if not item.get("claimed"):
+        return ""
+    source_type = str(item.get("claim_source_type") or "").strip()
+    label = {
+        "firmware": "firmware burn",
+        "cluster-reservation": "ATS device reservation",
+        "cluster-job": "cluster test job",
+    }.get(source_type, "device operation")
+    status = str(item.get("claim_status") or "").strip()
+    return f"is held by an ongoing {label}" + (
+        " awaiting review" if status == "review_required" else ""
+    )
+
+
 class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
     """Executor that reuses this service's existing HTTP APIs.
 
@@ -189,6 +204,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
         build_password_provider: Any = None,
         device_manager: Any = None,
         authority_provider: Any = None,
+        automation_store: Any = None,
     ):
         port = env_get("GMS_PORT", "5001")
         controller_url, controller_ca = _cluster_tls_profile()
@@ -213,6 +229,15 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
         # Feature API calls authenticate with its short-TTL signed capability
         # token instead of cookies or long-lived admin credentials.
         self.authority_provider = authority_provider
+        self.automation_store = automation_store
+
+    def _staging_progress_callback(self, run: dict[str, Any]):
+        store = self.automation_store
+        run_id = str(run.get("id") or "")
+        lease_owner = str(run.get("lease_owner") or "")
+        if store is None or not run_id or not lease_owner:
+            return None
+        return flash_staging_progress_callback(store, run_id, lease_owner)
 
     def _url(self, path: str) -> str:
         return f"{self.base_url}{path}"
@@ -250,15 +275,26 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 if "gerrit_patch" in build_plan:
                     from asyncio import run as run_async
 
-                    patch = run_async(resolve_build_patchset(run["created_by"], build_plan["gerrit_patch"]))
-                    if run.get("actor_id") == "automation:gerrit" and any(
-                        run.get(key) != patch[field] for key, field in (
-                            ("project", "project"), ("branch", "branch"),
-                            ("gerrit_change_id", "change_id"), ("gerrit_patchset", "patchset"),
+                    patches = run_async(resolve_build_patchsets(run["created_by"], build_plan["gerrit_patch"]))
+                    if run.get("actor_id") == "automation:gerrit" and (
+                        len(patches) != 1 or any(
+                            run.get(key) != patches[0][field] for key, field in (
+                                ("project", "project"), ("branch", "branch"),
+                                ("gerrit_change_id", "change_id"), ("gerrit_patchset", "patchset"),
+                            )
                         )
                     ):
                         return {"success": False, "error": "Gerrit Patchset 与触发事件不一致"}
-                    patch_options["gerrit_patch"] = patch
+                    resolution = build_plan.get("patch_resolution")
+                    if resolution is not None:
+                        from features.build import patch_identities
+
+                        if patch_identities(resolution.get("patches")) != patch_identities(patches):
+                            return {"success": False, "error": "Gerrit Patchset 身份已变化，请重新创建任务"}
+                        patch_options["expected_project_identity"] = resolution["project_identity"]
+                        if resolution.get("compatibility") is not None:
+                            patch_options["expected_patch_compatibility"] = resolution["compatibility"]
+                    patch_options["gerrit_patch"] = patches[0] if len(patches) == 1 else patches
                 job = get_build_service().create_job(
                     {
                         "server_id": build_plan.get("server_id", ""),
@@ -283,6 +319,8 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                         "automation_run_id": run.get("id", ""),
                     },
                     start=True,
+                    **({"require_vendor_boot": True}
+                       if (_run_test_plan(run).get("gsi") or {}).get("vendor_from_build") else {}),
                     **patch_options,
                 )
                 return {
@@ -350,6 +388,27 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                         result["artifact_path"] = artifact.get("path", "")
                         result["artifact_url"] = artifact.get("path", "")
                         result["artifact"] = artifact
+                        if (_run_test_plan(run).get("gsi") or {}).get("vendor_from_build"):
+                            from features.build import EVIDENCE_SEAL_MAX_ATTEMPTS
+
+                            seal = job.get("evidence_seal")
+                            seal = seal if isinstance(seal, dict) else {}
+                            attempts = int(seal.get("attempts") or 0)
+                            if (str(seal.get("state") or "") != "sealed"
+                                    and attempts < EVIDENCE_SEAL_MAX_ATTEMPTS):
+                                # Remote artifact digests are sealed in the
+                                # background; keep polling instead of failing
+                                # the same-build identity check too early.
+                                return {**result, "building": True, "evidence_pending": True}
+                            vendor_path = Path(artifact["path"]).with_name("vendor_boot-debug.img")
+                            vendor = [item for item in artifacts if Path(str(item.get("path") or "")) == vendor_path]
+                            if (len(vendor) != 1 or artifact.get("fresh_for_attempt") is not True
+                                    or vendor[0].get("fresh_for_attempt") is not True
+                                    or any(not re.fullmatch(r"[a-f0-9]{64}", str(item.get("sha256") or ""))
+                                           for item in (artifact, vendor[0]))):
+                                return {**result, "artifact_error":
+                                        "Build must produce fresh, sealed update.img and vendor_boot-debug.img in the same directory"}
+                            result["vendor_artifact"] = {"path": vendor[0]["path"], "sha256": vendor[0]["sha256"]}
                 if job.get("status") not in {"queued", "running", "completed"}:
                     fallback = (
                         "Build failed"
@@ -402,6 +461,45 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
         if run.get("artifact_url") or run.get("artifact_path"):
             return {"success": True, "artifact_url": run.get("artifact_url", ""), "artifact_path": run.get("artifact_path", "")}
         return {"success": False, "error": "No artifact selected"}
+
+    def needs_controller_artifact_staging(self, run: dict[str, Any]) -> bool:
+        """Return True when an SSH build artifact should stage on Controller before device lock."""
+        plan = _run_test_plan(run)
+        flash_plan = plan.get("flash") if isinstance(plan.get("flash"), dict) else {}
+        if flash_plan.get("mode") == "skip" or str(flash_plan.get("firmware_share_id") or "").strip():
+            return False
+        build_plan = _run_build_plan(run)
+        is_ssh_build = bool(build_plan.get("provider") == "ssh" or build_plan.get("server_id"))
+        artifact_path = str(run.get("artifact_path") or "").strip()
+        if not is_ssh_build or not artifact_path or not str(run.get("jenkins_build_number") or "").strip():
+            return False
+        staged = _run_result(run).get("controller_staged_artifact")
+        if isinstance(staged, dict) and staged.get("source_artifact_path") == artifact_path:
+            local_path = Path(str(staged.get("firmware_path") or ""))
+            expected_size = staged.get("size_bytes")
+            if local_path.is_file() and (not expected_size or local_path.stat().st_size == int(expected_size)):
+                return False
+        return True
+
+    def stage_build_artifact(
+        self, run: dict[str, Any], *, on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        """Stage an SSH build artifact onto the Controller prior to locking physical devices."""
+        artifact_path = str(run.get("artifact_path") or "").strip()
+        if not artifact_path:
+            return {"success": False, "error": "No SSH build artifact path to stage"}
+        staged = self._stage_ssh_build_artifact(run, artifact_path, on_progress=on_progress)
+        if not staged.get("success"):
+            return staged
+        return {
+            "success": True,
+            "controller_staged_artifact": {
+                "firmware_path": staged["firmware_path"],
+                "size_bytes": int(staged.get("size_bytes") or 0),
+                "sha256": str(staged.get("sha256") or ""),
+                "source_artifact_path": artifact_path,
+            },
+        }
 
     def resolve_firmware_share(
         self, run: dict[str, Any], *, on_progress: Callable[[dict[str, Any]], None] | None = None,
@@ -465,7 +563,8 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 plan.get("flash"), dict
             ) else {}
             aoa_enabled = self.aoa_enabled(run)
-            requires_local_usb = flash_plan.get("mode") != "skip" or aoa_enabled
+            bootloader_change = plan.get("bootloader", "keep") != "keep"
+            requires_local_usb = flash_plan.get("mode") != "skip" or aoa_enabled or bootloader_change
 
             existing = cluster_port.reservation_by_source(cluster, run["id"])
             if existing:
@@ -491,7 +590,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                             f"{', '.join(unsupported)}"
                         ),
                     }
-                if aoa_enabled:
+                if aoa_enabled or bootloader_change:
                     port_error = _aoa_port_binding_error(
                         inventory, [item["id"] for item in existing["devices"]])
                     if port_error:
@@ -559,6 +658,16 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                             f"{', '.join(unsupported)}"
                         ),
                     }
+                busy = [
+                    f"{device_id} {device_claim_conflict(inventory[device_id])}"
+                    for device_id in normalized
+                    if device_claim_conflict(inventory.get(device_id) or {})
+                ]
+                if busy:
+                    return {
+                        "success": False,
+                        "error": "Devices are busy: " + ", ".join(busy),
+                    }
             else:
                 inventory = {
                     item["id"]: item
@@ -573,6 +682,10 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                         properties.get("board") or properties.get("product") or ""
                     ).lower()
                     if item.get("state") != "available":
+                        continue
+                    # A device being flashed keeps reporting its protocol state;
+                    # only the shared claim says it is already taken.
+                    if device_claim_conflict(item):
                         continue
                     if (
                         requires_local_usb
@@ -594,7 +707,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                     }
                 normalized = candidates[:minimum]
 
-            if aoa_enabled:
+            if aoa_enabled or bootloader_change:
                 # 已登记设备缺永久 USB 端口绑定是配置错误：预约前明确失败；
                 # 忙/离线设备不在清单中，由下方 reserve 的既有有限重试兜底。
                 # 复用当前一次清单查询，不再重复 worker inventory。
@@ -626,7 +739,14 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             return {"success": False, "error": str(exc)}
 
     @staticmethod
-    def release_resources(run: dict[str, Any]) -> dict[str, Any]:
+    def release_resources(run: dict[str, Any], *, operator_reviewed: bool = False) -> dict[str, Any]:
+        """Release the run's reservation and device claim.
+
+        ``operator_reviewed`` marks an explicit human reconciliation: the
+        operator confirmed the device state and that remote work stopped, so
+        an uncertain receipt from an already-terminal command no longer pins
+        the reservation. Commands that are still active always refuse.
+        """
         reservation_id = str(run.get("device_reservation_id") or "")
         if not reservation_id:
             return {"success": True, "released": False}
@@ -641,11 +761,32 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             correlated = cluster_port.correlated_command(cluster, str(run.get("worker_id") or ""),
                                                          "device_action", "wifi_run_id", run_id)
             wifi_id = str((correlated or {}).get("id") or wifi_id)
-        for command_id in {run.get("flash_command_id"), run.get("aoa_command_id"), wifi_id} - {None, ""}:
+        partition_id = str((_run_result(run).get("gsi_receipt") or {}).get("command_id") or "")
+        if _run_test_plan(run).get("gsi"):
+            correlated = cluster_port.correlated_command(cluster, str(run.get("worker_id") or ""),
+                                                         "flash_gsi", "automation_run_id", run_id)
+            partition_id = str((correlated or {}).get("id") or partition_id)
+        bootloader_id = str((_run_result(run).get("bootloader_receipt") or {}).get("command_id") or "")
+        if _run_test_plan(run).get("bootloader", "keep") != "keep":
+            correlated = cluster_port.correlated_command(cluster, str(run.get("worker_id") or ""),
+                                                         "device_action", "automation_run_id", run_id)
+            bootloader_id = str((correlated or {}).get("id") or bootloader_id)
+        recovery_ids = set()
+        plan = _run_test_plan(run)
+        for stage in POST_MUTATION_RECOVERY_STAGES:
+            if ((stage == "gsi_recovery" and not plan.get("gsi"))
+                    or (stage == "bootloader_recovery" and plan.get("bootloader", "keep") == "keep")):
+                continue
+            checkpoint = _run_result(run).get(stage) or {}
+            correlated = cluster_port.correlated_command(cluster, str(run.get("worker_id") or ""),
+                "device_action", "automation_recovery_id", recovery_correlation(run_id, stage))
+            recovery_ids.update({checkpoint.get("command_id"), (correlated or {}).get("id")})
+        for command_id in ({run.get("flash_command_id"), run.get("aoa_command_id"), wifi_id,
+                            partition_id, bootloader_id} | recovery_ids) - {None, ""}:
             command = cluster_port.command_record(cluster, command_id)
             if not command or command.get("status") not in {"completed", "failed", "cancelled"}:
                 return {"success": False, "error": "关联设备命令尚未确认结束，已保留预约"}
-            if device_result_unconfirmed(command.get("result")):
+            if device_result_unconfirmed(command.get("result")) and not operator_reviewed:
                 return {"success": False, "error": "关联远端操作尚未确认退出，已保留设备锁与预约"}
         target_status = "released" if run.get("status") == "completed" else "cancelled"
         try:
@@ -659,6 +800,14 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
     def flash(self, run: dict[str, Any]) -> dict[str, Any]:
         plan = _run_test_plan(run)
         flash_plan = plan.get("flash") if isinstance(plan.get("flash"), dict) else {}
+        try:
+            validate_staged_flash_plan(plan)
+        except ValueError as exc:
+            # A legacy persisted run may already have acquired a reservation
+            # or dispatched a correlated command. Preserve its evidence and
+            # require reconciliation instead of releasing an uncertain device.
+            return {"success": False, "error": str(exc),
+                    "reconcile_required": bool(run.get("device_reservation_id") or run.get("flash_command_id"))}
         if flash_plan.get("mode") == "skip":
             return {"success": True, "skipped": True}
         devices = _run_devices(run)
@@ -770,18 +919,41 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             firmware_path = run.get("artifact_url") or run.get("artifact_path")
         if not firmware_path:
             return {"success": False, "error": "No firmware artifact path/url"}
-        if is_ssh_build and not share_id:
-            staged = self._stage_ssh_build_artifact(run, str(firmware_path))
+        staging_progress = self._staging_progress_callback(run)
+        staged_inline_sha256 = ""
+        prestaged = checkpoint.get("controller_staged_artifact")
+        if (
+            is_ssh_build
+            and not share_id
+            and isinstance(prestaged, dict)
+            and prestaged.get("source_artifact_path") == str(firmware_path)
+            and Path(str(prestaged.get("firmware_path") or "")).is_file()
+            and (
+                not prestaged.get("size_bytes")
+                or Path(str(prestaged["firmware_path"])).stat().st_size == int(prestaged["size_bytes"])
+            )
+        ):
+            firmware_path = str(prestaged["firmware_path"])
+            cleanup_path = firmware_path
+            staged_inline_sha256 = str(prestaged.get("sha256") or "").strip().lower()
+        elif is_ssh_build and not share_id:
+            staged = self._stage_ssh_build_artifact(
+                run, str(firmware_path), on_progress=staging_progress,
+            )
             if not staged.get("success"):
                 return staged
             firmware_path = staged["firmware_path"]
             cleanup_path = staged.get("cleanup_path", "")
+            staged_inline_sha256 = str(staged.get("sha256") or "").strip().lower()
         elif not share_id and str(firmware_path).startswith(("http://", "https://")):
-            staged = self._stage_http_artifact(run, str(firmware_path))
+            staged = self._stage_http_artifact(
+                run, str(firmware_path), on_progress=staging_progress,
+            )
             if not staged.get("success"):
                 return staged
             firmware_path = staged["firmware_path"]
             cleanup_path = staged.get("cleanup_path", "")
+            staged_inline_sha256 = str(staged.get("sha256") or "").strip().lower()
         try:
             path = _validated_controller_artifact(str(firmware_path))
         except ValueError as exc:
@@ -791,9 +963,12 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             from requests_toolbelt.multipart.encoder import MultipartEncoder
 
             with path.open("rb") as source:
-                # Bind each flash to the exact Controller file handle, even
-                # when a source or old build receipt omitted its digest.
-                controller_sha256 = hash_stream_and_rewind(source)
+                # Reuse the inline SHA-256 from this run's private Controller
+                # staging pass when verified; otherwise hash the exact handle.
+                if re.fullmatch(r"[a-f0-9]{64}", staged_inline_sha256):
+                    controller_sha256 = staged_inline_sha256
+                else:
+                    controller_sha256 = hash_stream_and_rewind(source)
                 if expected_sha256 and controller_sha256 != expected_sha256:
                     return {
                         "success": False,
@@ -804,27 +979,42 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
 
                 declaration = (firmware_compatibility((plan.get("aoa") or {}).get("metadata") or {},
                     plan["aoa"]["commands"]) if self.aoa_enabled(run) else None)
-                encoder = MultipartEncoder(fields={
+                stage_fields = {
                     "worker_id": worker_id,
                     "devices": ",".join(devices),
                     "reservation_id": reservation_id,
                     "automation_run_id": run["id"],
                     **({"expected_sha256": expected_sha256} if expected_sha256 else {}),
                     **({"aoa_firmware_sha256": declaration["sha256"]} if declaration else {}),
-                    "firmware_file": (path.name, source, "application/octet-stream"),
-                })
-                # Once dispatch starts, a lost HTTP response does not prove that
-                # the Worker did not begin flashing. Preserve the reservation.
-                dispatch_started = True
-                response = self.session.post(
-                    self._url("/api/cluster/firmware/stage"),
-                    data=encoder,
-                    headers={
-                        "Content-Type": encoder.content_type,
-                        **self._auth_headers(run),
-                    },
-                    timeout=3600,
-                )
+                }
+                # Same-host local Worker fast-path: let Cluster link/stage the
+                # verified Controller file directly without streaming multi-GB
+                # Multipart bytes over HTTP loopback.
+                if worker_id == cluster_port.get_local_worker_id():
+                    dispatch_started = True
+                    response = self.session.post(
+                        self._url("/api/cluster/firmware/stage"),
+                        data={**stage_fields, "controller_source_path": str(path)},
+                        headers=self._auth_headers(run),
+                        timeout=3600,
+                    )
+                else:
+                    encoder = MultipartEncoder(fields={
+                        **stage_fields,
+                        "firmware_file": (path.name, source, "application/octet-stream"),
+                    })
+                    # Once dispatch starts, a lost HTTP response does not prove that
+                    # the Worker did not begin flashing. Preserve the reservation.
+                    dispatch_started = True
+                    response = self.session.post(
+                        self._url("/api/cluster/firmware/stage"),
+                        data=encoder,
+                        headers={
+                            "Content-Type": encoder.content_type,
+                            **self._auth_headers(run),
+                        },
+                        timeout=3600,
+                    )
             result = self._json_response(response)
         except Exception as exc:
             hint = ""
@@ -858,15 +1048,251 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                     result.get("response", {}).get("deduplicated")
                 )}
 
+    def flash_partitions(self, run: dict[str, Any]) -> dict[str, Any]:
+        """Dispatch or recover the existing Cluster GSI command under the same lease."""
+        plan = _run_test_plan(run)
+        gsi = plan.get("gsi") or {}
+        state = _run_result(run)
+        try:
+            expected = partition_expected_hashes(plan, state)
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+        if gsi.get("vendor_from_build"):
+            receipt = state.get("build_receipt") or {}
+            vendor = receipt.get("vendor_artifact") or {}
+            base_path = Path(str(run.get("artifact_path") or "."))
+            if (str(receipt.get("job_id")) != str(run.get("jenkins_build_number"))
+                    or base_path.name != "update.img"
+                    or base_path.with_name("vendor_boot-debug.img") != Path(vendor["path"])
+                    or receipt.get("artifact_sha256") != (state.get("flash_receipt") or {}).get("firmware_sha256")):
+                return {"success": False, "reconcile_required": True,
+                        "error": "Vendor Boot receipt does not match the flashed build"}
+        if (not expected or state.get("post_flash", {}).get("verified") is not True
+                or (state.get("aoa_result") or {}).get("adb_recovered") is not True
+                or (state.get("aoa_result") or {}).get("adb_state") != "device"
+                or len(_run_devices(run)) != 1 or not run.get("device_reservation_id")):
+            return {"success": False, "reconcile_required": True,
+                    "error": "GSI requires verified update.img and AOA USB debugging recovery"}
+        cluster = cluster_port.get_cluster_service()
+        worker = str(run.get("worker_id") or "")
+        if not cluster_port.renew_reservation(cluster, run["device_reservation_id"]):
+            return {"success": False, "reconcile_required": True, "error": "Device reservation expired"}
+        identities = json.loads(run.get("devices_json") or "[]")
+        identity = identities[0] if isinstance(identities, list) and identities else {}
+        expected_port = str(identity.get("usb_port_path") or "")
+        command = cluster_port.correlated_command(cluster, worker, "flash_gsi", "automation_run_id", run["id"])
+        recorded = (state.get("gsi_receipt") or {}).get("command_id")
+        if command:
+            payload = command.get("payload") or {}
+            command_id = command["id"]
+            hashes = {item["kind"]: item["sha256"] for item in payload.get("files") or []}
+            if (hashes != expected or payload.get("reservation_id") != run["device_reservation_id"]
+                    or payload.get("automation_run_id") != run["id"]
+                    or (expected_port and payload.get("usb_port_path") != expected_port)
+                    or payload.get("gki") != gsi.get("gki", True)
+                    or payload.get("devices") != _run_devices(run)
+                    or (recorded and recorded != command_id)):
+                return {"success": False, "reconcile_required": True, "command_id": command_id,
+                        "error": "GSI command identity does not match the sealed plan"}
+            receipt = {"command_id": command_id, "sha256": hashes,
+                       "gki": payload["gki"], "stage_id": payload["stage_id"]}
+            status = command.get("status")
+            if status in {"queued", "delivered", "accepted", "running"}:
+                return {"success": True, "running": True, **receipt}
+            result = command.get("result") or {}
+            if status != "completed" or result.get("success") is not True or device_result_unconfirmed(result):
+                return {"success": False, "reconcile_required": True, **receipt,
+                        "error": command.get("error") or result.get("error") or "GSI completion not confirmed"}
+            from foundation.firmware_flash_policy import validate_gsi_execution_receipt
+
+            try:
+                identity = json.loads(run.get("devices_json") or "[]")[0]
+                validate_gsi_execution_receipt(result, expected, gsi.get("gki", True),
+                                               _run_devices(run)[0], identity.get("usb_port_path", ""))
+            except (ValueError, TypeError, IndexError) as exc:
+                return {"success": False, "reconcile_required": True, **receipt, "error": str(exc)}
+            return {"success": True, **receipt, "operation_result": result}
+        if recorded:
+            return {"success": False, "reconcile_required": True, "error": "Recorded GSI command is missing"}
+        if (state.get("gsi_receipt") or {}).get("dispatch_pending_since"):
+            return _pending_mutation_receipt(state["gsi_receipt"], reason="Waiting for correlated GSI command")
+        recovery_error = self.recovery_preflash_error(cluster, worker, run)
+        if recovery_error:
+            return {"success": False, "reconcile_required": True, "error": recovery_error}
+        if gsi.get("recovery_profile"):
+            from .recovery_executor import validate_gsi_recovery_for_run
+
+            try:
+                validate_gsi_recovery_for_run(run)
+            except ValueError as exc:
+                return {"success": False, "error": str(exc), "reconcile_required": True}
+        identity = json.loads(run.get("devices_json") or "[]")[0]
+        inventory = {item["id"]: item for item in worker_devices(cluster, worker)}
+        device = inventory.get(_run_devices(run)[0]) or {}
+        if (not identity.get("usb_port_path") or
+                (device.get("properties") or {}).get("usb") != identity["usb_port_path"]):
+            return {"success": False, "reconcile_required": True, "error": "GSI physical USB identity changed"}
+        dispatch_attempted = False
+        try:
+            from requests_toolbelt.multipart.encoder import MultipartEncoder
+
+            from features.firmware import assert_uploaded_firmware_owner
+
+            with ExitStack() as files:
+                fields = {"worker_id": worker, "devices": ",".join(_run_devices(run)),
+                          "reservation_id": run["device_reservation_id"], "automation_run_id": run["id"],
+                          "gki": str(gsi.get("gki", True)).lower(), "usb_port_path": identity["usb_port_path"]}
+                for kind, digest in expected.items():
+                    if kind == "vendor" and gsi.get("vendor_from_build"):
+                        staged = self._stage_ssh_build_artifact(run, vendor["path"])
+                        if not staged.get("success"):
+                            return staged
+                        files.callback(Path(staged["cleanup_path"]).unlink, missing_ok=True)
+                        path = _validated_controller_artifact(staged["firmware_path"])
+                    else:
+                        path = _validated_controller_artifact(gsi[kind + "_path"])
+                        assert_uploaded_firmware_owner(path, str(run.get("created_by") or ""), kind)
+                    source = files.enter_context(path.open("rb"))
+                    if hash_stream_and_rewind(source) != digest:
+                        return {"success": False, "error": "GSI image changed after plan creation"}
+                    fields[kind + "_sha256"] = digest
+                    fields[kind + "_file"] = (path.name, source, "application/octet-stream")
+                encoder = MultipartEncoder(fields=fields)
+                dispatch_attempted = True
+                response = self._json_response(self.session.post(
+                    self._url("/api/cluster/gsi/stage"), data=encoder,
+                    headers={"Content-Type": encoder.content_type, **self._auth_headers(run)}, timeout=3600))
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", 0) or 0
+            if dispatch_attempted and not 400 <= status < 500:
+                return _pending_mutation_receipt({}, reason="GSI dispatch response lost")
+            return {"success": False, "reconcile_required": True, "error": f"GSI staging not confirmed: {exc}"}
+        data = response.get("response") or response
+        if not response.get("success"):
+            return {"success": False, "reconcile_required": True, "error": "GSI staging rejected"}
+        if not data.get("command_id"):
+            return _pending_mutation_receipt({}, reason="GSI dispatch receipt missing")
+        if data.get("sha256") != expected:
+            return {"success": False, "reconcile_required": True, "command_id": data["command_id"],
+                    "error": "GSI staging receipt digest mismatch"}
+        return {"success": True, "running": True, "command_id": data["command_id"],
+                "stage_id": data.get("stage_id"), "sha256": expected, "gki": gsi.get("gki", True)}
+
+    def prepare_bootloader(self, run: dict[str, Any]) -> dict[str, Any]:
+        """Use the public lease-protected action; never issue raw fastboot here."""
+        policy = _run_test_plan(run).get("bootloader", "keep")
+        if policy not in {"lock", "unlock"}:
+            return {"success": False, "error": "Invalid Bootloader preparation policy"}
+        worker = str(run.get("worker_id") or "")
+        devices = _run_devices(run)
+        cluster = cluster_port.get_cluster_service()
+        if len(devices) != 1 or not cluster_port.renew_reservation(cluster, run["device_reservation_id"]):
+            return {"success": False, "reconcile_required": True, "error": "Bootloader reservation lost"}
+        identities = json.loads(run.get("devices_json") or "[]")
+        identity = identities[0] if isinstance(identities, list) and identities else {}
+        expected_port = str(identity.get("usb_port_path") or "")
+        command = cluster_port.correlated_command(cluster, worker, "device_action", "automation_run_id", run["id"])
+        recorded = (_run_result(run).get("bootloader_receipt") or {}).get("command_id")
+        if command:
+            command_id = command["id"]
+            payload = command.get("payload") or {}
+            claim_source = str(payload.get("claim_source_id") or "")
+            expected_claim = f"reservation:{run['device_reservation_id']}"
+            if (payload.get("action") != "bootloader_" + policy
+                    or payload.get("automation_run_id") != run["id"]
+                    or payload.get("devices") != devices
+                    or (expected_port and payload.get("usb_port_path") != expected_port)
+                    or (claim_source and claim_source != expected_claim)
+                    or (recorded and recorded != command_id)):
+                return {"success": False, "reconcile_required": True, "error": "Bootloader command identity mismatch"}
+            if command.get("status") in {"queued", "delivered", "accepted", "running"}:
+                return {"success": True, "running": True, "command_id": command_id}
+            result = command.get("result") or {}
+            if not confirmed_bootloader_application(command, devices[0]):
+                return {"success": False, "reconcile_required": True, "command_id": command_id,
+                        "error": command.get("error") or "Bootloader action not confirmed"}
+            return {"success": True, "command_id": command_id, "operation_result": result,
+                    "applied_pending_boot": any(item.get("applied_pending_boot") is True
+                        for item in result.get("results") or [] if isinstance(item, dict))}
+        if recorded:
+            return {"success": False, "reconcile_required": True, "error": "Recorded Bootloader command is missing"}
+        checkpoint = _run_result(run).get("bootloader_receipt") or {}
+        if checkpoint.get("dispatch_pending_since"):
+            return _pending_mutation_receipt(checkpoint, reason="Waiting for correlated Bootloader command")
+        # A successful property observation can avoid a redundant destructive operation.
+        observed = self._verify_cluster_post_flash(run, worker, devices, {})
+        target = "1" if policy == "lock" else "0"
+        if observed.get("success") and observed.get("bootloader_locked") == target:
+            return {"success": True, "verified": True, "skipped": True, "bootloader_locked": target}
+        if not observed.get("success") or observed.get("bootloader_locked") not in {"0", "1"}:
+            return {"success": False, "reconcile_required": True, "error": "Bootloader source state is not verified"}
+        if not self.aoa_enabled(run):
+            return {"success": False, "reconcile_required": True,
+                    "error": "Configure AOA recovery before changing the Bootloader state"}
+        recovery_error = self.recovery_preflash_error(cluster, worker, run)
+        if recovery_error:
+            return {"success": False, "reconcile_required": True, "error": recovery_error}
+        identity = json.loads(run.get("devices_json") or "[]")[0]
+        if not identity.get("usb_port_path"):
+            return {"success": False, "reconcile_required": True, "error": "Bootloader physical USB identity is missing"}
+        try:
+            response = self._json_response(self.session.post(
+                self._url("/api/cluster/devices/actions"),
+                json={"worker_id": worker, "devices": devices, "action": "bootloader_" + policy,
+                      "automation_run_id": run["id"], "usb_port_path": identity["usb_port_path"]},
+                headers=self._auth_headers(run), timeout=180))
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", 0) or 0
+            if not 400 <= status < 500:
+                return _pending_mutation_receipt({}, reason="Bootloader dispatch response lost")
+            return {"success": False, "reconcile_required": True,
+                    "error": f"Bootloader operation not confirmed: {exc}"}
+        data = response.get("response") or response
+        if not response.get("success"):
+            return {"success": False, "reconcile_required": True, "error": "Bootloader action failed"}
+        if not data.get("command_id"):
+            return _pending_mutation_receipt({}, reason="Bootloader dispatch receipt missing")
+        return {"success": True, "running": True, "command_id": data["command_id"]}
+
+    def verify_partition_environment(self, run: dict[str, Any]) -> dict[str, Any]:
+        """Verify the booted System/Vendor pair without reusing the base receipt."""
+        plan = _run_test_plan(run)
+        state = _run_result(run)
+        base = state.get("post_flash") or {}
+        gsi = plan.get("gsi") or {}
+        checked = self._verify_cluster_post_flash(run, str(run.get("worker_id") or ""), _run_devices(run), {})
+        if not checked.get("success"):
+            return checked
+        if gsi:
+            expected_system = gsi.get("system_fingerprint") if gsi.get("system_path") else base.get("system_fingerprint")
+            if (not expected_system or checked.get("system_fingerprint") != expected_system
+                    or not base.get("vendor_fingerprint")
+                    or checked.get("vendor_fingerprint") != base["vendor_fingerprint"]
+                    or checked.get("bootloader_locked") != "0"):
+                return {"success": False, "error": "GSI System/Vendor identity or unlock state does not match"}
+        policy = plan.get("bootloader", "keep")
+        if policy != "keep" and not gsi:
+            keys = ("system_fingerprint", "vendor_fingerprint")
+            if any(not base.get(key) or checked.get(key) != base[key] for key in keys):
+                return {"success": False, "error": "Bootloader operation changed the verified System/Vendor identity"}
+        if policy != "keep" and checked.get("bootloader_locked") != ("1" if policy == "lock" else "0"):
+            return {"success": False, "error": "Bootloader state does not match the requested policy"}
+        return checked
+
     def _verify_cluster_post_flash(
         self, run: dict[str, Any], worker_id: str, devices: list[str], verify: dict[str, Any]
     ) -> dict[str, Any]:
         """Probe the exact reserved Worker device and validate its flashed build."""
+        identities = json.loads(run.get("devices_json") or "[]")
+        expected_port = str(
+            (identities[0] if isinstance(identities, list) and identities else {}).get("usb_port_path")
+            or ""
+        )
         try:
             response = self.session.post(
                 self._url("/api/cluster/devices/actions"),
                 json={"worker_id": worker_id, "devices": devices, "action": "props",
-                      "usb_port_path": str((json.loads(run.get("devices_json") or "[]")[0]).get("usb_port_path") or "")},
+                      "usb_port_path": expected_port},
                 headers=self._auth_headers(run),
                 timeout=45,
             )
@@ -942,6 +1368,9 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
             "boot_completed": boot_completed,
             "fingerprint": fingerprint,
             "identities": identities,
+            "system_fingerprint": properties.get("ro.system.build.fingerprint", ""),
+            "vendor_fingerprint": properties.get("ro.vendor.build.fingerprint", ""),
+            "bootloader_locked": properties.get("ro.boot.flash.locked", ""),
         }
 
     def connect_wifi(self, run: dict[str, Any]) -> dict[str, Any]:
@@ -1006,6 +1435,13 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
     def start_test(self, run: dict[str, Any]) -> dict[str, Any]:
         plan = _run_test_plan(run)
         worker_id = str(run.get("worker_id") or plan.get("worker_id") or "")
+        if plan.get("gsi") or plan.get("bootloader", "keep") != "keep":
+            from features.automation.provenance import device_preparation_evidence
+
+            try:
+                device_preparation_evidence(run)
+            except (ValueError, TypeError, IndexError) as exc:
+                return {"success": False, "reconcile_required": True, "error": str(exc)}
         if not worker_id:
 
             try:
@@ -1113,7 +1549,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
 
     def cancel(self, run: dict[str, Any]) -> dict[str, Any]:
         status = str(run.get("status") or "")
-        if status in {"flashing", "aoa_recovering", "wifi_connecting"}:
+        if status in {"flashing", "aoa_recovering", "wifi_connecting", "gsi_flashing", "gsi_verifying", "bootloader_preparing", "bootloader_verifying"}:
             return {
                 "success": False,
                 "error": "Device recovery cannot be interrupted safely; wait for the active command to finish",
@@ -1157,7 +1593,14 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                         build_job_id = str(run["jenkins_queue_url"])[len("build://"):]
                     if not build_job_id:
                         return {"success": False, "error": "Build job id missing"}
-                    get_build_service().cancel_job(build_job_id)
+                    cancelled_job = get_build_service().cancel_job(build_job_id)
+                    cancelled_status = str((cancelled_job or {}).get("status") or "")
+                    if cancelled_status not in {"completed", "failed", "cancelled"}:
+                        return {
+                            "success": True,
+                            "stop_requested": True,
+                            "remote_confirmation": "unconfirmed",
+                        }
                 else:
                     config = _jenkins_config_from_run(run, self.jenkins_config)
                     if not config.get("base_url"):

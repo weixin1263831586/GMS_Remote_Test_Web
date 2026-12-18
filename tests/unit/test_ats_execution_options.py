@@ -69,6 +69,44 @@ def test_progress_parser_never_treats_plain_failure_text_as_final_result():
     assert parse_progress_line('[GMS_PREP] {"action":"wifi_on","device":"ABC","state":"completed"}')['kind'] == 'preparation'
 
 
+def test_progress_parser_names_the_module_not_the_abi_shard():
+    shard = parse_progress_line('12-17 21:52:13 D/ModuleDefinition: Running module arm64-v8a CtsAppTestCases[instant]')
+    assert shard['module'] == 'CtsAppTestCases' and shard['abi'] == 'arm64-v8a'
+    assert shard['state'] == 'running'
+    assert parse_progress_line('12-17 21:52:42 D/ModuleDefinition: Running module arm64-v8a') is None
+    case_line = parse_progress_line(
+        '12-17 21:53:15 I/ModuleListener: [1/9] rk3588hcq CtsConnectivityMultiDevicesTestCases '
+        'ConnectivityMultiDevicesTest#test_hotspot SKIPPED'
+    )
+    assert case_line['module'] == 'CtsConnectivityMultiDevicesTestCases'
+    assert case_line['state'] == 'running'
+    # A path segment is not a completion signal.
+    assert parse_progress_line(
+        "12-17 22:09:10 W/NativeDevice: Adb Shell Command : adb -s rk3588hcq shell ls "
+        "'/storage/emulated/0/test/CtsMediaV2TestCases-6.5/.download-completed'"
+    ) is None
+
+
+def test_module_progress_reports_observed_span_and_stale_silence():
+    from features.automation import telemetry
+
+    run = {'created_by': 'alice', 'cluster_job_id': 'job', 'attempt_id': 'attempt'}
+    repo = SimpleNamespace(
+        record=lambda _: {'id': 'job', 'owner_id': 'alice', 'current_attempt_id': 'attempt'},
+        progress=lambda *_: [
+            {'created_at': '2026-01-01T00:00:00Z', 'payload': {'progress': {
+                'kind': 'module', 'module': 'CtsExampleTestCases', 'state': 'running', 'abi': 'arm64-v8a'}}},
+            {'created_at': '2026-01-01T00:01:40Z', 'payload': {'progress': {
+                'kind': 'module', 'module': 'CtsExampleTestCases', 'state': 'running', 'abi': 'arm64-v8a'}}},
+        ],
+        last_output_at=lambda *_: '2026-01-01T00:01:40Z',
+    )
+    module = telemetry.run_progress(run, SimpleNamespace(jobs=repo))['modules'][0]
+    assert module['observed_seconds'] == 100
+    assert module['since_report_seconds'] > telemetry.MODULE_STALE_SECONDS
+    assert module['stale'] is True
+
+
 def test_telemetry_stays_bound_to_owner_and_exact_attempt():
     run = {'created_by': 'alice', 'cluster_job_id': 'job', 'attempt_id': 'attempt'}
     repo = SimpleNamespace(record=lambda _: {'id': 'job', 'owner_id': 'bob', 'current_attempt_id': 'attempt'})

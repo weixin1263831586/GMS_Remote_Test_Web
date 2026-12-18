@@ -10,7 +10,7 @@ const aoaPanelState = {
     profiles: [], devices: [], commands: [], loaded: false, loading: false,
     running: false, recording: false, editingProfileId: '', screenRefreshId: 0,
     calibration: null, pointer: null, liveTargetKey: '',
-    profileMetadata: {},
+    profileMetadata: {}, recoveryScenes: {},
     hidSettingsProfileId: '',
     playbackControlId: '', playbackPaused: false, playbackActive: false,
     playbackCommandId: '', playbackWorker: '', playbackPending: '', playbackInputDone: false,
@@ -27,7 +27,13 @@ function aoaSetScreenStatus(text) {
 }
 
 function aoaHidMetadata() {
-    return {...aoaPanelState.profileMetadata,
+    const metadata = {...aoaPanelState.profileMetadata};
+    const scene = aoaEl('aoa-recovery-scene')?.value || metadata.recovery_scene || 'legacy';
+    const group = aoaEl('aoa-recovery-group')?.value.trim() || '';
+    if (scene !== 'legacy' || metadata.recovery_scene) metadata.recovery_scene = scene;
+    if (group) metadata.recovery_group = group;
+    else delete metadata.recovery_group;
+    return {...metadata,
         hid_touch_mode: aoaEl('aoa-hid-touch-mode')?.value || 'direct',
         hid_session_mode: aoaEl('aoa-hid-session-mode')?.value || 'continuous',
         hid_settle_seconds: Number(aoaEl('aoa-hid-settle')?.value || 2)};
@@ -47,6 +53,9 @@ function aoaLoadHidMetadata(metadata = {}, commandCount = null) {
         throw new Error('AOA 输入模式或稳定等待无效，请检查配置');
     }
     aoaPanelState.profileMetadata = {...metadata};
+    if (aoaEl('aoa-recovery-scene')) aoaEl('aoa-recovery-scene').value = metadata.recovery_scene || 'legacy';
+    if (aoaEl('aoa-recovery-group')) aoaEl('aoa-recovery-group').value = metadata.recovery_group || '';
+    aoaSyncCompatibilityTools();
     aoaPanelState.commentEdit = null;
     aoaPanelState.hidSettingsProfileId = '';
     aoaEl('aoa-hid-touch-mode').value = mode;
@@ -102,6 +111,11 @@ async function aoaApi(path, options = {}) {
         for (const key of ['calibration_app_missing', 'reconcile_required']) {
             if (error.details?.[key]) error[key] = true;
         }
+        // A claim guard refusal names its remedy in details.reason: an isolated
+        // lock must be audited in the device list, an active one must finish.
+        if (error.details?.reason === 'device_claim_review_required') {
+            error.claimReviewRequired = true;
+        }
         throw error;
     }
 }
@@ -114,7 +128,7 @@ async function aoaAwaitCommand(payload, {onProgress = aoaApplyPlaybackEvent, tra
     let debugCompleted = false;
     const deadline = Date.now() + (Number(payload.operation_timeout_seconds) || 960) * 1000;
     while (Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, 500));
         // 增量拉取 Worker 上报的过程事件：progress 事件高亮对应命令行
         // 并自动滚动；网络抖动仅跳过本轮，不影响执行与终态轮询。
         try {
@@ -180,6 +194,7 @@ function aoaSetBusy(running, text = '') {
         .forEach(node => { node.disabled = running; });
     if (text) aoaSetStatus(text, running ? 'running' : '');
     if (aoaEl('aoa-record-start')) aoaEl('aoa-record-start').disabled = running || aoaPanelState.recording;
+    if (aoaEl('aoa-recovery-scene')) aoaEl('aoa-recovery-scene').disabled = running || aoaPanelState.recording;
     // 停止按钮合一：录制中/回放中都可点（分别走录制停止/回放取消），
     // 由 aoaPlaybackButtonState 在回放态统一管理 disabled。
     aoaPlaybackButtonState();
@@ -190,17 +205,33 @@ function aoaDeviceWorker(device) {
     return String(device?.worker_id || device?.source_host || '');
 }
 
+// The operation target is the inventory transport id; ro.serialno is display
+// metadata and can differ (e.g. an IP:port transport id). Legacy fixtures and
+// cluster projections may only carry serial fields, so keep them as fallback.
 function aoaDeviceSerial(device) {
-    return serialForWorker(device?.serial_no || device?.serial, aoaDeviceWorker(device));
+    return serialForWorker(
+        device?.device_id || device?.serial_no || device?.serial, aoaDeviceWorker(device));
+}
+
+// Hardware serial stays the visible label even when the target is a transport id.
+function aoaDeviceDisplaySerial(device) {
+    return String(device?.serial_no || device?.serial || '') || aoaDeviceSerial(device);
 }
 
 function aoaDeviceLabel(device) {
-    return GmsUi.deviceLabel(aoaDeviceSerial(device), device);
+    return GmsUi.deviceLabel(aoaDeviceDisplaySerial(device), device);
+}
+
+// Inventory row for one record/replay target (Worker + operation identity).
+function aoaDeviceFor(serial, workerId) {
+    const wanted = String(serial || '');
+    return aoaPanelState.devices.find(item =>
+        String(aoaDeviceSerial(item)) === wanted
+        && aoaDeviceWorker(item) === String(workerId || '')) || null;
 }
 
 function aoaDeviceContext(serial, workerId) {
-    const device = aoaPanelState.devices.find(item =>
-        aoaDeviceSerial(item) === String(serial) && aoaDeviceWorker(item) === String(workerId));
+    const device = aoaDeviceFor(serial, workerId);
     if (!device) return null;
     const properties = {...(device.properties || {}), ...(device.aoa_context || device.properties?.aoa_context || {})};
     const model = device.model || properties.model || '';
@@ -225,8 +256,10 @@ function aoaReplaceOptions(select, entries, emptyLabel, keepMissing = false) {
     if (!select) return;
     const previous = select.value;
     const isDevice = select.matches('.ui-device-select');
-    const status = entry => entry.missing ? '（暂未枚举）' : '';
-    const visibleLabel = entry => (isDevice ? entry.value : entry.label) + status(entry);
+    const status = entry => [entry.missing ? '（暂未枚举）' : '', entry.status || '']
+        .filter(Boolean).join('');
+    const displaySerial = entry => entry.serial || entry.value;
+    const visibleLabel = entry => (isDevice ? displaySerial(entry) : entry.label) + status(entry);
     if (keepMissing && previous && !entries.some(entry => entry.value === previous)) {
         const label = select.selectedOptions[0]?.dataset.label || previous;
         entries = [{value: previous, label, missing: true}, ...entries];
@@ -238,7 +271,7 @@ function aoaReplaceOptions(select, entries, emptyLabel, keepMissing = false) {
     })) return;
     const options = entries.map(entry => {
         const option = isDevice
-            ? GmsUi.deviceOption(entry.value, entry.value, entry.label, status(entry))
+            ? GmsUi.deviceOption(entry.value, displaySerial(entry), entry.label, status(entry))
             : new Option(visibleLabel(entry), entry.value);
         option.dataset.label = entry.label;
         return option;
@@ -261,7 +294,10 @@ function aoaUsableDevices(workerId, recorder = false) {
 function aoaFillDeviceSelect(selectId, workerId, recorder = false, keepMissing = false) {
     const devices = aoaUsableDevices(workerId, recorder);
     aoaReplaceOptions(aoaEl(selectId), devices.map(device => ({
-        value: aoaDeviceSerial(device), label: aoaDeviceLabel(device),
+        value: aoaDeviceSerial(device), serial: aoaDeviceDisplaySerial(device),
+        label: aoaDeviceLabel(device),
+        // A lock isolated for review is visible before any click.
+        status: device.claim_status === 'review_required' ? '（占用待审核）' : '',
     })), recorder ? '（无 ADB 可用录制设备）' : '（该 Worker 无本地 USB 设备）', keepMissing);
 }
 
@@ -277,8 +313,7 @@ function aoaSyncDeviceOptions() {
 function aoaSyncAdbPauseFlag() {
     const workerId = aoaEl('aoa-record-worker')?.value || '';
     const serial = aoaEl('aoa-record-device')?.value || '';
-    const device = aoaPanelState.devices.find(item =>
-        aoaDeviceWorker(item) === workerId && aoaDeviceSerial(item) === serial);
+    const device = aoaDeviceFor(serial, workerId);
     const deviceState = String(
         device?.cluster_state || device?.state || device?.status || ''
     ).toLowerCase();
@@ -396,6 +431,16 @@ async function aoaLoadPanel() {
     aoaPanelState.loading = true;
     try {
         const data = await aoaApi('/api/devices/aoa/profiles');
+        aoaPanelState.recoveryScenes = data.recovery_scenes || {};
+        const scene = aoaEl('aoa-recovery-scene');
+        const filter = aoaEl('aoa-scene-filter');
+        const editing = scene.value || 'legacy';
+        const filtering = filter.value;
+        const entries = Object.entries(aoaPanelState.recoveryScenes);
+        scene.replaceChildren(...entries.map(([id, label]) => new Option(label, id)));
+        filter.replaceChildren(new Option('全部场景', ''), ...entries.map(([id, label]) => new Option(label, id)));
+        scene.value = entries.some(([id]) => id === editing) ? editing : 'legacy';
+        filter.value = filtering;
         aoaPanelState.profiles = data.profiles || [];
         aoaPanelState.loaded = true;
         aoaRenderProfiles();
@@ -411,11 +456,14 @@ async function aoaLoadPanel() {
 function aoaRenderProfiles() {
     const select = aoaEl('aoa-replay-profile');
     const previous = select?.value;
-    aoaReplaceOptions(select, aoaPanelState.profiles.map(profile => ({
+    const filter = aoaEl('aoa-scene-filter')?.value || '';
+    const profiles = aoaPanelState.profiles.filter(profile =>
+        !filter || (profile.recovery_scene || 'legacy') === filter);
+    aoaReplaceOptions(select, profiles.map(profile => ({
         value: profile.id,
-        label: `${profile.name}（${(profile.commands || []).length} 条）`,
+        label: `${profile.name}（${aoaPanelState.recoveryScenes[profile.recovery_scene] || '未分类'}）`,
     })), '（暂无配置）');
-    if (previous && aoaPanelState.profiles.some(profile => profile.id === previous)) {
+    if (previous && profiles.some(profile => profile.id === previous)) {
         select.value = previous;
     }
     aoaProfileSelectionChanged();
@@ -434,6 +482,45 @@ function aoaProfileSelectionChanged() {
         ? `${profile.name} · ${(profile.commands || []).length} 条命令 · ADB 等待 ${profile.wait_adb_seconds || 0}s · 更新 ${formatLocalTimestamp(profile.updated_at || profile.created_at, {precision: 'minute', fallback: '-'})}`
         : '暂无配置';
     node.title = node.textContent;
+}
+
+function aoaClearRecoveryEvidence() {
+    for (const key of ['firmware_compatibility', 'gsi_compatibility', 'semantic_template', 'calibration']) {
+        delete aoaPanelState.profileMetadata[key];
+    }
+    aoaPanelState.calibration = null;
+    aoaRenderCalibration();
+}
+
+function aoaSyncCompatibilityTools() {
+    const tools = aoaEl('aoa-compatibility-tools');
+    const gsiTools = aoaEl('aoa-gsi-declaration-tools');
+    if (!tools || !gsiTools) return;
+    const metadata = aoaPanelState.profileMetadata || {};
+    const isGsi = aoaEl('aoa-recovery-scene')?.value === 'gsi_launcher';
+    gsiTools.hidden = !isGsi && !metadata.gsi_compatibility;
+    tools.hidden = !isGsi && !metadata.firmware_compatibility && !metadata.gsi_compatibility;
+    if (tools.hidden) tools.open = false;
+}
+
+function aoaRecoverySceneChanged() {
+    if (aoaPanelState.running || aoaPanelState.recording) return;
+    aoaClearRecoveryEvidence();
+    aoaPanelState.profileMetadata = aoaHidMetadata();
+    aoaSyncCompatibilityTools();
+    aoaSetStatus('场景已改变；请重新录制或验证命令、触摸标定和兼容声明');
+}
+
+function aoaCopyProfileDraft() {
+    if (aoaPanelState.running || aoaPanelState.recording || !aoaSelectedProfile()) return;
+    aoaLoadSelectedProfile();
+    aoaPanelState.editingProfileId = '';
+    aoaPanelState.commandsProfileId = '';
+    aoaPanelState.hidSettingsProfileId = '';
+    aoaEl('aoa-profile-name').value = '';
+    aoaClearRecoveryEvidence();
+    aoaSyncCompatibilityTools();
+    aoaSetStatus('已复制为新草稿，请填写新名称并重新验证；不会继承原配置验证证据');
 }
 
 function aoaLoadSelectedProfile() {
@@ -652,10 +739,11 @@ async function aoaRecordingStart() {
     }
     aoaPanelState.commands = []; aoaPanelState.editingProfileId = '';
     aoaResetCommandComments();
-    delete aoaPanelState.profileMetadata.calibration;
+    aoaClearRecoveryEvidence();
     aoaPanelState.commandEdit = null;
     aoaPanelState.commandsProfileId = '';
     aoaPanelState.recording = true;
+    aoaEl('aoa-recovery-scene').disabled = true;
     aoaEl('aoa-record-start').disabled = true;
     // 停止按钮立即可点：启动路径可能没有 aoaSetBusy 周期来触发
     // aoaPlaybackButtonState 解禁（空闲态上次 busy 周期会把它禁用）。
@@ -667,6 +755,7 @@ async function aoaRecordingStart() {
 
 function aoaRecordingStop() {
     aoaPanelState.recording = false;
+    aoaEl('aoa-recovery-scene').disabled = aoaPanelState.running;
     if (aoaEl('aoa-record-start')) aoaEl('aoa-record-start').disabled = false;
     // 停止后回到空闲态：可点性交给 aoaPlaybackButtonState 的录制语义
     // （!recording → disabled），这里显式复位避免中间态漂移。
@@ -784,6 +873,7 @@ async function aoaSaveRecording() {
         aoaPanelState.commandsProfileId = result.profile.id;
         showToast(`已保存 AOA 配置：${result.profile.name}`, 'success');
         aoaSetStatus(`已保存 AOA 配置：${result.profile.name}`, 'success');
+        aoaEl('aoa-scene-filter').value = '';
         await aoaLoadPanel(); aoaEl('aoa-replay-profile').value = result.profile.id;
         aoaProfileSelectionChanged();
     } catch (error) {
@@ -818,6 +908,18 @@ function aoaShowResult(title, payload) {
     box.textContent = parts.join(' · '); box.hidden = false;
 }
 
+// A replay target whose claim is isolated for review must be audited from the
+// device list first: a human releases it there, and /recover is not dispatched
+// against it (the backend refuses an unconfirmed claim with 409).
+function aoaReplayTargetBlocked(worker, device) {
+    const target = aoaDeviceFor(device, worker);
+    if (target?.claim_status !== 'review_required') return false;
+    showToast(`设备 ${aoaDeviceDisplaySerial(target)} 的占用待审核，`
+        + '请到设备列表核对后执行「审核释放」，完成后再回放', 'warning');
+    aoaSetStatus('目标设备占用待审核', 'warning');
+    return true;
+}
+
 async function aoaReplaySelected(profileId = '') {
     if (aoaPanelState.running) return;
     if (!aoaCommandEditFinish()) return;
@@ -825,6 +927,7 @@ async function aoaReplaySelected(profileId = '') {
     const device = aoaEl('aoa-replay-device')?.value;
     const profile = profileId ? aoaPanelState.profiles.find(item => item.id === profileId) : aoaSelectedProfile();
     if (!worker || !device || !profile) { showToast('请选择目标 Worker、设备和 AOA 配置', 'warning'); return; }
+    if (aoaReplayTargetBlocked(worker, device)) return;
     const commands = [...(aoaPanelState.commandsProfileId === profile.id
         ? aoaPanelState.commands : profile.commands || [])].map(command => String(command).trim()).filter(Boolean);
     if (!commands.length) { showToast('当前命令列表为空，请先添加命令', 'warning'); return; }
@@ -869,6 +972,21 @@ async function aoaReplaySelected(profileId = '') {
         aoaSetStatus(result?.success === false ? '回放未完成' : '回放完成',
             result?.success === false ? 'error' : 'success');
     } catch (error) {
+        if (error.claimReviewRequired) {
+            // The guard refused because the lock is isolated for review, so the
+            // local list was stale (or the claim is keyed differently). Point to
+            // the audit path, refresh the list, and never release from here.
+            const target = aoaDeviceFor(device, worker);
+            const serial = target ? aoaDeviceDisplaySerial(target) : device;
+            const message = `设备 ${serial} 的占用已隔离待审核，请回设备列表核对后执行「审核释放」`;
+            showToast(message, 'warning');
+            aoaShowResult(`回放未开始：${profile.name}`, {error: message});
+            aoaSetStatus('目标设备占用待审核', 'warning');
+            if (typeof loadDevicesManagement === 'function') {
+                Promise.resolve(loadDevicesManagement()).catch(() => {});
+            }
+            return;
+        }
         aoaShowResult(`回放失败：${profile.name}`, {error: error.message});
         aoaSetStatus(`回放失败：${error.message}`, 'error');
     } finally {

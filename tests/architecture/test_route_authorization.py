@@ -76,6 +76,7 @@ _AUTH_CALL_MARKERS = (
     "get_client_id_from_request",
     "owner_id_from_request",
     "principal_owner_id",
+    "request_owner_scope",
     "_authenticate",
     "authenticate_worker",
     "validate_websocket_request",

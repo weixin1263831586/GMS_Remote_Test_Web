@@ -171,8 +171,24 @@ def create_profile(request: Request, body: dict[str, Any]):
 def list_profiles(request: Request):
     user, store = _store_for(request)
     include_all = user.role == "admin" and request.query_params.get("all") == "1"
-    return {"success": True,
-            "profiles": store.list_profiles(principal_owner_id(request), include_all)}
+    from foundation.aoa_recovery_policy import RECOVERY_SCENES, recovery_scene, recovery_stages
+
+    profiles = store.list_profiles(principal_owner_id(request), include_all)
+    stage = request.query_params.get("stage")
+    if stage not in (None, "firmware_wizard", "gsi_launcher"):
+        raise ApiError.invalid_semantics("Invalid AOA recovery stage")
+    items = []
+    for profile in profiles:
+        metadata = profile.get("metadata") or {}
+        try:
+            scene = recovery_scene(metadata)
+            stages = recovery_stages(metadata, profile.get("commands"))
+        except ValueError:
+            # Retain malformed historical records for manual repair, not automation.
+            scene, stages = "legacy", []
+        if stage is None or stage in stages:
+            items.append({**profile, "recovery_scene": scene, "recovery_stages": stages})
+    return {"success": True, "profiles": items, "recovery_scenes": RECOVERY_SCENES}
 
 
 @router.get("/profiles/{profile_id}")
@@ -323,7 +339,11 @@ async def recover(request: Request, body: dict[str, Any]):
     if (payload.get("aoa_mapping_policy") == "unsupported"
             and any(c.kind in {"click", "longClick", "swipe"}
                     for c in aoa_profile.parse_profile_commands(commands))):
-        raise ApiError.conflict("目标环境未匹配已验证映射，请采集目标设备环境并重新标定")
+        raise ApiError.conflict(
+            "目标环境未匹配已验证映射，请采集目标设备环境并重新标定",
+            details={"reason": "aoa_mapping_not_verified"},
+            next_actions=({"action": "在目标设备上重新采集环境并完成触摸标定"},),
+        )
     return await cluster_port.submit_device_action(request, payload)
 
 

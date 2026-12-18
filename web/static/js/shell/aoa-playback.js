@@ -158,7 +158,7 @@ async function aoaPlaybackControlRequest(action) {
 async function aoaWaitPlaybackEventOrTimeout(controlId, action) {
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, 500));
         if (aoaPanelState.playbackControlId !== controlId) return true;   // 回放已重置/结束
         if (aoaPanelState.playbackPending !== action) return true;        // 事件已解除 pending
     }

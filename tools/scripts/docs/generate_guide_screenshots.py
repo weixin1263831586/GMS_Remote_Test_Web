@@ -573,7 +573,6 @@ def capture_ats(page) -> None:
     frame.locator('html[data-initial-data-state="settled"]').wait_for()
     frame.locator('[data-workflow="create"]').click()
     frame.locator('#automation-flash-mode').select_option('build')
-    frame.locator('#task-wizard-next').click()
     child = page.locator('#automation-frame').element_handle().content_frame()
     child.evaluate("""() => {
       const demoOption = (id, label, value) => {
@@ -584,16 +583,15 @@ def capture_ats(page) -> None:
       demoOption('automation-profile', 'Android 16 CTS（演示）', 'demo-profile');
       demoOption('build-server', 'builder@192.0.2.20', 'demo-build');
       demoOption('build-template', 'Android 固件构建模板（演示）', 'demo-template');
-      demoOption('build-workspace', '/srv/android16', '/srv/android16');
+      demoOption('build-sdk-source', 'Android 16（/srv/android16）', 'demo-sdk');
       demoOption('build-lunch-target', 'rk3576-userdebug', 'rk3576-userdebug');
       document.getElementById('build-lunch-target').disabled = false;
       demoOption('automation-worker', 'Controller（演示）', 'ats-worker-controller');
       demoOption('automation-test-suite', 'CTS 16_r2（演示）', 'cts-16-r2');
     }""")
     annotate(child, [
-        ('1', '.task-wizard-steps'), ('2', '#build-workspace'),
-        ('3', '#build-lunch-target'), ('4', '#automation-worker'),
-        ('5', '#automation-test-suite'),
+        ('1', '.task-wizard-steps'), ('2', '#build-sdk-source'),
+        ('3', '#build-lunch-target'), ('4', '#build-command'),
     ])
     capture(page, 'ats-create-run.png')
     frame.locator('#workflow-pane-create .modal-close').click()

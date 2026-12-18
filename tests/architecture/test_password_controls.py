@@ -2,9 +2,9 @@
 import re
 from pathlib import Path
 
-from foundation.browser_assets import version_browser_assets
-
 from lxml import html
+
+from foundation.browser_assets import version_browser_assets
 
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -64,6 +65,135 @@ def test_local_build_job_completes_and_discovers_artifact(tmp_path: Path):
     assert job["status"] == "completed"
     assert job["artifacts"][0]["path"].endswith("out/update.img")
     assert "done" in service.tail_log(job["id"], lines=20)
+
+
+def test_poll_excludes_stale_backup_images_from_before_the_launch(tmp_path: Path):
+    """A pre-launch backup `Image-*/update.img` must not shadow the fresh image.
+
+    A broad `Image-*/update.img` glob also matches manually kept backup
+    directories such as `Image-<product>-before-keymint-fix-<date>`. The
+    launch script is the freshness baseline, so only outputs written during
+    this attempt are discovered and the flash stage sees exactly one
+    `update.img`.
+    """
+    workspace = tmp_path / "workspace"
+    stale_dir = workspace / "rockdev" / "Image-rk3588_a17-before-keymint-fix-20261026-163853"
+    stale_dir.mkdir(parents=True)
+    stale = stale_dir / "update.img"
+    stale.write_bytes(b"stale backup")
+    yesterday = time.time() - 86_400
+    os.utime(stale, (yesterday, yesterday))
+
+    config_path = tmp_path / "build_servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "id": "local",
+                        "backend": "local",
+                        "workspace_root": str(tmp_path),
+                    }
+                ],
+                "templates": [
+                    {
+                        "id": "demo",
+                        "server_id": "local",
+                        "workspace": str(workspace),
+                        "command": (
+                            "mkdir -p rockdev/Image-rk3588_a17"
+                            " && echo firmware > rockdev/Image-rk3588_a17/update.img"
+                        ),
+                        "timeout_sec": 30,
+                        "artifact_patterns": ["rockdev/Image-*/update.img"],
+                        "parameters_schema": {},
+                        "enabled": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    service = BuildService(
+        store=BuildStore(tmp_path / "build.sqlite3"),
+        config_path=config_path,
+    )
+
+    job = service.create_job({"server_id": "local", "template_id": "demo", "owner": "tester", "actor_id": "tester"})
+    for _ in range(20):
+        job = service.poll_job(job["id"])
+        if job["status"] != "running":
+            break
+        time.sleep(0.2)
+
+    assert job["status"] == "completed"
+    assert [item["path"] for item in job["artifacts"]] == [
+        str(workspace / "rockdev" / "Image-rk3588_a17" / "update.img")
+    ]
+
+
+def test_poll_narrowes_image_wildcard_to_the_products_this_build_made(tmp_path: Path):
+    """`Image-*` matches only the product directory this build produced.
+
+    A build step can refresh sibling backup directories (for example a
+    repack that touches `Image-<product>-before-keymint-fix-<date>`), so a
+    freshness filter alone cannot separate them. The lunch result is
+    authoritative in `out/target/product/<product>`, and the wildcard is
+    resolved to that product's `Image-<product>` directory only.
+    """
+    workspace = tmp_path / "workspace"
+    backup_dir = workspace / "rockdev" / "Image-rk3588_a17-before-keymint-fix-20261026-163853"
+    backup_dir.mkdir(parents=True)
+    (backup_dir / "update.img").write_bytes(b"stale backup")
+
+    config_path = tmp_path / "build_servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "id": "local",
+                        "backend": "local",
+                        "workspace_root": str(tmp_path),
+                    }
+                ],
+                "templates": [
+                    {
+                        "id": "demo",
+                        "server_id": "local",
+                        "workspace": str(workspace),
+                        "command": (
+                            "touch rockdev/Image-rk3588_a17-before-keymint-fix-20261026-163853/update.img"
+                            " && mkdir -p out/target/product/rk3588_a17 rockdev/Image-rk3588_a17"
+                            " && echo x > out/target/product/rk3588_a17/build.prop"
+                            " && echo firmware > rockdev/Image-rk3588_a17/update.img"
+                        ),
+                        "timeout_sec": 30,
+                        "artifact_patterns": ["rockdev/Image-*/update.img"],
+                        "parameters_schema": {},
+                        "enabled": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    service = BuildService(
+        store=BuildStore(tmp_path / "build.sqlite3"),
+        config_path=config_path,
+    )
+
+    job = service.create_job({"server_id": "local", "template_id": "demo", "owner": "tester", "actor_id": "tester"})
+    for _ in range(20):
+        job = service.poll_job(job["id"])
+        if job["status"] != "running":
+            break
+        time.sleep(0.2)
+
+    assert job["status"] == "completed"
+    assert [item["path"] for item in job["artifacts"]] == [
+        str(workspace / "rockdev" / "Image-rk3588_a17" / "update.img")
+    ]
 
 
 def test_separate_workers_start_a_queued_job_only_once(tmp_path: Path):
@@ -501,3 +631,34 @@ def test_open_build_artifact_keeps_a_reader_error_as_its_own(tmp_path: Path):
             (job["id"],),
         )
         raise RuntimeError("reader stopped")
+
+@pytest.mark.parametrize("claim_first", [False, True])
+def test_queued_patch_evidence_migration_is_fenced_across_store_restart(tmp_path, claim_first):
+    path = tmp_path / "build.sqlite3"
+    first = BuildStore(path)
+    manifest = {"gerrit_patch": {"change_id": "123", "patchset": "1"}}
+    job = first.create_job({
+        "id": "build_legacy", "server_id": "ssh", "template_id": "demo",
+        "owner": "alice", "actor_id": "automation:run1", "status": "queued",
+        "automation_run_id": "run1", "source_key": "automation-build:run1",
+        "manifest_json": json.dumps(manifest),
+    })
+    identity = {"projects": [{"project": "android", "repo_path": "device/common"}]}
+    compatibility = {"status": "compatible", "patches": []}
+    restarted = BuildStore(path)
+    if claim_first:
+        assert restarted.claim_queued_job(job["id"], server_id="ssh", max_concurrent=1)
+        with pytest.raises(ValueError, match="changed during"):
+            first.migrate_queued_patch_evidence(job, identity, compatibility)
+        assert json.loads(restarted.get_job(job["id"])["manifest_json"]) == manifest
+    else:
+        migrated = restarted.migrate_queued_patch_evidence(job, identity, compatibility)
+        assert json.loads(migrated["manifest_json"]) == {
+            **manifest, "project_identity": identity, "patch_compatibility": compatibility,
+        }
+        with pytest.raises(ValueError, match="changed during"):
+            first.migrate_queued_patch_evidence(job, identity, compatibility)
+        claimed = first.claim_queued_job(job["id"], server_id="ssh", max_concurrent=1)
+        assert json.loads(claimed["manifest_json"])["project_identity"] == identity
+        with pytest.raises(ValueError, match="immutable"):
+            restarted.update_job(job["id"], manifest_json="{}")

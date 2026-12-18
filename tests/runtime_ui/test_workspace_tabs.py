@@ -183,7 +183,13 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                     with self.subTest(page=name, width=width):
                         page.evaluate("name => switchPage(name, null)", name)
                         child = self.frame_for(page, '#' + frame_id)
-                        child.wait_for_function("document.documentElement.classList.contains('ui-workspace-viewport')")
+                        # Every embedded page declares ui-workspace-viewport on
+                        # its static <html>, so the class alone matches while the
+                        # streamed body is still parsing. The measurement needs
+                        # the parsed body and its header.
+                        child.wait_for_function("""() => document.body
+                            && document.documentElement.classList.contains('ui-workspace-viewport')
+                            && document.querySelector('.workspace-header, body > header')""")
                         result = child.evaluate("""() => {
                             const header = document.querySelector('.workspace-header, body > header');
                             const root = document.documentElement;
@@ -282,7 +288,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                 for name, frame_id in WORKSPACES:
                     with self.subTest(page=name, width=width):
                         page.evaluate('name => switchPage(name, null)', name)
-                        tablist = page.frame_locator('#' + frame_id).locator('.workspace-tabs')
+                        tablist = page.frame_locator('#' + frame_id).locator('.workspace-header:not(.workspace-header--content) > .workspace-tabs')
                         expect(tablist).to_be_visible()
                         self.frame_for(page, '#' + frame_id).wait_for_load_state('domcontentloaded')
                         expect(page.locator('#' + frame_id)).to_be_visible(timeout=15000)
@@ -479,40 +485,31 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_ats_closed_trace_drawer_does_not_block_sidebar_navigation(self):
-        """A translated, closed drawer still has a box; only its open state blocks navigation."""
+    def test_ats_run_workspace_is_not_a_modal(self):
+        """Run subviews use shared tabs without blocking shell navigation."""
         page = self.new_page()
         try:
             self.goto_shell(page)
             self.close_initial_modals(page)
-            page.set_viewport_size({'width': 1440, 'height': 960})
-            sidebar = page.locator('#sidebar-nav')
-            ats = sidebar.locator('[data-page="automation"]')
-            ats.click()
+            page.locator('#sidebar-nav [data-page="automation"]').click()
             frame = self.frame_for(page, '#automation-frame')
             frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
-            drawer = page.frame_locator('#automation-frame').locator('#ats-trace-drawer')
-            expect(drawer).to_have_attribute('aria-hidden', 'true')
-            self.assertTrue(drawer.evaluate('node => node.getClientRects().length > 0'))
+            expect(frame.locator('#ats-trace-drawer')).to_have_count(0)
+            frame.evaluate("""() => {
+                selectedRunId = 'ats-tab-test';
+                selectedRunRecord = {id: selectedRunId, status: 'queued'};
+                switchWorkflowPane('events', {load:false});
+                syncRunView();
+            }""")
+            expect(frame.locator('#workflow-pane-events')).to_be_visible()
             self.assertFalse(frame.evaluate('GmsWorkspaceTabs.hasModal()'))
-            tabs = page.frame_locator('#automation-frame').locator('.workflow-tabs [role="tab"]')
-            selected = tabs.evaluate_all("nodes => nodes.findIndex(node => node.getAttribute('aria-selected') === 'true')")
-            expect(tabs.nth(selected)).to_be_focused()
-            frame.evaluate('openTrace()')
-            expect(drawer).to_have_attribute('aria-hidden', 'false')
-            self.assertTrue(frame.evaluate('GmsWorkspaceTabs.hasModal()'))
-            page.keyboard.press('ArrowDown')
-            expect(ats).to_have_class(re.compile(r'\bactive\b'))
-            page.keyboard.press('Escape')
-            expect(drawer).to_have_attribute('aria-hidden', 'true')
-            self.assertFalse(frame.evaluate('GmsWorkspaceTabs.hasModal()'))
-            expect(tabs.nth(selected)).to_be_focused()
+            tabs = frame.locator('#ats-run-tabs [role="tab"]')
+            tabs.first.focus()
             page.keyboard.press('ArrowRight')
-            expect(tabs.nth(1 - selected)).to_have_attribute('aria-selected', 'true')
-            page.keyboard.press('ArrowDown')
-            expect(ats).not_to_have_class(re.compile(r'\bactive\b'))
-            page.keyboard.press('ArrowUp')
-            expect(ats).to_have_class(re.compile(r'\bactive\b'))
+            expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+            expect(frame.locator('#ats-run-view-build')).to_be_visible()
+            frame.locator('#ats-run-back').click()
+            expect(frame.locator('#workflow-pane-events')).to_be_hidden()
         finally:
             page.close()
 
@@ -545,7 +542,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
 
             def open_tabs(name, frame_id):
                 page.evaluate('name => switchPage(name, null)', name)
-                bar = page.frame_locator('#' + frame_id).locator('.workspace-tabs')
+                bar = page.frame_locator('#' + frame_id).locator('.workspace-header:not(.workspace-header--content) > .workspace-tabs')
                 expect(bar).to_be_visible()
                 frame = self.frame_for(page, '#' + frame_id)
                 frame.wait_for_load_state('domcontentloaded')

@@ -253,13 +253,15 @@ def factory_reset_with_runner(
         dispatch([*fastboot, "erase", "cache"], 120)
 
         for _ in range(3):
-            dispatch([*fastboot, "reboot"], 30)
+            reboot_accepted = dispatch([*fastboot, "reboot"], 30)
             still_in_fastboot = False
             for _ in range(6):
                 listing = probe(listing_command)
                 if listing.ok and not remote_work_unconfirmed(listing):
                     if not fastboot_lists_serial(listing, serial):
-                        return outcome("已擦除 userdata 并重启，设备正在重新开机", success=True)
+                        if reboot_accepted:
+                            return outcome("已擦除 userdata 并重启，设备正在重新开机", success=True)
+                        return outcome("擦除完成，重启被拒绝且设备已离线，请核对设备", unconfirmed=True)
                     still_in_fastboot = True
                 time.sleep(3)
             if not still_in_fastboot:

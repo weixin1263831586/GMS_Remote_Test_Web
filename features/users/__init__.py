@@ -16,6 +16,13 @@ from .clients import (
     resolve_client_display_id,
     resolve_tailscale_device_host,
 )
+from .config_api import (
+    get_client_config,
+    get_config,
+    get_opengrok_config,
+    get_tailscale_status,
+    update_config,
+)
 from .device_groups import (
     auto_assign_new_devices,
     build_automatic_device_group,
@@ -44,11 +51,15 @@ __all__ = [
     "current_username_for_request",
     "enforce_exclusive_device_group",
     "format_client_display_id",
+    "get_client_config",
     "get_client_display_id_from_request",
     "get_client_id_from_request",
     "get_client_ip",
     "get_client_source",
     "get_client_username_from_request",
+    "get_config",
+    "get_opengrok_config",
+    "get_tailscale_status",
     "hide_sensitive_info",
     "is_manual_username_fallback_error",
     "list_users",
@@ -65,4 +76,5 @@ __all__ = [
     "save_device_groups",
     "save_workspace_context",
     "soc_series",
+    "update_config",
 ]

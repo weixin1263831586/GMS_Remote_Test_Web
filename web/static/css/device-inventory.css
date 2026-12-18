@@ -1,6 +1,5 @@
 .inventory-stat .page-stat-value { color: var(--text-primary); }
 .inventory-stat small { display: block; color: var(--text-muted);  margin-top: 3px; line-height: 1.2; }
-.ui-workspace-toolbar.inventory-toolbar { column-gap: calc(var(--ui-spacing-sm) + var(--ui-spacing-xs)); }
 .inventory-toolbar > .inventory-filters { flex: 0 1 calc(600px + 4 * var(--ui-spacing-sm)); max-width: 100%; }
 .inventory-filters > select, .inventory-group-actions > select { flex: 0 0 120px; width: 120px; min-width: 120px; max-width: 120px; }
 .inventory-toolbar > .inventory-group-actions { margin-inline-start: 0; flex-wrap: nowrap; }

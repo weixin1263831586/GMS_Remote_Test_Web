@@ -14,18 +14,23 @@ from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
 from foundation.runtime_contracts import resolve_test_task_identity
+from foundation.task_lifecycle import idempotency_key, validate_transition
 from foundation.task_mirror import (
+    bound_task_registry,
     ensure_task_outbox,
     flush_task_outbox,
+    quarantined_outbox_head,
+    reconcile_task_outbox_conflict,
     register_task_outbox_path,
     stage_task_mirror,
+    summarize_task_outbox,
 )
 from foundation.timestamps import utc_iso as utc_now
 
 from ..admission import worker_admission_state
 from ..config import normalize_max_jobs
 from ..jobs.requests import ClusterJobRequestRepositoryMixin
-from ..operation_guards import release_current_operation_claim
+from ..operation_guards import claim_conflict_message, release_current_operation_claim
 from . import schema
 from .claims import ClusterClaimRepositoryMixin
 from .commands import ClusterCommandRepositoryMixin
@@ -122,7 +127,53 @@ class ClusterRepository(
 
     def flush_task_status_events(self) -> int:
         """Deliver committed job events via the shared durable projection journal."""
-        return flush_task_outbox(self.db_path)
+        delivered = flush_task_outbox(self.db_path)
+        for item in summarize_task_outbox(self.db_path).get("conflicts") or []:
+            if item.get("kind") != "cluster_job":
+                continue
+            self.repair_outbox_conflict(
+                seq=int(item["seq"]),
+                expected_reason=str(item.get("conflict_reason") or ""),
+            )
+        return delivered
+
+    def repair_outbox_conflict(self, *, seq: int, expected_reason: str) -> bool:
+        """Redeliver one quarantined cluster job receipt after verifying the row.
+
+        The receipt itself is not edited. A reason that does not match the
+        quarantine is refused. The projection is delivered only while the job
+        row still records the quarantined status under the same owner and
+        acting principal that creation recorded.
+        """
+        reason = str(expected_reason or "").strip()
+        if not reason:
+            return False
+        row = quarantined_outbox_head(self.db_path, seq=seq, expected_reason=reason)
+        if row is None or row["kind"] != "cluster_job":
+            return False
+        with self.connect() as conn:
+            job = conn.execute(
+                "SELECT status, owner_id, actor_id FROM cluster_jobs WHERE id=?",
+                (str(row["task_id"]),),
+            ).fetchone()
+        if (
+            job is None
+            or str(job["status"]) != str(row["status"])
+            or str(job["owner_id"] or "") != str(row["owner_id"] or "")
+            or str(job["actor_id"] or "") != str(row["actor_id"] or "")
+        ):
+            return False
+        registry = bound_task_registry()
+        if registry is None:
+            return False
+        durable_id = idempotency_key("cluster_job", row["task_id"], owner_id=row["owner_id"])
+        record = registry.get(durable_id, owner_id=row["owner_id"])
+        if record is None or record.actor_id != row["actor_id"]:
+            return False
+        target = str(row["status"])
+        if record.status != target and not validate_transition("cluster_job", record.status, target):
+            return False
+        return reconcile_task_outbox_conflict(self.db_path, seq=int(seq), expected_reason=reason)
 
     @staticmethod
     def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -232,6 +283,14 @@ class ClusterRepository(
             }
             if requested_keys != reservation_devices:
                 raise ValueError("test devices do not match the active reservation")
+            with self.connect() as conn:
+                anchors = self._reservation_claim_fences(conn, reservation_id)
+            claim_records = self.claims.list_by_source(reservation_source)
+            if (not anchors or set(anchors) != {
+                (row["device_key"], row["id"], row["generation"]) for row in claim_records
+            } or not set(device_keys) <= {item[0] for item in anchors}):
+                raise ValueError("original reservation claims changed; cannot acquire replacement leases")
+            device_keys = [item[0] for item in anchors]
             transferred = self.claims.transfer(
                 reservation_source,
                 job_source,
@@ -239,12 +298,12 @@ class ClusterRepository(
                 ttl_seconds=self.claim_lease_ttl_seconds,
                 owner_id=owner_id,
                 device_keys=device_keys,
+                expected_leases=anchors,
             ) > 0
-            if transferred:
-                claim_records = [
-                    claim for key in device_keys
-                    if (claim := self.claims.active_claim(key)) is not None
-                ]
+            if not transferred:
+                raise ValueError("original reservation claims changed; cannot acquire replacement leases")
+            claim_records = [{**row, "source_id": job_source, "source_type": "cluster-job"}
+                             for row in claim_records]
         if not transferred:
             acquired, claim_records = self.claims.acquire(
                 devices,
@@ -256,13 +315,17 @@ class ClusterRepository(
             )
             if not acquired:
                 owner = claim_records[0].get("username") or claim_records[0].get("owner_id")
-                raise ValueError(f"device is already claimed by {owner}")
+                raise ValueError(claim_conflict_message(claim_records[0], owner=owner))
         try:
             return self._create_job_with_leases_metadata(
                 {**data, "_job_id": job_id, "_claim_records": claim_records}
             )
         except Exception:
-            release_claim = True
+            # The metadata commit may have succeeded before a read/response failed.
+            # Never restore or release device ownership of a durable Job.
+            if self.get_job(job_id):
+                raise
+            release_claim = not transferred
             if transferred:
                 restored = self.claims.transfer(
                     job_source,
@@ -271,8 +334,13 @@ class ClusterRepository(
                     ttl_seconds=6 * 60 * 60,
                     owner_id=owner_id,
                     device_keys=device_keys,
+                    expected_leases=anchors,
                 )
-                release_claim = restored <= 0
+                if restored <= 0:
+                    self.claims.isolate_task_anchors(
+                        anchors, owner_id=owner_id, source_id=job_source,
+                        reason="Reservation transfer rollback not confirmed",
+                    )
             if release_claim:
                 release_current_operation_claim(
                     self,

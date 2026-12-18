@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 import signal
 
+from foundation.common_utils import strip_ansi_codes
+
 
 # ANSI 转义序列（颜色/光标控制/回车）：kkagent 的 stderr 日志即使设了
 # NO_COLOR 也可能残留控制符，入库前统一剥除，避免 Web 端显示乱码。
@@ -20,7 +22,7 @@ _ISO_TS_RE = re.compile(
 
 
 def strip_ansi(text: str) -> str:
-    return ANSI_ESCAPE_RE.sub("", text).strip()
+    return strip_ansi_codes(text).replace("\r", "").strip()
 
 
 def normalize_log_timestamps(text: str) -> str:

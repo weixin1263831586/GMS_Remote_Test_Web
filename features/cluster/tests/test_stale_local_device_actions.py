@@ -72,7 +72,7 @@ def _claim_for(repository: ClusterRepository, operation_id: str, owner_id: str) 
     )
 
 
-def test_orphaned_local_aoa_command_fails_and_releases_claim(tmp_path):
+def test_orphaned_local_aoa_command_fails_and_isolates_claim(tmp_path):
     repository = _repository(tmp_path)
     records = _claim_for(repository, "op-orphan-1", "gms")
     command = _create_local_aoa_command(
@@ -89,8 +89,7 @@ def test_orphaned_local_aoa_command_fails_and_releases_claim(tmp_path):
     current = repository.get_command(command["id"])
     assert current["status"] == "failed"
     assert "restart" in (current.get("error") or "")
-    assert repository.claims.active_claim(
-        "ats-worker-controller:RK3576GMS1") is None
+    assert repository.claims.held_claim("ats-worker-controller:RK3576GMS1")["status"] == "review_required"
 
 
 def test_stale_sweep_without_tokens_keeps_a_reused_source(tmp_path):
@@ -203,3 +202,22 @@ def test_double_sweep_is_idempotent(tmp_path):
     assert first.claims.active_claim("ats-worker-controller:RK3576GMS1") is None
     assert second.fail_stale_local_device_actions() == []
     assert second.get_command(command["id"])["status"] == "failed"
+
+
+def test_startup_sweep_isolates_fresh_orphans_immediately(tmp_path):
+    """启动时的零秒阈值：上一进程留下的运行中行不必等完整 AOA 预算。"""
+    repository = _repository(tmp_path)
+    records = _claim_for(repository, "op-restart-1", "gms")
+    command = _create_local_aoa_command(
+        repository, "op-restart-1",
+        lease_tokens=repository.claim_fencing_tokens(records, "op-restart-1"),
+    )
+    repository.start_local_command(command["id"])
+
+    # 未老化：周期 sweep 仍然保守不动，只有启动收口（0 秒）会清理。
+    assert repository.fail_stale_local_device_actions() == []
+    failed = repository.fail_stale_local_device_actions(max_age_seconds=0)
+
+    assert [item["command_id"] for item in failed] == [command["id"]]
+    assert repository.get_command(command["id"])["status"] == "failed"
+    assert repository.claims.held_claim("ats-worker-controller:RK3576GMS1")["status"] == "review_required"

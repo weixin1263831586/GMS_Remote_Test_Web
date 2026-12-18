@@ -6,11 +6,26 @@ import sqlite3
 from collections import Counter
 from contextlib import closing
 from dataclasses import asdict
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from foundation.redaction import redact_sensitive_text
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, register_task_kind, validate_transition
-from foundation.task_mirror import flush_task_outbox, stage_task_mirror
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    TaskScope,
+    idempotency_key,
+    register_task_kind,
+    validate_transition,
+)
+from foundation.task_mirror import (
+    bound_task_registry,
+    flush_task_outbox,
+    quarantined_outbox_head,
+    reconcile_task_outbox_conflict,
+    stage_task_mirror,
+    summarize_task_outbox,
+)
 from foundation.timestamps import utc_iso_offset as utc_now
 
 from . import mainline_records as mr
@@ -43,12 +58,46 @@ GMS_UPDATE_SCAN = register_task_kind(TaskKindContract(
 ))
 
 
+def repair_scan_outbox_conflict(path, *, seq: int, expected_reason: str) -> bool:
+    """Redeliver a quarantined GMS scan projection after checking run state truth."""
+    reason = str(expected_reason or '').strip()
+    db_path = Path(path)
+    row = quarantined_outbox_head(db_path, seq=seq, expected_reason=reason)
+    if row is None or row['kind'] != 'gms_update_scan':
+        return False
+    with closing(connect(db_path)) as conn:
+        run = conn.execute(
+            'SELECT state FROM gms_update_scan_runs WHERE id=?',
+            (str(row['task_id']),),
+        ).fetchone()
+    if run is None or str(run[0]) != str(row['status']) or str(row['owner_id'] or ''):
+        return False
+    registry = bound_task_registry()
+    if registry is None:
+        return False
+    durable_id = idempotency_key('gms_update_scan', row['task_id'], owner_id='')
+    record = registry.get(durable_id, owner_id='')
+    if record is None or record.actor_id != str(row['actor_id'] or ''):
+        return False
+    target = str(row['status'])
+    if record.status != target and not validate_transition('gms_update_scan', record.status, target):
+        return False
+    return reconcile_task_outbox_conflict(db_path, seq=int(seq), expected_reason=reason)
+
+
 def flush_scan_events(path) -> None:
-    """Deliver committed scan states without changing the domain outcome."""
+    """Deliver committed scan states and repair provably valid outbox conflicts."""
     if not path:
         return
     try:
-        flush_task_outbox(path)
+        db_path = Path(path)
+        flush_task_outbox(db_path)
+        for item in summarize_task_outbox(db_path).get('conflicts') or []:
+            repair_scan_outbox_conflict(
+                db_path,
+                seq=int(item['seq']),
+                expected_reason=str(item.get('conflict_reason') or ''),
+            )
     except (OSError, sqlite3.Error):
         logging.getLogger(__name__).exception("GMS scan task event delivery failed; retained for replay")
 

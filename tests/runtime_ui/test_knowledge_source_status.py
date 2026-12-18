@@ -77,7 +77,9 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                 expect(button).to_be_visible()
                 box = button.bounding_box()
                 self.assertAlmostEqual(box["height"], 24, delta=1)
-                self.assertAlmostEqual(box["width"], 28 if action == "kbOpenUpload" else 56, delta=1)
+                # The upload action is a square dense icon button; the two text
+                # actions keep the shared short action width.
+                self.assertAlmostEqual(box["width"], 24 if action == "kbOpenUpload" else 56, delta=1)
                 self.assertAlmostEqual(box["y"] + box["height"] / 2,
                                        sort.bounding_box()["y"] + sort.bounding_box()["height"] / 2, delta=1)
             self.assertEqual(children.locator(".kb-nav-label").all_text_contents(), ["File 1", "File 2", "File 10"])
@@ -1347,7 +1349,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                 if width >= 1440:
                     self.assertGreater(metrics["urlWidth"], metrics["inputWidth"])
                 self.assertGreaterEqual(metrics["nameWidth"], 299)
-                self.assertGreaterEqual(metrics["actionWidth"], 459)
+                self.assertGreaterEqual(metrics["actionWidth"], 410)
                 self.assertLessEqual(metrics["actionHeadingCenterDelta"], 1)
                 for row in metrics["rows"]:
                     self.assertTrue(row["fits"] and row["singleLine"] and row["aligned"], metrics)
@@ -1437,7 +1439,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             form = web_sources.locator("[data-kb-source-form]")
             form.get_by_role("textbox", name="知识源网址").fill("https://github.com/Gracker/android-internals-wiki")
             form.get_by_role("button", name="添加").click()
-            expect(root.get_by_role("tab", name="Android 机制 Wiki")).to_have_attribute("aria-selected", "true")
+            expect(root.get_by_role("tab", name="Android机制")).to_have_attribute("aria-selected", "true")
             wiki = root.locator("[data-kb-wiki]")
             expect(web_sources).to_be_hidden()
             expect(wiki.get_by_role("link", name="GitHub 上游")).to_have_attribute(

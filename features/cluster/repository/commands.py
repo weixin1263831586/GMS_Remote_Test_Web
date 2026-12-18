@@ -13,6 +13,7 @@ from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
 from foundation.error_model import ApiError
 from foundation.log_setup import request_correlation
 from foundation.remote_execution import device_result_unconfirmed
+from foundation.system_event_port import record_run_system_event
 from foundation.task_mirror import stage_task_mirror
 from foundation.timestamps import utc_iso, utc_now
 
@@ -29,6 +30,33 @@ from ..state_machine import (
 
 
 logger = logging.getLogger(__name__)
+
+
+def command_automation_run_id(
+    payload: dict[str, Any] | None, request_json: str = '', operation_id: str = '',
+) -> str:
+    """Resolve the automation run a Worker command belongs to, if any."""
+    payload = payload if isinstance(payload, dict) else {}
+    for key in ('automation_run_id', 'wifi_run_id'):
+        value = str(payload.get(key) or '').strip()
+        if value:
+            return value
+    if request_json:
+        try:
+            request = json.loads(request_json)
+        except (TypeError, ValueError):
+            request = {}
+        if isinstance(request, dict):
+            value = str(request.get('automation_run_id') or '').strip()
+            if value:
+                return value
+    operation = str(operation_id or '')
+    if operation.startswith('automation:'):
+        parts = operation.split(':')
+        candidate = parts[1] if len(parts) >= 2 else ''
+        if candidate.startswith('ats_'):
+            return candidate
+    return ''
 
 
 def _stop_exit_confirmed(result: Any) -> bool:
@@ -63,6 +91,17 @@ class ClusterCommandRepositoryMixin:
         with self.connect() as conn:
             return self._decode(conn.execute(
                 "SELECT * FROM cluster_commands WHERE id=?", (command_id,)
+            ).fetchone())
+
+    def latest_image_command(self, worker_id: str, device_id: str) -> dict[str, Any] | None:
+        """Latest image mutation, including failed and in-flight commands."""
+        with self.connect() as conn:
+            return self._decode(conn.execute(
+                """SELECT c.* FROM cluster_commands c
+                   WHERE c.worker_id=? AND c.command_type IN ('flash_firmware','flash_gsi')
+                     AND EXISTS (SELECT 1 FROM json_each(c.payload_json, '$.devices') d WHERE d.value=?)
+                   ORDER BY c.created_at DESC, c.rowid DESC LIMIT 1""",
+                (worker_id, device_id),
             ).fetchone())
 
     def get_command_by_operation(
@@ -174,7 +213,7 @@ class ClusterCommandRepositoryMixin:
     def find_correlated_command(
         self, worker_id: str, command_type: str, key: str, value: str
     ) -> dict[str, Any] | None:
-        if not value or key not in {"automation_run_id", "transfer_id", "wifi_run_id"}:
+        if not value or key not in {"automation_run_id", "transfer_id", "wifi_run_id", "automation_recovery_id"}:
             return None
         with self.connect() as conn:
             row = conn.execute(
@@ -398,7 +437,7 @@ class ClusterCommandRepositoryMixin:
                 if bound:
                     raise ApiError.conflict("playback control handle is already bound to an operation")
             job = conn.execute(
-                "SELECT trace_id,actor_id,owner_id FROM cluster_jobs WHERE id=?", (job_id,)
+                "SELECT trace_id,actor_id,owner_id,request_json FROM cluster_jobs WHERE id=?", (job_id,)
             ).fetchone() if job_id else None
             payload = data.get("payload") or {}
             # Implicitly inheriting job actor identity is restricted to
@@ -465,7 +504,34 @@ class ClusterCommandRepositoryMixin:
                 self._attach_command_to_job_conn(conn, job_id, command, newly_created=True)
             self._stage_command_status_conn(conn, command_id, data.get("initial_status", "queued"))
         self.flush_task_status_events()
-        return self.get_command(command_id) or {}
+        command = self.get_command(command_id) or {}
+        automation_run_id = command_automation_run_id(
+            command.get('payload') or payload,
+            str(job['request_json'] or '') if job is not None else '',
+            str(command.get('operation_id') or operation_id),
+        )
+        if automation_run_id:
+            record_run_system_event(
+                run_id=automation_run_id,
+                component='controller',
+                stage=str(command.get('command_type') or data.get('command_type') or 'command'),
+                level='info',
+                source='command_queue',
+                message=(
+                    f"已派发 Worker 命令 {command.get('command_type') or data.get('command_type')}"
+                    f" 到 {command.get('worker_id') or data.get('worker_id')}"
+                ),
+                payload={
+                    'command_id': command.get('id') or command_id,
+                    'command_type': command.get('command_type') or data.get('command_type'),
+                    'worker_id': command.get('worker_id') or data.get('worker_id'),
+                    'operation_id': command.get('operation_id') or operation_id,
+                    'trace_id': command.get('trace_id') or trace_id,
+                },
+                trace_id=str(command.get('trace_id') or trace_id),
+                dedup_key=f"command:{command.get('id') or command_id}:queued",
+            )
+        return command
 
     def enqueue_aoa_debug_command(
         self, command_id: str, owner_id: str, request_id: str, text: str,
@@ -553,13 +619,19 @@ class ClusterCommandRepositoryMixin:
         Worker 命令一经 poll 必带 delivered_at。Controller 进程在执行中
         途重启会杀死执行线程，行与 claim（operation:<id>）一起卡死到
         claim TTL。超过 AOA 预算窗口仍 accepted/running 的本地行按重启
-        孤儿处理：置 failed 并释放其 claim；存活中的合法本地操作必然在
-        预算内完成（序列 ≤ MAX_TOTAL_RUNTIME_MS + wait_adb），重启后进
-        程内也不再有线程在跑，不存在误杀窗口。accepted 行只由
+        孤儿处理：置 failed，运行过的操作保留原始资源组待审核，
+        不把 Controller 线程退出当成设备端命令退出证明。accepted 行只由
         durable_local 派发产生（远程行 delivered_at 非空被排除），涵盖
         “start_local_command/线程启动失败”的派发即孤儿场景。
+
+        ``max_age_seconds=0`` 收口本次启动前留下的全部本地行：新进程尚未
+        派发过任何本地操作，此刻仍 running 的行必然属于上一个进程，等待
+        完整 AOA 预算只会让设备白白锁住十几分钟。
         """
-        threshold = int(max_age_seconds or STALE_LOCAL_DEVICE_ACTION_SECONDS)
+        threshold = (
+            STALE_LOCAL_DEVICE_ACTION_SECONDS if max_age_seconds is None
+            else max(0, int(max_age_seconds))
+        )
         now = utc_iso()
         failed: list[dict[str, Any]] = []
         with self._lock, self.connect() as conn:
@@ -582,13 +654,13 @@ class ClusterCommandRepositoryMixin:
                     continue
                 message = (
                     "local device_action interrupted by a Controller restart; "
-                    "fencing claim released, replay the operation if needed"
+                    "remote exit unconfirmed; review original claims before any replay"
                 )
                 require_command_transition(row["status"], "failed")
                 claimed = conn.execute(
                     """UPDATE cluster_commands SET status='failed',error=?,
-                       updated_at=? WHERE id=? AND status IN ('accepted','running')""",
-                    (message, now, row["id"]),
+                       updated_at=? WHERE id=? AND status=?""",
+                    (message, now, row["id"], row["status"]),
                 )
                 if claimed.rowcount != 1:
                     # 另一进程（Web/Worker/CLI watchdog 同库并发）已处置：
@@ -600,12 +672,47 @@ class ClusterCommandRepositoryMixin:
                     "owner_id": command_owner_id(payload),
                     "payload": payload,
                     "operation_id": str(row["operation_id"] or ""),
+                    "previous_status": row["status"],
                 })
         if failed:
             self.flush_task_status_events()
         for item in failed:
-            if item["payload"].get("claim_source_id"):
-                release_current_operation_claim(self, item["payload"], status="failed")
+            payload = item["payload"]
+            run_id = command_automation_run_id(
+                payload, '', str(item.get('operation_id') or ''),
+            )
+            if run_id:
+                record_run_system_event(
+                    run_id=run_id,
+                    component='controller',
+                    stage='device_action',
+                    level='error',
+                    source='stale_command',
+                    message='Controller 重启中断了本地设备命令，远端退出未确认',
+                    payload={
+                        'command_id': item['command_id'],
+                        'operation_id': item['operation_id'],
+                        'previous_status': item['previous_status'],
+                    },
+                    dedup_key=f"command:{item['command_id']}:stale",
+                )
+            source = payload.get("claim_source_id")
+            if source and item["previous_status"] == "accepted":
+                # An accepted local command has not started execution.
+                release_current_operation_claim(self, payload, status="failed")
+            elif source:
+                tokens = payload.get("release_claim_fences", payload.get("lease_tokens")) or []
+                anchors = []
+                for token in tokens:
+                    if (not isinstance(token, dict) or not token.get("device_id")
+                            or not token.get("lease_id") or type(token.get("generation")) is not int):
+                        anchors = []
+                        break
+                    anchors.append((token["device_id"], token["lease_id"], token["generation"]))
+                self.claims.isolate_task_anchors(
+                    anchors, owner_id=item["owner_id"], source_id=source,
+                    reason="Controller restart: local device operation exit unconfirmed",
+                )
             logger.warning(
                 "failed stale local device_action %s (operation %s)",
                 item["command_id"], item["operation_id"],
@@ -638,6 +745,7 @@ class ClusterCommandRepositoryMixin:
         """
         inserted = 0
         now = utc_iso()
+        recorded: list[dict[str, Any]] = []
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if (
@@ -652,6 +760,14 @@ class ClusterCommandRepositoryMixin:
             ).fetchone()
             if owner is None or str(owner["worker_id"]) != worker_id:
                 return 0
+            command_row = conn.execute(
+                """SELECT c.id,c.command_type,c.payload_json,c.trace_id,c.operation_id,
+                          j.request_json AS job_request_json
+                   FROM cluster_commands c
+                   LEFT JOIN cluster_jobs j ON j.id=c.job_id
+                   WHERE c.id=?""",
+                (command_id,),
+            ).fetchone()
             for event in events:
                 cursor = conn.execute(
                     """INSERT OR IGNORE INTO cluster_command_events
@@ -671,6 +787,47 @@ class ClusterCommandRepositoryMixin:
                     ),
                 )
                 inserted += cursor.rowcount
+                if cursor.rowcount == 1 and str(event.get("level", "info")).lower() in {
+                    'warning', 'warn', 'error', 'critical', 'failed',
+                }:
+                    recorded.append({
+                        'sequence': int(event.get('sequence', 0)),
+                        'event_type': str(event.get('event_type', 'log')),
+                        'source': str(event.get('source', 'worker')),
+                        'level': str(event.get('level', 'info')),
+                        'message': str(event.get('message', '')),
+                        'command_type': str(command_row['command_type'] or 'command')
+                        if command_row is not None else 'command',
+                        'trace_id': str(command_row['trace_id'] or '')
+                        if command_row is not None else '',
+                    })
+        if recorded and command_row is not None:
+            try:
+                command_payload = json.loads(command_row['payload_json'] or '{}')
+            except (TypeError, ValueError):
+                command_payload = {}
+            run_id = command_automation_run_id(
+                command_payload, str(command_row['job_request_json'] or ''),
+                str(command_row['operation_id'] or ''),
+            )
+            if run_id:
+                for item in recorded[:20]:
+                    record_run_system_event(
+                        run_id=run_id,
+                        component='worker',
+                        stage=item['command_type'],
+                        level=item['level'],
+                        source=f"worker_log:{item['source']}",
+                        message=item['message'],
+                        payload={
+                            'command_id': command_id,
+                            'command_type': item['command_type'],
+                            'event_type': item['event_type'],
+                            'sequence': item['sequence'],
+                        },
+                        trace_id=item['trace_id'],
+                        dedup_key=f"command:{command_id}:log:{item['sequence']}",
+                    )
         return inserted
 
     def list_command_events(
@@ -760,7 +917,9 @@ class ClusterCommandRepositoryMixin:
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = conn.execute(
-                """SELECT c.*, j.owner_id AS job_owner FROM cluster_commands c
+                """SELECT c.*, j.owner_id AS job_owner,
+                          j.request_json AS job_request_json
+                   FROM cluster_commands c
                    LEFT JOIN cluster_jobs j ON j.id=c.job_id
                    WHERE c.id=? AND c.worker_id=?""",
                 (command_id, worker_id),
@@ -801,7 +960,40 @@ class ClusterCommandRepositoryMixin:
             )
             self._stage_command_status_conn(conn, command_id, incoming_status)
         self.flush_task_status_events()
-        return self.get_command(command_id)
+        command = self.get_command(command_id)
+        try:
+            command_payload = json.loads(current['payload_json'] or '{}')
+        except (TypeError, ValueError):
+            command_payload = {}
+        run_id = command_automation_run_id(
+            command_payload, str(current['job_request_json'] or ''),
+            str(current['operation_id'] or ''),
+        )
+        if run_id and incoming_status in {'running', 'completed', 'failed', 'cancelled'}:
+            level = 'error' if incoming_status == 'failed' else 'info'
+            stage = str(current['command_type'] or 'command')
+            message = f"Worker 命令 {stage} {incoming_status}"
+            error = str(data.get('error') or '').strip()
+            if error:
+                message = f"{message}: {error}"
+            record_run_system_event(
+                run_id=run_id,
+                component='worker',
+                stage=stage,
+                level=level,
+                source='command_ack',
+                message=message,
+                payload={
+                    'command_id': command_id,
+                    'command_type': stage,
+                    'status': incoming_status,
+                    'error': error,
+                    'worker_id': worker_id,
+                },
+                trace_id=str(current['trace_id'] or ''),
+                dedup_key=f"command:{command_id}:ack:{incoming_status}",
+            )
+        return command
 
     @staticmethod
     def _connection_generation_matches(

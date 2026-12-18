@@ -58,7 +58,7 @@ window.downloadTestSuite = async function downloadTestSuite() {
             if (progressPercent) progressPercent.textContent = '10%';
             let command;
             while (true) {
-                await new Promise(resolve => setTimeout(resolve, 1500));
+                await new Promise(resolve => window.GmsResources.timeout(resolve, 1500));
                 const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(accepted.command_id)}`);
                 command = status.command;
                 if (['completed', 'failed', 'cancelled'].includes(command.status)) break;
@@ -130,7 +130,7 @@ async function pollTaskProgress({ statusUrl, progressBar, progressPercent, progr
     let lastPercent = -1;
     let lastStatus = '';
     while (true) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, 1000));
         const result = await window.GmsApi.requestJson(statusUrl, {requireSuccess: true});
         const task = result.task;
         const percent = Math.max(0, Math.min(100, Number(task.progress || 0)));
@@ -246,13 +246,8 @@ window.closeAddLocalSuiteModal = function closeAddLocalSuiteModal() {
 
 // 浏览服务器目录，选择本地测试套件目录后回填到输入框
 window.browseLocalSuitePath = async function browseLocalSuitePath() {
-    state.fileBrowser.mode = 'local-suite';
-    state.fileBrowser.targetInputId = 'local-suite-path-input';
-    state.fileBrowser.selectedFile = null;
-    document.getElementById('file-browser-title').textContent = '选择测试套件目录';
-    ModalManager.open('file-browser-modal');
-
-    await loadFileDirectory(getDefaultSuitesPath());
+    return openServerFileBrowser({mode: 'local-suite', title: '选择测试套件目录',
+        targetInputId: 'local-suite-path-input', path: getDefaultSuitesPath(), rememberScope: 'local-suite'});
 };
 
 // 处理 Esc 键关闭弹框
@@ -439,7 +434,7 @@ window.submitExtractSuite = async function submitExtractSuite() {
             let completedTask;
             if (result2.command_id) {
                 while (true) {
-                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    await new Promise(resolve => window.GmsResources.timeout(resolve, 1000));
                     const state = await apiCall(`/api/cluster/commands/${encodeURIComponent(result2.command_id)}`);
                     if (['completed', 'failed', 'cancelled'].includes(state.command.status)) {
                         if (state.command.status !== 'completed') throw new Error(state.command.error || 'Worker 解压失败');

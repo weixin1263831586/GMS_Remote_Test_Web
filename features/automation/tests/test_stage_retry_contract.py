@@ -90,3 +90,15 @@ def test_retry_exhaustion_requires_reconciliation_on_wifi():
     assert payload["reconcile_required"] is True
     assert payload["retry_exhausted"] is True
     assert payload["attempts"] == 1
+
+
+def test_stage_retry_configuration_matches_execution_policy():
+    from features.automation.stage_retry import stage_retry_configuration
+
+    for stage, config in stage_retry_configuration().items():
+        policy = retry_policy_for(_run(stage=stage))
+        assert config["max_attempts"] == policy.max_attempts
+        assert config["delay_seconds"] == policy.delay_seconds
+        assert config["reconcile_on_exhaustion"] == policy.reconcile_on_exhaustion
+        validate_stage_retries({"stage_retries": {stage: {"max_attempts": config["max_attempts"],
+                                                         "delay_seconds": config["max_delay_seconds"]}}})

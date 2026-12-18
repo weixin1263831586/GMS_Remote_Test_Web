@@ -35,7 +35,12 @@ def _shell_template_sources(relative: str, parents: tuple[Path, ...] = ()) -> tu
         paths.extend(included_paths)
         return text
 
-    text = SHELL_INCLUDE_RE.sub(expand, path.read_text(encoding='utf-8'))
+    source = path.read_text(encoding='utf-8')
+    text = SHELL_INCLUDE_RE.sub(expand, source)
+    from bootstrap.shell_templates import STATIC_SHELL_FRAGMENT, render_static_shell_fragment
+
+    if source.startswith(STATIC_SHELL_FRAGMENT):
+        text = render_static_shell_fragment(text, relative)
     return text, list(dict.fromkeys(paths))
 
 
@@ -217,9 +222,11 @@ def ui_source_groups() -> dict[str, list[Path]]:
 def ui_controls(sources: dict[str, list[Path]]) -> dict[str, Any]:
     result = {}
     for page, paths in sorted(sources.items()):
-        text = '\n'.join(
-            path.read_text(encoding='utf-8', errors='ignore') for path in paths
-        )
+        # Inspect rendered Shell IDs and handlers rather than descriptor expressions.
+        parts = [read_shell_template()] if page == 'shell' else []
+        parts.extend(path.read_text(encoding='utf-8', errors='ignore') for path in paths
+                     if page != 'shell' or path.suffix != '.html')
+        text = '\n'.join(parts)
         result[page] = {
             'ids': sorted(set(ID_RE.findall(text))),
             'handlers': sorted(set(INLINE_HANDLER_RE.findall(text))),

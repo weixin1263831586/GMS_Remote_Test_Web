@@ -70,6 +70,18 @@ class DeviceLockRequest(BaseModel):
     reason: str = ""
 
 
+class DeviceReviewClaimFence(BaseModel):
+    id: str = Field(min_length=1, max_length=128)
+    generation: int = Field(ge=1, strict=True)
+
+
+class DeviceReviewReleaseRequest(DeviceLockRequest):
+    claim_id: str = Field(default="", max_length=128)
+    claim_generation: int | None = Field(default=None, ge=1, strict=True)
+    preview_only: bool = False
+    expected_group: list[DeviceReviewClaimFence] | None = Field(default=None, max_length=512)
+
+
 class DeviceActionRequest(BaseModel):
     devices: list[str] = Field(..., description="设备ID列表")
 

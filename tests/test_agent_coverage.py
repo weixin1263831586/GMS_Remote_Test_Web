@@ -41,7 +41,7 @@ class AgentCoverageTests(unittest.TestCase):
         self.assertEqual(tool.api_path, "/api/config/client")
         self.assertEqual(tool.method, "GET")
         self.assertTrue(tool.is_readonly)
-        self.assertEqual(tool.executor_ref, "features.users.config_api:get_client_config")
+        self.assertEqual(tool.executor_ref, "features.users:get_client_config")
 
     def test_agent_executor_refs_resolve_after_refactor(self):
         missing = []

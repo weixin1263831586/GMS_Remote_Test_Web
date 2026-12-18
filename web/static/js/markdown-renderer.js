@@ -1,4 +1,4 @@
-/* Shared Markdown parser and untrusted-content boundary for Shell and embedded pages. */
+/* Shared Markdown parser + untrusted-content boundary for Shell/embedded pages. */
 (() => {
     'use strict';
     const profiles = Object.freeze({
@@ -30,8 +30,7 @@
     }
 
     function preserveTableCitations(state) {
-        // GFM truncates excess columns. Assistant evidence citations after the
-        // closing pipe belong to the last parsed cell, not a new column.
+        // GFM truncates excess columns; assistant citations after the closing pipe belong to the last parsed cell, not a new column.
         if (!state.tokens.some(token => token.type === 'table_open')) return;
         const lines = state.src.split('\n');
         let rowLine = -1;
@@ -335,7 +334,7 @@
         const code = button.closest('.markdown-code')?.querySelector('pre code');
         if (!code) return;
         try {
-            await navigator.clipboard.writeText(code.textContent);
+            await copyTextToClipboard(code.textContent);
             button.textContent = '已复制';
         } catch (_) { button.textContent = '复制失败'; }
         window.GmsResources.timeout(() => { if (button.isConnected) button.textContent = '复制'; }, 1500);

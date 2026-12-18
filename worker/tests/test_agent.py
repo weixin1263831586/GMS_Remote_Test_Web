@@ -1514,3 +1514,41 @@ def test_remote_playback_controls_keep_original_execution_and_ignore_stale_pause
         assert agent.runtime.previous_command("original-playback")["status"] == "running"
     finally:
         aoa_control.unregister(control_id)
+
+
+def test_worker_rejects_unsupported_staged_erase_before_download(tmp_path):
+    agent = WorkerAgent(worker_config(tmp_path))
+    agent.client = MagicMock()
+    for index, kind in enumerate(("flash_firmware", "flash_gsi")):
+        command = {
+            "id": f"cmd-erase-{index}",
+            "command_type": kind,
+            "payload": {"stage_id": "fw-" + "a" * 32, "erase_flash": True},
+        }
+        with patch("worker.app.flash_firmware") as firmware, patch("worker.app.flash_gsi") as gsi:
+            agent.run_firmware_flash(command)
+        firmware.assert_not_called()
+        gsi.assert_not_called()
+        saved = agent.runtime.previous_command(command["id"])
+        assert saved["status"] == "failed"
+        assert "erase_flash" in saved["error"]
+    agent.client.download.assert_not_called()
+
+
+def test_confirmed_aoa_failure_without_cleanup_errors_releases_device(tmp_path):
+    """已确认退出且清理正常的 AOA 失败不得标记 reconcile_required，否则设备锁与预约
+    会因失败本身被永久持有。"""
+    agent = WorkerAgent(worker_config(tmp_path))
+    agent.client = MagicMock()
+    command = {"id": "cmd-aoa-detached", "command_type": "device_action",
+               "payload": {"action": "aoa_sequence", "devices": ["ABC"]}}
+    error = RuntimeError("device is not attached to this worker: ABC")
+    error.aoa_result = {"adb_state": "device"}
+    with patch("worker.app.execute_device_action", side_effect=error), patch(
+        "worker.app.discover_tradefed_processes", return_value=[]), patch(
+        "worker.app._adb_proxy_imports_active", return_value=False):
+        agent.run_slow_command(command)
+    result = agent.client.ack.call_args.args[2]
+    assert result["success"] is False
+    assert result["reconcile_required"] is False
+    assert result.get("retain_device_lock") is not True

@@ -1,4 +1,10 @@
+let gsiBurnSubmitting = false;
+
 async function burnGsiImage() {
+    if (gsiBurnSubmitting) {
+        showToast('GSI 烧写或检查正在进行', 'warning');
+        return;
+    }
     if (selectedWorkspaceDeviceIds().length === 0) {
         showToast('请先选择要烧写GSI的设备', 'warning');
         return;
@@ -12,8 +18,12 @@ async function burnGsiImage() {
     }
 
     syncGsiBootMode(false);
-    // Show GSI configuration modal
+    const worker = selectedClusterWorker();
+    renderFirmwareTargetDevices('gsi-target-devices', worker ? selectedTestDeviceIds() : selectedWorkspaceDeviceIds());
+    document.getElementById('gsi-aoa-enabled').checked = false;
+    const loading = loadGsiAoaProfiles();
     ModalManager.open('gsi-modal');
+    await loading;
 }
 
 function gsiBootImageLabel(gki = document.getElementById('gsi-gki').checked) {
@@ -40,63 +50,18 @@ function closeGsiModal() {
 
 // Browse remote file for GSI script
 async function browseLocalFileForGsiScript() {
-    const title = '选择GSI烧写脚本';
-
-    // Set file browser state
-    state.fileBrowser.mode = 'gsi-script';
-    state.fileBrowser.targetInputId = 'gsi-script';
-    state.fileBrowser.selectedFile = null;
-
-    // Update modal title
-    document.getElementById('file-browser-title').textContent = title;
-
-    // Show modal
-    ModalManager.open('file-browser-modal');
-
-    // Load initial directory (GMS-Suite)
-    await loadFileDirectory(getDefaultSuitesPath());
+    return openServerFileBrowser({mode: 'gsi-script', title: '选择GSI烧写脚本',
+        targetInputId: 'gsi-script', path: getDefaultSuitesPath(), rememberScope: 'gsi-script'});
 }
-
-// Browse file for GSI system image.
-// 集群模式默认浏览当前 Worker 主机的目录（可下拉切换其他 Worker）；
-// 单机模式浏览测试主机目录；"本机"按钮始终选择浏览器所在电脑的文件。
 async function browseLocalFileForGsiSystem() {
     const workerId = selectedClusterWorker();
-    if (workerId) {
-        await browseWorkerFileForGsiSystem(workerId);
-        return;
-    }
-    const title = '选择System镜像';
-
-    // Set file browser state
-    state.fileBrowser.mode = 'gsi-system';
-    state.fileBrowser.targetInputId = 'gsi-system';
-    state.fileBrowser.selectedFile = null;
-    state.gsiSystemFile = null;
-    state.gsiSystemWorkerSource = null;
-
-    // Update modal title
-    document.getElementById('file-browser-title').textContent = title;
-
-    // Show modal
-    ModalManager.open('file-browser-modal');
-
-    // Load initial directory (GMS-Suite)
-    await loadFileDirectory(getDefaultSuitesPath());
+    if (workerId) return browseWorkerFileForGsiSystem(workerId);
+    return openServerFileBrowser({mode: 'gsi-system', title: '选择System镜像',
+        targetInputId: 'gsi-system', path: getDefaultSuitesPath(), rememberScope: 'gsi-system'});
 }
-
-// 集群模式：打开 Worker 主机目录浏览器。
 async function browseWorkerFileForGsiSystem(workerId) {
-    state.fileBrowser.mode = 'gsi-system-worker';
-    state.fileBrowser.targetInputId = 'gsi-system';
-    state.fileBrowser.selectedFile = null;
-    state.fileBrowser.workerBrowseId = workerId;
-    state.gsiSystemFile = null;
-    state.gsiSystemWorkerSource = null;
-    document.getElementById('file-browser-title').textContent = '选择Worker主机上的System镜像';
-    ModalManager.open('file-browser-modal');
-    await populateFileBrowserWorkerSelect(workerId);
-    await loadFileDirectory('');
+    return openServerFileBrowser({mode: 'gsi-system-worker', title: '选择Worker主机上的System镜像',
+        targetInputId: 'gsi-system', workerId, rememberScope: 'gsi-system'});
 }
 
 // 选择浏览器所在电脑上的 System 镜像文件（集群模式下经 Controller 分发）。
@@ -143,22 +108,8 @@ function browseLocalFileForGsiVendor() {
 
 // Browse remote file for GSI vendor image
 async function browseRemoteFileForGsiVendor() {
-    state.gsiVendorFile = null;
-    const input = document.getElementById('gsi-vendor-file-input');
-    if (input) {
-        input.value = '';
-    }
-
-    const title = `选择${gsiBootImageLabel()}镜像`;
-
-    state.fileBrowser.mode = 'gsi-vendor';
-    state.fileBrowser.targetInputId = 'gsi-vendor';
-    state.fileBrowser.selectedFile = null;
-
-    document.getElementById('file-browser-title').textContent = title;
-    ModalManager.open('file-browser-modal');
-
-    await loadFileDirectory(getDefaultSuitesPath());
+    return openServerFileBrowser({mode: 'gsi-vendor', title: `选择${gsiBootImageLabel()}镜像`,
+        targetInputId: 'gsi-vendor', path: getDefaultSuitesPath(), rememberScope: 'gsi-vendor'});
 }
 
 async function uploadGsiVendorBootToTestHost(file, imageLabel) {
@@ -199,7 +150,7 @@ async function uploadGsiVendorBootToTestHost(file, imageLabel) {
 // 轮询集群命令直至终结状态；completed 返回 result，failed/cancelled 抛错。
 async function pollClusterCommand(commandId, label) {
     while (true) {
-        await new Promise(resolve => setTimeout(resolve, 2000));
+        await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
         const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(commandId)}`);
         const command = status.command || {};
         if (command.status === 'completed') return command.result || {};
@@ -210,6 +161,7 @@ async function pollClusterCommand(commandId, label) {
 }
 
 async function submitGsiBurn() {
+    if (gsiBurnSubmitting) return;
     const scriptPath = document.getElementById('gsi-script').value.trim();
     const systemImg = document.getElementById('gsi-system').value.trim();
     let vendorImg = document.getElementById('gsi-vendor').value.trim();
@@ -225,16 +177,54 @@ async function submitGsiBurn() {
         return;
     }
 
+    const submitButton = document.querySelector('#gsi-modal [data-click="submitGsiBurn"]');
+    gsiBurnSubmitting = true;
+    if (submitButton) submitButton.disabled = true;
+    let lockedWorker = '';
     try {
         const workerId = selectedClusterWorker();
         const devices = workerId
             ? selectedTestDeviceIds()
             : selectedWorkspaceDeviceIds();
         if (!devices.length) throw new Error('请重新选择要烧写GSI的设备');
+        const aoaEnabled = document.getElementById('gsi-aoa-enabled').checked;
+        const aoaProfile = document.getElementById('gsi-aoa-profile').value;
+        const aoaWait = Number(document.getElementById('gsi-aoa-boot-wait').value);
+        if (aoaEnabled && (!workerId || devices.length !== 1)) {
+            throw new Error('GSI 自动 AOA 需要选择支持恢复的 Worker 及单台本地 USB 设备；传统 SSH 烧写暂不支持');
+        }
+        if (aoaEnabled && (!aoaProfile || !Number.isInteger(aoaWait) || aoaWait < 0 || aoaWait > 600)) {
+            throw new Error('请选择 GSI AOA 配置并填写 0–600 秒启动等待');
+        }
+        const appendRecovery = form => {
+            if (aoaEnabled) {
+                form.append('aoa_profile_id', aoaProfile);
+                form.append('aoa_boot_wait_seconds', String(aoaWait));
+            }
+        };
         if (workerId) {
-            const granted = await requestElevatedAccess('烧写GSI');
-            if (!granted) return;
             const systemSource = state.gsiSystemWorkerSource || null;
+            const selectedSystemFile = state.gsiSystemFile || null;
+            const selectedVendorFile = state.gsiVendorFile || null;
+            if (aoaEnabled) {
+                await checkFirmwareAoaBeforeUpload(workerId, devices, aoaProfile, aoaWait, 'gsi', gki);
+            }
+            if (!ModalManager.isOpen('gsi-modal')) return;
+            const granted = await requestElevatedAccess('烧写GSI');
+            if (!granted || !ModalManager.isOpen('gsi-modal')) return;
+            if (workerId !== selectedClusterWorker()
+                    || JSON.stringify(devices) !== JSON.stringify(selectedTestDeviceIds())
+                    || systemImg !== document.getElementById('gsi-system').value.trim()
+                    || vendorImg !== document.getElementById('gsi-vendor').value.trim()
+                    || gki !== document.getElementById('gsi-gki').checked
+                    || systemSource !== (state.gsiSystemWorkerSource || null)
+                    || selectedSystemFile !== (state.gsiSystemFile || null)
+                    || selectedVendorFile !== (state.gsiVendorFile || null)
+                    || aoaEnabled !== document.getElementById('gsi-aoa-enabled').checked
+                    || (aoaEnabled && (aoaProfile !== document.getElementById('gsi-aoa-profile').value
+                        || aoaWait !== Number(document.getElementById('gsi-aoa-boot-wait').value)))) {
+                throw new Error('检查期间设备、镜像或烧写选项已改变，请核对后重试');
+            }
             if (vendorImg && !state.gsiVendorFile) {
                 throw new Error(`集群烧写暂不支持直接使用服务器上的 ${imageLabel} 路径，请选择本机镜像文件`);
             }
@@ -243,6 +233,7 @@ async function submitGsiBurn() {
             }
             if (devices.length !== 1) throw new Error('集群 GSI 烧写一次只允许一台设备');
             lockDevicesInUI(devices);
+            lockedWorker = workerId;
             if (systemSource) {
                 // System 镜像来自 Worker/Controller 主机目录，无需浏览器上传。
                 closeGsiModal();
@@ -251,10 +242,11 @@ async function submitGsiBurn() {
                 form.append('worker_id', workerId);
                 form.append('devices', devices.join(','));
                 form.append('gki', String(gki));
+                appendRecovery(form);
                 form.append('source_worker_id', systemSource.worker_id);
                 form.append('system_path', systemSource.path);
-                if (state.gsiVendorFile) {
-                    form.append('vendor_file', state.gsiVendorFile, state.gsiVendorFile.name);
+                if (selectedVendorFile) {
+                    form.append('vendor_file', selectedVendorFile, selectedVendorFile.name);
                 }
                 const staged = await apiCall('/api/cluster/gsi/stage-from-source', 'POST', form);
                 let flashCommandId = staged.command_id || '';
@@ -273,12 +265,13 @@ async function submitGsiBurn() {
                     finalizeForm.append('worker_id', workerId);
                     finalizeForm.append('devices', devices.join(','));
                     finalizeForm.append('gki', String(gki));
+                    appendRecovery(finalizeForm);
                     finalizeForm.append(
                         'transfer_ids',
                         staged.pulls.map(pull => pull.transfer_id).join(',')
                     );
-                    if (state.gsiVendorFile) {
-                        finalizeForm.append('vendor_file', state.gsiVendorFile, state.gsiVendorFile.name);
+                    if (selectedVendorFile) {
+                        finalizeForm.append('vendor_file', selectedVendorFile, selectedVendorFile.name);
                     }
                     const finalized = await apiCall(
                         '/api/cluster/gsi/stage-from-transfer', 'POST', finalizeForm
@@ -293,7 +286,7 @@ async function submitGsiBurn() {
                 addWorkerLog(workerId, `远端 GSI 烧写开始: ${devices.join(', ')}（Worker: ${workerId}，命令: ${flashCommandId}）`, 'info');
                 streamCommandEvents(flashCommandId, workerId);
                 while (true) {
-                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
                     const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(flashCommandId)}`);
                     if (status.command.status === 'completed') break;
                     if (['failed', 'cancelled'].includes(status.command.status)) {
@@ -312,15 +305,16 @@ async function submitGsiBurn() {
             form.append('worker_id', workerId);
             form.append('devices', devices.join(','));
             form.append('gki', String(gki));
-            if (state.gsiSystemFile) form.append('system_file', state.gsiSystemFile, state.gsiSystemFile.name);
-            if (state.gsiVendorFile) form.append('vendor_file', state.gsiVendorFile, state.gsiVendorFile.name);
+            appendRecovery(form);
+            if (selectedSystemFile) form.append('system_file', selectedSystemFile, selectedSystemFile.name);
+            if (selectedVendorFile) form.append('vendor_file', selectedVendorFile, selectedVendorFile.name);
             closeGsiModal();
             const staged = await apiCall('/api/cluster/gsi/stage', 'POST', form);
             addWorkerLog(workerId, `GSI 已暂存，Worker 命令: ${staged.command_id}`, 'success');
             addWorkerLog(workerId, `远端 GSI 烧写开始: ${devices.join(', ')}（Worker: ${workerId}）`, 'info');
             streamCommandEvents(staged.command_id, workerId);
             while (true) {
-                await new Promise(resolve => setTimeout(resolve, 2000));
+                await new Promise(resolve => window.GmsResources.timeout(resolve, 2000));
                 const status = await apiCall(`/api/cluster/commands/${encodeURIComponent(staged.command_id)}`);
                 if (status.command.status === 'completed') break;
                 if (['failed', 'cancelled'].includes(status.command.status)) {
@@ -359,6 +353,10 @@ async function submitGsiBurn() {
         if (!error.clusterCommandDispatched) {
             notifyOperationResult('远端 GSI 烧写失败', error.message, 'error', 'gsi-burn');
         }
+        if (lockedWorker) await refreshDevicesAfterBurn(lockedWorker);
+    } finally {
+        gsiBurnSubmitting = false;
+        if (submitButton) submitButton.disabled = false;
     }
 }
 

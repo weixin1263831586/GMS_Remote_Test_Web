@@ -500,7 +500,7 @@ async function ut_promptNewSuiteDownloads(sources, runId) {
         );
         if (!confirmed) return;
         switchPage('test-suites');
-        setTimeout(() => {
+        window.GmsResources.timeout(() => {
             const input = document.getElementById('suite-download-url');
             if (input) {
                 input.value = first.download_url || '';
@@ -573,7 +573,7 @@ async function pollTestSuiteDownload(taskId, button) {
             showToast('测试套件下载失败: ' + (task.error || '未知错误'), 'error');
             return;
         }
-        setTimeout(() => pollTestSuiteDownload(taskId, button), 1500);
+        window.GmsResources.timeout(() => pollTestSuiteDownload(taskId, button), 1500);
     } catch (error) {
         if (button) button.disabled = false;
         showToast('下载状态查询失败: ' + error.message, 'error');
@@ -780,64 +780,7 @@ function ut_updateCategorySelect() {
 
 // --- Utility Tool File Browser (reuses #file-browser-modal) ---
 async function ut_browseFiles() {
-    state.fileBrowser.mode = 'utility-tool';
-    state.fileBrowser.targetInputId = 'ut-tool-filepath';
-    state.fileBrowser.selectedFile = null;
-    state.fileBrowser.currentPath = '';
-    document.getElementById('file-browser-title').textContent = '选择可下载工具';
-    ModalManager.open('file-browser-modal');
-    await ut_loadToolDir('');
+    return openServerFileBrowser({mode: 'utility-tool', title: '选择可下载工具',
+        targetInputId: 'ut-tool-filepath', rememberScope: 'utility-tool'});
 }
 
-async function ut_loadToolDir(subpath) {
-    try {
-        const data = await apiCall('/api/tools/browse', 'POST', {path: subpath}, {silentToast: true});
-        state.fileBrowser.currentPath = data.path || '';
-        const pathDisplay = document.getElementById('file-browser-current-path');
-        pathDisplay.textContent = '可下载工具清单';
-        pathDisplay.title = '可下载工具清单';
-        const listContainer = document.getElementById('file-browser-list');
-        if (data.files.length === 0) {
-            listContainer.innerHTML = '<div class="file-browser-item" style="cursor: default; color: var(--text-muted);">空目录</div>';
-            return;
-        }
-        listContainer.innerHTML = '';
-        data.files.forEach(file => {
-            const item = document.createElement('div');
-            item.className = 'file-browser-item';
-            item.addEventListener('click', (event) => selectFileForSelection(file.name, file.type, event));
-            item.addEventListener('dblclick', () => ut_openToolFileOrDir(file.name, file.type, file.tool_id));
-
-            const icon = document.createElement('span');
-            icon.className = 'file-browser-icon';
-            icon.textContent = file.type === 'directory' ? '📁' : '📄';
-            item.appendChild(icon);
-
-            const name = document.createElement('span');
-            name.className = 'file-browser-name';
-            name.textContent = file.name;
-            item.appendChild(name);
-
-            if (file.type === 'file') {
-                const size = document.createElement('span');
-                size.style.cssText = 'color: var(--text-muted); font-size: var(--ui-type-size-compact);';
-                size.textContent = formatBytes(file.size, true);
-                item.appendChild(size);
-            }
-            listContainer.appendChild(item);
-        });
-    } catch (e) {
-        showToast('加载失败: ' + e.message, 'error');
-    }
-}
-
-function ut_openToolFileOrDir(name, type, toolId) {
-    if (type === 'directory') {
-        const current = state.fileBrowser.currentPath;
-        const newPath = current ? current + '/' + name : name;
-        ut_loadToolDir(newPath);
-    } else {
-        selectFileForSelection(name, type);
-        if (toolId) state.fileBrowser.selectedFile.tool_id = toolId;
-    }
-}

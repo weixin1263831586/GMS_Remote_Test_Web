@@ -121,23 +121,20 @@ def finish_device_log(port_key: str, *, worker_stopped: bool) -> bool:
 
 def _record_capture_receipt(handle: OwnedExecution) -> None:
     """Best-effort diagnosis receipt. A missing store does not undo the stop."""
-    try:
-        from features.diagnosis import bound_diagnosis_repository
+    from features.diagnosis import record_diagnosis_observation
 
-        repository = bound_diagnosis_repository()
-        if repository is None or handle.execution is None:
-            return
-        repository.record_observation(
-            handle.owner_id, handle.actor_id, "device_log", handle.task_id,
-            fingerprint=handle.task_id,
-            evidence_revision=str(handle.execution.generation),
-            result={
-                "read_model": {"kind": "device_log", "task_id": handle.task_id},
-                "outcome": handle.status,
-            },
-        )
-    except Exception:
-        logger.exception("Device log receipt was not stored for %s", getattr(handle, "task_id", ""))
+    if handle.execution is None:
+        return
+    record_diagnosis_observation(
+        handle.owner_id, handle.actor_id, "device_log", handle.task_id,
+        fingerprint=handle.task_id,
+        evidence_revision=str(handle.execution.generation),
+        result={
+            "read_model": {"kind": "device_log", "task_id": handle.task_id},
+            "outcome": handle.status,
+        },
+        context_label="Device log",
+    )
 
 
 def fail_device_log(port_key: str, handle: OwnedExecution, reason: str) -> None:

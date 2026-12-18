@@ -63,6 +63,8 @@ def test_profile_crud_roundtrip(environment, monkeypatch):
 
     listed = client.get("/api/devices/aoa/profiles").json()["profiles"]
     assert [item["id"] for item in listed] == [profile["id"]]
+    assert listed[0]["recovery_stages"] == ["firmware_wizard"]
+    assert client.get("/api/devices/aoa/profiles?stage=gsi_launcher").json()["profiles"] == []
 
     duplicate = client.post("/api/devices/aoa/profiles", json={
         "name": "rk-user-recovery", "commands": VALID_COMMANDS})
@@ -286,3 +288,27 @@ def test_command_digest_preserves_frozen_utf8_wire_format():
     wire = '["write 中文","home"]'.encode()
     assert commands_digest(commands) == hashlib.sha256(wire).hexdigest()
     assert commands_digest(list(reversed(commands))) != commands_digest(commands)
+
+
+def test_recovery_scene_candidates_preserve_legacy_and_isolate_gsi(tmp_path):
+    from foundation.aoa_recovery_policy import recovery_stages, require_recovery_scene
+
+    assert recovery_stages({}, ["home"]) == ["firmware_wizard"]
+    assert recovery_stages({"recovery_scene": "firmware_wizard"}, ["home"]) == ["firmware_wizard"]
+    draft = {"recovery_scene": "gsi_launcher", "recovery_group": "RK3588"}
+    assert recovery_stages(draft, ["home"]) == []
+    with pytest.raises(ValueError, match="not eligible"):
+        require_recovery_scene(draft, ["home"], "firmware_wizard")
+    declaration = {
+        "version": 1, "base_sha256": "a" * 64, "sha256": {"system": "b" * 64},
+        "gki": True, "system_fingerprint": "test/system", "validated_by": "tester",
+        "validated_at": "2026-12-15T00:00:00+00:00", "evidence": "test fixture",
+    }
+    validated = {**draft, "gsi_compatibility": declaration}
+    assert recovery_stages(validated, ["home"]) == ["gsi_launcher"]
+    assert recovery_stages({"gsi_compatibility": declaration}, ["home"]) == ["gsi_launcher"]
+    with pytest.raises(ValueError, match="not eligible"):
+        require_recovery_scene(validated, ["home"], "firmware_wizard")
+    assert recovery_stages({"recovery_scene": "manual_only"}, ["home"]) == []
+    with pytest.raises(ValueError, match="Invalid AOA recovery scene"):
+        recovery_stages({"recovery_scene": "typo"}, ["home"])

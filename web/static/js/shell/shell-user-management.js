@@ -74,7 +74,8 @@
             if (!ip) return;
             if (!await showConfirmDialog(
                 '移除用户',
-                `确定移除用户 ${ip} 吗？\n仅删除其配置映射，不影响当前会话；测试中的用户不可移除。`
+                {confirmLabel: '移除用户', sections: [{fields: [{label: '用户', value: ip, fullWidth: true}]}],
+                    message: '仅删除其配置映射，不影响当前会话；测试中的用户不可移除。'}
             )) return;
             // Sensitive operation: require temporary admin elevation.
             const granted = window.requestElevatedAccess

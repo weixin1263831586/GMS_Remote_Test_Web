@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+from tests.runtime_ui.button_geometry import BUTTON_GAP_INVENTORY, summarize_button_gaps
+
 
 class WorkspaceInventoryMixin:
     def test_visible_workspace_table_geometry_inventory(self):
@@ -11,6 +13,7 @@ class WorkspaceInventoryMixin:
         page = self.new_page()
         evidence = {}
         component_evidence = {}
+        button_evidence = {}
         failures = []
         measure_components = """() => {
             const visible = el => {
@@ -81,6 +84,7 @@ class WorkspaceInventoryMixin:
                     key = f"{name}-{width}"
                     tables = page.evaluate(measure)
                     components = page.evaluate(measure_components)
+                    samples = [page.locator("body").evaluate(BUTTON_GAP_INVENTORY)]
                     for frame in list(page.frames):
                         if frame == page.main_frame or frame.is_detached():
                             continue
@@ -89,12 +93,14 @@ class WorkspaceInventoryMixin:
                             if owner.is_visible() and frame.url.startswith(self.base_url):
                                 tables.extend(frame.evaluate(measure))
                                 components.extend(frame.evaluate(measure_components))
+                                samples.append(frame.locator("body").evaluate(BUTTON_GAP_INVENTORY))
                         except Exception as exc:
                             if 'detached' in str(exc).lower() or 'destroyed' in str(exc).lower():
                                 continue
                             raise
                     evidence[key] = tables
                     component_evidence[key] = components
+                    button_evidence[key] = samples
                     for table in tables:
                         if (table["blankVisible"] or table["maxColumnDelta"] > (2 if name == "test" else 0)
                                 or not table["headerTheme"]):
@@ -120,6 +126,16 @@ class WorkspaceInventoryMixin:
                     json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
                 (directory / "component-inventory.json").write_text(
                     json.dumps(component_evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+                (directory / "button-gap-active-workspaces.json").write_text(
+                    json.dumps(button_evidence, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                summary = summarize_button_gaps(
+                    (f"{key}:{index}", sample)
+                    for key, samples in button_evidence.items() for index, sample in enumerate(samples)
+                )
+                (directory / "button-gap-active-workspaces-summary.json").write_text(
+                    json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
                 coverage = {key: sorted({role for item in items for role in item.get("componentRoles", [])})
                             for key, items in component_evidence.items()}
                 (directory / "component-role-coverage.json").write_text(
@@ -168,7 +184,13 @@ class WorkspaceInventoryMixin:
                     self.assertTrue(result["after"]["overflow"], result)
                     self.assertGreater(result["after"]["top"], 0, result)
                     self.assertEqual(result["restored"], 0, result)
-            self.assertEqual(page.locator("#detail").evaluate(
+            # Stable gutters are explicit: an ordinary scroll owner stays auto
+            # until it opts in with the shared stable role.
+            detail = page.locator("#detail")
+            self.assertEqual(detail.evaluate(
+                "el => getComputedStyle(el).scrollbarGutter"), "auto")
+            detail.evaluate("el => el.classList.add('ui-scroll--stable')")
+            self.assertEqual(detail.evaluate(
                 "el => getComputedStyle(el).scrollbarGutter"), "stable")
         finally:
             page.close()

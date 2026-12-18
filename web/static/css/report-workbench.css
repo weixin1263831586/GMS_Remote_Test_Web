@@ -227,7 +227,7 @@
     align-items: center;
     justify-content: flex-end;
     flex: 0 0 auto;
-    gap: var(--ui-spacing-xs);
+    gap: var(--ui-spacing-sm);
     min-width: 0;
     margin-left: auto;
 }
@@ -259,7 +259,6 @@
 }
 #page-report-analysis .report-empty-success b { color: var(--success-color); }
 @media (max-width: 600px) {
-    #page-report-analysis .report-failure-header-actions { gap: 4px; }
     #page-report-analysis .report-failure-header-actions .report-failure-action {
         min-width: 0;
         padding: 0 6px;

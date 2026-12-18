@@ -81,7 +81,7 @@ html[data-automation-initial-pane="ops"] #workflow-pane-ops { display: block !im
     grid-column: 1 / -1;
     height: auto;
 }
-.launch-panel { flex: 0 0 auto; height: auto; }
+.launch-panel { flex: 0 0 auto; flex-direction: column; height: auto; min-width: 0; gap: var(--ui-spacing-sm); }
 .profile-body {
     grid-template-columns: minmax(280px, 1fr) auto;
     align-items: center;
@@ -90,7 +90,7 @@ html[data-automation-initial-pane="ops"] #workflow-pane-ops { display: block !im
 .task-intent-fields { min-width: 0; align-items: start; }
 .task-intent-fields > label { display: grid; align-content: start; gap: var(--ui-spacing-xs); min-width: 0; }
 .task-intent-fields > label > select { width: 100%; min-width: 0; }
-.create-fields .build-panel[hidden] { display: none; }
+.create-fields :is(.build-panel, .firmware-settings-panel)[hidden] { display: none; }
 .panel {
     background: var(--panel);
     border: 1px solid var(--line);
@@ -103,12 +103,12 @@ html[data-automation-initial-pane="ops"] #workflow-pane-ops { display: block !im
 .panel-header { justify-content: space-between; }
 .guided-header { justify-content: flex-start; }
 .build-panel-header { justify-content: space-between; }
-.guided-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.guided-title { display: flex; align-items: center; gap: var(--ui-spacing-sm); min-width: 0; }
 .guided-copy {
     min-width: 0;
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     white-space: nowrap;
 }
 .guided-copy .panel-description {
@@ -119,24 +119,33 @@ html[data-automation-initial-pane="ops"] #workflow-pane-ops { display: block !im
 }
 .build-panel-actions { display: flex; align-items: center; gap: var(--ui-spacing-sm); flex: 0 0 auto; }
 .build-panel-actions button { padding: 0 var(--ui-button-inset); }
-.step-index {
-    display: inline-grid;
-    place-items: center;
-    flex: 0 0 auto;
-    width: 24px;
-    height: 24px;
-    border-radius: 5px;
-    background: color-mix(in srgb, var(--primary-color) 14%, transparent);
-    border: 1px solid color-mix(in srgb, var(--primary-color) 42%, transparent);
-    color: var(--primary-hover);
-
+.task-section-status {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--muted);
+    white-space: nowrap;
 }
-.step-index.done {
-    background: color-mix(in srgb, var(--success-color) 14%, transparent);
-    border-color: color-mix(in srgb, var(--success-color) 42%, transparent);
-    color: var(--ok);
+.task-section-status:empty { display: none; }
+.task-section-status.done { color: var(--ok); }
+.task-wizard-toolbar, .task-section-links {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--ui-spacing-sm);
 }
-.step-index.done::after { content: '✓'; }
+.task-wizard-toolbar { flex: none; justify-content: space-between; }
+.task-section-links[hidden] { display: none; }
+.task-wizard .panel { scroll-margin-top: var(--ui-spacing-xs); }
+@media (min-width: 1100px) {
+     .task-wizard[data-wizard-step="2"] .create-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .task-wizard .build-panel,
+    .task-wizard .firmware-settings-panel,
+    .create-fields[data-flash-mode="skip"]:has(.device-checkbox-grid > :nth-child(5)) > :is(.device-execution-column, .device-preparation-panel) {
+        grid-column: 1 / -1;
+    }
+}
 .panel-description {
     margin-top: 2px;
     color: var(--subtle);
@@ -150,12 +159,12 @@ html[data-automation-initial-pane="ops"] #workflow-pane-ops { display: block !im
     grid-auto-rows: max-content;
     overflow: auto;
 }
-.stack { display: grid; gap: 12px; }
-label { display: grid; gap: 5px; color: var(--muted);  }
+.stack { display: grid; gap: var(--ui-spacing-md); }
+label { display: grid; gap: var(--ui-spacing-xs); color: var(--muted); }
 input, select, textarea { width: 100%; }
 input:disabled, select:disabled, button:disabled {
     cursor: not-allowed;
-    opacity: .48;
+    opacity: var(--ui-disabled-opacity);
 }
 .field-hint,
 .field-status {
@@ -173,27 +182,18 @@ input:disabled, select:disabled, button:disabled {
     gap: var(--ui-spacing-sm);
     transition: opacity .16s ease;
 }
-.build-source-row { align-items: start; }
-.build-source-row > label {
-    grid-template-rows: auto var(--ui-control-height) auto;
+.build-source-row, .build-target-row { align-items: start; }
+:is(.build-source-row, .build-target-row) > label {
+    grid-template-rows: auto var(--ui-control-height-dense);
     align-content: start;
+    min-width: 0;
 }
-/* SDK 来源行与编译服务器/模板行同构，但保持独立语义类，便于选择器唯一定位。 */
-.build-sdk-row { align-items: start; }
-.build-sdk-row > label {
-    grid-template-rows: auto var(--ui-control-height) auto;
-    align-content: start;
-}
-.build-target-row > label,
-.build-target-row .inline-field,
-.build-target-row select { min-width: 0; }
+:is(.build-source-row, .build-target-row) .inline-field,
+:is(.build-source-row, .build-target-row) select { min-width: 0; }
 
-.build-config-fields.is-disabled { opacity: .42; }
+.build-config-fields.is-disabled { opacity: var(--ui-disabled-opacity); }
 .build-config-section[hidden] { display: none; }
-.gerrit-patch-section {
-    border-top: 1px dashed var(--border-color);
-    padding-top: var(--ui-spacing-sm);
-}
+
 .gerrit-patch-section[hidden] { display: none; }
 .gerrit-patch-section > label { margin: 0; }
 .inline-field {
@@ -203,15 +203,40 @@ input:disabled, select:disabled, button:disabled {
     align-items: start;
 }
 .inline-field button { white-space: nowrap; }
+.inline-field > .ui-action-group { flex-wrap: nowrap; }
+.inline-field > :is(input, select, .ui-form-grid) { min-width: 0; }
+:is(.build-source-row, .build-target-row) .field-status[hidden],
+#build-environment-fields:empty,
+#build-extra-settings[hidden] { display: none; }
+.build-environment-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-spacing-sm);
+}
+#build-environment-add { border-radius: 50%; flex: none; }
+.build-environment-row {
+    display: grid;
+    /* Environment pairs are compact, not equal-width full-form columns.
+       Both entry and saved rows share the same tracks and shrink on narrow dialogs. */
+    grid-template-columns: minmax(0, 24ch) minmax(0, 40ch) var(--ui-action-width-short);
+    justify-content: start;
+    align-items: center;
+    column-gap: var(--ui-spacing-md);
+    row-gap: var(--ui-spacing-sm);
+    min-width: 0;
+}
+.build-environment-row > input { min-width: 0; }
+.build-environment-row > button { white-space: nowrap; }
 .checkbox-list {
     max-height: 112px;
     min-height: 0;
     overflow: auto;
     display: grid;
-    gap: 6px;
-    padding: 8px;
+    gap: var(--ui-spacing-sm);
+    padding: var(--ui-spacing-sm);
     border: 1px solid var(--line);
-    border-radius: 5px;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--dark-bg) 55%, transparent);
 }
 .device-field {
@@ -224,8 +249,8 @@ input:disabled, select:disabled, button:disabled {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 6px;
+    gap: var(--ui-spacing-sm);
+    margin-bottom: var(--ui-spacing-xs);
 }
 .device-field-copy {
     min-width: 0;
@@ -259,49 +284,17 @@ input:disabled, select:disabled, button:disabled {
 .checkbox-item { color: var(--text); }
 textarea { min-height: 76px; resize: vertical;  }
 .build-panel,
-.test-panel { height: auto; align-self: stretch; }
-.build-panel .panel-body,
-.test-panel .panel-body,
-.build-panel .compact-stack,
-.test-panel .compact-stack { overflow: visible; }
-.build-panel .compact-stack,
-.test-panel .compact-stack { gap: var(--ui-spacing-sm); }
-.advanced-test-options {
-    padding: 7px 8px;
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    background: var(--panel-3);
-}
-.advanced-test-options summary { cursor: pointer; color: var(--muted);  }
-.advanced-test-options label { margin-top: 8px; }
-.launch-panel-header { justify-content: flex-start; }
-.launch-body { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--ui-spacing-sm); overflow: visible; }
-.preflight-result {
-    min-width: 0;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 4px 10px;
-    align-items: center;
-    padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-left-width: 3px;
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--dark-bg) 45%, transparent);
-}
-.preflight-result strong { white-space: nowrap; }
-.preflight-result span { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-.preflight-result.idle { border-left-color: var(--muted); }
-.preflight-result.loading { border-left-color: var(--primary); }
-.preflight-result.ready { border-left-color: var(--ok); }
-.preflight-result.ready strong { color: var(--ok); }
-.preflight-result.error { border-left-color: var(--danger); }
-.preflight-result.error strong { color: var(--danger); }
+.firmware-settings-panel,
+.test-panel { height: auto; }
+:is(.build-panel, .firmware-settings-panel, .test-panel) :is(.panel-body, .compact-stack) { overflow: visible; }
+:is(.build-panel, .firmware-settings-panel, .test-panel) .compact-stack { gap: var(--ui-spacing-sm); }
+.launch-body { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--ui-spacing-sm); min-width: 0; overflow: visible; }
+.ats-preflight-heading { justify-content: space-between; gap: var(--ui-spacing-sm); }
+.preflight-result [data-preflight-body] { min-width: 0; overflow-wrap: anywhere; }
 .stage-panel { height: 100%; min-height: 0; flex: 1 1 auto; }
 .task-main-layout { height: 100%; min-height: 0; gap: var(--ui-spacing-sm); }
 .task-main-layout > .stage-panel { height: auto; flex: 1 1 0; }
 .task-table-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
-/* ATS list geometry follows the existing Shell filter + data table pattern:
-   separate shared frames and the standard gap; pager remains at the bottom. */
 :is(#workflow-pane-runs, #workflow-pane-plans) .ats-list-toolbar {
     margin-block-end: var(--ui-spacing-sm);
 }
@@ -329,53 +322,170 @@ textarea { min-height: 76px; resize: vertical;  }
 .ats-plan-steps > .ats-help { padding: var(--ui-spacing-sm); }
 .ats-plan-steps .plan-draft { margin: 0; padding: 0 var(--ui-spacing-sm) var(--ui-spacing-sm) 28px; }
 .ats-plan-steps .plan-draft:empty { display: none; }
-
 .task-table :is(th, td) { text-align: left; white-space: nowrap; }
 .task-table td { overflow: hidden; text-overflow: ellipsis; }
-.task-table th:nth-child(1) { width: calc((100% - var(--run-action-column-width)) * 16 / 77); }
-.task-table th:nth-child(2) { width: calc((100% - var(--run-action-column-width)) * 13 / 77); }
-.task-table th:nth-child(3) { width: calc((100% - var(--run-action-column-width)) * 12 / 77); }
-.task-table th:nth-child(4) { width: calc((100% - var(--run-action-column-width)) * 8 / 77); }
-.task-table th:nth-child(5) { width: calc((100% - var(--run-action-column-width)) * 16 / 77); }
-.task-table th:nth-child(6) { width: calc((100% - var(--run-action-column-width)) * 12 / 77); }
-.task-table {
-    --run-action-column-width: calc(2 * var(--ui-action-width-short) + 3 * var(--ui-action-width-plain) + var(--ui-action-width-long) + 5 * var(--ui-spacing-xs) + 2 * var(--ui-table-cell-padding-inline) + 2px);
-    min-width: calc(850px + var(--run-action-column-width));
+table.ui-table.task-table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 1380px;
+    max-width: none;
 }
-.task-table th:nth-child(7) { width: var(--run-action-column-width); }
-.task-table .test-outcome { margin-inline-start: var(--ui-spacing-xs); padding-block: 0; }
-.task-detail-summary { flex-shrink: 0; padding: var(--ui-spacing-sm); white-space: pre-line; overflow-wrap: anywhere; }
-
-.task-table .muted { display: inline; }
+table.ui-table.task-table > colgroup > col.task-col-identity { width: 212px; }
+table.ui-table.task-table > colgroup > col.task-col-start-time { width: 152px; }
+table.ui-table.task-table > colgroup > col.task-col-device { width: 144px; }
+table.ui-table.task-table > colgroup > col.task-col-host { width: 168px; }
+table.ui-table.task-table > colgroup > col.task-col-scope { width: auto; }
+table.ui-table.task-table > colgroup > col.task-col-progress { width: 144px; }
+table.ui-table.task-table > colgroup > col.task-col-result { width: 218px; }
+table.ui-table.task-table > colgroup > col.task-col-time { width: 152px; }
+table.ui-table.task-table > colgroup > col.task-col-actions { width: 190px; }
+.task-table .task-identity-cell .task-cell-primary { max-width: 72px; }
+.task-table .task-identity-cell .task-run-id { max-width: 132px; }
+.task-table .task-device-cell .task-cell-primary { max-width: 100%; }
+.task-table .task-host-cell .task-cell-primary { max-width: 100%; }
+.task-table .task-test-scope .task-cell-primary { max-width: 100%; }
+.task-table .task-progress-cell .task-cell-primary { max-width: 100%; }
+.task-table .task-result-cell :is(.test-outcome, .task-cell-error) { max-width: 100%; }
+.task-table .task-time-cell .task-cell-primary { max-width: 100%; }
+.task-table .ui-table-actions { display: inline-flex; align-items: center; gap: var(--ui-spacing-xs); white-space: nowrap; }
+.task-table .task-identity-cell,
+.task-table .task-start-time-cell,
+.task-table .task-device-cell,
+.task-table .task-host-cell,
+.task-table .task-test-scope,
+.task-table .task-progress-cell,
+.task-table .task-result-cell { min-width: 0; }
+.task-table .task-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: var(--ui-spacing-xs);
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.task-table .task-line > * {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.task-table .task-line > .task-cell-secondary,
+.task-table .task-cell-error {
+    color: var(--muted);
+}
+.task-table .task-line > .task-cell-error { color: var(--danger); }
+.task-table .task-line > .badge,
+.task-table .task-line > button,
+.task-table .task-line > .ui-table-actions {
+    flex: 0 0 auto;
+}
+.task-table .task-line > .artifact-download {
+    display: inline-flex;
+    align-items: center;
+    max-width: 42%;
+    min-width: 0;
+    gap: var(--ui-spacing-xs);
+}
+.task-table .task-line .test-outcome {
+    margin: 0;
+    padding-block: 0;
+}
+.task-table .task-time-cell { font-variant-numeric: tabular-nums; }
 .ats-modal-body { display: flex; flex-direction: column; gap: var(--ui-spacing-sm); min-height: 0; overflow: auto; }
-.task-wizard { flex: 0 0 auto; min-height: 0; }
-.task-wizard [hidden], .task-wizard .build-panel-actions[hidden] { display: none !important; }
+/* Keep the shared pinned modal frame and step navigation stationary.
+   Only the configuration content consumes the remaining scroll space. */
+.task-wizard { flex: 1 1 0; min-height: 0; overflow: auto; }
+.task-wizard [hidden] { display: none !important; }
 .task-wizard .profile-body { grid-template-columns: minmax(0,1fr); }
 .task-wizard [data-task-step] { display: none; }
-.task-wizard[data-wizard-step="1"] [data-task-step="1"],
+.task-wizard[data-wizard-step="1"] [data-task-step="1"]:not([hidden]),
 .task-wizard[data-wizard-step="2"] [data-task-step="2"]:not([hidden]),
-.task-wizard[data-wizard-step="3"] [data-task-step="3"],
-.task-wizard[data-wizard-step="4"] [data-task-step="4"] { display: flex; }
-.task-wizard[data-wizard-step="2"] .create-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.task-wizard[data-wizard-step="2"] .create-fields[data-flash-mode="skip"] { grid-template-columns: minmax(0, 1fr); }
-.task-wizard-steps { align-self: flex-start; flex-shrink: 0; max-width: 100%; flex-wrap: wrap; }
-.task-review { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-spacing-sm); margin: 0; align-items: start; }
+.task-wizard[data-wizard-step="3"] [data-task-step="3"]:not([hidden]),
+.task-wizard[data-wizard-step="4"] [data-task-step="4"]:not([hidden]) { display: flex; }
+.task-wizard .create-fields { display: grid; align-items: start; }
+.task-wizard .device-execution-column {
+    flex-direction: column;
+    gap: var(--ui-spacing-sm);
+    min-width: 0;
+}
+.task-wizard .device-selector-panel { grid-column: 1 / -1; min-width: 0; }
+.task-wizard[data-wizard-step="4"] .create-fields { display: none; }
+/* The outer shared two-column grid holds two paired policy grids.
+   A single active policy uses all available width. */
+[data-stage-retry-fields="firmware"] > :not([hidden]):only-child,
+[data-stage-retry-fields="firmware"] > :not([hidden]):has(~ [hidden]),
+[data-stage-retry-fields="firmware"] > [hidden] + :not([hidden]) {
+    grid-column: 1 / -1;
+}
+/* Four equal segments use the shared long action width; narrow dialogs
+   shrink the whole group instead of wrapping or clipping individual steps. */
+.task-wizard-steps {
+    align-self: flex-start;
+    flex-shrink: 0;
+    width: calc(4 * var(--ui-action-width-long));
+    max-width: 100%;
+    flex-wrap: nowrap;
+}
+.task-wizard-steps > .btn-xs {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: nowrap;
+}
+.task-review { margin: 0; align-items: start; }
+.task-review > .ats-review-full { grid-column: 1 / -1; }
 .ats-wizard-group { min-width: 0; }
 .ats-wizard-group-body { padding: var(--ui-spacing-sm); }
 .task-review-fields { display: grid; gap: var(--ui-spacing-sm); margin: 0; }
+.task-review-fields > .ats-review-long { grid-column: 1 / -1; }
+.task-review-fields > .ats-review-pair-start { grid-column-start: 1; }
+.ats-dryrun-actions .field-status { min-width: 0; overflow-wrap: anywhere; }
 .task-review-fields > div { min-width: 0; display: grid; grid-template-columns: 7em minmax(0,1fr); align-items: start; gap: var(--ui-spacing-sm); }
 .task-review dt { color: var(--muted); }
-.task-review dd { margin: 0; overflow-wrap: anywhere; }
+.task-review dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .task-wizard .compact-stack { overflow: visible; }
-.task-wizard label { gap: var(--ui-spacing-xs); }
 .task-wizard .inline-field { align-items: center; }
+.ats-artifact-rule-row { grid-template-columns: auto minmax(0, 1fr); }
+.ats-artifact-rule-row > span { white-space: nowrap; }
+.ats-artifact-rule-row > .field-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ats-test-enable { margin-inline-start: auto; flex-shrink: 0; }
+/* The shared horizontal modal row owns label/field geometry. The surrounding
+   compact stack owns vertical spacing; the report action group fills its field. */
+[data-test-config] .modal-form-row,
+[data-stage-retry-fields="device"] .modal-form-row { margin-bottom: 0; }
+[data-test-config] .modal-form-row > label,
+[data-stage-retry-fields="device"] .modal-form-row > label { flex-shrink: 0; }
+[data-test-config] .modal-form-row > .inline-field { flex: 1; min-width: 0; }
+.ats-firmware-source-grid, .ats-gsi-image-grid { align-items: start; }
+:is(.ats-firmware-source-grid, .ats-gsi-image-grid, .ats-device-rule-grid) > label { min-width: 0; align-content: start; }
+.ats-preparation-order {
+    display: grid;
+    gap: var(--ui-spacing-xs);
+    min-width: 0;
+}
+.ats-preparation-order:empty { display: none; }
+.ats-preparation-order > [role="listitem"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--ui-spacing-sm);
+    min-width: 0;
+}
+.ats-preparation-order > [role="listitem"] > span { overflow-wrap: anywhere; }
+.ats-preparation-order .ui-action-group { flex-wrap: nowrap; }
+@media (min-width: 981px) {
+    .ui-form-grid.ats-firmware-source-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+    .ui-form-grid.ats-gsi-image-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+    .ui-form-grid.ats-device-rule-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .ui-form-grid.ats-test-advanced-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .ats-help { margin: 0; line-height: 1.4; }
 #workflow-pane-create .modal-buttons > [hidden], #workflow-pane-plan-editor .modal-buttons > [hidden] { display: none !important; }
-@media (max-width: 980px) { .task-review { grid-template-columns: minmax(0,1fr); } }
-.task-wizard [data-firmware-input][hidden] { display: none; }
-.monitor-detail-pane { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
-.monitor-detail-pane .stage-panel { height: auto; }
-.monitor-detail-pane .events-toolbar { flex-wrap: wrap; }
+
+
+
 .stage-pane {
     flex: 1 1 auto;
     min-height: 0;
@@ -408,9 +518,9 @@ textarea { min-height: 76px; resize: vertical;  }
 .ats-ops-table td .ui-table-actions { flex-wrap: nowrap; }
 .ats-ops-table .badge { max-width: 100%; }
 .ats-ops-table-scroll > .ui-empty-state { padding: var(--ui-spacing-sm); }
-.stage-header { flex-wrap: wrap; row-gap: 8px; }
+.stage-header { flex-wrap: wrap; row-gap: var(--ui-spacing-sm); }
 .stage-nav-label { color: var(--muted);   letter-spacing: .04em; }
-.stage-title-block { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.stage-title-block { display: flex; align-items: baseline; gap: var(--ui-spacing-sm); min-width: 0; }
 .build-monitor-body {
     display: grid;
     grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
@@ -433,20 +543,13 @@ textarea { min-height: 76px; resize: vertical;  }
 
 }
 .build-log-pane { min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.log-toolbar-actions { flex-wrap: wrap; justify-content: flex-end; }
-.log-search {
-    width: min(220px, 28vw);
-    min-width: 140px;
-
-}
-.log-level { width: auto; min-width: 105px; }
 .log-view {
     height: auto;
     max-height: 100%;
     margin: 0;
     border: 0;
-    border-radius: 0 0 6px 0;
-    background: var(--panel-2);
+    border-radius: 0;
+    background: var(--darker-bg);
     color: var(--text);
 
 
@@ -458,7 +561,7 @@ textarea { min-height: 76px; resize: vertical;  }
     padding: 8px;
     cursor: pointer;
 }
-.build-job-head { display: flex; align-items: center; gap: 6px; }
+.build-job-head { display: flex; align-items: center; gap: var(--ui-spacing-sm); }
 .build-job-head strong { flex: 1; min-width: 0; }
 .build-job-source { margin-block: 3px; color: var(--primary-hover);  }
 .build-job-delete { padding: 2px 6px; color: var(--danger); border-color: transparent; background: transparent; }
@@ -467,24 +570,6 @@ textarea { min-height: 76px; resize: vertical;  }
 .build-job:hover { border-color: var(--primary); background: var(--panel-3); }
 .build-job.active { border-color: var(--primary); background: var(--ui-nav-selected-bg); }
 
-.tabs { display: flex; gap: 6px; }
-.tab.active { background: var(--ui-nav-selected-bg); border-color: var(--primary); color: var(--primary-hover); }
-.monitor-events-body {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-}
-.events-toolbar:not(.ui-workspace-toolbar) {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--ui-spacing-sm);
-    padding: var(--ui-spacing-sm);
-    border-bottom: 1px solid var(--line);
-}
-.events-toolbar.ui-workspace-toolbar { justify-content: space-between; }
-.events-heading { display: grid; gap: 2px; min-width: 180px; }
 .run-list {
     display: grid;
     gap: 8px;
@@ -506,7 +591,7 @@ textarea { min-height: 76px; resize: vertical;  }
 }
 .run-card:hover { border-color: var(--primary); background: var(--panel-3); }
 .run-card.active { border-color: var(--primary); background: var(--ui-nav-selected-bg); }
-.run-main { display: grid; gap: 8px; min-width: 0; }
+.run-main { display: grid; gap: var(--ui-spacing-sm); min-width: 0; }
 .run-title {
     display: flex;
     align-items: center;
@@ -526,24 +611,23 @@ textarea { min-height: 76px; resize: vertical;  }
 .run-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm);
 }
 .events {
     flex: 1 1 0;
     min-height: 0;
     overflow: auto;
-    padding: 10px 12px;
     background: var(--darker-bg);
 }
 .log-console { color: var(--text); }
 .event-line {
     display: grid;
     grid-template-columns: 168px 54px 76px minmax(120px, 160px) minmax(260px, 1fr);
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     align-items: baseline;
-    padding: 4px 2px;
+    padding: var(--ui-spacing-xs) 0;
     border-bottom: 1px solid var(--border-color);
-    line-height: 1.5;
+    line-height: var(--ui-type-line-body);
 }
 .event-line:hover { background: var(--ui-row-hover-bg); }
 .event-line-time, .event-line-domain, .event-line-stage { color: var(--muted); }
@@ -552,18 +636,6 @@ textarea { min-height: 76px; resize: vertical;  }
 .event-line-level.info { color: var(--primary-hover); }
 .event-line-message { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .event-line-detail { color: var(--subtle); }
-.event-columns-hint { color: var(--subtle);  }
-#run-log-links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.log-artifact-link {
-    padding: 2px 6px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: var(--panel-3);
-    color: var(--primary-hover);
-
-    text-decoration: none;
-}
-.log-artifact-link:hover { border-color: var(--primary); color: var(--text-on-accent); }
 .muted { color: var(--muted); }
 .toast {
     position: fixed;
@@ -636,79 +708,15 @@ textarea { min-height: 76px; resize: vertical;  }
     word-break: break-word;
 }
 
-/* ==================== Trace 抽屉 ==================== */
-.trace-backdrop {
-    position: fixed;
-    inset: 0;
-    background: var(--ui-modal-backdrop);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s;
-    z-index: calc(var(--modal-z-index, 10000) + 2);
-}
-.trace-backdrop.open { opacity: 1; pointer-events: auto; }
-.trace-drawer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    height: 100dvh;
-    max-width: 100%;
-    min-width: 0;
-    width: min(460px, 92vw);
-    background: var(--panel);
-    border-left: 1px solid var(--line-strong);
-    box-shadow: var(--shadow-lg);
-    transform: translateX(100%);
-    transition: transform 0.25s ease;
-    z-index: calc(var(--modal-z-index, 10000) + 3);
-    display: flex;
-    flex-direction: column;
-}
-.trace-drawer.open { transform: translateX(0); }
-.trace-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    min-width: 0;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--line);
-}
-.trace-body {
-    flex: 1;
-    overflow: auto;
-    padding: 12px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    min-width: 0;
-    overscroll-behavior: contain;
-}
-.trace-section { display: flex; flex-direction: column; gap: 6px; }
-.trace-section-title {
-
-    color: var(--subtle);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-}
-.trace-grid {
-    display: grid;
-    grid-template-columns: 88px 1fr;
-    gap: 4px 10px;
-    align-items: baseline;
-}
-.trace-grid .trace-key { color: var(--subtle); }
-.trace-grid .trace-val { word-break: break-word; }
-.trace-link-row { margin-top: 6px; }
 body.overlay-open { overflow: hidden; }
 
 /* ==================== Profile 试运行 ==================== */
 .profile-dryrun {
     border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 8px;
-    background: var(--panel-3);
-    min-width: 220px;
+    border-radius: var(--ui-radius-card);
+    padding: var(--ui-spacing-sm);
+    background: var(--panel);
+    min-width: 0;
 }
 .profile-dryrun summary {
     cursor: pointer;
@@ -732,8 +740,7 @@ body.overlay-open { overflow: hidden; }
     .stage-panel { min-height: 0; }
     .build-monitor-body { grid-template-columns: 1fr; min-height: 0; overflow: visible; }
     .build-job-list { border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
-    .monitor-events-body { min-height: 0; overflow: visible; }
-    .run-list { flex: none; min-height: 200px; }
+        .run-list { flex: none; min-height: 200px; }
     .events { max-height: none; }
 
     .build-panel-header { align-items: flex-start; }
@@ -742,15 +749,13 @@ body.overlay-open { overflow: hidden; }
     .stage-title-block { flex-wrap: wrap; white-space: normal; }
     .run-card { grid-template-columns: 1fr; }
     .run-actions { justify-content: flex-start; }
-    .events-toolbar { align-items: flex-start; flex-direction: column; }
-    .log-toolbar-actions { width: 100%; justify-content: flex-start; }
-    .log-search { width: min(100%, 320px); }
+
+
     .event-line { grid-template-columns: 150px 52px 70px; gap: 5px 8px; }
     .event-line-stage { grid-column: 1 / -1; }
     .event-line-message { grid-column: 1 / -1; }
     .log-view { height: 60vh; min-height: 360px; }
     .event { grid-template-columns: 1fr; gap: 6px; }
-    .trace-drawer { width: 100vw; }
 }
 
 .history-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ui-spacing-sm); margin: var(--ui-spacing-sm); }
@@ -774,15 +779,14 @@ body.overlay-open { overflow: hidden; }
 .ats-plan-form [hidden], .ats-more-dropdown [hidden], .ats-actions > [hidden] { display: none !important; }
 .plan-draft li { padding: var(--ui-spacing-xs) 0; }
 .plan-draft li > div { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-spacing-sm); flex-wrap: wrap; }
-.plan-step-actions { display: inline-flex; gap: var(--ui-spacing-xs); flex-shrink: 0; }
-.live-progress { padding: 8px; max-height: 240px; overflow: auto; flex-shrink: 0; }
-.live-progress table { width: 100%; border-collapse: collapse;  }
-.live-progress :is(th, td) { border-bottom: 1px solid var(--border); text-align: left; overflow-wrap: anywhere; }
+.plan-step-actions { display: inline-flex; gap: var(--ui-spacing-sm); flex-shrink: 0; }
+
+
+
 .test-plan-selection { width: auto; }
 
 @media (max-width: 980px) {
-    .monitor-detail-pane .events { min-height: 180px; }
-    .task-wizard[data-wizard-step="2"] .create-fields { grid-template-columns: 1fr; }
+
     .task-table-scroll { flex: 1 1 auto; }
 
 }
@@ -817,7 +821,6 @@ body.overlay-open { overflow: hidden; }
     border-color: var(--border); box-shadow: none;
 }
 :where(td) { border-color: var(--border); }
-::selection { background: var(--ui-filter-selected-bg); color: var(--text); }
 
 /* ATS：工作流区沿用 Agent 任务步骤的紧凑层级，保留 pane/Tab 结构。 */
 
@@ -828,3 +831,70 @@ body.overlay-open { overflow: hidden; }
 :where(.panel-header, .section-head) { background: var(--panel2); }
 
 .ats-blocker-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-spacing-sm); margin: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); border: 1px solid var(--warn); border-radius: var(--ui-radius-card); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+
+/* Confirmation and preflight use the same key/value layout. */
+.preflight-result dt { color: var(--muted); }
+.preflight-result dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Run detail is a workspace surface, not an overlay. Existing toolbar, tab,
+   status and log components own their control geometry. */
+.ats-run-workspace { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.ats-run-view { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
+.ats-run-view[hidden], .ats-run-workspace [hidden] { display: none !important; }
+.ats-run-view > .build-log-pane { flex: 1 1 0; }
+#ats-run-view-timeline > #ats-timeline-toolbar-home { flex: 0 0 auto; }
+#ats-run-view-system > #system-events-footer { flex: 0 0 auto; }
+#ats-run-tab-system[data-alert-count]::after {
+    content: attr(data-alert-count);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-inline-start: var(--ui-spacing-xs);
+    padding: 0 6px;
+    border-radius: 999px;
+    border: 1px solid var(--warn);
+    color: var(--warn);
+    line-height: 1.3;
+}
+#ats-run-tab-system[data-alert-level="error"]::after {
+    border-color: var(--danger);
+    color: var(--danger);
+}
+#ats-run-view-system > #system-events { flex: 1 1 0; }
+.ats-run-scroll { overflow: auto; padding: var(--ui-spacing-sm); gap: var(--ui-spacing-sm); }
+#automation-live-progress { min-width: 0; overflow: auto; }
+#automation-live-progress :is(th, td) { text-align: left; }
+
+/* Keep the run toolbar and secondary tabs outside each log scroller. */
+.ats-run-workspace > :not(.ats-run-view) { flex-shrink: 0; }
+.ats-run-workspace .build-log-pane > .log-view { min-height: 0; height: auto; overflow: auto; }
+@media (max-width: 980px) {
+    #workflow-pane-events { height: 100%; min-height: 0; }
+    #workflow-pane-events .ats-run-workspace { height: 100%; }
+    #ats-run-tabs { overflow-x: auto; }
+}
+
+/* ATS owns only the workspace arrangement; shared roles own control sizes,
+   typography, borders, empty states and toolbar geometry. */
+.ats-run-overview.ui-workspace-stack:not([hidden]) { flex: 0 0 auto; padding: var(--ui-spacing-sm); }
+.ats-run-workspace .stage-title-block { align-items: center; }
+.ats-trace-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-spacing-sm); align-items: start; }
+.ats-trace-fields, .ats-content-inset { padding: var(--ui-spacing-sm); }
+.ats-trace-fields { display: grid; gap: var(--ui-spacing-sm); min-width: 0; }
+.ats-trace-fields .ui-detail-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); align-items: baseline; }
+.ats-trace-fields .ui-detail-pair > * { min-width: 0; overflow-wrap: anywhere; }
+.ats-trace-fields pre { max-height: 40vh; margin: 0; }
+@media (max-width: 980px) {
+    .ats-trace-cards { grid-template-columns: minmax(0, 1fr); }
+
+}
+
+/* A Run summary and its content tabs are fixed-height shared toolbar rows.
+   Long paths and narrow windows scroll horizontally rather than changing height. */
+#task-detail-summary { min-height: var(--ui-workspace-toolbar-height); height: var(--ui-workspace-toolbar-height); overflow: hidden; }
+#ats-run-summary-fields > .ui-detail-pair { flex: 1 0 auto; }
+.ats-run-tabbar.workspace-header--content { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; height: var(--ui-tab-height); }
+.ats-run-tabbar.workspace-header--content > .workspace-tabs { flex: 0 0 auto; width: auto; max-width: none; }
+.ats-run-tabbar.workspace-header--content > .workspace-actions { flex: 1 0 auto; width: auto; min-width: max-content; }
+.ats-run-tabbar .ui-toolbar-actions { flex-wrap: nowrap; margin-inline-start: 0; }
+.ats-run-tabbar .ui-toolbar-search--bounded { flex-grow: 0; }

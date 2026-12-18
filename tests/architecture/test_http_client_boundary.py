@@ -150,6 +150,8 @@ def _frontend_direct_fetch_files() -> list[str]:
 # modules may attach progress listeners, but must submit the same handle
 # through gmsSendXhr. No file-level exception registry is needed.
 XHR_HELPER = "web/static/js/browser-session.js"
+CLIPBOARD_HELPER = "web/static/js/utils.js"
+_DIRECT_CLIPBOARD_WRITE = re.compile(r"\bnavigator\s*\.\s*clipboard(?:\?\.|\.)\s*writeText\s*\(")
 
 
 def _xhr_violations(relative: str, text: str) -> list[str]:
@@ -181,14 +183,40 @@ def _frontend_xhr_violations() -> list[str]:
     return violations
 
 
+def _clipboard_write_violations(relative: str, text: str) -> list[str]:
+    if relative == CLIPBOARD_HELPER:
+        return []
+    violations: list[str] = []
+    for lineno, line in enumerate(_without_line_comments(text).splitlines(), start=1):
+        if _DIRECT_CLIPBOARD_WRITE.search(line):
+            violations.append(
+                f"{relative}:{lineno}: direct navigator.clipboard.writeText bypasses copyTextToClipboard"
+            )
+    return violations
+
+
+def _frontend_clipboard_write_violations() -> list[str]:
+    violations: list[str] = []
+    for path in _frontend_source_files():
+        relative = path.relative_to(ROOT).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        violations.extend(_clipboard_write_violations(relative, text))
+    return violations
+
+
 class FrontendFetchBoundaryTests(unittest.TestCase):
     def test_shared_loading_animation_has_no_redmine_copy(self):
         common = (ROOT / 'web/static/js/utils.js').read_text(encoding='utf-8')
         redmine = (ROOT / 'features/redmine/ui/core.js').read_text(encoding='utf-8')
+        cluster_lib = (ROOT / 'features/cluster/ui/library.js').read_text(encoding='utf-8')
         page = (ROOT / 'features/redmine/ui/page.html').read_text(encoding='utf-8')
-        for name in ('loadingOrbitHtml', 'setLoadingOrbit'):
+        for name in ('loadingOrbitHtml', 'setLoadingOrbit', 'formatBytes'):
             self.assertEqual(len(re.findall(r'\bfunction\s+' + name + r'\s*\(', common)), 1)
             self.assertNotRegex(redmine, r'\bfunction\s+' + name + r'\s*\(')
+        self.assertNotRegex(cluster_lib, r'\bfunction\s+formatBytes\s*\(')
         self.assertLess(page.index('/static/js/utils.js'), page.index('/redmine-agent/assets/core.js'))
 
     def test_frontend_has_no_direct_fetch_calls(self):
@@ -220,6 +248,21 @@ class FrontendXhrBoundaryTests(unittest.TestCase):
         self.assertIn("window.gmsSendXhr = function", helper)
         self.assertIn("window.gmsCreateXhr = function", helper)
         self.assertEqual(len(re.findall(r"new\s+XMLHttpRequest\s*\(", helper)), 1)
+
+
+class FrontendClipboardBoundaryTests(unittest.TestCase):
+    def test_clipboard_writes_use_shared_helper(self):
+        self.assertEqual(
+            _frontend_clipboard_write_violations(),
+            [],
+            "Use copyTextToClipboard() from web/static/js/utils.js so HTTP deployments "
+            "keep execCommand fallback and uniform error handling",
+        )
+
+    def test_shared_clipboard_helper_exposes_single_write_boundary(self):
+        helper = (ROOT / CLIPBOARD_HELPER).read_text(encoding="utf-8")
+        self.assertIn("function copyTextToClipboard(text)", helper)
+        self.assertEqual(len(_DIRECT_CLIPBOARD_WRITE.findall(_without_line_comments(helper))), 1)
 
 
 class BoundaryRuleSelfTests(unittest.TestCase):
@@ -255,6 +298,14 @@ class BoundaryRuleSelfTests(unittest.TestCase):
         self.assertFalse(_has_direct_fetch("// fetch() example only\nconst response = await apiCall('/api/x');"))
         self.assertFalse(_has_direct_fetch("state.fetch = load; state.fetch(record);"))
         self.assertFalse(_has_direct_fetch("const response = await apiCall(url);"))
+
+    def test_clipboard_write_rule(self):
+        page = "web/static/js/pages/example.js"
+        self.assertEqual(_clipboard_write_violations(page, "await copyTextToClipboard(value);"), [])
+        self.assertEqual(_clipboard_write_violations(page, "// navigator.clipboard.writeText(value);"), [])
+        self.assertEqual(_clipboard_write_violations(CLIPBOARD_HELPER, "navigator.clipboard.writeText(value);"), [])
+        self.assertTrue(_clipboard_write_violations(page, "await navigator.clipboard.writeText(value);"))
+        self.assertTrue(_clipboard_write_violations(page, "navigator.clipboard?.writeText(value);"))
 
 
 if __name__ == "__main__":

@@ -176,7 +176,6 @@ class TypographyRenderedTests(RuntimeUiHarness):
                 const fixture = document.getElementById('type-role-fixture');
                 fixture.insertAdjacentHTML('beforeend',
                     '<button id="type-category-tab" class="category-tab">常用工具</button>' +
-                    '<span id="type-file-browser-help" class="file-browser-error-help">主机连接提示</span>' +
                     '<span id="type-history-mail-count" class="history-mail-count">共 100 条</span>');
                 const mode = document.createElement('span');
                 mode.setAttribute('data-terminal-pane-mode-label', '');
@@ -186,7 +185,6 @@ class TypographyRenderedTests(RuntimeUiHarness):
             }""")
             cases = (
                 ("#type-category-tab", 12),
-                ("#type-file-browser-help", 12),
                 ("#type-history-mail-count", 12),
                 ("#type-terminal-mode", 12),
                 ("#page-desktop .host-workspace-title-state", 12),

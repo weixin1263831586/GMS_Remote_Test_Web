@@ -161,7 +161,7 @@ def test_retry_after_staging_is_idempotent_and_does_not_recreate_chunks():
 
 
 def _sampled_fingerprint(body: bytes, file_name="update.img", last_modified=0):
-    """按浏览器（file-browser.js::getFirmwareUploadFingerprint）的公式算摘要。"""
+    """按浏览器（chunk-upload.js::getFirmwareUploadFingerprint）的公式算摘要。"""
     import hashlib
 
     sample = 64 * 1024
@@ -750,3 +750,85 @@ def test_staging_sweep_prunes_emptied_client_dir():
 
         assert not (Path(root) / chunk_uploads.safe_upload_token('client')).exists()
         assert Path(root).is_dir()
+
+
+def test_browser_firmware_publication_is_durable_and_account_scoped(tmp_path, monkeypatch):
+    import hashlib
+
+    import pytest
+
+    from features.firmware import browser_uploads, firmware_api
+
+    root = tmp_path / "chunks"
+    published_root = tmp_path / "browser-uploads"
+    monkeypatch.setattr(firmware_api, "_FIRMWARE_CHUNK_ROOT", str(root))
+    monkeypatch.setattr(firmware_api.runtime, "global_state", _state())
+    monkeypatch.setattr(browser_uploads, "browser_firmware_upload_root", lambda: published_root)
+    first = asyncio.run(firmware_api._handle_browser_firmware_upload(
+        _chunk_form(b"1234"), "alice", "stage"))
+    assert _payload(first)["upload_complete"] is False
+    final = asyncio.run(firmware_api._handle_browser_firmware_upload(
+        _chunk_form(b"5678", chunk_index="1"), "alice", "stage"))
+    assert _payload(final)["staged"] is True
+    denied = asyncio.run(firmware_api._handle_browser_firmware_upload(
+        {"upload_id": "upload-1"}, "bob", "publish"))
+    assert denied.status_code == 409
+    response = asyncio.run(firmware_api._handle_browser_firmware_upload(
+        {"upload_id": "upload-1"}, "alice", "publish"))
+    data = _payload(response)["data"]
+    path = Path(data["artifact_path"])
+    assert path.read_bytes() == b"12345678"
+    assert data["sha256"] == hashlib.sha256(b"12345678").hexdigest()
+    assert path.is_relative_to(published_root)
+    browser_uploads.assert_uploaded_firmware_owner(path, "alice")
+    with pytest.raises(ValueError, match="another account"):
+        browser_uploads.assert_uploaded_firmware_owner(path, "bob")
+    again = asyncio.run(firmware_api._handle_browser_firmware_upload(
+        {"upload_id": "upload-1"}, "alice", "publish"))
+    assert _payload(again)["data"]["artifact_path"] == str(path)
+    staged, _ = chunk_uploads.load_staged_upload(
+        str(root), "ats-" + hashlib.sha256(b"alice").hexdigest(), "upload-1")
+    chunk_uploads.remove_staged_upload(staged)
+    assert path.read_bytes() == b"12345678"
+
+
+def test_browser_firmware_stage_rejects_burn_finalization():
+    from features.firmware import firmware_api
+
+    response = asyncio.run(firmware_api._handle_browser_firmware_upload(
+        {"stage_only": "1", "finalize_upload": "1", "upload_id": "upload-1"},
+        "alice", "stage"))
+    assert response.status_code == 400
+
+
+
+def test_browser_partition_publication_is_kind_and_owner_scoped(tmp_path, monkeypatch):
+    import pytest
+
+    from features.firmware import browser_uploads, firmware_api
+
+    monkeypatch.setattr(firmware_api, "_FIRMWARE_CHUNK_ROOT", str(tmp_path / "chunks"))
+    monkeypatch.setattr(firmware_api.runtime, "global_state", _state())
+    monkeypatch.setattr(browser_uploads, "browser_firmware_upload_root", lambda: tmp_path / "published")
+    for kind, name in (("system", "system.img"), ("vendor", "vendor_boot-debug.img")):
+        first = asyncio.run(firmware_api._handle_browser_firmware_upload(
+            {**_chunk_form(b"1234"), "ats_image_kind": kind}, "alice", "stage"))
+        assert _payload(first)["upload_complete"] is False
+        final = asyncio.run(firmware_api._handle_browser_firmware_upload(
+            {**_chunk_form(b"5678", chunk_index="1"), "ats_image_kind": kind}, "alice", "stage"))
+        assert _payload(final)["staged"] is True
+        wrong = asyncio.run(firmware_api._handle_browser_firmware_upload(
+            {"upload_id": "upload-1"}, "alice", "publish"))
+        assert wrong.status_code == 409
+        denied = asyncio.run(firmware_api._handle_browser_firmware_upload(
+            {"upload_id": "upload-1", "ats_image_kind": kind}, "bob", "publish"))
+        assert denied.status_code == 409
+        published = asyncio.run(firmware_api._handle_browser_firmware_upload(
+            {"upload_id": "upload-1", "ats_image_kind": kind}, "alice", "publish"))
+        path = Path(_payload(published)["data"]["artifact_path"])
+        assert path.name == name and path.read_bytes() == b"12345678"
+        browser_uploads.assert_uploaded_firmware_owner(path, "alice", kind)
+        with pytest.raises(ValueError, match="Invalid published firmware path"):
+            browser_uploads.assert_uploaded_firmware_owner(path, "alice")
+        with pytest.raises(ValueError, match="another account"):
+            browser_uploads.assert_uploaded_firmware_owner(path, "bob", kind)

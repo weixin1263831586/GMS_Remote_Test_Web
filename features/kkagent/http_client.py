@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from features.kkagent.health import auth_headers
 from foundation.outbound import create_http_session
+from foundation.security import positive_int as _positive_int
 
 
 API_FORMAT_ANTHROPIC = 'anthropic'  # /v1/messages 端点
@@ -237,14 +238,6 @@ def post_chat(
 
 _OUTPUT_DEFAULT = 2000
 _TRUNCATED_REASONS = frozenset({'length', 'max_tokens'})
-
-
-def _positive_int(value) -> int:
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        return 0
-    return number if number > 0 else 0
 
 
 def output_budget(provider: dict | None, requested: int | None = None, *, ceiling: int | None = None) -> int:

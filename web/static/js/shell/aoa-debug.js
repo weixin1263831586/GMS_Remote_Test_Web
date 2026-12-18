@@ -125,7 +125,7 @@ async function aoaDebugEnd() {
                 aoaSetStatus(warning ? `调试已结束，请检查 USB 状态：${command.error || '清理异常'}` : '调试已结束，HID 连接已释放', warning ? 'warning' : 'success');
                 return;
             }
-            await new Promise(resolve => setTimeout(resolve, 300));
+            await new Promise(resolve => window.GmsResources.timeout(resolve, 300));
         }
         throw new Error('清理尚未确认，请稍后再次结束调试并核对设备状态');
     } catch (error) {

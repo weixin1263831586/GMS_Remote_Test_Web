@@ -134,7 +134,7 @@ async function analyzeSuiteLogDir(relPath) {
         '正在分析测试套件日志目录',
         folderName + ' · 正在准备日志并调用服务端解析'
     );
-    setTimeout(async () => {
+    window.GmsResources.timeout(async () => {
         if (!isReportAnalysisActivityCurrent(activity)) return;
         let controller = null;
         try {

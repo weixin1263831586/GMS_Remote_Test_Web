@@ -1,18 +1,17 @@
 """Unified artifact provenance gate for third-party tools under tools/.
 
 历史教训（评审 2026-09）：usbip 有 ``tests/test_usbipd_provenance.py`` 的
-SHA256 强校验，而 adbproxy-rs/jadx/scrcpy/upgrade_tool/misc.img 各自成
-色不一——jadx 的 provenance 甚至登记了错误的 license 且不携带任何
-哈希。散落式"每工具一个专用测试"会越来越散，本测试改为统一 schema：
+SHA256 强校验，而 adbproxy-rs/scrcpy/upgrade_tool/misc.img 各自成色不一。
+本测试统一检查目录级清单与根目录工具的 SHA256；JADX 独立校验上游发行包
+digest，并保留旧仓库工件哈希作为迁移审计记录。
 
 * 目录级清单（``<name>.provenance.json``，usbip 模式）与
   ``tools/utilities.provenance.json``（根目录散装分发工件）共用
   ``artifact_sha256`` 字段：key 为仓库相对路径，value 为十六进制
-  SHA256，替换任何工件必须同步刷新清单；
-* jadx（bin/ + lib/ 随平台直接分发）必须提供覆盖全部已跟踪工件的
-  ``artifact_sha256``，且 license 登记为上游实际表达式（Apache-2.0，
-  LICENSE/NOTICE 随目录分发）；其余目录清单若声明了 ``artifact_sha256``
-  则逐条强校验（usbip 主工件另有 ``sha256`` 单字段 + 既有专项测试）。
+  SHA256，替换任何受跟踪工件必须同步刷新清单；
+* JADX 不再随平台分发二进制；发行包 URL、版本、资产大小与 SHA256，以及
+  提取文件白名单由运行时下载器和专用契约测试共同锁定；LICENSE/NOTICE 仍随仓库分发。
+* 其余目录清单若声明了 ``artifact_sha256`` 则逐条强校验。
 """
 from __future__ import annotations
 
@@ -32,12 +31,6 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _DIRECTORY_MANIFESTS = {
     "tools/usbip/usbipd.provenance.json",
     "tools/adbproxy-rs/adbproxy-rs.provenance.json",
-    "tools/jadx/jadx.provenance.json",
-}
-
-#: 这些目录把 bin/ + lib/（等）工件直接提交进主仓库并随平台分发，
-#: 必须登记覆盖全部已跟踪工件的 artifact_sha256（不能只留一个上游 URL）。
-_FULL_COVERAGE_REQUIRED = {
     "tools/jadx/jadx.provenance.json",
 }
 
@@ -81,7 +74,7 @@ def _assert_entry_shape(where: str, entry: dict) -> None:
 
 
 def test_directory_manifests_share_unified_artifact_sha256():
-    """目录级 provenance 清单统一 schema：声明即强校验，jadx 全覆盖。"""
+    """目录级 provenance 清单统一 schema：声明的已跟踪工件必须强校验。"""
     for manifest_rel in sorted(_DIRECTORY_MANIFESTS):
         manifest = ROOT / manifest_rel
         assert manifest.is_file(), f"缺少溯源清单: {manifest}"
@@ -89,9 +82,6 @@ def test_directory_manifests_share_unified_artifact_sha256():
         entries = data.get("artifact_sha256")
         if entries is None:
             # legacy 单工件清单（usbip/adbproxy 已由既有专项测试覆盖主工件）
-            assert manifest_rel not in _FULL_COVERAGE_REQUIRED, (
-                f"{manifest_rel}: 随平台直接分发工件的清单必须提供 artifact_sha256"
-            )
             continue
         assert isinstance(entries, dict) and entries, (
             f"{manifest_rel}: artifact_sha256 必须是非空映射"
@@ -110,12 +100,6 @@ def test_directory_manifests_share_unified_artifact_sha256():
                 f"{manifest_rel}: {rel} sha256 不一致（实际 {actual}，清单 {digest}）。"
                 "替换工件后必须同步更新清单。"
             )
-        if manifest_rel in _FULL_COVERAGE_REQUIRED:
-            missing = sorted(tracked - set(entries))
-            assert not missing, (
-                f"{manifest_rel}: 以下已跟踪分发工件未登记 artifact_sha256: {missing}"
-            )
-
 
 def test_jadx_license_matches_upstream_notices():
     """jadx 元数据错误回归：上游 v1.4.0 是 Apache-2.0（非 GPL），LICENSE/NOTICE 随目录分发。"""
@@ -131,6 +115,27 @@ def test_jadx_license_matches_upstream_notices():
         assert "Apache License" in text, (
             f"tools/jadx/{notice} 内容与 Apache-2.0 声明不符，请核对下载来源"
         )
+
+
+def test_jadx_runtime_release_is_pinned_to_verified_upstream_asset():
+    """JADX lazy installer and provenance must agree on the immutable upstream release."""
+    from features.apk import jadx_runtime
+
+    manifest = json.loads(
+        (TOOLS / "jadx" / "jadx.provenance.json").read_text(encoding="utf-8")
+    )
+    release = manifest["release_archive"]
+    assert manifest["pinned_version"] == jadx_runtime.JADX_VERSION == "1.5.6"
+    assert release["url"] == jadx_runtime.RELEASE_ARCHIVE_URL
+    assert release["sha256"] == jadx_runtime.RELEASE_ARCHIVE_SHA256
+    assert release["size_bytes"] == jadx_runtime.RELEASE_ARCHIVE_SIZE
+    assert _SHA256_RE.fullmatch(release["sha256"])
+    assert manifest["runtime_artifacts"] == list(jadx_runtime.RUNTIME_ARTIFACTS)
+    previous_jar = manifest["previous_embedded_artifact_sha256"][
+        "tools/jadx/lib/jadx-1.5.6-all.jar"
+    ]
+    assert previous_jar == "fe3e12c45acf75f92369685fd02d1d7a7323385dc725680a9b98a0dac0ea554b"
+    assert _SHA256_RE.fullmatch(previous_jar)
 
 
 def test_utilities_manifest_covers_root_level_artifacts():
@@ -151,3 +156,18 @@ def test_utilities_manifest_covers_root_level_artifacts():
             f"{where}: sha256 不一致（实际 {actual}，清单 {entry['sha256']}）。"
             "替换工件后必须同步更新清单。"
         )
+
+
+def test_scrcpy_runtime_release_is_pinned_to_verified_upstream_asset():
+    """scrcpy lazy installer must pin an immutable HTTPS release and never bundle tarballs in tools/."""
+    from features.cluster.deployment.api import WORKER_DEPLOY_FILES
+    from foundation import scrcpy_runtime
+
+    assert scrcpy_runtime.SCRCPY_VERSION == "3.3.4"
+    assert scrcpy_runtime.SCRCPY_URL.startswith("https://github.com/Genymobile/scrcpy/releases/download/")
+    assert scrcpy_runtime.SCRCPY_ARCHIVE in scrcpy_runtime.SCRCPY_URL
+    assert _SHA256_RE.fullmatch(scrcpy_runtime.SCRCPY_SHA256)
+    assert scrcpy_runtime.SCRCPY_MAX_ARCHIVE_BYTES > 0
+    retired = f"tools/{scrcpy_runtime.SCRCPY_ARCHIVE}"
+    assert not (ROOT / retired).exists(), f"{retired} must stay retired in favor of lazy pinned download"
+    assert retired not in WORKER_DEPLOY_FILES

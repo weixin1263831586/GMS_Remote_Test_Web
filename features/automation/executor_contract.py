@@ -28,6 +28,15 @@ class AutomationExecutor(Protocol):
     def flash(self, run: dict[str, Any]) -> dict[str, Any]:
         raise NotImplementedError
 
+    def flash_partitions(self, run: dict[str, Any]) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def prepare_bootloader(self, run: dict[str, Any]) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def verify_partition_environment(self, run: dict[str, Any]) -> dict[str, Any]:
+        raise NotImplementedError
+
     def verify_post_flash(self, run: dict[str, Any]) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -107,6 +116,15 @@ class StubAutomationExecutor:
 
     def flash(self, run: dict[str, Any]) -> dict[str, Any]:
         return self._result("flash", {"artifact_path": run.get("artifact_path", "")})
+
+    def flash_partitions(self, run: dict[str, Any]) -> dict[str, Any]:
+        return self._result("flash_partitions", {})
+
+    def prepare_bootloader(self, run: dict[str, Any]) -> dict[str, Any]:
+        return self._result("prepare_bootloader", {})
+
+    def verify_partition_environment(self, run: dict[str, Any]) -> dict[str, Any]:
+        return self._result("verify_partition_environment", {"verified": True})
 
     def verify_post_flash(self, run: dict[str, Any]) -> dict[str, Any]:
         return self._result("verify_post_flash", {"verified": True})

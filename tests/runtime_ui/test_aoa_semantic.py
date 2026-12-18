@@ -1,4 +1,4 @@
-"""Semantic authoring is user-triggered and survives repeated workbench navigation."""
+"""Imported semantic profiles retain their checked execution contract."""
 import json
 
 from playwright.sync_api import expect
@@ -8,7 +8,7 @@ from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class RuntimeAoaSemanticTests(RuntimeUiHarness):
-    def test_template_apply_and_single_step_preserve_state_conditions(self):
+    def test_imported_template_and_single_step_preserve_state_conditions(self):
         page, requests = self.new_page(), []
         def reply(route):
             request = route.request
@@ -29,10 +29,16 @@ class RuntimeAoaSemanticTests(RuntimeUiHarness):
                 aoaSyncDeviceSources([{serial_no:'TARGET', worker_id:'w', state:'available'}]);
                 aoaPanelState.commands = ['click 1 1']; aoaRenderCommands();
             }""")
-            page.locator('.aoa-semantic-tools summary').click()
-            page.locator('#aoa-semantic-template').fill(json.dumps(semantic_template()))
-            page.locator('#aoa-template-certificates').fill('owned-cert')
-            page.locator('[data-click="aoaTemplateApply"]').click()
+            expect(page.locator('#aoa-compatibility-tools')).to_be_hidden()
+            expect(page.locator('#aoa-semantic-template')).to_have_count(0)
+            page.locator('#aoa-command-file').set_input_files({
+                'name': 'semantic-profile.json', 'mimeType': 'application/json',
+                'buffer': json.dumps({'commands': ['click 1 1'], 'metadata': {
+                    'hid_touch_mode': 'direct', 'hid_session_mode': 'per_command',
+                    'semantic_template': semantic_template(),
+                    'class_certificate_ids': ['owned-cert'], 'target_display_id': 0,
+                }}).encode(),
+            })
             expect(page.locator('#aoa-hid-touch-mode')).to_have_value('direct')
             expect(page.locator('#aoa-hid-session-mode')).to_have_value('per_command')
             assert requests == []
@@ -44,8 +50,7 @@ class RuntimeAoaSemanticTests(RuntimeUiHarness):
             assert recover[0]['metadata']['semantic_template']['steps'] == semantic_template()['steps']
             expect(page.locator('.aoa-command-execute')).to_have_text('执行')
             page.evaluate("switchPage('reports'); switchPage('devices')")
-            page.evaluate("aoaTemplateRead()")
-            assert json.loads(page.locator('#aoa-semantic-template').input_value()) == semantic_template()
+            assert page.evaluate("aoaHidMetadata().semantic_template") == semantic_template()
             assert len(requests) == 1
         finally:
             page.close()

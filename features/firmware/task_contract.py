@@ -31,6 +31,7 @@ from foundation.task_execution import OwnedExecution
 from foundation.task_lifecycle import TaskKindContract, TaskPhase, TaskScope, idempotency_key, register_task_kind
 from foundation.task_mirror import bound_task_registry
 from foundation.task_registry import TaskRegistryError
+from foundation.timestamps import try_parse_utc, utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -291,4 +292,20 @@ def burn_status(*, operation_id: str, owner_id: str) -> dict[str, Any] | None:
         "created_at": record.created_at,
         "updated_at": record.updated_at,
         "finished_at": record.finished_at,
+        "elapsed_seconds": _elapsed_seconds(record.created_at, record.finished_at),
     }
+
+
+def _elapsed_seconds(created_at: str, finished_at: str | None) -> int | None:
+    """Whole seconds since the record was created, or until it finished.
+
+    A running burn had no statement of how long it had already taken, so
+    polling callers could only guess whether a 5 GB transfer was progressing
+    or wedged. ``None`` means the record has no usable timestamp; a malformed
+    stored value must not fail the status read.
+    """
+    start = try_parse_utc(created_at)
+    if start is None:
+        return None
+    end = try_parse_utc(finished_at) or utc_now()
+    return max(0, int((end - start).total_seconds()))

@@ -159,3 +159,67 @@ def test_reconcile_terminal_job_keeps_a_reused_source(tmp_path):
     assert active["id"] == successor["id"]
     assert int(active["generation"]) == int(successor["generation"])
     assert active["owner_id"] == "bob"
+
+
+def _converted_reservation(repository) -> tuple[dict, dict]:
+    reservation = repository.reserve_devices(
+        WORKER, ["ABC"], owner_id="alice", source_id="run-1",
+    )
+    job = repository.create_job_with_leases({
+        "worker_id": WORKER, "owner_id": "alice", "actor_id": "alice",
+        "devices": ["ABC"], "device_reservation_id": reservation["id"],
+        "automation_run_id": "run-1",
+    })
+    assert repository.get_reservation(reservation["id"])["status"] == "converted"
+    return reservation, job
+
+
+def test_converted_reservation_refuses_release_while_job_lease_is_active(tmp_path):
+    """已转 Job 的预约清理必须与 active 共享围栏：活跃租约时拒绝并保留占用。"""
+    repository = _repository(tmp_path)
+    reservation, job = _converted_reservation(repository)
+    with pytest.raises(ValueError, match="仍由集群任务占用"):
+        repository.release_reservation(reservation["id"], expected_source_id="run-1")
+    assert repository.get_reservation(reservation["id"])["status"] == "converted"
+    claim = repository.claims.active_claim(DEVICE)
+    assert claim is not None
+    assert claim["source_id"] == f"job:{job['id']}"
+    assert claim["owner_id"] == "alice"
+
+
+def test_converted_reservation_refuses_release_with_an_unfinished_command(tmp_path):
+    """Job 租约已不存在但关联命令未完结时，converted 预约清理同样必须拒绝。"""
+    repository = _repository(tmp_path)
+    reservation, job = _converted_reservation(repository)
+    with repository.connect() as conn:
+        conn.execute(
+            "UPDATE device_leases SET status='released',released_at='2026-01-01T00:00:00Z' "
+            "WHERE job_id=? AND status='active'",
+            (job["id"],),
+        )
+        conn.commit()
+    repository.create_command({
+        "worker_id": WORKER, "command_type": "device_action",
+        "actor_id": "alice", "initial_status": "running",
+        "payload": {"owner_id": "alice", "reservation_id": reservation["id"]},
+    })
+    with pytest.raises(ValueError, match="尚未结束"):
+        repository.release_reservation(reservation["id"])
+    assert repository.get_reservation(reservation["id"])["status"] == "converted"
+
+
+def test_converted_reservation_releases_cleanly_after_the_job_ends(tmp_path):
+    """Job 终结且无活跃租约/未完结命令时，converted 预约仍安全返回 False。"""
+    repository = _repository(tmp_path)
+    reservation, job = _converted_reservation(repository)
+    with repository.connect() as conn:
+        conn.execute("UPDATE cluster_jobs SET status='completed' WHERE id=?", (job["id"],))
+        conn.execute(
+            "UPDATE device_leases SET status='released',released_at='2026-01-01T00:00:00Z' "
+            "WHERE job_id=? AND status='active'",
+            (job["id"],),
+        )
+        conn.commit()
+    assert repository.release_reservation(
+        reservation["id"], expected_source_id="run-1"
+    ) is False

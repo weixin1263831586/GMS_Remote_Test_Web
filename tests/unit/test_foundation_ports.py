@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock
 
 from bootstrap import dependencies
-from features.redmine import api as redmine_api
+from features.redmine import owner_services as redmine_owner_services
 from foundation import automation_port, cluster_port, ops_port
 
 
@@ -201,34 +201,34 @@ class RedmineAgentFactoryConfigureSemanticsTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(
             setattr,
-            redmine_api,
+            redmine_owner_services,
             '_REPORT_ANALYZER_FACTORY',
-            redmine_api._REPORT_ANALYZER_FACTORY,
+            redmine_owner_services._REPORT_ANALYZER_FACTORY,
         )
         self.addCleanup(
             setattr,
-            redmine_api,
+            redmine_owner_services,
             '_AI_ANALYZER_FACTORY',
-            redmine_api._AI_ANALYZER_FACTORY,
+            redmine_owner_services._AI_ANALYZER_FACTORY,
         )
 
     def test_partial_update_keeps_other_factory(self):
         ai_factory = object()
-        redmine_api.configure_agent_factories(
+        redmine_owner_services.configure_agent_factories(
             report_analyzer_factory=object(),
             ai_analyzer_factory=ai_factory,
         )
 
-        redmine_api.configure_agent_factories(report_analyzer_factory=object())
+        redmine_owner_services.configure_agent_factories(report_analyzer_factory=object())
 
-        self.assertIs(redmine_api._AI_ANALYZER_FACTORY, ai_factory)
+        self.assertIs(redmine_owner_services._AI_ANALYZER_FACTORY, ai_factory)
 
     def test_explicit_none_clears_factory(self):
-        redmine_api.configure_agent_factories(report_analyzer_factory=object())
+        redmine_owner_services.configure_agent_factories(report_analyzer_factory=object())
 
-        redmine_api.configure_agent_factories(report_analyzer_factory=None)
+        redmine_owner_services.configure_agent_factories(report_analyzer_factory=None)
 
-        self.assertIsNone(redmine_api._REPORT_ANALYZER_FACTORY)
+        self.assertIsNone(redmine_owner_services._REPORT_ANALYZER_FACTORY)
 
 
 class ClusterContractTests(unittest.TestCase):

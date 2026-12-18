@@ -125,6 +125,24 @@
     --ui-arch-panel-bg: var(--card-bg);
 }
 
+/* Readable UI text follows native selection, including static and dynamically
+   created dialog titles. Keep explicit non-selection on dedicated interaction
+   surfaces (terminal/remote canvas, drag handles and decorative line numbers).
+   Do not override an active workspace resize. */
+:where(.modal-title, .modal-header > h2, .modal-header > h3, .modal-head > h2,
+       .tech-title-group > h2, .tech-title-group > h3, .section-title,
+       .ui-panel-heading, .device-group-name, .field-hint, .field-status,
+       .ui-source-line-text, summary, th, td, dt, dd):not(:where(.ui-workspace-resizable.is-resizing *)) {
+    user-select: text;
+}
+
+/* Text selection is not row/filter selection. Use the existing accessible
+   solid accent and foreground, consistently in the shell and iframe pages. */
+::selection {
+    background: var(--primary-strong);
+    color: var(--text-on-accent);
+}
+
 /* One focus-ring owner for physical and ARIA buttons in every workspace.
    Inset the indicator so it never overlaps an adjacent action. Tab strips
    retain their own active/keyboard presentation in workspace-tabs.css. */

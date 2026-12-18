@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -47,6 +48,7 @@ from foundation.uploads import upload_temp_root
 from foundation.websocket_registry import has_notification_target
 
 from . import chunk_uploads, runtime, task_contract
+from .api_helpers import DeviceClaimKeepalive as _DeviceClaimKeepalive
 from .api_helpers import (
     adb_proxy_devices as _adb_proxy_devices,
 )
@@ -57,6 +59,7 @@ from .api_helpers import (
 from .api_helpers import (
     remote_file_exists as _remote_file_exists,
 )
+from .browser_uploads import BROWSER_IMAGE_NAMES, publish_browser_firmware
 from .firmware_validation import (
     FirmwareValidationResult,
     validate_local_update_image,
@@ -98,7 +101,6 @@ router = APIRouter()
 
 UPLOAD_PROGRESS_EXPIRATION = 24 * 60 * 60
 _FASTBOOT_OKAY_RE = re.compile(r"\s+OKAY\s+\[\s*[\d.]+s\]$")
-_ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 _FIRMWARE_CHUNK_ROOT = upload_temp_root("gms_firmware_uploads")
 MAX_FIRMWARE_CHUNKS = chunk_uploads.MAX_FIRMWARE_CHUNKS
 
@@ -125,6 +127,21 @@ def failure_detail(response) -> str:
     return str(payload.get("code") or "").strip()
 
 
+def _authorize_step(burn, keepalive):
+    """Combine the burn lease check with the device-claim check.
+
+    Both are prerequisites for one physical step: the durable task lease proves
+    this process still owns the burn record, and the claim keepalive proves it
+    still owns the devices. Either loss aborts before the next device write.
+    """
+    def authorize() -> None:
+        burn.check_execution()
+        if keepalive is not None:
+            keepalive.authorize()
+
+    return authorize
+
+
 def _usbip_device_route_map(routes: list[dict]) -> dict[str, dict]:
     """Return the immutable physical route captured for each burn device."""
     mapped: dict[str, dict] = {}
@@ -149,10 +166,6 @@ def _usbip_device_route_map(routes: list[dict]) -> dict[str, dict]:
             if device_id and busid:
                 mapped[device_id] = {**route_base, "busid": busid}
     return mapped
-
-
-def strip_ansi_codes(text: str) -> str:
-    return _ANSI_ESCAPE_RE.sub("", text or "")
 
 
 def _sha256_of_source(source) -> str:
@@ -185,19 +198,74 @@ def _parse_remote_sha256(stdout: str) -> str:
     return ""
 
 
+# 远端摘要读取的时间预算：固件镜像动辄数 GB，固定 120 秒会把“构建机磁盘
+# 正忙”误报成传输失败（5 GB 冷缓存实测约 70 秒）。按体积缩放并保留小镜像
+# 的下限；预算只影响等待上限，不改变校验语义。
+_REMOTE_DIGEST_BASE_TIMEOUT_SECONDS = 120
+_REMOTE_DIGEST_MIN_BYTES_PER_SECOND = 25 * 1024 * 1024
+_REMOTE_DIGEST_SIZE_PROBE_TIMEOUT_SECONDS = 15
+
+
+def _remote_digest_timeout_seconds(file_size: int | None) -> int:
+    """Hash time budget for one firmware image on the test host."""
+    try:
+        size = int(file_size or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size <= 0:
+        return _REMOTE_DIGEST_BASE_TIMEOUT_SECONDS
+    return int(max(
+        _REMOTE_DIGEST_BASE_TIMEOUT_SECONDS,
+        size // _REMOTE_DIGEST_MIN_BYTES_PER_SECOND,
+    ))
+
+
+async def _remote_file_size(ssh, remote_path: str) -> int | None:
+    """Best-effort remote size; only sizes the digest budget, never validates."""
+    try:
+        output = await asyncio.to_thread(
+            runtime.ssh_manager.execute_command,
+            ssh,
+            f"stat -c %s {shlex.quote(remote_path)}",
+            timeout=_REMOTE_DIGEST_SIZE_PROBE_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        logger.debug("remote firmware size probe failed", exc_info=True)
+        return None
+    if getattr(output, "timed_out", False) or output.code != 0:
+        return None
+    lines = (output.stdout or "").strip().splitlines()
+    try:
+        return int(lines[0].strip()) if lines else None
+    except (TypeError, ValueError):
+        return None
+
+
 async def _remote_sha256(ssh, remote_path: str) -> str:
     """SHA-256 of a file on the test host.
 
     Transport failure raises ApiError; it is not a missing file or digest mismatch.
     """
+    digest_timeout = _remote_digest_timeout_seconds(
+        await _remote_file_size(ssh, remote_path)
+    )
     output = await asyncio.to_thread(
         runtime.ssh_manager.execute_command,
         ssh,
         f"sha256sum {shlex.quote(remote_path)}",
-        timeout=120,
+        timeout=digest_timeout,
     )
     if getattr(output, "timed_out", False):
-        raise ApiError.dependency_timeout("读取固件摘要超时")
+        raise ApiError.dependency_timeout(
+            f"读取固件摘要超时（等待 {digest_timeout} 秒）：测试主机磁盘繁忙或镜像过大，可预热文件后重试",
+            details={
+                "path": remote_path,
+                "timeout_seconds": digest_timeout,
+            },
+            next_actions=(
+                {"action": "在测试主机上对镜像执行一次 sha256sum 预热页缓存后重试"},
+            ),
+        )
     text = f"{output.stderr or ''}\n{output.stdout or ''}"
     if output.code != 0 and "No such file" in text:
         raise ApiError.not_found(
@@ -208,6 +276,61 @@ async def _remote_sha256(ssh, remote_path: str) -> str:
         logger.warning("remote firmware digest failed code=%s", output.code)
         raise ApiError.upstream_failure("读取固件摘要失败", service="ssh")
     return digest
+
+
+async def _cached_remote_sha256(
+    ssh, remote_path: str, cache: dict[str, str],
+) -> str:
+    """Hash the resolved remote image once per burn operation.
+
+    The AOA firmware-compatibility check and the agent approval binding both
+    need the digest of the exact bytes on the test host. Hashing a multi-GB
+    image twice doubles the preflight window and the chance of a timeout, so
+    the result is reused for the life of that one burn.
+    """
+    cached = cache.get(remote_path)
+    if cached is None:
+        cached = await _remote_sha256(ssh, remote_path)
+        cache[remote_path] = cached
+    return cached
+
+
+# 每种拒绝原因对应不同的补救动作：过期/已用要重新签发，参数不匹配要按新
+# 参数签发。合并成一句 403 会让操作者以为是设备或固件出了问题。
+_APPROVAL_REFUSALS: dict[str, tuple[str, str]] = {
+    "missing": (
+        "缺少一次性审批令牌：请运行 gms-rt-approval-create --tool gms_rt_burn_firmware 签发后重试",
+        "签发一次性审批令牌并随请求携带 approval_token",
+    ),
+    "used": (
+        "审批令牌已被使用（一次性）：请重新运行 gms-rt-approval-create 签发新令牌后重试",
+        "重新签发一次性审批令牌",
+    ),
+    "expired": (
+        "审批令牌已过期（5 分钟 TTL）：请重新运行 gms-rt-approval-create 签发新令牌后重试",
+        "重新签发一次性审批令牌后立即重试",
+    ),
+    "mismatch": (
+        "审批令牌与本次烧录操作不匹配（设备/固件 SHA256/wipe_data/burn_mode 至少一项不同）：请按本次参数重新签发",
+        "用本次烧录的设备、固件 SHA256、wipe_data、burn_mode 重新签发令牌",
+    ),
+    "unknown": (
+        "审批令牌无效：当前账号名下没有该令牌，请重新运行 gms-rt-approval-create 签发",
+        "重新运行 gms-rt-approval-create 签发一次性审批令牌",
+    ),
+}
+
+
+def _approval_refusal_response(state: str):
+    """403 naming why the approval token was refused, with the matching remedy."""
+    message, action = _APPROVAL_REFUSALS.get(
+        state, _APPROVAL_REFUSALS["unknown"]
+    )
+    return ApiError.forbidden(
+        message,
+        details={"reason": f"approval_{state or 'unknown'}"},
+        next_actions=({"action": action},),
+    ).to_response()
 
 
 async def _agent_approval_preflight_failure(
@@ -249,9 +372,14 @@ async def _agent_approval_preflight_failure(
         device=canonical_devices,
         command=command,
     ):
-        return ApiError.forbidden(
-            "审批令牌无效、已使用或与本次烧录操作（设备/固件/参数）不匹配"
-        ).to_response()
+        return _approval_refusal_response(
+            _auth.approval_token_state(
+                approval_token,
+                tool="gms_rt_burn_firmware",
+                device=canonical_devices,
+                command=command,
+            )
+        )
     return None
 
 
@@ -353,6 +481,49 @@ async def _require_elevated_admin_or_agent_approval(request: Request) -> None:
     return require_elevated_admin(request)
 
 
+async def _handle_browser_firmware_upload(form, owner_id: str, action: str):
+    # Use the common staging engine, but never let these upload-only
+    # sessions flow into physical device burning.
+    kind = str(form.get("ats_image_kind") or "firmware")
+    if kind not in BROWSER_IMAGE_NAMES:
+        return error_response("Invalid browser firmware image kind", 400)
+    # Legacy complete firmware sessions retain their namespace. Partition uploads
+    # must never be published using a different image kind than was staged.
+    client_id = "ats-" + hashlib.sha256(owner_id.encode()).hexdigest()
+    if kind != "firmware":
+        client_id += "-" + kind
+    if action == "stage":
+        if (str(form.get("stage_only") or "") != "1"
+                or form.get("finalize_upload") is not None
+                or (form.get("chunk_index") is None and form.get("check_chunks") is None)):
+            return error_response("Expected an upload-only firmware chunk", 400)
+        if not str(form.get("file_name") or "").lower().endswith(".img"):
+            return error_response("ATS requires a complete .img firmware image", 400)
+        response, _ = await _handle_firmware_chunk_upload(form, client_id)
+        return response if response is not None else error_response("Firmware staging did not complete", 409)
+    if action != "publish":
+        return error_response("Invalid browser firmware upload action", 400)
+    staged, error = await run_owned_thread(
+        chunk_uploads.load_staged_upload, _FIRMWARE_CHUNK_ROOT, client_id,
+        str(form.get("upload_id") or ""),
+    )
+    if not staged:
+        return error_response(error or "Firmware upload is not staged", 409)
+    lock = chunk_uploads.acquire_burn_lock(staged)
+    if not lock:
+        return error_response("Firmware publication already in progress", 409)
+    try:
+        result = await run_owned_thread(publish_browser_firmware, staged, owner_id, kind)
+        return success_response(data=result)
+    except ValueError as exc:
+        return error_response(str(exc), 409)
+    except OSError:
+        message = record_internal_error(logger, "发布固件", "Browser firmware publication failed")
+        return ApiError.internal(message).to_response()
+    finally:
+        chunk_uploads.release_burn_lock(lock)
+
+
 @router.post("/api/burn/firmware")
 async def burn_firmware(
     request: Request,
@@ -405,6 +576,14 @@ async def burn_firmware(
     except Exception:
         message = record_internal_error(logger, "烧写固件", "Error in burn_firmware")
         return ApiError.internal(message).to_response()
+
+    if form.get("ats_upload") is not None:
+        if agent_burn:
+            return error_response("Browser firmware upload requires a human administrator", 403)
+        owner = require_elevated_admin(request)
+        return await run_owned_task(_handle_browser_firmware_upload(
+            form, owner.resource_owner_id, str(form.get("ats_upload") or ""),
+        ))
 
     # Accepted uploads and physical burn work must not release their staged
     # files, SSH connection or device ownership merely because the HTTP
@@ -582,9 +761,12 @@ async def _burn_firmware(
     downloaded_firmware = None
     burn_succeeded = False
     aoa_recovery = None
+    aoa_recovery_confirmed = False
     locked_devices: list[str] = []
     # Devices whose remote command exit was not observed keep their lock.
     retained_devices: set[str] = set()
+    # Keeps the device claim alive for burns longer than the lock TTL.
+    claim_keepalive = None
     usbip_flash_routes: list[dict] = []
     usbip_reconnect_after_finish = False
     # 分块上传/check 分支会在 devices 解析前提前 return；finally 的
@@ -659,9 +841,22 @@ async def _burn_firmware(
                 status_code=409,
             )
 
-        locked_devices, lock_err = await _lock_devices(request, lock_owner_id, devices, "The following devices are occupied")
+        if burn is None:
+            burn = task_contract.BurnTask(
+                lock_owner_id, actor_id=principal_actor_id(request), devices=devices,
+                erase_flash=erase_flash,
+            )
+        claim_source_id = f"firmware:{burn.execution_id}"
+        locked_devices, lock_err = await _lock_devices(
+            request, lock_owner_id, devices, "The following devices are occupied",
+            source_id=claim_source_id,
+        )
         if lock_err:
             return lock_err
+        # The claim is renewed until the burn finishes; without this the lock
+        # expires mid-flash and the device becomes claimable by another owner.
+        claim_keepalive = _DeviceClaimKeepalive(lock_owner_id, locked_devices, source_id=claim_source_id)
+        claim_keepalive.start()
 
         # Ownership is claimed and device work is now certain: register the burn
         # under the same resource owner as the device locks, so a restart can
@@ -671,10 +866,6 @@ async def _burn_firmware(
             # re-checked because acceptance alone authorizes no physical work.
             burn.check_execution()
         else:
-            burn = task_contract.BurnTask(
-                lock_owner_id, actor_id=principal_actor_id(request), devices=devices,
-                erase_flash=erase_flash,
-            )
             burn.start()
             await burn.start_heartbeat()
 
@@ -730,7 +921,8 @@ async def _burn_firmware(
                 )
 
         config = runtime.config_manager.load_config()
-        aoa_recovery = prepare_recovery(request, form, client_id, devices, config)
+        aoa_recovery = prepare_recovery(request, form, lock_owner_id, devices, config,
+                                        source_id=claim_source_id)
         async with runtime.ssh_manager.async_optional_connection(config) as ssh:
             if not ssh:
                 # SSH 建连失败属远端基础设施故障（502）。
@@ -855,10 +1047,17 @@ async def _burn_firmware(
                 # firmware bytes + wipe_data + burn_mode) and consumed
                 # exactly once. An approval minted for firmware A is
                 # rejected for firmware B; reuse fails on used_at.
+                # 同一次烧写里 AOA 固件兼容性与审批绑定需要同一份远端摘要；
+                # 5 GB 镜像每次哈希要几十秒，重复计算会把预检窗口翻倍。
+                # 缓存只活在本函数调用内：同一路径在一次烧写中不会被重写。
+                remote_digest_cache: dict[str, str] = {}
+
                 if aoa_recovery and aoa_recovery["snapshot"].get("firmware_compatibility"):
                     from foundation.aoa_recovery_policy import require_firmware_digest
 
-                    actual_digest = await _remote_sha256(ssh, remote_firmware)
+                    actual_digest = await _cached_remote_sha256(
+                        ssh, remote_firmware, remote_digest_cache
+                    )
                     try:
                         require_firmware_digest(aoa_recovery["snapshot"]["firmware_compatibility"], actual_digest)
                     except ValueError as exc:
@@ -876,7 +1075,9 @@ async def _burn_firmware(
                     # 路径——同名路径不代表同一主机的同一文件。改为在
                     # 测试主机上执行 sha256sum 取真实摘要。
                     # See docs/architecture/adr/0005-usbip-firmware-ownership.md.
-                    _remote_digest = await _remote_sha256(ssh, remote_firmware)
+                    _remote_digest = await _cached_remote_sha256(
+                        ssh, remote_firmware, remote_digest_cache
+                    )
                     firmware_sha256 = _remote_digest
                     _canonical_devices = ",".join(sorted(devices))
                     # Agent token device ACL + 不消费的审批复检：远端路径
@@ -914,10 +1115,18 @@ async def _burn_firmware(
                                 burn_mode=burn_mode_for_approval,
                             ),
                         ):
-                            return error_response(
-                                "审批令牌无效、已使用或与本次烧录操作"
-                                "（设备/固件/参数）不匹配",
-                                status_code=403,
+                            return _approval_refusal_response(
+                                _auth.approval_token_state(
+                                    approval_token,
+                                    tool="gms_rt_burn_firmware",
+                                    device=_canonical_devices,
+                                    command=_auth.derive_burn_command(
+                                        device=_canonical_devices,
+                                        firmware_sha256=firmware_sha256,
+                                        wipe_data=_wipe,
+                                        burn_mode=burn_mode_for_approval,
+                                    ),
+                                )
                             )
                         return None
 
@@ -1112,14 +1321,14 @@ async def _burn_firmware(
                                 f"设备 {device} 缺少 Windows 源主机路由",
                                 status_code=409, stage="DISPATCH",
                             )
-                        burn.check_execution()
+                        _authorize_step(burn, claim_keepalive)()
                         lock_status = device_lock_manager.get_lock_status(device) or {}
                         claim_gen = lock_status.get("generation")
                         return await run_source_flash(
                             device=device,
                             device_host=device_host,
                             firmware_path=controller_firmware,
-                            authorize=burn.check_execution,
+                            authorize=_authorize_step(burn, claim_keepalive),
                             on_log=_source_log,
                             keepalive=lambda: chunk_uploads.refresh_burn_lock(
                                 burn_lock_path
@@ -1128,7 +1337,7 @@ async def _burn_firmware(
                             claim_generation=claim_gen,
                             task_id=burn.execution_id,
                             task_generation=burn.task_generation,
-                            source_id=str(lock_status.get("source_id") or f"firmware:{lock_owner_id}"),
+                            source_id=claim_source_id,
                         )
 
                     # Dispatch independent physical source hosts concurrently;
@@ -1244,7 +1453,7 @@ async def _burn_firmware(
                         claim_generation=claim_gen,
                         task_id=burn.execution_id,
                         task_generation=burn.task_generation,
-                        source_id=str(lock_status.get("source_id") or f"firmware:{lock_owner_id}"),
+                        source_id=claim_source_id,
                     )
                     cmd = f"fastboot -s {shlex.quote(device)} reboot"
                     reboot = await run_owned_thread(
@@ -1293,7 +1502,7 @@ async def _burn_firmware(
                             "log_type": "info",
                         })
                 validate_local_firmware_recovery(aoa_recovery)
-                burn.check_execution()
+                _authorize_step(burn, claim_keepalive)()
                 results, batch_error = await _run_local_firmware_batch(
                     ssh=ssh,
                     devices=devices,
@@ -1302,7 +1511,7 @@ async def _burn_firmware(
                     remote_tool=remote_tool,
                     remote_firmware=remote_firmware,
                     client_id=client_id,
-                    authorize=burn.check_execution,
+                    authorize=_authorize_step(burn, claim_keepalive),
                     task_id=burn.execution_id,
                     task_generation=burn.task_generation,
                     erase_flash=erase_flash,
@@ -1316,7 +1525,8 @@ async def _burn_firmware(
                     burn_succeeded = True
                     if aoa_recovery:
                         recovery = await recover_after_burn(aoa_recovery, client_id, results)
-                        if not recovery["success"]:
+                        aoa_recovery_confirmed = recovery["success"] is True
+                        if not aoa_recovery_confirmed:
                             return ApiError.upstream_failure(
                                 recovery["error"], service="aoa",
                                 details={"flash_success": True, "results": results},
@@ -1405,6 +1615,10 @@ async def _burn_firmware(
         })
         # Preserve the existing cleanup order; a failed reconnect or staged
         # upload cleanup must not skip recovery/ownership release.
+        # Stop renewing before any claim release so a late heartbeat cannot
+        # resurrect a claim this cleanup is about to drop.
+        if claim_keepalive is not None:
+            await claim_keepalive.stop()
         cleanup = TaskResourceScope("firmware-burn")
         if retained_devices:
             logger.warning(
@@ -1424,13 +1638,32 @@ async def _burn_firmware(
             if pending_burn is None:
                 await burn.stop_heartbeat()
                 burn.close(results, succeeded=workflow_succeeded)
+        # An incomplete recovery is not permission to drop its USB fence.
+        # Keep the complete group even if the request is cancelled during AOA.
+        retain_recovery = bool(aoa_recovery and (
+            retained_devices or (burn_succeeded and not aoa_recovery_confirmed)
+        ))
+        if retain_recovery:
+            retained_devices.update(locked_devices)
+            try:
+                isolated = device_lock_manager.registry.isolate_recorded_group(
+                    [(token["device_id"], token["lease_id"], int(token["generation"]))
+                     for token in aoa_recovery["lease_tokens"]],
+                    reason="Firmware/AOA remote exit or device recovery not confirmed",
+                )
+                if not isolated:
+                    logger.warning("Firmware/AOA group isolation requires reconciliation; retaining leases")
+            except Exception:
+                logger.exception("Firmware/AOA group isolation failed; retaining leases")
         releasable_devices = [device for device in locked_devices if device not in retained_devices]
         if locked_devices and lock_owner_id:
             if releasable_devices:
                 cleanup.defer_async(
-                    "device locks", partial(runtime.release_firmware_devices, lock_owner_id, releasable_devices),
+                    "device locks", partial(runtime.release_firmware_devices, lock_owner_id, releasable_devices,
+                                            source_id=claim_keepalive.source_id, anchors=claim_keepalive.anchors),
                 )
-            cleanup.defer("local recovery", partial(release_local_firmware_recovery, aoa_recovery))
+            if not retain_recovery:
+                cleanup.defer("local recovery", partial(release_local_firmware_recovery, aoa_recovery))
         if burn_succeeded and merged_firmware:
             cleanup.defer("staged upload", partial(chunk_uploads.remove_staged_upload, merged_firmware))
         cleanup.defer("burn lock", partial(chunk_uploads.release_burn_lock, burn_lock_path))

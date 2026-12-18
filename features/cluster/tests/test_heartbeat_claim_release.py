@@ -56,9 +56,10 @@ def test_lost_claim_heartbeat_keeps_a_reused_source(tmp_path):
     assert active["owner_id"] == "bob"
 
 
-def test_rejected_renew_releases_the_claim_this_job_still_holds(tmp_path):
+def test_rejected_renew_isolates_the_claim_this_job_still_holds(tmp_path):
     repository = _repository(tmp_path)
     job = _offline_attempt(repository)
     with patch.object(repository, "renew_job_device_claim", return_value=False):
         _heartbeat(repository, job)
     assert repository.claims.active_claim(DEVICE) is None
+    assert repository.claims.held_claim(DEVICE)["status"] == "review_required"

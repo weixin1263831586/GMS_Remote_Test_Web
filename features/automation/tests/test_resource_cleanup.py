@@ -216,3 +216,121 @@ def test_confirmed_failure_cleanup_retries_without_replaying_operation(context):
     assert cleanup_state(result) == 'released'
     assert context.store.completed_cleanup_candidates() == []
     assert context.executor.flash.call_count == 1
+
+
+def test_reconcile_required_reservation_needs_operator_review(context):
+    """失败终态的 reconcile_required 只能由人工核对释放，且必须带依据。"""
+    seed_run(context.store, 'run', status='aoa_failed', current_stage='aoa_failed',
+             result_json=json.dumps({'resource_cleanup': {
+                 'state': 'reconcile_required', 'error': 'device is not attached'}}))
+    with pytest.raises(ValueError, match='仅已完成'):
+        context.orchestrator.release_completed_resources('run')
+    with pytest.raises(ValueError, match='核对依据'):
+        context.orchestrator.release_completed_resources('run', operator_reviewed=True, reviewer_id='alice')
+    context.release.assert_not_called()
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'active'
+    result = context.orchestrator.release_completed_resources(
+        'run', operator_reviewed=True, reviewer_id='alice', reason='已确认设备现场',
+    )
+    assert result['status'] == 'aoa_failed'
+    assert cleanup_state(result) == 'released'
+    cleanup = json.loads(result['result_json'])['resource_cleanup']
+    assert cleanup['reviewed_by'] == 'alice' and cleanup['review_reason'] == '已确认设备现场'
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'cancelled'
+    assert context.repository.claims.active_claim('ats-worker-controller:ABC') is None
+
+
+def test_operator_review_still_refuses_active_device_command(context):
+    """有活动设备命令时，即便人工核对也不能释放预约。"""
+    seed_run(context.store, 'run', status='aoa_failed', current_stage='aoa_failed',
+             result_json=json.dumps({'resource_cleanup': {
+                 'state': 'reconcile_required', 'error': 'device is not attached'}}))
+    context.repository.create_command({'worker_id': 'ats-worker-controller', 'command_type': 'device_action',
+                                       'actor_id': 'alice', 'initial_status': 'running',
+                                       'payload': {'owner_id': 'alice',
+                                                   'reservation_id': context.reservation['id']}})
+    result = context.orchestrator.release_completed_resources(
+        'run', operator_reviewed=True, reviewer_id='alice', reason='已确认设备现场',
+    )
+    assert cleanup_state(result) == 'pending'
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'active'
+
+
+def test_unconfirmed_receipt_is_released_only_after_operator_review(context):
+    """已终态但结果未确认的命令：自动释放保留预约，人工核对后才解除。"""
+    repository = context.repository
+    command = repository.create_command({
+        'worker_id': 'ats-worker-controller', 'command_type': 'device_action',
+        'actor_id': 'alice', 'initial_status': 'running', 'payload': {'owner_id': 'alice'},
+    })
+    repository.ack_command('ats-worker-controller', command['id'], {
+        'status': 'failed', 'result': {'remote_exit_confirmed': False},
+    })
+    run = {**context.store.get_run('run'), 'aoa_command_id': command['id'], 'status': 'aoa_failed'}
+    automatic = HttpAutomationExecutor.release_resources(run)
+    assert automatic['success'] is False
+    assert repository.get_reservation(context.reservation['id'])['status'] == 'active'
+    reviewed = HttpAutomationExecutor.release_resources(run, operator_reviewed=True)
+    assert reviewed['success'] is True
+    assert repository.get_reservation(context.reservation['id'])['status'] == 'cancelled'
+
+
+def test_confirmed_aoa_failure_releases_reservation_automatically(context):
+    """已确认退出的 AOA 失败要自动释放设备与预约，而不是一直占有。"""
+    context.executor.aoa_recover = Mock(return_value={
+        'success': False, 'reconcile_required': False,
+        'error': 'device is not attached to this worker: ABC',
+    })
+    seed_run(context.store, 'run', status='aoa_recovering', current_stage='aoa_recovering',
+             worker_id='ats-worker-controller')
+    result = context.orchestrator.advance_run('run')
+    assert result['status'] == 'aoa_failed'
+    assert cleanup_state(result) == 'released'
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'cancelled'
+    assert context.repository.claims.active_claim('ats-worker-controller:ABC') is None
+    assert context.store.completed_cleanup_candidates() == []
+
+
+def test_confirmed_aoa_verification_failure_releases_device(context):
+    """AOA 命令已退出但 ADB 未恢复：确认失败，设备应释放而不是永久占用。"""
+    context.executor.aoa_recover = Mock(return_value={
+        'success': True, 'command_id': '',
+        'aoa_result': {'success': False, 'adb_recovered': False, 'adb_state': 'unauthorized',
+                       'remote_confirmation': 'failed'},
+    })
+    seed_run(context.store, 'run', status='aoa_recovering', current_stage='aoa_recovering',
+             worker_id='ats-worker-controller')
+    result = context.orchestrator.advance_run('run')
+    assert result['status'] == 'aoa_failed'
+    assert cleanup_state(result) == 'released'
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'cancelled'
+    assert context.repository.claims.active_claim('ats-worker-controller:ABC') is None
+
+
+def test_unconfirmed_aoa_verification_failure_keeps_reservation_for_review(context):
+    """退出未确认（remote_confirmation=unconfirmed）时保留预约，走人工核对。"""
+    context.executor.aoa_recover = Mock(return_value={
+        'success': True, 'command_id': '',
+        'aoa_result': {'success': False, 'adb_recovered': False, 'adb_state': 'unauthorized',
+                       'remote_confirmation': 'unconfirmed'},
+    })
+    seed_run(context.store, 'run', status='aoa_recovering', current_stage='aoa_recovering',
+             worker_id='ats-worker-controller')
+    result = context.orchestrator.advance_run('run')
+    assert result['status'] == 'aoa_failed'
+    assert cleanup_state(result) == 'reconcile_required'
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'active'
+
+
+def test_confirmed_flash_failure_releases_device(context):
+    """烧写确认失败（退出已确认）时释放设备与预约，不因失败本身持续占用。"""
+    context.executor.flash = Mock(return_value={
+        'success': False, 'reconcile_required': False, 'error': 'flash rejected by worker',
+    })
+    seed_run(context.store, 'run', status='flashing', current_stage='flashing',
+             worker_id='ats-worker-controller')
+    result = context.orchestrator.advance_run('run')
+    assert result['status'] == 'flash_failed'
+    assert cleanup_state(result) == 'released'
+    assert context.repository.get_reservation(context.reservation['id'])['status'] == 'cancelled'
+    assert context.repository.claims.active_claim('ats-worker-controller:ABC') is None

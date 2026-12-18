@@ -17,30 +17,11 @@
     const poll = window.gmsStartPolling(refresh, {
         interval: () => Math.min(30000, 3000 * 2 ** failures), immediate: true});
 
-    async function request(method, path) {
-        try {
-            return await window.GmsApi.requestJson(path, {method, credentials: 'same-origin',
-                headers: {'Accept': 'application/json'}, signal: poll.signal});
-        } catch (error) {
-            if ([401, 403].includes(error.status)) {
-                poll.stop();
-                details.replaceChildren();
-                const reason = '登录已失效或权限不足，请重新登录发起申请的 Agent 所属平台账号。';
-                window.DeviceReviewLogin.open(reason);
-                throw new Error(reason);
-            }
-            if (error.status === 404) {
-                poll.stop();
-                details.replaceChildren();
-                const reason = reviewAccount
-                    ? `账号 ${reviewAccount} 已登录成功，但无法读取此请求。请求不存在或属于其他账号，请切换为发起申请的 Agent 所属平台账号；仍不可用时请由原 Agent 重新申请。`
-                    : '请求不存在或不属于当前登录账号。请登录发起申请的 Agent 所属平台账号；仍不可用时请由原 Agent 重新申请。';
-                if (!reviewAccount) window.DeviceReviewLogin.open(reason);
-                throw new Error(reason);
-            }
-            throw error;
-        }
-    }
+    const request = window.DeviceReviewLogin.createRequest({
+        poll,
+        reviewAccount,
+        clearViews: [details],
+    });
 
     async function refresh(signal) {
         if (poll.signal.aborted || busy) return;

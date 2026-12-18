@@ -6,6 +6,7 @@ import pytest
 from features.devices.aoa.calibrations import AoaCalibrationStore
 from foundation.aoa_calibration import context_matches, convert_commands, mapping_options
 from foundation.aoa_recovery_policy import (
+    confirmed_firmware_replay,
     firmware_compatibility,
     require_firmware_digest,
     require_verified_recovery,
@@ -28,6 +29,31 @@ def test_estimates_never_enter_unattended_touch_recovery(policy):
     options["aoa_mapping_policy"] = policy
     with pytest.raises(ValueError, match="verified target mapping"):
         require_verified_recovery(["click 180 320"], options, metadata)
+
+
+def test_forced_replay_requires_same_run_confirmed_flash():
+    identity = {"run_id": "run-1", "worker_id": "w", "device": "w:D1",
+                "reservation_id": "reservation-1"}
+    command = {
+        "command_type": "flash_firmware", "worker_id": "w",
+        "actor_id": "automation:run-1", "status": "completed",
+        "payload": {"automation_run_id": "run-1", "reservation_id": "reservation-1",
+                    "devices": ["w:D1"], "sha256": "a" * 64},
+        "result": {"success": True},
+    }
+    assert confirmed_firmware_replay(command, **identity)
+    assert not confirmed_firmware_replay({}, **identity)
+    for key, value in (("run_id", "other"), ("worker_id", "other"),
+                       ("device", "w:D2"), ("reservation_id", "other")):
+        assert not confirmed_firmware_replay(command, **{**identity, key: value})
+    for section, key, value in (
+        ("payload", "sha256", ""), ("payload", "devices", ["w:D2"]),
+        ("result", "success", False), ("result", "reconcile_required", True),
+    ):
+        altered = copy.deepcopy(command)
+        altered[section][key] = value
+        assert not confirmed_firmware_replay(altered, **identity)
+    assert not confirmed_firmware_replay({**command, "status": "running"}, **identity)
 
 
 def test_missing_declaration_lets_unverified_recovery_proceed():

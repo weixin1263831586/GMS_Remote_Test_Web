@@ -2,7 +2,7 @@
 /* All eight tabs share one left-aligned navigation and right-aligned action bar. */
 .mainline-toolbar { flex:0 0 auto; flex-wrap:wrap; justify-content:space-between; margin-bottom:var(--ui-spacing-sm); }
 .mainline-toolbar > .tabs { flex:0 1 auto; max-width:100%; }
-.mainline-toolbar > .filters { flex:0 1 auto; justify-content:flex-end; max-width:100%; margin:0 0 0 auto; }
+.mainline-toolbar > .filters.ui-workspace-toolbar--filter { flex:0 1 auto; justify-content:flex-end; max-width:100%; margin:0 0 0 auto; padding-inline:0; }
 .mainline-toolbar .filters > :not([data-busy-size]) { flex:0 0 auto; min-width:0; max-width:100%; width:auto; box-sizing:border-box; }
 .mainline-toolbar .filters #q { width:240px; }
 .mainline-toolbar .filters #critical_year { width:94px; }

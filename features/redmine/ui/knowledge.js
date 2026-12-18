@@ -321,8 +321,10 @@ async function buildMatureFromIssue(issueId) {
 function copyReplyDraft(btn) {
   const area = document.getElementById('replyDraftArea');
   if (!area) return;
-  navigator.clipboard.writeText(area.value).then(function(){ notifyUser('已复制', '回复草稿已复制到剪贴板'); });
-  if (btn) { var old = btn.textContent; btn.textContent = '✓'; setTimeout(function(){ btn.textContent = old; }, 1500); }
+  copyTextToClipboard(area.value).then(function() {
+    notifyUser('已复制', '回复草稿已复制到剪贴板');
+    if (btn) { var old = btn.textContent; btn.textContent = '✓'; window.GmsResources.timeout(function(){ if (btn.isConnected) btn.textContent = old; }, 1500); }
+  }).catch(function() { notifyUser('复制失败', '请手动选中回复草稿复制', 'warning'); });
 }
 
 // ---- Internal issue creation ----

@@ -1,9 +1,7 @@
-// Redmine配置缓存（减少重复API调用）
 let cachedRedmineConfig = null;
 let redmineConfigFetchTime = 0;
 const REDMINE_CONFIG_CACHE_TTL = 300000;
 
-// API文档缓存（全局变量，避免重复请求）
 let apiDocsCache = null;
 let apiDocsCacheTime = 0;
 let allApiDocs = []; // 所有API文档数据（已排序）
@@ -14,8 +12,6 @@ const FIRMWARE_UPLOAD_TIMEOUT = 24 * 60 * 60 * 1000; // 服务端分片保留24�
 
 let activeUsbipSelection = null;
 let usbipSourceLoadPromise = null;
-// 最近一次设备主机密码弹框关联的主机（websocket-manager.js /
-// vpn-control.js 共享的状态，未配置时为空字符串）。
 let pendingUsbipDeviceHost = '';
 const usbipSourceDeviceCache = new Map();
 const usbipSourceOsByHost = new Map();
@@ -52,10 +48,7 @@ const CURL_PLACEHOLDERS = Object.freeze({
 const BASE_URL = window.location.origin;
 const WS_BASE_URL = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
 
-// ==================== 轮询间隔配置 ====================
-// APK 分析任务状态轮询间隔（毫秒）
 const STATUS_POLL_INTERVAL = 5000;
-// 报告列表刷新间隔（毫秒）
 const REPORTS_REFRESH_INTERVAL = 15000;
 let wakeTestStatusPolling = () => {};
 let stopTestStatusPolling = () => {};
@@ -175,8 +168,6 @@ function selectedClusterWorker() {
     return workers.size === 1 ? Array.from(workers)[0] : '';
 }
 
-// ==================== Initialization ====================
-// 认证完成或匿名进入后执行一次应用初始化。
 let _appInitStarted = false;
 
 function scheduleDeferredPagePreload(initialPage) {
@@ -204,9 +195,7 @@ async function continueAppInitialization() {
     if (!state.authReady || _appInitStarted) return;
     _appInitStarted = true;
     const initialPage = window.__targetPage || 'test';
-    // Configuration is document-scoped data, not an authentication prerequisite.
     const configReady = loadConfig();
-    // Notify all pages immediately after identity confirmation.
     window.dispatchEvent(new CustomEvent('gms:auth-ready'));
 
     initEventListeners();
@@ -215,7 +204,6 @@ async function continueAppInitialization() {
 
     const clusterModeReady = initializeClusterMode();
 
-    // 🚀 优先加载客户端信息，确保所有API调用都有正确的clientId
     try {
         const userData = await window.GmsApi.requestJson('/api/users/current');
         if (userData.client_id) {
@@ -233,7 +221,6 @@ async function continueAppInitialization() {
     } catch (error) {
     }
 
-    // 🔌 现在初始化WebSocket（需要clientId）
     initWebSocket();
 
     await Promise.all([clusterModeReady, configReady]);
@@ -249,10 +236,7 @@ async function continueAppInitialization() {
             await window.loadApiDocs(true);
         }
     }
-
-    // 用户列表仅在用户管理页按需加载（shell-user-management.js loadUsersList）；
-    // /api/users/list 需要管理员提权，启动时后台预取只会在每个新
-    // 标签页触发一次 403 和提权弹框，因此不做启动预取。
+    // 用户列表需要管理员提权，只在进入用户管理页时加载。
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -267,7 +251,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     await continueAppInitialization();
 });
 
-// ==================== Firmware Upload Recovery ====================
 function checkPendingFirmwareUpload() {
     const uploadInProgress = window.gmsPrivateSessionStorage.getItem('firmwareUploadInProgress');
     if (uploadInProgress === 'true') {
@@ -283,7 +266,6 @@ function checkPendingFirmwareUpload() {
         const uploadedSize = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadedSize') || '0');
         const totalSize = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareTotalSize') || '0');
 
-        // 如果超过超时时间，认为上传已失败/过期
         if (elapsed > FIRMWARE_UPLOAD_TIMEOUT) {
             clearFirmwareUploadState();
             return;
@@ -304,7 +286,6 @@ function checkPendingFirmwareUpload() {
             window.gmsPrivateSessionStorage.setItem(warningKey, 'true');
         }
 
-        // 显示进度条为警告状态（黄色）
         if (progress > 0 && totalSize > 0) {
             const revision = setFileProgress(progress, `⚠️ ${fileName} 上传中断于 ${progress.toFixed(1)}%`, 'warning');
             window.GmsResources.timeout(() => {
@@ -316,10 +297,8 @@ function checkPendingFirmwareUpload() {
     }
 }
 
-// ==================== Configuration ====================
 async function loadConfig() {
     try {
-        // 初始化链路读取配置：未登录时静默失败，不弹登录层。
         const config = await apiCall('/api/config/client', 'GET', null, {background: true});
         state.config = config;
     } catch (error) {
@@ -343,8 +322,6 @@ function getDefaultSuitesPath() {
     return resolved === '/' ? resolved : resolved.replace(/\/+$/, '');
 }
 
-// WebSocket lifecycle lives in shell/websocket-manager.js.
-// ==================== Event Listeners ====================
 function initEventListeners() {
     $('test-type').addEventListener('change', onTestTypeChange);
     $('test-suite')?.addEventListener('change', event => {
@@ -358,8 +335,6 @@ function initEventListeners() {
     $('test-case').addEventListener('input', onInputChange);
     $('retry-result').addEventListener('input', onInputChange);
 
-    // Device host 输入框为 readonly（配置在 config.json），无需确认处理；
-    // local server 仍支持 Enter 确认更新。
     $('local-server').addEventListener('keypress', (e) => {
         if (e.key === 'Enter') onLocalServerConfirm();
     });
@@ -367,10 +342,7 @@ function initEventListeners() {
     initReportAnalysis();
 }
 
-// ==================== Input Change Handlers ====================
-/**
- * 转义字符串用于双引号 HTML 属性里的单引号 JS 字符串上下文
- */
+/** 转义字符串用于双引号 HTML 属性内单引号 JS 字符串上下文 */
 function escapeJsAttr(str) {
     return String(str ?? '')
         .replace(/\\/g, '\\\\')
@@ -385,24 +357,15 @@ function escapeJsAttr(str) {
         .replace(/>/g, '&gt;');
 }
 
-/**
- * 测试模块/用例 与 测试报告 互斥处理
- * @param {'module_case' | 'retry'} mode - 'module_case' 表示填入了模块/用例，清空报告；'retry' 表示填入了报告，清空模块/用例
- */
+/** @param {'module_case' | 'retry'} mode 当前保留的测试范围 */
 function enforceFieldExclusion(mode) {
-    if (mode === 'module_case') {
-        const retryInput = $('retry-result');
-        if (retryInput) retryInput.value = '';
-    } else if (mode === 'retry') {
-        const moduleInput = $('test-module');
-        const caseInput = $('test-case');
-        if (moduleInput) moduleInput.value = '';
-        if (caseInput) caseInput.value = '';
-    }
+    clearOpposingTestScope(mode, {
+        moduleField: $('test-module'), caseField: $('test-case'), reportField: $('retry-result'),
+    });
 }
 
 function onInputChange(event) {
-    // 测试模块、用例和重试报告互斥。用触发控件判断，避免焦点已经离开后两边都留下。
+    // 测试模块、用例和重试报告互斥；用触发控件判断，避免焦点离开后两边都留下。
     const targetId = event?.target?.id || '';
     const testModule = $('test-module').value.trim();
     const testCase = $('test-case').value.trim();
@@ -429,10 +392,7 @@ function onTestTypeChange() {
     renderTestSuitesDropdown({persistSelection: true});
 }
 
-// Whether the currently selected suite still exists in the fresh list.
-// A refresh must not override the user's manual version pick — but an
-// explicit test-TYPE change must still re-select (the old suite belongs to
-// the previous type), so validity is checked against the requested type.
+// Keep a manual suite selection only while it matches the requested test type.
 function currentTestSuiteStillValid(selectedPath, testType) {
     if (!selectedPath || typeof testSuitesCache === 'undefined') return false;
     const selected = testSuitesCache.find(suite => suite.tools_path === selectedPath);
@@ -447,8 +407,6 @@ function currentTestSuiteStillValid(selectedPath, testType) {
 }
 
 function autoSelectTestSuite(testType, {persist = true} = {}) {
-    // 手动选择保持不变；首次进入或类型变更才自动选最新
-    // （有效性判定见 currentTestSuiteStillValid）。
     const selectElement = document.getElementById('test-suite');
     const currentSelection = selectElement?.value || '';
     if (currentTestSuiteStillValid(currentSelection, testType)) return;
@@ -528,7 +486,6 @@ async function onLocalServerConfirm() {
     }
 }
 
-// ==================== Drag and Drop ====================
 function initDragDrop() {
     const dropZone = document.getElementById('drop-zone');
     const fileInput = document.getElementById('local-file');
@@ -599,9 +556,6 @@ function renderUserRemoveCell(user, normalizedStatus) {
     return `<button class="btn-xxs btn-danger user-remove-button" type="button" disabled aria-disabled="true" title="${escapeHtml(reason)}">移除</button>`;
 }
 
-// Cluster workspace/device inventory lives in shell/workspace-devices.js.
-// ==================== 全局函数暴露 ====================
-// 将 HTML onclick 需要的函数暴露到 window 对象
 Object.assign(window, {
     refreshDevices, refreshTestSuites, selectAllDevices, rebootDevices, wakeDevices, remountDevices,
     connectWifi, setupUsbipForward, closeUsbipAttachModal, submitUsbipAttach, loadUsbipSourceDevices,
@@ -620,5 +574,4 @@ Object.assign(window, {
     showTailscaleInfoModal, copyDeployCommand, copyTailscaleAccessUrl,
 });
 
-// Set only after the complete navigation bundle has evaluated successfully.
 window.GmsNavigationReady = true;

@@ -87,6 +87,9 @@ class DeviceResourcesContract(Protocol):
     def protect_borrowed_claims(
         self, worker_id: str, records: list[dict[str, Any]],
     ) -> None: ...
+    def claim_aliases(
+        self, worker_id: str, device_keys: list[str],
+    ) -> dict[str, list[dict[str, Any]]]: ...
     def release_local_aoa(
         self, device_key: str, local_worker_id: str,
     ) -> tuple[bool, str]: ...
@@ -204,7 +207,7 @@ class RequireClusterEnabled(Protocol):
 class PrepareFirmwareRecovery(Protocol):
     def __call__(
         self, request: Request, client_id: str, devices: list[str],
-        profile_id: str, boot_wait_seconds: int | str = 60,
+        profile_id: str, boot_wait_seconds: int | str = 60, *, source_id: str,
     ) -> PreparedFirmwareRecovery | None: ...
 
 

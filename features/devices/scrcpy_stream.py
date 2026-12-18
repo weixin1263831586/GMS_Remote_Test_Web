@@ -29,9 +29,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import shutil
 import socket
 import subprocess
+import tarfile
 import threading
 import time
 from pathlib import Path
@@ -46,7 +46,6 @@ from foundation.tasks import run_periodic_sync
 logger = logging.getLogger(__name__)
 
 
-_TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
 _SERVER_VERSION = "3.3.4"
 _DEVICE_JAR = "/data/local/tmp/gms_scrcpy_server.jar"
 _SOCKET_CONNECT_TIMEOUT = 5.0
@@ -169,44 +168,19 @@ def _server_cache_dir() -> Path:
         return deployment_service.store().root / "scrcpy-server"
     except Exception:
         # 单测/未装配 cluster port 时 data 根不可达：退回仓库 data/，
-        # 保持 jar 可解析（tools/ 只保留 git 跟踪的分发 tarball）。
+        # 发行包仍只会在首次请求时下载到此缓存目录。
         return Path(__file__).resolve().parents[2] / "data" / "scrcpy-server"
 
 
 def server_jar_path() -> Path:
-    """解析 scrcpy-server jar：优先 data 根解包缓存，缺失时从 tools/ 分发 tar 提取。
+    """首次需要实时投屏时下载校验 scrcpy 发行包，并缓存 server jar。"""
+    from foundation.scrcpy_runtime import ensure_scrcpy_server_jar
 
-    tools/ 目录只保留 git 跟踪的分发 tarball（架构测试约束目录清单），
-    解包产物落在 Controller data 根；用 ``extractfile`` 手写文件而非
-    ``tarfile.extract``（py3.10 无 filter 参数，避免成员路径遍历）。
-    """
     cache_dir = _server_cache_dir()
-    candidate = cache_dir / "scrcpy-server"
-    if candidate.is_file() and candidate.stat().st_size > 0:
-        return candidate
-    import tarfile
-
-    tarballs = sorted(
-        _TOOLS_DIR.glob("scrcpy-linux-x86_64-v*.tar.gz"),
-        key=lambda item: item.stat().st_mtime, reverse=True)
-    if not tarballs:
-        raise ApiError.not_found(
-            "scrcpy-server 分发缺失：tools/scrcpy-linux-x86_64-v*.tar.gz")
-    with tarfile.open(tarballs[0]) as archive:
-        member = next(
-            item for item in archive.getmembers()
-            if item.name.endswith("/scrcpy-server") and item.isfile())
-        source = archive.extractfile(member)
-        if source is None:
-            raise ApiError.not_found(f"scrcpy-server tar 成员不可读：{member.name}")
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        temporary = cache_dir / ".scrcpy-server.tmp"
-        with source, temporary.open("wb") as output:
-            shutil.copyfileobj(source, output)
-        temporary.replace(candidate)
-    if candidate.is_file() and candidate.stat().st_size > 0:
-        return candidate
-    raise ApiError.not_found("scrcpy-server 提取失败")
+    try:
+        return ensure_scrcpy_server_jar(cache_dir)
+    except (OSError, RuntimeError, tarfile.TarError) as error:
+        raise ApiError.not_found(f"scrcpy-server 按需获取失败：{error}") from error
 
 
 def _md5(data: bytes) -> str:

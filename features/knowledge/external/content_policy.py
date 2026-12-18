@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from foundation.security import parse_int as _as_int
+
 
 logger = logging.getLogger(__name__)
 
@@ -195,13 +197,6 @@ def _parse_yaml_mapping(text: str) -> dict[str, Any] | None:
     except yaml.YAMLError:
         return None
     return loaded if isinstance(loaded, dict) else None
-
-
-def _as_int(value: Any, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _as_str_tuple(value: Any) -> tuple[str, ...]:

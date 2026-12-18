@@ -11,6 +11,7 @@ import asyncio
 import importlib
 import inspect
 import logging
+import sys
 from typing import Any
 
 from fastapi import HTTPException
@@ -328,7 +329,17 @@ async def enforce_route_dependencies(
                 await _run_route_dependencies(route, request)
                 return
             raise HTTPException(status_code=404, detail="No registered route guards matched; refusing dynamic invocation")
-    routers = [value for value in vars(module).values() if value.__class__.__name__ == "APIRouter"]
+    modules_to_check = [module]
+    origin_name = getattr(func, "__module__", "")
+    origin_mod = sys.modules.get(origin_name) if origin_name else None
+    if origin_mod is not None and origin_mod is not module:
+        modules_to_check.append(origin_mod)
+    routers = [
+        value
+        for target_mod in modules_to_check
+        for value in vars(target_mod).values()
+        if value.__class__.__name__ == "APIRouter"
+    ]
     for router in routers:
         # fastapi 0.141 把 include_router 表示为惰性包装，模块级 router
         # 的 routes 同样需要展开后才能做端点身份匹配。

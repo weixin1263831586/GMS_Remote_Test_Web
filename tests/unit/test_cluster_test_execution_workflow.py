@@ -325,6 +325,7 @@ class StartClusterTestOperationIdempotencyTests(unittest.TestCase):
 
     def test_test_start_contract_rejects_conflicting_run_and_key(self):
         from pydantic import ValidationError
+
         from foundation.runtime_contracts import TestStartRequest
 
         legacy = TestStartRequest(automation_run_id="agent-op:old")

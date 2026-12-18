@@ -179,6 +179,15 @@ class StaleSweepTests(unittest.TestCase):
 
 
 class PollRunningBuildsTests(unittest.TestCase):
+    def test_polling_never_runs_archive_reconciliation(self):
+        from features.automation.worker import poll_running_builds_sync
+
+        service = MagicMock()
+        service.list_jobs.return_value = [{"id": "running"}]
+        self.assertEqual(poll_running_builds_sync(service), 1)
+        service.poll_job.assert_called_once_with("running")
+        service.reconcile_log_archives.assert_not_called()
+
     def test_polls_each_running_job(self):
         from features.automation.worker import poll_running_builds_sync
         from features.build import BuildStore
@@ -411,6 +420,35 @@ class WorkerLifecycleTests(unittest.TestCase):
             worker._stale_swept = previous_swept
             worker._last_build_poll_at = previous_poll
 
+    def test_advancement_starts_before_slow_maintenance_io(self):
+        from features.automation import worker
+
+        previous_advancement = worker._advancement_task
+        worker._advancement_task = None
+        maintenance_release = asyncio.Event()
+        advancement_started = asyncio.Event()
+
+        async def fake_to_thread(function, _cfg, **_kwargs):
+            if function is worker.run_maintenance_sync:
+                await maintenance_release.wait()
+                return {"polled_builds": 1}
+            advancement_started.set()
+            return {"advanced_runs": 1}
+
+        async def exercise():
+            with patch.object(worker.asyncio, "to_thread", side_effect=fake_to_thread):
+                tick = asyncio.create_task(worker._tick_once({"executor": "stub"}))
+                await asyncio.wait_for(advancement_started.wait(), timeout=1)
+                assert not tick.done()
+                maintenance_release.set()
+                await tick
+                await worker._advancement_task
+
+        try:
+            asyncio.run(exercise())
+        finally:
+            worker._advancement_task = previous_advancement
+
     def test_maintenance_ticks_continue_while_advancement_is_running(self):
         from features.automation import worker
 
@@ -440,6 +478,29 @@ class WorkerLifecycleTests(unittest.TestCase):
             asyncio.run(exercise())
         finally:
             worker._advancement_task = previous_advancement
+
+
+class ControllerBuildArchiveTests(unittest.TestCase):
+    def test_archive_reconciliation_is_controller_owned_and_independent_of_ats(self):
+        from bootstrap import lifecycle
+        from features.automation import worker
+
+        service = MagicMock()
+        service.reconcile_log_archives.return_value = 1
+
+        async def periodic(tick, **kwargs):
+            await tick()
+            await tick()
+
+        async def exercise():
+            with patch("features.build.get_build_service", return_value=service), \
+                    patch.object(worker, "_load_worker_config", return_value={"enabled": False}), \
+                    patch.object(lifecycle, "run_periodic", side_effect=periodic):
+                self.assertIsNone(worker.start_automation_worker())
+                await lifecycle._periodic_build_log_archives()
+
+        asyncio.run(exercise())
+        self.assertEqual(service.reconcile_log_archives.call_count, 2)
 
 
 if __name__ == "__main__":

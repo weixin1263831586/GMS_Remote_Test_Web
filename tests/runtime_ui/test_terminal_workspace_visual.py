@@ -13,7 +13,6 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
     def test_real_xterm_and_websocket_stay_alive_across_layout_changes(self):
         page = self.new_page()
         try:
-            self.goto_shell(page)
             sockets, connects = {}, []
 
             def terminal_socket(ws):
@@ -32,6 +31,7 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
             # Real browser WebSocket and xterm with a deterministic protocol peer.
             # No production SSH process or device is contacted.
             page.route_web_socket("**/api/system/websocket/terminal_workspace_*", terminal_socket)
+            self.goto_shell(page)
             page.evaluate("""() => {
                 currentPage = 'reports';
                 disposeTerminalWorkspace();
@@ -220,6 +220,10 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
                     terminalWorkspace.renderedSignature = null;
                     document.body.classList.remove('workspace-scope-single', 'workspace-scope-pending');
                     document.body.classList.add('workspace-scope-cluster');
+                    const previousActive = [...document.querySelectorAll('.page-content')]
+                        .map(node => node.classList.contains('active'));
+                    document.querySelectorAll('.page-content').forEach(node =>
+                        node.classList.toggle('active', node.id === 'page-terminal'));
                     try {
                         renderTerminalWorkspace();
                         const panes = [...grid.querySelectorAll('.host-workspace-pane')];
@@ -299,6 +303,8 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
                             .classList.contains('is-error');
                         return {quad, horizontal, vertical, status, single, error};
                     } finally {
+                        document.querySelectorAll('.page-content').forEach((node, idx) =>
+                            node.classList.toggle('active', previousActive[idx]));
                         currentPage = previousPage;
                         mountTerminalWorkspacePane = previousMount;
                         desktopHosts = previousHosts;

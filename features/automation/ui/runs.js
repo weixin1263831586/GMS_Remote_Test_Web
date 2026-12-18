@@ -1,6 +1,8 @@
 function resourceBytes(bytes) {
-    const value = Number(bytes) || 0;
-    return value >= 1024**3 ? `${(value / 1024**3).toFixed(2)} GiB` : `${(value / 1024**2).toFixed(1)} MiB`;
+    const value = Math.max(0, Number(bytes) || 0);
+    return value >= 1024**3
+        ? formatBinaryBytes(value, {decimals: 2})
+        : formatBinaryBytes(value, {decimals: 1});
 }
 
 async function loadRuns({signal} = {}) {
@@ -15,7 +17,7 @@ async function loadRuns({signal} = {}) {
             catch (error) { toast(error.message); }
         });
     }
-    return withAtsRead('runs', signal, readRuns);
+    return withAtsRead('runs', signal, currentSignal => readAtsList('task', currentSignal, readRuns));
 }
 
 async function readRuns(signal) {
@@ -42,46 +44,77 @@ async function readRuns(signal) {
     qs('task-list-empty-message').textContent = filtered ? '没有匹配的任务，可调整筛选条件。' : '暂无自动化任务';
     qs('task-empty-create').hidden = Boolean(filtered || atsRuns.length);
     if (!atsRuns.length) { list.replaceChildren(); return true; }
-    const html = atsRuns.map(run => `
+    const html = atsRuns.map(run => {
+        const profileName = atsProfiles.find(profile => profile.id === run.profile_id)?.name || run.profile_id || '手动任务';
+        const creator = run.created_by_username || run.created_by || '-';
+        const devices = formatDevices(run.devices_json, run.worker_id);
+        const scope = [run.test_type, run.test_summary?.suite_version, run.test_module].filter(Boolean).join(' · ') || '-';
+        const stage = run.current_stage && run.current_stage !== run.status ? statusLabel(run.current_stage) : '';
+        const staging = run.status === 'flashing' && run.flash_staging_progress?.percent < 100;
+        const status = staging ? '固件暂存中' : statusLabel(run.status);
+        return `
         <tr class="task-row" aria-selected="${run.id === selectedRunId}" data-run-key="${esc(run.id)}">
-            <td title="${esc(`${run.profile_id || '手动任务'} · ${run.id} · 创建者 ${run.created_by_username || run.created_by || '-'}`)}"><strong>${esc(atsProfiles.find(profile => profile.id === run.profile_id)?.name || run.profile_id || '手动任务')}</strong> <span class="muted">${esc(run.id)} · 创建者 ${esc(run.created_by_username || run.created_by || '-')}</span>
-            ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}" data-busy-size="plain">私人助理 ↗</button>` : ''}
-            ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}" data-busy-size="plain">重跑来源</button>` : ''}
-            ${run.plan_batch_id ? `<span class="muted">计划批次 ${esc(run.plan_batch_id)}</span>` : ''}
+            <td class="task-identity-cell" title="${esc(`${profileName} · ${run.id} · 创建者 ${creator}${run.plan_batch_id ? ` · 计划批次 ${run.plan_batch_id}` : ''}`)}">
+                <div class="task-line">
+                    <span class="task-cell-primary">${esc(profileName)}</span>
+                    <code class="task-run-id">${esc(run.id)}</code>
+                    ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}" data-busy-size="plain">私人助理 ↗</button>` : ''}
+                </div>
             </td>
-            <td title="${esc(`${formatDevices(run.devices_json)} · ${run.worker_id || '-'}`)}">${esc(formatDevices(run.devices_json, run.worker_id))} <span class="muted">${esc(run.worker_id || '-')}</span></td>
-            <td>${esc([run.test_type, run.test_summary?.suite_version, run.test_module].filter(Boolean).join(' · ') || '-')}</td>
-            <td>${esc(statusLabel(run.current_stage || run.status))}${run.status === 'artifact_fetching' ? renderArtifactDownload(run.artifact_download) : ''}</td>
-            <td><span class="badge ui-status ${automationStatusTone(run.status)} ${esc(run.status)}">${esc(statusLabel(run.status))}</span>${renderTestOutcome(run)}${run.error && FAILURE_STATUSES.has(run.status) ? `<span class="muted" title="${esc(run.error)}"> · 查看失败原因</span>` : ''}</td>
-            <td>${esc(compactTime(run.updated_at || run.created_at))}</td>
-            <td><div class="ui-table-actions">
+            <td class="task-start-time-cell task-time-cell" title="${esc(run.started_at || run.created_at || '-')}">
+                <div class="task-line">${esc(compactTime(run.started_at || run.created_at))}</div>
+            </td>
+            <td class="task-device-cell" title="${esc(`设备 ${devices}`)}">
+                <div class="task-line"><span class="task-cell-primary">${esc(devices)}</span></div>
+            </td>
+            <td class="task-host-cell" title="${esc(`主机 ${run.worker_id || '-'}`)}">
+                <div class="task-line"><span class="task-cell-primary">${esc(run.worker_id || '-')}</span></div>
+            </td>
+            <td class="task-test-scope" title="${esc(scope)}">
+                <div class="task-line"><span class="task-cell-primary">${esc(scope)}</span></div>
+            </td>
+            <td class="task-progress-cell" title="${esc([stage, status].filter(Boolean).join(' · '))}">
+                <div class="task-line">
+                    ${stage ? `<span class="task-cell-primary">${esc(stage)}</span>` : ''}
+                    <span class="badge ui-status task-progress-status ${automationStatusTone(run.status)} ${esc(run.status)}">${esc(status)}</span>
+                    ${run.status === 'artifact_fetching' ? renderArtifactDownload(run.artifact_download) : ''}
+                    ${staging ? renderArtifactStaging(run.flash_staging_progress) : ''}
+                </div>
+            </td>
+            <td class="task-result-cell" title="${esc([statusLabel(run.status), run.error || ''].filter(Boolean).join(' · '))}">
+                <div class="task-line">
+                    ${renderTestOutcome(run)}
+                    ${run.error && FAILURE_STATUSES.has(run.status) ? `<span class="task-cell-error" title="${esc(run.error)}">失败原因</span>` : ''}
+                </div>
+            </td>
+            <td class="task-time-cell" title="${esc(run.updated_at || run.created_at || '-')}"><div class="task-line">${esc(compactTime(run.updated_at || run.created_at))}</div></td>
+            <td><div class="task-line ui-table-actions">
                 <button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.id)}" data-busy-size="short">详情</button>
-                <button type="button" class="btn-xs" data-click="loadTrace" data-a0="${esc(run.id)}" data-busy-size="short">链路</button>
-                ${run.report_timestamp ? `<button type="button" class="btn-xs" data-click="openRunReport" data-r0="event" data-a1="${esc(run.id)}" data-busy-size="plain">报告详情</button><button type="button" class="btn-xs" data-click="openRunAnalysis" data-r0="event" data-a1="${esc(run.id)}" data-busy-size="plain">分析报告</button>` : ''}
-                ${run.permissions?.can_manage !== true
-                    ? '<span class="muted" title="仅运行创建者或管理员可操作">只读</span>'
-                    : TERMINAL_STATUSES.has(run.status)
-                    ? `<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重跑全链路（构建→烧写→测试）；区别于失败用例自动 Retry，这里会重新构建和烧写" data-busy-size="long">重跑流水线</button>
-                       ${run.status === 'completed' && run.device_reservation_id && run.resource_cleanup_state !== 'released'
-                           ? `<button type="button" class="btn-xs btn-danger" data-click="releaseRunReservation" data-a0="${esc(run.id)}"  title="核对预约归属与设备命令结束状态后，释放这笔已完成运行的遗留预约" data-busy-size="plain">释放预约</button>` : ''}`
-                    : ['flashing', 'aoa_recovering', 'wifi_connecting'].includes(run.status)
-                    ? '<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止" data-busy-size="long">设备操作中不可取消</button>'
-                    : `<button type="button" class="btn-xs danger" data-click="cancelRun" data-a0="${esc(run.id)}"  data-busy-size="short">取消</button>`}
-
+                ${run.retry_of_run_id ? `<button type="button" class="btn-xs" data-click="loadEvents" data-a0="${esc(run.retry_of_run_id)}" data-busy-size="plain">来源记录</button>` : ''}
+                ${runManagementActions(run)}
             </div></td>
-        </tr>`).join('');
+        </tr>`;
+    }).join('');
     list.innerHTML = html;
     return true;
 }
 
-function renderArtifactDownload(download) {
+function renderTransferProgress(download, label, ariaLabel) {
     const total = Number(download?.total_bytes);
     const done = Number(download?.downloaded_bytes);
     const speed = Number(download?.bytes_per_second);
     if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(done) || done < 0 || done > total) return '';
     const percent = (done * 100 / total).toFixed(1);
     const rate = Number.isFinite(speed) && speed > 0 ? ` · ${resourceBytes(speed)}/s` : '';
-    return `<div class="artifact-download">固件下载 ${percent}% · ${resourceBytes(done)} / ${resourceBytes(total)}${rate}<br><progress max="100" value="${percent}" aria-label="固件下载进度"></progress></div>`;
+    return `<div class="artifact-download">${esc(label)} ${percent}% · ${resourceBytes(done)} / ${resourceBytes(total)}${rate}<br><progress max="100" value="${percent}" aria-label="${esc(ariaLabel)}"></progress></div>`;
+}
+
+function renderArtifactDownload(download) {
+    return renderTransferProgress(download, '固件下载', '固件下载进度');
+}
+
+function renderArtifactStaging(download) {
+    return renderTransferProgress(download, '固件暂存', '固件暂存进度');
 }
 
 function renderTestOutcome(run) {
@@ -190,15 +223,18 @@ async function jumpToAgentConversation(runId) {
 }
 
 async function retryRun(runId) {
-    if (atsRuns.find(run => run.id === runId)?.permissions?.can_manage !== true) {
+    if (manageableRun(runId)?.permissions?.can_manage !== true) {
         toast('仅运行创建者或管理员可操作');
         return;
     }
     try {
-        const message = '将使用原配置重新执行整条流水线，包含已配置的构建、烧写和测试。新运行会保留来源记录。是否继续？';
-        const confirmed = typeof window.parent.showConfirmDialog === 'function'
-            ? await window.parent.showConfirmDialog('重跑流水线', message)
-            : await GmsDialogs.confirm('重跑流水线', message);
+        const message = {
+            confirmLabel: '重跑流水线',
+            sections: [{fields: [{label: '来源 Run', value: runId, fullWidth: true}]}],
+            message: '新运行会保留来源记录。',
+            risks: ['将使用原配置重新执行整条流水线，包含已配置的构建、烧写和测试。'],
+        };
+        const confirmed = await GmsDialogs.confirm('重跑流水线', message);
         if (!confirmed) return;
         const run = await api(`/api/automation/runs/${encodeURIComponent(runId)}/retry`, {method: 'POST'});
         resetRunHistoryPage('runs');
@@ -211,7 +247,7 @@ async function retryRun(runId) {
 }
 
 async function cancelRun(runId) {
-    if (atsRuns.find(run => run.id === runId)?.permissions?.can_manage !== true) {
+    if (manageableRun(runId)?.permissions?.can_manage !== true) {
         toast('仅运行创建者或管理员可操作');
         return;
     }
@@ -224,7 +260,7 @@ async function cancelRun(runId) {
 }
 
 async function releaseRunReservation(runId) {
-    const run = atsRuns.find(item => item.id === runId);
+    const run = manageableRun(runId);
     if (run?.permissions?.can_manage !== true || run.status !== 'completed') {
         toast('仅运行创建者或管理员可释放已完成运行的预约');
         return;
@@ -235,4 +271,60 @@ async function releaseRunReservation(runId) {
         await loadRuns();
         if (selectedRunId === runId) await loadEvents(runId);
     } catch (error) { toast(error.message); }
+}
+
+// 失败终态遗留的预约需要人工核对后才能解除：设备命令已终态但结果未确认，
+// 只有操作者确认设备现场与远端退出后，才以核对依据放开 reconcile_required。
+async function releaseReconciledReservation(runId) {
+    const run = manageableRun(runId);
+    if (run?.permissions?.can_manage !== true || !TERMINAL_STATUSES.has(run?.status)) {
+        toast('仅运行创建者或管理员可核对释放遗留预约');
+        return;
+    }
+    const form = await GmsDialogs.form('核对释放遗留预约', [
+        {name: 'reason', label: '核对依据', required: true, multiline: true, maxLength: 500,
+         placeholder: '确认设备当前状态、现场无残留操作后填写依据'},
+    ], {
+        message: '确认设备现场与远端操作均已退出后填写核对依据，随后解除该运行的设备预约与占用。',
+        submitLabel: '核对并释放', danger: true,
+    });
+    if (!form || !form.reason?.trim()) return;
+    try {
+        await api(`/api/automation/runs/${encodeURIComponent(runId)}/release-reservation`, {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({acknowledge_unconfirmed: true, reason: form.reason.trim()}),
+        });
+        toast('设备预约已核对释放');
+        await loadRuns();
+        if (selectedRunId === runId) await loadEvents(runId);
+    } catch (error) { toast(error.message); }
+}
+
+function runManagementActions(run) {
+    const terminalCleanup = run.device_reservation_id && run.resource_cleanup_state !== 'released'
+        ? (run.status === 'completed'
+            ? `<button type="button" class="btn-xs btn-danger" data-click="releaseRunReservation" data-a0="${esc(run.id)}"  title="核对预约归属与设备命令结束状态后，释放这笔已完成运行的遗留预约" data-busy-size="plain">释放预约</button>`
+            : run.resource_cleanup_state === 'reconcile_required'
+                ? `<button type="button" class="btn-xs btn-danger" data-click="releaseReconciledReservation" data-a0="${esc(run.id)}"  title="设备命令已结束但结果未确认；现场核对后填写依据释放该运行遗留的设备预约" data-busy-size="plain">核对释放预约</button>`
+                : '')
+        : '';
+    return `${run.permissions?.can_manage !== true
+                    ? '<span class="muted" title="仅运行创建者或管理员可操作">只读</span>'
+                    : TERMINAL_STATUSES.has(run.status)
+                    ? `<button type="button" class="btn-xs" data-click="retryRun" data-a0="${esc(run.id)}"  title="使用原配置重跑全链路（构建→烧写→测试）；区别于失败用例自动 Retry，这里会重新构建和烧写" data-busy-size="long">重新执行</button>
+                       ${terminalCleanup}`
+                    : ['flashing', 'gsi_flashing', 'gsi_verifying', 'bootloader_preparing', 'bootloader_verifying', 'aoa_recovering', 'wifi_connecting'].includes(run.status)
+                    ? '<button type="button" class="btn-xs danger" disabled title="设备操作完成前不能安全中止" data-busy-size="long">设备操作中不可取消</button>'
+                    : `<button type="button" class="btn-xs danger" data-click="cancelRun" data-a0="${esc(run.id)}"  data-busy-size="short">取消</button>`}`;
+}
+function renderRunActions(run) {
+    const host = qs('ats-run-actions');
+    const html = runManagementActions(run);
+    if (host.dataset.actionMarkup !== html || !host.hasChildNodes()) {
+        host.innerHTML = html;
+        host.dataset.actionMarkup = html;
+    }
+}
+function manageableRun(runId) {
+    return selectedRunRecord?.id === runId && activeWorkflowPane === 'events' ? selectedRunRecord : atsRuns.find(run => run.id === runId);
 }

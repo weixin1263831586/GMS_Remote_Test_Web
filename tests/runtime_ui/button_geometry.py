@@ -1,12 +1,164 @@
 """Shared rendered button and pagination geometry regression coverage."""
 
+from collections import Counter
 from pathlib import Path
 
 
 CSS_ROOT = Path(__file__).resolve().parents[2] / "web/static/css"
 
 
+# Shared by the existing shell, embedded-document and per-modal inventories.
+# DOMRect measures border-box distance; computed gap alone misses margins.
+BUTTON_GAP_INVENTORY = r"""root => {
+    const action = 'button, input[type=button], input[type=submit], a[role=button], a.btn-xs, a.btn-xxs, a.btn-primary, a.ui-icon-button, summary.ui-more-trigger';
+    const visible = el => {
+        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && c.visibility === 'visible';
+    };
+    const locate = el => {
+        const parts = [];
+        for (let node = el; node && node !== document.body; node = node.parentElement) {
+            if (node.id) { parts.unshift('#' + CSS.escape(node.id)); break; }
+            const siblings = node.parentElement ? [...node.parentElement.children].filter(x => x.tagName === node.tagName) : [node];
+            parts.unshift(node.tagName.toLowerCase() + ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')');
+            if (node === root) break;
+        }
+        return parts.join(' > ');
+    };
+    const describe = el => {
+        const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+        return {selector:locate(el), id:el.id, classes:String(el.className),
+            label:(el.getAttribute('aria-label') || el.innerText || el.value || '').trim().slice(0,60),
+            rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height},
+            margin:{left:c.marginLeft,right:c.marginRight,top:c.marginTop,bottom:c.marginBottom},
+            inlineStyle:el.getAttribute('style') || '', disabled:!!el.disabled};
+    };
+    const nodes = [...root.querySelectorAll(action)];
+    const parents = new Set(nodes.map(el => el.parentElement));
+    // A details/summary action is one flex item beside ordinary buttons.
+    for (const node of nodes) if (node.matches('summary.ui-more-trigger') && node.parentElement.matches('details')) {
+        parents.add(node.parentElement.parentElement);
+    }
+    const ordinary = '.ui-action-group,.ui-toolbar-actions,.ui-workspace-toolbar,.workspace-actions,.page-header-actions,.modal-window-header-actions,.tech-header-actions,.modal-buttons,.modal-footer,.modal-actions,.tech-dialog-footer,.modal-minimized-chip,.suite-download-row,.suite-browser-actions,.plan-step-actions,.adb-button-frame,.vnc-button-frame,.vpn-btn-frame,.test-btn-frame,.aoa-inline-actions,.aoa-screen-actions,.aoa-screen-toolbar,.file-browser-nav-actions';
+    const groups = [], histogram = {};
+    let pairs = 0, checked = 0, violations = 0, review = 0;
+    for (const parent of parents) {
+        if (!parent || !root.contains(parent)) continue;
+        const css = getComputedStyle(parent);
+        const children = [...parent.children].filter(visible);
+        const controls = children.map(el => el.matches(action) ? el :
+            el.matches('details') ? el.querySelector(':scope > summary.ui-more-trigger') : null);
+        if (controls.filter(Boolean).length < 2) continue;
+        const segmented = parent.matches('.ui-segmented,.workspace-tabs,.task-wizard-steps') ||
+            !!parent.closest('.ui-segmented') && controls.every(el => !el || el.matches('button'));
+        const table = parent.matches('.ui-table-actions,.aoa-command-actions') || !!parent.closest('td');
+        const role = segmented ? 'segmented' : table ? 'table' : parent.matches(ordinary) ? 'ordinary' : 'unclassified';
+        const expected = {segmented:0,table:4,ordinary:8}[role] ?? null;
+        const records = [];
+        for (let i = 1; i < controls.length; i++) {
+            const a = controls[i-1], b = controls[i];
+            if (!a || !b || !visible(a) || !visible(b)) continue;
+            const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
+            const overlapY = Math.min(ar.bottom,br.bottom) - Math.max(ar.top,br.top);
+            const overlapX = Math.min(ar.right,br.right) - Math.max(ar.left,br.left);
+            const vertical = css.flexDirection.startsWith('column');
+            const sameLine = vertical ? overlapX > 0.5 : overlapY > 0.5;
+            const gap = sameLine ? (vertical ? Math.max(ar.top,br.top)-Math.min(ar.bottom,br.bottom)
+                : Math.max(ar.left,br.left)-Math.min(ar.right,br.right)) : null;
+            const computed = vertical ? css.rowGap : css.columnGap;
+            const distributed = /space-between|space-around|space-evenly/.test(css.justifyContent);
+            const status = gap === null ? 'wrapped' : expected === null || distributed ? 'review'
+                : Math.abs(gap-expected) <= 0.5 ? 'pass' : 'mismatch';
+            const record = {first:describe(a),second:describe(b),axis:vertical?'vertical':'horizontal',
+                actual:gap,expected,computed,status,distributed};
+            records.push(record);
+            pairs++;
+            if (status === 'pass' || status === 'mismatch') checked++;
+            if (status === 'mismatch') violations++;
+            if (status === 'review') review++;
+            if (gap !== null) {
+                const key = String(Math.round(gap * 100)/100);
+                histogram[key] = (histogram[key] || 0) + 1;
+            }
+        }
+        groups.push({selector:locate(parent), classes:String(parent.className), role, expected,
+            display:css.display, flexDirection:css.flexDirection, flexWrap:css.flexWrap,
+            justify:css.justifyContent, columnGap:css.columnGap,rowGap:css.rowGap,
+            inlineStyle:parent.getAttribute('style') || '',
+            visibleActions:controls.filter(Boolean).length, pairs:records});
+    }
+    return {route:location.pathname, viewport:{width:innerWidth,height:innerHeight},
+        totalActions:nodes.length, visibleActions:nodes.filter(visible).length,
+        hiddenActions:nodes.filter(el=>!visible(el)).length, groups,pairs,checked,violations,review,histogram};
+}"""
+
+
+def summarize_button_gaps(states):
+    """Aggregate measurements, distinguishing unexercised states from passing pairs."""
+    totals = Counter()
+    distances = Counter()
+    findings = []
+    coverage = []
+    for state, sample in states:
+        totals.update({key: sample[key] for key in (
+            "totalActions", "visibleActions", "hiddenActions", "pairs", "checked", "violations", "review",
+        )})
+        distances.update(sample["histogram"])
+        coverage.append({"state": state, "route": sample["route"], "viewport": sample["viewport"],
+                         "pairs": sample["pairs"], "checked": sample["checked"],
+                         "coverage": "sampled" if sample["pairs"] else "no-adjacent-actions"})
+        for group in sample["groups"]:
+            for pair in group["pairs"]:
+                totals["status_" + pair["status"]] += 1
+                if pair["status"] in {"mismatch", "review"}:
+                    findings.append({"state": state, "route": sample["route"],
+                                     "viewport": sample["viewport"], "parent": group["selector"],
+                                     "classes": group["classes"], "role": group["role"], **pair})
+    return {"totals": dict(totals), "distances": dict(distances),
+            "coverage": coverage, "findings": findings}
+
+
 class ButtonGeometryMixin:
+    def test_button_gap_inventory_distinguishes_margin_and_wrapping(self):
+        page = self.new_page()
+        try:
+            page.set_content("""
+                <style>
+                  .ui-action-group {display:flex;gap:8px}
+                  .ui-table-actions {display:flex;gap:4px}
+                  .ui-segmented {display:flex;gap:0}
+                  button {width:48px;height:24px;margin:0}
+                  #wrap {width:50px;flex-wrap:wrap}
+                  #bad button+button {margin-left:3px}
+                </style>
+                <div id="normal" class="ui-action-group"><button>A</button><button>B</button></div>
+                <div id="table" class="ui-table-actions"><button>A</button><button>B</button></div>
+                <div id="segments" class="ui-segmented"><button>A</button><button>B</button></div>
+                <div id="bad" class="ui-action-group"><button>A</button><button>B</button></div>
+                <div id="wrap" class="ui-action-group"><button>A</button><button>B</button></div>
+                <div id="unknown"><button>A</button><button>B</button></div>
+                <div class="ui-action-group" hidden style="display:none"><button>A</button><button>B</button></div>
+            """)
+            sample = page.locator("body").evaluate(BUTTON_GAP_INVENTORY)
+            by_id = {group["selector"]: group["pairs"][0] for group in sample["groups"]}
+            for key, gap in (("#normal", 8), ("#table", 4), ("#segments", 0)):
+                self.assertEqual(by_id[key]["actual"], gap)
+                self.assertEqual(by_id[key]["status"], "pass")
+            self.assertEqual(by_id["#bad"]["actual"], 11)
+            self.assertEqual(by_id["#bad"]["computed"], "8px")
+            self.assertEqual(by_id["#bad"]["status"], "mismatch")
+            self.assertEqual(by_id["#wrap"]["status"], "wrapped")
+            self.assertEqual(by_id["#unknown"]["status"], "review")
+            self.assertEqual(sample["hiddenActions"], 2)
+            self.assertEqual(sample["violations"], 1)
+            summary = summarize_button_gaps([("fixture", sample)])
+            self.assertEqual(summary["totals"]["status_mismatch"], 1)
+            self.assertEqual(summary["totals"]["status_wrapped"], 1)
+            self.assertEqual(summary["distances"]["11"], 1)
+        finally:
+            page.close()
+
+
     def test_ordinary_actions_keep_full_labels_and_explicit_line_breaks(self):
         page = self.new_page()
         try:

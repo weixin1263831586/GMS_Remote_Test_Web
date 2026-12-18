@@ -4,6 +4,7 @@
     let sequence = 0;
     const queues = new Map();
     const requests = new WeakMap();
+    const minimizedWindows = new Map();
 
     function nextId(prefix) {
         let id;
@@ -130,13 +131,136 @@
         }
     }
 
+    // The document owner controls visibility; the shared lifecycle retains window state.
+    function minimizedChip(id) {
+        return Array.from(document.querySelectorAll('.modal-minimized-chip[data-modal-for]'))
+            .find(chip => chip.dataset.modalFor === id) || null;
+    }
+
+    function setMinimizedTitle(id, message) {
+        const title = minimizedChip(id)?.querySelector('.modal-minimized-title');
+        if (title) {
+            title.textContent = message || '';
+            title.title = message || '';
+        }
+    }
+
+    function isMinimized(id) {
+        return minimizedWindows.has(id);
+    }
+
+    function minimizedIds() {
+        return Array.from(minimizedWindows.keys());
+    }
+
+    function minimizedOrigin(id) {
+        return minimizedWindows.get(id)?.origin || null;
+    }
+
+    function clearMinimized(id) {
+        const state = minimizedWindows.get(id);
+        const chip = minimizedChip(id);
+        if (state) state.dockHadFocus = Boolean(chip?.contains(document.activeElement));
+        if (chip) chip.style.display = 'none';
+        minimizedWindows.delete(id);
+        return state;
+    }
+
+    // Call after the owner shows the DOM: Chromium ignores scroll writes on
+    // display:none descendants. Only explicit restore keeps the old snapshot.
+    function prepareWindowOpen(id, restoring = false) {
+        if (!isMinimized(id)) return false;
+        if (restoring) return true;
+        const state = clearMinimized(id);
+        const modal = document.getElementById(id);
+        invalidateRequests(modal);
+        for (const {el} of state.scroll) {
+            if (el.isConnected && (el === modal || modal?.contains(el))) {
+                el.scrollTop = 0;
+                el.scrollLeft = 0;
+            }
+        }
+        return false;
+    }
+
+    // A background completion must not steal focus from another window
+    // or a form the user is editing. Only a focused dock may return focus.
+    function shouldRestoreClosedWindowFocus(minimized) {
+        return !minimized || minimized.dockHadFocus;
+    }
+
+    function hasVisibleDialog() {
+        return Boolean(document.querySelector('.modal.show, .modal-backdrop.show, .password-backdrop, dialog[open]'));
+    }
+
+    function minimizeWindow(id, {hide, message, origin = null} = {}) {
+        const modal = document.getElementById(id);
+        const chip = minimizedChip(id);
+        if (!modal?.classList.contains('show') || !chip || isMinimized(id) || typeof hide !== 'function') return false;
+        const focus = modal.contains(document.activeElement) ? document.activeElement : null;
+        const scroll = [modal, ...modal.querySelectorAll('*')]
+            .filter(el => el.scrollTop || el.scrollLeft)
+            .map(el => ({el, top: el.scrollTop, left: el.scrollLeft}));
+        minimizedWindows.set(id, {focus, scroll, origin});
+        if (message !== undefined) setMinimizedTitle(id, message);
+        try {
+            hide();
+        } catch (error) {
+            clearMinimized(id);
+            throw error;
+        }
+        if (modal.classList.contains('show') || !isMinimized(id)) {
+            clearMinimized(id);
+            return false;
+        }
+        chip.style.display = 'flex';
+        if (!hasVisibleDialog()) {
+            const control = Array.from(chip.querySelectorAll('button')).find(isVisibleFocusTarget);
+            control?.focus({preventScroll: true});
+        }
+        return true;
+    }
+
+    // Restore only after the owner reopens the original DOM. No close callback runs on minimize.
+    function finishMinimizedRestore(id) {
+        const modal = document.getElementById(id);
+        if (!modal?.classList.contains('show')) return false;
+        const state = clearMinimized(id);
+        if (!state) return false;
+        for (const {el, top, left} of state.scroll) {
+            if (el.isConnected && (el === modal || modal.contains(el))) {
+                el.scrollTop = top;
+                el.scrollLeft = left;
+            }
+        }
+        if (state.focus && modal.contains(state.focus) && isVisibleFocusTarget(state.focus)) {
+            state.focus.focus({preventScroll: true});
+            return true;
+        }
+        return false;
+    }
+
+    function discardMinimized(id, {onClose, fallbackFocus} = {}) {
+        if (!isMinimized(id)) return false;
+        const state = clearMinimized(id);
+        invalidateRequests(document.getElementById(id));
+        onClose?.();
+        if (shouldRestoreClosedWindowFocus(state) && !hasVisibleDialog()) {
+            const target = isVisibleFocusTarget(state.origin) ? state.origin : fallbackFocus?.();
+            if (isVisibleFocusTarget(target)) target.focus({preventScroll: true});
+        }
+        return true;
+    }
+
     // Keep custom workspaces' original classes and dimensions; only select the active pane.
     function selectExclusive(panes, active) {
         for (const pane of panes) {
             const visible = pane === active;
-            if (!visible && pane.classList.contains('show')) invalidateRequests(pane);
+            if (!visible && pane.classList.contains('show') && !isMinimized(pane.id)) invalidateRequests(pane);
             pane.classList.toggle('show', visible);
             pane.setAttribute('aria-hidden', String(!visible));
+            if (visible) pane.setAttribute('aria-modal', 'true');
+            else pane.removeAttribute('aria-modal');
         }
     }
 
@@ -187,6 +311,9 @@
         nextId, findGroup, mount, applyStack, serialize,
         beginRequest, requestToken, isCurrentRequest, invalidateRequests,
         syncBackgroundInert, isVisibleFocusTarget, initialFocusTarget, isCloseControl,
-        trapFocus, selectExclusive, openNative, closeNative
+        trapFocus, selectExclusive, openNative, closeNative,
+        setMinimizedTitle, isMinimized, minimizedIds, minimizedOrigin, clearMinimized,
+        prepareWindowOpen, minimizeWindow, finishMinimizedRestore, discardMinimized,
+        shouldRestoreClosedWindowFocus
     });
 })();

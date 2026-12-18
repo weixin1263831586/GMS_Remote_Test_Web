@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shlex
 import time
 
 from features.devices import (
@@ -103,6 +104,26 @@ def _probe_rockusb_loader_serials(ssh) -> tuple[bool, list[str], str]:
     return probes_ok, loaders, detail
 
 
+USB_ACCESS_PENDING = "目标 Loader 的 USB 节点尚不可读写，请检查烧写主机的 udev 规则和执行用户权限"
+
+
+def _loader_node_accessible(ssh, serial: str) -> bool:
+    """sysfs can expose the serial before udev grants access to usbfs."""
+    command = (
+        f"target={shlex.quote(serial)}; "
+        'for d in /sys/bus/usb/devices/*; do '
+        '[ -f "$d/serial" ] || continue; '
+        '[ "$(cat "$d/idVendor")" = 2207 ] || continue; '
+        '[ "$(cat "$d/serial")" = "$target" ] || continue; '
+        'bus=$(cat "$d/busnum") && dev=$(cat "$d/devnum") || exit 1; '
+        'node=$(printf "/dev/bus/usb/%03d/%03d" "$bus" "$dev") || exit 1; '
+        '[ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ] || exit 1; '
+        'echo ready; done'
+    )
+    result = runtime.ssh_manager.execute_command(ssh, command, timeout=8)
+    return result.ok and (result.stdout or "").strip() == "ready"
+
+
 async def wait_for_single_rockusb_loader(
     ssh, target_serial: str, *, timeout: float = 120, interval: float = 2,
 ) -> tuple[bool, str]:
@@ -120,10 +141,10 @@ async def wait_for_single_rockusb_loader(
         probes_ok, loaders, last_detail = await asyncio.to_thread(
             _probe_rockusb_loader_serials, ssh
         )
-        if probes_ok and (loaders == [target_serial] or (
-            len(loaders) == 1 and target_serial in loaders
-        )):
-            return True, last_detail
+        if probes_ok and loaders == [target_serial]:
+            if await asyncio.to_thread(_loader_node_accessible, ssh, target_serial):
+                return True, last_detail
+            last_detail = USB_ACCESS_PENDING
         if time.monotonic() >= deadline:
             return False, last_detail
         await asyncio.sleep(max(0.1, interval))

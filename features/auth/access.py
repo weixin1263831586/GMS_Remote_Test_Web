@@ -205,6 +205,22 @@ def principal_owner_id(request: Request) -> str:
     return require_identity_context(request).owner_id
 
 
+def request_owner_scope(
+    request: Request,
+    *,
+    anonymous_owner_resolver: Callable[[Request], str],
+) -> tuple[str, bool]:
+    """Return ``(owner_id, is_admin)`` using the account resource owner (ADR 0010)."""
+    user = get_authenticated_user(request)
+    if user is None:
+        user = require_authenticated_user_when_auth_required(request)
+    if user is None:
+        return anonymous_owner_resolver(request), False
+    if user.role == "admin":
+        return "", True
+    return user.resource_owner_id, False
+
+
 def principal_owner_id_when_auth_required(request: Request) -> str | None:
     """Resource-owner id when authenticated, anonymous passthrough in dev mode.
 

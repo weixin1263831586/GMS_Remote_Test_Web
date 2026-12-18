@@ -322,7 +322,7 @@ def test_service_owns_heartbeat_and_uses_stored_issue_facts(tmp_path, cancelled)
             patch('features.redmine.daily_brief.service._sdk_sources_available', return_value=False),
             patch('features.redmine.daily_brief.cancellation.analyze_with_persisted_cancel', side_effect=analyze),
             patch('features.redmine.daily_brief.cancellation.reset_cancelled_issue'),
-            patch('features.redmine.api.get_redmine_service_for_owner', return_value=redmine),
+            patch('features.redmine.owner_services.get_redmine_service_for_owner', return_value=redmine),
         ):
             try:
                 await service._analyze_one(brief, 1, {}, Mock(), {})
@@ -438,7 +438,7 @@ def test_completed_daily_brief_issue_records_unified_diagnosis_receipt(tmp_path)
                 patch(
                     'features.redmine.daily_brief.cancellation.analyze_with_persisted_cancel', side_effect=fake_analyze
                 ),
-                patch('features.redmine.api.get_redmine_service_for_owner', return_value=redmine),
+                patch('features.redmine.owner_services.get_redmine_service_for_owner', return_value=redmine),
             ):
                 await service._analyze_one(brief, 42, {}, Mock(), {})
 

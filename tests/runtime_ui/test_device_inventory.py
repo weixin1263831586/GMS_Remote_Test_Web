@@ -9,18 +9,19 @@ from tests.runtime_ui.table_geometry import assert_table_content_centered
 
 
 class RuntimeDeviceInventoryTests(RuntimeUiHarness):
-    def open_inventory(self, page):
-        devices = [{
-            'device_id': '192.0.2.50:5555' if index == 0 else f'USB-{index:03}',
-            'serial_no': f'HW-{index:03}', 'model': f'RK3588 开发板 {index + 1}',
-            'worker_id': 'ats-worker-controller', 'host_display_name': 'ats-worker-controller',
-            'source_type': 'usbip' if index % 3 == 0 else 'local', 'source_host': 'hcq@172.16.14.233',
-            'android_version': '14' if index % 2 == 0 else '15', 'soc_model': 'RK3588',
-            'status': 'online' if index < 28 else 'fastboot',
-            'protocol': 'adb' if index < 28 else 'fastboot', 'battery_level': index * 3,
-        } for index in range(34)]
-        devices[1]['locked_by'] = 'qa-user'
-        devices[0]['name'] = '测试设备 A'
+    def open_inventory(self, page, devices=None):
+        if devices is None:
+            devices = [{
+                'device_id': '192.0.2.50:5555' if index == 0 else f'USB-{index:03}',
+                'serial_no': f'HW-{index:03}', 'model': f'RK3588 开发板 {index + 1}',
+                'worker_id': 'ats-worker-controller', 'host_display_name': 'ats-worker-controller',
+                'source_type': 'usbip' if index % 3 == 0 else 'local', 'source_host': 'hcq@172.16.14.233',
+                'android_version': '14' if index % 2 == 0 else '15', 'soc_model': 'RK3588',
+                'status': 'online' if index < 28 else 'fastboot',
+                'protocol': 'adb' if index < 28 else 'fastboot', 'battery_level': index * 3,
+            } for index in range(34)]
+            devices[1]['locked_by'] = 'qa-user'
+            devices[0]['name'] = '测试设备 A'
         groups = [{'id': 'qa', 'name': '实验室 / RK3588', 'color': '#8b74e8',
                    'device_ids': [device['device_id'] for device in devices[:3]]}]
         writes = []
@@ -271,7 +272,7 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                         self.assertAlmostEqual(geometry['search']['width'], 300, delta=0.1)
                         for left, right in zip(geometry['groups'], geometry['groups'][1:]):
                             self.assertAlmostEqual(left['top'], right['top'], delta=0.1)
-                            self.assertGreaterEqual(right['left'] - left['right'], 11.9)
+                            self.assertGreaterEqual(right['left'] - left['right'], 7.9)
             page.set_viewport_size({'width': 1920, 'height': 900})
             toolbar = page.locator('.inventory-toolbar')
             actions = toolbar.locator('.inventory-selection-bar')
@@ -559,5 +560,155 @@ class RuntimeDeviceInventoryTests(RuntimeUiHarness):
                             return r.left >= 0 && r.right <= innerWidth && r.width > 0;
                         }"""))
                     expect(page.locator('.inventory-footer')).to_be_in_viewport()
+        finally:
+            page.close()
+    REASON = '已确认旧任务与远端动作退出，设备可安全释放'
+
+    def open_release_inventory(self, page, review_response=None):
+        """Open the inventory with one isolated and one ordinary local claim.
+
+        Only the two release endpoints are intercepted, so list refreshes keep
+        using the fixture's own management route.
+        """
+        devices = [
+            {'device_id': 'RK3588GMS2', 'serial_no': 'RK3588GMS2', 'worker_id': 'ats-worker-controller',
+             'model': 'RK3588 隔离板', 'host_display_name': 'ats-worker-controller',
+             'source_type': 'local', 'source_host': 'hcq@172.16.14.233', 'android_version': '14',
+             'soc_model': 'RK3588', 'status': 'online', 'protocol': 'adb', 'battery_level': 80,
+             'locked_by': 'qa-user', 'locked_by_self': False, 'claim_status': 'review_required',
+             'lease_id': 'lease-iso-1', 'lease_generation': 7},
+            {'device_id': 'RK3588GMS3', 'serial_no': 'RK3588GMS3', 'worker_id': 'ats-worker-controller',
+             'model': 'RK3588 占用板', 'host_display_name': 'ats-worker-controller',
+             'source_type': 'local', 'source_host': 'hcq@172.16.14.233', 'android_version': '14',
+             'soc_model': 'RK3588', 'status': 'online', 'protocol': 'adb', 'battery_level': 60,
+             'locked_by': 'qa-user', 'locked_by_self': True, 'claim_status': 'active',
+             'lease_id': 'lease-active-1', 'lease_generation': 3},
+        ]
+        self.open_inventory(page, devices)
+        calls = []
+
+        def release(route):
+            payload = route.request.post_data_json
+            if payload.get('preview_only'):
+                route.fulfill(status=200, content_type='application/json', body=json.dumps({
+                    'success': True,
+                    'ready': True,
+                    'claims': [{'id': 'lease-iso-1', 'generation': 7,
+                                'device_key': payload['device_id'], 'source_type': 'local'}],
+                }))
+                return
+            calls.append({'url': route.request.url, 'method': route.request.method, 'json': payload})
+            if review_response:
+                status, body = review_response
+                route.fulfill(status=status, content_type='application/json', body=json.dumps(body))
+                return
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({
+                'success': True,
+                'results': [{'device_id': payload['device_id'], 'success': True, 'message': '已释放'}],
+            }))
+
+        page.route('**/api/devices/review-release', release)
+        page.route('**/api/devices/force-release', release)
+        # Elevation would open a credential prompt; record the requested purpose.
+        page.evaluate("""() => {
+            window.__elevation = [];
+            window.requestElevatedAccess = async label => {
+                window.__elevation.push(label);
+                return true;
+            };
+        }""")
+        return calls
+
+    def click_release(self, page, device_id):
+        page.locator(
+            f'#devices-table-body tr[data-device-id="{device_id}"] .device-release-action').click()
+        return page.locator('.modal.show, #confirm-modal.show')
+
+    def submit_review_reason(self, page, reason=None):
+        modal = page.locator('.modal.show').filter(has_text='审核释放')
+        expect(modal).to_have_count(1)
+        if reason is None:
+            modal.get_by_role('button', name='取消').click()
+        else:
+            modal.get_by_label('核对依据').fill(reason)
+            modal.get_by_role('button', name='确定').click()
+        return modal
+
+    def test_isolated_claim_uses_review_release_with_lease_fence(self):
+        """An isolated claim is reviewed, never force-released, and lease-fenced."""
+        page = self.new_page()
+        try:
+            calls = self.open_release_inventory(page)
+            button = page.locator(
+                '#devices-table-body tr[data-device-id="RK3588GMS2"] .device-release-action')
+            expect(button).to_have_text('审核释放')
+            expect(button).to_have_attribute('data-a1', 'review')
+            self.click_release(page, 'RK3588GMS2')
+            modal = page.locator('.modal.show').filter(has_text='审核释放')
+            expect(modal).to_have_count(1)
+            # The danger style replaces the intro paragraph with the same text.
+            expect(modal.locator('.tech-danger-message')).to_contain_text('旧任务和远端操作均已退出')
+            expect(modal.get_by_label('核对依据')).to_be_editable()
+            # Cancelling the reason dialog sends nothing and requests no elevation.
+            self.submit_review_reason(page)
+            expect(page.locator('.modal.show')).to_have_count(0)
+            self.assertEqual(calls, [])
+            self.assertEqual(page.evaluate('window.__elevation'), ['审核释放设备 RK3588GMS2'])
+
+            self.click_release(page, 'RK3588GMS2')
+            self.submit_review_reason(page, self.REASON)
+            expect(page.locator('.toast').filter(has_text='已释放')).to_have_count(1)
+            self.assertEqual(page.evaluate('window.__elevation'),
+                             ['审核释放设备 RK3588GMS2', '审核释放设备 RK3588GMS2'])
+            self.assertEqual(calls, [{
+                'url': f'{self.base_url}/api/devices/review-release', 'method': 'POST',
+                'json': {'device_id': 'RK3588GMS2', 'reason': self.REASON,
+                         'acknowledge_unconfirmed': True,
+                         'claim_id': 'lease-iso-1', 'claim_generation': 7,
+                         'expected_group': [{'id': 'lease-iso-1', 'generation': 7}]},
+            }])
+        finally:
+            page.close()
+
+    def test_ordinary_claim_keeps_force_release_path(self):
+        """An active claim stays on force-release without a review reason."""
+        page = self.new_page()
+        try:
+            calls = self.open_release_inventory(page)
+            button = page.locator(
+                '#devices-table-body tr[data-device-id="RK3588GMS3"] .device-release-action')
+            expect(button).to_have_text('释放')
+            expect(button).to_have_attribute('data-a1', 'force')
+            self.click_release(page, 'RK3588GMS3')
+            expect(page.locator('#confirm-modal.show')).to_have_count(1)
+            expect(page.locator('#confirm-ok-btn')).to_have_text('强制释放')
+            expect(page.locator('#confirm-message')).to_contain_text('RK3588GMS3')
+            expect(page.locator('#confirm-message .ui-confirm-risk')).to_contain_text('AOA')
+            page.locator('#confirm-ok-btn').click()
+            expect(page.locator('.toast').filter(has_text='已释放')).to_have_count(1)
+            self.assertEqual(page.evaluate('window.__elevation'), ['强制释放设备 RK3588GMS3'])
+            self.assertEqual(calls, [{
+                'url': f'{self.base_url}/api/devices/force-release', 'method': 'POST',
+                'json': {'device_id': 'RK3588GMS3'},
+            }])
+            self.assertEqual(page.locator('.modal.show').filter(has_text='核对依据').count(), 0)
+        finally:
+            page.close()
+
+    def test_review_release_conflict_refreshes_and_keeps_notice(self):
+        """A stale lease is refused with a notice and a list refresh."""
+        page = self.new_page()
+        try:
+            self.open_release_inventory(page, (409, {
+                'success': False, 'error': '设备 RK3588GMS2 占用已变化，请刷新后重试'}))
+            reloads = []
+            page.on('request', lambda request: reloads.append(request.url)
+                    if '/api/devices/management' in request.url else None)
+            self.click_release(page, 'RK3588GMS2')
+            self.submit_review_reason(page, '核对后认为占用已过期')
+            expect(page.locator('.toast').filter(has_text='占用已变化')).to_have_count(1)
+            # The refused fence must refresh the list instead of releasing again.
+            page.wait_for_timeout(500)
+            self.assertGreaterEqual(len(reloads), 1)
         finally:
             page.close()

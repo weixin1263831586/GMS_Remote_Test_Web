@@ -35,6 +35,7 @@
 }
 
 :root {
+    --shell-sidebar-width: 120px;
     --transition-fast: all 0.15s ease;
     --transition-normal: all 0.25s ease;
 }
@@ -131,7 +132,7 @@ body {
 
 /* ==================== Sidebar ==================== */
 .sidebar {
-    width: 120px;
+    width: var(--shell-sidebar-width);
     background: var(--card-bg);
     border-right: 1px solid var(--border-color);
     display: flex;
@@ -313,6 +314,10 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+#client-identity {
+    color: var(--success-color);
 }
 
 .sidebar-nav {
@@ -528,18 +533,35 @@ body {
     display: block;
 }
 
-/* 重载时保留上一帧可用内容，只显示不拦截操作的轻量状态角标。 */
+/* 重载时保留上一帧可用内容；正常加载不再显示独立状态角标。 */
 .embedded-frame-shell[data-frame-has-content="true"] > .embedded-frame-loading {
     inset: 0;
     padding: 0;
     background: transparent;
 }
 
-.embedded-frame-shell[data-frame-has-content="true"] .embedded-frame-skeleton {
+.embedded-frame-shell[data-frame-has-content="true"]:not(.embedded-frame-shell--orbit) .embedded-frame-skeleton {
     display: none;
 }
 
-.embedded-frame-shell[data-frame-has-content="true"] .embedded-frame-loading-chip {
+/* A painted header is not a ready surface. Keep the shared orbit until
+   the child has a stable layout; a retained reload keeps its prior content. */
+.page-content[data-layout-state="painted"] > .embedded-frame-shell[data-frame-state="loading"] .embedded-frame-skeleton {
+    display: grid;
+}
+
+/* Normal loading uses the shared orbit or retains the prior content.
+   The status chip is reserved exclusively for errors. */
+.embedded-frame-shell[data-frame-state="loading"] .embedded-frame-loading-chip {
+    display: none;
+}
+
+.embedded-frame-shell[data-frame-state="loading"][data-frame-progress="visible"]:not([data-frame-has-content="true"]) .embedded-frame-skeleton .loading-orbit-text,
+.page-content[data-layout-state="painted"] > .embedded-frame-shell[data-frame-state="loading"][data-frame-progress="visible"] .embedded-frame-skeleton .loading-orbit-text {
+    visibility: visible;
+}
+
+.embedded-frame-shell[data-frame-has-content="true"]:not(.embedded-frame-shell--orbit) .embedded-frame-loading-chip {
     top: 12px;
     right: 12px;
     left: auto;
@@ -549,10 +571,6 @@ body {
 .embedded-frame-shell[data-frame-state="error"] .embedded-frame-loading-chip {
     color: var(--danger-color);
     border-color: color-mix(in srgb, var(--danger-color) 45%, var(--border-color));
-}
-
-.embedded-frame-shell[data-frame-state="error"] .embedded-frame-loading-spinner {
-    display: none;
 }
 
 @media (max-width: 760px) {
@@ -567,7 +585,7 @@ body {
     .embedded-frame-skeleton { --stage: min(52vmin, 420px); --stage: min(52cqh, 420px); }
     .loading-orbit--stage { --stage: min(52vh, 420px); }
 
-    .embedded-frame-shell:not([data-frame-has-content="true"]) .embedded-frame-loading-chip {
+    .embedded-frame-shell:is(:not([data-frame-has-content="true"]), .embedded-frame-shell--orbit) .embedded-frame-loading-chip {
         top: calc(50% + min(26vmin, 210px) + 18px);
         top: calc(50% + min(26cqh, 210px) + 18px);
     }
@@ -586,8 +604,7 @@ body {
     .loading-orbit-bar::before,
     .loading-orbit-bar::after,
     .loading-orbit-card,
-    .loading-orbit-panel,
-    .embedded-frame-loading-spinner {
+    .loading-orbit-panel {
         animation: none;
     }
 
@@ -773,7 +790,7 @@ body {
     display: flex;
     flex: 0 1 auto;
     flex-wrap: nowrap;
-    gap: 0;
+    gap: var(--ui-spacing-sm);
     height: var(--ui-control-height-dense);
     min-width: 0;
     max-width: 100%;
@@ -802,6 +819,8 @@ body {
     padding-block: 0;
     white-space: nowrap;
 }
+/* 页头动作按钮是单行紧凑控件：即使在通用按钮允许换行后也保持不折行。 */
+.page-header-actions button { white-space: nowrap; }
 .page-header-actions label {
     /* Labels and their embedded fields align with the compact header controls. */
     box-sizing: border-box;
@@ -859,9 +878,6 @@ body {
 }
 #email-outbox-all-users { vertical-align: middle; }
 /* Shared rightmost host field: preceding filters do not change its anchor. */
-.page-header-actions:has(> .ui-header-host-field) {
-    gap: var(--ui-spacing-sm);
-}
 .page-header-actions > .ui-header-host-field {
     color: var(--text-secondary);
     flex: 0 0 auto;
@@ -877,6 +893,7 @@ body {
 
 /* 页面标题行公共规范：24px 动作按钮点击目标（只看关注/外部知识库共用）。 */
 .page-title-row { display:flex; align-items:center; justify-content:space-between; }
+.page-title-row > .section-title { margin: 0; }
 .page-title-row :is(.btn-xxs,.btn-xs) { flex:0 1 auto; margin:0; }
 
 /* 参数设置区。 */
@@ -888,7 +905,6 @@ body {
     box-shadow: var(--shadow-sm);
     backdrop-filter: blur(10px);
     flex-shrink: 0;
-    margin-bottom: 6px;
 }
 
 .input-table {
@@ -928,9 +944,7 @@ body {
 .middle-row {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 5px;
     flex-shrink: 0;
-    margin-bottom: 10px;
 }
 
 /* ==================== ADB Frame ==================== */
@@ -1031,7 +1045,6 @@ body {
     padding: 5px 8px;
     background: var(--lighter-bg);
     border-bottom: 1px solid var(--border-color);
-    user-select: none;
 }
 
 .device-group-toggle {
@@ -1096,10 +1109,6 @@ body {
     background: var(--lighter-bg);
 }
 
-.group-pick-item input {
-    width: 15px;
-    height: 15px;
-}
 
 .group-pick-off {
     color: var(--text-muted);
@@ -1109,8 +1118,10 @@ body {
 /* ==================== Device Items ==================== */
 .device-item {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    column-gap: 8px;
+    /* Reserve half the available width (up to the standard SN column width)
+       before the status chip receives its intrinsic width. */
+    grid-template-columns: var(--ui-choice-size) minmax(min(50%, 150px), 1fr) minmax(0, max-content);
+    column-gap: var(--ui-spacing-sm);
     align-items: center;
     padding: 1px 6px;
     background: var(--darker-bg);
@@ -1133,24 +1144,32 @@ body {
 }
 
 .device-checkbox {
-    width: 16px;
-    height: 16px;
-    margin-right: 0;
-    cursor: pointer;
     flex-shrink: 0;
     vertical-align: middle;
 }
 
 .device-info {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 12px;
+    display: flex;
+    gap: var(--ui-spacing-xs);
     align-items: center;
     min-width: 0;
 }
+.device-item > .device-status {
+    min-width: 0;
+    overflow: hidden;
+    justify-content: flex-start;
+}
+.device-item > .device-status > .ui-icon { flex: none; }
+.device-status-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 
 .device-id {
-
+    flex: 0 1 auto;
+    min-width: 0;
     color: var(--text-primary);
 
     line-height: 1.4;
@@ -1160,6 +1179,8 @@ body {
 }
 
 .device-source {
+    flex: 1 1 0;
+    min-width: 0;
     color: var(--text-secondary);
 
     line-height: 1.4;
@@ -1173,7 +1194,7 @@ body {
 
 .device-item.locked {
     opacity: 0.6;
-    pointer-events: none;
+    cursor: not-allowed;
 }
 
 .device-item.locked .device-checkbox:disabled {
@@ -1185,7 +1206,7 @@ body {
 .vnc-button-frame {
     display: flex;
     flex-wrap: wrap;
-    gap: 3px;
+    gap: var(--ui-spacing-sm);
     margin-top: 10px;
 }
 
@@ -1225,7 +1246,7 @@ body {
 .vpn-btn-frame {
     display: flex;
     flex-wrap: wrap;
-    gap: 2px;
+    gap: var(--ui-spacing-sm);
     align-items: center;
 }
 
@@ -1240,7 +1261,7 @@ body {
 
 .test-btn-frame {
     display: flex;
-    gap: 2px;
+    gap: var(--ui-spacing-sm);
     margin-top: 5px;
 }
 

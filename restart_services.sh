@@ -222,7 +222,9 @@ prepare_pdf_runtime() {
 # The control unit may only write the paths its helper needs. The helper runs
 # ufw and iptables inside the sandbox, so their native lock files must be
 # granted; a missing one makes every allowlist change fail with a read-only
-# file system error.
+# file system error. Signed policy publication also needs the existing
+# vpn-proxy state directory, otherwise routing publishes fail with EROFS while
+# the proxy itself keeps serving.
 proxy_control_unit_grants_firewall_locks() {
     local unit="$1" paths entry granted=" "
     local -a required=(/etc/rk-vpn-proxy /run/lock/rk-vpn-proxy-deploy.lock)
@@ -236,6 +238,9 @@ proxy_control_unit_grants_firewall_locks() {
     fi
     if command -v iptables >/dev/null; then
         required+=(/run/xtables.lock)
+    fi
+    if [[ -d /var/lib/rk-vpn-proxy-deploy && ! -L /var/lib/rk-vpn-proxy-deploy ]]; then
+        required+=(/var/lib/rk-vpn-proxy-deploy)
     fi
     for entry in "${required[@]}"; do
         [[ "$granted" == *" $entry "* ]] || return 1

@@ -74,7 +74,7 @@
 | `gms-rt-devices-push` | Push one local file to a device through ADB | gms-rt-devices-push <device_id> <local_file> <remote_path> |
 | `gms-rt-devices-reboot` | Reboot selected devices in the requested mode and report per-device results | gms-rt-devices-reboot <device_id> [device_id...] [--mode system\|bootloader\|recovery\|fastbootd] [--worker WORKER_ID] |
 | `gms-rt-devices-remount` | Remount one or more devices read-write and optionally reboot when required | gms-rt-devices-remount <devices> |
-| `gms-rt-devices-review-release` | Review release of an isolated claim after verifying remote exit | gms-rt-devices-review-release <device_id> <review_reason> --yes [--dry-run] |
+| `gms-rt-devices-review-release` | Review release of an isolated claim after verifying remote exit | gms-rt-devices-review-release <device_id> <claim_id> <generation> [<review_reason> <expected_group_json>] --yes [--dry-run] |
 | `gms-rt-devices-scrcpy` | Start human interactive screen mirroring for one or more devices | gms-rt-devices-scrcpy DEVICE1 [DEVICE2 ...] |
 | `gms-rt-devices-screencap` | Capture one device screenshot as a base64 PNG payload | gms-rt-devices-screencap <device_id> |
 | `gms-rt-devices-shell` | Open a human ADB shell or run one approved device command | gms-rt-devices-shell <device_id> [--approval-token TOKEN \| env GMS_RT_APPROVAL_TOKEN] [command] |

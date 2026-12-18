@@ -1,4 +1,4 @@
-// Shared transient feedback for the Shell and standalone workspaces.
+// Shared transient feedback for Shell and standalone workspaces.
 (() => {
     const durations = {success: 2000, info: 2500, warning: 3500, error: 5000};
     let timer, clearVisible;
@@ -32,8 +32,8 @@
             }
         } catch (_) {}
     };
-    window.showDashboardToast = (title, message, level = 'info', {id, notificationType}) => {
-        window.publishWorkspaceNotification(notificationType, title, message, level);
+    window.showDashboardToast = (title, message, level = 'info', {id, notificationType, data} = {}) => {
+        window.publishWorkspaceNotification(notificationType, title, message, level, data);
         const toast = document.createElement('div');
         toast.id = id;
         toast.className = 'ui-dashboard-local-toast';
@@ -42,6 +42,17 @@
         present(() => toast.remove(), 3600);
         document.body.appendChild(toast);
     };
+    window.createWorkspaceNotifier = ({notificationType, id, usePageToast = false}) => (
+        (title, message, level = 'info', data) => {
+            const resolvedLevel = level || 'info';
+            if (usePageToast) {
+                window.publishWorkspaceNotification(notificationType, title, message, resolvedLevel, data);
+                window.showToast(title + (message ? ': ' + message : ''), resolvedLevel);
+                return;
+            }
+            window.showDashboardToast(title, message, resolvedLevel, {id, notificationType, data});
+        }
+    );
     if (window.GmsResources) window.GmsResources.listen(window, 'pagehide', reset, {once: true});
     else window.addEventListener('pagehide', reset, {once: true});
 })();

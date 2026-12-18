@@ -59,3 +59,8 @@ Python 的 `try/except → compensate()` 只能处理正常异常，处理不了
 若要彻底消除窗口，需把归属收敛成单一 `ResourceOwnership` 状态机并独立成
 服务；届时 `device_claims` 与 `cluster_device_reservations`/`cluster_jobs`
 的归属字段统一为一张表。本 ADR 记录该方向为未来工作，不作为当前实现。
+
+
+### Safety supersession — original fences only
+
+Restart reconciliation must not reacquire lost reservations or Job claims. New reservations persist the complete original lease fence set in Cluster metadata, and admission, renewal, transfer and release require those fences. Legacy reservations without original fence evidence do not automatically renew or release; they need operator reconciliation. Terminal Jobs with surviving original claims are isolated when no remote-exit proof is available; terminal metadata alone is insufficient. Existing reacquisition counters remain zero for compatibility. This supersedes any earlier descriptions of automatic re-fencing on startup.

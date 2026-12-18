@@ -8,13 +8,8 @@
 """
 
 import json
-import os
-import subprocess
-import sys
-import time
-from urllib.request import urlopen
 
-from tests.runtime_ui.harness import REPO_ROOT, RuntimeUiHarness, expect
+from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 DIRECTORY_FIXTURE = [
@@ -458,7 +453,20 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                         left: b.left - a.left, right: b.right - a.right,
                         panels: panels.map(panel => {
                             const css = getComputedStyle(panel);
-                            return {border: css.border, radius: css.borderRadius, background: css.backgroundColor};
+                            const headShadow = panel.firstElementChild
+                                ? getComputedStyle(panel.firstElementChild).boxShadow : '';
+                            return {
+                                borderTop: css.borderTop,
+                                borderRight: css.borderRight,
+                                borderBottom: css.borderBottom,
+                                borderLeft: css.borderLeft,
+                                flushNavTop: panel.parentElement.matches('.ui-workspace-grid--navigation')
+                                    && css.borderTopWidth === '0px'
+                                    && headShadow.includes('inset')
+                                    && headShadow.includes(css.borderBottomColor),
+                                radius: css.borderRadius,
+                                background: css.backgroundColor,
+                            };
                         })};
                 }""")
 
@@ -479,13 +487,22 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             expect(page.locator("#page-test-suites .suite-download-row")).to_be_visible()
             check("#page-test-suites", [".ui-workspace-toolbar-panel"])
             suites = shared_layout("#page-test-suites .ui-workspace-stack")
+            reference = external["panels"][0]
             for layout in (external, suites):
                 self.assertAlmostEqual(layout["gap"], 8, delta=0.5)
                 self.assertEqual(layout["toolbarHeight"], 36)
                 self.assertAlmostEqual(layout["left"], 0, delta=0.5)
                 self.assertAlmostEqual(layout["right"], 0, delta=0.5)
                 for panel in layout["panels"]:
-                    self.assertEqual(panel, external["panels"][0])
+                    self.assertEqual(panel["radius"], reference["radius"])
+                    self.assertEqual(panel["background"], reference["background"])
+                    self.assertEqual(panel["borderRight"], reference["borderRight"])
+                    self.assertEqual(panel["borderBottom"], reference["borderBottom"])
+                    self.assertEqual(panel["borderLeft"], reference["borderLeft"])
+                    self.assertTrue(
+                        panel["borderTop"] == reference["borderTop"] or panel["flushNavTop"],
+                        msg=panel,
+                    )
                 self.assertEqual(layout["panels"][0]["radius"], "6px")
             check("#page-test-suites", [".suite-browser-toolbar", ".suite-browser-header"], aligned=True)
             self.assertEqual(page.locator("#page-test-suites .suite-browser-main > .ui-workspace-toolbar").count(), 1)
@@ -544,45 +561,10 @@ class AgentSessionRestartTests(RuntimeUiHarness):
     会话重置为空；目录里也能看到该会话。
     """
 
-    def _restart_server(self):
-        self.server.terminate()
-        try:
-            self.server.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.server.kill()
-            self.server.wait(timeout=5)
-        env = os.environ.copy()
-        env.update({
-            "GMS_PORT": str(self.port),
-            "GMS_DATA_ROOT": self.runtime_dir.name,
-            "GMS_ENV": "development",
-            "GMS_SKIP_RUNTIME_ENV": "1",
-            "ATS_WORKER_ENABLED": "0",
-            "GMS_ASSISTANT_KKAGENT_ENABLED": "0",
-            "GMS_AUTH_REQUIRED": "true",
-            "GMS_SECURE_COOKIES": "false",
-            "UBUNTU_HOST": "127.0.0.1",
-            "UBUNTU_USER": "ui-smoke",
-        })
-        self.server = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1",
-             "--port", str(self.port)],
-            cwd=REPO_ROOT, env=env,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        )
-        deadline = time.time() + 30
-        last_error = None
-        while time.time() < deadline:
-            if self.server.poll() is not None:
-                raise RuntimeError("restarted test server exited early")
-            try:
-                with urlopen(f"{self.base_url}/api/system/health", timeout=1) as response:
-                    if response.status == 200:
-                        return
-            except Exception as exc:
-                last_error = exc
-                time.sleep(0.25)
-        raise RuntimeError(f"restarted test server did not start: {last_error}")
+    @classmethod
+    def _restart_server(cls):
+        cls.stop_server()
+        cls.start_server()
 
     def test_conversation_survives_server_restart_and_reload(self):
         page = self.new_page()
