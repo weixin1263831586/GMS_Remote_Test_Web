@@ -1275,3 +1275,39 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
                     self.assertLessEqual(geometry['valueWidth'], 340)
         finally:
             page.close()
+
+    def test_bootloader_aoa_gate_and_password_signature(self):
+        page = self.new_page()
+        try:
+            self.prepare_build_selection(page)
+            result = page.evaluate("""() => {
+                const beforePw = runFormSignature();
+                const serverId = document.getElementById('build-server').value || 'srv-test';
+                if (!document.getElementById('build-server').value) {
+                    const opt = new Option('srv-test', 'srv-test');
+                    document.getElementById('build-server').add(opt);
+                    document.getElementById('build-server').value = 'srv-test';
+                }
+                const sigClean = runFormSignature();
+                buildPasswordCache[serverId] = 'pw-123';
+                const sigWithPw = runFormSignature();
+                delete buildPasswordCache[serverId];
+                document.getElementById('automation-bootloader').value = 'unlock';
+                let bootloaderError = '';
+                try {
+                    collectTestPlan();
+                } catch (err) {
+                    bootloaderError = err.message;
+                }
+                return {
+                    beforePwChanged: sigClean !== sigWithPw,
+                    bootloaderError,
+                    beforePwPresent: Boolean(beforePw),
+                };
+            }""")
+            self.assertTrue(result['beforePwChanged'])
+            self.assertTrue(result['beforePwPresent'])
+            self.assertIn('Bootloader', result['bootloaderError'])
+            self.assertIn('AOA', result['bootloaderError'])
+        finally:
+            page.close()

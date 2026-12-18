@@ -279,6 +279,32 @@ class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
         self.assertIs(command["payload"]["gki"], False)
         self.assertEqual([item["kind"] for item in command["payload"]["files"]], ["vendor"])
 
+    def test_gsi_stage_accepts_hub_usb_port_path_and_rejects_malformed_port(self):
+        self.repo.heartbeat("worker-246", {
+            "agent_version": "1",
+            "running_jobs": [],
+            "devices": [
+                {"serial": "ABC", "state": "available"},
+                {"serial": "DEF", "state": "available"},
+            ],
+            "suites": [],
+        })
+        for port, serial in (("1-2.1", "ABC"), ("1-1.4.2", "DEF")):
+            response = self.client.post(
+                "/api/cluster/gsi/stage",
+                data={"worker_id": "worker-246", "devices": serial, "usb_port_path": port},
+                files={"vendor_file": ("vendor_boot.img", b"boot")},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["command_id"])
+
+        invalid = self.client.post(
+            "/api/cluster/gsi/stage",
+            data={"worker_id": "worker-246", "devices": "ABC", "usb_port_path": "1-2..1"},
+            files={"vendor_file": ("vendor_boot.img", b"boot")},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
     def test_terminal_flash_ack_removes_controller_staging(self):
         stage_id = "fw-" + "a" * 32
         stage_dir = self.repo.db_path.parent / "firmware" / stage_id

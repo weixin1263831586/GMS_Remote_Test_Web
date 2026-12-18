@@ -357,6 +357,9 @@ function collectTestPlan() {
         }
     }
     if (plan.gsi && plan.aoa?.mode !== 'user_build_recovery') throw new Error('GSI 烧写前必须配置完整固件后 AOA，开启 USB 调试');
+    if (plan.bootloader && plan.bootloader !== 'keep' && plan.aoa?.mode !== 'user_build_recovery') {
+        throw new Error('修改 Bootloader 状态前必须配置 AOA 恢复，开启 USB 调试');
+    }
     if (plan.gsi?.recovery_profile && qs('automation-gsi-recovery-profile').selectedOptions[0]?.disabled) {
         throw new Error('GSI 后 AOA 配置不可用，请重新选择');
     }

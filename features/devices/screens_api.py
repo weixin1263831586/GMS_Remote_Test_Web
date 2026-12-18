@@ -67,27 +67,42 @@ async def _ensure_deployed_scrcpy_binary(ssh, ubuntu_user: str) -> str:
     from foundation.scrcpy_runtime import (
         SCRCPY_ARCHIVE,
         SCRCPY_DIR,
+        SCRCPY_MAX_ARCHIVE_BYTES,
         SCRCPY_SHA256,
         SCRCPY_URL,
     )
 
     software_root = f"/home/{ubuntu_user}/{_DEPLOYED_SOFTWARE_ROOT}"
     archive_root = f"/home/{ubuntu_user}/.cache/gms-worker/tools"
-    target = f"{software_root}/{SCRCPY_DIR}/scrcpy"
+    install_dir = f"{software_root}/{SCRCPY_DIR}"
+    target = f"{install_dir}/scrcpy"
     command = (
         "set -eu; "
         f"software_root={shlex.quote(software_root)}; "
         f"archive_root={shlex.quote(archive_root)}; "
         f"archive={shlex.quote(archive_root + '/' + SCRCPY_ARCHIVE)}; "
+        f"install_dir={shlex.quote(install_dir)}; "
+        f"scrcpy_dir={shlex.quote(SCRCPY_DIR)}; "
         f"target={shlex.quote(target)}; "
         "mkdir -p \"$software_root\" \"$archive_root\"; "
         "exec 9>\"$archive.lock\"; flock 9; "
         "if [ ! -x \"$target\" ]; then "
-        "tmp=\"$archive.tmp.$\"; "
-        f"curl -fL --retry 2 --connect-timeout 15 -o \"$tmp\" {shlex.quote(SCRCPY_URL)}; "
+        "tmp=\"\"; stage=\"\"; "
+        "trap '[ -z \"$tmp\" ] || rm -f \"$tmp\"; [ -z \"$stage\" ] || rm -rf \"$stage\"' EXIT; "
+        f"if [ ! -f \"$archive\" ] || ! printf '%s  %s\\n' {shlex.quote(SCRCPY_SHA256)} \"$archive\" | sha256sum -c - >/dev/null 2>&1; then "
+        "tmp=$(mktemp \"$archive.tmp.XXXXXX\"); "
+        f"curl -fL --retry 2 --connect-timeout 15 --max-filesize {int(SCRCPY_MAX_ARCHIVE_BYTES)} -o \"$tmp\" {shlex.quote(SCRCPY_URL)}; "
         f"printf '%s  %s\\n' {shlex.quote(SCRCPY_SHA256)} \"$tmp\" | sha256sum -c -; "
         "mv -f \"$tmp\" \"$archive\"; "
-        "tar -xzf \"$archive\" -C \"$software_root\"; "
+        "tmp=\"\"; "
+        "fi; "
+        "stage=$(mktemp -d \"$software_root/.scrcpy-stage.XXXXXX\"); "
+        "tar -xzf \"$archive\" -C \"$stage\"; "
+        "test -x \"$stage/$scrcpy_dir/scrcpy\"; "
+        "rm -rf \"$install_dir\"; "
+        "mv \"$stage/$scrcpy_dir\" \"$install_dir\"; "
+        "rmdir \"$stage\" 2>/dev/null || true; "
+        "stage=\"\"; "
         "fi; "
         "test -x \"$target\"; printf '%s\\n' \"$target\""
     )

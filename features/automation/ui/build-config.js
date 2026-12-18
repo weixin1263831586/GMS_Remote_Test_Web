@@ -1383,6 +1383,7 @@ function runFormSignature() {
         flash: qs('automation-flash-mode')?.value || 'skip', artifact: qs('automation-artifact')?.value.trim() || '',
         firmwareSource: qs('automation-firmware-source').value, firmwareShare: selectedFirmwareShare(),
         server: qs('build-server')?.value || '', template: qs('build-template')?.value || '',
+        hasBuildPassword: Boolean(buildPasswordCache[qs('build-server')?.value || '']),
         workspace: selectedBuildWorkspace(), lunch: qs('build-lunch-target')?.value || '',
         command: qs('build-command')?.value || '', environment: readBuildEnvironmentRows(),
         worker: selectedWorkerId(), devices: checked,

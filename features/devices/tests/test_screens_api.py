@@ -407,6 +407,25 @@ class DeviceScreensApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["vnc_sessions"], [])
         self.assertEqual(body["note"], "")
 
+    async def test_ensure_deployed_scrcpy_binary_uses_bounded_mktemp_and_atomic_swap(self):
+        """远端 scrcpy 安装须用 mktemp+EXIT 清理、大小上限、SHA-256 校验与暂存目录原子切换。"""
+        import subprocess
+
+        ssh_manager = FakeSshManager()
+        with patch.object(screens_api.runtime.get_runtime(), "ssh_manager", ssh_manager):
+            resolved = await screens_api._ensure_deployed_scrcpy_binary(object(), "test user")
+
+        self.assertEqual(resolved, "/home/test user/Software/scrcpy-linux-x86_64-v3.3.4/scrcpy")
+        cmd = ssh_manager.commands[-1]
+        self.assertIn("mktemp \"$archive.tmp.XXXXXX\"", cmd)
+        self.assertIn("mktemp -d \"$software_root/.scrcpy-stage.XXXXXX\"", cmd)
+        self.assertIn("--max-filesize ", cmd)
+        self.assertIn("trap '", cmd)
+        self.assertIn("mv \"$stage/$scrcpy_dir\" \"$install_dir\"", cmd)
+        self.assertNotIn(".tmp.$", cmd)
+        syntax = subprocess.run(["sh", "-n", "-c", cmd], capture_output=True, text=True, check=False)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

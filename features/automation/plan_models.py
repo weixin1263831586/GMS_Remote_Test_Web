@@ -124,6 +124,8 @@ def validate_partition_plan(plan: dict) -> None:
     bootloader = plan.get("bootloader", "keep")
     if bootloader not in ("keep", "lock", "unlock"):
         raise ValueError("Invalid Bootloader policy")
+    if bootloader != "keep" and (plan.get("aoa") or {}).get("mode") != "user_build_recovery":
+        raise ValueError("Bootloader state changes require AOA USB debugging recovery")
     if gsi is None:
         return
     if not isinstance(gsi, dict) or set(gsi) - {

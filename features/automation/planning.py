@@ -15,7 +15,14 @@ from foundation.timestamps import utc_now
 
 from .build_inputs import resolve_run_patch_identity_sync
 from .models import TERMINAL_STATUSES, AutomationRunCreateRequest
-from .plan_models import PlanSchedule, PlanSettingsRequest, TestPlanRequest, utc_text, validate_persisted_execution_plan
+from .plan_models import (
+    PlanSchedule,
+    PlanSettingsRequest,
+    TestPlanRequest,
+    partition_expected_hashes,
+    utc_text,
+    validate_persisted_execution_plan,
+)
 from .plan_store import PlanConflictError, PlanStore
 
 
@@ -202,7 +209,11 @@ class AutomationPlanner:
                     or evidence.get('post_flash') or {})
         if partition:
             receipt = evidence.get('gsi_receipt') or {}
-            if (not partition.get('sha256') or receipt.get('sha256') != partition['sha256']
+            try:
+                expected_hashes = partition_expected_hashes(plan, evidence)
+            except ValueError:
+                expected_hashes = {}
+            if (not expected_hashes or receipt.get('sha256') != expected_hashes
                     or not receipt.get('command_id') or not (evidence.get('gsi_verified') or {}).get('verified')):
                 return 'missing_retry_partition_identity', None
         if partition or bootloader != 'keep' or plan.get('retry_environment'):

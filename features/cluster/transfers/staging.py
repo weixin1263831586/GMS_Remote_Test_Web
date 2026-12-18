@@ -304,7 +304,7 @@ async def stage_worker_gsi(
     automation_run_id: str = Form(default=""),
     system_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
     vendor_sha256: str = Form(default="", pattern=r"^(?:[a-f0-9]{64})?$"),
-    usb_port_path: str = Form(default="", pattern=r"^(?:[0-9]+-[0-9]+(?:\\.[0-9]+)*)?$"),
+    usb_port_path: str = Form(default="", pattern=r"^(?:[0-9]+-[0-9]+(?:\.[0-9]+)*)?$"),
     aoa_profile_id: str = Form(default=""),
     aoa_boot_wait_seconds: int = Form(default=60),
 ):

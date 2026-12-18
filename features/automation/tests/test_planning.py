@@ -416,3 +416,56 @@ def test_stored_plan_revalidates_execution_contract_before_dispatch(context, inv
     with pytest.raises(ValueError):
         planner._materialize(base, plan_id=saved['id'], batch_id='batch-test', index=0)
     assert not service.list_runs()
+
+
+def test_vendor_from_build_auto_retry_uses_sealed_partition_hashes(context):
+    planner, service, owner, _, _ = context
+    root = service.create_run(step(retries=1), created_by=owner.id, principal=owner)
+    finish(service, root['id'], failed=1)
+    plan = json.loads(service.store.get_run(root['id'])['test_plan_json'])
+    plan['flash'] = {'mode': 'firmware'}
+    plan['build'] = {'provider': 'ssh', 'server_id': 'build-server'}
+    plan['aoa'] = {'mode': 'user_build_recovery'}
+    plan['gsi'] = {'vendor_from_build': True, 'gki': True, 'sha256': {}}
+    base_digest = 'a' * 64
+    vendor_digest = 'b' * 64
+    env = {
+        'system_fingerprint': 'sys/fp:15/userdebug',
+        'vendor_fingerprint': 'vnd/fp:15/userdebug',
+        'bootloader_locked': '0',
+    }
+    evidence = {
+        'post_flash': {'verified': True, 'fingerprint': 'base/fp:15/userdebug', **env},
+        'flash_receipt': {'command_id': 'cmd-flash', 'firmware_sha256': base_digest},
+        'flash_staging': {'command_id': 'cmd-flash', 'firmware_sha256': base_digest},
+        'build_receipt': {
+            'job_id': 'job-1',
+            'artifact_sha256': base_digest,
+            'vendor_artifact': {'path': '/build/vendor_boot-debug.img', 'sha256': vendor_digest},
+        },
+        'gsi_receipt': {'command_id': 'cmd-gsi', 'sha256': {'vendor': 'c' * 64}, 'gki': True},
+        'gsi_verified': {'verified': True, 'fingerprint': 'gsi/fp:15/userdebug', **env},
+    }
+    seed_run(service.store, root['id'], test_plan_json=json.dumps(plan), result_json=json.dumps(evidence))
+    planner.tick()
+    assert service.store.get_run(root['id'])['followup_state'] == 'missing_retry_partition_identity'
+    assert len(service.list_runs()) == 1
+
+    evidence['gsi_receipt']['sha256'] = {'vendor': vendor_digest}
+    seed_run(service.store, root['id'], followup_state='', followup_error='', result_json=json.dumps(evidence))
+    planner.tick()
+    children = [run for run in service.list_runs() if run['id'] != root['id']]
+    assert len(children) == 1
+    origin = json.loads(service.store.get_run(children[0]['id'])['result_json'])['retry_origin']
+    assert origin['gsi_receipt']['sha256'] == {'vendor': vendor_digest}
+    assert origin['environment'] == env
+
+
+def test_bootloader_change_without_aoa_is_rejected_before_run_creation(context):
+    _, service, owner, _, _ = context
+    request = step()
+    request['test_plan']['bootloader'] = 'unlock'
+    with pytest.raises(ValueError, match='AOA USB debugging recovery'):
+        service.preflight(request, principal=owner)
+    with pytest.raises(ValueError, match='AOA USB debugging recovery'):
+        service.create_run(request, created_by=owner.id, principal=owner)
