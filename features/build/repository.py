@@ -206,6 +206,10 @@ class BuildStore:
             or str(prior.get('sdk_revision') or '') != str(job.get('sdk_revision') or '')
             or json.loads(prior.get('manifest_json') or '{}').get('gerrit_patch')
             != json.loads(job.get('manifest_json') or '{}').get('gerrit_patch')
+            or json.loads(prior.get('manifest_json') or '{}').get('gerrit_workspace_mode', '')
+            != json.loads(job.get('manifest_json') or '{}').get('gerrit_workspace_mode', '')
+            or json.loads(prior.get('manifest_json') or '{}').get('gerrit_keep_patch')
+            != json.loads(job.get('manifest_json') or '{}').get('gerrit_keep_patch')
             or json.loads(prior.get('manifest_json') or '{}').get('require_vendor_boot', False)
             != json.loads(job.get('manifest_json') or '{}').get('require_vendor_boot', False)
             or ('project_identity' in json.loads(job.get('manifest_json') or '{}')
@@ -338,6 +342,31 @@ class BuildStore:
                     (server_id,),
                 ).fetchone()[0]
             )
+
+    def has_running_workspace_job(
+        self,
+        server_id: str,
+        remote_workspace: str,
+        *,
+        exclusive_workspace: bool = True,
+    ) -> bool:
+        """Return whether a running build job already occupies the target workspace."""
+        workspace = str(remote_workspace or "").strip()
+        if not workspace:
+            return False
+        with sqlite_transaction(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT manifest_json FROM build_jobs "
+                "WHERE server_id = ? AND remote_workspace = ? AND status = 'running'",
+                (server_id, workspace),
+            ).fetchall()
+        if exclusive_workspace:
+            return bool(rows)
+        for row in rows:
+            manifest = json.loads(row["manifest_json"] or "{}")
+            if manifest.get("gerrit_workspace_mode") == "in_place":
+                return True
+        return False
 
     def list_running_job_ids(self, server_id: str, *, owner: str, limit: int = 3) -> list[str]:
         """Newest running job IDs visible to the requesting owner."""
@@ -490,6 +519,7 @@ class BuildStore:
         server_id: str,
         max_concurrent: int,
         remote_workspace: str | None = None,
+        exclusive_workspace: bool = False,
     ) -> dict[str, Any] | None:
         """Atomically claim a queued job for one worker.
 
@@ -512,6 +542,27 @@ class BuildStore:
                     (server_id,),
                 ).fetchone()[0]
                 if running >= max_concurrent:
+                    return None
+            target_row = conn.execute(
+                'SELECT remote_workspace, manifest_json FROM build_jobs WHERE id = ?',
+                (job_id,),
+            ).fetchone()
+            effective_workspace = str(
+                remote_workspace if remote_workspace is not None else (
+                    target_row['remote_workspace'] if target_row else ''
+                )
+            ).strip()
+            target_manifest = json.loads((target_row['manifest_json'] if target_row else '') or '{}')
+            need_exclusive = exclusive_workspace or (target_manifest.get('gerrit_workspace_mode') == 'in_place')
+            if effective_workspace:
+                active_ws_rows = conn.execute(
+                    "SELECT manifest_json FROM build_jobs WHERE server_id = ? AND remote_workspace = ? AND status = 'running'",
+                    (server_id, effective_workspace),
+                ).fetchall()
+                if active_ws_rows and (
+                    need_exclusive
+                    or any(json.loads(r['manifest_json'] or '{}').get('gerrit_workspace_mode') == 'in_place' for r in active_ws_rows)
+                ):
                     return None
             cursor = conn.execute(
                 """

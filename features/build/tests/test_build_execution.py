@@ -662,3 +662,180 @@ def test_queued_patch_evidence_migration_is_fenced_across_store_restart(tmp_path
         assert json.loads(claimed["manifest_json"])["project_identity"] == identity
         with pytest.raises(ValueError, match="immutable"):
             restarted.update_job(job["id"], manifest_json="{}")
+
+
+def test_open_build_artifact_allows_monotonic_sha256_seal_during_read(tmp_path: Path):
+    """Background digest sealing on an unsealed artifact does not abort streaming."""
+    import hashlib
+
+    service, job = _completed_local_job(tmp_path, automation_run_id="ats_run_1")
+    artifact = dict(job["artifacts"][0])
+    artifact_path = artifact["path"]
+    digest = hashlib.sha256(Path(artifact_path).read_bytes()).hexdigest()
+
+    with service.open_build_artifact(
+        job["id"], artifact_path, automation_run_id="ats_run_1"
+    ) as (stream, size):
+        assert stream.read() == b"firmware\n"
+        assert size == len(b"firmware\n")
+        _mutate_stored_job(
+            service,
+            "UPDATE build_jobs SET artifact_json = ? WHERE id = ?",
+            (json.dumps([{**artifact, "sha256": digest}]), job["id"]),
+        )
+
+
+def test_open_build_artifact_rejects_digest_or_metadata_mutation_during_read(tmp_path: Path):
+    """Changing an existing sha256 or non-digest metadata still aborts the read."""
+    service, job = _completed_local_job(tmp_path, automation_run_id="ats_run_1")
+    artifact = dict(job["artifacts"][0])
+    artifact_path = artifact["path"]
+    _mutate_stored_job(
+        service,
+        "UPDATE build_jobs SET artifact_json = ? WHERE id = ?",
+        (json.dumps([{**artifact, "sha256": "a" * 64}]), job["id"]),
+    )
+
+    with pytest.raises(BuildArtifactConflictError, match="artifact record"), service.open_build_artifact(
+        job["id"], artifact_path, automation_run_id="ats_run_1"
+    ) as (stream, _size):
+        assert stream.read() == b"firmware\n"
+        _mutate_stored_job(
+            service,
+            "UPDATE build_jobs SET artifact_json = ? WHERE id = ?",
+            (json.dumps([{**artifact, "sha256": "b" * 64}]), job["id"]),
+        )
+
+
+@pytest.mark.parametrize("keep_patch", [True, False])
+def test_inplace_gerrit_build_uses_selected_workspace_and_serializes_concurrent_jobs(
+    tmp_path: Path, monkeypatch, keep_patch: bool,
+):
+    from features.build import gerrit_workspace as gw
+    from features.build import service as build_service_mod
+
+    sdk = tmp_path / "sdk_main"
+    sdk.mkdir()
+    config_path = tmp_path / "build_servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "id": "ssh-1",
+                        "backend": "ssh",
+                        "host": "builder.example",
+                        "username": "builder",
+                        "workspace_root": str(tmp_path),
+                        "gerrit_fetch_base": "ssh://gerrit.example",
+                        "gerrit_patch_builds": True,
+                        "max_concurrent_jobs": 2,
+                    }
+                ],
+                "templates": [
+                    {
+                        "id": "rk-android-build",
+                        "server_id": "ssh-1",
+                        "workspace": str(sdk),
+                        "command": "echo ok",
+                        "timeout_sec": 30,
+                        "artifact_patterns": ["rockdev/Image-*/update.img"],
+                        "parameters_schema": {"workspace": {"type": "path"}},
+                        "enabled": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    identity = {
+        "schema_version": 1,
+        "workspace_mode": "single_repo",
+        "projects": [{
+            "project": "android", "repo_path": ".",
+            "base_commit": "a" * 40, "remote_sha256": "c" * 64, "remote_verified": True,
+        }],
+    }
+    patch = {
+        "change_id": "123", "patchset": "1",
+        "project": "android", "branch": "main", "commit": "b" * 40,
+    }
+    service = BuildService(store=BuildStore(tmp_path / "build.sqlite3"), config_path=config_path)
+    monkeypatch.setattr(service, "_resolve_patch_projects", lambda *args, **kwargs: identity)
+    monkeypatch.setattr(service, "_check_patch_compatibility", lambda *args, **kwargs: {"status": "compatible", "patches": [{"tree": "d" * 40}]})
+    monkeypatch.setattr(
+        service,
+        "_pin_workspace_manifest",
+        lambda source_id, revision, workspace, server: {
+            "source_id": "sdk-1", "workspace": workspace,
+            "workspace_mode": "single_repo", "manifest_commit": "a" * 40,
+        },
+    )
+    monkeypatch.setattr(service, "_recheck_workspace_manifest", lambda *args, **kwargs: None)
+    monkeypatch.setattr("features.sdk.validate_workspace_source", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gw, "gerrit_fetch_base", lambda server: "ssh://gerrit.example")
+    monkeypatch.setattr(build_service_mod, "gerrit_fetch_base", lambda server: "ssh://gerrit.example")
+    launched: list[dict] = []
+
+    class FakeSshBackend:
+        def start(self, *, server, job_id, prepared, init_commands, timeout_sec):
+            launched.append({"job_id": job_id, "prepared": prepared, "init_commands": init_commands})
+            return {"session": f"sess_{job_id}", "log_path": f"{prepared.workspace}/.gms_build_logs/{job_id}.log"}
+
+    monkeypatch.setattr(service, "_backend", lambda server: FakeSshBackend())
+
+    job1 = service.create_job(
+        {
+            "server_id": "ssh-1",
+            "template_id": "rk-android-build",
+            "sdk_source_id": "sdk-1",
+            "parameters": {"workspace": str(sdk)},
+            "source_type": "automation",
+            "source_key": "ats:1",
+            "owner": "alice",
+            "actor_id": "automation:run1",
+            "automation_run_id": "run1",
+        },
+        gerrit_patch=patch,
+        gerrit_keep_patch=keep_patch,
+    )
+    assert job1["status"] == "running"
+    assert job1["remote_workspace"] == str(sdk)
+    manifest1 = json.loads(service.store.get_job(job1["id"])["manifest_json"])
+    assert manifest1["gerrit_workspace_mode"] == "in_place"
+    assert manifest1["gerrit_keep_patch"] is keep_patch
+    assert len(launched) == 1
+    assert launched[0]["prepared"].workspace == str(sdk)
+    assert bool(launched[0]["prepared"].exit_trap_commands) is (not keep_patch)
+
+    # A second job targeting the same SDK workspace stays queued even though max_concurrent_jobs=2.
+    job2 = service.create_job(
+        {
+            "server_id": "ssh-1",
+            "template_id": "rk-android-build",
+            "sdk_source_id": "sdk-1",
+            "parameters": {"workspace": str(sdk)},
+            "source_type": "automation",
+            "source_key": "ats:2",
+            "owner": "alice",
+            "actor_id": "automation:run2",
+            "automation_run_id": "run2",
+        },
+        gerrit_patch=patch,
+        gerrit_keep_patch=True,
+    )
+    assert job2["status"] == "queued"
+    assert job2["remote_workspace"] == str(sdk)
+    assert service.start_queued_jobs() == 0
+
+    running1 = service.store.get_job(job1["id"])
+    service.store.update_job(
+        job1["id"],
+        status="completed",
+        expected_status="running",
+        expected_generation=running1["attempt_generation"],
+        expected_token=running1["execution_token"],
+    )
+    assert service.start_queued_jobs() == 1
+    assert service.store.get_job(job2["id"])["status"] == "running"
+

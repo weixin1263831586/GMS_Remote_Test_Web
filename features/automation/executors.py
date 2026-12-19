@@ -295,6 +295,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                         if resolution.get("compatibility") is not None:
                             patch_options["expected_patch_compatibility"] = resolution["compatibility"]
                     patch_options["gerrit_patch"] = patches[0] if len(patches) == 1 else patches
+                    patch_options["gerrit_keep_patch"] = bool(build_plan.get("gerrit_keep_patch", True))
                 job = get_build_service().create_job(
                     {
                         "server_id": build_plan.get("server_id", ""),

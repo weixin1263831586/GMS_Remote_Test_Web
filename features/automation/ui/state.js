@@ -35,8 +35,8 @@ let atsStatus = restoreAutomationViewValue(
 );
 let selectedRunId = '';
 let selectedRunRecord = null;
-let selectedRunView = 'timeline';
-const ATS_RUN_VIEWS = new Set(['timeline', 'build', 'system', 'trace', 'progress', 'report']);
+let selectedRunView = 'trace';
+const ATS_RUN_VIEWS = new Set(['trace', 'timeline', 'build', 'report']);
 const initialRunQuery = new URLSearchParams(location.search);
 const initialRunRestore = initialRunQuery.get('tab') === 'events' ? initialRunQuery.get('run') || '' : '';
 const initialRunView = initialRunQuery.get('view') || '';

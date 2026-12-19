@@ -2,19 +2,26 @@ import json
 import os
 import shlex
 import shutil
+from pathlib import Path
 
 import pytest
 
 from features.build.executor import BuildExecutionError, build_command_from_template
 from features.build.gerrit_workspace import (
+    _INPLACE_CLEANUP,
     _PRECHECK_PATCHES,
+    _PREPARE_INPLACE,
     _PREPARE_SNAPSHOT,
     compatibility_receipt,
     gerrit_fetch_base,
+    inplace_patch_cleanup_script,
+    inplace_patch_receipt_path,
+    inplace_patch_rollback_path,
     patch_identities,
     patch_project_requests,
     patch_series_receipt,
     patch_source_receipt,
+    prepare_inplace_patch_build,
     prepare_patch_build,
 )
 from features.sdk.source_project_identity import PROJECT_PROBE, project_probe_environment
@@ -440,3 +447,199 @@ esac
     assert json.loads(selected.stdout)["projects"] == [result["candidates"][1]]
     for path in ("device/untrusted", "device/missing"):
         assert _probe(sdk, patch_project_requests(server, [{**patch, "repo_path": path}])).code != 0
+
+
+def test_inplace_patch_build_keeps_patches_across_sequential_builds(tmp_path):
+    source = tmp_path / "sdk"
+    source.mkdir()
+    _git(source, "init", "-b", "main")
+    file_a = source / "a.txt"
+    file_b = source / "b.txt"
+    file_a.write_text("base-a\n")
+    file_b.write_text("base-b\n")
+    _git(source, "add", "a.txt", "b.txt")
+    _git(source, "commit", "-m", "base")
+    base = _git(source, "rev-parse", "HEAD")
+
+    _git(source, "switch", "-c", "g1")
+    file_a.write_text("gerrit-1\n")
+    _git(source, "commit", "-am", "gerrit 1")
+    rev1 = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/changes/01/101/1", rev1)
+
+    _git(source, "switch", "-c", "g2", "main")
+    file_b.write_text("gerrit-2\n")
+    _git(source, "commit", "-am", "gerrit 2")
+    rev2 = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/changes/02/102/1", rev2)
+    _git(source, "switch", "main")
+
+    # Existing out/ cache in SDK must remain intact for incremental compilation.
+    cache_marker = source / "out" / "cache.o"
+    cache_marker.parent.mkdir(parents=True)
+    cache_marker.write_text("cached-object\n")
+    (source / ".gitignore").write_text("/out/\n/.gms_build_logs/\n")
+    _git(source, "add", ".gitignore")
+    _git(source, "commit", "-m", "ignore build artifacts")
+    base = _git(source, "rev-parse", "HEAD")
+
+    server = {
+        "id": "srv-1",
+        "backend": "ssh",
+        "workspace_root": str(tmp_path),
+        "gerrit_fetch_base": "ssh://gerrit.example",
+    }
+    template = {
+        "id": "tpl-1",
+        "workspace": str(source),
+        "command": "echo building in $workspace",
+        "artifact_patterns": ["rockdev/Image-*/update.img"],
+        "parameters_schema": {"workspace": {"type": "path"}},
+    }
+    env1 = _snapshot_env(source, "android")
+    requests = {"android": "ssh://builder@gerrit.example/android"}
+    probe1 = _probe(source, requests)
+    assert probe1.code == 0, probe1.stderr
+    identity1 = json.loads(probe1.stdout)
+    manifest1 = {
+        "manifest_commit": base,
+        "workspace_mode": "single_repo",
+        "source_id": "sdk-1",
+        "project_identity": identity1,
+        "gerrit_patch": {
+            "change_id": "101", "patchset": "1", "project": "android",
+            "branch": "main", "commit": rev1,
+        },
+    }
+    base_cmd = build_command_from_template(template, server, {"workspace": str(source)})
+    keep_prepared = prepare_inplace_patch_build(
+        server, template, {"workspace": str(source)}, base_cmd, manifest1,
+        job_id="build_keep_1", keep_patch=True,
+    )
+    assert keep_prepared.workspace == str(source)
+    assert keep_prepared.artifact_patterns == ["rockdev/Image-*/update.img"]
+    assert keep_prepared.exit_trap_commands == []
+    assert keep_prepared.workspace_lock_path.endswith("/.gms_build_logs/.gms_inplace_patch.lock")
+    assert run_local_shell_command("bash -n <<'SCRIPT'\n" + keep_prepared.init_commands[0] + "\nSCRIPT", timeout=10).code == 0
+    apply_script = _PREPARE_INPLACE.replace("protocol.file.allow=never", "protocol.file.allow=always")
+    receipt1 = inplace_patch_receipt_path("build_keep_1", str(source))
+    rollback1 = inplace_patch_rollback_path("build_keep_1", str(source))
+    res1 = run_local_command([
+        *env1,
+        "GMS_KEEP_PATCH=1",
+        "bash", "-c", apply_script, "prepare",
+        str(source), receipt1, rollback1,
+        "android", "main", str(source), "refs/changes/01/101/1", rev1,
+        base, "single_repo",
+    ], timeout=30)
+    assert res1.code == 0, res1.stderr
+    assert file_a.read_text() == "gerrit-1\n"
+    assert cache_marker.read_text() == "cached-object\n"
+    assert not os.path.exists(rollback1)
+    head_after_1 = _git(source, "rev-parse", "HEAD")
+    assert head_after_1 != base
+    assert patch_series_receipt(
+        Path(receipt1).read_text(encoding="utf-8"), [manifest1["gerrit_patch"]],
+        manifest1["project_identity"],
+    )
+
+    # Run 2 on the same ahead-of-main SDK: PROJECT_PROBE ignores .gms_build_logs and
+    # _PRECHECK_PATCHES / _PREPARE_INPLACE both succeed with GMS_ALLOW_AHEAD_BASE=1.
+    probe2 = _probe(source, requests)
+    assert probe2.code == 0, probe2.stderr
+    identity2 = json.loads(probe2.stdout)
+    assert identity2["projects"][0]["base_commit"] == head_after_1
+    env2 = ["env", *project_probe_environment(requests, identity2)]
+    precheck_script = _PRECHECK_PATCHES.replace("protocol.file.allow=never", "protocol.file.allow=always")
+    assert "trap cleanup EXIT" in precheck_script
+    precheck_res = run_local_command([
+        *env2,
+        "GMS_ALLOW_AHEAD_BASE=1",
+        "bash", "-c", precheck_script, "precheck",
+        str(source), "android", "main", str(source), "refs/changes/02/102/1", rev2,
+    ], timeout=30)
+    assert precheck_res.code == 0, precheck_res.stderr
+    compat2 = compatibility_receipt(
+        precheck_res.stdout,
+        [{"change_id": "102", "patchset": "1", "project": "android", "branch": "main", "commit": rev2}],
+        identity2,
+    )
+
+    receipt2 = inplace_patch_receipt_path("build_keep_2", str(source))
+    rollback2 = inplace_patch_rollback_path("build_keep_2", str(source))
+    res2 = run_local_command([
+        *env2,
+        "GMS_ALLOW_AHEAD_BASE=1",
+        "GMS_KEEP_PATCH=1",
+        "GMS_EXPECTED_PATCH_TREES=" + json.dumps([compat2["patches"][0]["tree"]]),
+        "bash", "-c", apply_script, "prepare",
+        str(source), receipt2, rollback2,
+        "android", "main", str(source), "refs/changes/02/102/1", rev2,
+        head_after_1, "single_repo",
+    ], timeout=30)
+    assert res2.code == 0, res2.stderr
+    assert file_a.read_text() == "gerrit-1\n"
+    assert file_b.read_text() == "gerrit-2\n"
+    assert cache_marker.read_text() == "cached-object\n"
+
+
+@pytest.mark.parametrize("build_fails", [False, True])
+def test_inplace_patch_build_rollback_on_completion_and_failure(tmp_path, build_fails):
+    source = tmp_path / "sdk"
+    source.mkdir()
+    _git(source, "init", "-b", "main")
+    file_a = source / "a.txt"
+    file_a.write_text("base\n")
+    _git(source, "add", "a.txt")
+    _git(source, "commit", "-m", "base")
+    _git(source, "switch", "-c", "change")
+    file_a.write_text("patched\n")
+    _git(source, "commit", "-am", "patch")
+    rev = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/changes/03/103/1", rev)
+    _git(source, "switch", "main")
+    base = _git(source, "rev-parse", "HEAD")
+
+    receipt_path = inplace_patch_receipt_path("build_rb_1", str(source))
+    rollback_path = inplace_patch_rollback_path("build_rb_1", str(source))
+    cleanup_cmd = inplace_patch_cleanup_script(rollback_path)
+    apply_script = _PREPARE_INPLACE.replace("protocol.file.allow=never", "protocol.file.allow=always")
+    seen_during_build = tmp_path / "seen.txt"
+
+    env = _snapshot_env(source, "android")
+    apply_cmd = shlex.join([
+        *env,
+        "GMS_KEEP_PATCH=0",
+        "bash", "-c", apply_script, "prepare",
+        str(source), receipt_path, rollback_path,
+        "android", "main", str(source), "refs/changes/03/103/1", rev,
+        base, "single_repo",
+    ])
+    full_script = "\n".join([
+        "#!/usr/bin/env bash",
+        "set -o pipefail",
+        "__gms_cleanup_armed=0",
+        "__gms_exit_trap_done=0",
+        "__gms_exit_cleanup() {",
+        "    local _gms_rc=$?",
+        '    if [ "${__gms_exit_trap_done:-0}" = "1" ]; then return "$_gms_rc"; fi',
+        "    __gms_exit_trap_done=1",
+        "    trap - EXIT HUP INT TERM",
+        '    if [ "${__gms_cleanup_armed:-0}" = "1" ]; then { ' + cleanup_cmd + '; } || true; fi',
+        '    return "$_gms_rc"',
+        "}",
+        "trap __gms_exit_cleanup EXIT",
+        "__gms_cleanup_armed=1",
+        apply_cmd + " || exit $?",
+        f"cat {shlex.quote(str(file_a))} > {shlex.quote(str(seen_during_build))}",
+        "exit 1" if build_fails else "exit 0",
+    ])
+    run_res = run_local_command(["bash", "-c", full_script], timeout=30)
+    assert (run_res.code != 0) is build_fails
+    assert seen_during_build.read_text() == "patched\n"
+    assert _git(source, "rev-parse", "HEAD") == base
+    assert file_a.read_text() == "base\n"
+    assert not os.path.exists(rollback_path)
+    assert os.path.exists(receipt_path)
+    assert "cleanup_inplace" not in _INPLACE_CLEANUP
+

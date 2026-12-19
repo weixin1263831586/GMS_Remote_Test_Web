@@ -48,6 +48,7 @@ from features.build.gerrit_workspace import (
     patch_compatibility_command,
     patch_identities,
     patch_project_requests,
+    prepare_inplace_patch_build,
     prepare_patch_build,
 )
 from features.build.log_archive import BuildLogArchive
@@ -132,6 +133,20 @@ LOG_STATE_FINAL = "final"
 LOG_STATE_MISSING = "missing"
 
 
+def _artifact_record_compatible(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Allow monotonic SHA-256 sealing during a read; reject any other change."""
+    if before == after:
+        return True
+    if before.get("sha256"):
+        return False
+    sealed = str(after.get("sha256") or "")
+    if not re.fullmatch(r"[a-f0-9]{64}", sealed):
+        return False
+    return {k: v for k, v in before.items() if k != "sha256"} == {
+        k: v for k, v in after.items() if k != "sha256"
+    }
+
+
 class BuildService:
     def __init__(self, *, store: BuildStore, config_path: str | Path):
         self.store = store
@@ -199,12 +214,15 @@ class BuildService:
         expected_project_identity: dict | None = None,
         expected_patch_compatibility: dict | None = None,
         require_vendor_boot: bool = False,
+        gerrit_keep_patch: bool | None = None,
     ) -> dict[str, Any]:
         req = BuildJobCreateRequest(**(request or {}))
         if not req.owner.strip():
             raise ValueError("Build owner id is required")
         if not req.actor_id.strip():
             raise ValueError("Build job requires an explicit acting principal")
+        if gerrit_keep_patch is not None and not isinstance(gerrit_keep_patch, bool):
+            raise ValueError("gerrit_keep_patch must be a boolean")
         patches = patch_identities(gerrit_patch) if gerrit_patch is not None else []
         # Preserve the old one-object storage identity for already queued jobs.
         # All execution and receipt validation use the ordered list.
@@ -213,6 +231,7 @@ class BuildService:
             raise ValueError("Gerrit patch builds require an authorized ATS run")
         if require_vendor_boot and not req.automation_run_id:
             raise ValueError("Automatic Vendor Boot requires an authorized ATS run")
+        use_in_place = bool(patch) and (gerrit_keep_patch is not None)
         identity = {
             "owner": req.owner, "actor_id": req.actor_id,
             "automation_run_id": req.automation_run_id, "source_key": req.source_key,
@@ -221,6 +240,7 @@ class BuildService:
             "sdk_source_id": req.sdk_source_id, "sdk_revision": req.sdk_revision,
             "manifest_json": json.dumps({
                 **({"gerrit_patch": patch} if patch else {}),
+                **({"gerrit_workspace_mode": "in_place", "gerrit_keep_patch": gerrit_keep_patch} if use_in_place else {}),
                 **({"require_vendor_boot": True} if require_vendor_boot else {}),
             }) if patch or require_vendor_boot else "",
         }
@@ -262,7 +282,13 @@ class BuildService:
             self._validate_sdk_definition(server, req.sdk_source_id, prepared, patch_requested=True)
 
         # 并发控制：非密码认证的服务器才允许排队（密码在重启后丢失）
-        start = self._maybe_defer_for_capacity(server, start, owner=req.owner)
+        start = self._maybe_defer_for_capacity(
+            server,
+            start,
+            owner=req.owner,
+            workspace=prepared.workspace if (not patch or use_in_place) else "",
+            exclusive_workspace=use_in_place,
+        )
 
         # Workspace provenance is pinned before the job exists: an SDK source
         # that cannot resolve its workspace fails job creation instead of
@@ -281,9 +307,12 @@ class BuildService:
             if expected_project_identity is not None and manifest_pin["project_identity"] != expected_project_identity:
                 raise BuildExecutionError("SDK 仓库身份自 ATS 创建后已变化，请重新创建任务")
             manifest_pin["gerrit_patch"] = patch
+            if use_in_place:
+                manifest_pin["gerrit_workspace_mode"] = "in_place"
+                manifest_pin["gerrit_keep_patch"] = gerrit_keep_patch
             if expected_patch_compatibility is not None:
                 manifest_pin["patch_compatibility"] = expected_patch_compatibility
-            workspace = isolated_workspace(server, job_id)
+            workspace = prepared.workspace if use_in_place else isolated_workspace(server, job_id)
         now = utc_now_iso()
         job = self.store.create_job({
             "id": job_id,
@@ -333,6 +362,18 @@ class BuildService:
         """Validate configured inputs without opening SSH or creating a job."""
         server, _, prepared = self._prepare_definition(server_id, template_id, parameters)
         self._validate_sdk_definition(server, sdk_source_id, prepared, patch_requested=patch_requested)
+
+    def preview_definition(
+        self, server_id: str, template_id: str, parameters: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Render the build command and workspace without opening SSH or creating a job."""
+        _, _, prepared = self._prepare_definition(server_id, template_id, parameters)
+        return {
+            "command": prepared.command,
+            "workspace": prepared.workspace,
+            "init_commands": list(prepared.init_commands),
+            "artifact_patterns": list(prepared.artifact_patterns),
+        }
 
     def _resolve_patch_projects(
         self,
@@ -387,7 +428,9 @@ class BuildService:
         )
 
     def _check_patch_compatibility(self, server, workspace, patches, identity, *, source_id=""):
-        command = patch_compatibility_command(server, workspace, patches, identity, source_id=source_id)
+        command = patch_compatibility_command(
+            server, workspace, patches, identity, source_id=source_id, allow_ahead_base=True,
+        )
         started = time.monotonic()
         success = False
         try:
@@ -470,14 +513,24 @@ class BuildService:
             raise BuildExecutionError("补丁编译需要已登记 SDK 和允许 Gerrit 补丁编译的 SSH 服务器")
         gerrit_fetch_base(server)
 
-    def _maybe_defer_for_capacity(self, server: dict[str, Any], start: bool, *, owner: str = "") -> bool:
-        """达到并发上限时将任务排队（仅非密码认证服务器支持排队）。"""
+    def _maybe_defer_for_capacity(
+        self,
+        server: dict[str, Any],
+        start: bool,
+        *,
+        owner: str = "",
+        workspace: str = "",
+        exclusive_workspace: bool = False,
+    ) -> bool:
+        """达到并发上限或工作目录冲突时将任务排队（仅非密码认证服务器支持排队）。"""
         if not start:
             return False
         max_concurrent = int(server.get("max_concurrent_jobs") or 1)
-        if max_concurrent <= 0:
-            return True
-        if self.store.count_running_jobs(server["id"]) < max_concurrent:
+        capacity_ok = max_concurrent <= 0 or self.store.count_running_jobs(server["id"]) < max_concurrent
+        workspace_busy = bool(workspace) and self.store.has_running_workspace_job(
+            server["id"], workspace, exclusive_workspace=exclusive_workspace,
+        )
+        if capacity_ok and not workspace_busy:
             return True
         # 达到容量时，仅无运行时密码的服务器允许排队。
         auth = server.get("auth") if isinstance(server.get("auth"), dict) else {}
@@ -486,6 +539,11 @@ class BuildService:
             return False  # leave as JOB_QUEUED; worker promotes it when capacity frees
         running_ids = self.store.list_running_job_ids(server["id"], owner=owner) if owner else []
         running_hint = f"; running: {', '.join(running_ids)}" if running_ids else ""
+        if workspace_busy:
+            raise BuildExecutionError(
+                f"build server {server['id']} workspace is busy with an active build and "
+                f"password-auth servers cannot queue; retry later{running_hint}"
+            )
         raise BuildExecutionError(
             f"build server {server['id']} is at capacity ({max_concurrent}) and "
             f"password-auth servers cannot queue; retry later{running_hint}"
@@ -498,7 +556,13 @@ class BuildService:
             try:
                 password = self._runtime_passwords.get(job["id"])
                 server = self._with_runtime_password(self._get_server(job["server_id"]), password)
-                if not self._maybe_defer_for_capacity(server, True):
+                manifest = json.loads(job.get("manifest_json") or "{}")
+                if not self._maybe_defer_for_capacity(
+                    server,
+                    True,
+                    workspace=job.get("remote_workspace", ""),
+                    exclusive_workspace=(manifest.get("gerrit_workspace_mode") == "in_place"),
+                ):
                     continue
                 result = self.start_job(job["id"], server_password=password)
                 if result and result.get("status") == JOB_RUNNING:
@@ -533,6 +597,7 @@ class BuildService:
         )
         manifest = json.loads(job.get("manifest_json") or "{}")
         patch = manifest.get("gerrit_patch")
+        in_place_patch = manifest.get("gerrit_workspace_mode") == "in_place"
         backend = self._backend(server)
         with self._launch_lock(job_id) as owns_launch:
             if not owns_launch:
@@ -541,12 +606,14 @@ class BuildService:
                 job_id, server_id=server["id"],
                 max_concurrent=int(server.get("max_concurrent_jobs") or 1),
                 remote_workspace=job["remote_workspace"] if patch else prepared.workspace,
+                exclusive_workspace=in_place_patch,
             )
             if claimed is None:
                 return self._decorate_job(self.store.get_job(job_id))
             try:
                 manifest = json.loads(claimed.get("manifest_json") or "{}")
                 patch = manifest.get("gerrit_patch")
+                in_place_patch = manifest.get("gerrit_workspace_mode") == "in_place"
                 self._recheck_workspace_manifest(claimed, prepared.workspace, server)
                 if patch:
                     self._validate_sdk_definition(
@@ -560,7 +627,7 @@ class BuildService:
                     )
                     if current_identity != recorded_identity:
                         raise BuildExecutionError("SDK 仓库路径、Remote 或实际基线已变化，请重新创建任务")
-                    # All launch paths check compatibility before rsync.
+                    # All launch paths check compatibility before applying patches.
                     compatibility = self._check_patch_compatibility(
                         server, prepared.workspace, patch_identities(patch), current_identity,
                         source_id=claimed.get("sdk_source_id", ""),
@@ -568,12 +635,21 @@ class BuildService:
                     if manifest.get("patch_compatibility") is not None and manifest["patch_compatibility"] != compatibility:
                         raise BuildExecutionError("补丁结果树与原预检不一致")
                     manifest["patch_compatibility"] = compatibility
-                    job_root = isolated_workspace(server, job_id)
-                    if claimed["remote_workspace"] != job_root:
-                        raise BuildExecutionError("Gerrit build workspace changed before launch")
-                    prepared = prepare_patch_build(
-                        server, template, parameters, prepared, job_root, manifest,
-                    )
+                    if in_place_patch:
+                        if claimed["remote_workspace"] != prepared.workspace:
+                            raise BuildExecutionError("Gerrit build workspace changed before launch")
+                        prepared = prepare_inplace_patch_build(
+                            server, template, parameters, prepared, manifest,
+                            job_id=job_id,
+                            keep_patch=manifest.get("gerrit_keep_patch", True),
+                        )
+                    else:
+                        job_root = isolated_workspace(server, job_id)
+                        if claimed["remote_workspace"] != job_root:
+                            raise BuildExecutionError("Gerrit build workspace changed before launch")
+                        prepared = prepare_patch_build(
+                            server, template, parameters, prepared, job_root, manifest,
+                        )
                 bound = self.store.update_job(
                     job_id, expected_status=JOB_RUNNING,
                     expected_generation=claimed.get("attempt_generation"),
@@ -676,10 +752,11 @@ class BuildService:
         backend = self._backend(server)
         manifest = json.loads(job.get("manifest_json") or "{}")
         patterns = list(template.get("artifact_patterns") or server.get("artifact_patterns") or [])
+        isolated_patch = bool(manifest.get("gerrit_patch")) and manifest.get("gerrit_workspace_mode") != "in_place"
         result = backend.poll(
             server=server,
             job=job,
-            artifact_patterns=patch_artifact_patterns(patterns) if manifest.get("gerrit_patch") else patterns,
+            artifact_patterns=patch_artifact_patterns(patterns) if isolated_patch else patterns,
         )
         status = result.get("status")
         if status == "lost":
@@ -1571,7 +1648,8 @@ class BuildService:
                 "Build job changed its automation run binding while its artifact "
                 "was being read"
             )
-        if _listed_artifact(current.get("artifacts"), path) != record:
+        current_record = _listed_artifact(current.get("artifacts"), path)
+        if current_record is None or not _artifact_record_compatible(record, current_record):
             raise BuildArtifactConflictError(
                 "Build job changed its artifact record while the artifact was "
                 "being read"

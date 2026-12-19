@@ -18,6 +18,23 @@ _SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 _REF_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-/]{0,254}")
 
 
+def _safe_job_segment(job_id: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(job_id or "").strip())[:120]
+    return cleaned or "job"
+
+
+def inplace_patch_receipt_path(job_id: str, workspace: str) -> str:
+    """Return the external patch receipt path so in-place SDK git status stays clean."""
+    base = workspace.rstrip("/") or "/"
+    return str(PurePosixPath(base) / ".gms_build_logs" / f"{_safe_job_segment(job_id)}.source")
+
+
+def inplace_patch_rollback_path(job_id: str, workspace: str) -> str:
+    """Return the rollback metadata path stored beside build logs."""
+    base = workspace.rstrip("/") or "/"
+    return str(PurePosixPath(base) / ".gms_build_logs" / f"{_safe_job_segment(job_id)}.rollback")
+
+
 def gerrit_fetch_base(server: dict) -> str:
     base = str(server.get("gerrit_fetch_base") or "").rstrip("/")
     url = urlsplit(base)
@@ -118,7 +135,8 @@ def patch_arguments(server: dict, patches: list[dict]) -> list[str]:
 
 
 def patch_compatibility_command(
-    server: dict, workspace: str, patches: list[dict], evidence: dict, *, source_id: str = "",
+    server: dict, workspace: str, patches: list[dict], evidence: dict,
+    *, source_id: str = "", allow_ahead_base: bool = False,
 ) -> str:
     """Check only targeted Git projects, never copy the Android SDK."""
     from features.sdk import project_probe_environment
@@ -128,7 +146,9 @@ def patch_compatibility_command(
     if sorted(requests) != [row["project"] for row in evidence.get("projects", [])]:
         raise BuildExecutionError("Gerrit 补丁与 SDK 仓库身份不一致")
     return shlex.join([
-        "env", *project_probe_environment(requests, evidence), "GIT_TERMINAL_PROMPT=0", "GMS_EXPECTED_PATCH_TREES=[]",
+        "env", *project_probe_environment(requests, evidence),
+        "GIT_TERMINAL_PROMPT=0", "GMS_EXPECTED_PATCH_TREES=[]",
+        *([ "GMS_ALLOW_AHEAD_BASE=1" ] if allow_ahead_base else []),
         "timeout", "--kill-after=10s", f"{PREFLIGHT_COMMAND_TIMEOUT_SECONDS}s", "bash", "-c", _PRECHECK_PATCHES,
         "gms-check-patches", workspace, *patch_arguments(server, patches),
     ])
@@ -200,6 +220,65 @@ def prepare_patch_build(
     )
 
 
+def inplace_patch_cleanup_script(rollback_path: str) -> str:
+    """Reset any SDK repositories patched for a run back to their pre-patch base commits."""
+    return shlex.join(["bash", "-c", _INPLACE_CLEANUP, "gms-cleanup-patch", rollback_path])
+
+
+def prepare_inplace_patch_build(
+    server: dict, template: dict, parameters: dict, prepared: PreparedCommand,
+    manifest: dict, *, job_id: str, keep_patch: bool = True,
+) -> PreparedCommand:
+    """Apply Gerrit patches directly onto the SDK checkout so incremental builds reuse out/."""
+    patches = patch_identities(manifest["gerrit_patch"])
+    sdk = prepared.workspace
+    compiled = build_command_from_template(template, server, parameters)
+    if manifest["workspace_mode"] != "repo" and len({patch["project"] for patch in patches}) != 1:
+        raise BuildExecutionError("Multiple Gerrit projects require a repo SDK")
+    evidence = manifest.get("project_identity")
+    if not evidence:
+        raise BuildExecutionError("Gerrit 构建缺少 SDK 仓库身份凭据，请重新创建任务")
+    from features.sdk import project_probe_environment
+
+    if evidence.get("workspace_mode") != manifest["workspace_mode"]:
+        raise BuildExecutionError("SDK 仓库身份与 Manifest 类型不一致")
+    requests = patch_project_requests(server, patches, manifest.get("source_id", ""))
+    if sorted(requests) != [row["project"] for row in evidence.get("projects", [])]:
+        raise BuildExecutionError("Gerrit 补丁与 SDK 仓库身份不一致")
+
+    receipt_path = inplace_patch_receipt_path(job_id, sdk)
+    rollback_path = inplace_patch_rollback_path(job_id, sdk)
+    lock_path = str(PurePosixPath(sdk.rstrip("/") or "/") / ".gms_build_logs" / ".gms_inplace_patch.lock")
+    patch_args = patch_arguments(server, patches)
+    arguments = [
+        sdk, receipt_path, rollback_path, *patch_args[:5],
+        manifest["manifest_commit"], manifest["workspace_mode"], *patch_args[5:],
+    ]
+    compatibility = manifest.get("patch_compatibility") or {}
+    expected_trees = [row["tree"] for row in compatibility.get("patches", [])]
+    if compatibility and (len(expected_trees) != len(patches) or any(not _SHA.fullmatch(tree) for tree in expected_trees)):
+        raise BuildExecutionError("补丁预检结果树证据不完整")
+    prepare = shlex.join([
+        "env",
+        *project_probe_environment(requests, evidence),
+        "GMS_EXPECTED_PATCH_TREES=" + json.dumps(expected_trees),
+        "GMS_ALLOW_AHEAD_BASE=1",
+        "GMS_KEEP_PATCH=" + ("1" if keep_patch else "0"),
+        "bash", "-c", _PREPARE_INPLACE, "gms-prepare-inplace-sdk", *arguments,
+    ])
+    return PreparedCommand(
+        workspace=sdk,
+        command=compiled.command,
+        init_commands=[
+            prepare,
+            *compiled.init_commands,
+        ],
+        artifact_patterns=list(compiled.artifact_patterns),
+        exit_trap_commands=[] if keep_patch else [inplace_patch_cleanup_script(rollback_path)],
+        workspace_lock_path=lock_path,
+    )
+
+
 def patch_artifact_patterns(patterns: list[str]) -> list[str]:
     for pattern in patterns:
         path = PurePosixPath(pattern)
@@ -248,7 +327,7 @@ _GIT_CHECKS = r"""
 git_at() { local dir=$1; shift; git -C "$dir" -c core.hooksPath=/dev/null "$@"; }
 clean() {
     local changes
-    changes=$(git_at "$1" status --porcelain --untracked-files=normal) && test -z "$changes"
+    changes=$(git_at "$1" status --porcelain --untracked-files=normal -- ':(exclude).gms_build_logs') && test -z "$changes"
 }
 """
 
@@ -305,12 +384,50 @@ verify_projects "$sdk"
 """
 
 
+_ROLLBACK_HELPERS = r"""
+rollback_inplace_worktrees() {
+    local rollback_file=$1
+    test -f "$rollback_file" || return 0
+    local lines=()
+    while IFS=$'\t' read -r wt base; do
+        test -n "$wt" && test -n "$base" && lines+=("$wt"$'\t'"$base")
+    done < "$rollback_file"
+    local idx wt base
+    for ((idx=${#lines[@]}-1; idx>=0; idx--)); do
+        wt=${lines[idx]%%$'\t'*}
+        base=${lines[idx]#*$'\t'}
+        git_at "$wt" cherry-pick --abort 2>/dev/null || true
+        git_at "$wt" reset --hard "$base" >&2 || true
+        git_at "$wt" update-ref -d refs/gms/patch 2>/dev/null || true
+        git_at "$wt" update-ref -d refs/gms/branch 2>/dev/null || true
+    done
+    rm -f -- "$rollback_file"
+}
+"""
+
+_INPLACE_CLEANUP = r"""
+set -u
+rollback_file=$1
+""" + _GIT_CHECKS + _ROLLBACK_HELPERS + r"""
+if test -f "$rollback_file"; then
+    rollback_inplace_worktrees "$rollback_file"
+    printf '[build] removed Gerrit patches from SDK workspace\n'
+fi
+"""
+
 # Same ordered patch application and receipt checks for full builds and preflight.
 _APPLY_PATCH_SERIES = r"""
 declare -A original_base=() prior_revision=() project_tree=()
-receipt="$root/.gms_ats_source.part"
-test ! -e "$root/.gms_ats_source" && test ! -e "$receipt" || fail 'Snapshot receipt already exists'
-trap 'rm -f -- "$receipt"' EXIT
+receipt_target=${GMS_PATCH_RECEIPT_PATH:-"$root/.gms_ats_source"}
+receipt="${receipt_target}.part"
+test ! -e "$receipt_target" && test ! -e "$receipt" || fail 'Snapshot receipt already exists'
+cleanup_apply_failure() {
+    rm -f -- "$receipt"
+    if [[ -n "${GMS_PATCH_ROLLBACK_PATH:-}" && -f "${GMS_PATCH_ROLLBACK_PATH:-}" ]]; then
+        rollback_inplace_worktrees "$GMS_PATCH_ROLLBACK_PATH"
+    fi
+}
+trap cleanup_apply_failure EXIT
 : > "$receipt"
 for ((i=0; i<${#patches[@]}; i+=5)); do
     project=${patches[i]}
@@ -338,13 +455,19 @@ for ((i=0; i<${#patches[@]}; i+=5)); do
         fail 'Multiple Gerrit projects map to the same SDK worktree'
     fi
     project_tree[$worktree]=$project
-    if [[ -z "${original_base[$worktree]:-}" ]]; then original_base[$worktree]=$base; fi
+    if [[ -z "${original_base[$worktree]:-}" ]]; then
+        original_base[$worktree]=$base
+        if [[ -n "${GMS_PATCH_ROLLBACK_PATH:-}" ]]; then
+            printf '%s\t%s\n' "$worktree" "$base" >> "$GMS_PATCH_ROLLBACK_PATH"
+        fi
+    fi
     git_at "$worktree" -c protocol.file.allow=never fetch --no-tags -- "$remote" \
         "+$patch_ref:refs/gms/patch" "+refs/heads/$branch:refs/gms/branch" ||
         fail 'Unable to fetch Gerrit Patchset or target branch'
     test "$(git_at "$worktree" rev-parse refs/gms/patch)" = "$revision" ||
         fail 'Fetched Patchset SHA differs from Gerrit'
     git_at "$worktree" merge-base --is-ancestor "${original_base[$worktree]}" refs/gms/branch ||
+        ( [[ "${GMS_ALLOW_AHEAD_BASE:-0}" = 1 ]] && git_at "$worktree" merge-base --is-ancestor refs/gms/branch "${original_base[$worktree]}" ) ||
         fail 'SDK project base does not belong to the Gerrit target branch'
     if git_at "$worktree" merge-base --is-ancestor "$revision" "$base"; then
         fail 'Gerrit Patchset already applied to SDK project'
@@ -355,8 +478,10 @@ for ((i=0; i<${#patches[@]}; i+=5)); do
     git_at "$worktree" merge-base --is-ancestor "$parent" "$base" ||
         [[ -n "${prior_revision[$worktree:$parent]:-}" ]] ||
         fail 'Patchset dependencies are missing from the SDK base'
-    git_at "$worktree" -c user.name='GMS Build' -c user.email='gms-build@localhost' cherry-pick "$revision" >&2 ||
+    if ! git_at "$worktree" -c user.name='GMS Build' -c user.email='gms-build@localhost' cherry-pick "$revision" >&2; then
+        git_at "$worktree" cherry-pick --abort 2>/dev/null || true
         fail 'Gerrit patch conflicts with the SDK checkout'
+    fi
     head=$(git_at "$worktree" rev-parse HEAD)
     tree=$(git_at "$worktree" rev-parse 'HEAD^{tree}')
     if [[ -n "${GMS_EXPECTED_PATCH_TREES:-}" && "$GMS_EXPECTED_PATCH_TREES" != "[]" ]]; then
@@ -366,9 +491,52 @@ for ((i=0; i<${#patches[@]}; i+=5)); do
     prior_revision[$worktree:$revision]=1
     printf '%s %s %s %s\n' "$revision" "$base" "$head" "$tree" >> "$receipt"
 done
-mv -- "$receipt" "$root/.gms_ats_source"
+mv -- "$receipt" "$receipt_target"
+trap - EXIT
 """
 
+
+_PREPARE_INPLACE = r"""
+set -euo pipefail
+umask 077
+source_dir=$(realpath -e -- "$1")
+receipt_target=$2
+rollback_file=$3
+manifest=$9
+mode=${10}
+patches=("$4" "$5" "$6" "$7" "$8" "${@:11}")
+(( ${#patches[@]} % 5 == 0 )) || exit 1
+sdk=$source_dir
+patch_check=0
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+""" + _GIT_CHECKS + _ROLLBACK_HELPERS + r"""
+test "$source_dir" = "$1" || fail 'SDK must use its canonical path'
+verify_projects() {
+    local actual
+    actual=$(python3 -c "$GMS_SDK_PROBE" "$1" "$GMS_SDK_REQUEST") ||
+        fail 'SDK repository identity verification failed'
+    test "$actual" = "$GMS_SDK_EXPECTED" ||
+        fail 'SDK repository identity changed since build creation'
+}
+verify_projects "$sdk"
+mkdir -p -- "$(dirname -- "$receipt_target")" "$(dirname -- "$rollback_file")"
+rm -f -- "$rollback_file"
+if [ "$mode" = repo ]; then
+    (cd "$sdk"; repo forall -e -c 'changes=$(git status --porcelain) && test -z "$changes"') ||
+        fail 'SDK has modified or untracked project files'
+    test "$(git_at "$sdk/.repo/manifests" rev-parse HEAD)" = "$manifest" ||
+        fail 'SDK manifest moved before patch application'
+else
+    clean "$sdk" || fail 'SDK has modified or untracked files'
+    test "$(git_at "$sdk" rev-parse HEAD)" = "$manifest" || fail 'SDK moved before patch application'
+fi
+GMS_PATCH_RECEIPT_PATH=$receipt_target
+GMS_PATCH_ROLLBACK_PATH=$rollback_file
+""" + _APPLY_PATCH_SERIES + r"""
+if [ "${GMS_KEEP_PATCH:-1}" = 1 ]; then
+    rm -f -- "$rollback_file"
+fi
+"""
 
 _PREPARE_SNAPSHOT += _APPLY_PATCH_SERIES
 
@@ -450,7 +618,7 @@ while IFS=$'\t' read -r repo_path base; do
     git_at "$target" checkout --detach "$base" >&2 ||
         fail 'Unable to checkout pinned SDK base'
 done < <(python3 -c 'import json,sys; print("\n".join(row["repo_path"]+"\t"+row["base_commit"] for row in json.loads(sys.argv[1])["projects"]))' "$GMS_SDK_EXPECTED")
-""" + _APPLY_PATCH_SERIES.replace("trap 'rm -f -- \"$receipt\"' EXIT\n", "") + r"""
+""" + _APPLY_PATCH_SERIES.replace("trap cleanup_apply_failure EXIT\n", "").replace("trap - EXIT\n", "") + r"""
 verify_projects
 cat -- "$root/.gms_ats_source"
 """

@@ -2,6 +2,25 @@
 
 let explicitRunOpen = null;
 
+function runHasBuild(run, trace = selectedRunTrace) {
+    const stage = run?.current_stage || run?.status;
+    return Boolean(
+        run?.has_build_stage
+        || trace?.has_build_stage
+        || trace?.build_job_id
+        || run?.jenkins_build_number
+        || run?.jenkins_job
+        || ['jenkins_queued', 'jenkins_building', 'jenkins_failed'].includes(stage)
+        || run?.status === 'jenkins_failed'
+    );
+}
+
+function resolveRunViewRequest(view) {
+    if (view === 'system') return 'timeline';
+    if (view === 'progress') return 'report';
+    return ATS_RUN_VIEWS.has(view) ? view : '';
+}
+
 async function loadEvents(runId, {signal, open = !signal, expectedJobId = '', view = ''} = {}) {
     if (!open && explicitRunOpen) return;
     const token = open ? Symbol('run-open') : null;
@@ -35,7 +54,10 @@ async function readEvents(runId, signal, open, expectedJobId, view) {
     if (changed) resetRunWorkspace();
     selectedRunId = runId;
     selectedRunRecord = run;
-    if (changed || ATS_RUN_VIEWS.has(view)) selectedRunView = ATS_RUN_VIEWS.has(view) ? view : defaultRunView(run);
+    const requestedView = resolveRunViewRequest(view);
+    if (changed || requestedView) {
+        selectedRunView = requestedView || defaultRunView(run, null);
+    }
     if (open) window.GmsEmbeddedWorkspace?.update(atsRunNavigationContext(run));
     const staging = run.status === 'flashing' && run.flash_staging_progress?.percent < 100;
     qs('ats-run-status').className = 'ui-status ' + automationStatusTone(run.status);
@@ -55,6 +77,7 @@ async function readEvents(runId, signal, open, expectedJobId, view) {
     if (data.run_id && data.run_id !== runId) throw new Error('运行时间线与任务不匹配');
     atsTimelineEvents = data.items || [];
     selectedRunTrace = trace && (!trace.run_id || trace.run_id === runId) ? trace : null;
+    if (changed && !requestedView) selectedRunView = defaultRunView(run, selectedRunTrace);
     invalidateUnrelatedBuildLog(selectedRunTrace?.build_job_id);
     renderRunSummary(run, selectedRunTrace);
     renderRunTrace(run, selectedRunTrace);
@@ -73,13 +96,6 @@ async function readEvents(runId, signal, open, expectedJobId, view) {
     if (open && activeWorkflowPane === originPane && originPane !== 'events') switchWorkflowPane('events', {load:false});
     if (activeWorkflowPane === 'events' && selectedRunId === runId) {
         syncRunView();
-        if (selectedRunView === 'system') {
-            await loadRunSystemEvents(runId, {
-                silent: true,
-                preserve: atsSystemEventRunId === runId && atsSystemEvents.length > 0,
-                ...(originPane === 'events' ? {signal} : {}),
-            });
-        }
         if (selectedRunView === 'build' && selectedRunTrace?.build_job_id) {
             const jobId = selectedRunTrace.build_job_id;
             if (selectedBuildJobId !== jobId || displayedBuildLogJobId !== jobId || !open) {
@@ -142,7 +158,7 @@ function renderLiveProgress(progress) {
         qs('ats-run-status').textContent = '固件暂存中';
     }
     const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
-    const empty = `<div class="ui-empty-state">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `当前阶段：${statusLabel(stage)}，尚无测试模块进度。`)}</div>`;
+    const empty = `<div class="ui-empty-state">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `当前处于 ${statusLabel(stage)} 阶段，进入测试执行后显示模块进度。`)}</div>`;
     qs('automation-live-progress').innerHTML = observed ? download + staging + preparations + (modules ? `<div class="ui-workspace-scroll"><table class="ui-table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
 }
 
@@ -150,11 +166,41 @@ function pollObservationLabel(event) {
     return event.observation_count > 1 ? `重复观测 ${event.observation_count} 次 · 首次 ${compactTime(event.first_observed_at)}` : '';
 }
 
+function eventPayloadDetail(event) {
+    const payload = event.payload || {};
+    const parts = [];
+    if (payload.command_id) parts.push(`command=${payload.command_id}`);
+    if (payload.attempts) parts.push(`attempts=${payload.attempts}${payload.max_attempts ? '/' + payload.max_attempts : ''}`);
+    if (payload.recovery_count) parts.push(`recovery=${payload.recovery_count}`);
+    return parts;
+}
+
+function syncTimelineAlertBadge(events) {
+    const tab = qs('ats-run-tab-timeline');
+    if (!tab) return;
+    let warnings = 0;
+    let errors = 0;
+    for (const item of events || []) {
+        const lvl = eventLevelClass(item);
+        if (lvl === 'error') errors += 1;
+        else if (lvl === 'warning') warnings += 1;
+    }
+    const total = errors + warnings;
+    if (total > 0) {
+        tab.dataset.alertCount = String(total > 99 ? '99+' : total);
+        tab.dataset.alertLevel = errors > 0 ? 'error' : 'warning';
+    } else {
+        delete tab.dataset.alertCount;
+        delete tab.dataset.alertLevel;
+    }
+}
+
 function eventLogLine(event) {
     const stage = event.stage || event.to_status || event.to_state || event.event_type || '-';
     const detail = [
         event.from_state && event.to_state ? `${event.from_state} -> ${event.to_state}` : '',
         pollObservationLabel(event),
+        ...eventPayloadDetail(event),
         event.operation_id ? `op=${event.operation_id}` : '',
     ].filter(Boolean).join(' ');
     return `${compactTime(event.created_at)} ${eventLevelClass(event).toUpperCase().padEnd(5)} ${String(event.domain || 'automation').padEnd(10)} ${String(stage).padEnd(20)} ${event.message || ''}${detail ? ` | ${detail}` : ''}`;
@@ -183,6 +229,7 @@ function renderEventLog() {
         const detail = [
             event.from_state && event.to_state ? `${statusLabel(event.from_state)} → ${statusLabel(event.to_state)}` : '',
             pollObservationLabel(event),
+            ...eventPayloadDetail(event),
         ].filter(Boolean).join(' · ');
         const opTitle = event.operation_id ? ` title="${esc('op=' + event.operation_id)}"` : '';
         return `<div class="event-line">
@@ -199,9 +246,7 @@ function renderEventLog() {
         target.scrollTop = previousTop;
     }
     target.dataset.loaded = '1';
-    if (typeof updateSystemTabBadgeFromTimeline === 'function') {
-        updateSystemTabBadgeFromTimeline(atsTimelineEvents);
-    }
+    syncTimelineAlertBadge(atsTimelineEvents);
 }
 
 async function renderRunLogLinks(trace, signal) {
@@ -306,23 +351,21 @@ function jumpToAgentFromEvents() {
     return jumpToAgentConversation(selectedRunId);
 }
 
-function defaultRunView(run) {
-    const stage = run.current_stage || run.status;
-    if (['jenkins_queued','jenkins_building','jenkins_failed'].includes(stage) || run.status === 'jenkins_failed') return 'build';
-    if (run.report_timestamp && TERMINAL_STATUSES.has(run.status)) return 'report';
-    if (['testing','test_running'].includes(stage)) return 'progress';
-    return 'timeline';
+function defaultRunView(run, trace = selectedRunTrace) {
+    const stage = run?.current_stage || run?.status;
+    if (runHasBuild(run, trace) && (['jenkins_queued', 'jenkins_building', 'jenkins_failed'].includes(stage) || run?.status === 'jenkins_failed')) return 'build';
+    if ((run?.report_timestamp && TERMINAL_STATUSES.has(run?.status)) || ['testing', 'test_running'].includes(stage)) return 'report';
+    return 'trace';
 }
 
 function resetRunWorkspace() {
     atsReads.cancel('build-log');
-    atsReads.cancel('system-events');
     selectedRunTrace = null;
     selectedRunRecord = null;
     atsTimelineEvents = [];
     selectedBuildJobId = '';
     clearBuildLogDisplay('正在读取构建日志…');
-    resetSystemEvents();
+    syncTimelineAlertBadge([]);
     qs('events-search').value = '';
     qs('events-level').value = '';
     qs('events-auto-follow').checked = true;
@@ -340,6 +383,10 @@ function resetRunWorkspace() {
     qs('ats-run-error').hidden = true;
     qs('ats-run-error').textContent = '';
     qs('trace-report').textContent = '尚未生成报告。';
+    if (qs('trace-dispatch-state')) qs('trace-dispatch-state').textContent = '';
+    if (qs('trace-dispatch-execution')) qs('trace-dispatch-execution').textContent = '-';
+    if (qs('trace-dispatch-test')) qs('trace-dispatch-test').textContent = '-';
+    if (qs('trace-dispatch-commands')) qs('trace-dispatch-commands').innerHTML = '<div class="ui-empty-state ui-empty-state--compact">正在加载下发指令…</div>';
     qs('ats-run-actions').replaceChildren();
     qs('events-source-strip').hidden = true;
     qs('events-related-alerts').hidden = true;
@@ -352,7 +399,7 @@ function leaveRunWorkspace() {
     qs('ats-independent-build-host').append(qs('ats-shared-build-log'));
     resetRunWorkspace();
     selectedRunId = '';
-    selectedRunView = 'timeline';
+    selectedRunView = 'trace';
     qs('ats-run-build-host').hidden = true;
     clearBuildLogDisplay('选择构建任务查看日志。');
 }
@@ -372,16 +419,12 @@ function restoreRunLogActions() {
     const timelineActions = qs('ats-timeline-log-actions');
     const timelineHome = qs('ats-timeline-toolbar-home');
     if (timelineActions.parentElement !== timelineHome) timelineHome.append(timelineActions);
-    const systemActions = qs('ats-system-log-actions');
-    const systemHome = qs('ats-system-toolbar-home');
-    if (systemActions.parentElement !== systemHome) systemHome.append(systemActions);
     qs('ats-run-tab-actions').hidden = true;
 }
 
 function syncRunLogActions(view, jobId) {
     const host = qs('ats-run-tab-actions');
     const active = view === 'timeline' ? qs('ats-timeline-log-actions')
-        : view === 'system' ? qs('ats-system-log-actions')
         : view === 'build' && jobId ? qs('ats-build-log-actions') : null;
     if (active?.parentElement === host && host.children.length === 1 && !host.hidden) return;
     restoreRunLogActions();
@@ -392,6 +435,13 @@ function syncRunLogActions(view, jobId) {
 }
 
 function syncRunView() {
+    const hasBuild = runHasBuild(selectedRunRecord, selectedRunTrace);
+    const buildTab = qs('ats-run-tab-build');
+    if (buildTab) buildTab.hidden = !hasBuild;
+    if (!hasBuild && selectedRunView === 'build') {
+        const fallback = defaultRunView(selectedRunRecord || {}, selectedRunTrace);
+        selectedRunView = fallback === 'build' ? 'trace' : fallback;
+    }
     for (const key of ATS_RUN_VIEWS) {
         const selected = key === selectedRunView;
         const tab = qs('ats-run-tab-' + key);
@@ -404,6 +454,7 @@ function syncRunView() {
     const host = qs('ats-run-build-host');
     host.hidden = !jobId;
     qs('ats-run-build-empty').hidden = Boolean(jobId);
+    qs('ats-run-build-empty').textContent = hasBuild ? '已配置编译阶段，等待触发构建任务…' : '尚无关联构建任务。';
     invalidateUnrelatedBuildLog(jobId);
     const log = qs('ats-shared-build-log');
     if (jobId && selectedRunView === 'build' && log.parentElement !== host) host.append(log);
@@ -412,20 +463,19 @@ function syncRunView() {
     url.searchParams.set('tab', 'events');
     url.searchParams.set('run', selectedRunId);
     url.searchParams.set('view', selectedRunView);
+    url.searchParams.delete('log');
     history.replaceState({}, '', url.toString());
 }
 
 async function selectRunView(view) {
-    if (activeWorkflowPane !== 'events' || !selectedRunId || !ATS_RUN_VIEWS.has(view)) return;
-    selectedRunView = view;
-    if (view !== 'build') atsReads.cancel('build-log');
-    if (view !== 'system') atsReads.cancel('system-events');
+    if (activeWorkflowPane !== 'events' || !selectedRunId) return;
+    const resolved = resolveRunViewRequest(view);
+    if (!resolved) return;
+    if (resolved === 'build' && !runHasBuild(selectedRunRecord, selectedRunTrace)) return;
+    selectedRunView = resolved;
+    if (resolved !== 'build') atsReads.cancel('build-log');
     syncRunView();
-    if (view === 'system') {
-        const preserve = atsSystemEventRunId === selectedRunId && atsSystemEvents.length > 0;
-        await loadRunSystemEvents(selectedRunId, {silent: preserve, preserve});
-    }
-    if (view === 'build' && selectedRunTrace?.build_job_id) {
+    if (resolved === 'build' && selectedRunTrace?.build_job_id) {
         const jobId = selectedRunTrace.build_job_id;
         await loadBuildLog(jobId, {silent: displayedBuildLogJobId === jobId});
     }

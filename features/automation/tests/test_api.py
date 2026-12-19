@@ -415,9 +415,14 @@ class AutomationApiTests(unittest.TestCase):
                     {'progress': progress}, event_type='stage.poll', operation_id='build:poll',
                 )
             service.store.append_event(run_id, 'flashing', 'info', 'Flash started')
+            service.record_system_event(
+                run_id=run_id, component='worker', stage='flashing', level='warning',
+                source='command_queue', message='Dispatched command cmd-1',
+                payload={'command_id': 'cmd-1'}, dedup_key='command:cmd-1:queued',
+            )
             with patch.object(automation_api, 'automation_service', service):
                 timeline = asyncio.run(automation_api.get_automation_run_timeline(
-                    run_id, self.request_for('alice'), limit=3,
+                    run_id, self.request_for('alice'), limit=4,
                 ))['data']
                 raw = asyncio.run(automation_api.get_automation_run_events(
                     run_id, self.request_for('alice'),
@@ -425,7 +430,9 @@ class AutomationApiTests(unittest.TestCase):
             self.assertEqual(timeline['items'][0]['observation_count'], 4)
             self.assertEqual(timeline['items'][0]['payload']['progress'], 10)
             self.assertEqual(timeline['items'][1]['payload']['progress'], 20)
-            self.assertEqual(timeline['items'][-1]['stage'], 'flashing')
+            self.assertEqual(timeline['items'][2]['stage'], 'flashing')
+            self.assertEqual(timeline['items'][-1]['domain'], 'worker')
+            self.assertEqual(timeline['items'][-1]['payload']['command_id'], 'cmd-1')
             self.assertIn('queued', timeline['observed_stages'])
             self.assertEqual(sum(event['event_type'] == 'stage.poll' for event in raw), 5)
 

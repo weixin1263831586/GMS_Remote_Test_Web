@@ -210,3 +210,125 @@ def test_reviewed_device_release_unblocks_retry_of_failed_run(store, tmp_path):
         service.retry_run(blocked['id'])
     retried = service.retry_run(released['id'])
     assert retried['retry_of_run_id'] == 'b'
+
+
+def test_run_dispatch_overview_masks_secrets_and_renders_commands():
+    from features.automation.run_history import run_dispatch_overview, run_has_build_stage
+
+    run = AutomationRunCreateRequest(
+        profile_id='nightly',
+        project='rk3576',
+        worker_id='worker-1',
+        devices=['worker-1:DEV001'],
+        test_plan={
+            'worker_id': 'worker-1',
+            'test_type': 'CTS',
+            'test_suite': '/home/hcq/GMS-Suite/android-cts-17_r1/android-cts/tools',
+            'test_module': 'CtsCameraTestCases',
+            'shard_count': 1,
+            'preparations': ['stay_awake'],
+            'flash': {'mode': 'flash', 'wipe': True},
+            'aoa': {'mode': 'user_build_recovery', 'profile': 'rk3588', 'wait_adb_seconds': 45},
+            'wifi': {'ssid': 'Lab5G'},
+            'gsi': {'vendor_from_build': True, 'gki': True},
+            'bootloader': 'unlock',
+            'stage_retries': {'wifi_connecting': {'max_attempts': 3, 'delay_seconds': 15}},
+            'retry_policy': {'max_retries': 2, 'delay_seconds': 60},
+            'build': {
+                'provider': 'ssh',
+                'server_id': 'srv-1',
+                'template_id': 'tpl-1',
+                'server_password': 'secret-ssh-password',
+                'parameters': {
+                    'workspace': '/ssd/android17',
+                    'lunch_target': 'rk3576-user',
+                    'environment': {'BUILD_VARIANT': 'user', 'API_TOKEN': 'secret-env-token'},
+                },
+            },
+            'token': 'top-secret-token',
+        },
+    ).to_run_dict('ats_test_overview')
+    assert run_has_build_stage(run) is True
+
+    overview = run_dispatch_overview(
+        run,
+        build_job={
+            'id': 'build-9',
+            'server_id': 'srv-1',
+            'template_id': 'tpl-1',
+            'remote_workspace': '/ssd/android17',
+            'command': 'source build/envsetup.sh && lunch rk3576-user && make -j32',
+        },
+    )
+    serialized = json.dumps(overview, ensure_ascii=False)
+    assert 'secret-ssh-password' not in serialized
+    assert 'secret-env-token' not in serialized
+    assert 'top-secret-token' not in serialized
+    assert overview['execution']['devices'] == ['DEV001']
+    assert overview['execution']['wifi_ssid'] == 'Lab5G'
+    assert overview['execution']['build']['environment']['BUILD_VARIANT'] == 'user'
+    assert overview['execution']['build']['environment']['API_TOKEN'] == '***'
+    commands_by_stage = {item['stage']: item for item in overview['commands']}
+    assert commands_by_stage['build']['status'] == 'dispatched'
+    assert 'BUILD_VARIANT=user' in commands_by_stage['build']['command']
+    assert 'API_TOKEN' not in commands_by_stage['build']['command']
+    assert 'lunch rk3576-user' in commands_by_stage['build']['command']
+    assert 'run_GMS_Test_Auto.sh' in commands_by_stage['test']['command']
+    assert 'CtsCameraTestCases' in commands_by_stage['test']['command']
+    assert 'DEV001' in commands_by_stage['test']['command']
+    assert 'stayon' in commands_by_stage['preparations']['command']
+    assert 'flash_gsi' in commands_by_stage['gsi']['command']
+    assert commands_by_stage['bootloader']['command'] == 'fastboot flashing unlock'
+
+
+def test_run_dispatch_overview_handles_non_build_skip_test_run():
+    from features.automation.run_history import run_dispatch_overview, run_has_build_stage
+
+    run = AutomationRunCreateRequest(
+        profile_id='flash-only',
+        project='rk3576',
+        worker_id='worker-2',
+        devices=[],
+        test_plan={
+            'test_type': 'CTS',
+            'test_mode': 'skip',
+            'flash': {'mode': 'skip'},
+            'aoa': {'mode': 'user_build_recovery', 'profile': 'rk3588'},
+        },
+    ).to_run_dict('ats_flash_only')
+    assert run_has_build_stage(run) is False
+    overview = run_dispatch_overview(run)
+    assert overview['execution']['has_build'] is False
+    assert overview['test']['test_mode'] == 'skip'
+    test_cmd = next(item for item in overview['commands'] if item['stage'] == 'test')
+    assert test_cmd['status'] == 'skipped'
+
+
+def test_run_dispatch_overview_shows_gerrit_keep_patch_policy():
+    from features.automation.run_history import run_dispatch_overview
+
+    run = AutomationRunCreateRequest(
+        profile_id='patch-cleanup',
+        project='rk3588',
+        worker_id='worker-1',
+        devices=['worker-1:DEV001'],
+        test_plan={
+            'worker_id': 'worker-1',
+            'test_type': 'CTS',
+            'flash': {'mode': 'build'},
+            'build': {
+                'provider': 'ssh',
+                'server_id': 'srv-1',
+                'template_id': 'tpl-1',
+                'sdk_source_id': 'sdk-1',
+                'gerrit_patch': {'change_id': '123', 'patchset': '1'},
+                'gerrit_keep_patch': False,
+                'parameters': {'workspace': '/ssd/android17', 'lunch_target': 'rk3588-user', 'build_command': 'make -j16'},
+            },
+        },
+    ).to_run_dict('ats_patch_cleanup')
+    overview = run_dispatch_overview(run)
+    assert overview['execution']['build']['gerrit_keep_patch'] is False
+    build_cmd = next(item for item in overview['commands'] if item['stage'] == 'build')
+    assert '补丁策略：编译后移除' in build_cmd['detail']
+

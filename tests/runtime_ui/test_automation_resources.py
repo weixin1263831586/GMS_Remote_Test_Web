@@ -142,7 +142,7 @@ class RuntimeAutomationResourceTests(RuntimeUiHarness):
             page.goto(self.base_url + '/automation?tab=runs', wait_until='domcontentloaded')
             page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             page.locator('#automation-runs').get_by_role('button', name='详情', exact=True).click()
-            page.locator('#ats-run-tab-progress').click()
+            page.locator('#ats-run-tab-report').click()
             expect(page.locator('#automation-live-progress')).to_contain_text('<img src=x onerror=alert(1)>')
             expect(page.locator('#automation-live-progress')).to_contain_text('启用 Wi-Fi')
             expect(page.locator('#automation-live-progress img')).to_have_count(0)

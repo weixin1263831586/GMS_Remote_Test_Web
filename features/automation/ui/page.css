@@ -843,8 +843,7 @@ body.overlay-open { overflow: hidden; }
 .ats-run-view[hidden], .ats-run-workspace [hidden] { display: none !important; }
 .ats-run-view > .build-log-pane { flex: 1 1 0; }
 #ats-run-view-timeline > #ats-timeline-toolbar-home { flex: 0 0 auto; }
-#ats-run-view-system > #system-events-footer { flex: 0 0 auto; }
-#ats-run-tab-system[data-alert-count]::after {
+#ats-run-tab-timeline[data-alert-count]::after {
     content: attr(data-alert-count);
     display: inline-flex;
     align-items: center;
@@ -856,11 +855,10 @@ body.overlay-open { overflow: hidden; }
     color: var(--warn);
     line-height: 1.3;
 }
-#ats-run-tab-system[data-alert-level="error"]::after {
+#ats-run-tab-timeline[data-alert-level="error"]::after {
     border-color: var(--danger);
     color: var(--danger);
 }
-#ats-run-view-system > #system-events { flex: 1 1 0; }
 .ats-run-scroll { overflow: auto; padding: var(--ui-spacing-sm); gap: var(--ui-spacing-sm); }
 #automation-live-progress { min-width: 0; overflow: auto; }
 #automation-live-progress :is(th, td) { text-align: left; }
@@ -878,15 +876,28 @@ body.overlay-open { overflow: hidden; }
    typography, borders, empty states and toolbar geometry. */
 .ats-run-overview.ui-workspace-stack:not([hidden]) { flex: 0 0 auto; padding: var(--ui-spacing-sm); }
 .ats-run-workspace .stage-title-block { align-items: center; }
+.ats-trace-layout { display: grid; gap: var(--ui-spacing-sm); min-width: 0; }
+.ats-dispatch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); align-items: start; }
+.ats-dispatch-subsection { display: grid; gap: var(--ui-spacing-xs); min-width: 0; padding: var(--ui-spacing-sm); border: 1px solid var(--border); border-radius: var(--ui-radius-card); background: var(--panel2); }
+.ats-dispatch-subsection .ats-trace-fields { padding: 0; }
+.ats-dispatch-subtitle { color: var(--text-primary); }
+.ats-dispatch-commands-block { display: grid; gap: var(--ui-spacing-xs); padding: 0 var(--ui-spacing-sm) var(--ui-spacing-sm); min-width: 0; }
+.ats-command-list { display: grid; gap: var(--ui-spacing-xs); min-width: 0; }
+.ats-command-item { display: grid; gap: var(--ui-spacing-xs); padding: var(--ui-spacing-sm); border: 1px solid var(--border); border-radius: var(--ui-radius-card); background: var(--darker-bg); min-width: 0; }
+.ats-command-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-spacing-xs); min-width: 0; }
+.ats-command-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-spacing-xs); min-width: 0; }
+.ats-command-code { margin: 0; padding: var(--ui-spacing-xs) var(--ui-spacing-sm); border: 1px solid var(--border); border-radius: var(--ui-radius-control); background: var(--panel); white-space: pre-wrap; word-break: break-all; user-select: text; overflow-wrap: anywhere; }
 .ats-trace-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-spacing-sm); align-items: start; }
 .ats-trace-fields, .ats-content-inset { padding: var(--ui-spacing-sm); }
 .ats-trace-fields { display: grid; gap: var(--ui-spacing-sm); min-width: 0; }
 .ats-trace-fields .ui-detail-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); align-items: baseline; }
 .ats-trace-fields .ui-detail-pair > * { min-width: 0; overflow-wrap: anywhere; }
 .ats-trace-fields pre { max-height: 40vh; margin: 0; }
+.ats-artifact-details > summary { cursor: pointer; color: var(--primary); }
+.ats-artifact-details > .ats-trace-fields { padding: var(--ui-spacing-xs) 0 0; }
 @media (max-width: 980px) {
+    .ats-dispatch-grid,
     .ats-trace-cards { grid-template-columns: minmax(0, 1fr); }
-
 }
 
 /* A Run summary and its content tabs are fixed-height shared toolbar rows.

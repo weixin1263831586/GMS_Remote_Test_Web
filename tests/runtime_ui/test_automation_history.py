@@ -141,15 +141,14 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             row.get_by_role("button", name="详情", exact=True).click()
             expect(page.locator("#workflow-pane-events")).to_be_visible()
             expect(page.locator("#task-detail-summary")).to_contain_text("run-new")
+            expect(page.locator('#ats-run-tab-build')).to_be_hidden()
             page.locator('#ats-run-tab-trace').click()
             expect(page.locator('#ats-run-view-trace')).to_be_visible()
             expect(page.locator('#task-detail-summary')).to_contain_text('run-new')
-            page.locator('#ats-run-tab-build').click()
-            expect(page.locator('#ats-run-build-empty')).to_be_visible()
-            page.locator('#ats-run-tab-progress').click()
-            expect(page.locator('#ats-run-view-progress')).to_be_visible()
             page.locator('#ats-run-tab-report').click()
             expect(page.locator('#ats-run-view-report')).to_be_visible()
+            expect(page.locator('#ats-run-progress-section')).to_be_visible()
+            expect(page.locator('#ats-run-report-section')).to_be_visible()
             page.locator('#ats-run-tab-timeline').click()
             expect(page.locator('#automation-events')).to_be_visible()
             if folder:
@@ -169,7 +168,13 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
                       'current_stage': 'jenkins_building', 'permissions': {'can_manage': True}}}))
             page.route('**/api/automation/runs/run-new/trace', lambda route: route.fulfill(
                 json={'success': True, 'data': {'run_id': 'run-new', 'build_job_id': 'build-one',
-                      'build_job': {'id': 'build-one', 'status': 'running'}}}))
+                      'build_job': {'id': 'build-one', 'status': 'running', 'artifacts': [
+                          {'path': '/ssd/src/rockdev/Image-rk3588/update.img'},
+                          {'path': '/ssd/src/rockdev/Image-rk3588/vendor_boot-debug.img'},
+                          {'path': '/ssd/src/out/target/product/rk3588/super.img'},
+                          {'path': '/ssd/src/out/target/product/rk3588/boot.img'},
+                          {'path': '/ssd/src/out/target/product/rk3588/vendor_boot-debug.img'},
+                      ]}}}))
             page.route('**/api/build/jobs/build-one', lambda route: route.fulfill(
                 json={'success': True, 'data': {'id': 'build-one', 'status': 'running',
                       'automation_run_id': 'run-new'}}))
@@ -183,6 +188,11 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             expect(page.locator('#workflow-pane-build')).to_be_hidden()
             page.locator('#ats-run-tab-trace').click()
             expect(page.locator('#trace-build')).to_contain_text('build-one')
+            expect(page.locator('#trace-build')).to_contain_text('主构建固件')
+            expect(page.locator('#trace-build')).to_contain_text('/ssd/src/rockdev/Image-rk3588/vendor_boot-debug.img')
+            expect(page.locator('#trace-build .ats-artifact-details summary')).to_contain_text('查看其余 3 个构建候选产物')
+            expect(page.locator('#trace-build .ats-artifact-details .ats-trace-fields')).to_be_hidden()
+            expect(page.locator('#trace-build .ats-artifact-details')).to_contain_text('/ssd/src/out/target/product/rk3588/vendor_boot-debug.img')
             page.locator('#trace-build a').click()
             expect(page.locator('#ats-run-view-build')).to_be_visible()
             expect(page.locator('#task-detail-summary')).to_contain_text('run-new')
@@ -208,6 +218,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             route.fulfill(json={'success': True, 'data': {
                 'id': 'run-new', 'status': state['stage'], 'current_stage': state['stage'],
                 'test_type': 'CTS', 'test_suite': state['suite'],
+                'has_build_stage': True,
                 'permissions': {'can_manage': True},
             }})
 
@@ -249,7 +260,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             expect(page.locator('#build-log')).to_contain_text('build-one')
             for width, height in ((1792, 856), (1280, 720), (900, 800)):
                 page.set_viewport_size({'width': width, 'height': height})
-                for view in ('timeline', 'build', 'trace', 'progress', 'report'):
+                for view in ('trace', 'timeline', 'build', 'report'):
                     page.locator('#ats-run-tab-' + view).click()
                     panel = page.locator('#ats-run-view-' + view)
                     expect(panel).to_be_visible()
@@ -304,23 +315,53 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
         try:
             page.route('**/api/automation/runs/run-new', lambda route: route.fulfill(
                 json={'success': True, 'data': {'id': 'run-new', 'status': 'artifact_missing',
-                      'worker_id': 'worker-1', 'error': 'Missing update.img'}}))
+                      'worker_id': 'worker-1', 'error': 'Missing update.img',
+                      'has_build_stage': False}}))
             page.route('**/api/automation/runs/run-new/trace', lambda route: route.fulfill(
                 json={'success': True, 'data': {'run_id': 'run-new',
                       'test_configuration': {'test_type': 'CTS', 'test_suite': '/opt/cts'},
+                      'dispatch_overview': {
+                          'execution': {
+                              'worker_id': 'worker-1',
+                              'devices': ['ABC'],
+                              'firmware_source': 'auto_build',
+                              'flash_mode': 'flash',
+                              'aoa': {'mode': 'user_build_recovery', 'profile': 'rk3588', 'wait_adb_seconds': 60},
+                              'wifi_ssid': 'Lab5G',
+                              'build': {'server_id': 'srv-1', 'template_id': 'tpl-1', 'lunch_target': 'rk3588-user'},
+                          },
+                          'test': {
+                              'test_type': 'CTS',
+                              'test_mode': 'normal',
+                              'test_suite': '/opt/cts',
+                              'test_module': 'CtsCamera',
+                              'retry_policy': {'max_retries': 1, 'delay_seconds': 60},
+                          },
+                          'commands': [
+                              {'stage': 'build', 'label': '固件编译指令', 'status': 'dispatched',
+                               'command': 'lunch rk3588-user && make -j16', 'detail': '工作目录：/ssd/src'},
+                              {'stage': 'test', 'label': '测试执行指令', 'status': 'planned',
+                               'command': 'run_GMS_Test_Auto.sh cts CtsCamera --device-args "-s ABC" --test-suite /opt/cts',
+                               'detail': ''},
+                          ],
+                      },
                       'result_summary': {'build_receipt': {'artifact_error': 'Missing update.img'}}}}))
             page.route('**/api/automation/runs/run-new/progress', lambda route: route.fulfill(
                 json={'success': True, 'data': {'modules': [], 'preparations': [], 'artifact_download': {}}}))
             self.open_history(page)
             page.locator('#automation-runs button[data-click="loadEvents"]').click()
+            expect(page.locator('#ats-run-tab-build')).to_be_hidden()
             expect(page.locator('#task-detail-summary.ui-workspace-toolbar')).to_contain_text('CTS')
             expect(page.locator('#ats-run-error.ui-task-detail-error')).to_contain_text('Missing update.img')
             expect(page.locator('#task-detail-summary')).not_to_contain_text('Missing update.img')
-            page.locator('#ats-run-tab-trace').click()
+            expect(page.locator('#ats-run-view-trace')).to_be_visible()
+            expect(page.locator('#trace-dispatch-execution')).to_contain_text('Lab5G')
+            expect(page.locator('#trace-dispatch-test')).to_contain_text('CtsCamera')
+            expect(page.locator('#trace-dispatch-commands')).to_contain_text('lunch rk3588-user && make -j16')
+            expect(page.locator('#trace-dispatch-commands')).to_contain_text('run_GMS_Test_Auto.sh cts CtsCamera')
             expect(page.locator('#trace-evidence')).to_contain_text('Missing update.img')
-            page.locator('#ats-run-tab-progress').click()
-            expect(page.locator('#automation-live-progress .ui-empty-state')).to_be_visible()
             page.locator('#ats-run-tab-report').click()
+            expect(page.locator('#automation-live-progress .ui-empty-state')).to_be_visible()
             expect(page.locator('#trace-report .ui-empty-state')).to_have_text('尚未生成测试报告。')
             expect(page.locator('#trace-report')).not_to_contain_text('build_receipt')
             page.locator('#ats-run-tab-timeline').click()
@@ -576,77 +617,51 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             })
         finally:
             page.close()
-    def test_run_detail_system_log_pages_filters_and_uses_shared_actions(self):
+    def test_run_unified_timeline_merges_control_plane_events_and_filters(self):
         page = self.new_page()
         self.mock_history(page)
-        requests = []
-        all_items = [
-            {'id': 3, 'created_at': '2026-12-17T12:00:03Z', 'component': 'worker',
-             'stage': 'flashing', 'level': 'error', 'source': 'command_ack',
-             'message': 'Worker 命令 flash_firmware failed: device disconnected',
-             'payload': {'command_id': 'cmd-3'}},
-            {'id': 2, 'created_at': '2026-12-17T12:00:02Z', 'component': 'controller',
-             'stage': 'flashing', 'level': 'warning', 'source': 'command_queue',
+        merged_items = [
+            {'id': 1, 'created_at': '2026-12-17T12:00:01Z', 'domain': 'controller',
+             'stage': 'recovery', 'level': 'info', 'event_type': 'lease',
+             'message': 'Controller 回收了过期的自动化执行租约', 'payload': {}},
+            {'id': 2, 'created_at': '2026-12-17T12:00:02Z', 'domain': 'controller',
+             'stage': 'flashing', 'level': 'warning', 'event_type': 'command_queue',
              'message': '已派发 Worker 命令 flash_firmware 到 worker-1',
              'payload': {'command_id': 'cmd-2'}},
-            {'id': 1, 'created_at': '2026-12-17T12:00:01Z', 'component': 'controller',
-             'stage': 'recovery', 'level': 'info', 'source': 'lease',
-             'message': 'Controller 回收了过期的自动化执行租约', 'payload': {}},
+            {'id': 3, 'created_at': '2026-12-17T12:00:03Z', 'domain': 'worker',
+             'stage': 'flashing', 'level': 'error', 'event_type': 'command_ack',
+             'message': 'Worker 命令 flash_firmware failed: device disconnected',
+             'payload': {'command_id': 'cmd-3'}},
         ]
-
-        def system_events(route):
-            url = urlsplit(route.request.url)
-            query = parse_qs(url.query)
-            requests.append((url.path, query))
-            limit = int(query.get('limit', ['50'])[0])
-            offset = int(query.get('offset', ['0'])[0])
-            level = query.get('level', [''])[0]
-            text = query.get('query', [''])[0].lower()
-            items = [item for item in all_items
-                     if (not level or item['level'] == level)
-                     and (not text or text in item['message'].lower())]
-            page_limit = min(limit, 2) if not level and not text else limit
-            sliced = items[offset:offset + page_limit]
-            route.fulfill(status=200, content_type='application/json', body=json.dumps({
-                'success': True,
-                'data': {
-                    'items': sliced,
-                    'total': len(items),
-                    'limit': page_limit,
-                    'offset': offset,
-                    'has_more': offset + len(sliced) < len(items),
-                    'max_events': 500,
-                },
-            }))
-
         try:
-            page.route('**/api/automation/runs/run-new/system-events?*', system_events)
+            page.route('**/api/automation/runs/run-new/timeline', lambda route: route.fulfill(
+                status=200, content_type='application/json', body=json.dumps({
+                    'success': True,
+                    'data': {'run_id': 'run-new', 'trace_id': 'run-new', 'items': merged_items},
+                })))
             self.open_history(page)
             page.locator('#automation-runs button[data-click="loadEvents"]').click()
-            expect(page.locator('#ats-run-tab-system')).to_be_visible()
-            page.locator('#ats-run-tab-system').click()
-            expect(page.locator('#ats-run-view-system')).to_be_visible()
-            expect(page.locator('#ats-run-tab-actions #ats-system-log-actions')).to_be_visible()
-            expect(page.locator('#system-events .event-line')).to_have_count(2)
-            expect(page.locator('#system-events')).to_contain_text('已派发 Worker 命令')
-            expect(page.locator('#system-events-count')).to_contain_text('已加载 2 / 共 3 条')
-            expect(page.locator('#system-events-more')).to_be_visible()
-            page.locator('#system-events-more').click()
-            expect(page.locator('#system-events .event-line')).to_have_count(3)
-            expect(page.locator('#system-events')).to_contain_text('Controller 回收了过期的自动化执行租约')
-            expect(page.locator('#system-events-more')).to_be_hidden()
+            expect(page.locator('#ats-log-mode-system')).to_have_count(0)
+            page.locator('#ats-run-tab-timeline').click()
+            expect(page.locator('#ats-run-view-timeline')).to_be_visible()
+            expect(page.locator('#ats-run-tab-actions #ats-timeline-log-actions')).to_be_visible()
+            expect(page.locator('#ats-run-tab-timeline')).to_have_attribute('data-alert-count', '2')
+            expect(page.locator('#automation-events .event-line')).to_have_count(3)
+            expect(page.locator('#automation-events')).to_contain_text('已派发 Worker 命令')
+            expect(page.locator('#automation-events')).to_contain_text('command=cmd-2')
 
-            page.locator('#system-events-level').select_option('warning')
-            expect(page.locator('#system-events .event-line')).to_have_count(1)
-            expect(page.locator('#system-events')).to_contain_text('已派发 Worker 命令')
-            self.assertTrue(any(query.get('level') == ['warning'] for _path, query in requests))
-            page.locator('#system-events-search').fill('flashing')
-            page.wait_for_function(
-                "() => document.querySelectorAll('#system-events .event-line').length === 1"
-            )
+            page.locator('#events-level').select_option('warning')
+            expect(page.locator('#automation-events .event-line')).to_have_count(1)
+            expect(page.locator('#automation-events')).to_contain_text('已派发 Worker 命令')
+            page.locator('#events-level').select_option('')
+            page.locator('#events-search').fill('disconnected')
+            expect(page.locator('#automation-events .event-line')).to_have_count(1)
+            expect(page.locator('#automation-events')).to_contain_text('cmd-3')
 
-            page.locator('#system-events-jump-trace').click()
-            expect(page.locator('#ats-run-view-trace')).to_be_visible()
-            expect(page.locator('#ats-run-tab-actions')).to_be_hidden()
+            page.evaluate("selectRunView('progress')")
+            expect(page.locator('#ats-run-view-report')).to_be_visible()
+            page.evaluate("selectRunView('system')")
+            expect(page.locator('#ats-run-view-timeline')).to_be_visible()
+            expect(page.locator('#automation-events')).to_be_visible()
         finally:
             page.close()

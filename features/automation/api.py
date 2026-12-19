@@ -54,7 +54,12 @@ from .models import AutomationReservationReleaseRequest
 from .orchestrator import cleanup_state
 from .plan_api import router as plans_router
 from .profiles import mask_profile_secrets
-from .run_history import decorate_run_summary, run_configuration
+from .run_history import (
+    decorate_run_summary,
+    run_configuration,
+    run_dispatch_overview,
+    run_has_build_stage,
+)
 from .runtime import get_automation_service
 
 
@@ -87,8 +92,12 @@ def _public_run(run: dict[str, Any], request: Request) -> dict[str, Any]:
     user = get_authenticated_user(request)
     can_manage = bool(_is_human_run_user(request, user)
                       and (user.role == 'admin' or str(run.get('created_by') or '') == user.resource_owner_id))
-    return redact_sensitive_data({**run, 'permissions': {'can_manage': can_manage},
-                                  'resource_cleanup_state': cleanup_state(run)})
+    return redact_sensitive_data({
+        **run,
+        'has_build_stage': run_has_build_stage(run),
+        'permissions': {'can_manage': can_manage},
+        'resource_cleanup_state': cleanup_state(run),
+    })
 
 
 def _readable_run(run_id: str, request: Request) -> dict[str, Any]:
@@ -148,7 +157,7 @@ def automation_ui_asset(ui_asset: str):
     if ui_asset not in {
         # tab-boot.js: 头部 boot 脚本，embedded-workspace.js 揭示 frame 前选中首帧面板。
         'tab-boot.js', 'page.js', 'state.js', 'devices.js',
-        'build-config.js', 'build-env.js', 'build-jobs.js', 'events.js', 'system-events.js', 'runs.js',
+        'build-config.js', 'build-env.js', 'build-jobs.js', 'events.js', 'runs.js',
         'run-launch.js', 'trace.js',
         'patch-utils.js', 'view-restore.js', 'plans.js',
         'ops-panel.js',
@@ -586,6 +595,29 @@ async def get_automation_run_timeline(
             cluster_events = []
         for event in cluster_events:
             items.append({**event, 'domain': 'cluster'})
+    try:
+        system_rows = automation_service.list_system_events(
+            run_id, limit=min(200, effective_limit), offset=0,
+        ).get('items', [])
+    except Exception:
+        system_rows = []
+    for sys_ev in system_rows:
+        # 跳过由 automation_run_events 镜像派生的行（dedup_key='event:*'），
+        # 仅将跨组件命令、构建回执、租约异常与阶段重试并入统一运行日志。
+        if str(sys_ev.get('dedup_key') or '').startswith('event:'):
+            continue
+        payload = sys_ev.get('payload') if isinstance(sys_ev.get('payload'), dict) else {}
+        items.append({
+            'id': sys_ev.get('id'),
+            'created_at': sys_ev.get('created_at') or '',
+            'level': sys_ev.get('level') or 'info',
+            'domain': sys_ev.get('component') or 'controller',
+            'stage': sys_ev.get('stage') or sys_ev.get('source') or '',
+            'event_type': sys_ev.get('source') or 'system',
+            'message': sys_ev.get('message') or '',
+            'operation_id': str(payload.get('operation_id') or ''),
+            'payload': payload,
+        })
     items.sort(key=lambda item: (str(item.get('created_at') or ''), int(item.get('id') or 0)))
     observed_stages = list(dict.fromkeys(
         stage for item in items if item.get('domain') == 'automation'
@@ -656,6 +688,10 @@ async def get_automation_run_trace(
                 'test_summary_json': run.get('test_summary_json') or '{}',
             })['test_summary'],
             'test_configuration': run_configuration(run),
+            'has_build_stage': run_has_build_stage(run),
+            'dispatch_overview': run_dispatch_overview(
+                run, build_job=build_job, cluster_job=cluster_job,
+            ),
             'build_job_id': build_job_id,
             'build_job': build_job,
             'artifact_path': run.get('artifact_path') or '',

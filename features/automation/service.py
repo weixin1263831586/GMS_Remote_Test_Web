@@ -185,6 +185,8 @@ class AutomationService:
         firmware_sources(body, build_plan, flash_plan)
         self._require_patch_authority(build_plan, principal)
         self._require_partition_authority(plan, principal)
+        if 'gerrit_keep_patch' in build_plan and not isinstance(build_plan['gerrit_keep_patch'], bool):
+            raise ValueError('gerrit_keep_patch must be a boolean')
         if 'gerrit_patch' in build_plan:
             patches = patchset_requests(build_plan['gerrit_patch'])
             if patch_resolution is not None:
@@ -193,6 +195,7 @@ class AutomationService:
                 build_plan['patch_resolution'] = copy.deepcopy(patch_resolution)
             if actor_id == GERRIT_TRIGGER_ACTOR and len(patches) != 1:
                 raise ValueError('Gerrit 自动触发只允许事件对应的单个补丁')
+            build_plan['gerrit_keep_patch'] = bool(build_plan.get('gerrit_keep_patch', True))
             if len(patches) == 1:
                 build_plan['gerrit_patch'] = patches[0]
                 body['gerrit_change_id'] = patches[0]['change_id']
@@ -203,6 +206,8 @@ class AutomationService:
                 build_plan['gerrit_patch'] = patches
                 body['gerrit_change_id'] = ''
                 body['gerrit_patchset'] = ''
+        else:
+            build_plan.pop('gerrit_keep_patch', None)
         # test_mode=skip 表示纯烧写/纯 AOA 工作流（私人助理 的 flash_only
         # 草案），测试阶段显式跳过，因此不要求 test_type；其余情况仍必填，
         # 避免把漏填静默降级成纯烧写。

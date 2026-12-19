@@ -306,6 +306,7 @@ function applySelectedProfile({resetFirmwareSource = false} = {}) {
         discoveredBuildWorkspaces = [];
         renderSdkSourceOptions({reset: true, allowDefault: true});
         qs('build-gerrit-enabled').checked = false;
+        if (qs('build-gerrit-keep')) qs('build-gerrit-keep').checked = true;
         syncGerritPatchInputs();
         invalidateLunchOptions();
         qs('automation-test-type').value = 'CTS';
@@ -341,6 +342,7 @@ function applySelectedProfile({resetFirmwareSource = false} = {}) {
     }
     const savedPatches = [build.gerrit_patch].flat().filter(Boolean);
     qs('build-gerrit-enabled').checked = Boolean(savedPatches.length && selectedBuildSourceId());
+    if (qs('build-gerrit-keep')) qs('build-gerrit-keep').checked = build.gerrit_keep_patch !== false;
     resetBuildGerritRows(qs('build-gerrit-enabled').checked ? savedPatches : []);
     syncGerritPatchInputs();
     invalidateLunchOptions(pendingBuildLunchTarget
@@ -519,7 +521,10 @@ function collectBuildPlan({forceBuild = false} = {}) {
         plan.sdk_source_id = sdkSourceId;
         if (sdkRevision) plan.sdk_revision = sdkRevision;
         const gerritPatch = collectGerritPatch();
-        if (gerritPatch) plan.gerrit_patch = gerritPatch;
+        if (gerritPatch) {
+            plan.gerrit_patch = gerritPatch;
+            plan.gerrit_keep_patch = qs('build-gerrit-keep') ? Boolean(qs('build-gerrit-keep').checked) : true;
+        }
     }
     return plan;
 }
@@ -873,6 +878,7 @@ function ensureBuildLunchOptions() {
 
 function clearBuildPatchSelection() {
     qs('build-gerrit-enabled').checked = false;
+    if (qs('build-gerrit-keep')) qs('build-gerrit-keep').checked = true;
     syncGerritPatchInputs();
     clearDryrunResult();
     invalidateRunPreflight();
@@ -893,6 +899,7 @@ function syncBuildSourceBindings() {
     section.hidden = !sdkSourceId;
     if (section.hidden && qs('build-gerrit-enabled')?.checked) {
         qs('build-gerrit-enabled').checked = false;
+        if (qs('build-gerrit-keep')) qs('build-gerrit-keep').checked = true;
         syncGerritPatchInputs();
         invalidateRunPreflight();
     }
@@ -901,8 +908,17 @@ function syncBuildSourceBindings() {
 function syncGerritPatchInputs() {
     const enabled = Boolean(qs('build-gerrit-enabled')?.checked);
     qs('gerrit-patch-fields').hidden = !enabled;
-    if (!enabled) resetBuildGerritRows();
-    else refreshBuildGerritRows();
+    if (!enabled) {
+        if (qs('build-gerrit-keep')) qs('build-gerrit-keep').checked = true;
+        resetBuildGerritRows();
+    } else {
+        refreshBuildGerritRows();
+    }
+}
+
+function onBuildGerritKeepChange() {
+    invalidateRunPreflight();
+    updateStepIndicators();
 }
 
 function toggleGerritPatchInputs() {
@@ -1038,6 +1054,8 @@ function syncBuildSectionState() {
     if (sdkSource) sdkSource.disabled = !enabled || !Array.from(sdkSource.options).some(option => option.value);
     const gerritEnabled = qs('build-gerrit-enabled');
     if (gerritEnabled) gerritEnabled.disabled = !enabled || !hasSdkSource;
+    const gerritKeep = qs('build-gerrit-keep');
+    if (gerritKeep) gerritKeep.disabled = !enabled || !hasSdkSource || !gerritEnabled?.checked;
     refreshBuildGerritRows();
     const compileButton = document.querySelector('.build-panel-actions [data-click="compileAndJump"]');
     if (compileButton) {
@@ -1392,6 +1410,7 @@ function runFormSignature() {
             const fields = gerritRowFields(row);
             return [fields.url.value.trim(), fields.change.value.trim(), fields.patchset.value.trim(), row.dataset.repoPath || ''];
         }) : [],
+        gerritKeepPatch: gerritPatchActive() ? Boolean(qs('build-gerrit-keep')?.checked ?? true) : null,
         type: qs('automation-test-type')?.value || '', suite: qs('automation-test-suite')?.value || '',
         gerritChange: atsWorkspaceContext.gerrit_change_id || '',
         gerritPatchset: atsWorkspaceContext.gerrit_patchset || '',

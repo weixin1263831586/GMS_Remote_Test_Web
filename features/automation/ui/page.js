@@ -148,6 +148,7 @@ function renderTaskReview() {
             ['烧写产物', '完整 update.img（编译后自动选取唯一产物）'],
             ...[plan.build?.gerrit_patch].flat().filter(Boolean).map((patch, i) =>
                 ['Gerrit 补丁 ' + (i + 1), `Change ${patch.change_id} / Patchset ${patch.patchset}（服务端解析校验）`]),
+            ...(plan.build?.gerrit_patch ? [['补丁策略', plan.build.gerrit_keep_patch === false ? '编译完成后自动移除' : '编译完成后保留在 SDK']] : []),
         ] : kind.value === 'firmware' ? [
             ['烧写产物', plan.flash?.firmware_share_id ? optionText('automation-firmware-share') : qs('automation-artifact').value],
             ['来源类型', plan.flash?.firmware_share_id ? '已登记远端分享' : /^https?:\/\//i.test(qs('automation-artifact').value.trim()) ? '授权下载 URL' : 'Controller 文件'],

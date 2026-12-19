@@ -8,7 +8,7 @@ import re
 import shlex
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -186,6 +186,8 @@ class PreparedCommand:
     workspace: str
     artifact_patterns: list[str]
     init_commands: list[str]
+    exit_trap_commands: list[str] = field(default_factory=list)
+    workspace_lock_path: str = ""
 
 
 _SECRET_ASSIGNMENT_RE = re.compile(
@@ -464,6 +466,39 @@ class SshTmuxBuildBackend:
             f"printf '%s\\n' {shlex.quote('[build] workspace: ' + prepared.workspace)}",
             f"cd {shlex.quote(prepared.workspace)} || exit $?",
         ]
+        if prepared.workspace_lock_path:
+            lock_dir = str(PurePosixPath(prepared.workspace_lock_path).parent)
+            commands.extend([
+                f"mkdir -p {shlex.quote(lock_dir)} || exit $?",
+                f"exec 8>{shlex.quote(prepared.workspace_lock_path)} || exit $?",
+                "flock -n 8 || { printf '%s\\n' '[build] 同一工作目录已有其他构建正在执行' >&2; exit 1; }",
+            ])
+        exit_trap_commands = [str(item).strip() for item in (prepared.exit_trap_commands or []) if str(item).strip()]
+        if exit_trap_commands:
+            trap_body = "\n".join(exit_trap_commands)
+            commands.extend([
+                "__gms_cleanup_armed=0",
+                "__gms_exit_trap_done=0",
+                "__gms_exit_cleanup() {",
+                "    local _gms_rc=$?",
+                "    if [ \"${__gms_exit_trap_done:-0}\" = \"1\" ]; then",
+                "        return \"$_gms_rc\"",
+                "    fi",
+                "    __gms_exit_trap_done=1",
+                "    trap - EXIT HUP INT TERM",
+                "    if [ \"${__gms_cleanup_armed:-0}\" = \"1\" ]; then",
+                "        {",
+                trap_body,
+                "        } || true",
+                "    fi",
+                "    return \"$_gms_rc\"",
+                "}",
+                "trap __gms_exit_cleanup EXIT",
+                "trap 'exit 129' HUP",
+                "trap 'exit 130' INT",
+                "trap 'exit 143' TERM",
+                "__gms_cleanup_armed=1",
+            ])
         for command in init_commands or []:
             command = str(command).strip()
             if not command:
@@ -559,32 +594,44 @@ class SshTmuxBuildBackend:
                 rc = int(line)
                 break
         workspace = job.get("remote_workspace", "")
-        patch = json.loads(job.get("manifest_json") or "{}").get("gerrit_patch")
+        manifest = json.loads(job.get("manifest_json") or "{}")
+        patch = manifest.get("gerrit_patch")
+        in_place_patch = manifest.get("gerrit_workspace_mode") == "in_place"
         if patch:
             if rc:
                 return {"status": "failed", "error": "补丁准备或固件编译失败，请查看构建日志"}
             from .gerrit_workspace import (
                 GERRIT_BUILD_MARKER,
                 compatibility_receipt,
+                inplace_patch_receipt_path,
                 patch_identities,
                 patch_series_receipt,
             )
 
             patches = patch_identities(patch)
-            marker = str(PurePosixPath(workspace) / GERRIT_BUILD_MARKER)
+            marker = (
+                inplace_patch_receipt_path(job["id"], workspace)
+                if in_place_patch
+                else str(PurePosixPath(workspace) / GERRIT_BUILD_MARKER)
+            )
             # At most ten rows of four 64-character hashes plus separators.
             code, evidence, _ = self._run(
                 server, shlex.join(["head", "-c", "4096", "--", marker]), timeout=10,
             )
-            project_identity = json.loads(job.get("manifest_json") or "{}").get("project_identity")
+            project_identity = manifest.get("project_identity")
             receipts = patch_series_receipt(evidence, patches, project_identity) if code == 0 else None
             if not receipts:
                 return {"status": "failed", "error": "缺少完整有序 Gerrit Patchset 构建回执"}
-            compatibility = json.loads(job.get("manifest_json") or "{}").get("patch_compatibility")
+            compatibility = manifest.get("patch_compatibility")
             if compatibility is not None and compatibility_receipt(evidence, patches, project_identity) != compatibility:
                 return {"status": "failed", "error": "构建补丁结果与预检结果树不一致"}
+            patterns = (
+                self._resolve_image_product_patterns(server, workspace, artifact_patterns, marker)
+                if in_place_patch
+                else artifact_patterns
+            )
             artifacts = self.discover_artifacts(
-                server=server, workspace=workspace, patterns=artifact_patterns, newer_than=marker,
+                server=server, workspace=workspace, patterns=patterns, newer_than=marker,
             )
             artifacts = self._ats_partition_artifacts(server, job, artifacts, marker)
             result = {"status": "completed", "artifacts": artifacts, "applied_gerrit_patches": receipts}

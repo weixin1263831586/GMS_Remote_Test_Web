@@ -585,12 +585,24 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
             expect(page.locator('#build-gerrit-patch-info')).to_contain_text('master')
             expect(page.locator('#build-gerrit-patch-info')).to_contain_text('device/rockchip/common')
             expect(page.locator('#build-gerrit-patch-info')).to_contain_text('Remote 已校验')
+            expect(page.locator('#build-gerrit-keep')).to_be_visible()
+            expect(page.locator('#build-gerrit-keep')).to_be_checked()
             plan = self.collect_plan_with(page, inputs={'automation-test-mode': 'normal'})
             self.assertEqual(plan['build']['gerrit_patch'],
                              {'change_id': '123456', 'patchset': '7'})
-            # 关闭开关：字段清空、补丁不再携带、仅编译恢复可用。
+            self.assertTrue(plan['build']['gerrit_keep_patch'])
+            # 取消勾选后改为编译完成后自动移除，并触发预检失效。
+            before_sig = page.evaluate('runFormSignature()')
+            page.locator('#build-gerrit-keep').uncheck()
+            expect(page.locator('#build-gerrit-keep')).not_to_be_checked()
+            after_sig = page.evaluate('runFormSignature()')
+            self.assertNotEqual(before_sig, after_sig)
+            plan = self.collect_plan_with(page, inputs={'automation-test-mode': 'normal'})
+            self.assertFalse(plan['build']['gerrit_keep_patch'])
+            # 关闭开关：字段清空、补丁不再携带、保留选项重置、仅编译恢复可用。
             page.locator('#build-gerrit-enabled').uncheck()
             expect(page.locator('#gerrit-patch-fields')).to_be_hidden()
+            expect(page.locator('#build-gerrit-keep')).to_be_checked()
             self.assertEqual(
                 page.evaluate("qs('build-gerrit-change').value"), '')
             plan = self.collect_plan_with(page, inputs={'automation-test-mode': 'normal'})

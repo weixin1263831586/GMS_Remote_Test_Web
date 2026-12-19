@@ -507,7 +507,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
             tabs.first.focus()
             page.keyboard.press('ArrowRight')
             expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
-            expect(frame.locator('#ats-run-view-build')).to_be_visible()
+            expect(frame.locator('#ats-run-view-timeline')).to_be_visible()
             frame.locator('#ats-run-back').click()
             expect(frame.locator('#workflow-pane-events')).to_be_hidden()
         finally:

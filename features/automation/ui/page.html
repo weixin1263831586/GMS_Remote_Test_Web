@@ -142,7 +142,7 @@
     <section id="workflow-pane-events" class="workflow-pane" aria-hidden="true" aria-labelledby="workflow-pane-events-title">
         <section class="ui-workspace-panel stage-panel ats-run-workspace">
             <div class="ui-panel-heading ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" role="toolbar" aria-label="任务操作">
-                <div class="stage-title-block"><strong id="workflow-pane-events-title">任务运行详情</strong><span id="ats-run-status" class="ui-status"></span></div>
+                <div class="stage-title-block"><strong id="workflow-pane-events-title">任务详情</strong><span id="ats-run-status" class="ui-status"></span></div>
                 <div class="ui-toolbar-actions"><div class="ui-action-group" id="ats-run-actions"></div><button type="button" data-click="refreshSelectedEvents" data-busy-size="plain">刷新任务</button><button type="button" id="ats-run-back" class="primary" data-click="switchWorkflowPane" data-a0="runs" data-busy-size="long">返回任务列表</button></div>
             </div>
             <div class="ui-workspace-stack ats-run-overview">
@@ -152,20 +152,66 @@
                 <div id="events-related-alerts" class="ui-workspace-toolbar ui-workspace-divider" hidden></div>
             </div>
             <div id="ats-run-tabbar" class="workspace-header workspace-header--content ats-run-tabbar" tabindex="0" aria-label="任务视图和日志操作（可横向滚动）"><nav id="ats-run-tabs" class="workspace-tabs" role="tablist" aria-label="任务运行视图">
-                <button id="ats-run-tab-timeline" type="button" class="workspace-tab active" role="tab" aria-selected="true" aria-controls="ats-run-view-timeline" tabindex="0" data-click="selectRunView" data-a0="timeline">运行日志</button>
+                <button id="ats-run-tab-trace" type="button" class="workspace-tab active" role="tab" aria-selected="true" aria-controls="ats-run-view-trace" tabindex="0" data-click="selectRunView" data-a0="trace">配置与链路</button>
+                <button id="ats-run-tab-timeline" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-timeline" tabindex="-1" data-click="selectRunView" data-a0="timeline">运行日志</button>
                 <button id="ats-run-tab-build" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-build" tabindex="-1" data-click="selectRunView" data-a0="build">构建日志</button>
-                <button id="ats-run-tab-system" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-system" tabindex="-1" data-click="selectRunView" data-a0="system">系统日志</button>
-                <button id="ats-run-tab-trace" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-trace" tabindex="-1" data-click="selectRunView" data-a0="trace">运行链路</button>
-                <button id="ats-run-tab-progress" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-progress" tabindex="-1" data-click="selectRunView" data-a0="progress">测试进度</button>
-                <button id="ats-run-tab-report" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-report" tabindex="-1" data-click="selectRunView" data-a0="report">测试报告</button>
+                <button id="ats-run-tab-report" type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="ats-run-view-report" tabindex="-1" data-click="selectRunView" data-a0="report">进度与报告</button>
             </nav>
                 <div id="ats-run-tab-actions" class="workspace-actions" role="group" aria-label="当前日志操作" hidden></div>
             </div>
-            <section id="ats-run-view-timeline" class="ats-run-view" role="tabpanel" aria-labelledby="ats-run-tab-timeline">
+            <section id="ats-run-view-trace" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-trace">
+                <div id="ats-run-trace-empty" class="ui-empty-state" hidden>配置与运行链路暂不可用，请刷新任务。</div>
+                <div id="ats-run-trace-sections" class="ats-trace-layout">
+                    <section class="ui-workspace-panel ats-dispatch-panel">
+                        <div class="ui-panel-heading"><strong>下发配置与实际指令</strong><span id="trace-dispatch-state" class="ui-meta"></span></div>
+                        <div class="ats-dispatch-grid">
+                            <section class="ats-dispatch-subsection">
+                                <strong class="ats-dispatch-subtitle">执行与固件配置</strong>
+                                <div id="trace-dispatch-execution" class="ats-trace-fields">-</div>
+                            </section>
+                            <section class="ats-dispatch-subsection">
+                                <strong class="ats-dispatch-subtitle">构建与测试配置</strong>
+                                <div id="trace-dispatch-test" class="ats-trace-fields">-</div>
+                            </section>
+                        </div>
+                        <div class="ats-dispatch-commands-block">
+                            <strong class="ats-dispatch-subtitle">实际下发指令</strong>
+                            <div id="trace-dispatch-commands" class="ats-command-list"><div class="ui-empty-state ui-empty-state--compact">正在加载下发指令…</div></div>
+                        </div>
+                    </section>
+                    <div class="ats-trace-cards">
+                        <section class="ui-workspace-panel">
+                            <div class="ui-panel-heading"><strong>提交 (Gerrit)</strong></div>
+                            <div id="trace-commit" class="ats-trace-fields">-</div>
+                        </section>
+                        <section class="ui-workspace-panel">
+                            <div class="ui-panel-heading"><strong>构建任务</strong></div>
+                            <div id="trace-build" class="ats-trace-fields">-</div>
+                        </section>
+                        <section class="ui-workspace-panel">
+                            <div class="ui-panel-heading"><strong>固件产物</strong></div>
+                            <div id="trace-artifact" class="ats-trace-fields">-</div>
+                        </section>
+                        <section class="ui-workspace-panel">
+                            <div class="ui-panel-heading"><strong>GSI / Bootloader 准备</strong></div>
+                            <div id="trace-prep" class="ats-trace-fields">-</div>
+                        </section>
+                        <section class="ui-workspace-panel">
+                            <div class="ui-panel-heading"><strong>集群测试</strong></div>
+                            <div id="trace-test" class="ats-trace-fields">-</div>
+                        </section>
+                        <section class="ui-workspace-panel">
+                            <div class="ui-panel-heading"><strong>执行证据</strong></div>
+                            <div id="trace-evidence" class="ats-trace-fields"></div>
+                        </section>
+                    </div>
+                </div>
+            </section>
+            <section id="ats-run-view-timeline" class="ats-run-view" role="tabpanel" aria-labelledby="ats-run-tab-timeline" hidden>
                 <div id="ats-timeline-toolbar-home" class="ui-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" hidden>
                     <div class="stage-title-block ui-toolbar-grow"><span id="run-log-links" class="ui-task-artifacts"></span></div>
                     <div id="ats-timeline-log-actions" class="ui-log-actions ui-toolbar-actions">
-                        <input id="events-search" class="ui-toolbar-search--bounded ui-control ui-control--dense" type="search" placeholder="搜索日志" aria-label="搜索运行日志" data-input="renderEventLog">
+                        <input id="events-search" class="ui-toolbar-search--bounded ui-control ui-control--dense" type="search" placeholder="搜索运行日志" aria-label="搜索运行日志" data-input="renderEventLog">
                         <select id="events-level" class="ui-toolbar-select--compact ui-control ui-control--dense" aria-label="日志级别" data-change="renderEventLog">
                             <option value="">全部级别</option>
                             <option value="error">ERROR</option>
@@ -177,72 +223,22 @@
                         <button type="button" data-click="downloadEventLog" data-busy-size="short">下载</button>
                     </div>
                 </div>
-
-                <div id="automation-events" class="events log-console muted ui-log-content ui-scroll--stable ui-task-detail-content">选择一条运行查看 Controller、Worker 与 Cluster Job 时间线。</div>
+                <div id="automation-events" class="events log-console muted ui-log-content ui-scroll--stable ui-task-detail-content">选择一条运行查看运行与控制面时间线。</div>
             </section>
             <section id="ats-run-view-build" class="ats-run-view" role="tabpanel" aria-labelledby="ats-run-tab-build" hidden>
                 <div id="ats-run-build-empty" class="ui-empty-state">尚无关联构建任务。</div>
                 <div id="ats-run-build-host" class="ats-run-view" hidden></div>
             </section>
-            <section id="ats-run-view-system" class="ats-run-view" role="tabpanel" aria-labelledby="ats-run-tab-system" hidden>
-                <div id="ats-system-toolbar-home" class="ui-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider" hidden>
-                    <div id="ats-system-log-actions" class="ui-log-actions ui-toolbar-actions">
-                        <input id="system-events-search" class="ui-toolbar-search--bounded ui-control ui-control--dense" type="search" placeholder="搜索系统日志" aria-label="搜索系统日志" data-input="applySystemEventFilters">
-                        <select id="system-events-level" class="ui-toolbar-select--compact ui-control ui-control--dense" aria-label="系统日志级别" data-change="applySystemEventFilters">
-                            <option value="">全部级别</option>
-                            <option value="error">ERROR</option>
-                            <option value="warning">WARN</option>
-                            <option value="info">INFO</option>
-                        </select>
-                        <button type="button" data-click="copySystemEventLog" data-busy-size="short">复制</button>
-                        <button type="button" data-click="downloadSystemEventLog" data-busy-size="short">下载</button>
-                    </div>
-                </div>
-                <div id="system-events" class="events log-console muted ui-log-content ui-scroll--stable ui-task-detail-content">选择一条运行查看系统日志。</div>
-                <div id="system-events-footer" class="ui-log-toolbar ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-divider">
-                    <div class="stage-title-block ui-toolbar-grow"><span id="system-events-count" class="ui-meta" aria-live="polite"></span></div>
-                    <div class="ui-toolbar-actions">
-                        <button type="button" id="system-events-jump-trace" data-click="selectRunView" data-a0="trace">运行链路</button>
-                        <button type="button" id="system-events-jump-build" data-click="jumpToRunBuildFromSystem" hidden>构建日志</button>
-                        <button type="button" id="system-events-more" data-click="loadMoreSystemEvents" hidden>加载更多</button>
-                    </div>
-                </div>
-            </section>
-            <section id="ats-run-view-trace" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-trace" hidden>
-                <div class="ui-panel-heading"><strong id="trace-title">运行链路</strong></div>
-                <div id="ats-run-trace-empty" class="ui-empty-state" hidden>运行链路暂不可用，请刷新任务。</div>
-                <div id="ats-run-trace-sections" class="ats-trace-cards">
-<section class="ui-workspace-panel">
-                <div class="ui-panel-heading"><strong>提交 (Gerrit)</strong></div>
-                <div id="trace-commit" class="ats-trace-fields">-</div>
-            </section>
-<section class="ui-workspace-panel">
-                <div class="ui-panel-heading"><strong>构建任务</strong></div>
-                <div id="trace-build" class="ats-trace-fields">-</div>
-            </section>
-<section class="ui-workspace-panel">
-                <div class="ui-panel-heading"><strong>固件产物</strong></div>
-                <div id="trace-artifact" class="ats-trace-fields">-</div>
-            </section>
-<section class="ui-workspace-panel">
-                <div class="ui-panel-heading"><strong>GSI / Bootloader 准备</strong></div>
-                <div id="trace-prep" class="ats-trace-fields">-</div>
-            </section>
-<section class="ui-workspace-panel">
-                <div class="ui-panel-heading"><strong>集群测试</strong></div>
-                <div id="trace-test" class="ats-trace-fields">-</div>
-            </section>
-            <section class="ui-workspace-panel">
-                <div class="ui-panel-heading"><strong>执行证据</strong></div>
-                <div id="trace-evidence" class="ats-trace-fields"></div>
-            </section>
-                </div>
-            </section>
-            <section id="ats-run-view-progress" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-progress" hidden>
-                <section class="ui-workspace-panel"><div class="ui-panel-heading"><strong>模块与准备进度</strong></div><div id="ats-run-progress-note" class="ui-meta ats-content-inset" hidden></div><div id="automation-live-progress" aria-live="polite"></div></section>
-            </section>
             <section id="ats-run-view-report" class="ats-run-view ats-run-scroll" role="tabpanel" aria-labelledby="ats-run-tab-report" hidden>
-                <section class="ui-workspace-panel"><div class="ui-panel-heading"><strong>测试报告</strong></div><div id="trace-report" class="ats-trace-fields"><div class="ui-empty-state">尚未生成报告。</div></div></section>
+                <section id="ats-run-progress-section" class="ui-workspace-panel">
+                    <div class="ui-panel-heading"><strong>模块与准备进度</strong></div>
+                    <div id="ats-run-progress-note" class="ui-meta ats-content-inset" hidden></div>
+                    <div id="automation-live-progress" aria-live="polite"></div>
+                </section>
+                <section id="ats-run-report-section" class="ui-workspace-panel">
+                    <div class="ui-panel-heading"><strong>测试报告与分析</strong></div>
+                    <div id="trace-report" class="ats-trace-fields"><div class="ui-empty-state">尚未生成报告。</div></div>
+                </section>
             </section>
         </section>
     </section>
@@ -447,6 +443,7 @@
                                     <input id="build-gerrit-patchset" data-patch-set type="hidden">
                                     <span id="build-gerrit-patch-info" data-patch-status class="field-status" aria-live="polite" hidden></span>
                                 </div>
+                                <label class="ui-choice-row"><input type="checkbox" id="build-gerrit-keep" checked data-change="onBuildGerritKeepChange"> 编译完成后将 Gerrit 补丁保留在 SDK 中（取消勾选则编译完成后自动移除）</label>
                             </div>
                         </div>
                     </div>
@@ -722,7 +719,6 @@
     <script src="/automation/devices.js"></script>
     <script src="/automation/runs.js"></script>
     <script src="/automation/events.js"></script>
-    <script src="/automation/system-events.js"></script>
     <script src="/automation/build-jobs.js"></script>
     <script src="/automation/run-launch.js"></script>
     <script src="/automation/plans.js"></script>
