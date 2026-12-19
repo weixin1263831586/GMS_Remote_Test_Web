@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
-import hashlib
 import os
 import re
 import shutil
@@ -22,6 +21,8 @@ from features.auth import (
     require_agent_scope,
 )
 from foundation.error_model import ApiError
+from foundation.private_config import atomic_binary_output
+from foundation.uploads import UploadSizeLimitError, stream_merge_chunks
 
 from ..api import _authenticate, _require_cluster_enabled, service
 from ..config import configured_max_bytes
@@ -277,25 +278,16 @@ def complete_transfer(
         ):
             raise ApiError.conflict("transfer chunks are incomplete or inconsistent")
         destination = root / safe_name
-        temporary = root / f".{safe_name}.{uuid.uuid4().hex}.merge"
-        digest = hashlib.sha256()
-        total = 0
-        try:
-            with temporary.open("xb") as output:
-                for chunk in chunks:
-                    with chunk.open("rb") as source:
-                        while data := source.read(1024 * 1024):
-                            total += len(data)
-                            if total > max_bytes:
-                                raise ApiError.payload_too_large("transfer is too large")
-                            digest.update(data)
-                            output.write(data)
-            if total != body.size_bytes or digest.hexdigest() != body.sha256:
+        with atomic_binary_output(destination, sync_file=False) as output:
+            try:
+                total, merged_sha256 = stream_merge_chunks(
+                    chunks, output, chunk_size=1024 * 1024, max_bytes=max_bytes,
+                )
+            except UploadSizeLimitError as exc:
+                raise ApiError.payload_too_large("transfer is too large") from exc
+            if total != body.size_bytes or merged_sha256 != body.sha256:
                 raise ApiError.conflict("transfer checksum or size mismatch")
             _require_current_worker(worker_id, worker_session, worker_generation)
-            os.replace(temporary, destination)
-        finally:
-            temporary.unlink(missing_ok=True)
         transfer = service().repository.update_transfer(
             transfer_id,
             status="completed",

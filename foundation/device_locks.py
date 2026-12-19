@@ -99,6 +99,8 @@ class DeviceLockManager:
         )
         if success:
             return True, f"设备 {device_id} 锁定成功"
+        if not records:
+            return False, f"设备 {device_id} 锁定失败"
         conflict = records[0]
         owner = self._display_username(conflict["owner_id"], conflict["username"])
         return False, f"设备 {device_id} 已被 {owner} 锁定"

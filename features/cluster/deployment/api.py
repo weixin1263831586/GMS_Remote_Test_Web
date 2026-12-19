@@ -33,7 +33,7 @@ from foundation.native_tools import compiled_worker_members
 from foundation.networking import split_host_port
 from foundation.processes import run_checked_command, run_local_command
 from foundation.runtime_env import env_get
-from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_connection import open_bulk_sftp_channel
 from foundation.ssh_pool import close_ssh
 from foundation.ssh_security import (
     scan_ssh_host_keys,
@@ -517,7 +517,7 @@ async def deploy_adb_proxy_source(
                         controller_certificate,
                         arcname="controller-ca.crt",
                     )
-            sftp = open_sftp_channel(ssh)
+            sftp = open_bulk_sftp_channel(ssh)
             try:
                 sftp.put(str(archive_path), remote_archive)
                 write_remote_token_file(sftp, remote_token, token)
@@ -665,7 +665,7 @@ async def deploy_worker(
             ) as temporary:
                 archive_path = Path(temporary.name)
             build_worker_bundle(project_root, archive_path)
-            sftp = open_sftp_channel(ssh)
+            sftp = open_bulk_sftp_channel(ssh)
             remote_archive = _staged_credential_path("gms-worker-setup.tar.gz")
             # 凭据暂存名随机化：固定名允许同主机低权用户预置 symlink 或
             # 抢在 chmod 前读取；随机名使预置不可行（见 _staged_credential_path）。

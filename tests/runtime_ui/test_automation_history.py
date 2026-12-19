@@ -665,3 +665,77 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             expect(page.locator('#automation-events')).to_be_visible()
         finally:
             page.close()
+
+    def test_build_log_incremental_append_debounced_filter_and_archived_poll_skip(self):
+        page = self.new_page()
+        self.mock_history(page)
+        state = {
+            'status': 'running',
+            'archive': 'pending',
+            'text': 'alpha line\n' + ('noise filler line\n' * 4200),
+            'complete': False,
+            'job_calls': 0,
+            'log_calls': 0,
+        }
+
+        def build_job_detail(route):
+            state['job_calls'] += 1
+            route.fulfill(json={'success': True, 'data': {
+                'id': 'build-one', 'status': state['status'],
+                'automation_run_id': 'run-new',
+                'log_archive': {'state': state['archive']},
+            }})
+
+        def build_job_log(route):
+            state['log_calls'] += 1
+            route.fulfill(json=_build_log_page_response(
+                route.request.url, state['text'], complete=state['complete'],
+            ))
+
+        try:
+            page.route('**/api/automation/runs/run-new', lambda route: route.fulfill(
+                json={'success': True, 'data': {
+                    'id': 'run-new',
+                    'status': 'jenkins_building' if state['status'] == 'running' else 'completed',
+                    'current_stage': 'jenkins_building' if state['status'] == 'running' else 'completed',
+                    'permissions': {'can_manage': True},
+                }}))
+            page.route('**/api/automation/runs/run-new/trace', lambda route: route.fulfill(
+                json={'success': True, 'data': {'run_id': 'run-new', 'build_job_id': 'build-one'}}))
+            page.route('**/api/build/jobs/build-one', build_job_detail)
+            page.route('**/api/build/jobs/build-one/log?*', build_job_log)
+
+            self.open_history(page)
+            page.locator('#automation-runs button[data-click="loadEvents"]').click()
+            expect(page.locator('#build-log')).to_contain_text('alpha line')
+            # Marker attached to the initial text node proves incremental appends
+            # preserve existing DOM text nodes instead of rewriting the whole <pre>.
+            page.evaluate("""() => {
+                window.__firstBuildTextNode = document.querySelector('#build-log').firstChild;
+            }""")
+            state['text'] += 'Make update image ok!\n'
+            page.evaluate("loadBuildLog('build-one', {silent: true})")
+            expect(page.locator('#build-log')).to_contain_text('Make update image ok!')
+            self.assertTrue(page.evaluate(
+                "document.querySelector('#build-log').firstChild === window.__firstBuildTextNode"
+            ))
+
+            # Filtering a >=64 KiB log debounces cleanly and finds the exact line.
+            page.locator('#build-log-search').fill('Make update image')
+            expect(page.locator('#build-log')).to_have_text('Make update image ok!')
+            page.locator('#build-log-search').fill('')
+            expect(page.locator('#build-log')).to_contain_text('alpha line')
+
+            # Once terminal & archived with source_complete=true, silent polls make 0 requests.
+            state['status'] = 'completed'
+            state['archive'] = 'archived'
+            state['complete'] = True
+            page.evaluate("loadBuildLog('build-one', {silent: true})")
+            job_calls_after_complete = state['job_calls']
+            log_calls_after_complete = state['log_calls']
+            page.evaluate("loadBuildLog('build-one', {silent: true})")
+            self.assertEqual(state['job_calls'], job_calls_after_complete)
+            self.assertEqual(state['log_calls'], log_calls_after_complete)
+        finally:
+            page.close()
+

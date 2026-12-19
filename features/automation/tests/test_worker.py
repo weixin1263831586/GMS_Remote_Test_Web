@@ -502,6 +502,66 @@ class ControllerBuildArchiveTests(unittest.TestCase):
         asyncio.run(exercise())
         self.assertEqual(service.reconcile_log_archives.call_count, 2)
 
+    def test_advance_runs_sync_polls_stayed_run_once_while_advancing_other_runs(self):
+        from features.automation import worker
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.repository import AutomationStore
+        from features.automation.service import AutomationService
+
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            run_a = store.create_run(
+                AutomationRunCreateRequest(test_type="CTS").to_run_dict("run_stayed"),
+            )
+            store.update_run_if_status(
+                run_a["id"], "queued",
+                status="jenkins_queued", current_stage="jenkins_queued",
+            )
+            store.update_run_if_status(
+                run_a["id"], "jenkins_queued",
+                status="jenkins_building", current_stage="jenkins_building",
+            )
+            store.create_run(
+                AutomationRunCreateRequest(test_type="CTS").to_run_dict("run_ready"),
+            )
+            service = AutomationService(store=store, profiles_path=Path(tmp) / "profiles.json")
+
+            poll_calls: list[str] = []
+
+            class MixedExecutor:
+                def poll_build(self, run):
+                    poll_calls.append(run["id"])
+                    return {"success": True, "building": True}
+
+                def select_devices(self, run):
+                    return {"success": False, "retry": True, "error": "busy"}
+
+            orig_orch = service.orchestrator
+            from features.automation.orchestrator import AutomationOrchestrator
+
+            service.orchestrator = lambda _name='stub': AutomationOrchestrator(store, MixedExecutor())
+            try:
+                with patch("foundation.automation_port.advancement_paused", return_value=False):
+                    result = worker.advance_runs_sync({"executor": "stub"}, automation_service=service)
+            finally:
+                service.orchestrator = orig_orch
+
+            # run_stayed polls once (no back-to-back duplicate stage.poll), while
+            # run_ready still advances queued -> waiting_device -> stay in the same tick.
+            self.assertEqual(poll_calls, ["run_stayed"])
+            self.assertEqual(result["advanced_runs"], 3)
+            stayed_polls = [ev for ev in store.list_events("run_stayed") if ev.get("event_type") == "stage.poll"]
+            self.assertEqual(len(stayed_polls), 1)
+            self.assertEqual(store.get_run("run_ready")["status"], "waiting_device")
+
+    def test_worker_default_interval_is_5_seconds(self):
+        from features.automation import worker
+
+        with patch.object(worker, "config_manager") as cfg_mgr:
+            cfg_mgr.load_config.return_value = {}
+            cfg = worker._load_worker_config()
+        self.assertEqual(cfg["interval_seconds"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

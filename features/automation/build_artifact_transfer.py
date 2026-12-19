@@ -10,16 +10,22 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
-from foundation.private_config import atomic_binary_output
+from foundation.binary_transfer import (
+    RangeCallableSource,
+    publish_staged_file,
+    remove_stage_artifacts,
+    stage_resumable_binary,
+    sweep_stale_stage_partials,
+)
+from foundation.files import EvidenceFileChangedError
 from foundation.runtime_env import env_get
 
 
@@ -66,72 +72,21 @@ def _stage_part_path(target: Path, job_id: str, artifact_path: str, size: int) -
     return target.parent / f"{STAGE_PART_PREFIX}{identity}.tmp"
 
 
-def _report_staging_progress(
-    on_progress: Callable[[dict[str, Any]], None] | None,
-    *, downloaded: int, total: int, session_bytes: int, started: float,
-) -> None:
-    if on_progress is None:
-        return
-    elapsed = max(time.monotonic() - started, 1e-3)
-    on_progress({
-        "downloaded_bytes": downloaded,
-        "total_bytes": total,
-        "bytes_per_second": session_bytes / elapsed,
-        "elapsed_seconds": elapsed,
-    })
-
-
 def sweep_stale_artifact_staging(
     *,
     active_run_ids: set[str] | None = None,
     max_age_seconds: int = 1800,
 ) -> dict[str, int]:
-    """Remove abandoned private staging partials under ``artifact-stage``.
-
-    Restarting the Controller leaves ``.gms-*.tmp`` partials behind. A
-    resumable ``.gms-stage-*`` partial of an active run is preserved; legacy
-    random partials and partials of inactive runs older than the age threshold
-    are deleted. Published artifacts are never touched.
-    """
+    """Remove abandoned private staging partials under ``artifact-stage``."""
     from foundation.config import settings
 
-    root = settings.data_root / "automation" / "artifact-stage"
-    if not root.is_dir():
-        return {"removed_files": 0, "freed_bytes": 0}
-    active = active_run_ids or set()
-    cutoff = time.time() - max(60, int(max_age_seconds))
-    removed = freed = 0
-    for directory in root.iterdir():
-        if not directory.is_dir():
-            continue
-        is_active = directory.name in active
-        for path in directory.iterdir():
-            name = path.name
-            if not path.is_file() or not name.startswith(STAGE_TEMP_PREFIX):
-                continue
-            if not name.endswith(".tmp"):
-                continue
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            resumable = name.startswith(STAGE_PART_PREFIX)
-            if is_active and resumable:
-                continue
-            if stat.st_mtime >= cutoff:
-                continue
-            try:
-                path.unlink()
-            except OSError:
-                continue
-            removed += 1
-            freed += int(stat.st_size)
-        if not is_active and not any(directory.iterdir()):
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
-    return {"removed_files": removed, "freed_bytes": freed}
+    return sweep_stale_stage_partials(
+        settings.data_root / "automation" / "artifact-stage",
+        active_run_ids=active_run_ids,
+        part_prefix=STAGE_PART_PREFIX,
+        temp_prefix=STAGE_TEMP_PREFIX,
+        max_age_seconds=max(60, int(max_age_seconds)),
+    )
 
 
 class _ArtifactStageRejectedError(Exception):
@@ -163,17 +118,6 @@ def _jenkins_config_from_run(run: dict[str, Any], fallback: dict[str, Any]) -> d
             config[key] = jenkins[key]
     return config
 
-def _seek_source(source: Any, offset: int) -> bool:
-    """Continue an authorized stream at ``offset`` or report it must restart."""
-    seek = getattr(source, "seek", None)
-    if not callable(seek):
-        return False
-    try:
-        seek(offset)
-        return True
-    except Exception:
-        return False
-
 
 class BuildArtifactTransferMixin:
     """Only transfer/stage source artifacts; no device or job lifecycle."""
@@ -185,15 +129,7 @@ class BuildArtifactTransferMixin:
         *,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
-        """Stream an approved SSH build artifact onto the Controller.
-
-        The transfer writes a deterministic private partial and resumes from
-        its current length after an interrupted Controller restart. The partial
-        is published atomically only after ``open_build_artifact`` revalidated
-        the job on exit, so a rejected or late-failing read never replaces an
-        earlier staged file. Transport failures keep the partial for the next
-        attempt; rejections and source conflicts discard it.
-        """
+        """Stream an approved SSH build artifact onto the Controller via foundation."""
         from features.build import BuildArtifactConflictError, open_build_artifact
 
         target = None
@@ -207,7 +143,6 @@ class BuildArtifactTransferMixin:
             target = _artifact_stage_target(
                 str(run.get("id") or "ats"), Path(artifact_path).name
             )
-            target.parent.mkdir(parents=True, exist_ok=True)
             with open_build_artifact(
                 job_id,
                 artifact_path,
@@ -220,80 +155,40 @@ class BuildArtifactTransferMixin:
                         "SSH build artifact exceeds the ATS size limit"
                     )
                 part = _stage_part_path(target, job_id, artifact_path, int(size))
-                descriptor = os.open(part, os.O_RDWR | os.O_CREAT, 0o600)
-                with os.fdopen(descriptor, "r+b") as output:
-                    existing = os.fstat(output.fileno()).st_size
-                    if existing > size:
-                        os.ftruncate(output.fileno(), 0)
-                        existing = 0
-                    if existing and not _seek_source(source, existing):
-                        os.ftruncate(output.fileno(), 0)
-                        existing = 0
-                    digest = hashlib.sha256()
-                    if existing:
-                        output.seek(0)
-                        remaining = existing
-                        while remaining > 0:
-                            prefix = output.read(min(4 * 1024 * 1024, remaining))
-                            if not prefix:
-                                break
-                            digest.update(prefix)
-                            remaining -= len(prefix)
-                    output.seek(existing)
-                    started = time.monotonic()
-                    written = 0
-                    _report_staging_progress(
-                        on_progress, downloaded=existing, total=int(size),
-                        session_bytes=0, started=started,
-                    )
-                    while chunk := source.read(4 * 1024 * 1024):
-                        written += len(chunk)
-                        if existing + written > int(size) or existing + written > limit:
-                            raise ValueError(
-                                "SSH build artifact size changed during transfer: "
-                                f"expected {size}, got {existing + written}"
-                            )
-                        digest.update(chunk)
-                        output.write(chunk)
-                        _report_staging_progress(
-                            on_progress, downloaded=existing + written,
-                            total=int(size), session_bytes=written, started=started,
-                        )
-                    if existing + written != int(size):
-                        raise ValueError(
-                            "SSH build artifact size changed during transfer: "
-                            f"expected {size}, got {existing + written}"
-                        )
-                    output.flush()
-                    os.fsync(output.fileno())
+                staged = stage_resumable_binary(
+                    source,
+                    target_path=target,
+                    part_path=part,
+                    size=int(size),
+                    max_bytes=limit,
+                    source_identity=f"{job_id}\0{artifact_path}\0{int(size)}",
+                    on_progress=on_progress,
+                    compute_sha256=True,
+                    auto_publish=False,
+                    keep_partial_on_error=True,
+                )
             # open_build_artifact revalidated the job when the block exited;
             # only now may the complete partial replace the published target.
-            os.replace(part, target)
+            publish_staged_file(staged.part_path, target)
             part = None
             return {
                 "success": True,
                 "firmware_path": str(target),
                 "cleanup_path": str(target),
-                "size_bytes": int(size),
-                "sha256": digest.hexdigest(),
+                "size_bytes": staged.size_bytes,
+                "sha256": staged.sha256,
             }
         except _ArtifactStageRejectedError as exc:
             discard_part = True
             return {"success": False, "error": str(exc)}
-        except BuildArtifactConflictError as exc:
-            discard_part = True
-            return {"success": False, "error": f"Failed to stage build artifact on Controller: {exc}"}
-        except ValueError as exc:
+        except (BuildArtifactConflictError, EvidenceFileChangedError, ValueError) as exc:
             discard_part = True
             return {"success": False, "error": f"Failed to stage build artifact on Controller: {exc}"}
         except Exception as exc:
             return {"success": False, "error": f"Failed to stage build artifact on Controller: {exc}"}
         finally:
             if part is not None and discard_part:
-                try:
-                    part.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                remove_stage_artifacts(part)
 
     def _stage_http_artifact(
         self,
@@ -302,7 +197,7 @@ class BuildArtifactTransferMixin:
         *,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
-        """Stream a Jenkins artifact to the Controller without buffering it."""
+        """Stream a Jenkins artifact to the Controller via foundation."""
         response = None
         try:
             jenkins = _jenkins_config_from_run(run, self.jenkins_config)
@@ -324,33 +219,28 @@ class BuildArtifactTransferMixin:
                 return {"success": False, "error": "HTTP artifact exceeds the ATS size limit"}
             filename = Path(requested.path.rstrip("/")).name or "update.img"
             target = _artifact_stage_target(str(run.get("id") or "ats"), filename)
-            digest = hashlib.sha256()
-            total = 0
-            started = time.monotonic()
-            with atomic_binary_output(target) as output:
-                for chunk in response.iter_content(chunk_size=4 * 1024 * 1024):
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > limit:
-                        raise ValueError("HTTP artifact exceeds the ATS size limit")
-                    digest.update(chunk)
-                    output.write(chunk)
-                    if declared_size:
-                        _report_staging_progress(
-                            on_progress, downloaded=total, total=declared_size,
-                            session_bytes=total, started=started,
-                        )
-                if not total:
-                    raise ValueError('HTTP artifact is empty')
-                if declared_size and total != declared_size:
-                    raise ValueError(f'HTTP artifact is incomplete: expected {declared_size}, got {total}')
+            part = target.parent / f"{STAGE_TEMP_PREFIX}http-{uuid.uuid4().hex}.part"
+            staged = stage_resumable_binary(
+                RangeCallableSource(
+                    lambda _off, _len: response.iter_content(chunk_size=1024 * 1024),
+                    size=declared_size if declared_size > 0 else None,
+                    allow_parallel=False,
+                ),
+                target_path=target,
+                part_path=part,
+                size=declared_size if declared_size > 0 else None,
+                max_bytes=limit,
+                on_progress=on_progress,
+                compute_sha256=True,
+                auto_publish=True,
+                keep_partial_on_error=False,
+            )
             return {
                 "success": True,
-                "firmware_path": str(target),
-                "cleanup_path": str(target),
-                "size_bytes": total,
-                "sha256": digest.hexdigest(),
+                "firmware_path": str(staged.target_path),
+                "cleanup_path": str(staged.target_path),
+                "size_bytes": staged.size_bytes,
+                "sha256": staged.sha256,
             }
         except Exception as exc:
             return {"success": False, "error": f"Failed to stage HTTP artifact on Controller: {exc}"}

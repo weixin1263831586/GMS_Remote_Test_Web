@@ -551,7 +551,7 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 190px; }
     border-radius: 0;
     background: var(--darker-bg);
     color: var(--text);
-
+    contain: layout style;
 
     line-height: 1.5;
 }

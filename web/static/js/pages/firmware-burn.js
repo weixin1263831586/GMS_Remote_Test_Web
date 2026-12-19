@@ -327,8 +327,6 @@ async function submitFirmwareBurn() {
                 selectedFirmwareFile,
                 `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`,
                 {
-                    chunkSize: 32 * 1024 * 1024,
-                    concurrent: 4,
                     resume: true,
                     checkExisting: true,
                     uploadId,

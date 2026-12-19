@@ -95,13 +95,32 @@ class AutomationOrchestrator:
         # Diagnostic label only: the execution authority is the fence token the
         # shared registry issues for each attempt.
         self.claim_owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        self.last_advance_transitioned = False
 
-    def advance_next(self) -> dict[str, Any] | None:
-        run = self.store.claim_next_active(issue_fence)
+    def advance_next(
+        self, *, exclude_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> dict[str, Any] | None:
+        run = (
+            self.store.claim_next_active(issue_fence, exclude_ids=exclude_ids)
+            if exclude_ids
+            else self.store.claim_next_active(issue_fence)
+        )
         if not run:
+            self.last_advance_transitioned = False
             return None
+        before_status = run.get("status")
+        before_version = int(run.get("state_version") or 0)
         try:
-            return self._advance_with_heartbeat(run)
+            updated = self._advance_with_heartbeat(run)
+            self.last_advance_transitioned = bool(
+                updated
+                and (
+                    updated.get("status") != before_status
+                    or int(updated.get("state_version") or 0) != before_version
+                    or updated.get("status") in TERMINAL_STATUSES
+                )
+            )
+            return updated
         finally:
             self.store.release_claim(run["id"], run["lease_owner"])
 
@@ -710,14 +729,22 @@ class AutomationOrchestrator:
                     )
                 return self._stay(run, "GMS test is still running", result,
                                   attempt_id=result.get("attempt_id", run.get("attempt_id", "")))
+            pending_report = result.pop("report", None)
+            transition_kwargs: dict[str, Any] = {
+                "report_timestamp": result.get("report_timestamp", ""),
+                "report_id": result.get("report_id", ""),
+                "attempt_id": result.get("attempt_id", run.get("attempt_id", "")),
+            }
+            if isinstance(pending_report, dict):
+                transition_kwargs["result_json"] = self._merged_result_json(
+                    run, {"_pending_report": pending_report},
+                )
             return self._transition(
                 run,
                 RUN_STATUS_REPORT_COLLECTING,
                 "Test completed, collecting report",
                 result,
-                report_timestamp=result.get("report_timestamp", ""),
-                report_id=result.get("report_id", ""),
-                attempt_id=result.get("attempt_id", run.get("attempt_id", "")),
+                **transition_kwargs,
             )
         if status == RUN_STATUS_REPORT_COLLECTING:
             result = self.executor.collect_report(run)
@@ -735,9 +762,11 @@ class AutomationOrchestrator:
                 report_timestamp=result.get("report_timestamp", ""),
                 report_id=result.get("report_id", run.get("report_id", "")),
                 test_summary_json=self._report_snapshot(run, result.get('report') or {}, collected=True),
-                result_json=self._merged_result_json(run, {
-                    "report_receipt": result.get("provenance") or {},
-                }),
+                result_json=self._merged_result_json(
+                    run,
+                    {"report_receipt": result.get("provenance") or {}},
+                    drop=("_pending_report",),
+                ),
             )
         if status == RUN_STATUS_ANALYZING:
             result = self.executor.analyze_report(run)
@@ -941,13 +970,20 @@ class AutomationOrchestrator:
         return json.dumps(summary, ensure_ascii=False, separators=(',', ':'))
 
     @staticmethod
-    def _merged_result_json(run: dict[str, Any], addition: dict[str, Any]) -> str:
+    def _merged_result_json(
+        run: dict[str, Any],
+        addition: dict[str, Any],
+        *,
+        drop: tuple[str, ...] = (),
+    ) -> str:
         try:
             current = json.loads(run.get("result_json") or "{}")
         except (TypeError, json.JSONDecodeError):
             current = {}
         if not isinstance(current, dict):
             current = {}
+        for key in drop:
+            current.pop(key, None)
         current.update(addition)
         return json.dumps(current, ensure_ascii=False, separators=(",", ":"))
 

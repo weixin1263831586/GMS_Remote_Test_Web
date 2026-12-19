@@ -14,7 +14,7 @@ import scp
 
 from foundation.error_model import ApiError
 from foundation.log_setup import call_in_context
-from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_connection import open_bulk_sftp_channel, stream_sftp_range
 
 from . import runtime
 
@@ -195,10 +195,22 @@ async def download_remote_firmware(ssh, remote_path: str, local_path: str) -> No
     """Copy a test-host firmware file onto the Controller filesystem."""
 
     def _get() -> None:
-        sftp = open_sftp_channel(ssh)
+        sftp = open_bulk_sftp_channel(ssh)
         try:
-            with open(local_path, "r+b") as destination:
-                sftp.getfo(remote_path, destination)
+            total = int(sftp.stat(remote_path).st_size or 0)
+            with open(local_path, "wb") as destination:
+                if total > 0:
+                    written = 0
+                    with sftp.open(remote_path, "rb") as source:
+                        for chunk in stream_sftp_range(source, 0, total):
+                            destination.write(chunk)
+                            written += len(chunk)
+                    if written != total:
+                        raise OSError(
+                            f"Short SFTP read for {remote_path}: expected {total}, got {written}"
+                        )
+                else:
+                    sftp.getfo(remote_path, destination)
         finally:
             sftp.close()
 

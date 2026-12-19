@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 import os
-import select
+import selectors
 import signal
 import subprocess
 import threading
@@ -168,7 +168,8 @@ def process_identity_matches(process_id: str, process_start: str) -> bool:
     fields = _stat_fields(pid)
     if fields and fields[0] == 'Z':
         return False
-    recorded, current = process_start_token(pid), str(process_start or '')
+    recorded = fields[19] if fields else ''
+    current = str(process_start or '')
     if recorded and current:
         return recorded == current
     # A live process with inaccessible start metadata cannot be proven gone.
@@ -374,8 +375,15 @@ def run_local_command(
     except Exception as exc:
         if process is not None:
             _kill_process_group(process)
+        message = redact_sensitive_text(exc)
+        if text:
+            return CommandResult(
+                stdout=bounds['stdout'].text(), stderr=message, code=-1,
+            )
         return CommandResult(
-            stdout=bounds['stdout'].text(), stderr=redact_sensitive_text(exc), code=-1,
+            stdout_bytes=bounds['stdout'].text(),
+            stderr_bytes=message.encode('utf-8', errors='replace'),
+            code=-1,
         )
 
 
@@ -403,21 +411,27 @@ def run_checked_command(
     ``stderr_bytes`` (git blobs, firmware tooling) under the same retention
     limit.
     """
+    bounds = _result_bounds(max_output_chars, text=text)
+    process = open_process_group(
+        argv,
+        stdin=subprocess.PIPE if input_text is not None else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=text,
+        env=env,
+        cwd=cwd,
+    )
     try:
-        result = run_local_command(
-            argv, timeout, env=env, cwd=cwd, input_text=input_text, text=text,
-            max_output_chars=max_output_chars,
+        result = _run_bounded(
+            process, timeout=timeout, bounds=bounds, input_text=input_text,
         )
-    except OSError:
+    except Exception:
+        _kill_process_group(process)
         raise
     stdout = result.stdout if text else result.stdout_bytes
     stderr = result.stderr if text else result.stderr_bytes
     if result.timed_out:
         raise subprocess.TimeoutExpired(argv, timeout, output=stdout, stderr=stderr)
-    if result.code == -1 and stderr and not stdout:
-        # Popen could not start the process (missing binary, bad permission).
-        detail = stderr if text else stderr.decode("utf-8", "replace")
-        raise FileNotFoundError(detail)
     if check and result.code != 0:
         raise subprocess.CalledProcessError(result.code, argv, stdout, stderr)
     return result
@@ -522,33 +536,34 @@ def run_local_stream(
         )
         deadline = time.monotonic() + timeout
         fd = process.stdout.fileno()
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                _kill_process_group(process)
-                return CommandResult(
-                    stdout=tail.decode('utf-8', errors='replace'),
-                    stderr='Command cancelled', code=-1,
-                )
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(argv, timeout)
-            # A cancellation watcher needs a bounded select wait to notice it.
-            wait = min(remaining, 0.2) if cancel_event is not None else remaining
-            readable, _, _ = select.select([fd], [], [], wait)
-            if not readable:
-                if cancel_event is None:
+        with selectors.DefaultSelector() as selector:
+            selector.register(fd, selectors.EVENT_READ)
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    _kill_process_group(process)
+                    return CommandResult(
+                        stdout=tail.decode('utf-8', errors='replace'),
+                        stderr='Command cancelled', code=-1,
+                    )
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise subprocess.TimeoutExpired(argv, timeout)
-                continue
-            chunk = os.read(fd, 64 * 1024)
-            if not chunk:
-                break
-            tail = (tail + chunk)[-tail_bytes:]
-            *lines, pending = (pending + chunk).split(b'\n')
-            for line in lines:
-                deliver(line)
-            if len(pending) >= 64 * 1024:
-                deliver(pending)
-                pending = b''
+                # A cancellation watcher needs a bounded wait to notice it.
+                wait = min(remaining, 0.2) if cancel_event is not None else remaining
+                if not selector.select(wait):
+                    if cancel_event is None:
+                        raise subprocess.TimeoutExpired(argv, timeout)
+                    continue
+                chunk = os.read(fd, 64 * 1024)
+                if not chunk:
+                    break
+                tail = (tail + chunk)[-tail_bytes:]
+                *lines, pending = (pending + chunk).split(b'\n')
+                for line in lines:
+                    deliver(line)
+                if len(pending) >= 64 * 1024:
+                    deliver(pending)
+                    pending = b''
         if pending:
             deliver(pending)
         code = process.wait(timeout=max(0, deadline - time.monotonic()))
@@ -603,14 +618,15 @@ def stop_detached_process(process: subprocess.Popen, *, timeout: float = 3.0) ->
     """
     if process.poll() is not None:
         return
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGTERM)
     try:
         process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=timeout)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=timeout)
 
 
 PROCESS_STOP_GRACE_SECONDS = 5.0

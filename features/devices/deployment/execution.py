@@ -14,7 +14,7 @@ import paramiko
 from foundation.command_result import remote_work_unconfirmed
 from foundation.error_model import ApiError
 from foundation.files import sha256_file
-from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_connection import open_bulk_sftp_channel
 from foundation.ssh_executor import ssh_executor
 
 
@@ -92,7 +92,7 @@ def install(ssh, payload: dict, artifact: Path, check_claim=lambda: None):
     run(ssh, ["mkdir", "-m", "700", directory])
     try:
         try:
-            with open_sftp_channel(ssh) as sftp:
+            with open_bulk_sftp_channel(ssh) as sftp:
                 sftp.get_channel().settimeout(300)
                 sftp.put(str(artifact), remote)
         except (OSError, EOFError, paramiko.SSHException) as exc:

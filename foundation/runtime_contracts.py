@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from typing import Any, Protocol
 
-from paramiko import SFTPClient, SSHClient
+from paramiko import SSHClient
 from pydantic import BaseModel, Field, model_validator
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -97,8 +97,6 @@ class SSHManagerContract(Protocol):
     def async_optional_connection(
         self, config: dict[str, Any],
     ) -> AbstractAsyncContextManager[SSHClient | None]: ...
-
-    def optimize_sftp_performance(self, sftp: SFTPClient) -> None: ...
 
 
 class SSHAsyncManagerContract(Protocol):

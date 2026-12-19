@@ -582,6 +582,44 @@ class HttpAutomationExecutorTests(unittest.TestCase):
         self.assertEqual(result["success"], True)
         self.assertEqual(result["report_timestamp"], "cluster-job-1")
         self.assertEqual(result["report_id"], "cluster:job-1:attempt-1")
+        self.assertEqual(result["report"]["report_id"], "cluster:job-1:attempt-1")
+
+    def test_poll_test_to_collect_report_avoids_duplicate_reports_list_call(self):
+        from features.automation.executors import HttpAutomationExecutor
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.orchestrator import AutomationOrchestrator
+        from features.automation.repository import AutomationStore
+        from features.automation.tests.run_seed import seed_run
+
+        session = FakeSession()
+        session.queue(FakeResponse(json_data={"success": True, "job": {
+            "id": "job-1", "status": "completed", "assigned_worker_id": "worker-246",
+            "current_attempt_id": "attempt-1",
+        }}))
+        session.queue(FakeResponse(json_data={"reports": [{
+            "timestamp": "cluster-job-1", "report_id": "cluster:job-1:attempt-1",
+            "cluster_job_id": "job-1", "attempt_id": "attempt-1",
+            "automation_run_id": "ats_nodup", "worker_id": "worker-246",
+        }]}))
+        executor = HttpAutomationExecutor(base_url="http://127.0.0.1:5001", session=session)
+        with TemporaryDirectory() as tmp:
+            store = AutomationStore(Path(tmp) / "automation.sqlite3")
+            store.create_run(AutomationRunCreateRequest(test_type="CTS").to_run_dict("ats_nodup"))
+            seed_run(
+                store, "ats_nodup", status="test_running", current_stage="test_running",
+                worker_id="worker-246", cluster_job_id="job-1", attempt_id="attempt-1",
+            )
+            orch = AutomationOrchestrator(store, executor)
+            # Step 1: poll_test transitions test_running -> report_collecting
+            orch.advance_next()
+            # Step 2: collect_report transitions report_collecting -> analyzing without a 2nd /api/reports/list call
+            executor.analyze_report = lambda _run: {"success": True}
+            orch.advance_next()
+            list_calls = [call for call in session.calls if "/api/reports/list" in call[1]]
+            self.assertEqual(len(list_calls), 1)
+            stored = store.get_run("ats_nodup")
+            self.assertEqual(stored["status"], "analyzing")
+            self.assertNotIn("_pending_report", json.loads(stored["result_json"] or "{}"))
 
     def test_collect_report_waits_for_exact_job_instead_of_using_latest(self):
         from features.automation.executors import HttpAutomationExecutor

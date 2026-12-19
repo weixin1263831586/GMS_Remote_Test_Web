@@ -22,12 +22,6 @@ from foundation.ssh_pool import SSHConnectionPool, SSHLease, close_ssh, connecti
 
 logger = logging.getLogger(__name__)
 
-# SFTP 性能优化常量
-SFTP_TIMEOUT_SECONDS = 300
-SFTP_WINDOW_SIZE = 2147483647
-SFTP_REKEY_BYTES = pow(2, 40)  # 减少重新密钥协商频率
-SFTP_REKEY_PACKETS = pow(2, 40)
-
 # Windows SSHD 安装命令常量
 SSHD_INSTALL_CMD = 'Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0'
 SSHD_START_CMD = 'Start-Service sshd'
@@ -336,13 +330,6 @@ class SSHManager:
         else:
             if ssh is not None:
                 await asyncio.to_thread(self.return_connection, ssh)
-
-    def optimize_sftp_performance(self, sftp):
-        """配置 SFTP 超时、窗口和重新密钥阈值。"""
-        sftp.get_channel().settimeout(SFTP_TIMEOUT_SECONDS)
-        sftp.get_channel().transport.window_size = SFTP_WINDOW_SIZE
-        sftp.get_channel().transport.packetizer.REKEY_BYTES = SFTP_REKEY_BYTES
-        sftp.get_channel().transport.packetizer.REKEY_PACKETS = SFTP_REKEY_PACKETS
 
 
 ssh_manager = SSHManager()

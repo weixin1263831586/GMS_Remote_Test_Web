@@ -1541,6 +1541,7 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
                 "attempt_id": job.get("current_attempt_id", ""),
                 "report_timestamp": matched.get("timestamp", ""),
                 "report_id": matched.get("report_id") or matched.get("timestamp", ""),
+                "report": matched,
             }
         return {
             "success": False,
@@ -1629,32 +1630,42 @@ class HttpAutomationExecutor(BuildArtifactTransferMixin, RecoveryExecutorMixin):
         report_timestamp = str(run.get("report_timestamp") or "")
         if not cluster_job_id and not report_timestamp:
             return {"success": False, "error": "Automation run has no exact report correlation"}
-        params = {
-            "cluster_job_id": cluster_job_id,
-            "attempt_id": run.get("attempt_id", ""),
-            "automation_run_id": run.get("id", ""),
-            "report_timestamp": report_timestamp,
-        }
-        response = self.session.get(
-            self._url("/api/reports/list"), params=params,
-            headers=self._auth_headers(run), timeout=30,
-        )
-        data = self._json_response(response)
-        if not data.get("success"):
-            return data
-        reports = data.get("response", {}).get("reports") or data.get("response", {}).get("data", {}).get("reports") or []
-        if not reports:
-            return {
-                "success": False,
-                "retry": True,
-                "error": "The exact Cluster Job report has not been indexed yet",
-            }
-        report = next((item for item in reports
-                       if item.get("cluster_job_id") == cluster_job_id
-                       and item.get("attempt_id") == run.get("attempt_id")
-                       and item.get("automation_run_id") == run.get("id")), None)
+        cached = _run_result(run).get("_pending_report")
+        report: dict[str, Any] | None = None
+        if (
+            isinstance(cached, dict)
+            and cached.get("cluster_job_id") == cluster_job_id
+            and cached.get("attempt_id") == run.get("attempt_id")
+            and cached.get("automation_run_id") == run.get("id")
+        ):
+            report = cached
         if report is None:
-            return {"success": False, "error": "Report does not match the run, job and attempt"}
+            params = {
+                "cluster_job_id": cluster_job_id,
+                "attempt_id": run.get("attempt_id", ""),
+                "automation_run_id": run.get("id", ""),
+                "report_timestamp": report_timestamp,
+            }
+            response = self.session.get(
+                self._url("/api/reports/list"), params=params,
+                headers=self._auth_headers(run), timeout=30,
+            )
+            data = self._json_response(response)
+            if not data.get("success"):
+                return data
+            reports = data.get("response", {}).get("reports") or data.get("response", {}).get("data", {}).get("reports") or []
+            if not reports:
+                return {
+                    "success": False,
+                    "retry": True,
+                    "error": "The exact Cluster Job report has not been indexed yet",
+                }
+            report = next((item for item in reports
+                           if item.get("cluster_job_id") == cluster_job_id
+                           and item.get("attempt_id") == run.get("attempt_id")
+                           and item.get("automation_run_id") == run.get("id")), None)
+            if report is None:
+                return {"success": False, "error": "Report does not match the run, job and attempt"}
         # The Cluster index copies these identities from the authorized job
         # request. A matching attempt cannot override contradictory provenance.
         for field, expected in (

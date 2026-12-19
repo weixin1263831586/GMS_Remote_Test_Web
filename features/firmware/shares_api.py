@@ -22,12 +22,14 @@ from starlette.concurrency import run_in_threadpool
 
 from features.auth import require_elevated_admin_when_auth_required
 from features.users import get_client_username_from_request
+from foundation.binary_transfer import RangeCallableSource, stage_resumable_binary
 from foundation.error_model import ApiError
+from foundation.files import EvidenceFileChangedError
 from foundation.private_config import atomic_write_json
 from foundation.responses import error_response, success_response
 from foundation.runtime_env import env_get
 from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
+from foundation.ssh_connection import open_bulk_sftp_channel, open_ssh_connection, stream_sftp_range
 from foundation.ssh_pool import close_ssh
 
 from . import runtime
@@ -274,7 +276,7 @@ def _sftp_client(host: str, user: str | None, config: dict[str, Any], password: 
             connect_kwargs["allow_agent"] = False
             connect_kwargs["look_for_keys"] = False
             client = open_ssh_connection(**connect_kwargs)
-        sftp = open_sftp_channel(client)
+        sftp = open_bulk_sftp_channel(client)
         try:
             yield sftp, creds
         finally:
@@ -406,24 +408,13 @@ def _remote_file_iterator(
         resolved = _canonicalize_remote_path(sftp, path, config, (remote_home,))
         with sftp.open(resolved, "rb") as remote_file:
             remote_file.settimeout(_DOWNLOAD_READ_TIMEOUT)
-            offset = start
-            remaining = length
-            while remaining > 0:
-                size = min(_DOWNLOAD_CHUNK_SIZE, remaining)
-                # Paramiko splits each window into 32 KiB READ requests. Keep
-                # them in flight together, without prefetching a whole image's
-                # offsets/buffers into memory (images can exceed 20 GiB).
-                chunk = next(remote_file.readv(
-                    [(offset, size)],
-                    max_concurrent_prefetch_requests=_DOWNLOAD_CONCURRENCY,
-                ))
-                if not chunk:
-                    break
-                offset += len(chunk)
-                remaining -= len(chunk)
-                yield chunk
-                if len(chunk) != size:
-                    break
+            yield from stream_sftp_range(
+                remote_file,
+                start,
+                length,
+                read_size=_DOWNLOAD_CHUNK_SIZE,
+                max_concurrent_requests=_DOWNLOAD_CONCURRENCY,
+            )
 
 
 @router.get("/api/firmware-shares")
@@ -763,8 +754,6 @@ def resolve_firmware_share_record(
     大小与 SHA-256，供 automation 状态机按既有 ``artifact_path`` 链路烧写。
     不放宽任意 HTTP URL，不做未经校验的网络下载。
     """
-    import hashlib
-
     from foundation.config import settings
 
     snapshot = firmware_share_record_snapshot(share_id)
@@ -801,48 +790,59 @@ def resolve_firmware_share_record(
     stage_root = settings.data_root / "automation" / "artifact-stage" / stage_key
     stage_root.mkdir(parents=True, exist_ok=True)
     target = stage_root / _safe_filename(info["filename"])
-    temporary = stage_root / f".{target.name}.{uuid.uuid4().hex}.part"
-    digest = hashlib.sha256()
-    total = 0
-    started = time.monotonic()
+    # 使用 .gms- 前缀确保进程异常崩溃时可被 sweep_stale_stage_partials 统一回收。
+    temporary = stage_root / f".gms-share-{uuid.uuid4().hex}.part"
+    declared_size = int(info["size"])
+    initial_mtime = info.get("mtime")
+    limit = min(declared_size, max_bytes)
 
-    def report_progress() -> None:
-        if on_progress is not None:
-            elapsed = max(0.0, time.monotonic() - started)
-            on_progress({
-                "downloaded_bytes": total, "total_bytes": int(info["size"]),
-                "elapsed_seconds": elapsed,
-                "bytes_per_second": total / elapsed if elapsed > 0 else 0,
-            })
+    def _verify_share_unchanged() -> None:
+        if initial_mtime is None:
+            return
+        current = _stat_remote(
+            snapshot["host"], snapshot.get("user"), snapshot["path"], config,
+            password=password,
+        )
+        if int(current.get("size") or 0) != declared_size or current.get("mtime") != initial_mtime:
+            raise EvidenceFileChangedError("远端共享固件在下载期间发生变更")
 
+    # _remote_file_iterator 内部每次调用会独立建连 SFTP 且已启用 32 并发 readv 流水线；
+    # 关闭 RangeCallableSource 的分片并行以避免大文件触发上百次 SSH 握手风暴。
+    source = RangeCallableSource(
+        lambda offset, length: _remote_file_iterator(
+            snapshot["host"], snapshot.get("user"), snapshot["path"], config,
+            offset, length, password=password,
+        ),
+        size=declared_size,
+        allow_parallel=False,
+        pre_verify=_verify_share_unchanged,
+    )
     try:
-        report_progress()
-        with temporary.open("xb") as output:
-            for chunk in _remote_file_iterator(
-                snapshot["host"], snapshot.get("user"), snapshot["path"], config,
-                0, int(info["size"]), password=password,
-            ):
-                total += len(chunk)
-                if total > min(int(info["size"]), max_bytes):
-                    return {"ok": False, "reason": "固件下载内容超过声明大小或 ATS 限制"}
-                output.write(chunk)
-                digest.update(chunk)
-                report_progress()
-        if total != int(info["size"]):
-            return {"ok": False, "reason": f"固件下载不完整: 期望 {info['size']}，实际 {total}"}
-        temporary.replace(target)
-    except (TimeoutError, ConnectionError):
-        # The temporary file is removed below; no partially downloaded
-        # artifact becomes visible, so retrying this read is safe.
+        staged = stage_resumable_binary(
+            source,
+            target_path=target,
+            part_path=temporary,
+            size=declared_size,
+            max_bytes=limit,
+            on_progress=on_progress,
+            compute_sha256=True,
+            auto_publish=True,
+            keep_partial_on_error=False,
+        )
+    except (ValueError, EvidenceFileChangedError) as exc:
+        return {"ok": False, "reason": str(exc)}
+    except (TimeoutError, ConnectionError, _RemoteTimeoutError):
+        # The temporary file is removed by stage_resumable_binary; no
+        # partially downloaded artifact becomes visible, so retrying is safe.
         return {"ok": False, "reason": "固件下载连接中断或超时", "retry": True}
-    finally:
-        temporary.unlink(missing_ok=True)
+    except _RemoteAccessError as exc:
+        return {"ok": False, "reason": str(exc)}
     return {
         "ok": True,
-        "firmware_path": str(target),
-        "filename": target.name,
-        "size": total,
-        "sha256": digest.hexdigest(),
+        "firmware_path": str(staged.target_path),
+        "filename": staged.target_path.name,
+        "size": staged.size_bytes,
+        "sha256": staged.sha256,
         "share_id": share_id,
     }
 

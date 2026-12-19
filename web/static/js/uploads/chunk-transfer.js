@@ -25,6 +25,9 @@ function chunkUploadHttpError(status, result) {
 // 暂存状态查询是纯元数据读取，正常瞬间返回；响应迟迟不到说明连接或
 // 服务端已卡住，中止后由调用方重试，不再无限等待。
 const STATUS_RESPONSE_TIMEOUT_MS = 60 * 1000;
+// 与后端 foundation/uploads.py 保持一致的统一分片策略（32 MiB / 4 并发）。
+export const DEFAULT_CHUNK_SIZE_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_CHUNK_CONCURRENCY = 4;
 
 /**
  * 分块上传大文件
@@ -35,11 +38,11 @@ const STATUS_RESPONSE_TIMEOUT_MS = 60 * 1000;
  */
 export async function uploadFileInChunks(file, url, options = {}) {
     const {
-        chunkSize = 32 * 1024 * 1024, // 32MB per chunk (优化：更大块减少开销)
+        chunkSize = DEFAULT_CHUNK_SIZE_BYTES,
         maxRetries = 3,
         onProgress = null,
         onChunkProgress = null,
-        concurrent = 8, // 并发上传数 (增加并发)
+        concurrent = DEFAULT_CHUNK_CONCURRENCY,
         resume = false, // 是否支持断点续传
         uploadId: providedUploadId = '',
         contentFingerprint = '',
@@ -298,7 +301,8 @@ export async function uploadFileWithProgress(file, url, options = {}) {
         onComplete = null,
         onError = null,
         useChunkUpload = true, // 是否使用分块上传
-        chunkSize = 8 * 1024 * 1024, // 8MB
+        chunkSize = DEFAULT_CHUNK_SIZE_BYTES,
+        concurrent = DEFAULT_CHUNK_CONCURRENCY,
         signal
     } = options;
 
@@ -316,7 +320,7 @@ export async function uploadFileWithProgress(file, url, options = {}) {
             chunkSize,
             onProgress,
             signal,
-            concurrent: 8
+            concurrent
         });
 
         if (onComplete) onComplete(result);

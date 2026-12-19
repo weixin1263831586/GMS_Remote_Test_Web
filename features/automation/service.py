@@ -850,8 +850,16 @@ class AutomationService:
         )
         return run
 
-    def worker_tick(self, executor_name: str = 'stub'):
-        return self.orchestrator(executor_name).advance_next()
+    def worker_tick(
+        self,
+        executor_name: str = 'stub',
+        *,
+        exclude_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+    ):
+        orch = self.orchestrator(executor_name)
+        result = orch.advance_next(exclude_ids=exclude_ids) if exclude_ids else orch.advance_next()
+        self._last_worker_tick_transitioned = getattr(orch, 'last_advance_transitioned', None)
+        return result
 
     def schedule_tick(self):
         from .planning import AutomationPlanner

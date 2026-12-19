@@ -42,7 +42,7 @@ from foundation.remote_execution import (
     reconcile_remote_execution,
     remote_confirmation,
 )
-from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
+from foundation.ssh_connection import open_bulk_sftp_channel, open_sftp_channel, open_ssh_connection
 from foundation.ssh_pool import close_ssh
 from foundation.tasks import run_owned_thread
 
@@ -175,7 +175,7 @@ def sftp_mkdir_chain(sftp, remote_dir: str) -> None:
 
 def sftp_upload(ssh, local_path: str, remote_path: str,
                 remote_dir: str) -> None:
-    sftp = open_sftp_channel(ssh)
+    sftp = open_bulk_sftp_channel(ssh)
     try:
         sftp_mkdir_chain(sftp, remote_dir)
         sftp.put(local_path, remote_path)

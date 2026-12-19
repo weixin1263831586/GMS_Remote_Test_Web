@@ -69,9 +69,11 @@ async function readEvents(runId, signal, open, expectedJobId, view) {
     qs('automation-runs').querySelectorAll('.task-row').forEach(el => el.classList.remove('active'));
     const card = [...qs("automation-runs").querySelectorAll(".task-row")].find(row => row.dataset.runKey === runId);
     if (card) card.classList.add('active');
-    const [data, trace] = await Promise.all([
+    const [data, trace, progressResult] = await Promise.all([
         api(`/api/automation/runs/${encodeURIComponent(runId)}/timeline`, {signal}),
         api(`/api/automation/runs/${encodeURIComponent(runId)}/trace`, {signal}).catch(() => null),
+        api(`/api/automation/runs/${encodeURIComponent(runId)}/progress`, {signal})
+            .then(value => ({ok: true, value}), () => ({ok: false})),
     ]);
     if (selectedRunId !== runId || signal?.aborted) return;
     if (data.run_id && data.run_id !== runId) throw new Error('运行时间线与任务不匹配');
@@ -82,14 +84,13 @@ async function readEvents(runId, signal, open, expectedJobId, view) {
     renderRunSummary(run, selectedRunTrace);
     renderRunTrace(run, selectedRunTrace);
     await Promise.all([renderRunLogLinks(selectedRunTrace, signal), alerts]);
-    try {
-        const progress = await api(`/api/automation/runs/${encodeURIComponent(runId)}/progress`, {signal});
-        if (!signal.aborted && selectedRunId === runId) renderLiveProgress(progress);
-    } catch (_) {
-        if (!signal?.aborted && selectedRunId === runId) {
-            qs('ats-run-progress-note').hidden = true;
-            qs('automation-live-progress').innerHTML = '<div class="ui-empty-state">模块进度暂不可用，可查看原始日志。</div>';
-        }
+    if (progressResult.ok) {
+        if (!signal?.aborted && selectedRunId === runId) renderLiveProgress(progressResult.value);
+    } else if (!signal?.aborted && selectedRunId === runId) {
+        qs('ats-run-progress-note').hidden = true;
+        const progressEl = qs('automation-live-progress');
+        delete progressEl.dataset.markup;
+        progressEl.innerHTML = '<div class="ui-empty-state">模块进度暂不可用，可查看原始日志。</div>';
     }
     if (selectedRunId !== runId || signal?.aborted) return;
     renderEventLog();
@@ -159,7 +160,14 @@ function renderLiveProgress(progress) {
     }
     const terminal = TERMINAL_STATUSES.has(selectedRunRecord?.status);
     const empty = `<div class="ui-empty-state">${esc(terminal ? '任务已结束，未观测到测试模块进度。' : `当前处于 ${statusLabel(stage)} 阶段，进入测试执行后显示模块进度。`)}</div>`;
-    qs('automation-live-progress').innerHTML = observed ? download + staging + preparations + (modules ? `<div class="ui-workspace-scroll"><table class="ui-table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
+    const progressEl = qs('automation-live-progress');
+    const progressMarkup = observed ? download + staging + preparations + (modules ? `<div class="ui-workspace-scroll"><table class="ui-table"><thead><tr><th>模块</th><th>ABI</th><th>状态</th><th>通过</th><th>失败</th><th>观测耗时</th><th>最近上报</th></tr></thead><tbody>${modules}</tbody></table></div>` : '') : empty;
+    if (progressEl.dataset.markup !== progressMarkup) {
+        const scrollTop = progressEl.scrollTop;
+        progressEl.innerHTML = progressMarkup;
+        progressEl.dataset.markup = progressMarkup;
+        progressEl.scrollTop = scrollTop;
+    }
 }
 
 function pollObservationLabel(event) {
@@ -220,10 +228,7 @@ function renderEventLog() {
     if (!target) return;
     const events = filteredTimelineEvents();
     const autoFollow = qs('events-auto-follow')?.checked !== false;
-    const wasNearBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 48;
-    const previousTop = target.scrollTop;
-    target.classList.remove('muted');
-    target.innerHTML = events.length ? events.map(event => {
+    const markup = events.length ? events.map(event => {
         const level = eventLevelClass(event);
         const stage = event.stage || event.to_status || event.to_state || event.event_type || '-';
         const detail = [
@@ -240,12 +245,19 @@ function renderEventLog() {
             <span class="event-line-message"${opTitle}>${esc(event.message || '-')}${detail ? ` <span class="event-line-detail">| ${esc(detail)}</span>` : ''}</span>
         </div>`;
     }).join('') : '<div class="event-log-empty">没有匹配当前筛选条件的日志。</div>';
-    if (autoFollow && (wasNearBottom || !target.dataset.loaded)) {
-        requestAnimationFrame(() => { target.scrollTop = target.scrollHeight; });
-    } else {
-        target.scrollTop = previousTop;
+    target.classList.remove('muted');
+    if (target.dataset.loaded !== '1' || target.dataset.markup !== markup) {
+        const wasNearBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 48;
+        const previousTop = target.scrollTop;
+        target.innerHTML = markup;
+        target.dataset.markup = markup;
+        if (autoFollow && (wasNearBottom || !target.dataset.loaded)) {
+            requestAnimationFrame(() => { target.scrollTop = target.scrollHeight; });
+        } else {
+            target.scrollTop = previousTop;
+        }
+        target.dataset.loaded = '1';
     }
-    target.dataset.loaded = '1';
     syncTimelineAlertBadge(atsTimelineEvents);
 }
 
@@ -372,11 +384,13 @@ function resetRunWorkspace() {
     qs('build-log-search').value = '';
     qs('build-log-auto-follow').checked = true;
     delete qs('automation-events').dataset.loaded;
+    delete qs('automation-events').dataset.markup;
     qs('automation-events').textContent = '正在读取运行日志…';
     qs('run-log-links').textContent = '';
     qs('ats-timeline-toolbar-home').hidden = true;
     qs('ats-run-summary-fields').replaceChildren();
     delete qs('ats-run-summary-fields').dataset.markup;
+    delete qs('automation-live-progress').dataset.markup;
     qs('automation-live-progress').textContent = '';
     qs('ats-run-progress-note').textContent = '';
     qs('ats-run-progress-note').hidden = true;

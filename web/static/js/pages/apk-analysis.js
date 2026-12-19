@@ -232,7 +232,6 @@ async function handleApkFile(file) {
     try {
         const data = await window.uploadFileWithProgress(file, '/api/apk/upload', {
             useChunkUpload: true,
-            chunkSize: 32 * 1024 * 1024,
             onProgress: (percent) => {
                 if (uploadProgressFill) {
                     uploadProgressFill.style.width = `${Math.min(100, Math.max(1, percent))}%`;

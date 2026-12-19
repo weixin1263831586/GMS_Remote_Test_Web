@@ -64,14 +64,15 @@ def _require_report_copy_access(
     worker_id 时同样拒绝，重新索引即恢复）。admin 不受限。
     """
     principal = require_human_principal(request)
+    if principal.role == "admin":
+        return
 
     suite_root = str(source_suite_path or "").replace("\\", "/").rstrip("/")
     if suite_root.endswith("/tools"):
         suite_root = suite_root[: -len("/tools")]
     reports = test_report_db.get_reports(
         limit=500,
-        owner_id=None if principal.role == "admin" else principal.resource_owner_id,
-        include_all=principal.role == "admin",
+        owner_id=principal.resource_owner_id,
         worker_id=source_worker_id,
     )
     for report in reports:

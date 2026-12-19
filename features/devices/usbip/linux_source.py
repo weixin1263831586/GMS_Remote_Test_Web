@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_connection import open_bulk_sftp_channel
 
 
 logger = logging.getLogger(__name__)
@@ -757,7 +757,7 @@ def install_ubuntu_usbipd(
             "install_guide": LINUX_USBIPD_INSTALL_GUIDE,
         }
     try:
-        sftp = open_sftp_channel(ssh)
+        sftp = open_bulk_sftp_channel(ssh)
         try:
             sftp.put(binary, LINUX_USBIPD_UPLOAD)
         finally:

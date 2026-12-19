@@ -19,7 +19,7 @@ from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.private_config import read_json_object, write_private_json
 from foundation.responses import error_response
-from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_connection import open_bulk_sftp_channel
 from foundation.uploads import (
     TERMINAL_UPLOAD_SUBDIR,
     merge_files_to_path,
@@ -151,7 +151,6 @@ async def upload_file(
 
                 remote_path = await asyncio.to_thread(
                     push_terminal_upload, ssh, temp_path, path, config["username"],
-                    ssh_manager.optimize_sftp_performance,
                 )
 
                 os.remove(temp_path)
@@ -299,7 +298,6 @@ async def _upload_file_chunk(
                     upload_start = time.time()
                     remote_path = await asyncio.to_thread(
                         push_terminal_upload, ssh, merged_file, path, config["username"],
-                        ssh_manager.optimize_sftp_performance,
                     )
 
                     upload_time = time.time() - upload_start
@@ -391,11 +389,10 @@ def upload_binding(config, path, filename, total_chunks, file_size):
     }
 
 
-def push_terminal_upload(ssh, local_path, directory, username, optimize):
+def push_terminal_upload(ssh, local_path, directory, username):
     """An explicit destination failure must not fall back to another directory."""
     filename = Path(local_path).name
-    with open_sftp_channel(ssh) as sftp:
-        optimize(sftp)
+    with open_bulk_sftp_channel(ssh, timeout=300) as sftp:
         if directory and directory.strip():
             target = directory.strip().rstrip("/") or "/"
         else:

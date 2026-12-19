@@ -205,7 +205,7 @@ def _capture_screenshot_sync(config: dict, capture_cmd: str, remote_png: str) ->
             check_result = _run_remote(ssh, check, timeout=5)
             if "OK" not in check_result.stdout.split():
                 raise RuntimeError("screencap produced no image (device offline or unauthorized?)")
-            return _scp_read(ssh, remote_png)
+            return _sftp_read(ssh, remote_png)
         finally:
             with contextlib.suppress(Exception):
                 _run_remote(ssh, f"rm -f {shlex.quote(remote_png)}", timeout=5)
@@ -216,7 +216,7 @@ async def ui_screenshot(req: UiControlRequest, request: Request):
     """截取指定设备当前屏幕，返回 base64 PNG。
 
     走 ``adb -s <serial> exec-out screencap -p``，输出重定向到测试主机临时文件，
-    再 SCP 拉回 web 服务器读字节并 base64 内联返回前端。
+    再 SFTP 拉回 web 服务器读字节并 base64 内联返回前端。
     """
     serial = (req.serial or "").strip()
     if not serial:
@@ -258,7 +258,7 @@ async def ui_screenshot(req: UiControlRequest, request: Request):
         return ApiError.internal(message).to_response()
 
 
-def _scp_read(ssh, remote_path: str) -> bytes:
+def _sftp_read(ssh, remote_path: str) -> bytes:
     """通过 SFTP 读取远程文件内容到内存。"""
     with contextlib.suppress(Exception):
         sftp = open_sftp_channel(ssh)

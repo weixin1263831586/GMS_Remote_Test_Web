@@ -407,6 +407,16 @@ class ReportCopyApiTests(unittest.TestCase):
         self.assertEqual(repoll.status_code, 200, repoll.text)
         self.assertEqual(repoll.json()["status"], "completed")
 
+    def test_admin_can_copy_report_missing_from_the_index(self):
+        self.reports_index.get_reports.side_effect = lambda *_args, **_kwargs: []
+        admin = CurrentUser(id="admin-id", username="admin", role="admin")
+        with patch(
+            "features.cluster.transfers.api.require_human_principal",
+            return_value=admin,
+        ):
+            created = self._create_copy(self.target_worker, self.target_tools)
+        self.assertEqual(created["export_status"], "created")
+
     def test_remote_import_dedupes_by_operation_id_and_failed_allows_retry(self):
         created = self._create_copy(self.target_worker, self.target_tools)
         transfer_id = created["copy_id"]

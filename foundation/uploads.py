@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import posixpath
+from collections.abc import Sequence
 from pathlib import Path
 
 from fastapi import UploadFile
@@ -9,6 +11,16 @@ from fastapi import UploadFile
 from foundation.private_config import atomic_binary_output
 from foundation.runtime_env import env_get
 from foundation.tasks import run_owned_task, run_owned_thread
+
+
+# Unified chunking & parallel transfer policy shared across browser uploads
+# and Controller/SSH/HTTP binary staging (32 MiB slices, 4-way concurrency).
+DEFAULT_FIRMWARE_CHUNK_BYTES = 32 * 1024 * 1024
+DEFAULT_FIRMWARE_CONCURRENCY = 4
+DEFAULT_PARALLEL_TRANSFER_THRESHOLD_BYTES = 64 * 1024 * 1024
+DEFAULT_SSH_TRANSFER_WINDOW_BYTES = 16 * 1024 * 1024
+DEFAULT_SSH_TRANSFER_PACKET_BYTES = 32 * 1024
+DEFAULT_SSH_TRANSFER_READ_BYTES = 256 * 1024
 
 
 def extract_report_name_from_upload(files: list[UploadFile]) -> str:
@@ -153,6 +165,37 @@ async def save_upload_to_path(
     )
 
 
+class UploadSizeLimitError(ValueError):
+    """Raised when merged or uploaded bytes exceed the configured ceiling."""
+
+
+def stream_merge_chunks(
+    source_paths: Sequence[str | os.PathLike[str]],
+    output,
+    *,
+    chunk_size: int = 1024 * 1024,
+    max_bytes: int | None = None,
+    compute_sha256: bool = True,
+) -> tuple[int, str]:
+    """Stream ordered chunk files into an open binary handle, returning `(bytes, sha256)`."""
+    if chunk_size <= 0:
+        raise ValueError('chunk_size must be positive')
+    digest = hashlib.sha256() if compute_sha256 else None
+    bytes_written = 0
+    for source_path in source_paths:
+        with open(source_path, 'rb') as source:
+            while chunk := source.read(chunk_size):
+                bytes_written += len(chunk)
+                if max_bytes is not None and bytes_written > max_bytes:
+                    raise UploadSizeLimitError(
+                        f'merged upload exceeds limit ({max_bytes} bytes)'
+                    )
+                if digest is not None:
+                    digest.update(chunk)
+                output.write(chunk)
+    return bytes_written, (digest.hexdigest() if digest is not None else '')
+
+
 def merge_files_to_path(
     source_paths: list[str],
     destination: str,
@@ -163,13 +206,11 @@ def merge_files_to_path(
     A missing/unreadable chunk or disk write error must not expose a
     truncated APK, firmware image or terminal-upload artifact as complete.
     """
-    if chunk_size <= 0:
-        raise ValueError('chunk_size must be positive')
-    bytes_written = 0
     with atomic_binary_output(Path(destination), sync_file=False) as output:
-        for source_path in source_paths:
-            with open(source_path, 'rb') as source:
-                while chunk := source.read(chunk_size):
-                    output.write(chunk)
-                    bytes_written += len(chunk)
+        bytes_written, _ = stream_merge_chunks(
+            source_paths,
+            output,
+            chunk_size=chunk_size,
+            compute_sha256=False,
+        )
     return bytes_written

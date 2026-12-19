@@ -23,6 +23,7 @@ from foundation.files import (
     open_regular_file,
 )
 from foundation.private_config import atomic_binary_output
+from foundation.uploads import stream_merge_chunks
 
 from .api import _authenticate, service
 from .config import configured_max_bytes
@@ -225,16 +226,11 @@ def complete_artifact_upload(
         raise ApiError.conflict("artifact chunks are incomplete")
     destination_dir = _artifact_root() / job_id / upload["attempt_id"]
     destination = destination_dir / upload["filename"]
-    digest = hashlib.sha256()
-    total = 0
     with atomic_binary_output(destination) as output:
-        for chunk in chunks:
-            with chunk.open('rb') as source:
-                while block := source.read(4 * 1024 * 1024):
-                    total += len(block)
-                    digest.update(block)
-                    output.write(block)
-        if total != int(upload["size_bytes"]) or digest.hexdigest() != upload["sha256"]:
+        total, merged_sha256 = stream_merge_chunks(
+            chunks, output, chunk_size=4 * 1024 * 1024,
+        )
+        if total != int(upload["size_bytes"]) or merged_sha256 != upload["sha256"]:
             raise ApiError.conflict("artifact checksum or size mismatch")
         artifact = service().repository.record_artifact({
             "job_id": job_id, "attempt_id": upload["attempt_id"],

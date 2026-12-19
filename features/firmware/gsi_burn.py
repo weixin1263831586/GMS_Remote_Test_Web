@@ -8,7 +8,6 @@ import re
 import shlex
 from collections.abc import Callable
 
-import scp
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -26,6 +25,7 @@ from foundation.remote_execution import (
     public_remote_execution,
 )
 from foundation.responses import error_response
+from foundation.ssh_connection import sftp_session
 from foundation.ssh_executor import ssh_executor
 from foundation.task_lifecycle import TaskResourceScope
 from foundation.tasks import run_owned_task, run_owned_thread
@@ -43,6 +43,7 @@ from .api_helpers import (
 from .api_helpers import (
     resolve_gsi_remote_image as _resolve_gsi_remote_image,
 )
+from .upload_transport import transfer_timeout_seconds
 from .usbip_transport import (
     notify_skipped_devices as _notify_skip,
 )
@@ -487,7 +488,7 @@ def upload_gsi_assets(
     """Upload run_GSI_Burn.sh + misc.img to the test host.
 
     Failures raise typed ApiError so the route maps them by semantics:
-    missing local assets are a deployment dependency problem (503), SCP and
+    missing local assets are a deployment dependency problem (503), SFTP and
     chmod failures are remote-infrastructure failures (502).
     """
     local_script = os.path.join(project_root, "scripts/execution", "run_GSI_Burn.sh")
@@ -507,14 +508,14 @@ def upload_gsi_assets(
     remote_script = os.path.join(suite_dir, "run_GSI_Burn.sh")
     remote_misc = os.path.join(suite_dir, "misc.img")
     try:
-        with scp.SCPClient(ssh.get_transport()) as client:
-            client.put(local_common, os.path.join(suite_dir, "fastboot_common.sh"))
-            client.put(local_script, remote_script)
-            client.put(local_misc, remote_misc)
+        with sftp_session(ssh, timeout=transfer_timeout_seconds(), bulk=True) as sftp:
+            sftp.put(local_common, os.path.join(suite_dir, "fastboot_common.sh"), confirm=True)
+            sftp.put(local_script, remote_script, confirm=True)
+            sftp.put(local_misc, remote_misc, confirm=True)
     except Exception as exc:
         message = record_internal_error(logger, "GSI asset upload", "GSI asset upload failed")
         raise ApiError.upstream_failure(
-            message, service="scp"
+            message, service="sftp"
         ) from exc
     chmod_result = ssh_manager.execute_command(
         ssh,

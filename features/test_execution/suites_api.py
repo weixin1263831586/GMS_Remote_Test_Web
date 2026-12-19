@@ -31,7 +31,7 @@ from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
 from foundation.responses import ApiResponse
 from foundation.runtime_env import env_get
-from foundation.ssh_connection import acquire_ssh_async, open_sftp_channel, sftp_session
+from foundation.ssh_connection import acquire_ssh_async, open_bulk_sftp_channel, sftp_session
 from foundation.tasks import run_owned_thread
 
 from . import runtime
@@ -419,7 +419,7 @@ async def download_suite_file(suite_path: str = Query(...), path: str = Query(..
                 cancelled = True
             else:
                 cancelled = False
-                sftp = open_sftp_channel(ssh)
+                sftp = open_bulk_sftp_channel(ssh)
                 remote_file = sftp.open(info["real_path"], "rb")
         if cancelled:
             manager.return_connection(ssh)
@@ -603,7 +603,7 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
                     or parts[-1] != "archive.zip" or parts[-2] != operation
                     or not re.fullmatch(r"gms-suite-downloads-[0-9]+", parts[-3])):
                 raise RuntimeError("Remote archive does not belong to this download")
-            sftp = open_sftp_channel(ssh)
+            sftp = open_bulk_sftp_channel(ssh)
             sftp.get_channel().settimeout(30)
             remote_file = sftp.open(info["zip_path"], "rb")
 
@@ -715,7 +715,7 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
             return ApiResponse.error(f"File too large, max {runtime.apk_max_file_size // (1024*1024)}MB", status_code=400)
 
         def download(destination):
-            with sftp_session(ssh, timeout=30) as sftp:
+            with sftp_session(ssh, timeout=30, bulk=True) as sftp:
                 sftp.get(info["real_path"], destination)
 
         return await run_owned_thread(

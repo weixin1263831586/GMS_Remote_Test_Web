@@ -559,6 +559,7 @@ function renderUserRemoveCell(user, normalizedStatus) {
 Object.assign(window, {
     refreshDevices, refreshTestSuites, selectAllDevices, rebootDevices, wakeDevices, remountDevices,
     connectWifi, setupUsbipForward, closeUsbipAttachModal, submitUsbipAttach, loadUsbipSourceDevices,
+    openDeviceAoaModal, closeDeviceAoaModal, onDeviceAoaProfileChange, submitDeviceAoa,
     checkSshd, checkRouting, connectVpn, checkVpnStatus, closeVpnCredentialModal,
     handleVpnCredentialKeyPress, submitVpnCredential, startTest,
     wakeTestStatusPolling: () => wakeTestStatusPolling(),

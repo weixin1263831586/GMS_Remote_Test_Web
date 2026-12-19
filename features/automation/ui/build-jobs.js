@@ -6,9 +6,27 @@ let buildLogSourceMode = "";
 let buildLogByteOffset = 0;
 let buildLogDecoder = null;
 let buildLogSourceComplete = false;
+let buildLogJobTerminal = false;
+let buildLogBufferRunId = "";
+let renderedBuildLogJobId = "";
+let renderedBuildLogGeneration = null;
+let renderedBuildLogLength = -1;
+let renderedBuildLogQuery = null;
+let renderedBuildLogHasPlaceholder = false;
+let buildLogFilterTimer = null;
 const BUILD_LOG_PAGE_BYTES = 256 * 1024;
+const BUILD_LOG_FILTER_DEBOUNCE_THRESHOLD = 64 * 1024;
+const BUILD_LOG_FILTER_DEBOUNCE_MS = 120;
+
+function cancelScheduledBuildLogRender() {
+    if (buildLogFilterTimer) {
+        buildLogFilterTimer();
+        buildLogFilterTimer = null;
+    }
+}
 
 function resetBuildLogBuffer(jobId = "", generation = null, sourceMode = "") {
+    cancelScheduledBuildLogRender();
     buildLogRaw = "";
     displayedBuildLogJobId = "";
     buildLogBufferJobId = jobId;
@@ -17,6 +35,13 @@ function resetBuildLogBuffer(jobId = "", generation = null, sourceMode = "") {
     buildLogByteOffset = 0;
     buildLogDecoder = new TextDecoder("utf-8");
     buildLogSourceComplete = false;
+    buildLogJobTerminal = false;
+    buildLogBufferRunId = "";
+    renderedBuildLogJobId = "";
+    renderedBuildLogGeneration = null;
+    renderedBuildLogLength = -1;
+    renderedBuildLogQuery = null;
+    renderedBuildLogHasPlaceholder = false;
     const log = qs("build-log");
     if (log) delete log.dataset.loaded;
 }
@@ -36,7 +61,9 @@ async function readBuildJobs(signal) {
     const data = await api('/api/build/jobs?limit=20', {signal});
     if (signal.aborted) return;
     buildJobs = data.items || [];
-    qs('build-jobs').innerHTML = buildJobs.length
+    const listEl = qs('build-jobs');
+    if (!listEl) return;
+    const markup = buildJobs.length
         ? buildJobs.map(job => {
             const terminal = TERMINAL_STATUSES.has(job.status);
             return `<div class="build-job ${job.id === selectedBuildJobId ? 'active' : ''}" data-click="loadBuildLog" data-a0="${esc(job.id)}">
@@ -47,6 +74,12 @@ async function readBuildJobs(signal) {
                 <div>${esc((job.artifacts || [])[0]?.path || job.error || '')}</div></div>`;
         }).join('')
         : '<div class="muted">暂无构建任务。</div>';
+    if (listEl.dataset.markup !== markup) {
+        const scrollTop = listEl.scrollTop;
+        listEl.innerHTML = markup;
+        listEl.dataset.markup = markup;
+        listEl.scrollTop = scrollTop;
+    }
 }
 
 async function deleteBuildJob(jobId) {
@@ -176,11 +209,22 @@ async function appendBuildLogPages(jobId, signal) {
 async function readBuildLog(jobId, silent, signal) {
     try {
         if (activeWorkflowPane === 'events' && selectedRunTrace?.build_job_id !== jobId) return;
+        const runId = activeWorkflowPane === 'events' ? selectedRunId : '';
+        if (silent
+            && selectedBuildJobId === jobId
+            && displayedBuildLogJobId === jobId
+            && buildLogBufferJobId === jobId
+            && buildLogSourceComplete
+            && buildLogJobTerminal
+            && ['archived', 'cleaned', 'local'].includes(selectedBuildArchiveState)
+            && (!runId || (selectedRunTrace?.build_job_id === jobId && (!buildLogBufferRunId || buildLogBufferRunId === runId)))
+            && qs('build-log')?.dataset.loaded === '1') {
+            return;
+        }
         if (selectedBuildJobId !== jobId) {
             clearBuildLogDisplay('正在读取构建日志…');
         }
         selectedBuildJobId = jobId;
-        const runId = activeWorkflowPane === 'events' ? selectedRunId : '';
         const jobUrl = "/api/build/jobs/" + encodeURIComponent(jobId);
         let job = await api(jobUrl, {signal});
         if (selectedBuildJobId !== jobId || signal.aborted) return;
@@ -218,6 +262,8 @@ async function readBuildLog(jobId, silent, signal) {
             || buildLogSourceMode !== sourceMode) {
             resetBuildLogBuffer(jobId, generation, sourceMode);
         }
+        buildLogJobTerminal = TERMINAL_STATUSES.has(job.status);
+        buildLogBufferRunId = job.automation_run_id || runId || '';
         try {
             await appendBuildLogPages(jobId, signal);
         } catch (error) {
@@ -235,11 +281,13 @@ async function readBuildLog(jobId, silent, signal) {
             generation = buildLogGeneration(job);
             sourceMode = buildLogSource(job);
             resetBuildLogBuffer(jobId, generation, sourceMode);
+            buildLogJobTerminal = TERMINAL_STATUSES.has(job.status);
+            buildLogBufferRunId = job.automation_run_id || runId || '';
             await appendBuildLogPages(jobId, signal);
         }
         if (selectedBuildJobId !== jobId || signal.aborted) return;
         displayedBuildLogJobId = jobId;
-        renderBuildLog();
+        renderBuildLogNow();
         if (!silent && !runId) toast('构建任务 ' + job.id + '：' + statusLabel(job.status));
         if (!silent && !runId) await loadBuildJobs();
     } catch (err) {
@@ -258,26 +306,83 @@ function currentBuildLogIsBound() {
         (activeWorkflowPane !== 'events' || selectedRunTrace?.build_job_id === selectedBuildJobId));
 }
 
-function filteredBuildLog() {
-    if (!currentBuildLogIsBound()) return '';
-    const query = String(qs('build-log-search')?.value || '').trim().toLowerCase();
-    if (!query) return buildLogRaw;
-    return buildLogRaw.split('\n').filter(line => line.toLowerCase().includes(query)).join('\n');
+function buildLogSearchQuery() {
+    return String(qs('build-log-search')?.value || '').trim().toLowerCase();
 }
 
-function renderBuildLog() {
+function filteredBuildLog(precomputedQuery = null) {
+    if (!currentBuildLogIsBound()) return '';
+    const query = precomputedQuery ?? buildLogSearchQuery();
+    if (!query) return buildLogRaw;
+    const raw = buildLogRaw;
+    const len = raw.length;
+    const matched = [];
+    let pos = 0;
+    while (pos < len) {
+        const nl = raw.indexOf('\n', pos);
+        const end = nl === -1 ? len : nl;
+        const line = raw.slice(pos, end);
+        if (line.toLowerCase().includes(query)) matched.push(line);
+        if (nl === -1) break;
+        pos = nl + 1;
+    }
+    return matched.join('\n');
+}
+
+function renderBuildLogNow() {
     const logEl = qs('build-log');
     if (!logEl || !selectedBuildJobId || displayedBuildLogJobId !== selectedBuildJobId) return;
+    const query = buildLogSearchQuery();
+    const rawLength = buildLogRaw.length;
+    if (logEl.dataset.loaded === '1'
+        && renderedBuildLogJobId === selectedBuildJobId
+        && renderedBuildLogGeneration === buildLogAttemptGeneration
+        && renderedBuildLogQuery === query
+        && renderedBuildLogLength === rawLength) {
+        return;
+    }
     const autoFollow = qs('build-log-auto-follow')?.checked !== false;
     const wasNearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 48;
     const previousTop = logEl.scrollTop;
-    logEl.textContent = filteredBuildLog() || (buildLogRaw ? '没有匹配的日志。' : '暂无日志。');
+    const canAppendDelta = query === ''
+        && !renderedBuildLogHasPlaceholder
+        && logEl.dataset.loaded === '1'
+        && renderedBuildLogJobId === selectedBuildJobId
+        && renderedBuildLogGeneration === buildLogAttemptGeneration
+        && renderedBuildLogQuery === ''
+        && renderedBuildLogLength > 0
+        && rawLength > renderedBuildLogLength;
+    if (canAppendDelta) {
+        logEl.appendChild(document.createTextNode(buildLogRaw.slice(renderedBuildLogLength)));
+    } else {
+        const text = filteredBuildLog(query);
+        renderedBuildLogHasPlaceholder = !text;
+        logEl.textContent = text || (buildLogRaw ? '没有匹配的日志。' : '暂无日志。');
+    }
+    renderedBuildLogJobId = selectedBuildJobId;
+    renderedBuildLogGeneration = buildLogAttemptGeneration;
+    renderedBuildLogLength = rawLength;
+    renderedBuildLogQuery = query;
     if (autoFollow && (wasNearBottom || !logEl.dataset.loaded)) {
         requestAnimationFrame(() => { logEl.scrollTop = logEl.scrollHeight; });
-    } else {
+    } else if (!canAppendDelta) {
         logEl.scrollTop = previousTop;
     }
     logEl.dataset.loaded = '1';
+}
+
+function renderBuildLog() {
+    const query = buildLogSearchQuery();
+    if (this?.id === 'build-log-search' && query && buildLogRaw.length >= BUILD_LOG_FILTER_DEBOUNCE_THRESHOLD) {
+        cancelScheduledBuildLogRender();
+        buildLogFilterTimer = window.GmsResources.timeout(() => {
+            buildLogFilterTimer = null;
+            renderBuildLogNow();
+        }, BUILD_LOG_FILTER_DEBOUNCE_MS);
+        return;
+    }
+    cancelScheduledBuildLogRender();
+    renderBuildLogNow();
 }
 
 function copyBuildLog() {

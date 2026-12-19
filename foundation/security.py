@@ -47,7 +47,12 @@ def is_safe_device_id(value: str | None) -> bool:
     ``;``/``$()``/backticks would be a remote command-injection vector, so any
     id that is not a strict alphanumeric serial must be rejected upstream.
     """
-    return bool(value) and _DEVICE_ID_PATTERN.fullmatch(str(value)) is not None
+    if not value:
+        return False
+    text = str(value)
+    if text in {".", ".."} or text.startswith("-"):
+        return False
+    return _DEVICE_ID_PATTERN.fullmatch(text) is not None
 
 
 def bearer_token(authorization: str | None) -> str | None:
@@ -69,8 +74,10 @@ def bearer_token(authorization: str | None) -> str | None:
 def secrets_equal(left: str, right: str) -> bool:
     """Encode secrets as UTF-8 and compare fixed-length SHA-256 digests."""
 
-    left_digest = hashlib.sha256(str(left).encode("utf-8")).digest()
-    right_digest = hashlib.sha256(str(right).encode("utf-8")).digest()
+    if not isinstance(left, str) or not isinstance(right, str):
+        return False
+    left_digest = hashlib.sha256(left.encode("utf-8")).digest()
+    right_digest = hashlib.sha256(right.encode("utf-8")).digest()
     return hmac.compare_digest(left_digest, right_digest)
 
 
@@ -80,7 +87,7 @@ def sanitize_device_ids(values) -> list[str]:
     Callers that fan a device list out into shell/SSH commands should filter
     with this rather than trusting the raw request payload.
     """
-    if not values:
+    if not values or isinstance(values, (str, bytes)):
         return []
     return [str(v) for v in values if is_safe_device_id(v)]
 

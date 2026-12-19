@@ -120,7 +120,7 @@ async function aoaApi(path, options = {}) {
     }
 }
 
-async function aoaAwaitCommand(payload, {onProgress = aoaApplyPlaybackEvent, trackPlayback = true, debugSequence = 0} = {}) {
+async function aoaAwaitCommand(payload, {onProgress = aoaApplyPlaybackEvent, trackPlayback = true, debugSequence = 0, onTransientError = null} = {}) {
     if (!payload?.accepted) return payload;
     const commandId = payload.command_id;
     if (!commandId) throw new Error('Worker 已接受操作但未返回 command_id');
@@ -147,7 +147,11 @@ async function aoaAwaitCommand(payload, {onProgress = aoaApplyPlaybackEvent, tra
             status = await aoaApi(`/api/cluster/commands/${encodeURIComponent(commandId)}`, {timeoutMs: 15000});
         } catch (error) {
             if (!error.status || [408, 429, 502, 503, 504].includes(error.status)) {
-                aoaSetStatus(`连接中断，继续查询原命令 ${commandId}…`, 'running');
+                if (typeof onTransientError === 'function') {
+                    onTransientError(commandId, error);
+                } else if (trackPlayback) {
+                    aoaSetStatus(`连接中断，继续查询原命令 ${commandId}…`, 'running');
+                }
                 continue;
             }
             throw new Error(`${error.message}（命令 ${commandId}；请核对原操作状态）`);

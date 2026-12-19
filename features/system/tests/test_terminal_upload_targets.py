@@ -36,7 +36,6 @@ def uploads(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "resolve_authorized_terminal_target", resolve)
     monkeypatch.setattr(api.config_manager, "load_config", lambda: {"ubuntu_host": "wrong-host"})
     monkeypatch.setattr(api.ssh_manager, "async_optional_connection", connect)
-    monkeypatch.setattr(api.ssh_manager, "optimize_sftp_performance", lambda sftp: None)
     app = FastAPI()
 
     def admin(request: Request):

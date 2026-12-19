@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import threading
@@ -40,7 +41,7 @@ def _load_worker_config() -> dict[str, Any]:
     return {
         "enabled": str(env_get("ATS_WORKER_ENABLED", str(cfg.get("enabled", True)))).lower()
         not in ("0", "false", "no", "off"),
-        "interval_seconds": max(1, int(env_get("ATS_WORKER_INTERVAL", cfg.get("interval_seconds", 15)))),
+        "interval_seconds": max(1, int(env_get("ATS_WORKER_INTERVAL", cfg.get("interval_seconds", 5)))),
         "build_poll_interval_seconds": max(1, int(
             env_get("ATS_WORKER_BUILD_POLL_INTERVAL", cfg.get("build_poll_interval_seconds", 10))
         )),
@@ -453,6 +454,14 @@ def advance_runs_sync(
     advanced_runs = 0
     cap = 25
     previous_signature: tuple[str, str] | None = None
+    stayed_ids: set[str] = set()
+    try:
+        tick_params = inspect.signature(auto_svc.worker_tick).parameters
+        supports_exclude_ids = "exclude_ids" in tick_params or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in tick_params.values()
+        )
+    except (TypeError, ValueError):
+        supports_exclude_ids = False
     while advanced_runs < cap:
         if stop_requested is not None and stop_requested.is_set():
             break
@@ -466,14 +475,24 @@ def advance_runs_sync(
         except Exception:
             logger.exception("[AutomationWorker] kill-switch recheck failed; stopping new claims")
             break
+        if stayed_ids and not supports_exclude_ids:
+            break
         try:
-            advanced = auto_svc.worker_tick(cfg["executor"])
+            advanced = (
+                auto_svc.worker_tick(cfg["executor"], exclude_ids=stayed_ids)
+                if stayed_ids
+                else auto_svc.worker_tick(cfg["executor"])
+            )
         except Exception:
             logger.exception("[AutomationWorker] worker_tick failed")
             break
         if not advanced:
             break
         advanced_runs += 1
+        transitioned = getattr(auto_svc, "_last_worker_tick_transitioned", None)
+        if isinstance(transitioned, bool) and not transitioned and advanced.get("id"):
+            stayed_ids.add(str(advanced["id"]))
+            continue
         signature = (str(advanced.get("id") or ""), str(advanced.get("status") or ""))
         # 轮询阶段会返回相同的持久状态，避免对同一 API 连续调用 25 次
         if signature == previous_signature:

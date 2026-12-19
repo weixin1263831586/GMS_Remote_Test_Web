@@ -764,7 +764,7 @@ class AutomationStore:
 
     def _claim_candidates(
         self, conn: sqlite3.Connection, *, run_id: str = '', now: str = '',
-        ignore_not_before: bool = False,
+        ignore_not_before: bool = False, exclude_ids: tuple[str, ...] = (),
     ) -> sqlite3.Row | None:
         """Return one claimable run row, including its current lease columns."""
         terminal = sorted(TERMINAL_STATUSES)
@@ -778,18 +778,30 @@ class AutomationStore:
                       AND (? OR not_before='' OR not_before <= ?)""",
                 [run_id, *terminal, int(ignore_not_before), now],
             ).fetchone()
+        exclude_clause = ""
+        exclude_params: list[str] = []
+        if exclude_ids:
+            exclude_placeholders = ", ".join("?" for _ in exclude_ids)
+            exclude_clause = f" AND id NOT IN ({exclude_placeholders})"
+            exclude_params = [str(item) for item in exclude_ids]
         return conn.execute(
             f"""
             SELECT {columns} FROM automation_runs
             WHERE status NOT IN ({placeholders})
               AND (not_before='' OR not_before <= ?)
-              AND (lease_owner='' OR (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?)))
+              AND (lease_owner='' OR (lease_expires_at='' OR julianday(lease_expires_at)<=julianday(?))){exclude_clause}
             ORDER BY updated_at ASC, created_at ASC, id ASC LIMIT 1
             """,
-            [*terminal, now, now],
+            [*terminal, now, now, *exclude_params],
         ).fetchone()
 
-    def claim_next_active(self, issue_fence, lease_seconds: int = 120) -> dict[str, Any] | None:
+    def claim_next_active(
+        self,
+        issue_fence,
+        lease_seconds: int = 120,
+        *,
+        exclude_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> dict[str, Any] | None:
         """Take the next run under a fence the shared registry issues.
 
         ``issue_fence(run)`` returns the ``TaskExecution`` this attempt may
@@ -800,9 +812,10 @@ class AutomationStore:
         it is about to lose.
         """
         now = utc_now_iso()
+        excluded = tuple(str(item) for item in (exclude_ids or ()) if str(item))
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = self._claim_candidates(conn, now=now)
+            row = self._claim_candidates(conn, now=now, exclude_ids=excluded)
             if row is None:
                 return None
             execution = issue_fence(self._row_to_dict(row) or {})

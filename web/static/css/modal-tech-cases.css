@@ -5,6 +5,7 @@
 .tech-dialog--device-password #device-host-display,
 .tech-dialog--firmware-share-password #firmware-share-password-host {  color: var(--primary-light); }
 .tech-dialog--device-group .group-picklist { grid-column: 1 / -1; width: 100%; min-width: 0; max-height: 240px; overflow-y: auto; box-sizing: border-box; padding: var(--ui-spacing-md); background: var(--tech-input); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
+.tech-dialog--device-aoa select.ui-control { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* Account choices first; keep help below as a quiet two-line note, not warning cards. */
 .tech-dialog--client-account-switch .client-account-switch-help {
   display: grid; gap: 4px; margin-top: 12px; padding-top: 10px;

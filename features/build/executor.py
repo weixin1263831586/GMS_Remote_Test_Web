@@ -15,7 +15,11 @@ from typing import Any
 from features.build.models import build_environment_policy, default_build_environment_schema
 from foundation.processes import run_local_shell_command
 from foundation.runtime_env import env_get
-from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
+from foundation.ssh_connection import (
+    open_bulk_sftp_channel,
+    open_sftp_channel,
+    open_ssh_connection,
+)
 
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -777,20 +781,21 @@ class SshTmuxBuildBackend:
             # 有界不活动超时：正常大文件传输的 recv 是连续的，不受影响；
             # TCP 停滞（对端假死/链路静默）时单次读超过 60 秒即失败，防止
             # automation tick 的推进线程无限冻结在 SFTP 流式读取上。
-            sftp = open_sftp_channel(ssh, timeout=SFTP_IO_TIMEOUT_SECONDS)
+            get_transport = getattr(ssh, "get_transport", None)
+            transport = get_transport() if callable(get_transport) else None
+            if isinstance(transport, paramiko.Transport):
+                sftp = open_bulk_sftp_channel(ssh, timeout=SFTP_IO_TIMEOUT_SECONDS)
+            else:
+                sftp = open_sftp_channel(ssh, timeout=SFTP_IO_TIMEOUT_SECONDS)
             try:
                 try:
-                    size = int(sftp.stat(path).st_size or 0)
+                    stat_result = sftp.stat(path)
+                    size = int(stat_result.st_size or 0)
                 except FileNotFoundError as exc:
                     raise BuildFileMissingError("构建文件不存在") from exc
                 if require_content and size <= 0:
                     raise BuildExecutionError("构建产物文件为空")
                 with sftp.open(path, "rb") as stream:
-                    if isinstance(stream, paramiko.SFTPFile) and size > 0:
-                        # Pipeline bounded read requests so a multi-gigabyte
-                        # artifact does not pay one round trip per 32 KiB
-                        # chunk. max_concurrent_requests bounds memory.
-                        stream.prefetch(size, max_concurrent_requests=64)
                     yield stream, size
             finally:
                 sftp.close()
