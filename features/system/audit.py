@@ -9,7 +9,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 
-from features.auth import CurrentUser, require_elevated_admin_when_auth_required
+from features.auth import (
+    CurrentUser,
+    require_elevated_admin_when_auth_required,
+    require_human_principal_when_auth_required,
+)
 from features.system.models import SecurityPageViewRequest
 from features.system.security_audit_utils import AUDIT_PAGE_VIEW_SKIP_PAGES
 from features.system.state import global_state
@@ -28,6 +32,7 @@ router = APIRouter()
 @handle_api_errors
 async def record_security_page_view(req: SecurityPageViewRequest, request: Request):
     """记录前端子页面访问，用于补齐 hash 路由无法被后端直接感知的问题。"""
+    require_human_principal_when_auth_required(request)
     if req.page in AUDIT_PAGE_VIEW_SKIP_PAGES:
         return ApiResponse.success({'skipped': True})
 

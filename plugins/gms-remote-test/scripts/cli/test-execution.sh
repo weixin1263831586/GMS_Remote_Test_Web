@@ -675,7 +675,7 @@ gms-rt-test-modules() {
         } | sort -u
     )
     if [ -n "$filter_pattern" ]; then
-        modules=$(echo "$modules" | grep -iF "$filter_pattern" || true)
+        modules=$(echo "$modules" | grep -iF -- "$filter_pattern" || true)
     fi
 
     local count

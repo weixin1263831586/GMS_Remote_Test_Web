@@ -51,12 +51,13 @@ fi
 mkdir -p "${GMS_DATA_ROOT}/knowledge/external"
 export GMS_DATA_ROOT
 
-python3 - "${WIKI_DIR}" <<'PY'
+python3 - "${REPO_DIR}" "${WIKI_DIR}" <<'PY'
 """Fresh full reindex into the temp data root (replaces shared-state risk)."""
 import sys
 from pathlib import Path
 
 repo_root = Path(sys.argv[1]).resolve()
+wiki_dir = Path(sys.argv[2]).resolve()
 sys.path.insert(0, str(repo_root))
 
 from features.knowledge.external.android_internals import (
@@ -64,7 +65,7 @@ from features.knowledge.external.android_internals import (
     index_db_path,
 )
 
-provider = AndroidInternalsProvider(str(repo_root))
+provider = AndroidInternalsProvider(str(wiki_dir))
 reason = provider.validate()
 if reason:
     print(f"[knowledge-quality] clone invalid: {reason}", file=sys.stderr)

@@ -7,7 +7,10 @@ from urllib.parse import urljoin, urlparse
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from features.auth import require_authenticated_user
+from features.auth import (
+    require_authenticated_user,
+    require_permission_when_auth_required,
+)
 from features.redmine import (
     COMPILED_REDMINE_ATTACHMENT_PATTERN,
     COMPILED_REDMINE_ISSUE_PATTERN,
@@ -84,6 +87,7 @@ def _redmine_credentials_error_message(request: Request) -> str:
 async def analyze_report_from_url(request: Request):
     """Download and analyze test report from URL (supports Redmine attachment auto-download)."""
     require_authenticated_user(request)
+    require_permission_when_auth_required("reports.read")(request)
     try:
         body = await request.json()
         url = body.get("url", "").strip()
@@ -424,6 +428,8 @@ async def get_redmine_config(request: Request):
 async def extract_redmine_attachment(request: Request):
     """Extract first attachment URL from Redmine issue page."""
     require_authenticated_user(request)
+    require_permission_when_auth_required("redmine.read")(request)
+    require_permission_when_auth_required("reports.read")(request)
     try:
         body = await request.json()
         issue_url = body.get("issue_url", "").strip()

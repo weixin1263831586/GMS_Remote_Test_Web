@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from features.auth import (
     CurrentUser,
     require_authenticated_user_when_auth_required,
+    require_human_principal_when_auth_required,
 )
 from features.test_execution import (
     execute_tradefed_command,
@@ -959,7 +960,7 @@ def _collect_representative_issues(
 async def get_weekly_report_ai_summary(
     request: Request,
     _user: CurrentUser | None = Depends(
-        require_authenticated_user_when_auth_required
+        require_human_principal_when_auth_required
     ),
 ):
     """读取代表性工单完整内容，调用本地 AI 生成周报总结段落。

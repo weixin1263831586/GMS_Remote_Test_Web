@@ -171,7 +171,7 @@ def _reconcile_toml(
         next_section = len(text)
         for match in re.finditer(r"^(\[.+)\]$", text[start + 1:], flags=re.M):
             header = match.group(1)
-            if header.startswith(table_prefix):
+            if header == table_prefix or header.startswith(table_prefix + "."):
                 continue
             next_section = start + 1 + match.start()
             break

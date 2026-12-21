@@ -16,7 +16,10 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
-from features.auth import principal_actor_id
+from features.auth import (
+    principal_actor_id,
+    require_permission_when_auth_required,
+)
 from features.users import owner_id_from_request
 from foundation.config import APK_MAX_FILE_SIZE, APK_UPLOAD_DIR
 from foundation.error_model import ApiError, record_internal_error
@@ -305,6 +308,8 @@ async def decompile_device_apk(req: DecompileRequest, request: Request):
     ``filename`` / ``size``; the frontend then switches to the APK-analysis
     page and starts the analysis (same flow as suite→APK).
     """
+    require_permission_when_auth_required("devices.use_leased")(request)
+    require_permission_when_auth_required("apk.analyze_own")(request)
     if not _decompile_dependencies_ready():
         return error_response(
             "APK 分析依赖未初始化",

@@ -93,6 +93,7 @@ def create_device_export(
     from worker.android_inspection import validate_export_path
 
     require_export_read(request, worker_id, device_id=device_id)
+    require_agent_scope("devices.read")(request)
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
     device = worker_device(worker_id, device_id, "device file export")

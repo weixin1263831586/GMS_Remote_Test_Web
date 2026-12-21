@@ -340,7 +340,7 @@ apply_patches() {
         fi
 
         if [[ "$dry_run" == "dry-run" ]]; then
-            if git -C "$repo_path" am --dry-run "$patch_file" >/dev/null 2>&1; then
+            if git -C "$repo_path" apply --check "$patch_file" >/dev/null 2>&1; then
                 echo "[INFO] 🧪 dry-run OK"
                 ((applied++))
             else

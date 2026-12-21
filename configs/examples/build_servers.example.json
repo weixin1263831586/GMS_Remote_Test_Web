@@ -60,11 +60,14 @@
           "type": "string",
           "default": "./build.sh -UCKApu -J 8",
           "validation": "trusted_shell_fragment",
-          "pattern": "^\\./build\\.sh [A-Za-z0-9 ._/-]*",
+          "pattern": "^(?:make clean && )?(?:\\./build\\.sh|rkbuild_build) [A-Za-z0-9 ._/-]*",
           "choices": [
             "./build.sh -UCKApu -J 8",
             "./build.sh -UCKApu -J 16",
-            "./build.sh -UCKApu -J 32"
+            "./build.sh -UCKApu -J 32",
+            "make clean && ./build.sh -UCKApu -J 8",
+            "rkbuild_build all",
+            "make clean && rkbuild_build all"
           ]
         }
       },

@@ -23,8 +23,8 @@ from starlette.concurrency import run_in_threadpool
 
 from features.auth import (
     CurrentUser,
-    require_authenticated_user_when_auth_required,
     require_identity_context,
+    require_permission_when_auth_required,
 )
 from features.devices import ssh_connection_failed_response
 from foundation.cache import TTLCache
@@ -135,7 +135,7 @@ async def search_suite_modules(
 async def diagnose_suite_target(
     req: SuiteDiagnosisTargetRequest,
     _user: CurrentUser | None = Depends(
-        require_authenticated_user_when_auth_required
+        require_permission_when_auth_required("reports.read")
     ),
 ):
     """Locate the most likely suite artifact and source path for a report failure."""
@@ -673,6 +673,7 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
 @handle_api_errors
 async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: Request):
     """Copy an APK from test suite for APK analysis."""
+    require_permission_when_auth_required("apk.analyze_own")(request)
     identity = require_identity_context(request)
     config = runtime.config_manager.load_config()
     try:

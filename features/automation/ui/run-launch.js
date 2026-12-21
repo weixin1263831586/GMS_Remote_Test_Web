@@ -140,10 +140,11 @@ function syncRetryReportFields() {
     if (retry) clearOpposingTestScope('retry', {
         moduleField: qs('automation-test-module'), caseField: qs('automation-test-case'),
     });
-    for (const id of ['automation-test-module', 'automation-test-case']) qs(id).disabled = skip;
+    for (const id of ['automation-test-module', 'automation-test-case', 'automation-retry-dir']) qs(id).disabled = skip;
     panel.querySelector('[data-click="clearRetryReportSelection"]').hidden = !retry && !qs('automation-retry-dir').value;
     if (skip) {
         atsReads.cancel('retry-reports');
+        atsReads.cancel('retry-report-options');
     }
     renderRetrySummary();
 }
@@ -214,17 +215,79 @@ function onRetryReportInput() {
     invalidateRunPreflight();
 }
 
+const RETRY_REPORT_FOLDER_PATTERN = /^\d{4}\.\d{2}\.\d{2}_\d{2}\.\d{2}\.\d{2}(?:\.\d+)?(?:_\d+)?$/;
+
+function setRetryReportSelectValue(value, {label = ''} = {}) {
+    const field = qs('automation-retry-dir');
+    if (!field) return;
+    const normalized = String(value || '').trim();
+    if (field.tagName === 'SELECT') {
+        if (normalized && !Array.from(field.options).some(opt => opt.value === normalized)) {
+            field.appendChild(new Option(label || normalized, normalized));
+        }
+        field.value = normalized;
+    } else {
+        field.value = normalized;
+    }
+}
+
+async function loadRetryReportOptions({preserveValue = ''} = {}) {
+    const field = qs('automation-retry-dir');
+    if (!field || field.tagName !== 'SELECT') return;
+    const worker = selectedWorkerId();
+    const suite = qs('automation-test-suite')?.value || '';
+    const desired = String(preserveValue || field.value || '').trim();
+    const renderOptions = names => {
+        field.replaceChildren(new Option('不使用历史报告（正常测试）', ''));
+        for (const name of names) {
+            field.appendChild(new Option(name, name));
+        }
+        setRetryReportSelectValue(desired);
+    };
+    if (!worker || !suite) {
+        atsReads.cancel('retry-report-options');
+        renderOptions([]);
+        return;
+    }
+    try {
+        await withAtsRead('retry-report-options', undefined, async signal => {
+            const params = new URLSearchParams({suite_path: suite, path: 'results'});
+            const isLocal = isLocalAutomationWorker(worker);
+            if (!isLocal) params.set('worker_id', worker);
+            const endpoint = isLocal ? '/api/test/suites/files' : '/api/cluster/suites/files';
+            const resp = await window.GmsApi.requestJson(`${endpoint}?${params}`, {cache: 'no-store', signal});
+            if (signal.aborted || selectedWorkerId() !== worker || qs('automation-test-suite')?.value !== suite) return;
+            const items = resp?.data?.items || resp?.data?.files || resp?.items || resp?.files || [];
+            const dirs = items
+                .filter(item => item && item.type === 'directory' && RETRY_REPORT_FOLDER_PATTERN.test(String(item.name || '')))
+                .map(item => String(item.name))
+                .sort((a, b) => b.localeCompare(a));
+            renderOptions(dirs);
+        });
+    } catch (_error) {
+        if (selectedWorkerId() === worker && qs('automation-test-suite')?.value === suite) {
+            renderOptions([]);
+        }
+    }
+}
+
 async function browseRetryReports() {
     if (effectiveAutomationTestMode() === 'skip') return;
     const worker = selectedWorkerId();
     if (!worker) return toast('请先选择测试主机');
-    // 套件下拉可能尚未就绪（如该主机暂无套件目录）；此时回退到已配置的
-    // 套件根目录打开共享浏览器，报告目录仍只能选 results 下的原始结果。
-    const suite = qs('automation-test-suite').value;
+    const suiteSelect = qs('automation-test-suite');
+    const suite = suiteSelect?.value || '';
     const suitePath = suite || window.parent?.getDefaultSuitesPath?.() || '';
     if (!suitePath) return toast('请先选择测试主机和原始测试套件');
-    const picker = window.parent?.browseSuiteRetryReport;
-    if (typeof picker !== 'function') return toast('请在系统工作区中选择测试报告');
+    const resultsPicker = window.parent?.openTestResultsPicker;
+    const fallbackPicker = window.parent?.browseSuiteRetryReport;
+    if (typeof resultsPicker !== 'function' && typeof fallbackPicker !== 'function') {
+        return toast('请在系统工作区中选择测试报告');
+    }
+    const useResultsModal = typeof resultsPicker === 'function';
+    if (useResultsModal && !suite) return toast('请先选择测试套件');
+    const picker = useResultsModal ? resultsPicker : fallbackPicker;
+    const suiteLabel = suiteSelect?.selectedOptions?.[0]?.textContent?.trim() || suitePath;
     // Shared read lifetime also invalidates a picker callback when leaving
     // the wizard, switching host/suite or editing the opposing test scope.
     try {
@@ -237,11 +300,11 @@ async function browseRetryReports() {
                 && effectiveAutomationTestMode() !== 'skip' && field.value === original
                 && selectedWorkerId() === worker && qs('automation-test-suite').value === suite;
             await picker.call(window.parent, {
-                workerId: worker, suitePath, local: isLocalAutomationWorker(worker),
+                workerId: worker, suitePath, suiteLabel, local: isLocalAutomationWorker(worker),
                 signal, isCurrent: current,
                 onSelect: name => {
                     if (!current() || !RETRY_DIR_PATTERN.test(name)) return;
-                    field.value = name;
+                    setRetryReportSelectValue(name);
                     onRetryReportInput();
                     field.focus({preventScroll: true});
                 },
@@ -362,7 +425,9 @@ function collectTestPlan() {
             plan.aoa.run_when_adb_online = true;
         }
     }
-    if (plan.gsi && plan.aoa?.mode !== 'user_build_recovery') throw new Error('GSI 烧写前必须配置完整固件后 AOA，开启 USB 调试');
+    if (plan.gsi && !plan.gsi.vendor_path && !plan.gsi.vendor_from_build && plan.aoa?.mode !== 'user_build_recovery') {
+        throw new Error('CTS-ON-GSI 烧写前必须配置完整固件后 AOA，开启 USB 调试');
+    }
     if (plan.bootloader && plan.bootloader !== 'keep' && plan.aoa?.mode !== 'user_build_recovery') {
         throw new Error('修改 Bootloader 状态前必须配置 AOA 恢复，开启 USB 调试');
     }
@@ -407,8 +472,10 @@ function movePreparation(index, delta) {
 }
 
 function renderPreparationOrder() {
+    const container = qs('automation-preparation-order');
+    if (!container) return;
     const labels = {stay_awake: '充电时常亮', animations_off: '关闭系统动画', wifi_on: '启用 Wi-Fi'};
-    qs('automation-preparation-order').innerHTML = atsPreparationOrder.map((action, index) => `<div role="listitem"><span>${index + 1}. ${esc(labels[action] || action)}</span><div class="ui-action-group"><button type="button" class="ui-control ui-control--dense" data-busy-size="short" data-click="movePreparation" data-a0="${index}" data-a1="-1" aria-label="上移${esc(labels[action] || action)}" ${index ? '' : 'disabled'}>上移</button><button type="button" class="ui-control ui-control--dense" data-busy-size="short" data-click="movePreparation" data-a0="${index}" data-a1="1" aria-label="下移${esc(labels[action] || action)}" ${index === atsPreparationOrder.length - 1 ? 'disabled' : ''}>下移</button></div></div>`).join('');
+    container.innerHTML = atsPreparationOrder.map((action, index) => `<div role="listitem"><span>${index + 1}. ${esc(labels[action] || action)}</span><div class="ui-action-group"><button type="button" class="ui-control ui-control--dense" data-busy-size="short" data-click="movePreparation" data-a0="${index}" data-a1="-1" aria-label="上移${esc(labels[action] || action)}" ${index ? '' : 'disabled'}>上移</button><button type="button" class="ui-control ui-control--dense" data-busy-size="short" data-click="movePreparation" data-a0="${index}" data-a1="1" aria-label="下移${esc(labels[action] || action)}" ${index === atsPreparationOrder.length - 1 ? 'disabled' : ''}>下移</button></div></div>`).join('');
 }
 
 async function collectRunPayload() {
@@ -483,7 +550,12 @@ function resolvePreflightFailureTarget(stageId, errorText = '') {
         return {step: ATS_WIZARD_STEP.DEVICE, field: 'automation-aoa-profile'};
     }
     if (stageId === 'build') {
-        if (text.includes('lunch')) return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-lunch-target'};
+        if (text.includes('lunch')) {
+            return {
+                step: ATS_WIZARD_STEP.FIRMWARE,
+                field: text.includes('vendor') ? 'build-vendor-lunch-select' : 'build-lunch-target',
+            };
+        }
         if (text.includes('sdk') || text.includes('workspace')) return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-sdk-source'};
         if (text.includes('command')) return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-command'};
         return {step: ATS_WIZARD_STEP.FIRMWARE, field: 'build-server'};
@@ -515,6 +587,16 @@ function jumpToPreflightFailure(stageId) {
     if (!target) return;
     setTaskWizardStep(target.step);
     requestAnimationFrame(() => jumpTaskField(target.field));
+    const lower = String(lastPreflightErrorMessage || '').toLowerCase();
+    if (lower.includes('administrator authorization') || lower.includes('管理员授权')) {
+        if (lower.includes('gerrit') || lower.includes('补丁')) {
+            toast('当前为普通用户，Gerrit 补丁编译需要管理员授权；请切换管理员账号或取消勾选补丁');
+        } else {
+            toast('当前为普通用户，GSI 分区烧写 / Bootloader 变更需要管理员授权；请切换管理员账号，或取消分区烧写并保持 Bootloader 状态');
+        }
+    } else if (lastPreflightErrorMessage) {
+        toast('预检失败项：' + lastPreflightErrorMessage);
+    }
 }
 
 function bindPreflightFailureJumps(progressContainer) {
@@ -598,6 +680,12 @@ function renderPreflightResult(data, state = 'ready', error = '') {
     target.className = `ui-panel-frame preflight-result ${state}`;
     status.className = 'ui-status' + (tone ? ' ' + tone : '');
     status.textContent = caption;
+    status.hidden = state === 'idle';
+    const runBtn = qs('automation-preflight-run');
+    if (runBtn) {
+        runBtn.hidden = state === 'loading';
+        runBtn.textContent = state === 'idle' ? '运行预检' : '重新预检';
+    }
     body.replaceChildren();
     if (state !== 'ready') {
         const message = document.createElement('p');

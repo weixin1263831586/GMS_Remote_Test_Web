@@ -8,7 +8,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 
-from features.auth import require_identity_context
+from features.auth import (
+    require_identity_context,
+    require_permission_when_auth_required,
+)
 from features.devices import get_or_create_user_state, update_user_state_field
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
@@ -45,6 +48,7 @@ def _request_log_scope(request: Request) -> tuple[str, bool]:
 @router.post("/api/test/clean")
 async def clean_test_logs(request: Request):
     """Clean current user test logs."""
+    require_permission_when_auth_required("tests.execute")(request)
     # The console clears its display locally; acknowledge older clients.
     _request_log_scope(request)
     return success_response(message="Logs cleared")
@@ -85,6 +89,7 @@ async def get_test_logs(request: Request):
 @router.post("/api/test/logs/batch")
 async def download_test_logs(req: dict, request: Request):
     """Batch download test logs (ZIP)."""
+    require_permission_when_auth_required("artifacts.read_own")(request)
     owner_id, is_admin = _request_log_scope(request)
     try:
         log_ids = req.get("log_ids", req.get("files", []))
@@ -115,6 +120,7 @@ async def download_test_logs(req: dict, request: Request):
 @router.post("/api/test/logs/save")
 async def save_current_log(req: dict, request: Request):
     """Save current log."""
+    require_permission_when_auth_required("tests.execute")(request)
     client_id, _is_admin = _request_log_scope(request)
     log_content = req.get("content", "")
     raw_test_type = req.get("test_type", "")

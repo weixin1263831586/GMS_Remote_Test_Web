@@ -683,7 +683,8 @@ def main() -> None:
                 if local_health_status(f"{base_url}/api/system/health") == 200:
                     break
             except Exception:
-                time.sleep(0.2)
+                pass
+            time.sleep(0.2)
         else:
             raise RuntimeError("guide server did not become ready")
 

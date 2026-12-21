@@ -7,7 +7,7 @@ from fastapi.responses import PlainTextResponse
 
 from features.auth import (
     CurrentUser,
-    require_authenticated_user_when_auth_required,
+    require_permission_when_auth_required,
 )
 from features.test_execution.models import (
     TestParseArgsRequest,
@@ -29,7 +29,7 @@ async def parse_test_args(
     help: bool = Query(False),
     req: TestParseArgsRequest = Body(None),
     _user: CurrentUser | None = Depends(
-        require_authenticated_user_when_auth_required
+        require_permission_when_auth_required("tests.execute")
     ),
 ):
     """Parse test launch arguments - smart recognition of CLI parameters."""

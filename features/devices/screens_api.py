@@ -8,6 +8,7 @@ import shlex
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from features.auth import require_permission_when_auth_required
 from foundation.adb_binary import adb_binary
 from foundation.error_model import ApiError, record_internal_error
 from foundation.novnc import novnc_url
@@ -263,6 +264,7 @@ def _crash_log_hint(device_id: str) -> str:
 @device_mutation_guard("scrcpy")
 async def show_device_screens(req: DeviceActionRequest, request: Request):
     """Display device screen (launch scrcpy mirroring)."""
+    require_permission_when_auth_required("devices.use_leased")(request)
     try:
         devices = sanitize_device_ids(req.devices or [])
 

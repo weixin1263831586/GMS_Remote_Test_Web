@@ -305,6 +305,7 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
     结果写回当前用户的 device_groups（变成可再手动微调的持久分组），并返回新分组列表。
     分组名称由公共工厂生成，自动归组规则单独存储，ID 保持原格式。
     """
+    from features.auth import require_human_principal_when_auth_required
     from features.users import (
         build_automatic_device_group,
         cluster_device_properties,
@@ -315,6 +316,8 @@ async def auto_group_devices(request: Request, req: dict = Body(default={})):
         save_device_groups,
         soc_series,
     )
+
+    require_human_principal_when_auth_required(request)
 
     dim = (req.get("by") or "").strip()
     info_key = _AUTO_GROUP_KEYS.get(dim)

@@ -159,7 +159,8 @@ def validate_partition_plan(plan: dict) -> None:
         raise ValueError("Automatic relocking after partition flashing is not supported")
     if (plan.get("flash") or {}).get("mode") == "skip":
         raise ValueError("GSI requires a base update.img flash")
-    if (plan.get("aoa") or {}).get("mode") != "user_build_recovery":
+    has_debug_boot = bool(paths[1] or auto_vendor)
+    if not has_debug_boot and (plan.get("aoa") or {}).get("mode") != "user_build_recovery":
         raise ValueError("GSI requires AOA USB debugging recovery after update.img")
     hashes = gsi.get("sha256")
     if hashes is not None and (not isinstance(hashes, dict)

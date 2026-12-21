@@ -570,7 +570,10 @@ class AutomationOrchestrator:
                 from features.automation.plan_models import workflow_wifi_ssid
 
                 if plan.get("gsi") and previous.get("gsi_verified", {}).get("verified") is not True:
-                    if (previous.get("aoa_result", {}).get("adb_recovered") is not True
+                    gsi_cfg = plan.get("gsi") or {}
+                    has_debug_boot = bool(gsi_cfg.get("vendor_path") or gsi_cfg.get("vendor_from_build"))
+                    aoa_required = (plan.get("aoa") or {}).get("mode") == "user_build_recovery" or not has_debug_boot
+                    if aoa_required and (previous.get("aoa_result", {}).get("adb_recovered") is not True
                             or previous.get("aoa_result", {}).get("adb_state") != "device"):
                         return self._fail(run, RUN_STATUS_FLASH_FAILED, "GSI requires confirmed AOA USB debugging")
                     return self._transition(run, RUN_STATUS_GSI_FLASHING, "Applying GSI partition images")

@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from features.auth import (
     CurrentUser,
-    require_authenticated_user_when_auth_required,
+    require_human_principal_when_auth_required,
 )
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
@@ -84,7 +84,7 @@ async def browse_utility_tools(
     req: dict,
     request: Request,
     _user: CurrentUser | None = Depends(
-        require_authenticated_user_when_auth_required
+        require_human_principal_when_auth_required
     ),
 ):
     """浏览可下载工具清单，返回与 /api/files/list 相同格式以便复用文件浏览器弹框

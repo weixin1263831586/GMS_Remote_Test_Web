@@ -533,7 +533,7 @@ def classify_result(path, matches, original_query):
     if info["class_name"] and info["member_name"]:
         if path_matches_class_file(path, info["class_name"]):
             if any(
-                is_method_definition_line(clean_line(match.get("line", "")).lower(), info["member_name"])
+                is_method_definition_line(clean_line(match.get("line", "")).lower(), info["member_name"].lower())
                 for match in matches
             ):
                 return "definition"
@@ -880,6 +880,7 @@ def kind_rank(kind):
         "definition": 0,
         "path": 1,
         "reference": 2,
+        "member-reference": 2,
         "text": 3,
     }
     return order.get(kind, 99)

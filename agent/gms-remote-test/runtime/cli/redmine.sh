@@ -521,7 +521,7 @@ gms-rt-artifact-read() {
     fi
     api_call "/redmine-agent/artifacts/$(_urlencode "$artifact_id")/text?offset=$offset&limit=$limit" "GET" | jq -r '.data |
         "chars \(.offset)+\(.returned_chars)/\(.total_chars)\(if .truncated then " (truncated; use --offset)" else "" end)" +
-        (if .zip_member then "  member: \(.zip_member) member@\(member_char_index) global[\(.member_char_range[0]),\(.member_char_range[1]))" else "" end) +
+        (if .zip_member then "  member: \(.zip_member) member@\(.member_char_index) global[\(.member_char_range[0]),\(.member_char_range[1]))" else "" end) +
         "\n\n\(.text)"'
 }
 
@@ -628,7 +628,7 @@ gms-rt-artifact-search() {
     api_call "$url" "GET" | jq -r '.data |
         "query: \(.query) matches: \(.total) occurrences: \(.total_occurrences)\(if .limited then " (limited)" else "" end)",
         (if (.artifact_hits | length) > 1 then "  hits by artifact:", (.artifact_hits[] | "    [\(.artifact_id)] \(.filename): \(.hits)") else empty end),
-        (.matches[] | "[\(.kind)\(.journal_id // .artifact_id // "")]\(if .zip_member then "!\(.zip_member) member@\(member_char_index // .char_index)" else "" end) \(if .line then "L\(.line) " else "" end)\(.snippet)")'
+        (.matches[] | "[\(.kind)\(.journal_id // .artifact_id // "")]\(if .zip_member then "!\(.zip_member) member@\(.member_char_index // .char_index)" else "" end) \(if .line then "L\(.line) " else "" end)\(.snippet)")'
 }
 
 gms-rt-artifact-search-batch() {

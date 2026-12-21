@@ -307,6 +307,12 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "path": "/api/automation/build/grf-config"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/automation/dashboard"

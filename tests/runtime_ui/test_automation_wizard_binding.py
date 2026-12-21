@@ -442,7 +442,7 @@ class RuntimeAutomationWizardBindingTests(RuntimeUiHarness):
             expect(page.locator('#automation-retry-dir')).to_have_value('2026.12.10_10.00.00')
             self.assertEqual(page.evaluate("window.retryPickerScope"),
                              ['ats-worker-controller', '/suite/cts-17', True])
-            expect(page.locator('#automation-retry-dir')).to_be_editable()
+            expect(page.locator('#automation-retry-dir')).to_be_enabled()
             self.assertEqual(
                 page.evaluate("qs('automation-retry-dir').value"), '2026.12.10_10.00.00')
             stored = page.evaluate("qs('automation-retry-source').value")

@@ -41,12 +41,13 @@ def main() -> int:
                 timeout=args.timeout,
                 check=False,
             )
-            response = json.loads(completed.stdout or "{}")
+            parsed = json.loads(completed.stdout or "{}")
+            response = parsed if isinstance(parsed, dict) else {}
             success = completed.returncode == 0 and response.get("success") is True
             error = "" if success else str(
                 (response.get("error") or {}).get("message")
                 if isinstance(response.get("error"), dict)
-                else response.get("error") or completed.stderr
+                else response.get("error") or ("" if isinstance(parsed, dict) else parsed) or completed.stderr
             )
         except (subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
             success = False

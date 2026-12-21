@@ -17,6 +17,7 @@ from features.auth import (
     principal_actor_id,
     require_authenticated_user,
     require_authenticated_user_when_auth_required,
+    require_human_principal_when_auth_required,
 )
 from features.reports.access import can_access_report, get_accessible_report_by_timestamp
 from foundation.config import settings
@@ -642,6 +643,7 @@ async def delete_report(
             {"message": "Agent tokens cannot delete reports", "agent_forbidden": True},
             status_code=403,
         )
+    require_human_principal_when_auth_required(request)
     try:
         if not report_id and not timestamp:
             return error_response("report_id is required", 400)

@@ -17,6 +17,7 @@ from features.auth import (
     require_authenticated_user_when_auth_required,
     require_elevated_admin,
     require_elevated_admin_when_auth_required,
+    require_human_principal_when_auth_required,
 )
 from foundation import runtime_env
 from foundation.error_model import ApiError
@@ -555,7 +556,7 @@ async def get_sidebar_order(
 async def save_sidebar_order(
     request: Request,
     req: dict = Body(default={}),
-    _user: CurrentUser | None = Depends(require_authenticated_user_when_auth_required),
+    _user: CurrentUser | None = Depends(require_human_principal_when_auth_required),
 ):
     """保存侧边栏导航顺序和可见页面。"""
     owner_id = owner_id_from_request(request)

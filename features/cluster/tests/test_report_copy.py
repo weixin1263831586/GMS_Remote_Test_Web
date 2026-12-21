@@ -417,6 +417,15 @@ class ReportCopyApiTests(unittest.TestCase):
             created = self._create_copy(self.target_worker, self.target_tools)
         self.assertEqual(created["export_status"], "created")
 
+    def test_elevated_user_can_copy_report_missing_from_the_index(self):
+        self.reports_index.get_reports.side_effect = lambda *_args, **_kwargs: []
+        with patch(
+            "features.cluster.transfers.api.is_elevated",
+            return_value=True,
+        ):
+            created = self._create_copy(self.target_worker, self.target_tools)
+        self.assertEqual(created["export_status"], "created")
+
     def test_remote_import_dedupes_by_operation_id_and_failed_allows_retry(self):
         created = self._create_copy(self.target_worker, self.target_tools)
         transfer_id = created["copy_id"]

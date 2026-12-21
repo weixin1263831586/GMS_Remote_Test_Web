@@ -11,7 +11,10 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
-from features.auth import require_authenticated_user
+from features.auth import (
+    require_authenticated_user,
+    require_human_principal_when_auth_required,
+)
 from features.email import send_email
 from features.redmine.analysis.reporting import IssueReporting
 from features.redmine.config import config_manager
@@ -227,6 +230,7 @@ async def create_sync(
 
 @router.post("/reset")
 async def reset_redmine_data(request: Request):
+    require_human_principal_when_auth_required(request)
     owner_id = _owner_id_from_request(request)
     _clear_user_redmine_service(owner_id)
     service = get_redmine_service_for_request(request)

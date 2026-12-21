@@ -13,9 +13,9 @@ from features.auth import (
     auth_service,
     authentication_required,
     get_authenticated_user,
-    require_authenticated_user_when_auth_required,
     require_elevated_admin,
     require_elevated_admin_when_auth_required,
+    require_human_principal_when_auth_required,
 )
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.devices_port import host_local_device_inventory
@@ -94,7 +94,7 @@ async def detect_client(
     req: ClientInfoRequest,
     request: Request,
     _user: CurrentUser | None = Depends(
-        require_authenticated_user_when_auth_required
+        require_human_principal_when_auth_required
     ),
 ):
     """自动检测客户端用户名"""
@@ -129,7 +129,7 @@ async def detect_client(
 async def set_client_username(
     req: ClientInfoRequest,
     request: Request,
-    _user: CurrentUser | None = Depends(require_authenticated_user_when_auth_required),
+    _user: CurrentUser | None = Depends(require_human_principal_when_auth_required),
 ):
     """手动设置客户端用户名（不需要SSH密码，但认证开启时需登录）"""
     client_ip = get_client_ip(request)

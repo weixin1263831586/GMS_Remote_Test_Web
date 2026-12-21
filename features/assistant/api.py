@@ -190,13 +190,13 @@ class AnswerFeedbackRequest(BaseModel):
 @router.post("/api/agent/chat")
 async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
     """Chat with the local GMS workflow Agent."""
+    require_human_principal_when_auth_required(request)
     if cleanup_due():
         await _cleanup_sessions()
     message = (req.message or "").strip()
     if not message and not req.images:
         return error_response("Message cannot be empty", 400)
     if req.images:
-        require_human_principal_when_auth_required(request)
         if req.execute or req.action:
             return error_response("图片仅支持发送分析，不支持直接执行操作", 400)
         if not message:

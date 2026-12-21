@@ -260,12 +260,10 @@ function applySelectedProfile({resetFirmwareSource = false} = {}) {
         qs('automation-gsi-vendor').value = partition.vendor_path || '';
         delete qs('automation-gsi-vendor').dataset.autoDerived;
     }
-    if (qs('automation-gsi-preset')) {
-        qs('automation-gsi-preset').value = !hasPartition ? 'none'
-            : (hasSystem && hasVendor) ? 'vts'
-            : hasSystem ? 'cts_on_gsi'
-            : hasVendor ? 'gts_root' : 'custom';
-    }
+    setPartitionPresetValue(!hasPartition ? 'none'
+        : (hasSystem && hasVendor) ? 'vts'
+        : hasSystem ? 'cts_on_gsi'
+        : hasVendor ? 'gts_root' : 'custom');
     qs('automation-gsi-system').value = partition.system_path || '';
     qs('automation-gsi-gki').checked = partition.gki !== false;
     const recoverySelect = qs('automation-gsi-recovery-profile');
@@ -286,11 +284,12 @@ function applySelectedProfile({resetFirmwareSource = false} = {}) {
     const aoaReference = aoaEnabled
         ? savedAoa.profile_id || savedAoa.profile || '__legacy_inline_aoa__' : 'off';
     selectAoaReference(qs('automation-aoa-profile'), aoaReference, '原固件 AOA 配置待验证，请重新选择');
-    qs('automation-aoa-wait').value = aoaEnabled ? savedAoa.wait_adb_seconds || 0 : 0;
+    qs('automation-aoa-wait').value = aoaEnabled ? (savedAoa.wait_adb_seconds ?? 60) : 60;
     qs('automation-aoa-replay').value = aoaEnabled && savedAoa.run_when_adb_online ? 'always' : 'auto';
     qs('automation-test-mode').value = '';
     atsReads.cancel('retry-reports');
-    qs('automation-retry-dir').value = profile.test_plan?.retry_dir || '';
+    atsReads.cancel('retry-report-options');
+    setRetryReportSelectValue(profile.test_plan?.retry_dir || '');
     qs('automation-retry-source').value = JSON.stringify({
         worker_id: profile.test_plan?.worker_id || '',
         suite_path: profile.test_plan?.test_suite || '',
@@ -369,14 +368,11 @@ function applySelectedProfile({resetFirmwareSource = false} = {}) {
     grfConfigExtra = parameters.grf_config && typeof parameters.grf_config === 'object' ? {...parameters.grf_config} : {};
     if (qs('build-vendor-workspace')) qs('build-vendor-workspace').value = parameters.vendor_workspace || grfConfigExtra.Android_VENDOR_SDK || '';
     if (qs('build-vendor-lunch-target')) qs('build-vendor-lunch-target').value = parameters.vendor_lunch_target || grfConfigExtra.vendor_lunch || '';
-    if (qs('build-system-lunch-input')) qs('build-system-lunch-input').value = parameters.build_architecture === 'grf_ssi' ? (parameters.lunch_target || grfConfigExtra.system_lunch || '') : '';
-    if (qs('build-grf-images-dir')) qs('build-grf-images-dir').value = grfConfigExtra.images_dir || '';
-    if (qs('build-grf-thread')) qs('build-grf-thread').value = grfConfigExtra.build_thread || '';
-    if (qs('build-grf-number')) qs('build-grf-number').value = grfConfigExtra.build_number || '';
-    if (qs('build-grf-soc')) qs('build-grf-soc').value = grfConfigExtra.platform_soc || '';
-    if (qs('build-grf-dts')) qs('build-grf-dts').value = grfConfigExtra.kernel_dts || '';
-    if (qs('build-grf-gms-market')) qs('build-grf-gms-market').checked = String(grfConfigExtra.build_with_google_market ?? 'true') !== 'false';
-    if (qs('build-grf-gms-express')) qs('build-grf-gms-express').checked = String(grfConfigExtra.build_with_google_gms_express ?? 'true') !== 'false';
+    const profileSystemLunch = parameters.build_architecture === 'grf_ssi' ? (parameters.lunch_target || grfConfigExtra.system_lunch || '') : '';
+    if (qs('build-system-lunch-input')) qs('build-system-lunch-input').value = profileSystemLunch;
+    if (profileSystemLunch) ensureSystemLunchOption(profileSystemLunch);
+    renderVendorLunchOptions(vendorLunchOptions, qs('build-vendor-lunch-target')?.value || '');
+    updateGrfConfigStatusFromExtra();
     syncBuildArchitectureFields({invalidate: false});
     renderBuildEnvironment(parameters.environment || {});
     syncBuildSectionState();
@@ -488,8 +484,11 @@ function syncBuildTemplateHint() {
     const template = selectedBuildTemplate();
     const rules = qs('build-artifact-rules');
     if (rules) {
-        rules.textContent = buildArtifactRules().join('；') || '模板未声明产物匹配规则';
-        rules.title = rules.textContent;
+        const text = buildArtifactRules().join('；') || '模板未声明产物匹配规则';
+        rules.textContent = text;
+        rules.title = text;
+        const chip = rules.closest('[data-artifact-rule-row]');
+        if (chip) chip.title = `产物规则：${text}`;
     }
     if (!template.id) {
         hint.textContent = '模板限定初始化、编译超时和产物规则';
@@ -513,177 +512,6 @@ function syncBuildCommandTitle() {
     if (command) command.title = command.value || '';
 }
 
-let grfConfigExtra = {};
-
-function currentBuildArchitecture() {
-    return qs('build-architecture')?.value === 'grf_ssi' ? 'grf_ssi' : 'single_sdk';
-}
-
-function renderVendorSdkSourceOptions() {
-    const select = qs('build-vendor-sdk-source');
-    const wsInput = qs('build-vendor-workspace');
-    if (!select) return;
-    const currentWs = wsInput?.value.trim() || '';
-    const sources = registeredSdkSources();
-    const options = sources.map(source => {
-        const option = new Option(`${source.label || source.source_id}（${source.repo_root}）`, source.source_id);
-        option.dataset.workspace = source.repo_root;
-        return option;
-    });
-    const manualOption = new Option('手动输入路径…', '__manual__');
-    select.replaceChildren(new Option('请选择已登记 Vendor SDK', ''), ...options, manualOption);
-    const matched = options.find(opt => opt.dataset.workspace === currentWs);
-    if (matched) {
-        select.value = matched.value;
-        if (wsInput) wsInput.hidden = true;
-    } else if (currentWs) {
-        select.value = '__manual__';
-        if (wsInput) wsInput.hidden = false;
-    } else {
-        select.value = '';
-        if (wsInput) wsInput.hidden = true;
-    }
-}
-
-function onVendorSdkSourceChange() {
-    const select = qs('build-vendor-sdk-source');
-    const wsInput = qs('build-vendor-workspace');
-    const selected = select?.selectedOptions?.[0];
-    if (select?.value === '__manual__') {
-        if (wsInput) {
-            wsInput.hidden = false;
-            wsInput.focus();
-        }
-    } else {
-        if (wsInput) {
-            wsInput.value = selected?.dataset?.workspace || '';
-            wsInput.hidden = true;
-        }
-    }
-    invalidateRunPreflight();
-}
-
-function setBuildArchitecture(value) {
-    const normalized = value === 'grf_ssi' ? 'grf_ssi' : 'single_sdk';
-    if (qs('build-architecture')) qs('build-architecture').value = normalized;
-    document.querySelectorAll('input[name="build-architecture-choice"]').forEach(input => {
-        input.checked = input.value === normalized;
-    });
-}
-
-function setBuildCleanMode(value) {
-    const normalized = value === 'make_clean' ? 'make_clean' : 'incremental';
-    if (qs('build-clean-mode')) qs('build-clean-mode').value = normalized;
-    document.querySelectorAll('input[name="build-clean-mode-choice"]').forEach(input => {
-        input.checked = input.value === normalized;
-    });
-}
-
-function syncBuildArchitectureFields({invalidate = true, adjustDefaultCommand = false} = {}) {
-    const arch = currentBuildArchitecture();
-    setBuildArchitecture(arch);
-    const isGrf = arch === 'grf_ssi';
-    if (qs('build-grf-ssi-fields')) qs('build-grf-ssi-fields').hidden = !isGrf;
-    if (qs('build-system-lunch-input')) qs('build-system-lunch-input').hidden = !isGrf;
-    if (qs('build-sdk-source-label')) qs('build-sdk-source-label').textContent = isGrf ? 'System SDK 来源' : 'SDK 来源';
-    if (qs('build-lunch-target-label')) qs('build-lunch-target-label').textContent = isGrf ? 'System Lunch（system_lunch）' : 'Lunch Target';
-    if (adjustDefaultCommand && qs('build-command')) {
-        const cur = qs('build-command').value.trim();
-        if (isGrf && (!cur || cur.startsWith('./build.sh'))) {
-            qs('build-command').value = 'rkbuild_build all';
-        } else if (!isGrf && cur === 'rkbuild_build all') {
-            qs('build-command').value = './build.sh -UCKApu -J 8';
-        }
-        syncBuildCommandTitle();
-    }
-    renderVendorSdkSourceOptions();
-    if (invalidate) invalidateRunPreflight();
-}
-
-function onBuildArchitectureChange(element) {
-    if (element && element.value) setBuildArchitecture(element.value);
-    syncBuildArchitectureFields({invalidate: true, adjustDefaultCommand: true});
-}
-
-function onBuildCleanModeChange(element) {
-    if (element && element.value) setBuildCleanMode(element.value);
-    invalidateRunPreflight();
-}
-
-function parseGrfConfigJson() {
-    const raw = qs('build-grf-config-json')?.value.trim() || '';
-    const status = qs('build-grf-config-status');
-    if (!raw) {
-        if (status) status.textContent = '请先粘贴 config.json 内容';
-        return;
-    }
-    let parsed;
-    try {
-        parsed = JSON.parse(raw);
-    } catch (err) {
-        if (status) status.textContent = `JSON 解析失败：${err.message}`;
-        return;
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        if (status) status.textContent = 'config.json 必须是 JSON 对象';
-        return;
-    }
-    grfConfigExtra = {...parsed};
-    setBuildArchitecture('grf_ssi');
-    if (parsed.Android_SYSTEM_SDK) {
-        const sdkSelect = qs('build-sdk-source');
-        const matched = sdkSelect ? [...sdkSelect.options].find(opt => opt.dataset.workspace === parsed.Android_SYSTEM_SDK) : null;
-        if (matched) {
-            sdkSelect.value = matched.value;
-            void onBuildSdkSourceChange();
-        }
-    }
-    if (parsed.Android_VENDOR_SDK && qs('build-vendor-workspace')) qs('build-vendor-workspace').value = String(parsed.Android_VENDOR_SDK);
-    if (parsed.system_lunch && qs('build-system-lunch-input')) qs('build-system-lunch-input').value = String(parsed.system_lunch);
-    if (parsed.vendor_lunch && qs('build-vendor-lunch-target')) qs('build-vendor-lunch-target').value = String(parsed.vendor_lunch);
-    if (parsed.images_dir && qs('build-grf-images-dir')) qs('build-grf-images-dir').value = String(parsed.images_dir);
-    if (parsed.build_thread && qs('build-grf-thread')) qs('build-grf-thread').value = String(parsed.build_thread);
-    if (parsed.build_number && qs('build-grf-number')) qs('build-grf-number').value = String(parsed.build_number);
-    if (parsed.platform_soc && qs('build-grf-soc')) qs('build-grf-soc').value = String(parsed.platform_soc);
-    if (parsed.kernel_dts && qs('build-grf-dts')) qs('build-grf-dts').value = String(parsed.kernel_dts);
-    if (qs('build-grf-gms-market') && parsed.build_with_google_market !== undefined) {
-        qs('build-grf-gms-market').checked = String(parsed.build_with_google_market) !== 'false';
-    }
-    if (qs('build-grf-gms-express') && parsed.build_with_google_gms_express !== undefined) {
-        qs('build-grf-gms-express').checked = String(parsed.build_with_google_gms_express) !== 'false';
-    }
-    if (qs('build-command')) {
-        qs('build-command').value = 'rkbuild_build all';
-        syncBuildCommandTitle();
-    }
-    syncBuildArchitectureFields({invalidate: true});
-    if (status) status.textContent = `已导入：${parsed.system_lunch || ''} + ${parsed.vendor_lunch || ''}`;
-}
-
-function collectGrfConfig(workspace, lunchTarget) {
-    const vendorWorkspace = qs('build-vendor-workspace')?.value.trim() || '';
-    const vendorLunch = qs('build-vendor-lunch-target')?.value.trim() || '';
-    const imagesDir = qs('build-grf-images-dir')?.value.trim() || '';
-    const buildThread = qs('build-grf-thread')?.value.trim() || '';
-    const buildNumber = qs('build-grf-number')?.value.trim() || '';
-    const platformSoc = qs('build-grf-soc')?.value.trim() || '';
-    const kernelDts = qs('build-grf-dts')?.value.trim() || '';
-    return {
-        ...grfConfigExtra,
-        Android_SYSTEM_SDK: workspace,
-        Android_VENDOR_SDK: vendorWorkspace,
-        system_lunch: lunchTarget,
-        vendor_lunch: vendorLunch,
-        ...(imagesDir ? {images_dir: imagesDir} : {}),
-        ...(buildThread ? {build_thread: buildThread} : {}),
-        ...(buildNumber ? {build_number: buildNumber} : {}),
-        ...(platformSoc ? {platform_soc: platformSoc} : {}),
-        ...(kernelDts ? {kernel_dts: kernelDts} : {}),
-        build_with_google_market: String(Boolean(qs('build-grf-gms-market')?.checked ?? true)),
-        build_with_google_gms_express: String(Boolean(qs('build-grf-gms-express')?.checked ?? true)),
-    };
-}
-
 function collectBuildPlan({forceBuild = false} = {}) {
     if (!forceBuild && qs('automation-flash-mode').value !== 'build') return null;
     const serverId = qs('build-server').value;
@@ -691,13 +519,16 @@ function collectBuildPlan({forceBuild = false} = {}) {
     const workspace = selectedBuildWorkspace();
     const buildArchitecture = currentBuildArchitecture();
     const cleanMode = qs('build-clean-mode')?.value === 'make_clean' ? 'make_clean' : 'incremental';
-    const manualSystemLunch = buildArchitecture === 'grf_ssi' ? (qs('build-system-lunch-input')?.value.trim() || '') : '';
-    const lunchTarget = manualSystemLunch || qs('build-lunch-target').value;
+    const selectLunch = qs('build-lunch-target')?.value || '';
+    const manualSystemLunch = buildArchitecture === 'grf_ssi' && selectLunch === '__manual__'
+        ? (qs('build-system-lunch-input')?.value.trim() || '')
+        : '';
+    const lunchTarget = manualSystemLunch || (selectLunch === '__manual__' ? '' : selectLunch);
     const buildCommand = qs('build-command').value.trim();
     if (!serverId || !templateId || !workspace) {
         throw new Error('请先选择编译服务器和 SDK 来源，并确认可用的编译模板');
     }
-    if (!lunchTarget || (!manualSystemLunch && lunchOptionsContext !== buildSelectionContext(serverId, workspace))) {
+    if (!lunchTarget || (buildArchitecture !== 'grf_ssi' && lunchOptionsContext !== buildSelectionContext(serverId, workspace))) {
         throw new Error('请先读取当前源码目录的 Lunch Target');
     }
     if (!buildCommand) throw new Error('请输入编译命令');
@@ -1088,9 +919,13 @@ async function onBuildSdkSourceChange() {
     buildRevisionOverride = '';
     clearBuildPatchSelection();
     syncBuildSourceBindings();
+    clearGrfConfigExtra();
     invalidateLunchOptions();
     invalidateRunPreflight();
     syncBuildSectionState();
+    if (currentBuildArchitecture() === 'grf_ssi' && selectedBuildWorkspace()) {
+        void refreshGrfConfig({silent: true});
+    }
     await ensureBuildLunchOptions();
 }
 
@@ -1280,7 +1115,9 @@ function syncBuildSectionState() {
     syncBuildEnvironmentChoices();
     if (lunch) {
         const scoped = lunchOptionsContext === buildSelectionContext();
-        lunch.disabled = !enabled || !scoped || !Array.from(lunch.options).some(option => option.value);
+        const isGrf = currentBuildArchitecture() === 'grf_ssi';
+        const hasSelectable = Array.from(lunch.options).some(option => option.value);
+        lunch.disabled = !enabled || (!isGrf && !scoped) || !hasSelectable;
     }
     const workspaceRefresh = qs('build-sdk-source-refresh');
     if (workspaceRefresh) {
@@ -1545,22 +1382,35 @@ function onBootloaderChange(element) {
     syncPartitionFields({invalidate: true});
 }
 
+function setPartitionPresetValue(value) {
+    const normalized = ['none', 'vts', 'cts_on_gsi', 'gts_root', 'custom'].includes(value) ? value : 'none';
+    if (qs('automation-gsi-preset')) qs('automation-gsi-preset').value = normalized;
+    document.querySelectorAll('input[name="automation-gsi-preset-choice"]').forEach(input => {
+        input.checked = input.value === normalized;
+    });
+}
+
 function syncPartitionPresetFromTestType({invalidate = true} = {}) {
     const presetEl = qs('automation-gsi-preset');
     if (!presetEl || currentFlashMode() === 'skip') return;
     const recommended = recommendedPartitionPresetForTestType(qs('automation-test-type')?.value);
     if (presetEl.value !== recommended) {
-        presetEl.value = recommended;
+        setPartitionPresetValue(recommended);
     }
     onPartitionPresetChange({invalidate});
 }
 
-function onPartitionPresetChange({invalidate = true} = {}) {
+function onPartitionPresetChange(arg = {invalidate: true}) {
+    let invalidate = true;
+    if (arg && typeof arg === 'object' && 'value' in arg) {
+        setPartitionPresetValue(arg.value);
+    } else if (arg && typeof arg === 'object' && 'invalidate' in arg) {
+        invalidate = Boolean(arg.invalidate);
+    }
     const preset = qs('automation-gsi-preset')?.value || 'none';
     const sysCheck = qs('automation-gsi-system-enabled');
     const venCheck = qs('automation-gsi-vendor-enabled');
     const enabled = qs('automation-gsi-enabled');
-    const isBuild = qs('automation-flash-mode')?.value === 'build';
     if (preset === 'none') {
         if (enabled) enabled.checked = false;
         if (sysCheck) sysCheck.checked = false;
@@ -1588,9 +1438,9 @@ function onPartitionToggleChange() {
     const enabled = qs('automation-gsi-enabled');
     if (enabled) enabled.checked = sys || ven;
     if (preset && preset.value !== 'custom') {
-        preset.value = (!sys && !ven) ? 'none'
+        setPartitionPresetValue((!sys && !ven) ? 'none'
             : (sys && ven) ? 'vts'
-            : sys ? 'cts_on_gsi' : 'gts_root';
+            : sys ? 'cts_on_gsi' : 'gts_root');
     }
     syncPartitionFields({invalidate: true});
 }
@@ -1603,17 +1453,21 @@ function syncPartitionFields({invalidate = true} = {}) {
     if (partitionSection) partitionSection.hidden = skipped;
     enabled.disabled = skipped;
     if (preset) preset.disabled = skipped;
+    document.querySelectorAll('input[name="automation-gsi-preset-choice"]').forEach(input => {
+        input.disabled = skipped;
+    });
     const active = !skipped && (preset ? preset.value !== 'none' : enabled.checked);
+    const needsPostPartitionAoa = active && preset?.value === 'cts_on_gsi';
+    const needsFullFirmwareAoa = active && preset?.value === 'cts_on_gsi';
     enabled.checked = active;
-    qs('automation-gsi-fields').hidden = !active;
-    qs('automation-gsi-recovery-field').hidden = !active;
-    qs('automation-gsi-recovery-profile').disabled = !active;
-    qs('automation-aoa-caption').textContent = active ? '完整固件后 AOA（必选）'
+    qs('automation-gsi-recovery-field').hidden = !needsPostPartitionAoa;
+    qs('automation-gsi-recovery-profile').disabled = !needsPostPartitionAoa;
+    qs('automation-aoa-caption').textContent = needsFullFirmwareAoa ? '完整固件后 AOA（必选）'
         : skipped ? '设备 AOA（可选）' : '完整固件后 AOA（可选）';
     const aoaWarning = qs('automation-gsi-aoa-warning');
     if (aoaWarning) {
         const aoaOff = (qs('automation-aoa-profile')?.value || 'off') === 'off';
-        aoaWarning.hidden = !active || !aoaOff;
+        aoaWarning.hidden = !needsFullFirmwareAoa || !aoaOff;
     }
     const sceneHint = qs('automation-partition-scene-hint');
     if (sceneHint) {
@@ -1633,17 +1487,16 @@ function syncPartitionFields({invalidate = true} = {}) {
     }
     const sysEnabled = active && Boolean(qs('automation-gsi-system-enabled')?.checked);
     const venEnabled = active && Boolean(qs('automation-gsi-vendor-enabled')?.checked);
-    if (qs('automation-gsi-system-row')) qs('automation-gsi-system-row').hidden = !sysEnabled;
-    if (qs('automation-gsi-vendor-row')) qs('automation-gsi-vendor-row').hidden = !venEnabled;
     const gkiChecked = Boolean(qs('automation-gsi-gki')?.checked ?? true);
     const expectedBootName = gkiChecked ? 'vendor_boot-debug.img' : 'boot-debug.img';
-    const autoVendor = venEnabled && isBuild;
-    const manualVendor = venEnabled && !isBuild;
-    const autoHint = qs('automation-gsi-vendor-auto-hint');
-    if (autoHint) {
-        autoHint.hidden = !autoVendor;
-        autoHint.textContent = `Debug Boot 默认取自编译固件 update.img 同目录（${expectedBootName}）`;
+    const gkiLabel = qs('automation-gki-label');
+    if (gkiLabel) {
+        gkiLabel.textContent = `GKI 镜像 (${expectedBootName})`;
     }
+    const manualVendor = venEnabled && !isBuild;
+    qs('automation-gsi-fields').hidden = !(sysEnabled || manualVendor || needsPostPartitionAoa);
+    if (qs('automation-gsi-system-row')) qs('automation-gsi-system-row').hidden = !sysEnabled;
+    if (qs('automation-gsi-vendor-row')) qs('automation-gsi-vendor-row').hidden = !manualVendor;
     if (qs('automation-gsi-vendor-manual-field')) qs('automation-gsi-vendor-manual-field').hidden = !manualVendor;
     if (qs('automation-gsi-vendor-label')) {
         qs('automation-gsi-vendor-label').textContent = 'Debug Boot';
@@ -1689,7 +1542,8 @@ function collectPartitionPlan() {
     if (venEnabled && !vendor_from_build && !vendor_path) {
         throw new Error(`请选择 Debug Boot 镜像（${gki ? 'vendor_boot-debug.img' : 'boot-debug.img'}）`);
     }
-    const recovery_profile = qs('automation-gsi-recovery-profile').value;
+    const presetValue = qs('automation-gsi-preset')?.value || 'none';
+    const recovery_profile = presetValue === 'cts_on_gsi' ? qs('automation-gsi-recovery-profile').value : '';
     return {
         ...(system_path ? {system_path} : {}),
         ...(vendor_from_build ? {vendor_from_build: true} : {}),
@@ -1731,7 +1585,7 @@ function handleFlashModeChange({invalidate = true} = {}) {
     if (!skip && qs('automation-gsi-preset')?.value === 'none') {
         const recommended = recommendedPartitionPresetForTestType(qs('automation-test-type')?.value);
         if (recommended !== 'none') {
-            qs('automation-gsi-preset').value = recommended;
+            setPartitionPresetValue(recommended);
             onPartitionPresetChange({invalidate: false});
         } else {
             syncPartitionFields({invalidate: false});
@@ -1745,6 +1599,8 @@ function handleFlashModeChange({invalidate = true} = {}) {
     if (fields) fields.dataset.flashMode = skip ? 'skip' : 'firmware';
     const buildPanel = document.querySelector('.build-panel');
     if (buildPanel) buildPanel.hidden = skip;
+    const skipNotice = qs('automation-skip-firmware-notice');
+    if (skipNotice) skipNotice.hidden = !skip;
     const hasBuildExtra = qs('automation-flash-mode').value === 'build';
     const hasFirmwareRetry = !document.querySelector('[data-stage-retry-options="firmware"]')?.hidden;
     document.querySelector('.firmware-settings-panel').hidden = skip || (!hasBuildExtra && !hasFirmwareRetry);
@@ -1823,13 +1679,7 @@ function runFormSignature() {
         vendorWorkspace: qs('build-vendor-workspace')?.value.trim() || '',
         vendorLunch: qs('build-vendor-lunch-target')?.value.trim() || '',
         systemLunchManual: qs('build-system-lunch-input')?.value.trim() || '',
-        grfImagesDir: qs('build-grf-images-dir')?.value.trim() || '',
-        grfThread: qs('build-grf-thread')?.value.trim() || '',
-        grfNumber: qs('build-grf-number')?.value.trim() || '',
-        grfSoc: qs('build-grf-soc')?.value.trim() || '',
-        grfDts: qs('build-grf-dts')?.value.trim() || '',
-        grfGmsMarket: qs('build-grf-gms-market')?.checked,
-        grfGmsExpress: qs('build-grf-gms-express')?.checked,
+        grfConfigExtra: JSON.stringify(grfConfigExtra || {}),
         flash: qs('automation-flash-mode')?.value || 'skip', artifact: qs('automation-artifact')?.value.trim() || '',
         firmwareSource: qs('automation-firmware-source').value, firmwareShare: selectedFirmwareShare(),
         server: qs('build-server')?.value || '', template: qs('build-template')?.value || '',
@@ -1887,13 +1737,23 @@ function updateStepIndicators() {
 
 function renderLunchOptions(items, preferredTarget = '') {
     const select = qs('build-lunch-target');
-    select.innerHTML = (items || []).length
-        ? items.map(item => `<option value="${esc(item)}">${esc(item)}</option>`).join('')
+    const isGrf = currentBuildArchitecture() === 'grf_ssi';
+    const merged = [...(items || [])];
+    const extraTarget = isGrf ? String(preferredTarget || grfConfigExtra?.system_lunch || '').trim() : '';
+    if (extraTarget && !merged.includes(extraTarget)) merged.unshift(extraTarget);
+    const optionHtml = merged.length
+        ? merged.map(item => `<option value="${esc(item)}">${esc(item)}</option>`).join('')
         : '<option value="">尚未读取 Lunch Target</option>';
-    const preferred = String(preferredTarget || '');
+    select.innerHTML = isGrf ? `${optionHtml}<option value="__manual__">手动输入…</option>` : optionHtml;
+    const suggestions = qs('build-system-lunch-suggestions');
+    if (suggestions) {
+        suggestions.innerHTML = merged.map(item => `<option value="${esc(item)}"></option>`).join('');
+    }
+    const preferred = String(preferredTarget || extraTarget || '');
     if (preferred && Array.from(select.options).some(option => option.value === preferred)) {
         select.value = preferred;
     }
+    syncSystemLunchInputVisibility();
     syncBuildSectionState();
     updateStepIndicators();
 }
@@ -1935,7 +1795,6 @@ async function refreshBuildSources() {
     const requestId = ++workspaceDiscoveryRequest;
     const current = () => requestId === workspaceDiscoveryRequest && serverId === qs('build-server').value;
     setBuildControlBusy('build-sdk-source-refresh', true);
-    setBuildFieldStatus('build-sdk-source-status', '正在刷新 SDK 来源…', 'loading');
     syncBuildSectionState();
     try {
         const previousRevision = selectedBuildRevision();

@@ -9,7 +9,10 @@ import time
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
-from features.auth import require_elevated_admin_when_auth_required
+from features.auth import (
+    require_elevated_admin_when_auth_required,
+    require_permission_when_auth_required,
+)
 from foundation.command_result import CommandResult, remote_work_unconfirmed
 from foundation.config_paths import default_suites_path
 from foundation.error_model import ApiError, record_internal_error
@@ -428,6 +431,7 @@ async def check_bootloader_status(
     req: DeviceActionRequest,
     request: Request,
 ):
+    require_permission_when_auth_required("devices.use_leased")(request)
     try:
         devices = sanitize_device_ids(req.devices)
         if not devices:
@@ -476,6 +480,7 @@ async def check_bootloader_status(
 
 @router.post("/api/devices/info")
 async def get_device_info(req: DeviceActionRequest, request: Request):
+    require_permission_when_auth_required("devices.use_leased")(request)
     try:
         devices = sanitize_device_ids(req.devices)
         if not devices:

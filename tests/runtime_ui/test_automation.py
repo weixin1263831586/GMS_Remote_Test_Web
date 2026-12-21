@@ -832,7 +832,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(page.locator('#automation-worker')).to_be_hidden()
             expect(page.locator('#automation-test-enabled')).to_be_hidden()
             expect(dialog.locator('.modal-buttons #automation-create-run')).to_be_visible()
-            expect(dialog.locator('.modal-buttons #automation-preflight-run')).to_be_visible()
+            expect(dialog.locator('#automation-preflight #automation-preflight-run')).to_be_visible()
             expect(dialog.locator('.modal-buttons #task-wizard-next')).to_be_hidden()
             assert_fixed()
             self.capture_ats_evidence(page, '05-confirmation')

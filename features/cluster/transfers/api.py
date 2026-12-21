@@ -14,8 +14,10 @@ from fastapi.responses import FileResponse
 
 from features.auth import (
     CurrentUser,
+    is_elevated,
     principal_actor_id,
     principal_owner_id,
+    require_agent_scope,
     require_authenticated_user_when_auth_required,
     require_human_principal,
     require_identity_context,
@@ -64,7 +66,7 @@ def _require_report_copy_access(
     worker_id 时同样拒绝，重新索引即恢复）。admin 不受限。
     """
     principal = require_human_principal(request)
-    if principal.role == "admin":
+    if principal.role == "admin" or is_elevated(request):
         return
 
     suite_root = str(source_suite_path or "").replace("\\", "/").rstrip("/")
@@ -232,6 +234,7 @@ def create_suite_export(
     directory: bool = Query(default=False),
 ):
     require_export_read(request, worker_id)
+    require_agent_scope("suites.read")(request)
     _require_cluster_enabled(remote=worker_id != service().config.local_worker_id)
     _online_worker(worker_id)
     identity = require_identity_context(request)

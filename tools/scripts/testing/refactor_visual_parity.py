@@ -104,7 +104,7 @@ class Server:
                     return
             except Exception as exc:  # pragma: no cover - diagnostic path
                 last_error = exc
-                time.sleep(0.25)
+            time.sleep(0.25)
         raise RuntimeError(f"server did not start in {self.root}: {last_error}")
 
     def close(self) -> None:

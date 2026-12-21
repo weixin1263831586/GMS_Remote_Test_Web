@@ -48,7 +48,6 @@ MIGRATION_ALLOWLIST = {
     ("features/auth/agent_api.py", "/agent-enroll"),
     ("features/automation/api.py", "/gerrit/webhook"),
     ("features/cluster/transfers/ingest.py", "/transfers/{transfer_id}/report-analysis"),
-    ("features/devices/api.py", "/api/device-groups/auto"),
 }
 
 _AUTH_DEPEND_MARKERS = (

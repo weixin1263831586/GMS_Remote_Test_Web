@@ -65,11 +65,12 @@ def refresh_directory_manifest(manifest: Path, *, dry_run: bool) -> list[str]:
     data = json.loads(manifest.read_text(encoding="utf-8"))
     directory = manifest.parent
     mapping = {p.relative_to(ROOT).as_posix(): _sha256(p) for p in _tracked_files(directory)}
-    data["artifact_sha256"] = dict(sorted(mapping.items()))
+    previous = data.get("artifact_sha256") or {}
     changed = sum(
         1 for rel, digest in mapping.items()
-        if (data.get("artifact_sha256") or {}).get(rel) != digest
+        if previous.get(rel) != digest
     )
+    data["artifact_sha256"] = dict(sorted(mapping.items()))
     if not dry_run:
         _rewrite_json(manifest, data)
     return [f"{manifest.relative_to(ROOT)}: refreshed {len(mapping)} entries ({changed} changed)"]

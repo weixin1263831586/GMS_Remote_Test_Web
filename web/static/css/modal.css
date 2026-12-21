@@ -39,6 +39,17 @@
     justify-content: center;
 }
 
+/* Unified modal stacking tiers (replaces scattered inline z-index styles).
+   Global confirmation (#confirm-modal) always sits above nested dialogs. */
+#firmware-share-modal,
+#weekly-report-modal { --modal-z-index: 10040; }
+#file-browser-modal { --modal-z-index: 10060; }
+#firmware-share-password-modal { --modal-z-index: 10080; }
+#test-results-modal { --modal-z-index: 10090; }
+#kb-upload-modal { --modal-z-index: 10095; }
+#report-copy-modal { --modal-z-index: 10100; }
+#confirm-modal { --modal-z-index: 10120; }
+
 /* When a shell-level modal opens on top of an embedded workspace iframe,
    match the iframe's horizontal center (shifted right by sidebar width) so
    stacked dialogs align cleanly instead of exposing the lower dialog's edge. */

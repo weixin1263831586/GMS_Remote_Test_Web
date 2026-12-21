@@ -19,6 +19,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, field_validator
 
+from features.auth import require_human_principal_when_auth_required
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.private_config import atomic_write_json
@@ -212,6 +213,7 @@ async def get_workspace_context(request: Request):
 @router.patch("")
 @handle_api_errors
 async def patch_workspace_context(request: Request, patch: WorkspaceContextPatch):
+    require_human_principal_when_auth_required(request)
     owner_id = owner_id_from_request(request)
     context = save_workspace_context(owner_id, patch)
     return success_response({"context": context, "owner_id": owner_id})
@@ -220,6 +222,7 @@ async def patch_workspace_context(request: Request, patch: WorkspaceContextPatch
 @router.delete("")
 @handle_api_errors
 async def reset_workspace_context(request: Request):
+    require_human_principal_when_auth_required(request)
     owner_id = owner_id_from_request(request)
     path = _context_path(owner_id)
     with _storage_lock:

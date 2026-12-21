@@ -104,15 +104,60 @@ html[data-automation-initial-pane="ops"] #workflow-pane-ops { display: block !im
 .guided-header { justify-content: flex-start; }
 .build-panel-header { justify-content: space-between; gap: var(--ui-spacing-md); flex-wrap: nowrap; }
 .build-panel-header > .guided-title { flex: 0 0 auto; }
-.build-panel-header > .ats-artifact-rule-row {
+.build-panel-actions {
     display: flex;
-    align-items: baseline;
-    gap: var(--ui-spacing-xs);
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
+    align-items: center;
+    gap: var(--ui-spacing-sm);
+    flex: 0 0 auto;
 }
-.build-panel-header > .ats-artifact-rule-row[hidden] { display: none; }
+.ats-artifact-rule-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 8px;
+    height: var(--ui-control-height-dense);
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-control);
+    color: var(--text-secondary);
+    cursor: help;
+    user-select: none;
+    white-space: nowrap;
+}
+.ats-artifact-rule-chip[hidden] { display: none; }
+.ats-artifact-rule-chip .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+}
+.ats-artifact-rule-chip:hover,
+.ats-artifact-rule-chip:focus-visible {
+    border-color: var(--primary);
+    color: var(--text-primary);
+}
+.ats-info-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1px solid currentColor;
+    line-height: 1;
+}
+.ats-skip-firmware-card[hidden] { display: none; }
+.ats-skip-firmware-body {
+    display: grid;
+    gap: var(--ui-spacing-xs);
+    padding: var(--ui-spacing-md);
+    border-left: 3px solid color-mix(in srgb, var(--primary) 65%, transparent);
+}
+.ats-skip-firmware-title {
+    color: var(--text-primary);
+}
 .build-mode-row { align-items: center; }
 .build-choice-group {
     display: flex;
@@ -260,10 +305,7 @@ input:disabled, select:disabled, button:disabled {
 #build-environment-add { border-radius: 50%; flex: none; }
 .build-environment-row {
     display: grid;
-    /* Environment pairs are compact, not equal-width full-form columns.
-       Both entry and saved rows share the same tracks and shrink on narrow dialogs. */
-    grid-template-columns: minmax(0, 24ch) minmax(0, 40ch) var(--ui-action-width-short);
-    justify-content: start;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) var(--ui-action-width-short);
     align-items: center;
     column-gap: var(--ui-spacing-md);
     row-gap: var(--ui-spacing-sm);
@@ -455,6 +497,48 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 190px; }
     gap: var(--ui-spacing-sm);
     min-width: 0;
 }
+.ats-device-panel-heading {
+    justify-content: space-between;
+    gap: var(--ui-spacing-sm);
+}
+.device-execution-panel > .panel-body {
+    grid-template-rows: auto minmax(0, 1fr);
+}
+.device-execution-panel .device-field {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.device-execution-panel .device-checkbox-grid {
+    flex: 1 1 auto;
+}
+.ats-preparation-checks {
+    gap: var(--ui-spacing-xs) var(--ui-spacing-md);
+}
+@media (min-width: 1100px) {
+    .task-wizard[data-wizard-step="3"] .create-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto auto;
+        align-items: stretch;
+    }
+    .task-wizard[data-wizard-step="3"] .create-fields > :is(.device-execution-column, .device-preparation-column)[data-task-step="3"]:not([hidden]) {
+        display: grid;
+        grid-row: 1 / -1;
+        grid-template-rows: subgrid;
+        row-gap: var(--ui-spacing-sm);
+        align-items: stretch;
+    }
+    .task-wizard[data-wizard-step="3"] .create-fields[data-flash-mode="skip"]:has(.device-checkbox-grid > :nth-child(5)) {
+        grid-template-rows: auto;
+        align-items: start;
+    }
+    .task-wizard[data-wizard-step="3"] .create-fields[data-flash-mode="skip"]:has(.device-checkbox-grid > :nth-child(5)) > :is(.device-execution-column, .device-preparation-column)[data-task-step="3"]:not([hidden]) {
+        display: flex;
+        grid-column: 1 / -1;
+        grid-row: auto;
+        grid-template-rows: none;
+    }
+}
 .task-wizard .device-selector-panel { min-width: 0; }
 .task-wizard[data-wizard-step="4"] .create-fields { display: none; }
 /* The outer shared two-column grid holds two paired policy grids.
@@ -507,27 +591,13 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 190px; }
 [data-test-config] .modal-form-row > .inline-field { flex: 1; min-width: 0; }
 .ats-firmware-source-grid, .ats-gsi-image-grid { align-items: start; }
 :is(.ats-firmware-source-grid, .ats-gsi-image-grid, .ats-device-rule-grid) > label { min-width: 0; align-content: start; }
-.ats-preparation-order {
-    display: grid;
-    gap: var(--ui-spacing-xs);
-    min-width: 0;
-}
-.ats-preparation-order:empty { display: none; }
-.ats-preparation-order > [role="listitem"] {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--ui-spacing-sm);
-    min-width: 0;
-}
-.ats-preparation-order > [role="listitem"] > span { overflow-wrap: anywhere; }
-.ats-preparation-order .ui-action-group { flex-wrap: nowrap; }
 .ui-form-grid.ats-device-rule-grid > .ats-device-rule-wide { grid-column: 1 / -1; }
 @media (min-width: 760px) {
     .ui-form-grid.ats-test-type-suite-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 7fr); }
+    .ui-form-grid.ats-firmware-source-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 7fr); }
 }
 @media (min-width: 981px) {
-    .ui-form-grid.ats-firmware-source-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+    .ats-review-full > .task-review-fields { column-gap: calc(3 * var(--ui-spacing-sm) + 2px); }
     .ui-form-grid.ats-gsi-image-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
     .ui-form-grid.ats-device-rule-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .ui-form-grid.ats-test-advanced-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -619,14 +689,109 @@ table.ui-table.task-table > colgroup > col.task-col-actions { width: 190px; }
     background: color-mix(in srgb, var(--primary) 8%, transparent);
 }
 .ats-gsi-preset-actions { align-self: center; min-height: var(--ui-control-height-dense); align-items: center; }
-.ats-grf-advanced {
+.build-target-row > [hidden] { display: none; }
+.ats-gerrit-ops { gap: 4px; }
+.ats-gerrit-op-btn {
+    min-width: 28px;
+    width: 28px;
+    height: var(--ui-control-height-dense);
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.ats-grf-config-box {
+    position: relative;
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
-    padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
     background: var(--darker-bg);
 }
-.ats-grf-advanced > summary { cursor: pointer; user-select: none; }
-.ats-grf-advanced[open] > summary { margin-bottom: var(--ui-spacing-xs); }
+.ats-grf-config-box[hidden] { display: none; }
+.ats-grf-config-details { width: 100%; }
+.ats-grf-config-summary {
+    cursor: pointer;
+    user-select: none;
+    padding: 6px 156px 6px var(--ui-spacing-sm);
+    min-height: calc(var(--ui-control-height-dense) + 8px);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    list-style: none;
+}
+.ats-grf-config-summary::-webkit-details-marker { display: none; }
+.ats-grf-config-summary::before {
+    content: '▸';
+    line-height: 1;
+    color: var(--text-primary);
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    transition: transform 0.15s ease;
+}
+.ats-grf-config-details[open] > .ats-grf-config-summary::before {
+    transform: rotate(90deg);
+}
+.ats-grf-config-details[data-empty="true"] > .ats-grf-config-summary {
+    cursor: default;
+    pointer-events: none;
+}
+.ats-grf-config-details[data-empty="true"] > .ats-grf-config-summary::before {
+    display: none;
+}
+.ats-grf-config-refresh {
+    position: absolute;
+    top: 4px;
+    right: 8px;
+}
+.ats-grf-config-status {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ats-grf-config-preview {
+    margin: 0;
+    padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
+    border-top: 1px solid var(--border-color);
+    overflow-x: auto;
+    overflow-y: visible;
+    line-height: 1.45;
+    white-space: pre;
+    color: var(--text-secondary);
+}
+.ats-grf-config-preview[hidden] { display: none; }
+.ats-partition-preset-group {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 16px;
+}
+.ats-partition-preset-group .build-choice-options {
+    gap: var(--ui-spacing-xs) 22px;
+}
+.ats-partition-panel .modal-form-row > label,
+.ats-partition-preset-group > .build-choice-label {
+    min-width: 96px;
+}
+.ats-partition-heading-right {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-spacing-sm);
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.ats-aoa-inline-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 6px;
+    border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border-color));
+    border-radius: var(--ui-radius-control);
+    background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+.ats-aoa-inline-pill[hidden] { display: none; }
 #workflow-pane-create .modal-buttons > [hidden], #workflow-pane-plan-editor .modal-buttons > [hidden] { display: none !important; }
 
 

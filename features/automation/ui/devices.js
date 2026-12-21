@@ -95,5 +95,8 @@ function renderSuiteOptions(preferredSuite = '') {
     }
     invalidateRunPreflight();
     syncAutomationWorkspaceSelection();
+    if (typeof loadRetryReportOptions === 'function') {
+        loadRetryReportOptions({preserveValue: qs('automation-retry-dir')?.value || ''});
+    }
     updateStepIndicators();
 }

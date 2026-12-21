@@ -217,6 +217,7 @@ async def get_mature_case(case_id: int, request: Request):
 
 @router.post("/mature-cases/{case_id}/approve")
 async def approve_mature_case(case_id: int, request: Request):
+    require_human_principal_when_auth_required(request)
     ok = _knowledge(request).approve_mature_case(case_id, _approver(request))
     if not ok:
         return error_response("mature case not found", status_code=404)
@@ -338,6 +339,7 @@ async def save_daily_brief_case(brief_date: str, issue_id: int, request: Request
 
 @router.post("/issues/{issue_id}/create-internal")
 async def create_internal_from_issue(issue_id: int, request: Request):
+    require_human_principal_when_auth_required(request)
     body = await _maybe_body(request)
     confirmed = bool(body.get("confirmed", False))
     payload = {k: v for k, v in body.items() if k != "confirmed"}
@@ -347,6 +349,7 @@ async def create_internal_from_issue(issue_id: int, request: Request):
 
 @router.post("/mature-cases/{case_id}/create-internal")
 async def create_internal_from_case(case_id: int, request: Request):
+    require_human_principal_when_auth_required(request)
     body = await _maybe_body(request)
     confirmed = bool(body.get("confirmed", False))
     payload = {k: v for k, v in body.items() if k != "confirmed"}

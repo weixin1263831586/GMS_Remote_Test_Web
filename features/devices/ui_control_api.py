@@ -20,7 +20,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from features.auth import ensure_agent_device_allowed
+from features.auth import (
+    ensure_agent_device_allowed,
+    require_permission_when_auth_required,
+)
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, record_internal_error
 from foundation.networking import is_local_host
@@ -219,6 +222,7 @@ async def ui_screenshot(req: UiControlRequest, request: Request):
     走 ``adb -s <serial> exec-out screencap -p``，输出重定向到测试主机临时文件，
     再 SFTP 拉回 web 服务器读字节并 base64 内联返回前端。
     """
+    require_permission_when_auth_required("devices.use_leased")(request)
     serial = (req.serial or "").strip()
     if not serial:
         return error_response("serial is required", 400)
@@ -276,6 +280,7 @@ def _sftp_read(ssh, remote_path: str) -> bytes:
 @router.post("/api/devices/ui/layout")
 async def ui_layout(req: UiControlRequest, request: Request):
     """返回指定设备当前 App 的 UI 布局树（含每个元素的坐标/文本/可交互性）。"""
+    require_permission_when_auth_required("devices.use_leased")(request)
     serial = (req.serial or "").strip()
     if not serial:
         return error_response("serial is required", 400)
@@ -382,6 +387,7 @@ def _parse_center(center):
 @device_mutation_guard("ui-tap", device_field="serial")
 async def ui_tap(req: UiTapRequest, request: Request):
     """点按指定坐标。坐标通常取自 /ui/layout 返回的 element.center。"""
+    require_permission_when_auth_required("devices.use_leased")(request)
     serial = (req.serial or "").strip()
     if not serial:
         return error_response("serial is required", 400)

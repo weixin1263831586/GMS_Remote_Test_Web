@@ -68,6 +68,7 @@ function discardMinimizedAtsCreate() {
     if (!EmbeddedModalController.isMinimized(ATS_CREATE_MODAL_ID)) return;
     EmbeddedModalController.close(ATS_CREATE_MODAL_ID);
     atsReads.cancel('retry-reports');
+    atsReads.cancel('retry-report-options');
     invalidateAutomationFirmwarePicker();
     invalidateBuildDirectoryReads();
     invalidateRunPreflight();
@@ -78,6 +79,7 @@ function discardMinimizedAtsCreate() {
 function closeAtsDialog() {
     if (qs('automation-create-run')?.dataset.busy === 'true') return;
     atsReads.cancel('retry-reports');
+    atsReads.cancel('retry-report-options');
     invalidateAutomationFirmwarePicker();
     workflowWifiGeneration += 1;
     if (EmbeddedModalController.isOpen(ATS_CREATE_MODAL_ID) && atsReturnToPlanEditor) {
@@ -160,7 +162,12 @@ function renderTaskReview() {
                 ['测试类型', plan.test_type],
                 ['测试套件', plan.test_suite || optionText('automation-test-suite') || '自动匹配'],
                 ...(plan.gsi ? [
-                    ['分区烧写场景', optionText('automation-gsi-preset') || '已启用'],
+                    ['分区烧写场景', ({
+                        none: 'CTS/STS/GTS（不烧写额外分区）',
+                        vts: 'VTS（Google system.img + Debug Boot）',
+                        cts_on_gsi: 'CTS-ON-GSI（仅 Google system.img）',
+                        gts_root: 'GTS-ROOT（仅 Debug Boot）',
+                    })[qs('automation-gsi-preset')?.value] || '已启用'],
                     ...(plan.gsi.system_path ? [
                         ['GSI System', plan.gsi.system_path],
                         ...(plan.gsi.system_fingerprint ? [['System Fingerprint', plan.gsi.system_fingerprint]] : []),
@@ -171,7 +178,9 @@ function renderTaskReview() {
                             : plan.gsi.vendor_path],
                         ['GKI / 分区', plan.gsi.gki ? '开启 / vendor_boot' : '关闭 / boot'],
                     ] : []),
-                    ['GSI 后 AOA', plan.gsi.recovery_profile ? optionText('automation-gsi-recovery-profile') : '不执行 AOA（仅检测 ADB）'],
+                    ...((plan.gsi.recovery_profile || (plan.gsi.system_path && !plan.gsi.vendor_from_build && !plan.gsi.vendor_path))
+                        ? [['GSI 后 AOA', plan.gsi.recovery_profile ? optionText('automation-gsi-recovery-profile') : '不执行 AOA（仅检测 ADB）']]
+                        : []),
                 ] : []),
                 ...(plan.retry_dir ? [
                     ['历史报告目录', plan.retry_dir],
@@ -327,10 +336,11 @@ function setTaskWizardStep(step) {
             toast('完整固件 AOA 配置不可用，请重新选择');
             return;
         }
-        if (qs('automation-gsi-enabled').checked && currentFlashMode() !== 'skip' && (aoaSelect.value || 'off') === 'off') {
+        if (qs('automation-gsi-enabled').checked && qs('automation-gsi-preset')?.value === 'cts_on_gsi'
+                && currentFlashMode() !== 'skip' && (aoaSelect.value || 'off') === 'off') {
             setTaskWizardStep(ATS_WIZARD_STEP.DEVICE);
             jumpTaskField('automation-aoa-profile');
-            toast('启用额外分区烧写前，请先配置完整固件后 AOA，开启 USB 调试');
+            toast('CTS-ON-GSI 烧写前，请先配置完整固件后 AOA，开启 USB 调试');
             return;
         }
         if (wifi && (!ssid || new TextEncoder().encode(ssid).length > 32)) {
@@ -890,8 +900,8 @@ function jumpToDeviceAoa() {
 }
 
 // act-bridge 委托目标（替代历史 inline handler）。
-function onLunchTargetChange(){invalidateRunPreflight();updateStepIndicators();}
+function onLunchTargetChange(){if(typeof syncSystemLunchInputVisibility==='function')syncSystemLunchInputVisibility();invalidateRunPreflight();updateStepIndicators();}
 function refreshLunchOptionsForced(){refreshLunchOptions({forceRefresh:true});}
 function onAutomationWorkerChange(){clearRetryReportSelection();syncAutomationWorkspaceSelection();loadDevices(true);loadTestSuitesForAutomation();updateStepIndicators();}
 function onTestTypeChange(){clearRetryReportSelection();renderSuiteOptions();syncPartitionPresetFromTestType({invalidate:true});syncAutomationWorkspaceSelection();updateStepIndicators();}
-function onTestSuiteChange(){clearRetryReportSelection();syncAutomationWorkspaceSelection();updateStepIndicators();}
+function onTestSuiteChange(){clearRetryReportSelection();if(typeof loadRetryReportOptions==='function')loadRetryReportOptions();syncAutomationWorkspaceSelection();updateStepIndicators();}

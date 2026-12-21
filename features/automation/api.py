@@ -20,7 +20,6 @@ from features.auth import (
     is_machine_principal,
     principal_owner_id,
     request_owner_scope,
-    require_authenticated_user,
     require_authenticated_user_when_auth_required,
     require_human_principal,
     require_human_principal_when_auth_required,
@@ -157,7 +156,7 @@ def automation_ui_asset(ui_asset: str):
     if ui_asset not in {
         # tab-boot.js: 头部 boot 脚本，embedded-workspace.js 揭示 frame 前选中首帧面板。
         'tab-boot.js', 'page.js', 'state.js', 'devices.js',
-        'build-config.js', 'build-env.js', 'build-jobs.js', 'events.js', 'runs.js',
+        'grf-config.js', 'build-config.js', 'build-env.js', 'build-jobs.js', 'events.js', 'runs.js',
         'run-launch.js', 'trace.js',
         'patch-utils.js', 'view-restore.js', 'plans.js',
         'ops-panel.js',
@@ -226,7 +225,7 @@ async def update_automation_profile(
 async def dry_run_automation_profile(
     profile_id: str,
     req: dict[str, Any],
-    _user: CurrentUser = Depends(require_authenticated_user),
+    _user: CurrentUser = Depends(require_human_principal),
 ):
     try:
         if 'change_urls' in req:
@@ -384,6 +383,134 @@ def cancel_automation_preflight_task(
 
 def _automation_capability_error(exc: AutomationCapabilityError) -> ApiError:
     return exc.to_api_error()
+
+
+def _load_build_server_entry(server_id: str) -> dict[str, Any] | None:
+    from foundation.config import settings
+    from foundation.config_paths import build_servers_path
+
+    path = build_servers_path(settings.project_root)
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return None
+    servers = data.get('servers') if isinstance(data, dict) else None
+    if not isinstance(servers, list):
+        return None
+    for item in servers:
+        if isinstance(item, dict) and str(item.get('id') or '').strip() == server_id:
+            return item
+    return None
+
+
+def _read_remote_grf_config(
+    server_id: str,
+    workspace: str,
+    provided_password: str = '',
+) -> dict[str, Any]:
+    import posixpath
+    import shlex
+
+    from features.system.host.ssh import ssh_manager
+
+    clean_ws = workspace.strip()
+    if (
+        not clean_ws
+        or not clean_ws.startswith('/')
+        or any(ch in clean_ws for ch in ('\n', '\r', '\0'))
+        or '..' in clean_ws.split('/')
+    ):
+        raise ValueError('System SDK 路径必须是合法的绝对路径')
+    normalized_ws = posixpath.normpath(clean_ws)
+    config_path = f"{normalized_ws.rstrip('/')}/config.json"
+
+    server = _load_build_server_entry(server_id)
+    if server is None:
+        raise LookupError(f"编译服务器 '{server_id}' 不在 build_servers 配置中")
+    host = str(server.get('host') or '').strip()
+    username = str(server.get('username') or '').strip()
+    port = int(server.get('port') or 22)
+    if not host or not username:
+        raise ValueError(f"编译服务器 '{server_id}' 缺少 SSH 主机或用户名配置")
+
+    auth = server.get('auth') if isinstance(server.get('auth'), dict) else {}
+    auth_env = str(auth.get('env') or '').strip()
+    password = provided_password or (env_get(auth_env, '') if auth_env else '')
+    key_file = str(auth.get('key_file') or '').strip() or '~/.ssh/id_rsa'
+
+    ssh = ssh_manager.create_connection({
+        'host': host,
+        'port': port,
+        'username': username,
+        'use_key_auth': not password,
+        'private_key_path': key_file,
+        'password': password,
+    })
+    if ssh is None:
+        raise RuntimeError(f'SSH 连接失败：{username}@{host}:{port}')
+    try:
+        quoted = shlex.quote(config_path)
+        command = f'if [ -f {quoted} ]; then head -c 65536 {quoted}; else exit 44; fi'
+        result = ssh_manager.execute_command(ssh, command, timeout=15)
+    finally:
+        try:
+            ssh.close()
+        except Exception:
+            pass
+
+    if getattr(result, 'timed_out', False) or result.code == -1:
+        detail = (getattr(result, 'stderr', '') or '超时或连接异常').strip()[:120]
+        raise RuntimeError(f'读取 config.json 超时或失败：{detail}')
+    if result.code == 44:
+        return {'found': False, 'path': config_path, 'config': {}}
+    if result.code != 0:
+        detail = (getattr(result, 'stderr', '') or f'exit={result.code}').strip()[:120]
+        raise RuntimeError(f'读取 config.json 失败：{detail}')
+
+    raw = (getattr(result, 'stdout', '') or '').strip()
+    if not raw:
+        return {'found': True, 'path': config_path, 'config': {}, 'error': 'config.json 内容为空'}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return {
+            'found': True,
+            'path': config_path,
+            'config': {},
+            'error': f'config.json JSON 解析失败：{exc.msg}',
+        }
+    if not isinstance(parsed, dict):
+        return {
+            'found': True,
+            'path': config_path,
+            'config': {},
+            'error': 'config.json 根节点必须是 JSON 对象',
+        }
+    return {'found': True, 'path': config_path, 'config': parsed}
+
+
+@router.post('/build/grf-config')
+async def read_automation_grf_config(
+    req: dict[str, Any],
+    request: Request,
+):
+    require_human_principal_when_auth_required(request)
+    server_id = str(req.get('server_id') or '').strip()
+    workspace = str(req.get('workspace') or '').strip()
+    server_password = str(req.get('server_password') or '')
+    if not server_id or not workspace:
+        raise ApiError.invalid_semantics('server_id 和 workspace 不能为空')
+    try:
+        data = await asyncio.to_thread(
+            _read_remote_grf_config, server_id, workspace, server_password,
+        )
+    except LookupError as exc:
+        raise ApiError.not_found(str(exc)) from exc
+    except ValueError as exc:
+        raise ApiError.invalid_semantics(str(exc)) from exc
+    except RuntimeError as exc:
+        raise ApiError.from_status(str(exc), 502) from exc
+    return {'success': True, 'data': data}
 
 
 @router.post('/gerrit/patchset/resolve')

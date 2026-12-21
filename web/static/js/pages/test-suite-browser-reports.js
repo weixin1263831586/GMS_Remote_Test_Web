@@ -367,9 +367,13 @@ window.submitReportCopy = async function submitReportCopy() {
         window.GmsWorkspace?.update({artifact_id: transferId}, {source: 'report-copy'});
         if (submit) submit.textContent = '已完成';
     } catch (error) {
-        setReportCopyStatus(`拷贝失败：${error.message}`, 'error');
+        const message = String(error?.message || '未知错误');
+        const hint = message.includes('来源报告不存在或无权访问')
+            ? `${message}（未纳入本人索引的历史/外部报告需先在左下角开启临时管理员提权，或到「报告管理」重新索引后再拷贝）`
+            : message;
+        setReportCopyStatus(`拷贝失败：${hint}`, 'error');
         if (typeof notifyOperationResult === 'function') {
-            notifyOperationResult('测试报告拷贝失败', error.message, 'error', 'report-copy');
+            notifyOperationResult('测试报告拷贝失败', hint, 'error', 'report-copy');
         }
         if (submit) submit.textContent = '重新拷贝';
     } finally {
@@ -380,16 +384,73 @@ window.submitReportCopy = async function submitReportCopy() {
 
 // 客户端缓存：Worker + suitePath → { results, columns }，避免不同主机的同路径串数据。
 const _testResultsCache = new Map();
+// 选择器模式状态：由自动化向导等调用方打开「测试结果列表」弹框选择报告时启用。
+let _testResultsPicker = null;
+
+function _finishTestResultsPicker() {
+    const picker = _testResultsPicker;
+    if (!picker) return;
+    _testResultsPicker = null;
+    if (picker.signal && picker.abort) {
+        picker.signal.removeEventListener('abort', picker.abort);
+    }
+    if (typeof picker.settle === 'function') picker.settle();
+}
 
 function testResultsCacheKey(suitePath, suite = null) {
     const workerId = suite?.worker_id
+        || _testResultsPicker?.workerId
         || _browserSuitesWorkerId
         || $('suite-worker-select')?.value
         || workspaceLocalWorkerId();
     return `${workerId}\u0000${suitePath || ''}`;
 }
 
+window.openTestResultsPicker = function openTestResultsPicker({
+    workerId = '',
+    suitePath = '',
+    local = false,
+    suiteLabel = '',
+    signal = null,
+    isCurrent = null,
+    onSelect = null,
+} = {}) {
+    if (!suitePath || typeof onSelect !== 'function' || signal?.aborted || (isCurrent && !isCurrent())) {
+        return Promise.resolve();
+    }
+    _finishTestResultsPicker();
+    let settle;
+    const closed = new Promise(resolve => { settle = resolve; });
+    const abort = () => {
+        if (_testResultsPicker?.abort === abort) closeTestResultsModal();
+    };
+    _testResultsPicker = {
+        workerId: String(workerId || ''),
+        suitePath: String(suitePath),
+        local: Boolean(local),
+        suiteLabel: String(suiteLabel || ''),
+        signal,
+        isCurrent,
+        onSelect,
+        settle,
+        abort,
+    };
+    signal?.addEventListener('abort', abort, {once: true});
+    ModalManager.open('test-results-modal');
+    const cached = _testResultsCache.get(testResultsCacheKey(suitePath, {worker_id: workerId}));
+    if (cached) {
+        renderTestResults(cached.results, cached.columns);
+        const statusEl = $('test-results-modal-status');
+        if (statusEl) statusEl.textContent = `共 ${cached.results.length} 条结果 · 点击某一行选择该测试报告 · 缓存`;
+        loadTestResults(false, false);
+    } else {
+        loadTestResults(false);
+    }
+    return closed;
+};
+
 window.openTestResultsModal = function openTestResultsModal() {
+    _finishTestResultsPicker();
     if (!state.suiteBrowser.selectedSuitePath) {
         showToast('请先选择一个测试套件', 'warning');
         return;
@@ -411,6 +472,7 @@ window.openTestResultsModal = function openTestResultsModal() {
 
 window.closeTestResultsModal = function closeTestResultsModal() {
     ModalManager.close('test-results-modal');
+    _finishTestResultsPicker();
 };
 
 window.minimizeTestResultsModal = function minimizeTestResultsModal() {
@@ -426,18 +488,25 @@ async function loadTestResults(force = false, showSpinner = true) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', () => loadTestResults(force, showSpinner));
     }
-    const suitePath = state.suiteBrowser.selectedSuitePath;
-    const suite = _browserSuitesCache.find(s => s.tools_path === suitePath);
+    const picker = _testResultsPicker;
+    const suitePath = picker ? picker.suitePath : state.suiteBrowser.selectedSuitePath;
+    const suite = picker
+        ? {worker_id: picker.workerId, tools_path: picker.suitePath}
+        : _browserSuitesCache.find(s => s.tools_path === suitePath);
     const cacheKey = testResultsCacheKey(suitePath, suite);
     const requestWorkerId = cacheKey.split('\u0000', 1)[0];
     const listEl = $('test-results-list');
     const statusEl = $('test-results-modal-status');
     const suiteLabelEl = $('test-results-modal-suite');
 
-    if (suiteLabelEl && suite) {
-        let displayType = suite.test_type || '';
-        if (displayType === 'cts-verifier') displayType = 'cts-v';
-        suiteLabelEl.textContent = `· ${displayType.toUpperCase()} ${getSuiteDisplayName(suite)}`;
+    if (suiteLabelEl) {
+        if (picker) {
+            suiteLabelEl.textContent = picker.suiteLabel ? `· ${picker.suiteLabel}` : '';
+        } else if (suite) {
+            let displayType = suite.test_type || '';
+            if (displayType === 'cts-verifier') displayType = 'cts-v';
+            suiteLabelEl.textContent = `· ${displayType.toUpperCase()} ${getSuiteDisplayName(suite)}`;
+        }
     }
 
     if (!suitePath) {
@@ -455,7 +524,10 @@ async function loadTestResults(force = false, showSpinner = true) {
         // suite.binary 只是裸文件名（如 vts-tradefed），cd 到 tools 后不在
         // PATH 中无法直接执行，会触发系统 "command not found" 建议而失败。
         const forceParam = force ? '?force_refresh=true' : '';
-        const payload = suite?.worker_id && !isLocalWorkspaceWorker(suite.worker_id)
+        const isRemote = picker
+            ? (Boolean(picker.workerId) && !picker.local && !isLocalWorkspaceWorker(picker.workerId))
+            : Boolean(suite?.worker_id && !isLocalWorkspaceWorker(suite.worker_id));
+        const payload = isRemote
             ? await apiCall(`/api/cluster/suites/results?${new URLSearchParams({
                 worker_id: suite.worker_id, suite_path: suitePath
             })}`, 'POST')
@@ -466,15 +538,20 @@ async function loadTestResults(force = false, showSpinner = true) {
             if (statusEl) statusEl.textContent = '查询失败';
             return;
         }
-        const currentSuite = _browserSuitesCache.find(item => item.tools_path === suitePath);
-        if (state.suiteBrowser.selectedSuitePath !== suitePath
-                || testResultsCacheKey(suitePath, currentSuite).split('\u0000', 1)[0] !== requestWorkerId) {
-            return;
+        if (picker) {
+            if (_testResultsPicker !== picker) return;
+        } else {
+            const currentSuite = _browserSuitesCache.find(item => item.tools_path === suitePath);
+            if (state.suiteBrowser.selectedSuitePath !== suitePath
+                    || testResultsCacheKey(suitePath, currentSuite).split('\u0000', 1)[0] !== requestWorkerId) {
+                return;
+            }
         }
         renderTestResults(payload.results || [], payload.columns || []);
         _testResultsCache.set(cacheKey, { results: payload.results || [], columns: payload.columns || [] });
         const cacheTag = payload.cached ? ' · 缓存' : '';
-        if (statusEl) statusEl.textContent = `共 ${payload.count || 0} 条结果 · 点击行跳转目录${cacheTag}`;
+        const actionHint = picker ? '点击某一行选择该测试报告' : '点击行跳转目录';
+        if (statusEl) statusEl.textContent = `共 ${payload.count || 0} 条结果 · ${actionHint}${cacheTag}`;
     } catch (error) {
         if (listEl) listEl.innerHTML = `<div class="modal-empty-state modal-state-error">加载失败: ${escapeHtml(error.message || String(error))}</div>`;
         if (statusEl) statusEl.textContent = '加载失败';
@@ -574,11 +651,14 @@ function renderTestResults(results, columns) {
         </table>
     `;
 
+    const pickerMode = Boolean(_testResultsPicker);
     const tbody = $('test-results-tbody');
     results.forEach(r => {
         const tr = document.createElement('tr');
         tr.className = 'test-results-row';
-        tr.title = r.result_directory ? `跳转到目录 results/${r.result_directory}` : '无结果目录';
+        tr.title = r.result_directory
+            ? (pickerMode ? `选择测试报告 ${r.result_directory}` : `跳转到目录 results/${r.result_directory}`)
+            : '无结果目录';
 
         const cells = cols.map(name => {
             const renderer = RESULT_COLUMN_RENDERERS[name.toLowerCase()];
@@ -589,7 +669,22 @@ function renderTestResults(results, columns) {
         }).join('');
         tr.innerHTML = cells;
 
-        tr.addEventListener('click', () => runSuiteBrowserAction(() => jumpToResultDirectory(r)));
+        tr.addEventListener('click', () => {
+            if (_testResultsPicker) {
+                const dir = r && r.result_directory;
+                if (!dir) {
+                    showToast('该结果没有结果目录信息', 'warning');
+                    return;
+                }
+                const activePicker = _testResultsPicker;
+                closeTestResultsModal();
+                if (!activePicker.signal?.aborted && (!activePicker.isCurrent || activePicker.isCurrent())) {
+                    activePicker.onSelect(dir, r);
+                }
+                return;
+            }
+            runSuiteBrowserAction(() => jumpToResultDirectory(r));
+        });
         tbody.appendChild(tr);
     });
 }

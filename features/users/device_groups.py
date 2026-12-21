@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Request
 
+from features.auth import require_human_principal_when_auth_required
 from foundation import cluster_port
 from foundation.cluster_port import ClusterServiceContract, worker_devices
 from foundation.error_model import ApiError
@@ -304,6 +305,7 @@ async def mutate_device_groups(
       reorder {ids: [id,...]}                              -> 按给定顺序重排
       assign  {id, device_ids, mode: "set"|"add"|"remove"}-> 设置/追加/移除组内设备
     """
+    require_human_principal_when_auth_required(request)
     action = str(req.get('action') or '').strip()
     if action not in {'create', 'update', 'delete', 'reorder', 'assign'}:
         return ApiError.malformed_request(

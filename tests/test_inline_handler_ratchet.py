@@ -7,10 +7,9 @@
 本测试是收敛棘轮：每个文件的 inline handler 数量不得超过当前基线，
 且已清零的文件不得回退。基线只减不增，防止 CSP 重新放宽。
 
-已归零（默认上限 0 防回退）：web/static/js 全部页面与 shell 模块——
-经 act-bridge（web/static/js/shell/act-bridge.js）事件委托迁移。
-剩余债务仅在嵌入式 UI 页面，由 EMBEDDED_BASELINE 锁定；shell.html 与
-web/static/js 已全部归零（空基线防回退）。
+已归零（默认上限 0 防回退）：web/static/js、web/shell 与全部 features/**/ui
+嵌入式页面——均已通过 act-bridge（web/static/js/shell/act-bridge.js）完成
+事件委托迁移，基线全部清零，任何新增 inline handler 直接触发违规。
 """
 
 import re
@@ -33,17 +32,8 @@ INLINE_HANDLER_RE = re.compile(
 # web/static/js 树：已全部归零，无基线条目——任何新增直接违规。
 STATIC_JS_BASELINE: dict[str, int] = {}
 
-# 嵌入式 UI 页面基线（下一批迁移目标，只减不增）。
-EMBEDDED_BASELINE: dict[str, int] = {
-    "features/redmine/ui/page.js": 62,
-    "features/redmine/ui/page.html": 53,
-    "features/automation/ui/page.html": 47,
-    "features/gerrit/ui/page.html": 39,
-    "features/automation/ui/page.js": 16,
-    "features/gms/ui/page.html": 3,
-    "features/cluster/ui/page.js": 2,
-    "features/cluster/ui/page.html": 1,
-}
+# 嵌入式 UI 树：已全部归零，空基线防回退（全量扫描 features/**/ui/**/*.{html,js}）。
+EMBEDDED_BASELINE: dict[str, int] = {}
 
 # shell.html：已全部迁移归零（act-bridge 事件委托），无基线条目。
 SHELL_BASELINE: dict[str, int] = {}
@@ -78,10 +68,14 @@ class InlineHandlerRatchetTests(unittest.TestCase):
         self.assertEqual(_scan(paths, STATIC_JS_BASELINE), [])
 
     def test_embedded_ui_inline_handlers_within_baseline(self):
+        features_dir = ROOT / "features"
         paths = [
-            (ROOT / relative, relative)
-            for relative in EMBEDDED_BASELINE
+            (path, str(path.relative_to(ROOT)))
+            for suffix in ("*.html", "*.js")
+            for path in sorted(features_dir.rglob(suffix))
+            if "tests" not in path.parts and "ui" in path.parts
         ]
+        self.assertTrue(paths, "expected embedded UI assets under features/**/ui")
         self.assertEqual(_scan(paths, EMBEDDED_BASELINE), [])
 
     def test_shell_html_inline_handlers_within_baseline(self):

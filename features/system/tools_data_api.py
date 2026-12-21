@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from features.auth import require_human_principal_when_auth_required
 from features.users import owner_id_from_request
 from foundation.config import TOOLS_DATA_FILE
 from foundation.error_model import ApiError
@@ -109,6 +110,7 @@ def _save_user_tools_entry(all_tools_data, client_id, tools, request):
 @handle_api_errors
 async def save_user_tools(request: Request):
     """Persist the calling user's tools/shortcuts data."""
+    require_human_principal_when_auth_required(request)
     try:
         try:
             data = await request.json()
@@ -181,6 +183,7 @@ async def load_user_tools(request: Request):
 @handle_api_errors
 async def sync_user_tools(request: Request):
     """Sync the user's tools data, keeping whichever copy (local or server) is newer."""
+    require_human_principal_when_auth_required(request)
     try:
         try:
             data = await request.json()

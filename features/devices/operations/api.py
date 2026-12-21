@@ -11,6 +11,8 @@ from features.auth import (
     require_authenticated_user,
     require_elevated_admin,
     require_elevated_admin_when_auth_required,
+    require_human_principal_when_auth_required,
+    require_permission_when_auth_required,
 )
 from foundation import cluster_port
 from foundation.cluster_port import get_cluster_service
@@ -382,6 +384,7 @@ async def force_release_device_locks(
 @device_mutation_guard("reboot")
 async def reboot_devices(req: DeviceActionRequest, request: Request):
     """Reboot devices."""
+    require_permission_when_auth_required("devices.use_leased")(request)
     devices = sanitize_device_ids(req.devices)
     if not devices:
         return error_response("No valid device serials", status_code=400)
@@ -553,6 +556,7 @@ async def wake_screen_devices(req: DeviceActionRequest, request: Request):
 @device_mutation_guard("remount")
 async def remount_devices(req: DeviceActionRequest, request: Request):
     """Remount devices."""
+    require_permission_when_auth_required("devices.use_leased")(request)
     # fencing 用 resource_owner_id（ADR 0010）；client_id 仅用于运行时
     # WebSocket 日志路由（actor 身份），两个身份不许混用。
     fencing_owner_id = device_fencing_owner_id(request)
@@ -613,6 +617,7 @@ async def remount_devices(req: DeviceActionRequest, request: Request):
 @device_mutation_guard("wifi")
 async def connect_wifi(req: WifiConnectRequest, request: Request):
     """Connect to WiFi."""
+    require_permission_when_auth_required("devices.use_leased")(request)
     try:
         devices = sanitize_device_ids(req.devices)
         if not devices:
@@ -706,8 +711,8 @@ async def connect_wifi(req: WifiConnectRequest, request: Request):
 @router.post("/api/devices/shell")
 async def open_device_shell(req: DeviceShellRequest, request: Request):
     """Open device ADB Shell - prepare device connection for terminal page."""
+    require_human_principal_when_auth_required(request)
     try:
-        require_authenticated_user(request)
         conflict = device_claim_conflict_response(
             [req.serial_no],
             device_fencing_owner_id(request),
